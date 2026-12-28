@@ -15,7 +15,7 @@ import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } fr
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import { emptyCar } from '../src/train/cars.ts';
-import { BOSS, type Parked } from '../src/waitparking.ts';
+import { BOSS, BY_HAND, type Parked } from '../src/waitparking.ts';
 import { DAY, HOUR, MIN, owner, type Row, U, W, waiter } from './wait-rig.ts';
 
 // A main sb put away and the links it waits on (docs/specs/2026-12-29-wait-links.md, section 7): the sweep that wakes parked mains (deadwatch.ts, parkwatch.ts) and the look at waits (poolwatch.ts, waitwatch.ts), both real, on one state folder.
@@ -139,6 +139,18 @@ test('woken by a message as its link lands, the main hears of both in that one w
 	const r = rig(); r.main(waiter, [waits('car:abcdef01')]); await r.minute(); r.park(waiter); r.landed();
 	wakeParked(r.dir, waiter, 'Your car abcdef01 landed. A notice is waiting.'); await r.minutes(5);
 	assert.deepEqual(r.opened, [waiter]); assert.equal(r.said().length, 1, r.said().join('\n---\n')); assert.match(r.said()[0]!, /A notice is waiting\. car:abcdef01 .*landed/);
+});
+
+test('his press on a tab that is already being woken stays his input when a link lands in the same minute', async () => {
+	const r = rig(); r.data.red = true; r.main(waiter, [waits('car:abcdef01')]); await r.minute(); r.park(waiter); wakeParked(r.dir, waiter, 'A message arrived.'); await r.minute();
+	r.landed(); assert.match(wakeAway(r.dir, waiter, { by: BOSS }, r.clock.now)!.text, /./); r.data.red = false; await r.minutes(4);
+	assert.equal(r.said().length, 1, r.said().join('\n---\n')); const [first] = r.said()[0]!.split('\n'); assert.match(first!, /A message arrived\..*car:abcdef01 .*landed/); assert.ok(first!.endsWith(BY_HAND), first);
+});
+
+test('a reopened main that closed before it took its welcome gets one of its own, with the end, and no second notice', async () => {
+	const r = rig(); r.data.red = true; r.main(owner, [work()]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); r.park(waiter); r.main(owner, [work('completed')]); await r.minutes(2);
+	r.change((p) => ({ ...p, joined: true, joinedAt: r.clock.now })); await r.minute(11 * MIN); await r.minutes(3);
+	assert.deepEqual(r.opened, [waiter], 'one that joined and closed again has its turn on red'); assert.equal(r.said().length, 1, r.said().join('\n---\n')); assert.match(r.said()[0]!, new RegExp(`todo:${U}: landed`));
 });
 
 test('a message that wakes a main whose reopening had failed brings the end along again', async () => {

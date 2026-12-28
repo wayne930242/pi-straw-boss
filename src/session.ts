@@ -9,7 +9,7 @@ import { wakeAway } from "./away.ts";
 import { noteMissed } from "./revive.ts";
 import { BOSS } from "./waitparking.ts";
 import { mainName } from "./closeoutrule.ts";
-import { retainCarRole } from './roles.ts';
+import { retainCarRole, wakeParked } from './roles.ts';
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
 import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, workspaces } from "./herdr.ts";
@@ -443,15 +443,18 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
 		if (s.closing && !s.closing.keepRole) try { keepCars(guiDir, self, s.branch()); } catch (e) { tell(`Could not note which cars this session's pool items ride in: ${(e as Error).message}`, "warning"); }
 		if (s.closing && !s.closing.keepRole && !s.saved.successor?.main && !s.isTower && event.reason === "quit") await leavesForGood(guiDir, env, self); // nobody comes back for its places in the resource lines
-		if (s.closing?.handedCars?.length && s.file && event.reason === 'quit' && !signalSeen()) {
+		// A tab that wraps by itself or parks: what he typed into the editor after its last check is kept, as any word that reached pi since (parkmain.ts `cancel`).
+		if ((s.closing?.own || s.closing?.parking) && s.file && event.reason === "quit") try {
+			const typed = s.ui?.getEditorText?.();
+			if (typed?.trim()) {
+				noteMissed(guiDir, s.file, cfg.now(), "a draft the boss had not sent", typed, undefined, true);
+				if (s.closing.parking) wakeParked(guiDir, self, "A draft was left in the pane as it closed."); else s.closing.late = true;
+			}
+		} catch { /* no editor to read */ }
+		if (s.closing?.handedCars?.length && s.file && event.reason === 'quit' && !signalSeen() && !s.closing.late) {
 			try { if (retainCarRole(guiDir, s.file, s.closing.handedCars, cfg.now())) s.closing.keepRole = true; }
 			catch (error) { s.closing.keepRole = true; tell(`Could not retain the car role: ${(error as Error).message}`, 'warning'); }
 		}
-		// A tab that wraps by itself: what he typed into the editor after its last check is kept, as any word that reached pi since (parkmain.ts `cancel`).
-		if (s.closing?.own && s.file && event.reason === "quit") try {
-			const typed = s.ui?.getEditorText?.();
-			if (typed?.trim()) { noteMissed(guiDir, s.file, cfg.now(), "a draft the boss had not sent", typed, undefined, true); s.closing.late = true; }
-		} catch { /* no editor to read */ }
 		if (s.closing?.own && s.file && event.reason === "quit" && (!signalSeen() || s.closing.late)) try { noteClosed(guiDir, s.file, { ...s.closing.own, session: self, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], self), cwd: ctx.cwd }); } catch (error) { tell(`Could not list the closed tab: ${(error as Error).message}`, "warning"); }
 		if (s.closing && !s.closing.keepRole) {
 			roles.forget(Boolean(s.saved.successor?.main));

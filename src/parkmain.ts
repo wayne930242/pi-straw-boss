@@ -16,6 +16,7 @@ import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
 import { BOSS, type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting, waitName } from './waitparking.ts';
 import { loopWaits } from './parkloops.ts';
+import { fieldsOf } from './header.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { capDir, readCaps } from './capacity.ts';
@@ -150,17 +151,17 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		else kit.tell(content, 'warning');
 		pi.sendMessage({ customType: 'straw-boss-close-refused', content, display: false }, { triggerTurn: false });
 	};
-	const cancel = (late?: string, reason: string | false = 'New input cancelled the request. This session stays open.') => {
+	const cancel = (late?: string, reason: string | false = 'New input cancelled the request. This session stays open.', from = 'input during shutdown') => {
 		// pi drains input between shutdown() and session_shutdown. Once asked to quit it cannot stay open.
 		if (s.closing?.quitRequested) {
 			if (pending?.file && s.closing.parking) {
-				if (late) noteMissed(guiDir, pending.file, cfg.now(), 'input during shutdown', late);
+				if (late) noteMissed(guiDir, pending.file, cfg.now(), from, late);
 				wakeParked(guiDir, pending.session, 'A message arrived while this pane was closing.');
 				return true;
 			}
 			// A tab that wraps by itself had nobody agree to lose a word: it is opened again (session.ts `session_shutdown`). A message pi has started is in its transcript already.
 			if (s.closing.own && s.file) {
-				if (late) noteMissed(guiDir, s.file, cfg.now(), BOSS, late, undefined, true);
+				if (late) noteMissed(guiDir, s.file, cfg.now(), from, late, undefined, true);
 				s.closing.late = true;
 				return true;
 			}
@@ -253,7 +254,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	}
 	pi.on('input', e => {
 		if (e.source === 'interactive' || e.source === 'rpc') spoke();
-		if (cancel(e.text)) return { action: 'handled' };
+		// Only what was typed here carries his name: not an extension's or a program's line, nor one another agent stamped.
+		if (cancel(e.text, undefined, e.source === 'interactive' && !fieldsOf(e.text) ? BOSS : undefined)) return { action: 'handled' };
 	});
 	pi.on('message_start', ({ message }) => {
 		if (bossInput(message.role === 'custom' ? { ...message, type: 'custom_message' } : { type: 'message', message })) spoke();

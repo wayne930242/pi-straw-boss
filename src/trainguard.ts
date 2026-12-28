@@ -862,7 +862,8 @@ export function signsOfTrain(env: NodeJS.ProcessEnv, entries: readonly unknown[]
 /** Takes the signs once per start and holds them in `s.trainSign` (SB4R-F001): the guard reads this copy, so a role record moved away or put back mid-window changes nothing. Registered before every other session_start handler, so the copy exists before any of them awaits. */
 export function registerTrainSigns(kit: Kit, roles: Pick<Roles, "trainOf">): void {
 	const { s, cfg } = kit;
-	(kit.pi as unknown as { on(event: string, handler: (event: unknown, ctx: { sessionManager: { getBranch(): readonly unknown[]; getSessionFile(): string | undefined } }) => unknown): void }).on("session_start", (_event, ctx) => {
+	(kit.pi as unknown as { on(event: string, handler: (event: unknown, ctx: { sessionManager: { getBranch(): readonly unknown[]; getSessionFile(): string | undefined } }) => unknown): void }).on("session_start", (event, ctx) => {
+		s.startedAt = (event as { reason?: string }).reason === "reload" ? undefined : cfg.now(); // here, since the handlers after this one may wait for Herdr
 		s.file = ctx.sessionManager.getSessionFile();
 		const { paneId, tabId, workspaceId } = where(cfg.env);
 		s.trainSign = signsOfTrain(cfg.env, ctx.sessionManager.getBranch(), roles.trainOf({ paneId, tabId, workspaceId }));

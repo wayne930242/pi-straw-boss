@@ -103,6 +103,7 @@ export interface State {
 	branch: () => readonly unknown[];
 	/** First entry of the live turn, including all of pi's retries. */
 	turnFrom?: number;
+	/** When this pi opened the session: its loops are armed from then on (parkloops.ts). Unset after a reload, which opens nothing. */ startedAt?: number;
 	/** Last boss input in the turn the tower asked pi to interrupt. */
 	interrupt?: { index: number; settled?: true };
 	/** The pi session file, the key of this session's role record (roles.ts), and whether the role being taken is one a Herdr restore gave back. */

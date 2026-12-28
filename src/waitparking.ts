@@ -21,7 +21,7 @@ export interface Parked {
 	/** Its time loops as they stood when it closed. */ loops?: DatedLoop[];
 	/** When its wake was asked for, or fell due. */ wakeAt?: number;
 	/** A due wake is held back because memory is critically short. */ critical?: true;
-	/** When the reopened session joined: from then on its loops fire by themselves. */ joinedAt?: number;
+	/** When the pi that has it open now started: from then on its loops fire by themselves. */ joinedAt?: number;
 	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
 	/** Its wake names a wait that can no longer be met. */ unmet?: true;
 	/** What to do about the end its wake names, a line of the welcome. */ advice?: string;
@@ -147,6 +147,10 @@ export function returnedAt(branch: readonly unknown[]) {
 	const at = Date.parse(String(back?.timestamp));
 	return Number.isFinite(at) ? at : undefined;
 }
+/** An answer without what is certainly no question of its own: closed code blocks, code spans, and a `?` inside a URL. A quotation stays in: whether it asks him cannot be told. */
+const spoken = (text: string) => text.replace(/^[ \t]*(`{3,}|~{3,})[^\n`]*\n(?:[^]*?\n)??[ \t]*\1[`~]*[ \t]*$/gm, ' ')
+	.replace(/(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^])*?(?<!`)\1(?!`)/g, ' ')
+	.replace(/https?:\/\/[^\s"'`<>()[\]\u0080-\uffff]+/gi, url => /[?]\W*$/.test(url) ? '?' : ' ');
 /** Whether something put to him since his last words still stands: a form with a part left out and, unless the main itself asks to park, a page, a command to run or a question mark in any answer since. */
 function unanswered(branch: readonly unknown[], automatic: boolean) {
 	const wrote = (e: unknown) => bossInput(e) && (!byHisHand(e) || parkedAnswer(brought(e)));
@@ -163,7 +167,7 @@ function unanswered(branch: readonly unknown[], automatic: boolean) {
 			if (automatic && toolName === 'robot_hand' && object(details) && details.run === undefined && (details.status === 'clipboard' || String(details.status).startsWith('herdr-') && --back < 0)) return true;
 		}
 		if (wrote(e)) return false;
-		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(textOf(e.message.content))) return true;
+		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(spoken(textOf(e.message.content)))) return true;
 	}
 	return false;
 }

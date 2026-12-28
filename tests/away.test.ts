@@ -13,12 +13,12 @@ import type { ReviveRequest } from '../src/opener.ts';
 import { awayText, shortTime } from '../src/parkboard.ts';
 import { type DeadRow, parkWelcome, readLedger } from '../src/revive.ts';
 import { poolKey, postItem, updateItem } from '../src/pool/store.ts';
-import { loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
+import { loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
 import { closedTabs, noteClosed } from '../src/selfwrap.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
 import { createControl } from '../src/control.ts';
-import { BOSS, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
+import { BOSS, BY_HAND, byHisHand, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
 import { World } from './fakes.ts';
 
 // The put-away list (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, a look that wakes nobody, a wake by hand, and the tabs that closed by themselves.
@@ -162,7 +162,7 @@ test('pressed twice, and pressed as its timer fires: one reopening, every word k
 	s.clock.now = at + 3 * HOUR; await Promise.all([s.sweep(), s.sweep()]); await s.sweep();
 	assert.deepEqual(s.calls.map(c => c.session), [id]);
 	const timer = w.park(2, { wake: 'The wake deadline arrived.' }); wakeAway(w.dir, timer.id, { by: BOSS, words: 'And this' }, at);
-	const park = loadRecord(recordPath(w.dir, timer.file))!.park!; assert.equal(park.wake, 'The wake deadline arrived.'); assert.equal(park.hand, undefined); assert.equal(readLedger(w.dir, timer.file).missed[0]?.text, 'And this');
+	const park = loadRecord(recordPath(w.dir, timer.file))!.park!; assert.equal(park.wake, 'The wake deadline arrived. The boss opened it by hand.', 'the first cause stays, and his press counts as his input'); assert.equal(park.hand, undefined); assert.equal(readLedger(w.dir, timer.file).missed[0]?.text, 'And this');
 	assert.equal(returnedAt([{ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text } } } }]), at, 'the hour before sb may park it again starts');
 });
 
@@ -172,6 +172,27 @@ test('a red device: the wake is kept and says that it waits for room', () => {
 	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
 });
 
+test('his press on a tab that is already due counts as his hand, once; that of a tower or of sb does not', () => {
+	const w = store(), due = 'The wake deadline arrived.', said = (o: { by: string; why?: string }, wake = due) => {
+		const { id, file } = w.park(1, { wake }); wakeAway(w.dir, id, o, at); wakeAway(w.dir, id, o, at); const record = loadRecord(recordPath(w.dir, file))! as RoleRecord & { file: string };
+		return byHisHand({ type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: parkWelcome({ session: id, file, record, verdict: { state: 'live', reason: '' } }, [], at) } } } }) && record.park!.wake;
+	};
+	assert.equal(said({ by: BOSS }), `${due} ${BY_HAND}`); assert.equal(said({ by: BOSS }, BY_HAND), BY_HAND); assert.equal(said({ by: 'tower' }), false); assert.equal(said({ by: BOSS, why: 'Something arrived.' }), false);
+});
+test('a tab that closed by itself while a car of it still rides can be opened again', () => {
+	const w = store(), { id, file } = w.closed(3); writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at, ended: { reason: 'handed-over-car', at, cars: ['c1'] } }));
+	assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /Wake requested/); assert.equal(parkedRoles(w.dir)[0]?.park.session, id); assert.equal(awayOf(w.dir, at).closed.length, 0);
+});
+test('a plain main learns that a reopening failed, never the path of its file or folder, at any level; its tower learns why', async () => {
+	world = new World(); const w = store(world.stateDir), tower = world.tower('tower-a', 'wA:t9', 'wA:p9'); await tower.start();
+	const main = world.agent({ id: 'asking-main', name: 'asking', pane: 'wA:p1', tab: 'wA:t1', ui: true }); await main.start(); await main.call('boss_promote');
+	const { file } = w.park(1, { failed: 'session file: its working folder (/x/secret) is outside the checkout' }); w.park(2, { failed: 'No tower serves workspace wA' });
+	const read = async (from: typeof main, args: object) => JSON.stringify((await from.tool('board_read', { scope: 'local', ...args })).details);
+	for (const args of [{}, { level: 'query', name: 'main' }, { level: 'detail', name: 'main 1' }, { only: 'waits' }, { only: 'waits', name: 'main' }]) {
+		const text = await read(main, args); assert.match(text, /main 1/); assert.match(text, /its tower or the boss can say why/); assert.ok(!text.includes(file) && !text.includes('/x/secret'), JSON.stringify(args));
+	}
+	assert.match(await read(main, { only: 'waits' }), /No tower serves workspace wA/); assert.match(await read(tower, { only: 'waits' }), /\/x\/secret/); assert.ok((await read(tower, { level: 'query', name: 'main' })).includes(file));
+});
 test('a time that has passed is overdue, never still "until": inside the fold at first, outside it after fifteen minutes', () => {
 	const w = store(), one = w.park(1), due = at + 2 * HOUR + 60_000; w.park(2, { until: at + 9 * HOUR });
 	const board = (now: number) => boardCommand({ dir: join(w.dir, 'board'), now, net: { sessions: [], ps: [] } });

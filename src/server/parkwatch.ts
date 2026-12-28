@@ -7,7 +7,7 @@ import { deliverPark } from '../parkdelivery.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
-import { DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
+import { BY_HAND, DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
 import { endText, type Fact, type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
@@ -104,10 +104,10 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 	};
 }
 
-/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. */
-export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>) {
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
+export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>, live: ReadonlySet<string> = new Set()) {
 	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
-	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.joined && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
 	let critical: Promise<boolean> | undefined;
 	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
 }
@@ -171,7 +171,8 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 						over.push(endText(link, fact)); ends.push(`${link} ${fact.state}`); advice.add(ADVICE[fact.state]);
 						if (fact.state !== 'landed') unmet = true;
 					}
-					if (over.length) wake = [wake, over.join('; ')].filter(Boolean).join(' ');
+					const pressed = wake?.endsWith(BY_HAND), cause = pressed ? wake!.slice(0, -BY_HAND.length).trim() : wake; // his press stays the last word: it counts as his input (waitparking.ts `byHisHand`)
+					if (over.length) wake = [cause, over.join('; ') + (pressed ? '.' : ''), pressed && BY_HAND].filter(Boolean).join(' ');
 				}
 				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
 				if (!wake) continue;

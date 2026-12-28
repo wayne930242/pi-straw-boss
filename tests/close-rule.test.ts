@@ -38,11 +38,13 @@ test('CH4-F001: automatic suggestions consider every normal answer and page sinc
 	const thought = msg({ role: 'assistant', stopReason: 'toolUse', content: 'What broke? Let me look.' });
 	const page = msg({ role: 'toolResult', toolName: 'show_doc' });
 	assert.equal(why(answer('stop'), thought), undefined);
-	for (const content of ['Proceed?', '要上線嗎？', 'https://example.test/?q=1']) {
+	for (const content of ['Proceed?', '要上線嗎？', 'Is it https://example.test/a?', 'https://example.test/?q=1 好嗎？', '看[這頁](https://example.test/?q=1)要嗎？', '網址 https://example.test/?q=1要上線嗎？', 'Run `npm t` now?', '```sh\nls\n```\nShall I?', '```\nunclosed?', 'a ` b?', '```a``` is it?\nx\n```', 'one ` tick\n\nIs it? another ` tick', '「要嗎？」他問', '"Why?" is what he asked', '```\n`x`\n```\n要`a`還是`b`？']) {
 		const question = msg({ role: 'assistant', stopReason: 'stop', content });
 		assert.match(why(question, thought, answer('error'))!, /question/);
 		assert.match(why(question, answer('stop'))!, /question/); assert.equal(why(question, msg({ role: 'user' }), answer('stop')), undefined);
 	}
+	for (const content of ['See https://example.test/?q=1', '[page](https://example.test/a?q=1&b=2), done.', 'The filter is `a ? b : c`.', '``a ` ?`` is code', 'Done:\n```ts\nconst a = b?.c;\n```\nMerged.', '~~~\nReally?\n~~~', '1. Ran\n   ```sh\n   ls a?\n   ```'])
+		assert.equal(why(msg({ role: 'assistant', stopReason: 'stop', content })), undefined, content);
 	assert.match(why(page, answer('stop'))!, /page/);
 	assert.equal(why(page, msg({ role: 'user' }), answer('stop')), undefined);
 });

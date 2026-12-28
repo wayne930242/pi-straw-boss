@@ -130,7 +130,7 @@ export const deathKey = (file: string): string | undefined => {
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
 export interface Missed { at: number; from: string; text: string; dlv?: string }
-export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; batches: number; pending?: { text: string; count: number }; /** When the last batch arrived, and the ends the wake named (waitparking.ts `Parked.ends`). */ at?: number; ends?: string[] }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
+export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; /** `joinedAt` of the pi the text was written for. */ opened?: number; batches: number; pending?: { text: string; count: number }; /** When the last batch arrived, and the ends the wake named (waitparking.ts `Parked.ends`). */ at?: number; ends?: string[] }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
 
 export function readLedger(stateDir: string, file: string, session = idOfName(file) ?? ""): Ledger {
 	try {
