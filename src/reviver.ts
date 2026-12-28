@@ -251,7 +251,7 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 		if (sent.status !== "sent") throw new Error(`The successor ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 		return { tab: tabId, pane: paneId, main: main.id, name: r.from.name };
 	} catch (error) {
-		if (!(error instanceof HerdrError && ["open_unknown", "core_error"].includes(error.code))) await terminal.closePane(tab.paneId).catch(() => {});
+		await tab.discard(error, sleep, terminal);
 		throw error;
 	}
 }

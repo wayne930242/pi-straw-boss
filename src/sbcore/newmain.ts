@@ -8,6 +8,16 @@ export async function newMainTab(run: HerdrRun, workspace: string, cwd: string, 
 	const create = (host: HerdrRun) => createTab(host, workspace, cwd, [`STRAW_BOSS_ROLE=${role}`], label);
 	const tab = {
 		...await create(run), notice: "",
+		async discard(error: unknown, sleep: Sleep, terminal: { closePane(id: string): Promise<unknown> }) {
+			if (error instanceof HerdrError && error.code === "core_error") return; // possibly someone else's id
+			// A request can still commit for 15 s after its last lost reply. Close has its own 10 s budget.
+			if (error instanceof HerdrError && error.code === "open_unknown") await sleep(15_000);
+			await terminal.closePane(tab.paneId).catch(() => {
+				if (inCore(tab.paneId) && error instanceof Error) error.message += localeOf(process.env, stateDir) === "zh-TW"
+					? `。無法確認窗格是否已關閉。請用 /boss core 查看 ${tab.paneId}，不要重開。`
+					: `. Could not confirm the close. Check ${tab.paneId} with /boss core before opening another main.`;
+			});
+		},
 		async start(sleep: Sleep, name: string, args: string[], tokens: Record<string, string>, prepare?: (pane: string) => Promise<void> | void) {
 			const launch = async () => {
 				await report(run, "pane", tab.paneId, { sb_open_main: "1", ...tokens });

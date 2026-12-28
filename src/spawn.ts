@@ -12,7 +12,7 @@ import { assertSettingsSafe, type SettingsRefusal, SettingsRefused } from "./tru
 import { waitPastTrust } from "./trust/wait.ts";
 import { type Hidden, HiddenError, hasHidden, platformHidden } from "./hidden.ts";
 import { newMainTab } from "./sbcore/newmain.ts";
-import { createTab, HerdrError, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
+import { createTab, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { MemberOperations } from "./terminal/operations.ts";
 import { isSessionRole } from "./trainrole.ts";
@@ -210,7 +210,7 @@ export function createSpawn({ stateDir, run, terminal = herdrOperations(run), sl
 			if (failed) return failed;
 			return opened(ws.workspace_id, tab.tabId, tab.paneId, undefined, tab.notice);
 		} catch (error) {
-			if (!(error instanceof HerdrError && ["open_unknown", "core_error"].includes(error.code))) await terminal.closePane(tab.paneId).catch(() => {});
+			await tab.discard(error, sleep, terminal);
 			throw error;
 		}
 	}

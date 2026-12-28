@@ -17,7 +17,9 @@ import { opener } from "../src/opener.ts";
 import { runPool } from "../src/pool/cli.ts";
 import { postItem, findItem, updateItem } from "../src/pool/store.ts";
 import { gatherDead, readLedger } from "../src/revive.ts";
-import { reviveMain } from "../src/reviver.ts";
+import { openSuccessor, reviveMain } from "../src/reviver.ts";
+import { createSpawn } from "../src/spawn.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient, listGate } from "../src/sbcore/client.ts";
 import { run as cli } from "../src/server/cli.ts";
@@ -401,6 +403,30 @@ test("a quit core main reopens on its original host even when new mains go to He
 		if (r && !f.sessions.length) { r.labels["token:sb_role"] = "first\nmain"; f.sessions.push({ id: session, herdrLocation: { status: "current", paneId: `core:${r.id}` } }); }
 	} }, { session, reason: "resume" });
 	assert.match(result.pane, /^core:/); assert.deepEqual(f.server.opened.at(-1)?.resume?.argv, ["pi", "--session", session]);
+});
+
+for (const route of ["handover", "open"]) for (const missing of [false, true]) test(`${route} collects a late main or names the pane to check, missing=${missing}`, async t => {
+	const f = await fixture(t), h = new FakeHerdr(), clock = fakeClock(), core = coreClient(f.dir);
+	h.workspace("wA").tokens.tower = "tower";
+	writeFileSync(join(f.dir, "config.json"), JSON.stringify({ locale: route === "open" ? "zh-TW" : "en" }));
+	let late: Parameters<typeof core.request>[0] | undefined, target = "";
+	const { run } = routeCore({ run: h.runFor(""), api: fail, call: fail, events: () => () => {} }, { ...core,
+		async request(q, ms) {
+			if (q.op !== "open") return core.request(q, ms);
+			late = q; target = q.id; clock.advance(ms!); throw new HerdrError("timeout", "lost");
+		},
+		async list() {
+			if (missing) throw new HerdrError("not_sent", "away");
+			if (late && clock.elapsed() >= 30_000) { await core.request(late); late = undefined; }
+			return core.list();
+		},
+	}, { clock, newMains: true });
+	const env = { ...f.env, run, sleep: clock.sleep };
+	const text = route === "handover" ? await openSuccessor(env, { from: { id: "old", name: "Build" }, handoff: "/x", reason: "next" }).then(() => "opened", e => String(e.message))
+		: JSON.stringify((await createSpawn({ ...env, live: async () => true, home: f.dir })(["open", "main"], { workspace: "wA", dir: f.dir })).body);
+	assert.match(text, /outcome unknown/); assert.ok(target);
+	if (missing) { assert.ok(text.includes(`core:${target}`)); assert.match(text, route === "open" ? /請.*\/boss core/ : /Check .*\/boss core/); }
+	else assert.equal(f.server.rows.get(target)?.state, "ended");
 });
 
 for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening claim: ${outcome}`, async t => {
