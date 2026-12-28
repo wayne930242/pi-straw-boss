@@ -164,6 +164,53 @@ test("losing the role during the idle probe cancels before sending a signal", as
 	assert.deepEqual(f.signals, []); assert.equal(f.read().role, "tower");
 });
 
+test("a slow shutdown stays pending across a restart, even with the old peer still listed", async t => {
+	const f = await world(t), { signal } = f.d;
+	f.d.signal = () => {};
+	await assert.rejects(moveHost(f.d, id), /waiting/);
+	assert.equal(await recoverMoves(f.d), true); assert.ok(f.read().moving);
+	signal(1000); await recoverMoves(f.d);
+	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1); assert.equal(f.server.opened.length, 1);
+});
+
+test("core disappearing before any start goes straight back to Herdr", async t => {
+	const f = await world(t), { sessions } = f.d; let cut = false;
+	f.d.sessions = async () => {
+		if (!cut && f.signals.length) { cut = true; await f.away(); }
+		return sessions();
+	};
+	const result = await moveHost(f.d, id);
+	assert.ok(result.back); assert.match(result.pane, /^wA:/);
+	assert.equal(f.server.opened.length, 0); assert.equal(f.peers.length, 1); assert.equal(f.read().moving, undefined);
+});
+
+test("a lost open answer still requires a complete core list before fallback", async t => {
+	const f = await world(t), { run, sleep } = f.d;
+	f.d.sleep = ms => f.server.opened.length ? f.clock.sleep(ms) : sleep(ms);
+	f.d.run = Object.assign(async (args: string[]) => {
+		if (args[1] !== "start") return run(args);
+		await run(args); await f.away(); throw new HerdrError("open_unknown", "lost");
+	}, { core: run.core, herdr: run.herdr });
+	await assert.rejects(moveHost(f.d, id), /offline|waiting/);
+	assert.ok(f.read().moving?.sent); assert.equal(f.h.commands("agent", "start").length, 0);
+	await f.back(); f.d.sleep = sleep; f.d.run = f.host().run; await recoverMoves(f.d);
+	assert.equal(f.server.opened.length, 1); assert.equal(f.read().moving, undefined);
+});
+
+test("slow reads count toward the four-minute limit, also on recovery", async t => {
+	const f = await world(t), { sessions, run } = f.d; const starts: number[] = [];
+	f.d.sessions = async () => { f.clock.advance(2000); return sessions(); };
+	f.d.run = Object.assign(async (args: string[]) => {
+		if (args[1] === "start") {
+			starts.push(f.clock.now() - f.read().moving!.at);
+			if (starts.length === 1) { f.clock.advance(15_000); throw new HerdrError("open_unknown", "lost"); }
+		}
+		return run(args);
+	}, { core: run.core, herdr: run.herdr });
+	await moveHost(f.d, id).catch(() => {}); await recoverMoves(f.d);
+	assert.equal(starts.length, 1, JSON.stringify(starts)); assert.ok(f.clock.elapsed() >= 240_000);
+});
+
 for (const result of ["late", "absent", "refused", "both failed"]) test(`move to core: ${result}`, async t => {
 	const f = await world(t), { d } = f, run = d.run, sleep = d.sleep;
 	let late: (() => Promise<string>) | undefined, waited = 0;
