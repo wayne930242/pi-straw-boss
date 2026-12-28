@@ -28,9 +28,10 @@ async function setup(t: TestContext, locale = "en") {
 	writeFileSync(config, JSON.stringify({ locale, core: { home: f.cwd, bin, newAgents: "core" } }));
 	const a = w.agent({ id: "boss", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { server: null, cwd: () => f.cwd } }); a.terminalEditor(); await a.start();
 	const { run } = hostFor({ stateDir: w.stateDir, run: w.herdr.runFor("wA:p1") });
+	let n = 0;
 	const open = async (cwd = f.cwd) => {
 		const { paneId } = await createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main"], "Build");
-		await startPi(run, async () => {}, `main-${paneId}`, paneId, ["--name", "Build"]); return paneId;
+		await startPi(run, async () => {}, `main-${++n}`, paneId, ["--name", "Build"]); return paneId;
 	};
 	return { ...f, run, open, a, h: w.herdr, installed, config, bin };
 }
