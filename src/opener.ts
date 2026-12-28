@@ -85,7 +85,7 @@ export interface OpenerEnv {
 	workerPanes?(): ReadonlySet<string>;
 }
 /** `boss_revive_main revive` (docs/specs/2026-11-23-tower-revive.md §4): the session by id, prefix, or name; the run's reason; `by` is the tower that asks. */
-export interface ReviveRequest { report?:{delegate:string;key:string}; session: string; reason: string; /** Server wake only, matched to the parked role under the revive lock. */ parkAt?: number; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
+export interface ReviveRequest { report?:{delegate:string;key:string}; session: string; reason: string; /** Server wake only, matched to the parked role under the revive lock. */ parkAt?: number; /** Server sweep only (server/monitorwake.ts): the finished monitors whose results wait, and the one death it may reopen for them. */ result?: { key: string; text: string }; /** The remote turn a pi tower was asked in (`s.remoteOrigin`): the handoff frames the reason as a peer's words (RVR-F011). */ origin?: string }
 export interface Revived { tab: string; pane: string; main: string; file: string; name?: string; kind?: MainKind; train?: TrainId; openedBy?: string; /** The old tab was the tower's and held only the dead pane at a bare shell, so it was closed (D3). */ closedOld?: string }
 /** A request's outcome as the ledger keeps it: the key is the hash of the sender and the request. A train's `opened.kept` is what its open went on (train/takeback.ts `TrainOpening`). */
 export interface LedgerRow { key: string; sender: string; outcome: "opened" | "failed"; at: number; opened?: Opened; error?: string; retired?: { session: string; pane: string; tab: string; at: number }[] }

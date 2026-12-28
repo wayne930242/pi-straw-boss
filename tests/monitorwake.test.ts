@@ -146,7 +146,7 @@ test("a refusal by the opener: the next look tells the tower once, with the wait
 		w.open = async () => { throw new ReviveRefused("it was revived 2 times in the last 24 h (the limit is 2)"); };
 		w.crash();
 		await w.confirm();
-		assert.deepEqual(w.notices, []);
+		assert.equal(w.notices.length, 0);
 		if (back) w.listed = [{ id: DEAD }]; // it was refused because a tower run or the boss had just opened it
 		for (let i = 0; i < 3; i++) (w.now += MIN, await w.sweep());
 		assert.equal(w.reopened.length, 1, "asked of the opener once");

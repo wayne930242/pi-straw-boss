@@ -5,10 +5,12 @@ import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
+import { createMonitorWake, type MonitorWakeDeps } from "./monitorwake.ts";
 import { type DeadRow, diedText, failedIn, gatherDead, LOOP_MS, readLedger, updateLedger } from "../revive.ts";
 
 // The sweep of the resident tower (docs/specs/2026-11-23-tower-revive.md §3): once a minute it reads the role records of each workspace it serves, and a main or train that is dead in two looks a minute apart, outside
-// Herdr's recovery window, becomes one `main_died` notice on that workspace's queue, once per death. The notice wakes a run, which decides (D1 A): the code never revives on its own.
+// Herdr's recovery window, becomes one `main_died` notice on that workspace's queue, once per death. The notice wakes a run, which decides (D1 A): the code never revives on its own, but for one
+// case: a main whose finished monitor waits for it (monitorwake.ts, §12).
 
 export interface DeadWatchDeps {
 	parking?: ParkingHost;
@@ -27,6 +29,9 @@ export interface DeadWatchDeps {
 	/** Queues a notice for a workspace's tower (runs.ts `notice`): false when none serves it. */
 	notice(workspace: string, text: string, key: string): boolean;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
+	/** What pi-todo-monitor holds for a dead session, and the opener's revive (monitorwake.ts); without them no main is reopened here. */
+	results?: MonitorWakeDeps["results"];
+	reopen?: MonitorWakeDeps["reopen"];
 }
 
 export function createDeadWatch(d: DeadWatchDeps) {
@@ -35,6 +40,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	/** What the last sweep found, by workspace: the brief's section. */
 	const last = new Map<string, DeadRow[]>();
 	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
+	const wakes = createMonitorWake(d);
 	let busy = false;
 	async function sweep(): Promise<void> {
 		if (busy) return;
@@ -73,11 +79,12 @@ export function createDeadWatch(d: DeadWatchDeps) {
 					dying.add(r.file);
 					if (!r.key) continue;
 					const ledger = readLedger(d.stateDir, r.file, r.session);
-					if (ledger.detections.some((x) => x.key === r.key)) continue;
 					// The crash-loop guard: a session that died within 10 minutes of a revive is listed, not raised; and one whose revive failed in the last 24 h is the boss's (RVR-F003), whatever its death's key.
 					const revived = ledger.attempts.filter((a) => a.outcome === "revived").at(-1);
 					const loop = revived !== undefined && r.ageMs !== undefined && now - r.ageMs - revived.at < LOOP_MS;
 					const failed = failedIn(ledger, now).length > 0;
+					if (await wakes.look(workspace, r, ledger, loop)) continue;
+					if (ledger.detections.some((x) => x.key === r.key)) continue;
 					updateLedger(d.stateDir, r.file, now, (l) => void l.detections.push({ key: r.key!, at: now }));
 					if (loop || failed) {
 						d.log(failed ? "main-died-failed" : "main-died-loop", { workspace, session: r.session });
@@ -121,6 +128,6 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			});
 		}
 	}
-	return { sweep, checksSettled: checks.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
+	return { sweep, checksSettled: checks.settled, settled: wakes.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
 }
 export type DeadWatch = ReturnType<typeof createDeadWatch>;
