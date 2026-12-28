@@ -1,8 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Deadline } from "@weihung1017/maestro/core/deadline";
 import { execFileExe, execFileSyncExe } from "../exe.mjs";
-import { where } from "../where.ts";
-import { handle, text, type ChatContext, type OrcaContext, type PaneContext } from "./orca-context.ts";
+import { handle, text, type ChatContext, type PaneContext } from "./orca-context.ts";
+export { orcaContext } from "../where.ts";
 export type { OrcaContext } from "./orca-context.ts";
 
 export interface OrcaChat {
@@ -27,11 +27,6 @@ function fields(value: unknown): Fields {
 }
 
 const uuid = (v: unknown): v is string => text(v) && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(v);
-
-export function orcaContext(env = process.env): OrcaContext | undefined {
-	const { host } = where(env);
-	return host.kind === "orca" ? host.context : undefined;
-}
 
 const listArgs = ["terminal", "list", "--limit", "1000"];
 const args = (params: string[]) => [...params, "--environment", "local", "--json"];

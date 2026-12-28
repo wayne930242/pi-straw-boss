@@ -1,4 +1,4 @@
-import { orcaContext, type OrcaContext } from "./host/orca-context.ts";
+import { orcaContext as orcaSigns, type OrcaContext } from "./host/orca-context.ts";
 
 type Host = { kind: "herdr" | "core" | "none" } | { kind: "orca"; context: OrcaContext };
 
@@ -13,9 +13,15 @@ export function where(env: NodeJS.ProcessEnv) {
 		// Reading a pane id must not consult the working directory of an Orca chat.
 		get host(): Host {
 			if (paneId || herdrEnv) return { kind: "herdr" };
-			const context = orcaContext(env);
+			const context = orcaSigns(env);
 			if (context) return { kind: "orca", context };
 			return { kind: coreId ? "core" : "none" };
 		},
 	};
+}
+
+/** Provider selection and later checks of the parent must apply the same precedence. */
+export function orcaContext(env = process.env): OrcaContext | undefined {
+	const { host } = where(env);
+	return host.kind === "orca" ? host.context : undefined;
 }

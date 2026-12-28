@@ -3,11 +3,11 @@ import { phrase } from "./phrase.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { allyLabel } from "../boardauto.ts";
-import { herdrApi, herdrCall, herdrRun, panes, socketRun, workspaces } from "../herdr.ts";
+import { panes, workspaces } from "../herdr.ts";
 import { inside } from "../link/routing.ts";
-import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
+import { type HeadlessDeps, headlessConfig } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
-import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
+import type { HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
 import { birthsFor, rememberStart, sameNow, startedLater, startOf as processStartOf } from "../startof.ts";
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
@@ -678,9 +678,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	stops.push(() => lag?.stop());
 
 	// Herdr: a new server taking over the socket is noticed (B4 finds the tower tabs again then); a detached server leaves 60 s after its Herdr is gone.
-	const herdrCfg = { ...o.herdr, call: o.herdr?.call ?? herdrCall(slot.herdr), api: o.herdr?.api ?? herdrApi(slot.herdr), watch: o.herdr?.watch ?? o.watch ?? herdrWatch(slot.herdr), events: o.herdr?.events ?? herdrEvents(slot.herdr), stateDir: slot.stateDir };
 	const kitEnv = { ...env, PI_INTERCOM_SESSION_ID: serverId(slot) };
-	const cfg = headlessConfig({ ...herdrCfg, run: o.herdr?.run ?? socketRun(herdrRun, herdrCfg.call, undefined), world: serverWorld(o.herdr ?? {}, herdrCfg.call) }, kitEnv);
+	const cfg = headlessConfig({ ...o.herdr, watch: o.herdr?.watch ?? o.watch, stateDir: slot.stateDir }, kitEnv, slot.herdr);
 	// SAFETY: the kit hands a client to the modules that run the net; it is attached at the first connection, before any of them is built (the link holder is built right after it).
 	const kit = createHeadlessKit({ client: OFFLINE, env: kitEnv, cfg, log: () => {} });
 	const gui = o.gui === false ? {} : o.gui ?? {};
@@ -785,7 +784,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The auto watch (autowatch.ts): while auto mode is on, the head tower is woken about every 15 minutes with what the server's own state shows of each workspace; the primary server's, as auto mode is.
 	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, lines: () => lines?.reading(), slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, attended: () => !unattended(), ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
 	// A test supplying only its own run must never reach the real socket.
-	const readProcesses = o.herdr?.run && !o.herdr.call ? undefined : socketProcessReader(herdrCfg.call);
+	const readProcesses = o.herdr?.run && !o.herdr.call ? undefined : socketProcessReader(cfg.call);
 	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));

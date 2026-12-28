@@ -20,7 +20,7 @@ import { writeStack } from "../train/stack.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
 import { plain } from "./operatesanitize.ts";
 import { heldLocks, holderAlive, lockDirOf } from "./trainlock.ts";
-import { herdrCall } from "../herdr.ts";
+import { hostFor } from "../hostpick.ts";
 import type { Pane } from "../herdrmodel.ts";
 import type { Opened } from "../opener.ts";
 import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
@@ -447,7 +447,7 @@ async function clearUnwritten(io: Pick<TrainIo, "stateDir" | "env" | "now" | "st
 	const slot = () => slotOf(io.stateDir, io.env);
 	let list: Pane[];
 	try {
-		list = await (io.panes ?? (async () => ((await herdrCall(slot().herdr)("pane.list", {})) as { panes: Pane[] }).panes))();
+		list = await (io.panes ?? (async () => ((await hostFor({ socket: slot().herdr }).call("pane.list", {})) as { panes: Pane[] }).panes))();
 	} catch (error) {
 		return refuse(`cannot tell whether train ${c.code}'s session is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}); try again`);
 	}

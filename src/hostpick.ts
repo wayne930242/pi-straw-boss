@@ -1,0 +1,92 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { createPiScriptShellResolver } from "@weihung1017/maestro/adapters/pi/script-shell";
+import type { HerdrBinding } from "@weihung1017/maestro/core/config/herdr-config";
+import type { PaneConfig } from "@weihung1017/maestro/core/config/pane-config";
+import type { ScriptShellResolver } from "@weihung1017/maestro/core/script-launch";
+import type { HostSurfaceBinding } from "@weihung1017/maestro/runtime/host-surface-binding";
+import type { PiLaunchSnapshot } from "@weihung1017/maestro/runtime/pi-run-session-types";
+import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf, type HerdrCall } from "./herdr.ts";
+import type { HerdrSurfaceProvider } from "./host/herdr/herdr-surface-provider.ts";
+import type { herdrMarkerWriter, herdrMarkerSessionReader } from "./host/marker-transport.ts";
+import type { OrcaProvider } from "./host/orca.ts";
+import { herdrEvents, herdrWatch } from "./server-watch.ts";
+import type { Deps } from "./state.ts";
+import { orcaContext } from "./where.ts";
+
+type Access = Pick<Deps, "run" | "world" | "api" | "call" | "watch" | "events">;
+
+/** A supplied run answers even the listings; the real host reads one snapshot instead. */
+export const worldFor = (d: Pick<Access, "run" | "world">, call: HerdrCall) => d.world ?? (d.run ? worldOf(d.run) : herdrWorld(call));
+
+// Only the pi entry loads these constructors. Importing them here would pull pi into the standalone server.
+interface Workers {
+	HerdrSurfaceProvider: typeof HerdrSurfaceProvider;
+	OrcaProvider: typeof OrcaProvider;
+	createPiScriptShellResolver: typeof createPiScriptShellResolver;
+	herdrMarkerWriter: typeof herdrMarkerWriter;
+	herdrMarkerSessionReader: typeof herdrMarkerSessionReader;
+}
+
+/** The CLI-only paths stay CLI-only. A core id is recognised but does not yet supply a transport or provider. */
+export function hostFor(d: { workers: Workers }): ReturnType<typeof workerHost>;
+export function hostFor(d: "cli"): typeof herdrRun;
+export function hostFor(d?: Access & { socket?: string }): Required<Access>;
+export function hostFor(d: (Access & { socket?: string }) | { workers: Workers } | "cli" = {}) {
+	if (d === "cli") return herdrRun;
+	if ("workers" in d) return workerHost(d.workers);
+	const call = d.call ?? herdrCall(d.socket);
+	return {
+		call, run: d.run ?? socketRun(herdrRun, call), world: worldFor(d, call),
+		api: d.api ?? herdrApi(d.socket), watch: d.watch ?? herdrWatch(d.socket), events: d.events ?? herdrEvents(d.socket),
+	};
+}
+
+// Adapted from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
+function workerHost({ HerdrSurfaceProvider, OrcaProvider, createPiScriptShellResolver, herdrMarkerWriter, herdrMarkerSessionReader }: Workers) {
+	// Maestro retains the owner on /reload but calls the new binding for each launch. Cancellation needs that same owner.
+	const OWNER = Symbol.for("pi-straw-boss/orca-owner/v1");
+	const owners = globalThis as typeof globalThis & { [OWNER]?: OrcaProvider };
+	function registerOrcaQuit(pi: ExtensionAPI) {
+		const stop = owners[OWNER]?.stopLinks; // A retired API cannot stop a new owner.
+		if (stop) pi.on("session_shutdown", event => { if (event.reason === "quit") stop(); });
+	}
+	function resolveHerdrBinding(): HerdrBinding {
+		return { backend: "legacy" }; // Both providers use Maestro's non-native launch path, never Herdr Core.
+	}
+	function createHerdrProvider(_binding: HerdrBinding, paneConfig: PaneConfig, resolveScriptShell?: ScriptShellResolver) {
+		return new HerdrSurfaceProvider({ paneConfig, resolveScriptShell });
+	}
+	function createLaunchSurfaceProvider(snapshot: PiLaunchSnapshot) {
+		return new HerdrSurfaceProvider({
+			paneConfig: snapshot.paneConfig,
+			// On Windows resolve bash from the launching session's settings and trust decision, never assume trust.
+			resolveScriptShell: createPiScriptShellResolver(snapshot.scriptShell ?? { cwd: snapshot.parent.cwd, projectTrusted: false }),
+		});
+	}
+	const hostSurfaceBinding: HostSurfaceBinding = {
+		resolve: resolveHerdrBinding,
+		createProvider(binding, paneConfig, resolveScriptShell) {
+			owners[OWNER]?.stopLinks?.(); // An owner from before this feature may still occupy the global slot.
+			const context = orcaContext();
+			if (context) return owners[OWNER] = new OrcaProvider(context, paneConfig.maxPerTab);
+			delete owners[OWNER];
+			return createHerdrProvider(binding, paneConfig, resolveScriptShell);
+		},
+		createLaunchProvider(snapshot) {
+			const context = orcaContext();
+			if (owners[OWNER]) {
+				if (context && "sessionId" in context && snapshot.parent.cwd !== context.cwd)
+					throw new Error("Orca chat launch requires the original worktree as the parent cwd");
+				return owners[OWNER];
+			}
+			if (context) throw new Error("Restart Pi to switch the terminal host to Orca");
+			return createLaunchSurfaceProvider(snapshot);
+		},
+		markers() {
+			if (owners[OWNER] || orcaContext()) return undefined;
+			const path = process.env.HERDR_SOCKET_PATH;
+			return path ? { write: herdrMarkerWriter(path), readSession: herdrMarkerSessionReader(path) } : undefined;
+		},
+	};
+	return { hostSurfaceBinding, registerOrcaQuit, resolveHerdrBinding, createHerdrProvider, createLaunchSurfaceProvider };
+}

@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { stateDirOf } from "./paths.ts";
 import { readAttention } from "./attentionfile.ts";
 import { legacyInventory } from "./towerhistory.ts";
-import { herdrCall, herdrRun, type HerdrRun, panes, type Session, socketRun, workspaces } from "../herdr.ts";
+import { type HerdrRun, panes, type Session, workspaces } from "../herdr.ts";
+import { hostFor } from "../hostpick.ts";
 import { loadIntercom } from "./intercom.ts";
 import { pruneState } from "./stateprune.ts";
 import { formatWorktrees, scanWorktrees, worktreeRoot } from "./worktreeprune.ts";
@@ -223,10 +224,10 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "prompt": return await promptCommand();
 			case "procs": return await runProcs(ctx, flags, { out: json, err });
 			case "owner": return await runOwner((request) => askProcs(ctx, request), String(flags.ticket), flags.json === true, { out, err }, flags.here === true); // who owns a ticket now (ownercli.ts)
-			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? herdrRun, ...(deps.pane ? { over: deps.pane } : {}) });
+			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? hostFor("cli"), ...(deps.pane ? { over: deps.pane } : {}) });
 			case "park": case "unpark": return await runParkAll(ctx, command, flags.json === true, { out, err });
 			case "ward": return runWard({ err });
-			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? herdrRun }, { out, err });
+			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? hostFor("cli") }, { out, err });
 			case "train": return await runTrain(flags, { clashQueue: project => askProcs(ctx,{cmd:'cars-clash',project}), out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });
 		}
 	} catch (error) {
@@ -251,7 +252,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	}
 
 	async function prune() {
-		const run = deps.herdrCli ?? socketRun(herdrRun, herdrCall(slot.herdr), undefined);
+		const run = deps.herdrCli ?? hostFor({ socket: slot.herdr }).run;
 		const sessions = deps.pruneSessions ?? (async () => {
 			const client = await (await loadIntercom({ env, root: packageRoot(), startBroker: false })).connect();
 			client.on("error", () => {});
@@ -375,7 +376,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 				if (found && found.herdr !== slot.herdr) throw new StepError("herdr", `the record in ${slot.dir} serves ${found.herdr}, not ${slot.herdr}`);
 				return { value: undefined };
 			});
-			const cli = deps.herdrCli ?? herdrRun, herdr: HerdrRun = (args, ms) => cli(args, within(ctx, deadline, ms ?? 5000)), deskSteps = flags.dir !== undefined;
+			const cli = deps.herdrCli ?? hostFor("cli"), herdr: HerdrRun = (args, ms) => cli(args, within(ctx, deadline, ms ?? 5000)), deskSteps = flags.dir !== undefined;
 			const integration = deskSteps ? await stepOf("integration", async () => {
 				const state = await ensureIntegration(herdr, (ms) => within(ctx, deadline, ms)).catch((error: Error) => { throw new StepError("integration", error.message); });
 				if (state === "installed") warnings.push({ code: "integration_installed", text: "installed Herdr's pi integration for this agent directory (herdr integration install pi)" });

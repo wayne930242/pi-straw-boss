@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { stateDirOf } from "./server/paths.ts";
-import { herdrRun, panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
+import { hostFor } from "./hostpick.ts";
+import { panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
 import { resultProcesses } from "./terminal/herdr-processes.ts";
 import { type Cwd, readCwds } from "./procs/cwd.ts";
 import { type Holder, parseWorktreeList, refusal, removeTargets } from "./procs/guard.ts";
@@ -100,7 +101,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 	const call = deps.call ?? ((request) => callServer(env, request)), now = deps.now ?? Date.now, exists = deps.exists ?? existsSync, real = deps.real ?? physical;
 	const table = deps.table ?? (() => readTable()), cwdsOf = deps.cwds ?? ((pids) => readCwds(pids)), markersOf = deps.markers ?? ((pids) => readOwners(pids));
 	const git = deps.git ?? runGit, cli = deps.cli ?? cliCommand;
-	const herdr: HerdrRun = herdrRun;
+	const herdr = hostFor("cli");
 	const idleShells = deps.idleShells ?? ((workspace: string) => idleShellPids(herdr, workspace));
 	const workspacesOf = deps.workspaces ?? (() => herdrWorkspaces(herdr)), terminalOf = deps.terminalOf ?? (async (pane) => (await herdrPanes(herdr)).find((p) => p.pane_id === pane)?.terminal_id);
 	const every = deps.every ?? ((fn, ms) => {
