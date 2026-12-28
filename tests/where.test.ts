@@ -57,7 +57,7 @@ test("the detached server keeps routing, not the starter's pane or core identity
 
 test("only where reads process location in src", () => {
 	const src = fileURLToPath(new URL("../src/", import.meta.url)), hits: string[] = [];
-	for (const file of readdirSync(src, { recursive: true })) {
+	for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
 		if (file === "where.ts" || !/\.[cm]?[jt]s$/.test(file)) continue;
 		const code = readFileSync(join(src, file), "utf8").replace(/^\s*(?:\/\/|\/\*|\*).*$/gm, "").replace('"HERDR_PANE_ID not set"', '""');
 		if (/\b(?:HERDR_(?:PANE_ID|ENV|TAB_ID|WORKSPACE_ID)|SBCORE_ID)\b/.test(code)) hits.push(file);

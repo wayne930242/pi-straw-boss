@@ -57,7 +57,7 @@ test("the worker binding still selects Orca over core, including for an invalid 
 
 test("hostpick alone assembles terminal access and worker providers", () => {
 	const src = fileURLToPath(new URL("../src/", import.meta.url)), hits: string[] = [];
-	for (const file of readdirSync(src, { recursive: true })) {
+	for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
 		if (["hostpick.ts", "herdr.ts", "server-watch.ts"].includes(file) || !/\.[cm]?[jt]s$/.test(file)) continue;
 		const code = readFileSync(join(src, file), "utf8");
 		if (/\b(?:herdrRun|herdrCall|herdrApi|herdrWatch|herdrEvents|herdrWorld|socketRun)\b[^;]*?\bfrom\s*["'][^"']*\/(?:herdr|server-watch)\.ts["']|\bnew\s+(?:HerdrSurfaceProvider|OrcaProvider)\b/.test(code)) hits.push(file);

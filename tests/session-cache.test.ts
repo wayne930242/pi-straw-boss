@@ -30,7 +30,11 @@ test("after an install, a new pi loader in the same process gets all old factori
 			mkdirSync(dirname(file), { recursive: true });
 			const probe = `export default pi => pi.registerFlag("entry-${i}-v${version}", { type: "boolean" });`;
 			if (version > 1 && i === 0) {
-				writeFileSync(file, readFileSync(join(import.meta.dirname, "..", path)));
+				// The entry reads its host before choosing a pane factory. Ship its actual dependencies too.
+				for (const source of [path, "src/where.ts", "src/host/orca-context.ts"]) {
+					mkdirSync(dirname(join(pkg, source)), { recursive: true });
+					writeFileSync(join(pkg, source), readFileSync(join(import.meta.dirname, "..", source)));
+				}
 				writeFileSync(join(pkg, "src", "panefull.ts"), probe);
 				if (path !== released[0]) writeFileSync(join(pkg, released[0]!), probe);
 			} else writeFileSync(file, probe);
