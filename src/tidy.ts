@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { loopOver } from "./armedloop.ts";
 import { parseLinks } from "./pool/links.ts";
 import { type Named, nameWorld, wordsNaming } from "./pool/waitnames.ts";
 import type { Kit } from "./state.ts";
@@ -48,12 +51,14 @@ export function tidy({ pi, cfg, s, me, guiDir }: Kit) {
 				if (!since.has(key(r))) since.set(key(r), now);
 				return !named.has(key(r)) && (r.until !== undefined || now - since.get(key(r))! >= OLD_MS);
 			});
-			if (!done.length && !old.length && !linked.length) return false;
-			keys = [...done.map((r) => r.uid), ...old.map(key), ...linked.flatMap(({ r }) => [key(r), `link ${key(r)}`])];
+			const over = rows.filter((r) => !done.includes(r) && !named.has(key(r)) && r.wait && loopOver(join(homedir(), ".pi", "loops"), me(), r.wait, now));
+			if (!done.length && !old.length && !linked.length && !over.length) return false;
+			keys = [...done.map((r) => r.uid), ...[...old, ...over].map(key), ...linked.flatMap(({ r }) => [key(r), `link ${key(r)}`])];
 			text = ["sb: your todo list has entries to settle, once, while you wait.",
 				done.length && `Every check passed, still open: ${done.map((r) => r.name).join(", ")}. Complete them.`,
 				linked.length && `Waits in words that name work a link follows, so nobody wakes you when it ends: ${linked.slice(0, 10).map(({ r, by }) => `${r.name} → ${replacement(by)}`).join("; ")}${linked.length > 10 ? `; and ${linked.length - 10} more` : ""}. Set waitsOn to the link that fits; a wait that only mentions it ends with "only named: <why>".`,
 				old.length && `Waits in plain words, unchanged for 12 hours or past their date: ${old.map((r) => r.name).join(", ")}. Look up whether each has happened: go on with it, correct the wait, or use a link that clears itself.`,
+				over.length && `Waits on a loop that is over (expired or deleted), so nothing wakes them: ${over.map((r) => r.name).join(", ")}. Go on with each, or give it a new wait.`,
 				"Tell the boss nothing about it. If nothing stays open, wrap up as usual."].filter(Boolean).join(" ");
 			next = 0; // until it goes out, the next look may try again
 			return true;

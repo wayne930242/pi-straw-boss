@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { type MainCap, capDir, readCaps, writeCap } from '../src/capacity.ts';
@@ -145,4 +145,17 @@ test('the tidy notice names an old wait in words once, with the link that replac
 	assert.match(said, new RegExp(`#7 "Ship the page" → todo:${uid(2)}`)); assert.doesNotMatch(said, /#8/);
 	now += 25 * 3_600_000;
 	assert.equal(await look.found(), false, 'once');
+});
+
+test('a wait on a loop that expired or was deleted is named once; one that is there, or a file that does not read, is not', async () => {
+	const w = computer([]), gone = 'loop:254e8f04-84f2-4af2-b1f7-3b256156cc64', there = 'loop:354e8f04-84f2-4af2-b1f7-3b256156cc64', paused = 'loop:454e8f04-84f2-4af2-b1f7-3b256156cc64', old = 'loop:554e8f04-84f2-4af2-b1f7-3b256156cc64';
+	const loops = join(homedir(), '.pi', 'loops'), file = join(loops, `loops-${me}.json`); mkdirSync(loops, { recursive: true });
+	const tasks = [gone, there, paused, old].map((waitsOn, i) => row(7 + i, `Loop ${7 + i}`, 'pending', { waitsOn }));
+	const kit = { pi: { events: { emit() {} } }, cfg: { now: () => NOW }, guiDir: w.dir, me: () => me, s: { branch: () => [{ type: 'custom', id: 'a', parentId: null, customType: 'todo/v1', data: { v: 1, sessionId: me, tasks, nextId: 12 } }] } } as unknown as Kit;
+	try {
+		writeFileSync(file, '{"loops":'); assert.equal(await tidy(kit).found(), false);
+		writeFileSync(file, JSON.stringify({ loops: [{ waitId: there, status: 'active', expiresAt: NOW + 1 }, { waitId: paused, status: 'paused', expiresAt: NOW + 1 }, { waitId: old, status: 'active', expiresAt: NOW }] }));
+		const look = tidy(kit); assert.equal(await look.found(), true);
+		const said = look.take()!; assert.match(said, /loop that is over.*#7 "Loop 7", #10 "Loop 10"/); assert.doesNotMatch(said, /#8|#9/);
+	} finally { rmSync(file, { force: true }); }
 });
