@@ -20,7 +20,10 @@ import { gatherDead, readLedger } from "../src/revive.ts";
 import { openSuccessor, reviveMain } from "../src/reviver.ts";
 import { createSpawn } from "../src/spawn.ts";
 import { fakeClock } from "./fake-clock.ts";
-import { parkRole, recordPath } from "../src/roles.ts";
+import { loadRecord, parkRole, recordPath } from "../src/roles.ts";
+import { wakeAway } from "../src/away.ts";
+import { noteClosed } from "../src/selfwrap.ts";
+import type { Parked } from "../src/waitparking.ts";
 import { coreClient, listGate } from "../src/sbcore/client.ts";
 import { run as cli } from "../src/server/cli.ts";
 import { hostFor } from "../src/hostpick.ts";
@@ -235,6 +238,50 @@ for (const how of ["crash", "park", "missing"]) test(`${how}: a complete list wi
 	Object.assign(env.run, { core: run.core });
 	const result = await reviveMain(env, { session, reason: "back", ...(how === "park" && { parkAt: at }) });
 	assert.deepEqual([result.pane, result.main, starts], ["p2", session, 1]);
+});
+/** The server's look at a main that put itself away in core, with a launcher and a messenger that only note what they were asked. */
+function parkedInCore(f: Awaited<ReturnType<typeof fixture>>, more: Partial<Parked> = {}) {
+	const since = f.at, opened: number[] = [], told: string[] = [], failed: string[] = [];
+	parkRole(f.dir, f.file, pane, since, { session, name: "parked", cwd: f.dir, why: "later", until: Date.now() + 3_600_000 * 5, tickets: [], links: [], ...more });
+	const sweep = () => createDeadWatch({ ...f.env, root: f.env.sessionsRoot, recovering: () => false, now: Date.now, workspaces: async () => [{ workspace: "wA" }], notice: () => true,
+		log: (event, x) => { if (/fail/.test(event)) failed.push(`${event} ${(x as { why?: string }).why}`); },
+		parking: { red: () => false, answered: () => false, revive: async (_, r) => void opened.push(r.parkAt!), deliver: async (_, _to, text) => (told.push(text), { status: "sent" }) } }).sweep();
+	return { since, opened, told, failed, sweep, park: () => loadRecord(recordPath(f.dir, f.file))?.park };
+}
+test("a parked main that core brings back early is not opened again, and is welcomed once it has joined", async t => {
+	const f = await fixture(t), w = parkedInCore(f, { wake: "due" });
+	await w.sweep(); // pi runs, but has not joined: it may still be quitting
+	assert.deepEqual([w.opened, w.told], [[], []]); await assert.rejects(reviveMain(f.env, { session, reason: "due", parkAt: w.since }), /it is live/);
+	f.sessions.push({ id: session }); // the broker gives a core session no place
+	await w.sweep(); assert.deepEqual([w.opened, w.told], [[], []]);
+	const path = recordPath(f.dir, f.file), record = loadRecord(path)!;
+	writeFileSync(path, JSON.stringify({ ...record, at: Date.now(), park: { ...record.park, joined: true, joinedAt: Date.now() } }));
+	await w.sweep(); await w.sweep();
+	assert.equal(w.told.length, 1); assert.match(w.told[0]!, /you parked this conversation/); assert.deepEqual([w.opened, w.failed, w.park()], [[], [], undefined]);
+});
+test("a parked main waits without a failed attempt while core cannot answer for it, then opens once", async t => {
+	const f = await fixture(t), w = parkedInCore(f, { wake: "due" });
+	for (const state of ["lost", "starting"] as const) { f.row.state = state; await w.sweep(); }
+	const back = await f.server.silence(f.row); await w.sweep(); await w.sweep(); await back();
+	assert.deepEqual([w.opened, w.park()?.failures, w.park()?.failed], [[], undefined, undefined]);
+	f.row.state = "ended"; await w.sweep();
+	assert.deepEqual([w.opened, w.failed], [[w.since], []]);
+});
+test("a main that wrapped itself in core opens again in core from its record", async t => {
+	const f = await fixture(t), path = recordPath(f.dir, f.file), now = Date.now();
+	f.row.state = "ended"; noteClosed(f.dir, f.file, { at: now, session, name: "done", cwd: f.dir, why: "its waits ended", done: ["Write it"] }); rmSync(path);
+	assert.equal(await gatherDead({ ...f.env, root: f.env.sessionsRoot, now }).then(rows => rows.length), 0);
+	assert.equal(wakeAway(f.dir, session, { by: "tower" }, now)?.status, "asked");
+	const since = loadRecord(path)!.ended!.at;
+	f.env.sleep = async () => {
+		const row = [...f.server.rows.values()].find(r => r.id !== id && r.state === "running");
+		if (!row) return;
+		row.labels["token:sb_role"] = `${row.id}:${row.pid}:${row.started}\nmain`; f.sessions.splice(0, 1, { id: session, herdrLocation: { status: "current", paneId: `core:${row.id}` } });
+	};
+	const back = await reviveMain(f.env, { session, reason: "Resume parked conversation", parkAt: since });
+	assert.match(back.pane, /^core:/); assert.notEqual(back.pane, pane);
+	assert.equal([...f.server.rows.values()].filter(r => r.state === "running").length, 1);
+	await assert.rejects(reviveMain(f.env, { session, reason: "again", parkAt: since }), /live/);
 });
 for (const how of ["ending", "no list"]) test(`${how}: core's own main waits even when there is no visible pane`, async t => {
 	const f = await fixture(t);
