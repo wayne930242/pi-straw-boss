@@ -33,4 +33,4 @@ export function paneRows(result: CoreFacts & { panes: Pane[] }): Pane[] & CoreFa
 	if (coreRead) Object.defineProperties(panes, { coreRead: { value: coreRead }, coreRows: { value: coreRows } });
 	return panes;
 }
-export const incomplete = (rows: CoreFacts & Pane[]) => rows.coreRead !== undefined && rows.coreRead !== "ok";
+export const incomplete = (rows: Snapshot) => rows.coreRead !== undefined && rows.coreRead !== "ok";

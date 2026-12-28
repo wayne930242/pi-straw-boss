@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { incomplete } from "../sbcore/facts.ts";
 import { classifyCwd, inodeOnDisk, readCwds, type Cwd } from "../procs/cwd.ts";
 import { reap as realReap, type KillReport } from "../procs/kill.ts";
 import { killSet, type Owned, type Place, type Protect } from "../procs/killset.ts";
@@ -206,7 +207,7 @@ export function createProcs(d: ProcsDeps): Procs {
 		try {
 			panes = await d.panes();
 		} catch { /* unknown */ }
-		if (!Array.isArray(panes)) return { roots: [], unknown: true };
+		if (!Array.isArray(panes) || incomplete(panes)) return { roots: [], unknown: true };
 		const roots: string[] = [];
 		let unknown = false, looked: boolean | undefined;
 		for (const p of panes) {
