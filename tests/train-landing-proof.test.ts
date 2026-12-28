@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { sameCargo } from "../src/server/carkeep.ts";
 import { gateDeps, type GateFile, runGate } from "../src/server/traingate.ts";
 import { writeBoard, writeEnd, type Writer } from "../src/train/board.ts";
 import { plainCar, stateLine, validateCarFile, wholeCar } from "../src/train/cars.ts";
 import { validateStep } from "../src/train/spec.ts";
-import { buildBoard, freezeStep, type Row } from "../src/trainboard.ts";
+import { buildBoard, freezeStep, type Row, stepFile } from "../src/trainboard.ts";
 import { frozenText, specHash } from "../src/trainguard.ts";
 import { carWorld, type CarWorld, COORD, git, INTEG, repo, TRAIN } from "./train-car-rig.ts";
 import { trainCar } from "../src/traincar.ts";
@@ -223,6 +224,17 @@ test("a second receipt cannot hide the first train's deployment from a no-releas
 	await w.integ.set({ state: "landed", car, fields: { commit, version } });
 });
 
+test("a restart resend keeps every previous receipt except the new train, until the car ends", async () => {
+	const { w, head } = await riding([]), current = w.book.viewOf(project, app, head)!.file;
+	const old = structuredClone(current), first = "2026-11-06-a", second = "2026-11-06-b";
+	old.priorTrains = [first, CODE]; old.states[0]!.train = second;
+	const prior = { project, key: head, file: old }, next = { file: structuredClone(current) };
+	sameCargo(next, prior, w.now()); sameCargo(next, prior, w.now());
+	assert.deepEqual(next.file.priorTrains, [first, second]);
+	sameCargo({ file: current }, { ...prior, endedAt: when(w) }, w.now());
+	assert.equal(current.priorTrains, undefined);
+});
+
 test("a unique step accepts the qualified name only for the right train", async () => {
 	const { w, land } = await riding([], "carrier");
 	publish(w, [verify(1, "ws01", version, { kind: "deploy" })]);
@@ -256,6 +268,24 @@ for (const scenario of ["no target on rollback", "dropped target", "no required 
 	const round = scenario === "dropped target" ? 2 : 1;
 	publish(w, [rollback, verify(2, "ws01", version, { kind: "deploy", round }), verify(3, "ws01", version, { round })]);
 	await land();
+});
+
+for (const file of ["missing", "overwritten"]) test(`a frozen rollback spec that is ${file} cannot move its gate to a different target`, async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	const rows = [verify(1, "ws04", version, { kind: "rollback" }), verify(2, "ws04"), verify(3, "ws01")];
+	publish(w, rows);
+	if (file === "missing") unlinkSync(stepFile(w.stateDir, project, CODE, 1));
+	else {
+		const gate = gatePath(w, 1), ran = verify(1, "ws01", version, { kind: "rollback" });
+		writeFileSync(gate, JSON.stringify({ ...JSON.parse(readFileSync(gate, "utf8")), spec: specHash(ran.metadata!.sb as Json) }));
+	}
+	await assert.rejects(land(), /rollback/); untouched();
+});
+
+test("a deploy row alone cannot legitimize a mistyped rollback target", async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	publish(w, [verify(1, "ws1", version, { kind: "deploy" }), verify(2, "ws01"), verify(3, "ws1", version, { kind: "rollback" })]);
+	await assert.rejects(land(), /rollback/); untouched();
 });
 
 for (const round of [1, 2]) for (const edit of [false, true]) test(`rollback ${edit ? "edited after run" : "with unknown target"} blocks a read-back in round ${round}`, async () => {

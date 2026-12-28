@@ -55,10 +55,9 @@ function rollbackTarget(stateDir: string, board: Board, step: BoardStep, gate: G
 	let target = step.holds?.target;
 	if (gate) {
 		const read = readJsonFile(stepFile(stateDir, board.project, board.code, step.id), MAX_SPEC_BYTES);
-		if (read.ok && isObject(read.value) && specHash(read.value) === gate.spec) {
-			const spec = read.value.spec;
-			target = isObject(spec) && isObject(spec.holds) && typeof spec.holds.target === "string" ? spec.holds.target : undefined;
-		}
+		if (!read.ok || !isObject(read.value) || specHash(read.value) !== gate.spec) return undefined;
+		const spec = read.value.spec;
+		target = isObject(spec) && isObject(spec.holds) && typeof spec.holds.target === "string" ? spec.holds.target : undefined;
 	}
 	return known.has(target) ? target : undefined;
 }
@@ -133,7 +132,7 @@ export function checkDeployment(stateDir: string, project: string, code: string,
 		}
 	}
 	if (!board || !targets.length) return;
-	const known = new Set(board.steps.filter(s => s.kind === "deploy" || s.kind === "deploy-verify").map(s => s.holds?.target));
+	const known = new Set([...targets, ...board.steps.filter(s => s.kind === "deploy-verify").map(s => s.holds?.target)]);
 	const steps = board.steps.map(step => {
 		if (step.kind !== "rollback" || version === undefined) return step;
 		const target = rollbackTarget(stateDir, board, step, gates.get(step.id), known);
