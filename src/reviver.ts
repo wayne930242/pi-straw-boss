@@ -4,7 +4,7 @@ import { deliverPark } from './parkdelivery.ts';
 import { alive } from "./remote.ts";
 import { readTrain } from "./train/archive.ts";
 import { boardState } from "./train/board.ts";
-import { createTab, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
+import { createTab, HerdrError, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
 import { processReader } from "./terminal/herdr-processes.ts";
 import { mainFlags, recordedLaunch } from "./host/main-launch.ts";
@@ -133,7 +133,10 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			: await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
-			if (restore) await run(["pane", "restore", paneId, row.session, row.file]);
+			if (restore) await run(["pane", "restore", paneId, row.session, row.file]).catch(error => {
+				if (error instanceof HerdrError && error.code === "not_sent") throw new ReviveRefused(error.message);
+				throw error;
+			});
 			else {
 				await report(run, "pane", paneId, { sb_open_main: "1", [REVIVE_TOKEN]: keyOf(row.file), ...(row.openedBy ? { sb_opened_by: row.openedBy } : {}), ...(train ? { sb_train: trainToken(train) } : {}), ...(!train && row.record.duty && !sessionNotes(row.file).duty ? { sb_open_duty: row.record.duty } : {}) });
 				// pi restores the session's own name under --session, so no --name is given.

@@ -11,7 +11,7 @@ import { createRescue } from "../src/host/rescue.ts";
 import { opener } from "../src/opener.ts";
 import { runPool } from "../src/pool/cli.ts";
 import { postItem, findItem, updateItem } from "../src/pool/store.ts";
-import { gatherDead } from "../src/revive.ts";
+import { gatherDead, readLedger } from "../src/revive.ts";
 import { reviveMain } from "../src/reviver.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient } from "../src/sbcore/client.ts";
@@ -215,12 +215,25 @@ test("a core becoming unavailable between direct looks wins over restore", async
 	await assert.rejects(f.revive(), /restoring/); assert.equal(lists, 2);
 	assert.ok(f.calls.every(c => c[1] === "list"));
 });
-test("restore not_sent never falls back to Herdr or ends the original", async t => {
-	const f = await fixture(t); f.row.state = "stuck";
+for (const how of ["not_sent", "already running", "timeout"]) test(`restore ${how}: count only an actual attempt, never fall back or end the original`, async t => {
+	const f = await fixture(t); restoring(f);
 	const run = f.env.run;
-	f.env.run = async args => { if (args[1] === "restore") throw new HerdrError("not_sent", "not_sent"); return run(args); };
-	await assert.rejects(f.revive(), /not_sent/); assert.ok(f.calls.every(c => c[1] === "list"));
-	assert.equal(f.server.rows.get(id)?.state, "stuck");
+	f.env.run = async args => {
+		if (args[1] === "restore") {
+			if (how === "already running") await run.core!.request({ op: "restore", id });
+			else throw new HerdrError(how, how);
+		}
+		return run(args);
+	};
+	await assert.rejects(f.revive(), /not_sent|already running|timeout|not available/);
+	assert.ok(f.calls.every(c => c[1] === "list"));
+	assert.equal(f.server.rows.get(id)?.state, how === "already running" ? "running" : "stuck");
+	assert.equal(readLedger(f.dir, f.file).attempts.length, how === "timeout" ? 1 : 0);
+	if (how === "not_sent") { f.env.run = run; assert.equal((await f.revive()).pane, pane); }
+});
+test("a failed connection cannot have sent restore", async t => {
+	const f = await fixture(t); await f.server.away();
+	await assert.rejects(f.env.run.core!.request({ op: "restore", id }), { code: "not_sent" });
 });
 for (const changed of ["partial", "running", "no resume", "id", "file", "duplicate"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
 	const f = await fixture(t); f.row.state = "stuck";

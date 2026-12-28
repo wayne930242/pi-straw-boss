@@ -196,6 +196,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (!visible(s)) throw missing(pane);
 		const row = project(s);
 		if (method === "pane.restore") {
+			if (s.state === "running") throw new HerdrError("not_sent", `sbcore: ${pane} is already running`);
 			if (partial(list) || s.state !== "stuck" || !s.resume) throw unsupported("restore without a complete list and a stuck session with a resume command");
 			const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4];
 			const mine = identity(s);
