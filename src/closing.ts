@@ -11,6 +11,7 @@ export const RETIRE_WAIT_MS = EXIT_POLLS * 500 + 15_000; // afterExit plus shutd
  * the wait runs in node (pi runs on node there; a Bun-built pi would read `-e` as its own flag, so sh stays the waiter elsewhere).
  */
 export const afterExit = (pid: number, args: string[]) => {
+	if (args.some(arg => arg.startsWith("core:"))) return;
 	// Both programs are found by absolute path (a `herdr.exe` or `sh` in the project folder is never run); one that is not found throws ExeNotFound, which the caller's catch reports.
 	const herdr = resolveExe(process.env.HERDR_BIN_PATH || "herdr");
 	const sh = `i=0; while kill -0 ${pid} 2>/dev/null && [ $i -lt ${EXIT_POLLS} ]; do sleep 0.5; i=$((i+1)); done; exec "$0" "$@"`;

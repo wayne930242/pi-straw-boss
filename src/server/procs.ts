@@ -8,6 +8,7 @@ import { type Began, sameBegan } from "../procs/proc.ts";
 import { baseName, descendants, identOf, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
 import { beganOf, birthsFor, sameNow, startOf, type StartReads } from "../startof.ts";
+import type { CoreFacts } from "../sbcore/facts.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
 
@@ -577,7 +578,10 @@ export async function protectedSet(table: readonly Proc[], { run, readProcesses,
 	if (run) {
 		try {
 			const infoFor = processReader({ run, readProcesses });
-			const listed = (JSON.parse(await run(["pane", "list"])) as { result?: { panes?: { pane_id: string }[] } }).result?.panes ?? [];
+			const { result } = JSON.parse(await run(["pane", "list"])) as { result?: CoreFacts & { panes?: { pane_id: string }[] } };
+			if ((run.core || result?.coreRead) && result?.coreRead !== "ok") throw new ProcsRefusal("core did not return a complete list; nothing was signalled");
+			for (const pid of result?.corePids ?? []) if (pid > 0) out.push({ pid, why: "core", tree: true });
+			const listed = result?.panes ?? [];
 			// A slow pane holds only its own slot. Keep the listing order and wait for every
 			// answer before judging a hello or a reap. Only the socket reader fans out, never the CLI.
 			const answers = listed.map((): Protect[] => []);
@@ -595,7 +599,9 @@ export async function protectedSet(table: readonly Proc[], { run, readProcesses,
 			}
 			await Promise.all(Array.from({ length: Math.min(listed.length, readProcesses ? PANE_READS : 1) }, worker));
 			for (const row of answers) for (const protection of row) out.push(protection);
-		} catch { /* Herdr does not answer */ }
+		} catch (error) {
+			if (run.core || error instanceof ProcsRefusal) throw error;
+		}
 	}
 	return out;
 }

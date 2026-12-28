@@ -62,7 +62,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
 					if (r.record.park) continue;
-					if (r.verdict.state === "restoring" && !d.recovering()) {
+					if (r.verdict.state === "restoring" && !r.waitingCore && (r.stuck || !d.recovering())) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);
 						seen.set(r.file, was ? { first: was.first, looks: was.looks + 1 } : { first: now, looks: 1 });

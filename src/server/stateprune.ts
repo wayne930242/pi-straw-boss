@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { boardPath, boardState, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import type { TrainId } from "../trainrole.ts";
 import { STALE_MS } from "../dead.ts";
+import { incomplete } from "../sbcore/facts.ts";
 import type { Pane, Session, Workspace } from "../herdr.ts";
 import { integrationOff } from "../trainswitch.ts";
 import { idOfName, reviveDir, sessionHeader } from "../revive.ts";
@@ -90,6 +91,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	const { value: ps } = p, { value: ws } = w, { value: sessions } = s;
 	if (!Array.isArray(ps) || ps.some((x) => typeof x?.pane_id !== "string" || !x.pane_id) || !Array.isArray(ws) || ws.some((x) => typeof x?.workspace_id !== "string" || !x.workspace_id)) return fail("Herdr returned an invalid snapshot");
 	if (!Array.isArray(sessions) || sessions.some((x) => typeof x?.id !== "string" || !x.id)) return fail("broker returned an invalid snapshot");
+	if (incomplete(ps)) return fail("core did not return a complete list");
 	if (d.skip?.()) return fail("server is leaving");
 	const now = d.now(), { slot } = d, root = slot.stateDir;
 	const attempt = (kind: Kind, fn: () => void) => {

@@ -20,6 +20,7 @@ export const LIVE_MS = 60_000, STALE_MS = 24 * 3600_000, CONFIRM_MS = 60_000, LO
 
 export interface DeadFacts {
 	now: number;
+	core?: "running" | "waiting" | "stuck" | "ended";
 	/** The session's role record, or undefined when there is none. */
 	record?: Pick<RoleRecord, "role" | "ended" | "handedOver">;
 	/** Why the record or its file proves nothing (revive.ts `fileRefusal`). */
@@ -41,8 +42,14 @@ export function classify(f: DeadFacts): DeadVerdict {
 	if (!f.record) return { state: "closed", reason: "no role record: it was closed on purpose, or never was a main" };
 	if (f.invalid) return { state: "invalid", reason: f.invalid };
 	if (f.mtimeMs === undefined) return { state: "invalid", reason: "its session file is gone" };
+	if (f.core === "waiting") return { state: "restoring", reason: "waiting for core to finish recovery and return a complete list" };
+	if (f.core === "running") return { state: "live", reason: "core runs this session" };
 	if (f.held) return { state: "live", reason: "a pane runs its session file" };
 	if (f.listed) return { state: "live", reason: "the broker lists its session" };
+	if (f.core === "stuck" && !f.record.handedOver && f.record.ended?.reason !== "parked") {
+		if (f.seen && (f.seen.looks < LOOKS - 1 || f.now - f.seen.first < CONFIRM_MS)) return { state: "restoring", reason: "confirming a stuck core session" };
+		return { state: "dead", how: "crash", reason: "core stopped retrying; restore this session in place" };
+	}
 	if (f.record.ended?.reason === 'parked' && !f.record.handedOver) return f.recovering ? { state: 'restoring', reason: 'Herdr is restoring its panes' } : { state: 'quit', reason: 'parked until the server wakes it' };
 	if (f.now - f.mtimeMs < LIVE_MS) return { state: "live", reason: "its session file moved in the last minute" };
 	const handed = f.record.handedOver;

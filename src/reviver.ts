@@ -1,3 +1,4 @@
+import { inCore } from "./sbcore/ids.ts";
 import { randomUUID } from "node:crypto";
 import { deliverPark } from './parkdelivery.ts';
 import { alive } from "./remote.ts";
@@ -126,13 +127,20 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
 		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
-		const { tabId, paneId } = await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
+		if (again.record.pane !== row.record.pane) throw new ReviveRefused("the recorded pane changed");
+		const restore = inCore(again.record.pane);
+		if (restore && !again.stuck) throw new ReviveRefused("this core session is not stuck; never reopen it in Herdr");
+		const { tabId, paneId } = restore ? { tabId: row.record.tab, paneId: row.record.pane }
+			: await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
-			await report(run, "pane", paneId, { sb_open_main: "1", [REVIVE_TOKEN]: keyOf(row.file), ...(row.openedBy ? { sb_opened_by: row.openedBy } : {}), ...(train ? { sb_train: trainToken(train) } : {}), ...(!train && row.record.duty && !sessionNotes(row.file).duty ? { sb_open_duty: row.record.duty } : {}) });
-			// pi restores the session's own name under --session, so no --name is given.
-			const flags = train ? [] : restartFlags(env.stateDir, row.session, row.kind);
-			await startPi(run, sleep, `revive-${randomUUID().slice(0, 8)}`, paneId, [...flags, "--session", row.file]);
+			if (restore) await run(["pane", "restore", paneId, row.session, row.file]);
+			else {
+				await report(run, "pane", paneId, { sb_open_main: "1", [REVIVE_TOKEN]: keyOf(row.file), ...(row.openedBy ? { sb_opened_by: row.openedBy } : {}), ...(train ? { sb_train: trainToken(train) } : {}), ...(!train && row.record.duty && !sessionNotes(row.file).duty ? { sb_open_duty: row.record.duty } : {}) });
+				// pi restores the session's own name under --session, so no --name is given.
+				const flags = train ? [] : restartFlags(env.stateDir, row.session, row.kind);
+				await startPi(run, sleep, `revive-${randomUUID().slice(0, 8)}`, paneId, [...flags, "--session", row.file]);
+			}
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
 				const tokens = (await panes(run, workspace.workspace_id)).find((p) => p.pane_id === paneId)?.tokens;
@@ -156,7 +164,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			const closedOld = await closeOldTab(env, row, paneId).catch(() => undefined);
 			return { tab: tabId, pane: paneId, main: main.id, file: row.file, ...(row.name ? { name: row.name } : {}), ...(row.kind ? { kind: row.kind } : {}), ...(train ? { train } : {}), ...(row.openedBy ? { openedBy: row.openedBy } : {}), ...(closedOld ? { closedOld } : {}) };
 		} catch (error) {
-			await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
+			if (!restore) await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
 			if (!parking && !(error instanceof ReviveRefused)) attempt("failed", { error: (error as Error).message.slice(0, 300) });
 			throw error;
 		}

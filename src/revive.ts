@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { classify, type DeadState, type DeadVerdict } from "./dead.ts";
+import { incomplete, type CoreFacts } from "./sbcore/facts.ts";
+import { inCore } from "./sbcore/ids.ts";
+import { classify, type DeadFacts, type DeadState, type DeadVerdict } from "./dead.ts";
 import { type CoordinatorDuty, isCoordinatorDuty, isLongLived, type MainKind } from "./duty.ts";
 import { type HerdrRun, type Pane, panes, type Session } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
@@ -217,6 +219,8 @@ const countText = (c: OrphanCount) => {
 };
 
 export interface DeadRow {
+	stuck?: boolean;
+	waitingCore?: boolean;
 	session: string;
 	file: string;
 	record: RoleRecord & { file: string };
@@ -251,7 +255,7 @@ export interface GatherDeps {
 	/** Read the name and kind of every row's session file (a call that names one by name), not only of the rows that are not live (the sweep). */
 	allNotes?: boolean;
 	/** The panes and sessions read once by the caller, when it has them. */
-	panes?: Pane[];
+	panes?: Pane[] & CoreFacts;
 	sessionList?: Session[];
 }
 /** The mains and trains with a role record (of one workspace), classified (dead.ts). Towers are left out: one comes back by itself. */
@@ -265,13 +269,19 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		try { mtimeMs = statSync(file).mtimeMs; } catch { /* gone */ }
 		const invalid = mtimeMs === undefined ? undefined : fileRefusal(file, { root: d.root, ...(d.checkout ? { checkout: d.checkout } : {}) });
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
-		const seen = d.seen?.(file);
-		const verdict = classify({ now: d.now, record, ...(invalid ? { invalid } : {}), ...(mtimeMs !== undefined ? { mtimeMs } : {}), held: !!held, listed: !!listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) });
+		const seen = d.seen?.(file), own = inCore(record.pane);
+		const here = ps.coreRows?.find(r => r.pane === record.pane);
+		const twin = ps.coreRows?.some(r => r !== here && (r.file === file || r.session === session || r.session === file));
+		const core: DeadFacts["core"] = incomplete(ps) || (own && !ps.coreRead) ? "waiting"
+			: twin ? "running" : !own ? undefined : !here ? "ended"
+			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";
+		const verdict = classify({ now: d.now, record, core, invalid, mtimeMs, held: !!held, listed: !!listed, recovering: !own && Boolean(d.recovering), seen });
 		const notes = !d.allNotes && record.park ? { name: record.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
 		try { board = (JSON.parse(readFileSync(join(d.stateDir, "capacity", `${session}.json`), "utf8")) as { line?: { now?: unknown } }).line?.now as string | undefined; } catch { /* none */ }
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
+			...(core === "stuck" && { stuck: true }), ...(core === "waiting" && { waitingCore: true }),
 			session, file, record, verdict, ...(record.park && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
@@ -305,7 +315,7 @@ export const revivedText = (d: { tab: string; main: string; name?: string; kind?
 
 /** The `main_died` notice a confirmed death puts on the tower's queue (§3): code-written facts only. */
 export const diedText = (r: DeadRow, now: number) =>
-	`main_died: ${rowLine(r, now)}. Decide whether to revive it: boss_revive_main {action: "revive", session: "${r.session}", reason}. It comes back as the same session in a new tab, with its role, kind, name, board, todos, and waits; ${r.orphans && (r.orphans.finished || r.orphans.pings || r.orphans.open) ? "it picks up its subagents itself. " : ""}Leave it when the boss closed it on purpose or its work is done, and say why in your handoff note.`;
+	`main_died: ${rowLine(r, now)}. Decide whether to revive it: boss_revive_main {action: "revive", session: "${r.session}", reason}. It comes back as the same session ${r.stuck ? "in place" : "in a new tab"}, with its role, kind, name, board, todos, and waits; ${r.orphans && (r.orphans.finished || r.orphans.pings || r.orphans.open) ? "it picks up its subagents itself. " : ""}Leave it when the boss closed it on purpose or its work is done, and say why in your handoff note.`;
 
 /** States a run may revive. A `quit` one only when a request names it (the tool's description says so). */
 export const REVIVABLE: readonly DeadState[] = ["dead", "quit"];
