@@ -86,3 +86,10 @@ test("what flies: a slip nobody answered and a car that rides, by the todo whoev
 	assert.equal(await of(undefined), undefined);
 	assert.deepEqual(await of([{ from: "coord", app: "web", branch: "x", head: head("e"), tickets: ["T-1"], at: T, unread: true }]), [{ todos: [], tickets: ["T-1"] }], "how it ended is not known: it may still ride");
 });
+
+test("park-links refuses a pause that would drop a wait with a teammate's device; a report's question about its links closes nothing, so it is not refused", async () => {
+	const dir = towerDir(slot, "w1"); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "out", kind: "wait", team: "t1", device: "d1", label: "box", short: "d1", owner: "", what: "x", text: "", since: T, at: T, state: "taken", wait: "w1", raiser: { id: "s-1", name: "me" } }] }));
+	const ask = async (more: object = {}, session = "s-1") => (await claimsReply({ slot, cars: () => [] }, { cmd: "park-links", sessions: [session], links: [], ...more } as never))!.refusal;
+	assert.match(String(await ask()), /L1/); assert.equal(await ask({ box: true }), undefined); assert.equal(await ask({}, "s-2"), undefined);
+});

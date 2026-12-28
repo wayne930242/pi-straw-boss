@@ -163,6 +163,8 @@ test('a parked row uses the page language and local time for the wait, recovery 
 	assert.match(render('en', { ...parked, status: 'failed', unserved: true, command: 'pi --session demo' }), /workspace\. Check/);
 	assert.match(render('zh-TW', parked), /已要求喚醒.*24 小時.*重啟/);
 	assert.match(render('zh-TW', { ...parked, status: 'red' }), /紅燈/);
+	assert.match(render('en', { ...parked, status: 'waiting', overdue: NOW }), /CI Overdue: it should have reopened at/); assert.doesNotMatch(render('en', { ...parked, status: 'waiting', overdue: NOW }), /until/);
+	assert.match(render('zh-TW', { ...parked, status: 'red', overdue: NOW, critical: true }), /已逾時.*記憶體嚴重不足/);
 	assert.match(render('zh-TW', { ...parked, status: 'failed', command: 'pi --session demo', error: 'problem' }), /重開失敗.*problem.*pi --session demo/);
 });
 
@@ -177,6 +179,29 @@ test('a parked row wakes its own session, never sending a progress question', as
 	assert.equal(btn.textContent, 'Wake now');
 	btn.click(); await until(() => posts.length, 'wake requested');
 	assert.deepEqual(posts, [['board/wake', { session: 'sleeping' }]]);
+});
+
+test('put-away mains are one folded line at the end of the board; opened by project, a name reads its file and wakes with his words', async () => {
+	reset();
+	const posts: [string, Record<string, unknown>][] = [], look = { kind: 'parked', session: 'p1', name: 'main 1', waits: ['ticket:MP-1'], todos: [{ id: 2, subject: 'Release <b>it</b>', status: 'pending' }], answer: 'The draft is ready.', file: '/s/p1.jsonl' };
+	io.post = async (path, body) => (posts.push([path, body]), { ok: true, status: 200, body: path === 'board/look' ? { look } as never : {} });
+	const at = (n: number, project = 'api') => ({ kind: 'parked' as const, state: 'waits' as const, session: `p${n}`, agent: `p${n}`, name: `main ${n}`, project, workspace: 'wA', since: NOW - HOUR, why: `wait ${n}`, until: NOW + n * HOUR, status: 'waiting' as const });
+	const away = { rows: [...Array.from({ length: 29 }, (_, i) => at(i + 1)), at(30, 'web')], needs: [], closed: [{ kind: 'closed' as const, session: 'c1', name: 'done one', project: 'api', workspace: 'wA', at: NOW - HOUR, why: 'done' }], room: 2, next: NOW + HOUR };
+	const plain = box(), b = box(), kids = (x: El) => x.querySelector('.board-rows')!.querySelectorAll('.board-items').length;
+	fillBoard(plain as never, net()); fillBoard(b as never, { ...net(), away } as never);
+	assert.equal(kids(b), kids(plain) + 1); const fold = () => b.querySelector('[data-away="away"]') as El;
+	assert.match(fold().textContent, /^Put away: 30 · next .* · 2 waiting for room \(device red\)$/);
+	const open = (el: El) => { el.setAttribute('open', ''); el.dispatchEvent({ type: 'toggle' }); };
+	open(fold()); assert.deepEqual(fold().querySelectorAll('h4').map(x => x.textContent), ['api (29)', 'web (1)']); assert.match(fold().textContent, /Closed by themselves: 1$/); assert.doesNotMatch(fold().textContent, /done one/);
+	assert.deepEqual(posts, []); open(b.querySelector('[data-away="p1"]') as El);
+	await until(() => /The draft is ready/.test(fold().textContent), 'the look'); assert.deepEqual(posts, [['board/look', { session: 'p1' }]]);
+	assert.match(fold().textContent, /ticket:MP-1.*#2 Release <b>it<\/b>.*p1 · \/s\/p1\.jsonl/);
+	const words = b.querySelector('.away-words') as El & { value: string; oninput(): void }; words.value = 'Answer the review'; words.oninput();
+	page.activeElement = words; fillBoard(b as never, { ...net(), away: { ...away, room: 3 } } as never); assert.equal(b.querySelector('.away-words'), words, 'a reading does not take the box he types in');
+	page.activeElement = undefined; fillBoard(b as never, { ...net(), away: { ...away, room: 3 } } as never); assert.match(fold().textContent, /3 waiting for room/); assert.equal((b.querySelector('.away-words') as typeof words).value, 'Answer the review');
+	(b.querySelector('[data-away="p1"] .board-wake') as El).click(); (b.querySelector('[data-away="p1"] .board-wake') as El).click();
+	await until(() => posts.length > 1, 'the wake'); assert.deepEqual(posts.slice(1), [['board/wake', { session: 'p1', text: 'Answer the review' }]]);
+	const { prefs } = await import('../gui/prefs.ts'); prefs.set('away', false);
 });
 
 test("Ask progress is on live mains only; it posts the exact prompt to the main's input, then reads Asked and cannot be pressed for 60 seconds", async () => {

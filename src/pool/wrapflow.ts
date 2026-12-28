@@ -21,6 +21,8 @@ export type WrapRequest = { mode: WrapMode; summary?: string; command: true; bac
 	| { mode?: WrapMode; summary: string; command?: never; backlog?: string };
 export interface WrapDelivery {
 	cars?: string[];
+	/** sb wraps a finished tab by itself (selfwrap.ts): why, and the todos it closed. */
+	own?: { why: string; done: string[] };
 	lead?: true;
 	verify(): Promise<void>;
 	accepted(): void;
@@ -43,7 +45,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 	const { pi, cfg, guiDir, me, s } = kit;
 	const read = wrapReader(kit);
 	let askingPool: Promise<void> | undefined;
-	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal, handoff?: Pick<WrapDelivery, 'cars' | 'verify'>, afterAnswer?: AfterAnswer) => {
+	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal, handoff?: Pick<WrapDelivery, 'cars' | 'own' | 'verify'>, afterAnswer?: AfterAnswer) => {
 		const { mode, backlog, command, summary } = request;
 		const retry = command ? "run /boss wrap again" : "call boss_wrap again";
 		if (mode !== undefined && (mode !== "save" && mode !== "leave" || backlog !== undefined)) throw new Error("mode must be save or leave, without backlog");
@@ -148,7 +150,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			try { await verify(); } catch (error) { if (handoff) throw error; missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
 			if (!missing) return commit(async () => {
 				if (afterAnswer) await verify();
-				return d.finish(report, false, false, initial.notes, { ...(handoff ? { cars: handoff.cars } : { lead: true as const }), saved: "", verify, accepted() {} });
+				return d.finish(report, false, false, initial.notes, { ...(handoff ? { cars: handoff.cars, own: handoff.own } : { lead: true as const }), saved: "", verify, accepted() {} });
 			});
 			check();
 		}

@@ -2,6 +2,9 @@ import type { BoardItem, Count } from "./board.ts";
 import { safeSession } from "./board.ts";
 import { NOTE, readBoard, type BoardReadInput } from "./boardread.ts";
 import { capDir } from "./capacity.ts";
+import { dirname } from "node:path";
+import { lookAway } from "./away.ts";
+import { awaySection } from "./parkboard.ts";
 import type { AllyBoard } from "./link/holdertypes.ts";
 import { linesSection } from "./lineboard.ts";
 import { ownTickets } from "./ticketindex.ts";
@@ -37,7 +40,12 @@ function compact(details: { note: string; local?: unknown[]; remote?: { entries:
 
 interface Extras { towers(): Promise<unknown>; threads?(): Promise<unknown[] | undefined> }
 export async function boardResult(input: BoardReadInput, args: Record<string, unknown>, extras: Extras) {
-	if (args.only === "waits" || typeof args.wait === "string") return json(await readBoard({ ...input, only: "waits", ...(typeof args.wait === "string" && { wait: args.wait }) }));
+	const dir = dirname(input.dir);
+	if (args.only === "waits" || typeof args.wait === "string") {
+		const board = await readBoard({ ...input, only: "waits", ...(typeof args.wait === "string" && { wait: args.wait }) }), ours = typeof args.wait !== "string" && input.device === undefined && input.scope !== "remote" && !input.link.remoteScope();
+		const away = ours && awaySection(dir, input.now, new Set(input.net.sessions.map(s => s.id)), { name: term(args, "name"), repo: term(args, "repo") });
+		return json(away ? { ...board, away } : board);
+	}
 	const only = args.only, peer = input.device !== undefined || input.scope === "remote";
 	if (only !== undefined && (typeof only !== "string" || !sections.includes(only))) throw new Error(`only: waits or ${sections.join(", ")}`);
 	if (only === "towers") return json({ note: NOTE, ...(!peer && { towers: await extras.towers() }) });
@@ -48,7 +56,7 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 	if (level !== "list" && level !== "query" && level !== "detail") throw new Error("level: list, query or detail");
 	if (!only && level === "detail" && !name) throw new Error("detail needs a main name, handle or session id; or use thread, wait or only");
 	if (!only && level === "list" && (name || topic || repo)) throw new Error("Use level query to filter mains, or detail with name for one main");
-	const board = await readBoard({ ...input, selectors: level === "query" && repo ? "repos" : "rows" });
+	const board = await readBoard({ ...input, selectors: level === "query" && repo ? "repos" : "rows", every: level !== "list" });
 	if (typeof only === "string") {
 		if (only === 'capacity') return json({note:NOTE,...(!peer && {capacity:{...board.capacity,...(board.held && {held:board.held} || {}),...(board.holds && {holds:board.holds} || {})}}),...(board.remote && {remote:board.remote.map(p=>({device:p.device,capacity:{...p.capacity,...(p.heldBy && {held:p.heldBy}),...(p.holds && {holds:p.holds})}}))})});
 		return json({ note: NOTE, ...(Object.hasOwn(board, only) && { [only]: board[only] }) });
@@ -66,10 +74,21 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 	const local = board.local?.filter(r => match(r));
 	const remote = board.remote?.map(({ entries, origin, team, device, online, boardSecondsAgo,poolList }) => ({ origin, team, device, online, boardSecondsAgo,...(!input.link.remoteScope() && {pool:poolList??'unknown'}), entries: entries.filter(e => match({ main: e.main, items: e.items }, e.id)) })).filter(p => level === "list" || p.entries.length);
 	if (level === "detail") {
+		// A put-away main, or a tab that closed by itself: what it last said, its todos and its file, for its own workspace's tower and the head. A plain main reads of it what it reads of a live one: the row.
+		if ((input.readerTower || input.head) && !remote?.length && !input.link.remoteScope() && !peer && (!local?.length || local.length === 1 && local[0]!.state === "parked")) {
+			const who = local?.[0]?.session ?? String(args.name);
+			try {
+				const look = lookAway(dir, who, input.now, input.head ? undefined : input.workspace ?? "");
+				if (look) return json({ note: NOTE, away: look });
+			} catch (error) {
+				if (!local?.length) throw error;
+				return json({ note: NOTE, local, refused: (error as Error).message });
+			}
+		}
 		const n = (local?.length ?? 0) + (remote?.reduce((sum, p) => sum + p.entries.length, 0) ?? 0);
 		if (n !== 1) throw new Error(n ? "Ambiguous main: query its name, then use its session id or device and handle" : "No matching main in scope");
 		return json({ note: NOTE, ...(local?.length && { local }), ...(remote?.length && { remote }) });
 	}
-	const counts = level === 'list' && {...(board.poolCounts as object),waits:board.waits?.length ?? 0};
+	const counts = level === 'list' && {...(board.poolCounts as object),waits:board.waits?.length ?? 0,...(board.away ? {away:board.away} : {})};
 	return compact({ note: NOTE, ...(local && { local: local.map(summary) }), ...(remote && { remote: remote.map(p => ({ ...p, entries: p.entries.map(({ items: _items, ...e }) => e) })) }), ...(counts && { counts,...(board.pool && {pool:board.pool as unknown[]} || {}),waits:board.waits ?? [] }) });
 }

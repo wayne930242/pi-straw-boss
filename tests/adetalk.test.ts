@@ -36,7 +36,7 @@ function log(items: Item[], whole: Record<string, Item> = {}) {
 	return { chat, at, asked, cls, rows: () => cls("act"), open: (row: El) => (row.setAttribute("open", ""), row.dispatchEvent({ type: "toggle" })) };
 }
 
-test("a tool call is one line: what it did, on what, and how it ended; a failed one is open", () => {
+test("a tool call is one line: what it did, on what, and how it ended; a failed one stays shut and says so in the error's colour", () => {
 	mode("ade");
 	const w = log([call("1", "bash", "npm test"), result("1"), call("2", "read", "src/a.ts"), call("3", "bash", "npm run x"), result("3", { isError: true }), call("4", "web_search", "pi"), result("4", { at: later(90_000) })]);
 	const line = (row: El) => row.kids.filter((k): k is El => k instanceof El && k.tag === "summary")[0]!.children.map((k) => k.textContent);
@@ -46,7 +46,9 @@ test("a tool call is one line: what it did, on what, and how it ended; a failed 
 		[m.ade_run(), "npm run x", `${m.ade_failed()} · ${m.ade_seconds({ n: "4.2" })}`],
 		["web_search", "pi", `${m.ade_done()} · ${m.ade_minutes({ n: "2" })}`],
 	]);
-	assert.deepEqual(w.rows().map((r) => r.hasAttribute("open")), [false, false, true, false]);
+	assert.deepEqual(w.rows().map((r) => r.hasAttribute("open")), [false, false, false, false]);
+	assert.deepEqual(w.rows().map((r) => (r.kids[0] as El).dataset.mark), ["done", "working", "error", "done"]);
+	assert.match(readFileSync(new URL("../gui/adetalk.css", import.meta.url), "utf8"), /summary\[data-mark="error"\] > small \{[^}]*color: var\(--err\)/);
 });
 
 test("the time is said only when it is one call's own", () => {
@@ -350,10 +352,12 @@ test("T4: when one call of several gets its result, the rows he opened stay open
 		w.chat.apply({ key: "a1", items: [result("3", { text: "came late" })] });
 		assert.deepEqual([open(), row("3").textContent.includes("came late"), w.rows().length], [[true, false, true, false], true, 4], `${name}: the row that got its result too`);
 	}
-	mode("ade");
-	const fails = log([call("9", "bash", "x")]);
-	fails.chat.apply({ key: "a1", items: [result("9", { isError: true })] });
-	assert.equal(fails.rows()[0]!.hasAttribute("open"), true, "one he did not touch opens when it fails");
+	for (const name of ["ade", "dashboard"] as const) {
+		mode(name);
+		const fails = log([call("9", "bash", "x")]);
+		fails.chat.apply({ key: "a1", items: [result("9", { isError: true })] });
+		assert.equal(fails.rows()[0]!.hasAttribute("open"), false, `${name}: one he did not touch stays shut when it fails`);
+	}
 });
 
 const sheet = (name: string) => readFileSync(new URL(`../gui/${name}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");

@@ -32,3 +32,12 @@ export function checkpointAt(dir: string): { at: number; ticks?: number } | unde
 	} catch { return undefined; }
 }
 export const savePressure = (dir: string, at: number, state: PressureState, ticks?: number) => writeJson(dir, FILE, { v: 1, at, state, ...(ticks !== undefined ? { ticks } : {}) });
+/** Whether the load monitor's last sample (fresh, under 10 minutes) says red. */
+export function redNow(stateDir: string, now: number): boolean {
+	try {
+		const saved = JSON.parse(readFileSync(join(stateDir, "capacity", "load", "pressure.json"), "utf8")) as { at?: unknown; state?: { level?: unknown } };
+		return typeof saved.at === "number" && freshPressure(saved.at, now) && saved.state?.level === "red";
+	} catch {
+		return false;
+	}
+}

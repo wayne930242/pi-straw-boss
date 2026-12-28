@@ -1,3 +1,4 @@
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import type { Pane, Session } from "./herdr.ts";
 import { readRecords } from "./roles.ts";
@@ -45,6 +46,30 @@ export const LIST_BYTES = 64 << 20;
 /** The active branch's ledger, back to its checkpoint within the last 64 MB. A sibling in the window cannot supply a missing base. */
 export function todoSnapshot(file: string): { tasks: { id: number; uid?: string }[] } | undefined {
 	try { return readBack(file, s => s, LIST_BYTES).found; } catch { return undefined; }
+}
+
+const CHUNK = 1 << 20, MAX = 64 << 20;
+/** What `read` finds in the whole lines at the end of a session file, looking further back (to 64 MB) while it finds nothing. */
+export function fromTail<T>(file: string, read: (text: string) => T | undefined): T | undefined {
+	let fd: number | undefined;
+	try {
+		fd = openSync(file, "r");
+		const size = fstatSync(fd).size;
+		for (let span = Math.min(size, CHUNK); ; span = Math.min(size, span * 4)) {
+			const buf = Buffer.alloc(span);
+			if (readSync(fd, buf, 0, span, size - span) !== span) return undefined;
+			const offset = span === size ? 0 : buf.indexOf(10) + 1;
+			if (offset || span === size) {
+				const data = read(buf.toString("utf8", offset));
+				if (data !== undefined) return data;
+			}
+			if (span >= size || span >= MAX) return undefined;
+		}
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
 }
 
 /** A live main as the selector sees it. */

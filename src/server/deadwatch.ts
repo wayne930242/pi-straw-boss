@@ -1,6 +1,7 @@
 import { join } from "node:path";
-import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
+import { checkParked, parkChecks, type ParkingHost, redRoom } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
@@ -49,7 +50,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
 			const served = await d.workspaces();
 			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
-			const sessions = await d.sessions();
+			const sessions = await d.sessions(), room = redRoom(d);
 			for (const { workspace, checkout } of served) {
 				const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace, ...(checkout ? { checkout } : {}), recovering: d.recovering(), seen: (file) => seen.get(file) ?? { first: d.now(), looks: 0 } });
 				rows.set(workspace, found);
@@ -59,15 +60,15 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				const unserved = new Set(parkedRoles(d.stateDir).map(r => r.workspace).filter(ws => !rows.has(ws)));
 				for (const workspace of unserved) {
 					const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace });
-					await checkParked(d, found, pending, false);
+					await checkParked(d, found, pending, false, room);
 				}
 			}
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
-				await checkParked(d, found, pending);
-				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
+				await checkParked(d, found, pending, true, room);
+				last.set(workspace, found.filter((r) => !putAway(r.record) && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
-					if (r.record.park) continue;
+					if (putAway(r.record)) continue;
 					if (r.verdict.state === "restoring" && !d.recovering()) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);

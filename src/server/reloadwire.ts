@@ -8,11 +8,12 @@ import type { Found, Net, Unit } from "../net.ts";
 import { armedLoop } from "../armedloop.ts";
 import { localeOf } from "../locale.ts";
 import type { Acceptance } from "../train/cars.ts";
-import { freshPressure } from "./loadstate.ts";
+import { redNow } from "./loadstate.ts";
 import { runningTrains } from "./restartguard.ts";
 import { starterGate } from "./reloadgate.ts";
 import { createReloadPasses, type Pass, progressLine, type ReloadPasses, type Seen, type StartAsk, type Starter } from "./reloadpass.ts";
 import type { Reply, Request } from "./socket.ts";
+export { redNow };
 
 // The reload pass in the sb server (docs/specs/2026-12-09-command-center.md §5, A server op, not a script): what a look reads (the net, the bridges the hub holds, Herdr's focus), the two Herdr calls of
 // a typed reload, and the control requests `reload-start`, `reload-status`, `reload-cancel` that `cli.mjs reload` and `/boss reload` send. Every read is a file, the hub's memory, or Herdr's socket:
@@ -51,15 +52,6 @@ export const typeInto = (run: HerdrRun) => async (pane: string) => {
 	// The text is in the pane's editor now: a failed Enter says so, for whoever reads the pass (the boss clears it by hand).
 	await run(["pane", "send-keys", pane, "enter"], TYPE_MS).catch((error: unknown) => { throw new Error(`Enter was not pressed, so \`/reload\` is left in its editor: ${String((error as Error)?.message ?? error)}`); });
 };
-/** Whether the load monitor's last sample (fresh, under 10 minutes) says red. */
-export function redNow(stateDir: string, now: number): boolean {
-	try {
-		const saved = JSON.parse(readFileSync(join(stateDir, "capacity", "load", "pressure.json"), "utf8")) as { at?: unknown; state?: { level?: unknown } };
-		return typeof saved.at === "number" && freshPressure(saved.at, now) && saved.state?.level === "red";
-	} catch {
-		return false;
-	}
-}
 /** Whether a train step runs on this computer: a live trainboard whose writer's pid lives (a signal 0, no `ps`). */
 export const trainsRun = (stateDir: string, now: () => number) => runningTrains(stateDir, { now, alive: (w) => { try { return process.kill(w.pid, 0), true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; } } }).length > 0;
 /** The version of the package on disk: the package.json beside the server's own code, read each time (an install replaces it under the running server). */

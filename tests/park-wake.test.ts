@@ -5,10 +5,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
-import { noteMissed, readLedger, takeLock } from '../src/revive.ts';
+import { redRoom } from '../src/server/parkwatch.ts';
+import { noteMissed, parkWelcome, readLedger, takeLock, type DeadRow } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
-import { boardSeam, boardText } from '../src/boardview.ts';
+import { boardSeam } from '../src/boardview.ts';
+import { awayOf } from '../src/away.ts';
+import { boardCommand } from '../src/boardcmd.ts';
+import { awayText } from '../src/parkboard.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
 import { DAY, HOUR, type Parked } from '../src/waitparking.ts';
@@ -35,6 +39,7 @@ function rig(check?: string) {
 	}, read = () => loadRecord(path)?.park;
 	return { d, data, calls, clock, at, restart, read, file, dir, notices, edit: (patch: Partial<Parked>) => changePark(dir, file, at, p => ({ ...p, ...patch })) };
 }
+const boardText = (w: ReturnType<typeof rig>) => boardCommand({ dir: join(w.dir, 'board'), now: w.clock.now, net: { sessions: [], ps: [] } });
 
 test('each parked record ends with the same conversation open and every kept message delivered, or one recovery notice, never silence', async () => {
 	for (const how of ['gone', 'unserved']) {
@@ -49,6 +54,14 @@ test('each parked record ends with the same conversation open and every kept mes
 		assert.equal(notices.length, 1, how); assert.match(notices[0]!, /^head: .*pi --session/); assert.equal(w.calls.length, 0);
 		assert.ok(w.read()?.failed); assert.equal(w.read()?.told, true);
 	}
+});
+
+test('the welcome says which time loop is still to come and which was missed', () => {
+	const at = Date.parse('2026-01-02T03:00:00Z'), due = at + 3 * HOUR, park: Parked = { session: id, name: 'Build', why: 'CI', auto: true, loops: [{ id: '1', at: due, kind: 'once', what: 'look', ends: due + DAY }], until: due - 300_000, tickets: [], links: [] };
+	const row = { record: { park, ended: { at, reason: 'parked' } } } as unknown as DeadRow;
+	assert.match(parkWelcome(row, [], due - 300_000), /by itself.*\n.*will wake you.*1 \(2026-01-02T06:00:00.000Z: "look"\)/);
+	assert.match(parkWelcome(row, [], due + 1), /passed while this tab was closed/);
+	delete park.loops; delete park.auto; assert.doesNotMatch(parkWelcome(row, [], due), /by itself|will wake you|One-shot/);
 });
 
 test('an unserved wait tells the next head just once and retries when its own tower returns', async () => {
@@ -66,9 +79,10 @@ test('the local board, owner lookup and topic purge still see the parked main af
 	const dir = topicsDir(w.dir); writeTopic(dir, { v: 1, name: 'Build', scope: 'CI', repos: ['demo'], session: id, at: w.at, by: 'tower' });
 	w.clock.now += 8 * DAY; purgeTopics(dir, new Set(), w.clock.now);
 	assert.equal(readTopic(dir, id)?.name, 'Build');
-	const b = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now }).rows({ bases: [] });
-	assert.equal(b?.[0]?.state, 'parked'); const text = boardText(b!, w.clock.now);
-	assert.match(text, /Build.*CI.*24h/); assert.doesNotMatch(text, /not-for-display/);
+	const seam = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now });
+	assert.deepEqual(seam.rows({ bases: [] })?.filter(r => r.state === 'parked') ?? [], [], 'behind the fold: it needs nobody'); assert.equal(seam.away()?.rows[0]?.session, id);
+	const text = awayText(w.dir, w.clock.now, new Set());
+	assert.match(text, /Build.*CI/); assert.doesNotMatch(text, /not-for-display/);
 	const got = await lookupOwners({ ticket: 'DEMO-23', key: 'demo-23' }, { stateDir: w.dir, live: new Map(), now: w.clock.now });
 	assert.ok(got.owners.some(o => o.session === id && o.state === 'parked' && o.relation === 'waiting'));
 });
@@ -101,11 +115,35 @@ test('the command survives restart, returns 75 then 0, and wakes once even on co
 	assert.equal(w.calls[0]?.session, id); assert.equal(w.read(), undefined);
 });
 test('time and message together, red pressure, restore and sleep: remember the first cause, one reopen', async () => {
-	const w = rig(); w.clock.now += 12 * DAY; w.data.red = true;
+	const w = rig(); w.clock.now += 10 * DAY + 60_000; w.data.red = true;
 	noteMissed(w.dir, w.file, w.clock.now, 'tower', 'finish build');
 	await w.restart().sweep(); assert.equal(w.read()?.red, true); assert.equal(w.calls.length, 0);
 	w.data.red = false; w.data.recovering = true; await w.restart().sweep(); assert.equal(w.calls.length, 0);
 	w.data.recovering = false; await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+test('red: a due wake waits ten minutes for room, then opens, one tab a look, the longest due first; critical memory keeps it closed and overdue', async () => {
+	const w = rig(), due = w.at + HOUR, more = ['cafe0001', 'cafe0002'].map(n => `${n}-0000-4000-8000-000000000000`); w.edit({ until: due + 120_000 }); w.data.red = true;
+	for (const [i, s] of more.entries()) {
+		const file = join(w.dir, 'sessions', `stamp_${s}.jsonl`); writeFileSync(file, JSON.stringify({ type: 'session', id: s, cwd: w.dir }) + '\n');
+		writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at: w.at })); parkRole(w.dir, file, 'p', w.at, { session: s, name: s, why: 'window', until: due + i * 60_000, tickets: [], links: [] });
+	}
+	const live: string[] = [], opened = () => w.calls.map(c => c.session); w.d.sessions = async () => live.map(id => ({ id })) as never;
+	const revive = w.d.parking!.revive; w.d.parking!.revive = async (ws, r) => { await revive(ws, r); live.push(r.session); };
+	const server = w.restart(), look = async (minute: number) => { w.clock.now = due + minute * 60_000; await server.sweep(); };
+	let critical = true; w.d.parking!.critical = async () => critical;
+	await look(2); await look(9); assert.deepEqual(opened(), []); assert.equal(awayOf(w.dir, w.clock.now).needs.length, 0);
+	await look(12); assert.deepEqual(opened(), []); assert.deepEqual(awayOf(w.dir, w.clock.now).needs.map(r => [r.state, r.status, r.critical]), Array(3).fill(['overdue', 'red', true]));
+	assert.match(boardText(w), /Overdue: .*memory is critically short/);
+	critical = false; await look(13); assert.deepEqual(opened(), [more[0]]); await look(14); assert.deepEqual(opened(), more); await look(15); assert.deepEqual(opened(), [...more, id]);
+});
+test('red: a tab that has joined and only waits for its first message does not hold the turn of the next one', () => {
+	const w = rig(); w.edit({ wake: 'x', wakeAt: w.at, joined: true }); w.clock.now += HOUR; assert.equal(redRoom(w.d).next, undefined);
+	w.edit({ joined: undefined }); assert.equal(redRoom(w.d).next, id); w.edit({ failed: 'gone' }); assert.equal(redRoom(w.d).next, undefined);
+});
+test('red: the memory is asked about only for a wake that has waited ten minutes', async () => {
+	const w = rig(); let asked = 0; w.data.red = true; w.d.parking!.critical = async () => { asked++; return false; };
+	w.clock.now = Date.now(); wakeParked(w.dir, id, 'Wake now'); await w.restart().sweep(); w.clock.now += 9 * 60_000; await w.restart().sweep(); assert.equal(asked, 0); assert.equal(w.calls.length, 0);
+	w.clock.now += 61_000; await w.restart().sweep(); assert.equal(asked, 1); assert.equal(w.calls.length, 1);
 });
 test('a closed todo link wakes once without the deadline or a pool copy', async () => {
 	const w = rig(); w.edit({ links: ['todo:t_abcdefghij'] });

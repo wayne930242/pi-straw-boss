@@ -19,7 +19,6 @@ import { handedNote, wantsResult } from "../moments.ts";
 import { cutText } from "./logbook.ts";
 import { blindNotice, routeCovered, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
 import { parkedRoles, wakeParked } from '../roles.ts';
-import { holdsPark } from '../waitparking.ts';
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
@@ -225,9 +224,9 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 	if (peer(c.from.id)) return fallback("peer", `${notice} sb did not hand it on itself: its sender was opened for a teammate's device.`);
 	// Do not treat a parked owner as a missing one. Leave the original event and delivery id with the tower: the owner still has to take the work when it rejoins.
 	if (!match.ownCovers && !match.covering.length) {
-		const parked = parkedRoles(d.stateDir).filter(({ park }) => {
+		const parked = parkedRoles(d.stateDir, Date.now()).filter(({ park }) => {
 			const topic = match.topics.get(park.session);
-			return topic && park.session !== c.from.id && !peer(park.session) && holdsPark(park, Date.now()) && routeCovered(topic, match.at ?? route, { own: park.cwd });
+			return topic && park.session !== c.from.id && !peer(park.session) && routeCovered(topic, match.at ?? route, { own: park.cwd });
 		});
 		if (parked.length === 1) {
 			const to = parked[0]!.park.session;

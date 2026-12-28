@@ -4,6 +4,11 @@ import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-cod
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
 import { setWrapEnd } from "./wraprecord.ts";
+import { noteClosed } from "./selfwrap.ts";
+import { wakeAway } from "./away.ts";
+import { noteMissed } from "./revive.ts";
+import { BOSS } from "./waitparking.ts";
+import { mainName } from "./closeoutrule.ts";
 import { retainCarRole } from './roles.ts';
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
@@ -442,7 +447,16 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			try { if (retainCarRole(guiDir, s.file, s.closing.handedCars, cfg.now())) s.closing.keepRole = true; }
 			catch (error) { s.closing.keepRole = true; tell(`Could not retain the car role: ${(error as Error).message}`, 'warning'); }
 		}
-		if (s.closing && !s.closing.keepRole) roles.forget(Boolean(s.saved.successor?.main)); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
+		// A tab that wraps by itself: what he typed into the editor after its last check is kept, as any word that reached pi since (parkmain.ts `cancel`).
+		if (s.closing?.own && s.file && event.reason === "quit") try {
+			const typed = s.ui?.getEditorText?.();
+			if (typed?.trim()) { noteMissed(guiDir, s.file, cfg.now(), "a draft the boss had not sent", typed, undefined, true); s.closing.late = true; }
+		} catch { /* no editor to read */ }
+		if (s.closing?.own && s.file && event.reason === "quit" && (!signalSeen() || s.closing.late)) try { noteClosed(guiDir, s.file, { ...s.closing.own, session: self, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], self), cwd: ctx.cwd }); } catch (error) { tell(`Could not list the closed tab: ${(error as Error).message}`, "warning"); }
+		if (s.closing && !s.closing.keepRole) {
+			roles.forget(Boolean(s.saved.successor?.main));
+			if (s.closing.late) try { wakeAway(guiDir, self, { by: BOSS, why: "Something arrived while it closed." }, cfg.now()); } catch (error) { tell(`Could not open the tab again: ${(error as Error).message}`, "warning"); }
+		} // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.

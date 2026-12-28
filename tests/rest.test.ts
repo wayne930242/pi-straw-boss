@@ -86,6 +86,10 @@ test("whom a wait names: a live agent is a link; a code nobody can name says not
 	assert.deepEqual(named("the vendor's answer", names), { who: "the vendor's answer" });
 });
 
+test("a wait for a time alone names nobody: its word `timer` is no name", () => {
+	assert.deepEqual([named("timer", { units: [] }), named(" timer ", { units: [] }), named("timer fix", { units: [] })], [{}, {}, { who: "timer fix" }]);
+});
+
 test("a bridge's word is kept in shape or not at all", () => {
 	const good = { turn: true, end: 1, loops: { n: 1, at: 2 }, todo: { open: 2, free: 1, wait: { on: "x\u0007y", at: 3 } }, held: [{ at: 1, until: 2, todo: 3 }], paused: 9, kids: 2 };
 	assert.deepEqual(wireOf({ ...good, more: 1 }), { ...good, todo: { open: 2, free: 1, wait: { on: "x y", at: 3 } } });

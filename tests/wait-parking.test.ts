@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { slotOf } from '../src/server/record.ts';
+import { towerDir } from '../src/server/towerstore.ts';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
-import { loadRecord, recordPath, parkRole } from '../src/roles.ts';
+import { loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
+import { deliverPark } from '../src/parkdelivery.ts';
 import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
 import { writeCap } from '../src/capacity.ts';
@@ -14,9 +17,10 @@ import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
 import { claimOp } from '@weihung1017/work-store/rules';
-import { parkRequest, waiting } from '../src/waitparking.ts';
+import { BY_HAND, conversation, parkRequest, waiting, WELCOME } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
+import { awayCommand } from '../src/parkboard.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -34,25 +38,170 @@ async function rig(wait = 'timer', hours = 4, card = false, legacy = false, unre
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: { stateDir: dir } as never, cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
+		ask: async (r: Record<string, unknown>) => r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
 	} });
 	a.cwd = cwd; a.file = file;
 	const ledger = attachLedger(a, join(dir, 'moves'));
 	await a.start(); await a.call('boss_promote');
 	writeFileSync(join(dir, 'config.json'), '{}');
 	const when = (h: number) => new Date(now + h * hour).toISOString();
+	loopFile([]);
 	ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { ...(wait && { waitsOn: wait }), ...(hours && { until: when(hours) }) } }]);
 	const ask = (options: Record<string, unknown> = {}) => a.tool('boss_wrap', { park: { until: when(8), why: 'build window', ...options } });
 	const look = async () => { clock.now = now + IDLE_MS; await looks.at(-1)!(); return a.sent.filter(m => m.customType === WRAP_MESSAGE); };
-	return { a, ask, look, when, cwd, now, clock, ledger, file, role, dir, root };
+	/** One look `minutes` after the start, and whether the session quit on it. */
+	const parks = async (minutes: number) => {
+		clock.now = now + minutes * 60_000; await looks.at(-1)!();
+		for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
+		return a.stopped;
+	};
+	return { a, ask, look, parks, when, cwd, now, clock, ledger, file, role, dir, root };
+}
+/** The session's loops as pi-todo-monitor writes them. */
+function loopFile(loops: object[]) {
+	const dir = join(homedir(), '.pi', 'loops'); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `loops-${id}.json`), JSON.stringify({ nextId: loops.length + 1, loops }));
+}
+const link = 'loop:11111111-2222-4333-8444-555555555555', minuteOf = (at: number) => Math.floor(at / 60_000) * 60_000;
+function loop(at: number, more: object = {}) {
+	const t = new Date(at);
+	return { id: '1', waitId: link, prompt: 'look again', status: 'active', recurring: false, createdAt: Date.now() - 60_000, updatedAt: 0, expiresAt: Date.now() + 7 * 24 * hour, trigger: { type: 'cron', schedule: `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *` }, ...more };
 }
 
-test('one idle notice for long waits, with the parking call; nothing is posted', async () => {
-	const w = await rig('car:aabbccd');
-	assert.match(String((await w.look())[0]?.content), /boss_wrap.*park/);
-	assert.equal((await w.look()).length, 1);
+test('a main whose todos all wait parks after ten idle minutes: no turn, no compaction, nothing posted', async () => {
+	const w = await rig('car:aabbccd'); let compacted = 0;
+	Object.assign(w.a['ctx'] as object, { getContextUsage: () => ({ tokens: 300_000 }), compact: (o: { onComplete(): void }) => { compacted++; o.onComplete(); } });
+	assert.equal(await w.parks(9), false);
+	assert.equal(await w.parks(10), true); await w.a.stop('quit');
+	const park = loadRecord(w.role)?.park;
+	assert.equal(park?.until, w.now + 4 * hour); assert.equal(park?.why, 'Build window'); assert.equal(park?.auto, true);
+	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []); assert.equal(compacted, 0);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
+	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing put away/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
 });
+test('thirty minutes since the boss wrote, a question to him, his draft, a queued message and an open card each keep the idle tab', async () => {
+	const say = (message: object) => ({ type: 'message', message });
+	for (const how of ['recent', 'question', 'draft', 'queued', 'card', 'standing'] as const) {
+		const w = await rig('timer', 4, how === 'card');
+		if (how === 'recent') w.a.transcript.push(say({ role: 'user', content: 'Go.', timestamp: w.now + 5 * 60_000 }), say({ role: 'assistant', content: 'Done.', stopReason: 'stop' }));
+		if (how === 'question') w.a.transcript.push(say({ role: 'assistant', content: 'Deploy?', stopReason: 'stop' }));
+		if (how === 'draft') Object.assign(w.a.ui, { getEditorText: () => 'wait' });
+		if (how === 'queued') w.a.pending = true;
+		if (how === 'standing') await w.a.tool('boss_duty', { duty: 'standing', reason: 'watch' });
+		assert.equal(await w.parks(34), false, how);
+		if (how === 'recent') assert.equal(await w.parks(35), true);
+		else assert.equal(loadRecord(w.role)?.ended, undefined, how);
+		await world.stopAll(); world = new World();
+	}
+});
+const said = (message: object) => ({ type: 'message', timestamp: new Date().toISOString(), message }) as never;
+const answer = (content: string) => said({ role: 'assistant', content, stopReason: 'stop' });
+const mail = (text: string, at = Date.now()) => ({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { from: { id: 'worker' }, message: { content: { text } } } }) as never;
+test('a question to him holds the tab until he writes, also when other answers follow it', async () => {
+	const w = await rig('timer', 9);
+	w.a.transcript.push(answer('Both work. Deploy tonight or tomorrow?'), mail('worker: done'), answer('Noted, the worker is done.'), mail('worker: tests pass'), answer('Noted.'));
+	assert.equal(await w.parks(34), false);
+	w.a.transcript.push(said({ role: 'user', content: 'Tomorrow.', timestamp: w.now + 10 * 60_000 }), answer('Tomorrow it is.')); assert.equal(await w.parks(45), true);
+});
+test('his opening a parked tab by hand answers no question asked before it, and starts his thirty minutes', async () => {
+	const back = (at: number) => mail(`${WELCOME}noon for CI. ${BY_HAND}\nThat settles none of your waits.`, at);
+	const seen = conversation([answer('Nothing new.'), back(Date.parse('2026-01-02T03:00:00Z')), answer('Here.')]); assert.deepEqual([seen.at, seen.answered], [Date.parse('2026-01-02T03:00:00Z'), true]);
+	assert.equal(conversation([back(1), answer('Here.'), mail(`${WELCOME}noon for CI. The wake deadline arrived.`)]).at, 1, 'a timer is not his hand');
+	for (const [asked, parks] of [['A or B?', false], ['Nothing new.', true]] as const) {
+		const w = await rig('timer', 9); w.a.transcript.push(answer(asked), back(w.now), answer('Here.'));
+		assert.equal(await w.parks(75), parks, asked); await world.stopAll(); world = new World();
+	}
+});
+for (const status of ['herdr-type', 'herdr-run', 'clipboard']) test(`a command handed to him (${status}) holds the tab until its result is back or he writes`, async () => {
+	const w = await rig(), hand = () => said({ role: 'toolResult', toolName: 'robot_hand', toolCallId: 'x', details: { command: 'sudo x', status }, content: [] }), back = { type: 'custom_message', customType: 'robot-hand-herdr', content: 'exit 0' } as never;
+	w.a.transcript.push(hand(), answer('It is in the pane below; press Enter there.')); assert.equal(await w.parks(34), false);
+	if (status === 'clipboard') w.a.transcript.push(said({ role: 'user', content: 'Ran it.', timestamp: w.now }), answer('Good.'));
+	else { w.a.transcript.push(hand(), back, answer('One is back.')); assert.equal(await w.parks(45), false, 'one of two'); w.a.transcript.push(back, answer('Both are back.')); }
+	assert.equal(await w.parks(56), true);
+});
+test('a command he declined, or one whose turn waited for it, holds nothing', async () => {
+	const w = await rig();
+	for (const details of [{ status: 'cancel' }, { status: 'refuse' }, { status: 'herdr-type', run: 'ran' }]) w.a.transcript.push(said({ role: 'toolResult', toolName: 'robot_hand', details, content: [] }));
+	w.a.transcript.push(answer('Noted.')); assert.equal(await w.parks(34), true);
+});
+/** The workspace's waits between this computer and a teammate's, as the server keeps them. */
+function linkWaits(w: Awaited<ReturnType<typeof rig>>, ...entries: object[]) {
+	const dir = towerDir(slotOf(w.dir, { HOME: w.root, PI_CODING_AGENT_DIR: w.root }), 'wA'); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, 'linkwaits.json'), JSON.stringify({ v: 1, next: 9, entries: entries.map((e, i) => ({ n: i + 1, device: 'd', team: 't', short: 'd', label: 'mac', what: 'merge', owner: '', wait: `${i}`.repeat(32), since: Date.now(), at: Date.now(), ...e })) }));
+}
+const itself = { id, name: 'Release watch' }, another = { id: 'other', name: 'docs' };
+for (const [what, entry] of Object.entries({ 'it raised': { dir: 'out', kind: 'wait', state: 'taken', raiser: itself }, 'it took': { dir: 'in', kind: 'wait', state: 'taken', claimedBy: itself }, 'only it was told': { dir: 'in', kind: 'wait', state: 'told', toldTo: [itself] } }))
+	test(`an open wait with a teammate's device that ${what} keeps the tab, though every todo waits on a date`, async () => {
+		const w = await rig(); linkWaits(w, entry); assert.equal(await w.parks(10), false);
+		await assert.rejects(w.ask(), /L1 .*teammate/); linkWaits(w, { ...entry, state: 'done' }); assert.equal(await w.parks(21), true);
+	});
+test("a teammate's wait that stands without this tab does not keep it: another main's, one another main was told too, a report, a notice it sent", async () => {
+	const w = await rig(); linkWaits(w, { dir: 'out', kind: 'wait', state: 'taken', raiser: another }, { dir: 'in', kind: 'wait', state: 'told', toldTo: [itself, another] }, { dir: 'out', kind: 'question', state: 'taken', report: true, raiser: itself }, { dir: 'out', kind: 'notice', state: 'open', raiser: itself });
+	assert.equal(await w.parks(10), true);
+});
+test("the last open main told of a teammate's wait keeps its tab: the others are put away", async () => {
+	const w = await rig(), file = join(w.root, 'sessions', 'time_other.jsonl'), at = Date.now(); linkWaits(w, { dir: 'in', kind: 'wait', state: 'told', toldTo: [itself, another] });
+	writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at })); parkRole(w.dir, file, 'p', at, { session: 'other', name: 'docs', why: 'x', until: at + 9 * hour, links: [], tickets: [] });
+	assert.equal(await w.parks(10), false);
+});
+test('todos that only block each other are no wait', () => {
+	const now = Date.now(), blocked = (n: number, by: number) => ({ id: n, subject: `Step ${n}`, status: 'pending' as const, blockedBy: [by] });
+	const rows = [{ id: 1, subject: 'Build', status: 'pending' as const, metadata: { waitsOn: 'timer', until: new Date(now + 6 * hour).toISOString() } }, blocked(2, 3), blocked(3, 2), blocked(4, 3), blocked(6, 5), blocked(5, 1)];
+	assert.deepEqual(waiting(rows, now).unclear, [2, 3, 4]); assert.match(waiting(rows, now).refusal!, /#2 Step 2; #3 Step 3; #4 Step 4/); assert.equal(waiting(rows.filter(r => r.id < 2 || r.id > 4), now).refusal, undefined);
+});
+test('a refused try stays silent and asks nobody again for ten minutes', async () => {
+	const w = await rig('timer'), { herdr } = world, all = [...herdr.panes];
+	herdr.panes.splice(0, herdr.panes.length, herdr.pane('wA:p1'));
+	assert.equal(await w.parks(11), false);
+	herdr.panes.splice(0, herdr.panes.length, ...all);
+	assert.equal(await w.parks(20), false); assert.equal(w.a.sent.some(m => /parked|last pane/i.test(String(m.content))), false);
+	assert.equal(await w.parks(21), true);
+});
+test('a time loop comes back with the session: the pause ends before its minute, and the todo that names it is a clear wait', async () => {
+	const at = minuteOf(Date.now() + 3 * hour);
+	for (const [wait, hours] of [[link, 0], [link, 4], ['timer', 6]] as const) {
+		const w = await rig(wait, hours); loopFile([loop(at)]);
+		assert.equal(await w.parks(10), true, `${wait} ${hours}`); await w.a.stop('quit');
+		assert.equal(loadRecord(w.role)?.park?.until, at - 5 * 60_000); assert.deepEqual(loadRecord(w.role)?.park?.loops?.map(({ ends: _, ...l }) => l), [{ id: '1', at, kind: 'once', what: 'look again' }]);
+		await world.stopAll(); world = new World();
+	}
+});
+test('the reopened session notes when it joined, and its welcome counts no loop as missed whose minute came later', async () => {
+	const at = minuteOf(Date.now() + 3 * hour), w = await rig('timer', 6); loopFile([loop(at)]);
+	assert.equal(await w.parks(10), true); await w.a.stop('quit'); const record = loadRecord(w.role)! as RoleRecord & { file: string }, texts: string[] = [];
+	w.clock.now = at - 30_000; const b = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, deps: { now: () => w.clock.now } }); b.file = w.file; b.cwd = w.cwd; await b.start(); await b.call('boss_promote');
+	assert.equal(loadRecord(w.role)?.park?.joinedAt, at - 30_000); w.clock.now = at + 60_000;
+	await deliverPark(w.dir, { record, session: id, file: w.file, verdict: { state: 'live', reason: '' } }, async (_to, text) => (texts.push(text), { status: 'sent' }), () => w.clock.now);
+	assert.match(texts[0]!, /still to come will wake you.*1 \(/); assert.doesNotMatch(texts[0]!, /One-shot/);
+});
+test('a loop on an event, one without a time, an unreadable file or a loop of another session keeps the tab', async () => {
+	const at = Date.now() + 3 * hour, event = { trigger: { type: 'event', source: 'ready' } };
+	const hybrid = { trigger: { type: 'hybrid', cron: '0 1 * * *', event: { source: 'ready' }, debounceMs: 0 } };
+	for (const [loops, why] of [[[loop(at), loop(at, event)], /event/], [[loop(at, hybrid)], /event/], [[loop(at, { trigger: { type: 'dynamic' }, dynamic: { awaitingUpdate: true } })], /event/], [[loop(at, { status: '?' })], /could not be read/]] as const) {
+		const w = await rig('timer', 6); loopFile([...loops]);
+		await assert.rejects(w.ask(), why); assert.equal(await w.parks(10), false);
+		await world.stopAll(); world = new World();
+	}
+	const w = await rig(link, 6); loopFile([loop(at, { waitId: 'loop:other' })]);
+	await assert.rejects(w.ask(), /unclear wait: #1/); loopFile([loop(at, { status: 'paused' })]); await assert.rejects(w.ask(), /unclear wait: #1/);
+});
+test('no flapping: a loop due within the hour keeps the tab, and a tab that came back stays an hour', async () => {
+	const often = await rig(link, 0); loopFile([loop(0, { recurring: true, trigger: { type: 'cron', schedule: '*/30 * * * *' } })]);
+	for (const m of [10, 31, 62, 93, 200]) assert.equal(await often.parks(m), false, `${m} min`);
+	await world.stopAll(); world = new World();
+	const w = await rig('timer', 9), text = 'sb: you parked this conversation at noon for CI.';
+	w.a.transcript.push({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(w.now).toISOString(), details: { message: { content: { text } } } } as never, { type: 'message', message: { role: 'assistant', content: 'Nothing new.', stopReason: 'stop' } });
+	assert.equal(await w.parks(31), false); assert.equal(await w.parks(59), false);
+	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []);
+	assert.equal(await w.parks(60), true);
+});
+test('a todo blocked by a waiting one waits with it; one blocked by finished work is ready', async () => {
+	const w = await rig(), first = { id: 1, subject: 'Build', status: 'pending' as const, metadata: { waitsOn: 'timer', until: w.when(6) } };
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [1] }]); await w.ask(); await w.a.tool('boss_wrap', { park: false });
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [3] }, { id: 3, subject: 'Test', status: 'completed' }]); await assert.rejects(w.ask(), /ready/);
+	w.ledger.commit([first, { id: 2, subject: 'Ship', status: 'pending', blockedBy: [1], metadata: { waitsOn: 'approval' } }]); await assert.rejects(w.ask(), /unclear wait: #2/);
+});
+
 test('a known end one hour away stays; an overdue timer or ready work cannot park', async () => {
 	const w = await rig('timer', 1.5); assert.equal((await w.look()).length, 0);
 	await assert.rejects(w.ask(), /hour/);
@@ -174,10 +323,10 @@ test('settled todo links block the reminder and the call, including extra watch 
 	await assert.rejects(w.ask({ watch: ['car:dead777'] }), /unknown|unclear/);
 });
 
-test('an uncommitted file known only to this session blocks parking', async () => {
+test('uncommitted files stay in the folder the session comes back to, so they do not hold the tab', async () => {
 	const w = await rig(); execFileSync(resolveExe('git'), ['init', '-q', w.cwd]);
 	writeFileSync(join(w.cwd, 'pending.txt'), 'draft');
-	await assert.rejects(w.ask(), /uncommitted/);
+	assert.equal(await w.parks(10), true); assert.equal(readFileSync(join(w.cwd, 'pending.txt'), 'utf8'), 'draft');
 });
 
 test('the workspace must have a second pane and its own live tower', async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { putAway } from "./waitparking.ts";
 import { deliverPark } from './parkdelivery.ts';
 import { alive } from "./remote.ts";
 import { readTrain } from "./train/archive.ts";
@@ -84,10 +85,12 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 	// Only the record's own workspace's tower revives it: another tower would open it far from its tab, and two towers would race.
 	if (row.record.workspace !== workspace.workspace_id) throw new ReviveRefused(`it is a session of workspace ${row.record.workspace}; that workspace's tower revives it`);
 	if (row.record.role === TRAIN && !row.train) throw new ReviveRefused("its record names no train");
-	if (!REVIVABLE.includes(row.verdict.state)) throw new ReviveRefused(`it is ${row.verdict.state}: ${row.verdict.reason}`);
 	const parking = parkAt !== undefined;
-	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
-	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
+	const samePark = (r: DeadRow) => parking ? ((p) => p?.park.session === session && p.ended.at === parkAt && !!p.park.wake)(putAway(r.record)) : !putAway(r.record);
+	const revivable = (r: DeadRow) => parking ? r.verdict.state === "parked" : REVIVABLE.includes(r.verdict.state);
+	if (!parking && row.verdict.state === "parked") throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
+	if (!revivable(row)) throw new ReviveRefused(`it is ${row.verdict.state}: ${row.verdict.reason}`);
+	if (!samePark(row)) throw new ReviveRefused('its pause changed before it was reopened');
 	// No run decided this one, so it holds for the death the sweep saw and no other state (§12).
 	const sameDeath = (r: DeadRow) => !result || (r.verdict.state === "dead" && r.key === result.key && !r.record.wrapped && r.stands === true);
 	const changed = "it changed since the sweep found it dead";
@@ -130,7 +133,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
 		if (again && !sameDeath(again)) throw new ReviveRefused(changed);
-		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
+		if (!again || !samePark(again) || !revivable(again)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {

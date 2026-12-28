@@ -3,14 +3,15 @@ import { heldHere, holderName } from './hold.ts';
 import { heldLine } from './moments.ts';
 import { type DeadRow, keptText, keyOf, parkWelcome, readLedger, updateLedger } from './revive.ts';
 import { changePark, loadRecord, recordPath } from './roles.ts';
+import { putAway } from './waitparking.ts';
 
 export type ParkSend = (to: string, text: string, id: string) => Promise<{ status: string; detail?: string }>;
 /** Both a hand start and the launcher come here under the same revive lock. Acknowledge exactly the prefix sent: late arrivals stay due, without repeating the welcome. */
 export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now: () => number) {
 	const { file, session } = row, since = row.record.ended!.at;
 	for (;;) {
-		const record = loadRecord(recordPath(dir, file));
-		if (record?.park?.session !== session || record.ended?.at !== since) return;
+		const record = putAway(loadRecord(recordPath(dir, file)));
+		if (record?.park.session !== session || record.ended.at !== since) return;
 		const { missed, parkedDelivery } = readLedger(dir, file);
 		const n = parkedDelivery?.since === since ? parkedDelivery.batches : 0;
 		if (n && !missed.length) {
@@ -21,7 +22,7 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		let pending = parkedDelivery?.since === since ? parkedDelivery.pending : undefined;
 		if (!pending) {
 			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
-			pending = { text: n ? keptText(batch) : parkWelcome(row, batch, held && heldLine(holderName(held))), count: batch.length };
+			pending = { text: n ? keptText(batch) : parkWelcome({ ...row, record: { ...record, file } }, batch, now(), held && heldLine(holderName(held))), count: batch.length };
 			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending }; });
 		}
 		const { text, count } = pending;

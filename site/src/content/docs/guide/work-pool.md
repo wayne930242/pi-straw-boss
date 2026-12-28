@@ -25,13 +25,13 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 ## Wrapping up before a wait ends
 
 If a build finishes in 45 minutes, leave the conversation open.
-After 30 idle minutes, sb suggests parking if it can verify every wait and none ends within an hour.
-Give each open todo a `waitsOn` link to work that is still open.
+After 10 idle minutes, and 30 minutes after you last wrote, sb parks a local coordinator by itself if it can verify every wait and none ends within an hour.
+Give each open todo a `waitsOn` link to work that is still open, or the `loop:<uuid>` of the session’s own time loop.
 If only time must pass, set `waitsOn: "timer"` and `until` on that todo.
 Never use `timer` for a reply, even if you know when to expect it.
 A check command can cover a dated todo with no `waitsOn`.
 
-The local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
+To park sooner, the local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
 New input or `boss_wrap {park: false}` cancels the pause until pi commits to quitting.
 Later input wakes the conversation.
 The todos, topic and claims stay with the conversation. Parking posts nothing and opens no ticket.
@@ -39,10 +39,24 @@ The todos, topic and claims stay with the conversation. Parking posts nothing an
 Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
 The server watches the todos’ `waitsOn` links. `watch` can add links or specify a check, for example `{command: "test -f build.ready || exit 75", cwd: "/work/demo", minutes: 5}` in the session’s own folder.
 Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consecutive errors or seven days of checks wake the session.
-A deadline, a settled link or a message through sb also wakes it. To wake it yourself, select **Wake now** on the work board.
-The same conversation reopens. Monitors and loops do not restart.
+A deadline, a settled link or a message through sb also wakes it.
+The same conversation reopens. Time loops go on, and sb reopens the tab before the next one is due. Monitors and event loops do not restart, so sb never parks a tab that has one.
+If a tab opens late, for example after the computer slept, its first message says which loops it missed, and it does each of those once.
+A tab that came back stays open for at least an hour before sb parks it again.
 
-A tab that needs something from you normally stays open.
+Parked tabs are one folded line at the end of the work board, with their count and the next wake.
+A tab stays in the ordinary list only if it needs somebody: it could not be reopened, what it waits for will not come, it waits for you, or it is 15 minutes overdue.
+While the device is red, a due tab waits up to 10 minutes. Then sb opens such tabs one a minute, unless memory is critically short.
+Open the line to see them by project. Choose one to read its last answer and todos without waking it, or wake it with a line of what to do there.
+In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss board wake <name or id> [-- what to do]`.
+A wake by hand leaves the tab’s waits as they were.
+
+When a tab’s waits have ended and all its todos are closed, sb wraps it without asking you.
+If you wrote in that tab while it was closing its last todo, or later, it stays open and asks as usual.
+The same goes for a tab you opened by hand, until it has parked again or you have written in it.
+For 14 days you can find it on the second line inside the fold and open it again.
+
+A tab that needs something from you normally stays open: a question in any answer since you last wrote, a page it showed you, or a command it handed you.
 If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {need: "Please send the path to the sample file.", todo: 3}` in `park`.
 The reply goes back to that tab. `need` says what to give it in your language, and `todo` names the waiting task, if any.
 Include `card: "W7"` for an open card and `askAt` for a known first reminder time.

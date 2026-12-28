@@ -47,12 +47,12 @@ function fetchDiff(box: HTMLElement, more: HTMLButtonElement, whole: () => Promi
 }
 
 export interface Row { /** How long it ran, when the entries' times tell. */ seconds?: number; aside?: Kid; /** What stands for the call's summary. */ line?: Kid; args: Kid[]; result?: Kid; /** The result's entry whole, for the rest of a diff. */ whole(): Promise<Item | undefined> }
-/** A tool call as a row. One that failed is open. The arguments show unless the line already says them: a file read or edited, a command of one line. */
+/** A tool call as a row. One that failed says so in the error's colour, and stays shut: the boss, 12/29. The arguments show unless the line already says them: a file read or edited, a command of one line. */
 export function toolRow(t: Tool, r: Item | undefined, { seconds, aside, line, args, result, whole }: Row): HTMLDetailsElement {
 	const failed = Boolean(r?.isError), diff = r && (r.diff !== undefined || r.diffMore), told = t.name === "edit" || (t.name === "bash" && !/\\n/.test(t.args ?? ""));
 	const end = !r ? m.ade_running() : r.edits ? `+${r.edits[0]} −${r.edits[1]}` : [failed ? m.ade_failed() : m.ade_done(), seconds !== undefined && took(seconds)].filter(Boolean).join(" · ");
 	const box = diff ? h("div", { class: "ade-diff" }) : undefined;
-	const row = h("details", { class: "act", ...(failed && { open: "" }) }, h("summary", { "data-mark": !r ? "working" : failed ? "error" : "done" }, h("span", { class: "verb" }, VERB[t.name]?.() ?? t.name), line ?? h("span", { class: "sum", title: t.summary }, t.summary), aside, h("small", null, end)), ...(told ? [] : args), box ?? result);
+	const row = h("details", { class: "act" }, h("summary", { "data-mark": !r ? "working" : failed ? "error" : "done" }, h("span", { class: "verb" }, VERB[t.name]?.() ?? t.name), line ?? h("span", { class: "sum", title: t.summary }, t.summary), aside, h("small", null, end)), ...(told ? [] : args), box ?? result);
 	if (box) row.addEventListener("toggle", () => {
 		if (r!.diff !== undefined) return drawDiff(box, r!, whole);
 		const more = unfold(m.ade_rest());
