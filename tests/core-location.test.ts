@@ -50,7 +50,7 @@ test("broker and pane reads share the five-second pause after a timeout", async 
 	clock.advance(5000); await panes(h.run); assert.equal(calls, 3);
 });
 
-test("hostFor routes calls, snapshots, CLI lists and events, but never chooses core for a new main", async t => {
+test("hostFor routes calls, snapshots, CLI lists and events, reserving only new mains in core when enabled", async t => {
 	const f = await fixture(t, fakeCore);
 	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd, newAgents: "core" } }));
 	const opts = { stateDir: f.cwd, env: {}, call: async () => ({ snapshot: { panes: f.h.panes, tabs: f.h.tabs, workspaces: f.h.workspaces } }), events: () => () => {} };
@@ -65,5 +65,9 @@ test("hostFor routes calls, snapshots, CLI lists and events, but never chooses c
 	const ready = Promise.withResolvers<void>();
 	const stop = host.events(["pane.created"], e => { if (!e) ready.resolve(); });
 	try { await ready.promise; } finally { stop(); }
-	assert.doesNotMatch(await cli.run(["tab", "create", "--workspace", "wA", "--cwd", f.cwd, "--env", "STRAW_BOSS_ROLE=main"]), /core:/);
+	const create = (role: string) => cli.run(["tab", "create", "--workspace", "wA", "--cwd", f.cwd, "--env", `STRAW_BOSS_ROLE=${role}`]);
+	for (const role of ["tower", "train", "member"]) assert.doesNotMatch(await create(role), /core:/);
+	assert.match(await create("main"), /core:/);
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+	assert.doesNotMatch(await create("main"), /core:/);
 });
