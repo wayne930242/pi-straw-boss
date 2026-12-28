@@ -18,7 +18,8 @@ export type PullProbe = Probe & { scrolled?: boolean };
 export const mayPull = (chain: PullProbe[], grip: boolean) => !chain.some((p) => p.editable || p.sink || ["input", "textarea", "select"].includes(p.tag) || (!grip && p.scrolled));
 const probe = (el: Element): PullProbe => ({ tag: el.localName, editable: (el as HTMLElement).isContentEditable, sink: el.matches(".term-tile, .term-sink"), scrolled: el.scrollTop > 0.5 });
 const GRIP = ".psheet-grab, .psheet > header, .psheet > * > header, .psheet > :is(h2, .roster-bar, .yard-bar), .dossier-in > .tag";
-const phoneAde = () => inAde() && narrow();
+/** The settings page has no bar, and no sheet over it. */
+const phoneAde = () => inAde() && narrow() && document.body.dataset.route !== "settings";
 
 export interface Pull {
 	shut(): void;
