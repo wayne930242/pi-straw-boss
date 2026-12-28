@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { afterExit } from "../src/closing.ts";
-import { adoption, adoptPlan, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
+import { adoptPlan, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
 import { heirStatus } from "../src/transfer/receipt.ts";
 import { createWardRead } from "../src/server/ward.ts";
 import { forkPresence } from "../src/forkproof.ts";
@@ -24,7 +24,7 @@ import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient, listGate } from "../src/sbcore/client.ts";
 import { run as cli } from "../src/server/cli.ts";
 import { hostFor } from "../src/hostpick.ts";
-import { FakeHerdr } from "./fakes.ts";
+import { FakeHerdr, World } from "./fakes.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { tellOnce } from "../src/sbcore/recovery.ts";
 import { createLog } from "../src/server/log.ts";
@@ -482,8 +482,15 @@ for (const failure of ["unknown", "close timeout", "imported"]) test(`adopt afte
 	await sweep(); assert.equal(held()?.by, by); f.sessions.pop();
 	if (failure === "imported") {
 		const entries = [{ type: "custom", customType: "rpiv-todo-state", data: { nextId: 2, tasks: [{ id: 1, subject: "done", status: "completed", origin: { session: closed } }] } }];
-		const adopter = adoption(dir, () => f.file.replace(session, by), () => entries, Date.now);
-		adopter.imported();
+		const w = new World(); t.after(() => w.stopAll());
+		const adopter = w.agent({ id: by, pane: "wA:p1", tab: "wA:t1", entries, deps: { stateDir: dir, server: null } });
+		adopter.file = f.file.replace(session, by);
+		await adopter.start();
+		const result = { toolName: "todo", toolCallId: "adopt", input: { action: "import" }, content: [] };
+		await adopter.fireChained("tool_result", { ...result, isError: true });
+		assert.ok(held()?.failedOpen);
+		await adopter.fireChained("tool_result", { ...result, isError: false });
+		assert.equal(held()?.failedOpen, undefined);
 		await sweep(); await sweep(); assert.equal(held()?.by, by); return;
 	}
 	await sweep(); assert.equal(held(), undefined);
