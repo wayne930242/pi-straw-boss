@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { World } from "./fakes.ts";
+import { fakeCore } from "./fake-core.ts";
+import { fixture } from "./core-contract.ts";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -39,16 +41,21 @@ test("all Orca contexts outrank core, including a chat that cannot launch", () =
 	}
 });
 
-test("a core id alone neither loads a pane factory nor registers anything", async () => {
-	const saved = process.env;
-	const hooks = registerHooks({ resolve(specifier, context, next) {
-		if (/\/(panefull|panesession)\.ts$/.test(specifier)) assert.fail(`unexpected import of ${specifier}`);
-		return next(specifier, context);
-	} });
+test("a core id loads the pane factory without exporting a Herdr id", async () => {
+	const saved = process.env, tools: string[] = [];
 	try {
-		process.env = { ...core };
-		await entry(new Proxy({} as Parameters<typeof entry>[0], { get: (_, key) => assert.fail(`unexpected pi.${String(key)}`) }));
-	} finally { process.env = saved; hooks.deregister(); }
+		process.env = { ...core, HOME: saved.HOME, PI_CODING_AGENT_DIR: saved.PI_CODING_AGENT_DIR };
+		await entry({ on() {}, registerTool: ({ name }: { name: string }) => tools.push(name), registerFlag() {}, registerCommand() {}, registerMessageRenderer() {}, events: { on() {}, emit() {} } } as unknown as Parameters<typeof entry>[0]);
+		assert.ok(tools.includes("boss_topic")); assert.equal(process.env.HERDR_PANE_ID, undefined);
+	} finally { process.env = saved; }
+});
+for (const child of [false, true]) test(`core session start labels its file, child=${child}`, async t => {
+	const f = await fixture(t, fakeCore), world = new World();
+	t.after(() => world.stopAll());
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"], labels: { group: "wA" } });
+	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd, ...(child ? { PI_SUBAGENT_ID: "sub" } : {}) }, deps: { server: null } });
+	agent.file = join(f.cwd, "a.jsonl"); await agent.fire("session_start", { reason: "startup" });
+	assert.equal(f.server.rows.get("session")?.labels.file, agent.file);
 });
 
 test("the detached server keeps routing, not the starter's pane or core identity", () => {

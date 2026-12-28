@@ -27,7 +27,7 @@ export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }
 	// reads the sessions through a channel of its own that never takes part in a tab (no owner, no role).
 	const sessions = async () => {
 		if (!s.c && !s.viewer) {
-			const namespace = `straw-boss/view/${Buffer.from(where(cfg.env).paneId!).toString("hex")}`;
+			const namespace = `straw-boss/view/${Buffer.from(where(cfg.env).sbPane!).toString("hex")}`;
 			pi.events.emit(REGISTER, { namespace, ownerEligible: false, onReady: (channel: Channel) => (s.viewer = localChannel(channel, cfg.run.core)), onEvent: () => {} });
 			if (!s.viewer) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 			await connected(s.viewer);
@@ -46,11 +46,11 @@ export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }
 	pi.on("session_shutdown", () => lanOpen?.abort());
 	const face = cfg.face ?? {};
 	/** The pane's local-only mark for a screen that only this computer may answer (heremark.ts): the key pad of a paired device sends Escape only meanwhile. */
-	const here = createHereMark({ ask: (request) => send(request, "never"), pane: where(cfg.env).paneId ?? null, every: face.every ?? every });
+	const here = createHereMark({ ask: (request) => send(request, "never"), pane: where(cfg.env).sbPane ?? null, every: face.every ?? every });
 	/** The deps of the Wi-Fi overlay: control requests that never start a server, the clock and the ticker it renews on, and what it reads of the CA's public files. */
 	const lanDeps = (send: (request: Record<string, unknown>, start: "boss" | "never") => Promise<LanReply>, signal: AbortSignal): LanDeps => ({
 		ask: (request) => send(request, "never"),
-		pane: where(cfg.env).paneId ?? null,
+		pane: where(cfg.env).sbPane ?? null,
 		block: (active) => pi.events.emit("herdr:blocked", { active, label: "Showing the Wi-Fi pairing screen" }),
 		now: face.now ?? Date.now, every: face.every ?? every, copy, reveal: face.reveal ?? revealFiles, tell, signal,
 		// The server answers with the CA it serves, so nothing is read from a file here.

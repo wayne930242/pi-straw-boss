@@ -56,6 +56,12 @@ type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload
 /** Common to every pane. The parent's train sign and rotation fence must precede even the bridge. */
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
+	const at = where(env), core = cfg.run.core, id = at.coreId;
+	if (core && id && at.host.kind === "core") pi.on("session_start", async (_, ctx) => {
+		const file = ctx.sessionManager.getSessionFile() ?? null;
+		try { await core.request({ op: "label", id, set: { file } }); }
+		catch (error) { kit.tell(`Cannot label the session file in core: ${(error as Error).message}`, "warning"); }
+	});
 	const retry = retryTurns();
 	const bridge = startBridge(pi, {
 		rest: { loopsDir: join(homedir(), ".pi", "loops"), gone: () => Boolean(s.saved.successor), moving: () => Boolean(s.rotating || s.fence || s.saved.pendingTransfer || s.saved.pendingRotation || parent?.rotating() || parent?.reload?.pending?.()) }, todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,
@@ -67,7 +73,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	s.autoOn = auto.on;
 	registerTrust(pi, kit, undefined, auto.trust);
 	interceptUi(pi, auto);
-	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, where(env).paneId, "turn-only").takeSubmit : undefined;
+	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, at.sbPane, "turn-only").takeSubmit : undefined;
 	const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 	return { retry, bridge, auto, priorityProof };
 }
@@ -77,7 +83,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const { env } = cfg, id = env.PI_SUBAGENT_ID;
 	if (!id) throw new Error("A child needs PI_SUBAGENT_ID");
 	const kit = createKit(pi, cfg), { guiDir } = kit;
-	if (where(env).paneId || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
+	if (where(env).sbPane || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
 	if (!env.STRAW_BOSS_RUN_NONCE) {
 		registerChildPool(kit);registerTicketClaims(kit);
@@ -87,7 +93,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 			return (reply?.answer as {text?:string}|undefined)?.text;
 		});
 	}
-	if (!where(env).paneId) return;
+	if (!where(env).sbPane) return;
 	const { auto, priorityProof } = registerPane(kit);
 	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });
 	registerDoctor(pi, { env, role: () => "child", tell: kit.tell });

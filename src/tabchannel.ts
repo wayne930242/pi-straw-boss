@@ -36,7 +36,7 @@ export function tabChannels({ pi, cfg, s }: Kit, onEvent: (channel: Channel, eve
 	// A move may change the pane id. Intercom follows the session; the launch environment does not.
 	const follow = async (location: Location | undefined, all: Workspace[]) => {
 		let at: Place;
-		if (location?.status === "current" && location.paneId && location.paneId !== where(cfg.env).paneId) {
+		if (location?.status === "current" && location.paneId && location.paneId !== where(cfg.env).sbPane) {
 			const pane = (await panes(run, location.workspace?.id)).find((p) => p.pane_id === location.paneId);
 			if (!pane?.workspace_id) throw new Error("Herdr could not place this session's moved pane");
 			at = { paneId: pane.pane_id, tabId: pane.tab_id, workspaceId: pane.workspace_id, terminalId: pane.terminal_id };
