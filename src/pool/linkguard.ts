@@ -3,6 +3,7 @@ import { line } from '../safetext.ts';
 import { GUARD_EVENT, type LedgerChange, READY_EVENT } from '../todoledger.ts';
 import { untilOf } from '../todo/deadline.ts';
 import { parseLinks } from './links.ts';
+import { isWords, namedRefusal, type NameWorld, wordsNaming } from './waitnames.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -63,9 +64,41 @@ function boxCheck({op, params, after}: LedgerChange, box: BoxGuard) {
 	if (links.size) return box.known([...links]).then(ok => ok ? undefined : `No open record for one or more links. ${NEED}`, () => NEED);
 }
 
-/** The ledger may already be listening, or ask for registrations when it loads. */
-export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined, box?: BoxGuard): void {
-	const guard = (change: LedgerChange) => check(change) ?? (box?.active() ? boxCheck(change, box) : undefined);
+/** The waits a call wrote anew, each as the todo it leaves: what a guard judges of words. */
+function wordsWritten({ op, params, before, after }: LedgerChange): Record<string, unknown>[] {
+	if (params.action === 'import' || (op !== 'create' && op !== 'update')) return [];
+	if (op === 'create') return (Array.isArray(params.tasks) ? params.tasks : [params]).flatMap(spec => isRecord(spec) && isWords(writtenWait(spec)) ? [{ subject: spec.subject, metadata: { ...(isRecord(spec.metadata) && spec.metadata), waitsOn: writtenWait(spec) } }] : []);
+	if (!isWords(writtenWait(params))) return [];
+	const find = (list: unknown[]) => list.find((t): t is Record<string, unknown> => isRecord(t) && t.id === params.id), task = find(after), was = find(before);
+	const wait = (t?: Record<string, unknown>) => isRecord(t?.metadata) ? t.metadata.waitsOn : undefined;
+	return task && wait(task) !== wait(was) ? [task] : [];
+}
+/** How often the same words are refused before they pass: the count and the tidy notice still name them, and no agent circles here. */
+const TIMES = 2;
+function nameCheck(world: () => NameWorld | undefined) {
+	const refused = new Map<string, number>();
+	return async (change: LedgerChange): Promise<string | undefined> => {
+		const written = wordsWritten(change), known = written.length ? world() : undefined;
+		for (const task of known ? written : []) {
+			const words = String((task.metadata as Record<string, unknown>).waitsOn).trim(), times = refused.get(words) ?? 0;
+			if (times >= TIMES) continue;
+			// A file that does not read is no reason to keep a todo from being written.
+			const named = await wordsNaming(task, known!).catch(() => []);
+			if (!named.length) continue;
+			refused.set(words, times + 1);
+			return namedRefusal(named, written.length > 1 || Array.isArray(change.params.tasks) ? String(task.subject ?? '') : undefined);
+		}
+	};
+}
+
+/** The ledger may already be listening, or ask for registrations when it loads. `names`: what this session's words may name; none where a link would wake nobody. */
+export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined, box?: BoxGuard, names?: () => NameWorld | undefined): void {
+	const named = names && nameCheck(names);
+	const guard = (change: LedgerChange) => {
+		const no = check(change);
+		if (no || !named || !wordsWritten(change).length) return no ?? (box?.active() ? boxCheck(change, box) : undefined);
+		return named(change).then(reason => reason ?? (box?.active() ? boxCheck(change, box) : undefined));
+	};
 	const register = () => events?.emit?.(GUARD_EVENT, { v: 1, id: 'sb-wait-links', imports: true, moves: true, check: guard });
 	register();
 	events?.on?.(READY_EVENT, data => {
