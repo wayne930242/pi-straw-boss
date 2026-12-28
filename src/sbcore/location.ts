@@ -1,6 +1,6 @@
 import type { Channel } from "../state.ts";
 import type { Session } from "../intercom/session.ts";
-import { partial, type CoreClient } from "./client.ts";
+import { listGate, partial, type CoreClient } from "./client.ts";
 import { paneId } from "./ids.ts";
 import { visible } from "./rows.ts";
 
@@ -18,7 +18,7 @@ export function located<A extends unknown[]>(source: { listSessions(...args: A):
 		const sessions = await list(...args);
 		const missing = (s: Session) => s.pid && (!s.herdrLocation || s.herdrLocation.status === "not_hosted");
 		if (!sessions.some(missing)) return sessions;
-		const rows = await core.list(1000).catch(() => undefined);
+		const rows = await listGate(core.home).optional(() => core.list(1000));
 		if (!rows || partial(rows)) return sessions;
 		const live = new Map(rows.sessions.filter(s => visible(s) && s.state === "running" && s.pid > 0).map(s => [s.pid, s]));
 		return sessions.map(s => {

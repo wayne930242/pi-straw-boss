@@ -23,6 +23,27 @@ type Once = Request & (
 );
 export type CoreClient = ReturnType<typeof coreClient>;
 
+// The broker and the pane router can have separate clients for the same socket.
+// Share only the timeout, never the rows (a pid may already have been reused).
+const gates = new Map<string, ReturnType<typeof gate>>();
+export const listGate = (home: string) => gates.get(home) ?? gates.set(home, gate()).get(home)!;
+function gate() {
+	let retryAt = 0, reads = 0;
+	function responsive() { retryAt = 0; reads++; }
+	async function optional(read: () => Promise<Listing>, now = () => performance.now()) {
+		if (now() < retryAt) return;
+		const before = reads;
+		try {
+			const list = await read();
+			if (reads === before) responsive();
+			return list;
+		} catch (e) {
+			if (e instanceof HerdrError && e.code === "timeout" && reads === before) retryAt = now() + 5000;
+		}
+	}
+	return { optional, responsive };
+}
+
 /** One connection per operation. Negotiate on that very connection: a different
  * version can take over the socket at any time. The watch acknowledgement is a list. */
 export function coreClient(home: string, socket = join(home, "core.sock")) {

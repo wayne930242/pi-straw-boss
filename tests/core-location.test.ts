@@ -30,13 +30,24 @@ for (const via of ["tab", "viewer"]) test(`${via}: only missing and not_hosted l
 	await f.away(); assert.deepEqual(await sessions(), list);
 });
 
-for (const state of ["stuck", "partial"]) test(`${state}: a broker pid is no proof of a location`, async t => {
+for (const state of ["stuck", "partial"] as const) test(`${state}: a broker pid is no proof of a location`, async t => {
 	const f = await fixture(t, fakeCore), id = "abc";
 	await f.core.request({ op: "open", id, key: id, cwd: f.cwd, argv: ["pi"], labels: { group: "wA" } });
 	const row = f.server.rows.get(id)!;
 	if (state === "partial") await f.server.silence(row); else row.state = state;
 	const list = [{ id: "other", pid: row.pid }];
 	assert.deepEqual(await located({ listSessions: async () => list }, f.core)(), list);
+});
+
+test("broker and pane reads share the five-second pause after a timeout", async t => {
+	const f = await fixture(t, fakeCore), clock = fakeClock();
+	t.mock.method(performance, "now", clock.elapsed);
+	let calls = 0;
+	const silent = { ...f.core, async list() { calls++; throw new HerdrError("timeout", "silent"); } };
+	const h = f.host(undefined, silent), sessions = located({ listSessions: async () => [{ id: "a", pid: 101 }] }, { ...silent });
+	await panes(h.run); clock.advance(4999); await sessions(); assert.equal(calls, 1);
+	clock.advance(1); await sessions(); await panes(h.run); assert.equal(calls, 2);
+	clock.advance(5000); await panes(h.run); assert.equal(calls, 3);
 });
 
 test("hostFor routes calls, snapshots, CLI lists and events, but never chooses core for a new main", async t => {

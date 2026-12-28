@@ -2,7 +2,7 @@ import { basename, isAbsolute } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { HerdrError, type HerdrApi, type HerdrCall, type HerdrRun, type HerdrTab, type Pane } from "../herdrmodel.ts";
 import type { HerdrEvents } from "../server-watch.ts";
-import { partial, type CoreClient, type Listing } from "./client.ts";
+import { listGate, partial, type CoreClient, type Listing } from "./client.ts";
 import { identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
@@ -44,8 +44,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const project = (s: Session) => asPane(s, clock.now());
 	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, partial(list));
 	let last: { sessions: Session[]; at: number } | undefined, coreRead: "ok" | "partial" | "stale" | "never" = "never";
-	let retryAt = 0, reads = 0;
-	function responsive() { retryAt = 0; reads++; }
+	const { optional, responsive } = listGate(core.home);
 	async function fresh(ms?: number) {
 		const began = now(), list = await core.list(ms);
 		for (const [key, r] of pending) if (r.absentAfter !== undefined) {
@@ -57,10 +56,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	}
 	async function merge<T extends Partial<Rows>>(rows: T, workspace?: unknown, ms = 1000) {
 		// Stale rows are display only. Include the verdict on this reading as well as the router's latest.
-		const before = reads;
-		const list = now() < retryAt ? undefined : await fresh(Math.min(ms, 1000)).catch(e => {
-			if (e instanceof HerdrError && e.code === "timeout" && reads === before) retryAt = now() + 5000;
-		});
+		const list = await optional(() => fresh(Math.min(ms, 1000)), now);
 		coreRead = list ? (partial(list) ? "partial" : "ok") : last ? "stale" : "never";
 		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
 		// A withdrawn command hides its pane, but its process can still own the file until exit.
