@@ -6,7 +6,8 @@ import type { Session } from "./protocol.ts";
 export const visible = (s: Session) => !s.ending && s.state !== "ended";
 const launch = (s: Session) => `${s.id}:${s.pid}:${s.started}`;
 export const marker = "piha_delegated_v1";
-export const workerLease = (s: Session, until: number) => ({ sbWorker: launch(s), until });
+export const workerLimit = 15_000;
+export const workerLease = (s: Session, now: number, ttl: number) => ({ sbWorker: launch(s), until: now + ttl, ttl });
 
 // Each token is a separate label: independent reporters may race. A reservation
 // has no pid yet. Only the first launch (restored is null) can see those tokens.
@@ -22,7 +23,8 @@ function tokens(s: Session, now: number) {
 	}
 	const d = s.detail;
 	if (s.state === "running" && d && typeof d === "object" && "sbWorker" in d && d.sbWorker === launch(s)
-		&& "until" in d && typeof d.until === "number" && d.until > now) entries.push([marker, "live"]);
+		&& "until" in d && typeof d.until === "number" && d.until > now && d.until - now <= workerLimit
+		&& "ttl" in d && typeof d.ttl === "number" && d.until - now <= d.ttl) entries.push([marker, "live"]);
 	return Object.fromEntries(entries);
 }
 export function asPane(s: Session, now = Date.now()): Pane {

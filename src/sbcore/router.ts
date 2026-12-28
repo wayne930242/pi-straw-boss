@@ -5,7 +5,7 @@ import type { HerdrEvents } from "../server-watch.ts";
 import type { CoreClient, Listing } from "./client.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
-import { asPane, asTabs, marker, tokenLabels, visible, workerLease } from "./rows.ts";
+import { asPane, asTabs, marker, tokenLabels, visible, workerLease, workerLimit } from "./rows.ts";
 
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
@@ -42,22 +42,27 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const now = clock.elapsed;
 	const project = (s: Session) => asPane(s, clock.now());
 	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, list.adopting);
-	let last: Session[] | undefined, coreRead: "ok" | "stale" | "never" = "never";
+	let last: { sessions: Session[]; at: number } | undefined, coreRead: "ok" | "adopting" | "stale" | "never" = "never";
+	let retryAt = 0, reads = 0;
+	function responsive() { retryAt = 0; reads++; }
 	async function fresh(ms?: number) {
 		const began = now(), list = await core.list(ms);
 		if (list.adopting === 0) for (const [key, r] of pending) {
 			if (r.absentAfter !== undefined && began >= r.absentAfter && !list.sessions.some(s => s.id === r.id)) pending.delete(key);
 		}
-		last = list.sessions;
+		responsive(); last = { sessions: list.sessions, at: clock.now() };
 		return list;
 	}
 	async function merge<T extends Partial<Rows>>(rows: T, workspace?: unknown, ms = 1000) {
 		// Stale rows are display only. Include the verdict on this reading as well as the router's latest.
-		const list = await fresh(Math.min(ms, 1000)).catch(() => undefined);
-		coreRead = list ? "ok" : last ? "stale" : "never";
-		const known = list?.sessions ?? last?.map(s => ({ ...s, status: null })) ?? [];
+		const before = reads;
+		const list = now() < retryAt ? undefined : await fresh(Math.min(ms, 1000)).catch(e => {
+			if (e instanceof HerdrError && e.code === "timeout" && reads === before) retryAt = now() + 5000;
+		});
+		coreRead = list ? (list.adopting ? "adopting" : "ok") : last ? "stale" : "never";
+		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
 		const live = known.filter(s => visible(s) && (!workspace || workspace === s.labels.group));
-		return { ...rows, coreRead, ...(rows.panes && { panes: rows.panes.concat(live.map(project)) }),
+		return { ...rows, coreRead, ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -148,7 +153,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (method === "agent.focus" || method === "tab.focus" || method === "tab.move") throw unsupported(method);
 		if (method === "pane.close" || method === "tab.close") { await close(pane, method === "tab.close"); return {}; }
 		const r = pending.get(pane);
-		const tokens = method === "pane.report_metadata" ? p.tokens as Record<string, string | null> : undefined;
+		const tokens = method === "pane.report_metadata" ? (p.tokens ?? {}) as Record<string, string | null> : undefined;
 		const change = (s?: Session): Record<string, string | null> => tokens ? tokenLabels(tokens, s) : { title: String(p.title) };
 		const metadata = method === "pane.report_metadata" || method === "pane.rename" || method === "tab.rename";
 		if (r?.opening && metadata) await r.opening;
@@ -183,8 +188,8 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			// would keep its dead child alive forever. Shell detail has this single writer.
 			if (s.state !== "running" || options.self !== id || basename(s.argv[0]!) === "pi" || Object.keys(tokens).length !== 1) throw unsupported("worker lease");
 			const ttl = p.ttl_ms;
-			if (tokens[marker] !== null && (tokens[marker] !== "live" || typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl <= 0)) throw unsupported("worker lease TTL");
-			return core.request({ op: "detail", id, detail: tokens[marker] === null ? null : workerLease(s, clock.now() + Number(ttl)) }, ms);
+			if (tokens[marker] !== null && (tokens[marker] !== "live" || typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl <= 0 || ttl > workerLimit)) throw unsupported("worker lease TTL");
+			return core.request({ op: "detail", id, detail: tokens[marker] === null ? null : workerLease(s, clock.now(), Number(ttl)) }, ms);
 		}
 		if (metadata) return core.request({ op: "label", id, set: change(s) }, ms);
 		if (s.state !== "running") throw new HerdrError("detached", `sbcore: session ${s.state}`);
@@ -257,6 +262,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (!types.some(t => t.startsWith("pane."))) return stop;
 		const previous = new Map<string, Pane>();
 		const unwatch = core.watch(update => {
+			responsive();
 			if (Array.isArray(update)) {
 				previous.clear();
 				for (const s of update.filter(visible)) previous.set(s.id, project(s));
