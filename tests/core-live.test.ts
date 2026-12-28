@@ -326,6 +326,14 @@ test("resume id on a different core pane also wins, even with --agent-dir", asyn
 	assert.equal(await f.look(), "live");
 });
 
+test("a stuck worker holds a recently written file until quiet", async t => {
+	const f = await fixture(t); f.row.state = "stuck"; f.row.on_loss = "tell";
+	utimesSync(f.file, new Date(), new Date());
+	assert.equal((await f.rescue())?.block, true);
+	utimesSync(f.file, new Date(f.at), new Date(f.at));
+	assert.equal(await f.rescue(), undefined);
+});
+
 test("an old stuck row does not hide a Herdr crash, but it still holds while core is away", async t => {
 	const f = await fixture(t); f.record(f.file, "wA:p7"); f.row.state = "stuck";
 	assert.equal(await f.look(), "dead");

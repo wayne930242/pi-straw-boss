@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { HerdrError, type HerdrApi, type HerdrCall, type HerdrRun, type HerdrTab, type Pane } from "../herdrmodel.ts";
 import type { HerdrEvents } from "../server-watch.ts";
 import { listGate, partial, type CoreClient, type Listing } from "./client.ts";
-import { identity, sameSession } from "./facts.ts";
+import { claims, identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
 import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
@@ -203,7 +203,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4], mine = identity(s);
 				// Rotation can update the resume command before the display label catches up.
 				if (!session || !file || (mine.session !== session && mine.session !== file)
-					|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session))) throw unsupported("restore with a different or duplicate session");
+					|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session) && (other.on_loss !== "tell" || claims(identity(other))))) throw unsupported("restore with a different or duplicate session");
 				id = s.id;
 			} catch (error) { throw new HerdrError("not_sent", (error as Error).message); }
 			return core.request({ op: "restore", id });

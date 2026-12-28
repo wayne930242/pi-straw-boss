@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import type { Pane } from "../herdrmodel.ts";
 import type { Session } from "./protocol.ts";
 import { inCore, paneId } from "./ids.ts";
@@ -15,7 +16,15 @@ export const sameSession = (r: ReturnType<typeof identity>, file: string, id?: s
 
 // A lost worker cannot restart itself. A lost main can, even without a visible pane.
 type Snapshot = readonly unknown[] & CoreFacts;
-export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(r => r.state !== "stuck" && !(r.state === "lost" && r.on_loss === "tell")) : ps.coreRows;
+export function claims(r: ReturnType<typeof identity>) {
+	if (r.state === "lost") return r.on_loss !== "tell";
+	if (r.state !== "stuck") return true;
+	// Killing just the script can leave its child writing for a while.
+	if (r.on_loss !== "tell" || !r.file) return false;
+	try { return Date.now() - (statSync(r.file, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10_000; }
+	catch { return true; }
+}
+export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(claims) : ps.coreRows;
 export function coreHolder(ps: Snapshot, file: string | undefined, id?: string, recorded?: string, except?: string) {
 	if (recorded !== except && incomplete(ps) && inCore(recorded)) return recorded;
 	return coreClaims(ps)?.find(r => {
