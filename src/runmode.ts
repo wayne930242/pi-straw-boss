@@ -19,6 +19,7 @@ import type { Level } from "./link/config.ts";
 import type { Link } from "./link/runtime.ts";
 import { HERE_ONLY } from "./link/request.ts";
 import { ALLY_ESCALATE_DESCRIPTION, allyEscalateParameters } from "./link/waitcall.ts";
+import { finishPromotion, type reservePromotion } from "./pool/promote.ts";
 import { POOL_UNPLACEABLE_DESCRIPTION, poolUnplaceableParameters } from "./pool/tool.ts";
 import type { ServerLook } from "./server-look.ts";
 import { OPEN_CALL_MS } from "./trust/wait.ts";
@@ -325,6 +326,15 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		tools.addTowerComms();
 		if (claim!.kind === "local") {
 			registerLinkRequest();
+			pi.registerTool({
+				name: "pool", label: "pool", description: "On a promotion notice only: create the ticket for its item in its project.",
+				parameters: Type.Object({ action: Type.Literal("promote"), item: Type.String(), project: Type.String() }, { additionalProperties: false }),
+				execute: async (id, params) => {
+					const reserved = await tool("pool", params, id);
+					const done = await finishPromotion(kit, reserved.details as ReturnType<typeof reservePromotion>);
+					return { content: [{ type: "text" as const, text: done.text }], details: done.details };
+				},
+			});
 			for (const name of ["pool_unplaceable", "pool_drop"] as const) pi.registerTool({
 				name, label: name, description: name === "pool_drop" ? "Drop a pool item of this workspace's project. Give item and why." : POOL_UNPLACEABLE_DESCRIPTION,
 				parameters: name === "pool_drop" ? Type.Object({ item: Type.String(), why: Type.String() }) : poolUnplaceableParameters(),
