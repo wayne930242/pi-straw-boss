@@ -20,7 +20,7 @@ export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause"
 /** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. */
 export interface HeavyJob { id: string; session: string; name?: string; label: string; since: number }
 /** A hold on heavy work: whose, why, and when it ends at the latest. */
-export type HoldView = Pick<HeavyHold, "id" | "name" | "boss" | "why" | "scope" | "until" | "disk" | "pressure">;
+export type HoldView = Pick<HeavyHold, "id" | "name" | "boss" | "why" | "scope" | "until" | "extended" | "disk" | "pressure">;
 export interface LinesView { lines: LineView[]; heavy?: { inForce: number; holders: HeavyJob[]; waiters: HeavyJob[]; holds?: HoldView[] } }
 
 const PAST = 3;
@@ -43,7 +43,7 @@ export function linesView(rows: readonly LineReading[], heavy?: () => ReturnType
 	const slots = (() => { try { return heavy?.(); } catch { return undefined; } })(); // slots that cannot be read leave the lines in view
 	const view: LinesView = {
 		lines: rows.map(lineView),
-		...(slots ? { heavy: { inForce: slots.count.inForce, holders: slots.holders.map((h) => jobOf(h, Date.parse(h.since))), waiters: slots.waiters.map((w) => jobOf(w, w.queuedAt)), ...(slots.holds ? { holds: slots.holds.map((h) => pick(h, ["id", "name", "boss", "why", "scope", "until", "disk", "pressure"])) } : {}) } } : {}),
+		...(slots ? { heavy: { inForce: slots.count.inForce, holders: slots.holders.map((h) => jobOf(h, Date.parse(h.since))), waiters: slots.waiters.map((w) => jobOf(w, w.queuedAt)), ...(slots.holds ? { holds: slots.holds.map((h) => pick(h, ["id", "name", "boss", "why", "scope", "until", "extended", "disk", "pressure"])) } : {}) } } : {}),
 	};
 	views.set(rows, view);
 	return view;

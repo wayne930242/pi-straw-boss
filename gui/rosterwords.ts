@@ -100,7 +100,7 @@ export function sayPause({ pause: p }: LineView, now: number): { head: string; e
 }
 const HELD = { all: m.roster_hold_all, test: m.roster_hold_test, build: m.roster_hold_build, browser: m.roster_hold_browser };
 /** A hold on heavy work: whose, why, and when it ends at the latest. */
-export const sayHold = (h: HoldView, now: number) => ((x) => (h.boss ? m.roster_hold_boss(x) : m.roster_hold({ name: h.name, ...x })))({ what: HELD[h.scope](), time: clock(h.until, now), why: h.why });
+export const sayHold = (h: HoldView, now: number) => ((x) => (h.boss ? m.roster_hold_boss(x) : m.roster_hold({ name: h.name, ...x })))({ what: HELD[h.scope](), time: clock(h.until, now), why: h.why }) + (h.boss && h.extended && !h.extended.boss ? m.roster_hold_later({ name: h.extended.name }) : "");
 export const sayRelated = (l: LineView): string[] => l.related.flatMap(({ a, b, names }) => {
 	const [x, y] = [named(l, a), named(l, b)];
 	return !x || !y || x.with === y.id || y.with === x.id ? [] : [names ? m.roster_pair_names({ a: x.what, b: y.what, names: names.join(m.roster_list_sep()) }) : m.roster_pair_job({ a: x.what, b: y.what })];

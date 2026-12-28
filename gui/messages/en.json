@@ -2227,6 +2227,7 @@
 	"roster_heavy_note": "Tests, builds and browsers. The computer passes these on by itself.",
 	"roster_hold": "{name} stopped {what} until {time} at the latest: {why}",
 	"roster_hold_boss": "You stopped {what} until {time} at the latest: {why}",
+	"roster_hold_later": " ({name} extended it)",
 	"roster_hold_all": "all heavy work",
 	"roster_hold_test": "tests",
 	"roster_hold_build": "builds",

@@ -75,7 +75,7 @@ export function sessionOf(env: NodeJS.ProcessEnv, given?: string): { session: st
 	return { session, ...(!given && reached && reached !== session ? { to: reached.slice(0, 200) } : {}) };
 }
 const ENTRY_ID = /^[0-9a-f]{8,32}$/;
-export interface Asked { line: string; program: string[]; req: TurnRequest; anywhere?: { fresh: boolean } }
+export interface Asked { line: string; program: string[]; /** The program as it was typed: `turn run` makes its path absolute. */ typed: readonly string[]; req: TurnRequest; anywhere?: { fresh: boolean } }
 /** The words after `turn run` or `turn join`; or what is wrong with them. `cwd` names the project where no session does. */
 export function parseTurn(sub: "run" | "join", argv: readonly string[], env: NodeJS.ProcessEnv, now: number, cwd?: string): Asked | string {
 	const read = readOptions(argv, ["line", "what", "est", "cap", "key", "at", "after", "urgent", "carries", ...(sub === "run" ? ["session", "name"] : [])], sub === "run" ? ["anywhere", "fresh"] : []);
@@ -106,7 +106,7 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	const mark = todoMark(env), todo = mark?.uid ?? (mark ? undefined : env.SB_TODO), title = oneLine(mark?.title ?? "", 120); // a main's todo in progress, or the one a subagent was launched for
 	const name = oneLine(flags.name ?? env.PI_SUBAGENT_NAME ?? "", 80), slot = Number(env.SB_HEAVY_HELD), project = cwd === undefined ? undefined : projectFor(env, cwd), folder = cwd === undefined ? undefined : projectOf(cwd) ?? "";
 	return {
-		line, program, ...(flags.anywhere !== undefined ? { anywhere: { fresh: flags.fresh !== undefined } } : {}),
+		line, program, typed: [...program], ...(flags.anywhere !== undefined ? { anywhere: { fresh: flags.fresh !== undefined } } : {}),
 		req: {
 			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
 			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project, ...(folder !== undefined && folder !== project ? { folder } : {}) } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),

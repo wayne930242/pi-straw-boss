@@ -48,9 +48,9 @@ function heavyIn(program: readonly string[], io: TurnIo) {
 	try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules); } catch { return undefined; }
 }
 /** The holds that stop the program now, read anew at each call (heavyhold.ts); none where the heavy slots are off. */
-function holdsOn(program: readonly string[], req: TurnRequest, io: TurnIo): () => HeavyHold[] {
+function holdsOn({ program, typed, req }: Asked, io: TurnIo): () => HeavyHold[] {
 	const found = heavyIn(program, io), reader = found && readHeavyConfig(io.stateDir).slots > 0 ? holdReader(io.stateDir, io.now ?? Date.now, heavyLog(io.stateDir, io.env)) : undefined;
-	return () => reader?.over({ class: found!.class, ...heldFor(program, io.env, req.session), boss: Boolean(req.boss) }) ?? [];
+	return () => reader?.over({ class: found!.class, ...heldFor(program, io.env, req.session, typed), boss: Boolean(req.boss) }) ?? [];
 }
 const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
@@ -61,11 +61,11 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order or list" : `unknown command turn ${sub}`);
 	const asked = parseTurn("run", rest, io.env, now(), io.cwd ?? process.cwd());
 	if (typeof asked === "string") return usage(io, asked);
-	const { program, req } = asked, original = [...program];
+	const { program, req, typed: original } = asked;
 	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own; a relative one is meant from here.
 	if (/[\\/]/.test(program[0]!)) program[0] = resolve(io.cwd ?? process.cwd(), program[0]!);
 	else try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
-	const stop = stopOf(io), holds = holdsOn(program, req, io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
+	const stop = stopOf(io), holds = holdsOn(asked, io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
@@ -98,7 +98,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
 	let remote: Result | undefined;
 	if (asked.anywhere && !req.after && !req.carries && !stop.came()) {
-		try { remote = await borrow(line, ticket, { ...asked, program: original }, io, stop); }
+		try { remote = await borrow(line, ticket, { ...asked, program: [...original] }, io, stop); }
 		catch (e) {
 			if (e instanceof UnconfirmedStop) return (ticket.leave(), io.err(`skylink: ${e.message}\n`), STOPPED);
 			return broken(io, asked.line, e);
@@ -251,7 +251,7 @@ function either(stop: Stop, other: () => boolean): Stop & { done(): void } {
 
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of all it started, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `barred`: the program would run into a booking by now, and waits again; `back`: this process was
  * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
-async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop, holds: () => HeavyHold[], ownExit?: () => void): Promise<number | "lost" | "back" | "barred"> {
+async function inTurn(turn: Turn | undefined, { line, program, typed, req }: Asked, io: TurnIo, stop: Stop, holds: () => HeavyHold[], ownExit?: () => void): Promise<number | "lost" | "back" | "barred"> {
 	const now = io.now ?? Date.now;
 	const quit = turn ? either(stop, () => turn.stopped()) : { ...stop, done() {} }, bossed = () => Boolean(turn?.stopped()); // the boss's stop, from the roster, is one as a signal is
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
@@ -260,7 +260,7 @@ async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io:
 	const bossSaid = () => io.err(`sb: the boss stopped «${req.what}» on ${line}; ask him before you run it again\n`);
 	/** A booking came too near, or a hold began, while the turn waited for its heavy slot: the line is the others' again, and nothing ran. */
 	const aside = async () => { try { return (await settle(() => turn!.aside(), Infinity, quit)) ? "barred" as const : await back(); } catch { return await back(); } };
-	const wait = turn ? either(quit, () => turn.barred() || holds().length > 0) : quit, slot = await slotFor(program, line, req, io, wait);
+	const wait = turn ? either(quit, () => turn.barred() || holds().length > 0) : quit, slot = await slotFor({ program, typed, line, req }, io, wait);
 	wait.done();
 	if (slot === "stopped") return (quit.came() ? back() : aside()).finally(quit.done);
 	const { held, lent, caps } = slot, k = held ?? lent;
@@ -370,11 +370,11 @@ const endOf = (code: number): End => (code === 0 ? "done" : "failed");
 
 /** The heavy slot of a program that needs one, waited for inside its turn. A command that waits for this same line may hold a slot it does not use (`npm run build && … turn run`): when none is free the program runs on that one, since the
  * two would wait for each other for good. Its holder starts nothing before this turn ends. */
-async function slotFor(program: readonly string[], line: string, req: TurnRequest, io: TurnIo, stop: Stop) {
+async function slotFor({ program, typed, line, req }: Asked, io: TurnIo, stop: Stop) {
 	const found = heavyIn(program, io);
 	if (!found) return {};
 	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).find((s) => s && holders.some((h) => h.k === s.k && h.id === s.id)); } catch { return undefined; } };
-	return takeSlot(program, { class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
+	return takeSlot(program, { typed, class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
 }
 
 function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line, now: number): number {

@@ -61,6 +61,7 @@ test("a hold on heavy work is one line above the heavy jobs: whose, what, why an
 	const hold = { id: "ab12cd34", name: "sb-lead", why: "磁碟快滿了", scope: "all" as const, until: NOW + 90 * MIN }, quiet = demoLines("empty", NOW), busy = demoLines("busy", NOW);
 	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [hold] } }).has("ln-heavy")[0]!.textContent, /sb-lead 暫停了所有吃重工作，最晚到 11:30：磁碟快滿了/);
 	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [{ ...hold, boss: true, scope: "test" }] } }).has("ln-heavy")[0]!.textContent, /你暫停了測試，最晚到 11:30/);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [{ ...hold, boss: true, extended: { name: "sb-lead", was: 0 } }] } }).has("ln-heavy")[0]!.textContent, /你暫停了所有吃重工作，最晚到 11:30：磁碟快滿了（由 sb-lead 延長）/);
 	const [box2, ...rest] = busy.lines, d = desk({ lines: [{ ...box2!, waiters: box2!.waiters.map((w, i) => (i ? w : { ...w, held: hold.id })) }, ...rest], heavy: { ...busy.heavy!, holds: [hold] } }), first = d.has("ln-wait", d.section("box2"))[0]!;
 	assert.equal(d.has("ln-place", first)[0]!.textContent, "–");
 	assert.match(first.textContent, /等吃重工作恢復才開始/);

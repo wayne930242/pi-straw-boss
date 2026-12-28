@@ -9,6 +9,7 @@ import { heavyDirOf, type HeavyRequest, openTable, stateReadings } from "../src/
 import { lineOf } from "../src/lines.ts";
 import { type HeavyIo, runHeavy } from "../src/server/heavycli.ts";
 import { runHold } from "../src/server/holdcli.ts";
+import { jobEnv } from "../src/server/jobrun.ts";
 import { createLineWatch } from "../src/server/linewatch.ts";
 import { lockDirOf } from "../src/server/trainlock.ts";
 import { runTurn, type TurnIo } from "../src/server/turncli.ts";
@@ -82,7 +83,7 @@ test("a held suite is refused at once, with the owner, the reason, the end and t
 	assert.match(reason, new RegExp(`ask lead-ses by intercom \\(session lead-session-1\\) for an exception, which is \`.* hold except ${id} --session worker-session\``));
 	assert.match(reason, /turn run --line NAME .* stands in line and starts by itself after the hold/);
 	assert.deepEqual([g.table.look().holders, g.table.look().waiters], [[], []]);
-	for (const light of ["git status", "ls && cat notes.md", "npm install", "./scripts/deploy.sh staging", "npm run build && npm run deploy", "npm run build && vercel rollback"]) {
+	for (const light of ["git status", "ls && cat notes.md", "npm install", "./scripts/deploy.sh staging", "make deploy", "npm run build && npm run deploy", "npm run build && vercel rollback"]) {
 		const call = await g.call(light);
 		assert.equal(call.reason, undefined, light);
 		await g.end(call.id);
@@ -339,7 +340,67 @@ test("the holds of a state folder are what its own tables read, and a change of 
 	assert.deepEqual(readHolds(w.state), [], "an ended one stays a day");
 });
 
-test("a deployment or a rollback is told from a suite that only names one", () => {
-	for (const yes of ["./scripts/deploy.sh prod", "npm run build && npm run deploy:web", "bash deploy.sh", "mpi release deploy --lane staging && npm test", "wrangler deploy", "npm run rollback"]) assert.equal(releases(yes), true, yes);
-	for (const no of ["npm test -- deploy", "npm run test:deploy", "vitest deploy", "cd deploy && npm test", "git push origin deploy && npm test", "rm -rf deploy; npm run build", "npm run build"]) assert.equal(releases(no), false, no);
+test("a deployment or a rollback is told by the name of its program or script, or by a release tool that does it, and never by a word beside them", () => {
+	const yes = ["./scripts/deploy.sh prod", "bash deploy.sh", "node scripts/deploy.mjs", "sudo ./rollback", "npm run rollback", "yarn deploy", "bun run scripts/deploy.ts",
+		"make deploy", "make rollback", "npm run build && make -C ops deploy", "make -C ops ENV=prod rollback", "npm run build && npm run deploy", "npm run build && npm run -w web deploy", "npm run build && npm -w web run deploy", "npm run build && pnpm --filter web run deploy", "npm run build && yarn run deploy",
+		"npm run build && vercel --prod", "vercel --cwd web --prod", "npm run build && vercel redeploy", "npm run build && vercel rollback", "npx vercel@latest deploy", "pnpm dlx wrangler deploy", "wrangler pages deploy dist", "wrangler rollback", "netlify deploy", "fly -a web deploy", "npm test && firebase deploy", "kubectl -n web rollout undo deployment/api", "npm test && kubectl rollout restart deployment/api"];
+	const no = ["npm test; true deploy", "npm test && chmod +x deploy", "npm test && ssh deploy uptime", "npm test && docker logs deploy", "npm test && node scripts/deploy-check.js", "npm test && kubectl rollout status web", "npm test && ./deploy.sh --help", "npm test && npm run deploy:docs", "npm test && make deploy --help",
+		"npm test && mpi release deploy", "npm test && vercel build --prod", "npm test && vercel logs deploy", "npm test && vercel --cwd deploy ls", "make -C deploy test", "npm run check-deploy", "node --test scripts/deploy.ts",
+		"npm test -- deploy", "npm run test:deploy", "vitest deploy", "cd deploy && npm test", "git push origin deploy && npm test", "rm -rf deploy; npm run build", "npm run build", "npm test && git push"];
+	assert.deepEqual([yes.filter((c) => !releases(c)), no.filter(releases)], [[], []]);
+});
+
+test("the boss's own turn in a tower's pane passes a hold, in a bash call and in a monitor", async (t) => {
+	const w = world(t);
+	await w.start("lead-session-1");
+	const g = w.guard("tower", { boss: true, tower: true }), monitor = await g.call("npm test", "MonitorCreate");
+	assert.deepEqual([(await g.call("npm test")).reason, / --bypass boss /.test(monitor.input.command)], [undefined, true]);
+});
+
+test("a teammate's link job neither starts nor ends a hold, though its shell is of no session", async (t) => {
+	const w = world(t), job = jobEnv(w.env("server"), { id: "0".repeat(32), request: { tier: "normal" } } as never), start = await w.hold(job, "start", "--scope", "all", "--why", "x", "--until", "1h");
+	assert.deepEqual([start.code, /teammate/.test(start.said), readHolds(w.state)], [1, true, []]);
+	const id = await w.start("lead-session-1");
+	assert.deepEqual([(await w.hold(job, "end", id)).code, w.reader().standing().length], [1, 1]);
+});
+
+test("an end that somebody else set is not shown as the boss's word, and his own is", async (t) => {
+	const w = world(t), boss = w.env("lead-session-1", { [TURN_BOSS]: "1" }), refusal = async () => (await w.guard("x").call("npm test")).reason!;
+	await w.start(boss);
+	w.clock.at += HOUR;
+	assert.equal((await w.hold("lead-session-1", "extend", "--until", "4h")).code, 0);
+	assert.match(await refusal(), /by the boss, through lead-ses, .* until [\d/ :]+, extended by lead-ses: disk nearly full\. The boss started it, until [\d/ :]+; the later end is lead-ses's, not his\./);
+	const first = /The boss started it, until ([\d/ :]+);/.exec(await refusal())![1];
+	assert.equal((await w.hold("lead-session-1", "extend", "--until", "5h")).code, 0);
+	assert.equal(/The boss started it, until ([\d/ :]+);/.exec(await refusal())![1], first, "his end, not that of the first extension");
+	assert.equal((await w.hold(boss, "extend", "--until", "6h")).code, 0);
+	assert.match(await refusal(), /The boss started it\./);
+	assert.doesNotMatch(await refusal(), /extended by/);
+});
+
+test("an exception by the start of an id is refused when more than one known session begins so", async (t) => {
+	const w = world(t), agent = join(w.base, "agent"), me = w.env("lead-session-1", { PI_CODING_AGENT_DIR: agent }), id = await w.start("lead-session-1");
+	for (const [folder, session] of [["--a--", "0198aaaa-1111"], ["--b--", "0198aaaa-2222"], ["--b--", "0198bbbb-3333"]] as const) (mkdirSync(join(agent, "sessions", folder), { recursive: true }), writeFileSync(join(agent, "sessions", folder, `2026-12-28T08-23-18-212Z_${session}.jsonl`), ""));
+	const two = await w.hold(me, "except", id, "--session", "0198aaaa");
+	assert.deepEqual([two.code, /fits 2 sessions: 0198aaaa-1111, 0198aaaa-2222/.test(two.said), readHolds(w.state)[0]!.except], [1, true, []], two.said);
+	for (const one of ["0198aaaa-1111", "0198bbbb"]) assert.equal((await w.hold(me, "except", id, "--session", one)).code, 0, one);
+});
+
+test("--with needs 4 characters", async (t) => {
+	const w = world(t), id = await w.start("lead-session-1");
+	for (const text of ["a", "abc", "  a   "]) assert.equal((await w.hold("lead-session-1", "except", id, "--session", "worker-a-1234", "--with", text)).code, 2, text);
+	assert.equal((await w.hold("lead-session-1", "except", id, "--session", "worker-a-1234", "--with", "unit")).code, 0);
+});
+
+test("--with is compared with the command as it was typed too, before sb makes its path absolute or quotes it", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	await w.start("lead-session-1");
+	writeFileSync(join(w.base, "my-suite.sh"), "#!/bin/sh\necho mine >> ran\n", { mode: 0o755 });
+	for (const [session, text] of [["s-mine", "./my-suite.sh"], ["s-words", "suite.sh two words"]] as const) assert.equal((await w.hold("lead-session-1", "except", "--session", `${session}`.padEnd(8, "x"), "--with", text)).code, 0);
+	const mine = w.run("turn", "mine", { env: { PI_SESSION_ID: "s-minexx" }, program: ["./my-suite.sh"] });
+	await until(() => w.ran().includes("mine"), "the turn runs through the hold");
+	assert.equal(await mine.code, 0);
+	const words = w.run("heavy", "words", { env: { PI_SESSION_ID: "s-wordsx" }, program: ["sh", "suite.sh", "two words"] });
+	await until(() => w.ran().length === 2, "the heavy run does too");
+	assert.equal(await words.code, 0);
 });

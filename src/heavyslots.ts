@@ -74,7 +74,7 @@ export function heavyLog(stateDir: string, env: NodeJS.ProcessEnv): HeavyLog {
 	return (event, facts) => { try { (log ??= createLog(fileOf(slotOf(stateDir, env), "log"))).line(event, facts); } catch { /* no log */ } };
 }
 
-export interface HeavyRequest { matched?: string; unit?: string; threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked"; /** For a hold's exceptions (heavyhold.ts), kept in no file: the whole command, and every id of its session. */ command?: string; ids?: readonly string[] }
+export interface HeavyRequest { matched?: string; unit?: string; threads?(): number; session: string; name: string; /** The project and program, for the board: `web vitest`, `train web #4`. */ label: string; class: HeavyClass; tier: Tier; /** The command's first 80 characters. */ head: string; pid?: number; bypass?: "boss" | "tower"; /** A bash call's slot, held by its pi: its processes are the ones that carry its SB_HEAVY_ID (server/slotuse.ts); without it, the holder pid's descendants. */ tree?: "marked"; /** For a hold's exceptions (heavyhold.ts), kept in no file: the whole command, as it was typed too, and every id of its session. */ command?: string; typed?: string; ids?: readonly string[]; /** Since when it waits, for one that left and is back. */ queuedAt?: number }
 interface Body { cap?: number; unit?: string; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; since: string; bypass?: "boss" | "tower"; tree?: "marked" }
 export interface Holder extends Body { k: number }
 export interface Waiter { matched?: string; unit?: string; v: 1; id: string; pid: number; session: string; name: string; label: string; class: HeavyClass; tier: Tier; head: string; queuedAt: number; /** The hold it waits for: while that stands the others pass it. */ hold?: string }
@@ -88,7 +88,7 @@ export interface Look { holders: Holder[]; waiters: Waiter[]; count: SlotCount; 
 export interface TableDeps { dir: string; /** The slot count, its level from a device row no older than `rowMs`. */ slots(rowMs: number): SlotCount; now?(): number; /** `performance.now()`: a gap is the larger of the two clocks', so a stall the wall clock hides (it was set back) still counts. */ mono?(): number; alive?(pid: number): boolean; log?: HeavyLog; heartbeatMs?: number; /** Whether the server that writes the device row lives; unknown ends a wake at its minute. */ writer?(): boolean; /** The holds on heavy work; none without it. */ holds?: HoldReader }
 export type Table = ReturnType<typeof openTable>;
 /** What a hold is asked about: who wants what. */
-export type SlotWho = Pick<HeavyRequest, "class" | "session" | "unit" | "bypass" | "command" | "ids">;
+export type SlotWho = Pick<HeavyRequest, "class" | "session" | "unit" | "bypass" | "command" | "typed" | "ids">;
 /** Whether a request would have to wait in this table now, for a slot or for a hold's end. One that does not read keeps nobody waiting. */
 export function full(table: () => Table, who?: SlotWho): boolean {
 	try { const { count, holders, waiters } = table().look(); return count.total > 0 && (holders.length + waiters.length >= count.inForce || Boolean(who && table().heldBy(who).length)); } catch { return false; }
@@ -105,7 +105,7 @@ export function openTable(d: TableDeps) {
 	const { read, parse, list, touch, live, sweep, link, finished } = slotFiles(dir, now, alive), stamp = (): Stamp => ({ wall: now(), mono: mono() });
 
 	/** The holds that stop a request. The boss's own turn is never held; a tower's work is, since a tower can let itself through. */
-	const heldBy = (who: SlotWho): HeavyHold[] => d.holds?.over({ class: who.class, ids: who.ids ?? [who.session, ...(who.unit ? [who.unit] : [])], ...(who.command !== undefined ? { command: who.command } : {}), boss: who.bypass === "boss" }) ?? [];
+	const heldBy = (who: SlotWho): HeavyHold[] => d.holds?.over({ class: who.class, ids: who.ids ?? [who.session, ...(who.unit ? [who.unit] : [])], ...(who.command !== undefined ? { command: who.command } : {}), ...(who.typed !== undefined ? { typed: who.typed } : {}), boss: who.bypass === "boss" }) ?? [];
 	/** The live holders by slot; with `evict`, a dead one's file is moved aside, checked to be the body judged dead, and removed (a live one moved by a race is linked back). */
 	function holders(pass: Pass): Holder[] {
 		const out: Holder[] = [], evict = pass === "evict";
@@ -188,7 +188,7 @@ export function openTable(d: TableDeps) {
 	}
 
 	function ticket(req: HeavyRequest): Ticket {
-		const id = hex(8), queuedAt = now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
+		const id = hex(8), queuedAt = req.queuedAt ?? now(), pid = req.pid ?? process.pid, waitFile = join(waitDir, `${id}.json`);
 		const who = { v: 1 as const, id, pid, session: req.session, ...(req.matched && { matched: req.matched, unit: req.unit ?? req.session }), name: req.name, label: req.label, class: req.class, tier: req.tier, head: req.head, ...(req.tree ? { tree: req.tree } : {}) };
 		const leave = () => { try { unlinkSync(waitFile); } catch { /* not waiting */ } };
 		const looks = lookWatch(d, id);

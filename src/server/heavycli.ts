@@ -100,10 +100,10 @@ const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDir
 export const slotsFull = (io: HeavyIo, who?: SlotWho) => !io.env.SB_HEAVY_HELD && full(() => tableOf(io), who);
 /** The program as a shell command, for the heavy detector. Plain words stay bare: the rules of `capacity.heavy` see no quoted ones. */
 export const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)).join(" ");
-/** What a hold is asked for a program: the text it runs, and every id of its session. */
-export const heldFor = (program: readonly string[], env: NodeJS.ProcessEnv, session: string) => ({ command: program[1] === "-c" ? program[2] ?? "" : quoted(program), ids: idsOf(env, session) });
+/** What a hold is asked for a program: the text it runs, the words as they were `typed`, and every id of its session. */
+export const heldFor = (program: readonly string[], env: NodeJS.ProcessEnv, session: string, typed: readonly string[] = program) => ({ command: program[1] === "-c" ? program[2] ?? "" : quoted(program), typed: typed.join(" "), ids: idsOf(env, session) });
 
-export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
 export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: { k: number; id?: string } | undefined; caps?: Caps | undefined } | "stopped"> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
@@ -114,7 +114,7 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
 			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...heldFor(program, io.env, session), ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity, said = ""; ;) {
 					const a = ticket.try(), by = a.held || a.off ? undefined : a.holds;

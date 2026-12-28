@@ -1996,6 +1996,7 @@
 	"roster_heavy_note": "測試、建置和瀏覽器，由電腦自己輪流放行。",
 	"roster_hold": "{name} 暫停了{what}，最晚到 {time}：{why}",
 	"roster_hold_boss": "你暫停了{what}，最晚到 {time}：{why}",
+	"roster_hold_later": "（由 {name} 延長）",
 	"roster_hold_all": "所有吃重工作",
 	"roster_hold_test": "測試",
 	"roster_hold_build": "建置",

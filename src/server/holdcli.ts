@@ -1,10 +1,13 @@
-import { capDir, clock, readDevice } from "../capacity.ts";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { capDir, clock, readCaps, readDevice } from "../capacity.ts";
 import { changeHolds, endsText, HOLD_MAX_MS, HOLD_SCOPES, type HeavyHold, type HoldReadings, holdReader, type HoldScope, holdText, idsOf, type MemoryStep, metBy, newHoldId, readingsOf, sizeText, STEP_TEXT } from "../heavyhold.ts";
 import { heavyLog, type HeavyLog, readHeavyConfig } from "../heavyslots.ts";
 import { ownsIn } from "../lines.ts";
 import { parseAt, parseSpan, spanText } from "../linetext.ts";
+import { sessionsDir } from "../revive.ts";
+import { idOfFile } from "../stragglerscan.ts";
 import { TURN_BOSS, TURN_REMOTE } from "../turnmark.ts";
-import { join } from "node:path";
 import { NONCE_ENV } from "./runchild.ts";
 import { oneLine, readOptions, sessionOf } from "./turnargs.ts";
 import { cliCommand } from "./version.ts";
@@ -21,7 +24,8 @@ export const HOLD_USAGE = `usage: cli.mjs hold start --scope test|build|browser|
   Stops the tests, builds and browser runs of this computer for a while. What runs already goes on; a bash call is refused with the way
   out, and heavy run and turn run wait and keep their places. Light commands, deployments, rollbacks and the boss's own turns are never held.
   start    for a main, a tower or the boss; a subagent asks its main
-  except   lets one session through, or with --with only its commands that contain the text; for the owner, a tower or the boss
+  except   lets one session through, or with --with only its commands that contain the text (4 characters or more); for
+           the owner, a tower or the boss
   extend   another end, for the owner
   end      ends it now; for the owner, a tower or the boss
   --until  the end, at most 6 hours from now, always
@@ -29,6 +33,8 @@ export const HOLD_USAGE = `usage: cli.mjs hold start --scope test|build|browser|
   --pressure  ends it sooner, once the memory is at ease (1), or no more than short (2)
   HOLD     its id, needed only while more than one stands
 `;
+/** How short the text of an exception may be. */
+const WITH_MIN = 4;
 export interface HoldIo { stateDir: string; env: NodeJS.ProcessEnv; out(text: string): void; err(text: string): void; /** For tests: the clock, the readings, the log, and the wait for another process's change. */ now?(): number; readings?: HoldReadings; log?: HeavyLog; sleep?(ms: number): Promise<void> }
 
 interface Who { session: string; name: string; boss: boolean; tower: boolean }
@@ -39,6 +45,12 @@ function callerIn({ env, stateDir }: HoldIo, now: number): Who | string {
 	const tower = env.STRAW_BOSS_ROLE === "tower" || Boolean(env[NONCE_ENV]?.trim()), { session } = sessionOf(env), plain = session === "terminal";
 	const name = plain ? undefined : (() => { try { return readDevice(capDir(join(stateDir, "board")), now, Infinity)?.mains.find((m) => m.session === session)?.name; } catch { return undefined; } })();
 	return { session, name: oneLine(name ?? "", 80) || (tower ? "the tower" : plain ? "the boss" : session.slice(0, 8)), tower, boss: Boolean(env[TURN_BOSS]) || (plain && !tower) };
+}
+/** The sessions this computer knows whose ids begin with `start`: by their session files, and the mains by their capacity files. Ids begin with the time, so those opened within a minute begin alike. */
+function sessionsLike(start: string, { env, stateDir }: HoldIo): string[] {
+	const ids = new Set(readCaps(capDir(join(stateDir, "board"))).map((c) => c.session)), list = (dir: string) => { try { return readdirSync(dir); } catch { return []; } }, root = sessionsDir(env);
+	for (const folder of list(root)) for (const file of list(join(root, folder))) if (file.endsWith(".jsonl")) ids.add(idOfFile(file));
+	return [...ids].filter((id) => id.startsWith(start)).sort();
 }
 /** `40G`, `1.5T`, `40`: bytes, in GB when no unit is said. */
 function parseSize(text: string): number | undefined {
@@ -105,15 +117,17 @@ export async function runHold(argv: string[], io: HoldIo): Promise<number> {
 		if (sub === "except") {
 			const session = (flags.session ?? "").trim(), text = flags.with;
 			if (session.length < 8 || session.length > 200) return usage("hold except needs --session: a session's id, or its first 8 characters or more");
-			if (text !== undefined && !text.trim()) return usage("--with needs the text a command must contain");
+			if (text !== undefined && text.trim().length < WITH_MIN) return usage(`--with needs at least ${WITH_MIN} characters of the commands it lets through: a shorter text is in nearly any command`);
+			const like = session.length < 36 ? sessionsLike(session, io) : []; // a whole id is of one session
+			if (like.length > 1 && !like.includes(session)) return fail(`${session} fits ${like.length} sessions: ${like.slice(0, 5).join(", ")}${like.length > 5 ? ", …" : ""}. Give the whole id; the refusal that the session got names it`);
 			ok = await put((it) => { if (!it.except.some((x) => x.session === session && x.text === text)) it.except.push({ session, ...(text === undefined ? {} : { text }), at: now }); });
 			if (ok) log("hold-except", { id: h.id, session, by: who.session });
 		} else if (sub === "extend") {
 			const until = endAt(flags.until, now);
 			if (typeof until === "string") return usage(until);
 			if (until <= h.until) return fail(`${h.id} stands until ${clock(h.until, now)} already; \`${cliCommand()} hold end ${h.id}\` ends it now`);
-			ok = await put((it) => { it.until = until; });
-			if (ok) log("hold-extended", { id: h.id, untilMin: Math.round((until - now) / 60_000) });
+			ok = await put((it) => { it.extended = { name: who.name, ...(who.boss ? { boss: true as const } : {}), was: it.extended && !it.extended.boss ? it.extended.was : it.until }; it.until = until; });
+			if (ok) log("hold-extended", { id: h.id, by: who.session, ...(who.boss ? { boss: true } : {}), untilMin: Math.round((until - now) / 60_000) });
 		} else {
 			ok = await put((it) => { it.ended = { at: now, why: "by", by: owner ? it.name : who.name }; });
 			if (ok) log("hold-ended", { id: h.id, why: "by", by: who.session });
