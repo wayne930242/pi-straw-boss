@@ -5,7 +5,7 @@ import { localEndpoint } from "../endpoint.ts";
 import { HerdrError } from "../herdrmodel.ts";
 import { generation, type Feature, type Request, type Session } from "./protocol.ts";
 
-const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "input", "input.text", "input.bytes", "input.keys", "read"];
+const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "detail", "input", "input.text", "input.bytes", "input.keys", "read"];
 export interface Listing { sessions: Session[]; pid: number; adopting: number }
 interface Reply extends Partial<Listing> {
 	error?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
@@ -16,6 +16,7 @@ type Once = Request & (
 	| { op: "open"; key: string; argv: string[]; cwd: string }
 	| { op: "restore" | "read" | "end"; id: string }
 	| { op: "label"; id: string; set: Record<string, string | null> }
+	| { op: "detail"; id: string; detail: unknown }
 	| { op: "input"; id: string } & ({ keys: string[] } | { text: string } | { bytes: string })
 );
 export type CoreClient = ReturnType<typeof coreClient>;
@@ -50,7 +51,7 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 					if (q.op !== "hello") { s.write(JSON.stringify(q) + "\n"); continue; }
 				}
 				if (q.op === "read" && (!Array.isArray(r.text) || !r.text.every(line => typeof line === "string"))) return fail("bad_frame", "expected screen lines");
-				if (["label", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
+				if (["label", "detail", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
 				clearTimeout(timer);
 				if (q.op !== "watch") stop();
 				receive(r);
@@ -58,18 +59,19 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 		});
 		return stop;
 	}
-	async function request(q: Once, ms = q.op === "open" || q.op === "restore" ? 12000 : 5000): Promise<Reply> {
-		const once = () => new Promise<Reply>((resolve, reject) => connect(q, ms, resolve, reject));
+	async function request(q: Once, ms?: number): Promise<Reply> {
+		const timeout = ms ?? (q.op === "open" || q.op === "restore" ? 12000 : 5000);
+		const once = () => new Promise<Reply>((resolve, reject) => connect(q, timeout, resolve, reject));
 		try { return await once(); } catch (e) {
-			// In particular, a dropped input reply says nothing about delivery.
+			// Budgeted lists and keyed opens have a deadline at the router. Never replay input.
 			if (!(e instanceof HerdrError) || !["closed", "socket_error", "timeout"].includes(e.code)
-				|| !(q.op === "list" || q.op === "read" || (q.op === "open" && q.key))) throw e;
+				|| !((q.op === "list" && ms === undefined) || q.op === "read")) throw e;
 			await pause(250);
 			return once();
 		}
 	}
-	async function list() {
-		const r = await request({ op: "list" });
+	async function list(ms?: number) {
+		const r = await request({ op: "list" }, ms);
 		if (!Array.isArray(r.sessions)) throw new HerdrError("bad_frame", "sbcore list: missing sessions");
 		return r as Listing;
 	}

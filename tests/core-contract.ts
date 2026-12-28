@@ -122,10 +122,10 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 	}
 	test("Herdr's pane, tab and snapshot survive the first failed list; distinguish never, empty and stale", async t => {
 		const f = await make(t), h = f.host();
-		f.h.addTab("wA:t1", "local", "wA:p1");
+		f.h.addPane("wA:p1", "wA:t1");
 		await f.away();
 		assert.deepEqual(await panes(h.run), f.h.panes);
-		assert.deepEqual(await tabs(h.run, "wA"), f.h.tabs);
+		assert.deepEqual(await tabs(h.run, "wA"), await tabs(f.h.runFor(""), "wA"));
 		assert.deepEqual((await h.call("session.snapshot", {}) as { snapshot: { panes: unknown[] } }).snapshot.panes, f.h.panes);
 		assert.equal(h.coreRead, "never");
 		await f.back(); assert.deepEqual(await panes(h.run), f.h.panes); assert.equal(h.coreRead, "ok");
