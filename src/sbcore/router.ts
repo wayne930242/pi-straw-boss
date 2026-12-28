@@ -6,12 +6,13 @@ import { listGate, partial, type CoreClient, type Listing } from "./client.ts";
 import { claims, identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
+import { keepViews, showCore } from "./view.ts";
 import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
 
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
 	self?: string; // full core session id
-	newMains?: boolean; splits?: boolean; pi?: string; herdrSocket?: string;
+	newMains?: boolean; bin?: string; splits?: boolean; pi?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
 	clock?: { elapsed(): number; sleep(ms: number): Promise<void> };
 }
@@ -60,7 +61,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const known = list ? list.sessions : last?.map(s => ({ ...s, status: null })) ?? [];
 		// A withdrawn command hides its pane, but its process can still own the file until exit.
 		const present = known.filter(s => s.state !== "ended" && (!workspace || workspace === s.labels.group)), live = present.filter(visible);
-		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(asPane)) }),
+		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.filter(p => !p.tokens?.sb_view).concat(live.map(asPane)) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -122,6 +123,12 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			throw new HerdrError("open_unknown", `sbcore open ${pane}: outcome unknown${reason}; do not dispatch again`);
 		})();
 		await r.opening;
+		// Never retry open because its separate viewer failed. /boss core show can retry the view.
+		if (options.bin && request.on_loss === "restore" && !labels.tab) {
+			const list = await fresh().catch(() => undefined);
+			const row = list && !partial(list) && list.sessions.find(s => s.id === id);
+			if (row) await showCore(base.run, options.bin, core.home, row).catch(() => {});
+		}
 	}
 	async function close(pane: string, tab: boolean) {
 		const uncertain: string[] = [];
@@ -149,6 +156,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 					if (mine().length) { await settle(); deadline = now() + 10_000; continue; }
 					if (!root && !uncertain.includes(pane)) find(list, pane);
 					for (const key of uncertain) pending.delete(key);
+					if (options.bin && root?.on_loss === "restore" && !partial(list)) await keepViews(base.run, list.sessions, root.id).catch(() => {});
 					return;
 				}
 				// A missing split or one broken link must not spare its siblings.
@@ -264,9 +272,15 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		}
 	}
 	const target = (method: string, p: Record<string, unknown>) => p.pane_id ?? p.tab_id ?? p.target ?? (method === "pane.current" ? p.caller_pane_id ?? (options.self && paneId(options.self)) : undefined);
+	async function guardView(method: string, id: unknown) {
+		if (!options.bin || !id || !/^(?:agent\.(prompt|start)|pane\.(run|send_text|send_input|send_keys))$/.test(method)) return;
+		const { result } = JSON.parse(await base.run(["pane", "list"])) as { result: { panes: Pane[] } };
+		if (result.panes.some(p => p.pane_id === id && p.tokens?.sb_view)) throw unsupported("typing into a viewer");
+	}
 	const call: HerdrCall = async (method, p, ms) => {
 		const id = target(method, p);
 		if (inCore(id)) return dispatch(method, id, p, ms);
+		await guardView(method, id);
 		const reply = await base.call(method, p, ms);
 		if (method === "session.snapshot") {
 			const r = reply as { snapshot: Rows };
@@ -274,7 +288,11 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		}
 		return method === "pane.list" || method === "tab.list" ? merge(reply as Rows, p.workspace_id, ms) : reply;
 	};
-	const api: HerdrApi = async (method, p) => { if (inCore(target(method, p))) await call(method, p); else await base.api(method, p); };
+	const api: HerdrApi = async (method, p) => {
+		const id = target(method, p);
+		if (inCore(id)) await call(method, p);
+		else { await guardView(method, id); await base.api(method, p); }
+	};
 	const run: HerdrRun = async (args, ms) => {
 		const [group, cmd, arg, ...rest] = args, ws = flag(args, "--workspace");
 		if (cmd === "list" && (group === "pane" || group === "tab")) {
@@ -284,7 +302,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (group === "tab" && cmd === "create" && (flag(args, "--sb-resume-id") || options.newMains) && pairs(args, "--env").STRAW_BOSS_ROLE === "main") return out(reserve(args, ws!));
 		const method = `${group}.${cmd?.replaceAll("-", "_")}`;
 		const id = method === "pane.current" ? options.self && paneId(options.self) : method === "agent.start" || method === "pane.process_info" ? flag(args, "--pane") : arg;
-		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) return base.run(args, ms);
+		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) {
+			await guardView(method, id); return base.run(args, ms);
+		}
 		const tokens: Record<string, string | null> = pairs(rest, "--token");
 		rest.forEach((v, i) => { if (v === "--clear-token") tokens[rest[i + 1]!] = null; });
 		const reply = await dispatch(method, id, { args: method === "agent.start" ? args.slice(args.indexOf("--") + 1) : args,

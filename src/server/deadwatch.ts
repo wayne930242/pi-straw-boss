@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { listGate, partial } from "../sbcore/client.ts";
 import { paneId } from "../sbcore/ids.ts";
+import { keepViews } from "../sbcore/view.ts";
 import { tellOnce } from "../sbcore/recovery.ts";
 import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
@@ -48,6 +49,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			const core = d.run.core;
 			if (core) {
 				const list = await listGate(core.home).optional(() => core.list(1000));
+				if (list && !partial(list) && d.run.herdr) await keepViews(d.run.herdr, list.sessions).catch(e => d.log("core-view-failed", { why: e.message }));
 				if (list && !partial(list)) for (const row of list.sessions) {
 					const ws = row.labels.group;
 					if (!ws || !served.some(s => s.workspace === ws) || row.on_loss !== "restore") continue;
