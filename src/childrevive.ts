@@ -11,8 +11,6 @@ import { artifacts, readJson } from "./netdata.ts";
 import { tracked } from "./orphan.ts";
 import { DAY_MS, LOOP_MS, sessionHeader } from "./revive.ts";
 import { line } from "./safetext.ts";
-import { coreHolder, incomplete } from "./sbcore/facts.ts";
-import { inCore } from "./sbcore/ids.ts";
 
 // After two looks a minute apart confirm a death (childdead.ts), the launcher restarts the run beside itself and watches its `.exit` (docs/specs/2026-11-24-worker-revive.md).
 // Each `{workerRevive}` entry precedes its action and names the failure entry, so a reload cannot revive that death twice.
@@ -126,14 +124,12 @@ type Looks = Map<string, { first: number; looks: number }>;
 const counted = (looks: Looks, key: string, now: number) => looks.get(key) ?? { first: now, looks: 0 };
 const count = (looks: Looks, key: string, now: number) => void looks.set(key, ((was) => ({ first: was.first, looks: was.looks + 1 }))(counted(looks, key, now)));
 /** What Herdr, the broker, and the disk say of a session file now: the facts childdead.ts `classify` weighs. */
-function factsOf(file: string, ps: Pane[], list: Session[] | undefined, pane?: string) {
+function factsOf(file: string, ps: Pane[], list: Session[] | undefined) {
 	const id = sessionHeader(file)?.id, holder = ps.find((p) => p.agent_session?.value === file);
 	let mtimeMs: number | undefined;
 	try { mtimeMs = statSync(file).mtimeMs; } catch { /* gone */ }
-	return { holder, held: Boolean(holder || coreHolder(ps, file, id, pane)), listed: Boolean(id && list?.some((s) => s.id === id)), ...(mtimeMs !== undefined ? { mtimeMs } : {}) };
+	return { holder, held: Boolean(holder), listed: Boolean(id && list?.some((s) => s.id === id)), ...(mtimeMs !== undefined ? { mtimeMs } : {}) };
 }
-
-const surface = (ps: Pane[], launch: Launch | string) => incomplete(ps) && typeof launch !== "string" ? /\bPI_SUBAGENT_SURFACE='([^']+)'/.exec(launch.command)?.[1] : undefined;
 
 export function childRevive(d: ChildRevive) {
 	const terminal = d.terminal ?? herdrOperations(d);
@@ -193,13 +189,13 @@ export function childRevive(d: ChildRevive) {
 			d.tell(`Straw Boss: could not revive subagent ${launch.name}: ${why}`, "warning");
 		};
 		const holder = async () => {
-			const ps = await panes(d.run), id = sessionHeader(death.file)?.id, fresh = launchOf(launcher, death.file);
-			const p = ps.find(x => x.agent_session?.value === death.file && x.pane_id !== pane)?.pane_id ?? coreHolder(ps, death.file, id, surface(ps, launch), pane);
+			const p = (await panes(d.run)).find((x) => x.agent_session?.value === death.file && x.pane_id !== pane);
+			const id = sessionHeader(death.file)?.id, fresh = launchOf(launcher, death.file);
 			// A resume pi-herdr-agents started since the look is in its registry before its pane shows the file (review RV-F006).
 			if (typeof fresh !== "string" && fresh.at > launch.at) return "a newer launch or resume script names its session file";
 			const ids = [launch.id, typeof fresh === "string" ? undefined : fresh.id].filter((x): x is string => Boolean(x));
 			if (ids.some((x) => tracked()?.has(x))) return "pi-herdr-agents runs it again";
-			return p ? `pane ${p} runs its session now` : id && (await d.sessions().catch(() => [])).some((s) => s.id === id) ? "the broker lists its session now" : undefined;
+			return p ? `pane ${p.pane_id} runs its session now` : id && (await d.sessions().catch(() => [])).some((s) => s.id === id) ? "the broker lists its session now" : undefined;
 		};
 		try {
 			const lead = d.pane();
@@ -223,14 +219,12 @@ export function childRevive(d: ChildRevive) {
 			if (stopped) return await close(); // a reload: the next start gives it up from its `reviving` step
 			await d.run(["pane", "run", pane, `bash ${q(script)}`]);
 			const limit = d.now() + (d.startMs ?? START_MS);
-			let up = false, uncertain = false;
+			let up = false;
 			while (!up && !stopped && d.now() <= limit) {
-				const ps = await panes(d.run).catch(() => [] as Pane[]);
-				up = ps.some((p) => p.pane_id === pane && p.agent_session?.value === death.file);
-				uncertain = inCore(pane) && coreHolder(ps, death.file, undefined, pane) === pane;
+				up = (await panes(d.run).catch(() => [] as Pane[])).some((p) => p.pane_id === pane && p.agent_session?.value === death.file);
 				if (!up) await d.sleep(1000);
 			}
-			if (!up && (stopped || uncertain)) return; // the next poll reconciles the reviving mark
+			if (stopped && !up) return; // the next start reads the `reviving` step
 			if (!up) return await fail(`pi did not start on its session in pane ${pane} within ${Math.round((d.startMs ?? START_MS) / 1000)} s`);
 		} catch (error) {
 			return await fail((error as Error).message.slice(0, 300));
@@ -260,7 +254,7 @@ export function childRevive(d: ChildRevive) {
 			if (m.pane) closing.set(m.file, { pane: m.pane, looks: 0 });
 			return void gone.delete(m.death);
 		}
-		const verdict = classify({ now, ...factsOf(m.file, ps, list, m.pane), seen: counted(gone, m.death, now) });
+		const verdict = classify({ now, ...factsOf(m.file, ps, list), seen: counted(gone, m.death, now) });
 		if (verdict.state === "live") return void gone.delete(m.death);
 		if (verdict.state === "confirming") return count(gone, m.death, now);
 		gone.delete(m.death);
@@ -287,12 +281,12 @@ export function childRevive(d: ChildRevive) {
 			for (const [file, c] of closing) {
 				const p = ps.find((x) => x.pane_id === c.pane);
 				if (!p || ++c.looks > CLOSE_LOOKS) closing.delete(file);
-				else if (!p.agent && !(inCore(c.pane) && incomplete(ps))) (closing.delete(file), await terminal.closePane(c.pane).catch(() => {}));
+				else if (!p.agent) (closing.delete(file), await terminal.closePane(c.pane).catch(() => {}));
 			}
 			for (const m of cutOff) {
 				const p = ps.find((x) => x.agent_session?.value === m.file);
 				if (p) mark({ ...m, step: "revived", at: now, pane: p.pane_id });
-				else if (now - m.at < (d.startMs ?? START_MS) || coreHolder(ps, m.file, undefined, m.pane)) continue; // its pi may still be starting
+				else if (now - m.at < (d.startMs ?? START_MS)) continue; // its pi may still be starting
 				else {
 					if (m.pane) await terminal.closePane(m.pane).catch(() => {});
 					mark({ ...m, step: "failed", at: now, why: "the revive was cut off before its pi started" });
@@ -303,7 +297,7 @@ export function childRevive(d: ChildRevive) {
 			const live = tracked();
 			for (const o of open) {
 				if (stopped) return;
-				const launch = launchOf(launcher, o.death.file), facts = factsOf(o.death.file, ps, list, surface(ps, launch));
+				const launch = launchOf(launcher, o.death.file), facts = factsOf(o.death.file, ps, list);
 				const later = superseded(o, all, launch);
 				if (later) {
 					seen.delete(o.id);

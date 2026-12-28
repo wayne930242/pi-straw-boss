@@ -1,6 +1,5 @@
 import { execFileExe } from "../exe.mjs";
 import { existsSync, readFileSync } from "node:fs";
-import { coreHolder } from "../sbcore/facts.ts";
 import { homedir } from "node:os";
 import { join, parse, resolve } from "node:path";
 import type { IntercomLike } from "./kit.ts";
@@ -172,8 +171,7 @@ async function look(o: StartCars, session: string): Promise<Look | undefined> {
 
 /** A pane as Herdr lists it now, by its id: undefined when no pane has it; a pane list that cannot be had rejects. */
 async function paneOf(o: StartCars, paneId: string): Promise<PaneFacts | undefined> {
-	const ps = await panes(o.run), pane = ps.find(p => p.pane_id === paneId);
-	if (!pane?.tokens?.sb_role && coreHolder(ps, undefined, undefined, paneId)) throw new Error(`core may still hold the train in ${paneId}`);
+	const pane = (await panes(o.run)).find((p) => p.pane_id === paneId);
 	if (!pane) return undefined;
 	const role = pane.tokens?.sb_role, train = trainFromToken(pane.tokens?.sb_train);
 	return { ...(role ? { role } : {}), ...(train ? { train } : {}) };

@@ -2,8 +2,7 @@ import { briefLines } from "../lineboard.ts";
 import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
-import { panes, workspaces, type Pane } from "../herdr.ts";
-import { coreClaims } from "../sbcore/facts.ts";
+import { panes, workspaces } from "../herdr.ts";
 import { netTokens } from "../order.ts";
 import { allyLabel } from "../boardauto.ts";
 import { stamp } from "../header.ts";
@@ -23,12 +22,6 @@ import { recentLines, type TopicWrite } from "../topichistory.ts";
 import { BOOK_KEY, entryLine, markRead, readBook, unreadOf } from "./logbook.ts";
 import { readLedger } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
-
-function heldSessions(ps: Pane[]) {
-	const live = ps.flatMap(p => p.agent_session?.value ? [p.agent_session.value] : []);
-	for (const r of coreClaims(ps) ?? []) { if (r.file) live.push(r.file); if (r.session) live.push(r.session); }
-	return live;
-}
 
 export function createTowerRef(core: TowersCore) {
 	const { run, slot, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services } = core;
@@ -59,11 +52,11 @@ export function createTowerRef(core: TowersCore) {
 		},
 		// A live run is given a new brief when the memory moved or a run left a note (runs.ts `refreshed`): what a conversation of an hour would otherwise not see. A head run that takes its brief as a message (`split`) is not given one for its asks: it opened them itself, and each answer reaches it as an event, so the brief would only say again what the run was just told.
 		briefVersion: (split) => `${readMemory(slot, l.record.workspace, now()).memory.rev}:${core.o.auto?.view().on ? `auto${core.o.auto.view().since}:` : ""}${lastNote(slot, l.record.workspace, "local")?.at ?? ""}${isHeadL(l) && !split ? `:${openAsks(slot, now()).map((a) => `${a.id}.${a.answers.length}`).join(",")}` : ""}`,
-		liveSessions: async () => heldSessions(await panes(run).catch(() => [])),
+		liveSessions: async () => (await panes(run).catch(() => [])).flatMap((p) => (p.agent_session?.value ? [p.agent_session.value] : [])),
 		sessionHolders: async () => {
 			if (!l.client?.isConnected()) throw new Error("cannot check live pi sessions");
 			const [ps, sessions] = await Promise.all([panes(run), l.client.listSessions()]);
-			return [...heldSessions(ps), ...sessions.map(s => s.id)];
+			return [...ps.flatMap(p => p.agent_session?.value ? [p.agent_session.value] : []), ...sessions.map(s => s.id)];
 		},
 		allyLine: (item) => {
 			const mine = { name: allyLabel(l.record.name), id: l.record.id, role: "tower" as const, workspace: allyLabel(l.record.label) };

@@ -4,7 +4,6 @@ import { type Entry, FINAL, tracked } from "./orphan.ts";
 import { artifacts, ownFile, readJson } from "./netdata.ts";
 import { type Cut, continueText, cutOf, describe } from "./cut.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
-import { coreHolder } from "./sbcore/facts.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
 import { panes, type Session, type Sleep, waitFor } from "./herdr.ts";
 import { processReader, type ProcessSource } from "./terminal/herdr-processes.ts";
@@ -217,7 +216,6 @@ export function restored(d: Restored) {
 				const pane = ps.find((p) => p.pane_id === c.surface && p.agent === "pi" && ownFile(p.agent_session?.value, c.id));
 				// Cut off between the close and the request (a reload, a quit): the pane is gone and the launcher was never asked.
 				if (closing.has(c.id)) {
-					if (coreHolder(ps, c.session, c.id, c.surface)) continue;
 					if (!ps.some((p) => p.pane_id === c.surface || ownFile(p.agent_session?.value, c.id))) {
 						recovered.push({ ...c, pane: c.surface });
 						continue;
@@ -273,10 +271,7 @@ export function restored(d: Restored) {
 				d.remember({ closing: c.id }); // Record before the irreversible close so a restart can recover the run.
 				try {
 					await (d.terminal ?? herdrOperations(d)).closePane(c.pane);
-					const gone = await waitFor(d.sleep, async () => {
-						const next = await panes(d.run);
-						return !coreHolder(next, c.session, c.id, c.pane) && !next.some(p => p.pane_id === c.pane || p.agent_session?.value === c.session);
-					}, CLOSE_MS, 250);
+					const gone = await waitFor(d.sleep, async () => !(await panes(d.run)).some((p) => p.pane_id === c.pane || p.agent_session?.value === c.session), CLOSE_MS, 250);
 					if (!gone) throw new Error("the pane is still open");
 					resumable.push(c);
 				} catch (error) {

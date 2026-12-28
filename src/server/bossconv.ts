@@ -111,7 +111,7 @@ export function resumable(pointer: BossPointer | undefined, e: ResumeEnv): Resum
 	if (!stat.isFile()) return { ok: false, why: "the last session file is not a regular file" };
 	if (e.uid !== undefined && stat.uid !== e.uid) return { ok: false, why: "the last session file is not the boss's" };
 	if (stat.size > max) return { ok: false, why: `the last session grew past ${max / 1024 / 1024} MB` };
-	if (e.live.some(f => path.endsWith(`_${f}.jsonl`) || (real(f) ?? f) === path)) return { ok: false, why: "the last session is open in another pane" };
+	if (e.live.some((f) => (real(f) ?? f) === path)) return { ok: false, why: "the last session is open in another pane" };
 	return { ok: true, file: path };
 }
 

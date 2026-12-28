@@ -6,11 +6,9 @@ import { test, type TestContext } from "node:test";
 import { afterExit } from "../src/closing.ts";
 import { adoptPlan, closeoutPath, reopenClosed, writeCloseout } from "../src/closeout.ts";
 import { heirStatus } from "../src/transfer/receipt.ts";
-import { createTowerRef } from "../src/server/towerref.ts";
 import { createWardRead } from "../src/server/ward.ts";
 import { forkPresence } from "../src/forkproof.ts";
 import { childLine } from "../src/fork.ts";
-import { unwrittenLive } from "../src/server/traincmds.ts";
 import { balanceAfterClose, balanceTab, herdr } from "../src/balance.mjs";
 import { HerdrError, panes, worldOf, type HerdrRun, type Session } from "../src/herdr.ts";
 import { herdrExec, herdrExecAsync } from "../src/host/herdr/herdr-cli.ts";
@@ -75,8 +73,7 @@ for (const state of ["lost", "starting", "unknown", "ending", "running"] as cons
 	const f = await fixture(t);
 	if (state === "ending") f.row.ending = true;
 	else f.row.state = state;
-	if (state === "running") { f.row.argv = ["/bin/sh"]; f.row.resume = null; }
-	else delete f.row.labels.file;
+	delete f.row.labels.file;
 	assert.equal((await f.rescue())?.block, true);
 	f.row.ending = false; f.row.state = "stuck";
 	assert.equal(await f.rescue(), undefined);
@@ -102,25 +99,10 @@ test("a recovering child still holds its bound task", async t => {
 	const f = await fixture(t); f.row.ending = true;
 	assert.match(childLine({ metadata: { herdr: { pane, session: f.file } } }, { panes: await panes(f.env.run) }) ?? "", /core:abc123/);
 });
-test("a recovering train still holds its unwritten lane", async t => {
-	const f = await fixture(t); f.row.ending = true;
-	assert.equal(unwrittenLive(await panes(f.env.run), { project: "project", code: "T1" }, { pane, main: session }), pane);
-});
-test("the tower cannot resume or expire a session in recovery", async t => {
-	const f = await fixture(t); f.row.state = "lost";
-	const { refOf } = createTowerRef({ run: f.env.run, o: {} } as Parameters<typeof createTowerRef>[0]);
-	const ref = refOf({ record: { workspace: "wA" }, client: { isConnected: () => true, listSessions: f.env.sessions } } as unknown as Parameters<typeof refOf>[0]);
-	assert.ok((await ref.liveSessions!()).includes(f.file)); assert.ok((await ref.sessionHolders!()).includes(session));
-});
 test("a ward does not announce death during recovery", async t => {
 	const f = await fixture(t); f.row.state = "lost";
 	const watch = createWardRead({ run: f.env.run, now: Date.now, loopsDir: f.dir, monitorPanes: () => new Set() });
 	assert.equal((await watch.read({ ward: { pane, file: f.file, worker: session, offset: 0, main: { id: "m" } } })).state, "unchanged");
-});
-test("a moved session in recovery keeps its role record", async t => {
-	const f = await fixture(t); f.row.ending = true; f.record(f.file, "wA:p9");
-	const result = await pruneState({ slot: slotOf(f.dir, {}), env: {}, now: () => Date.now() + 21 * 86_400_000, panes: () => panes(f.env.run), workspaces: async () => [], sessions: f.env.sessions });
-	assert.equal(result.roles.sighted, 0);
 });
 for (const mode of ["adopt", "reopen"]) test(`${mode} cannot take a recovering main`, async t => {
 	const f = await fixture(t); f.row.state = "starting";
@@ -193,8 +175,8 @@ test("hello and reap need no core list; only the worker's own processes go", asy
 	await reg.hello({ pid: 100, id: "w1", started: "t100" }); await reg.tick(); reg.bye("w1"); await reg.settled();
 	assert.deepEqual(reaped, [101]);
 });
-test("broker protects a live worker without a fresh marker", async t => {
-	const f = await fixture(t); f.row.argv = ["/bin/sh"];
+test("a broker listing still blocks resume after the program ends", async t => {
+	const f = await fixture(t); f.row.state = "ended";
 	f.sessions.push({ id: session });
 	assert.equal((await f.rescue())?.block, true);
 });

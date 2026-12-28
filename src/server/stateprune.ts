@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { boardPath, boardState, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import type { TrainId } from "../trainrole.ts";
 import { STALE_MS } from "../dead.ts";
-import { coreClaims, incomplete } from "../sbcore/facts.ts";
+import { incomplete } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import type { Pane, Session, Workspace } from "../herdr.ts";
 import { integrationOff } from "../trainswitch.ts";
@@ -101,10 +101,6 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	const remove = (path: string, recursive = false) => { if (!dryRun) rmSync(path, { recursive }); };
 	const active = new Set(sessions.map((s) => s.id)), paneIds = new Set(ps.map((p) => p.pane_id));
 	const paneFiles = new Set(ps.map((p) => p.agent_session?.value));
-	for (const r of coreClaims(ps) ?? []) {
-		paneIds.add(r.pane); paneFiles.add(r.file);
-		if (r.session) { active.add(r.session); paneFiles.add(r.session); }
-	}
 	const workspaces = new Set(ws.map((w) => w.workspace_id));
 	// Individual reads can straddle a Herdr change. A pane or registered session is positive evidence even if the workspace list missed it.
 	for (const p of ps) if (p.workspace_id) workspaces.add(p.workspace_id);

@@ -33,8 +33,8 @@ function parent() {
 		if (o.worktree) writeFileSync(join(art, "worktree-runs", `${run}.json`), JSON.stringify(o.worktree));
 		return session;
 	};
-	const make = (run = herdr.runFor("none")) => inherited({
-		run, file: () => file, entries: () => entries, type: "straw-boss",
+	const make = () => inherited({
+		run: herdr.runFor("none"), file: () => file, entries: () => entries, type: "straw-boss",
 		remember: (data) => void entries.push({ type: "custom", customType: "straw-boss", data }),
 		deliver: (text, details) => void delivered.push({ text, details }), tell: () => {},
 	});
@@ -65,12 +65,6 @@ test("one message for the inherited runs: finished and ping delivered encoded, c
 	assert.match(text, /Idle at their prompt: planner-f \(run r-idle, pane wA:p9\)\. Straw Boss asks each once over intercom/);
 	assert.doesNotMatch(text, /worker-g/, "a run pi-herdr-agents tracks is its own to deliver");
 	assert.deepEqual(p.entries.map((e) => (e.data as { inherited: string }).inherited).sort(), ["r-cut", "r-done", "r-pers", "r-ping", "r-wt"]);
-});
-
-test("a recovering worker is watched, not handed back as cut", async () => {
-	const p = parent(), file = p.child("r-cut", "worker", { cut: true });
-	await p.make(async () => JSON.stringify({ result: { panes: [], coreRead: "ok", coreRows: [{ state: "lost", pane: "core:kid", file }] } })).poll();
-	assert.deepEqual(p.entries, []);
 });
 
 test("a stale inherited message is older text, not the child's report", async () => {
