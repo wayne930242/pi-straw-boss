@@ -23,7 +23,9 @@ import type { Control } from "./closemain.ts";
 import { dropWrapped, markWrapped } from "./roles.ts";
 import { bossWrote, ENTRY, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
-import { parkMain } from './parkmain.ts';
+import { parkMain, RETRY_MS } from './parkmain.ts';
+import { localTime } from './parkboard.ts';
+import { finishedWaiting } from './selfwrap.ts';
 
 // Idle wrap-up (docs/specs/2026-11-25-idle-wrap-up.md): a nudge is not permission to wrap. Only boss_wrap reports and closes.
 
@@ -86,7 +88,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
 	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
 	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
-	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c) || !wrapping && !held() && await parking.byItself(c));
+	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c) || await finished(c) || !wrapping && !held() && await parking.byItself(c));
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
@@ -108,13 +110,13 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const finish = async (text: string, auto: boolean, unattended: boolean | "tower" = false, cleanup?: string, delivery?: WrapDelivery) => {
 		const epoch = parking.generation();
 		const current = () => { if (epoch !== parking.generation()) throw new Error('The session changed or received new input'); };
-		await parking.checkBoss({ automatic: !!delivery?.cars });
-		const { saved, command } = delivery ?? {};
+		const { saved, command, own } = delivery ?? {}, alone = !!(delivery?.cars || own); // nobody asked for it in this tab
+		await parking.checkBoss({ automatic: alone });
 		// A normal wrap can beat the first idle look. Retain the same receipts for a possible return.
 		const cars = delivery?.cars ?? (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id);
 		current();
-		parking.requireReply(!!delivery?.cars);
-		const line = `${name()} (session ${me()}) wrapped up, ${delivery?.cars ? 'its cars handed over' : delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
+		parking.requireReply(alone);
+		const line = `${name()} (session ${me()}) wrapped up, ${own ? `sb closed it by itself at ${localTime(cfg.now())}: ${own.why}` : delivery?.cars ? 'its cars handed over' : delivery?.lead ? "the project lead requesting a clean wrap" : unattended === "tower" ? "its work done" : unattended ? "the unattended device approving" : auto ? "auto mode approving" : "the boss agreeing"}: ${text}`;
 		try { await d.reach.callTower(line, undefined, false, "milestone", { wrapped: true }); } catch (error) {
 			const retry = saved ? `${saved} Retry ${command ? "/boss wrap save with the same summary" : "the same request"}.` : `Try ${command ? "/boss wrap" : "boss_wrap"} again later.`;
 			return reply(`The tower did not take the wrap-up milestone (${(error as Error).message}): nothing closed. ${retry}`, { wrapped: false });
@@ -130,10 +132,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
 			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
-			parking.requireReply(!!delivery?.cars);
-			const refused = d.closeSelf(false, 'wrap', parking.beforeQuit(!!delivery?.cars)); // a normal end: no close-out (closing.ts)
+			parking.requireReply(alone);
+			const refused = d.closeSelf(false, 'wrap', parking.beforeQuit(alone)); // a normal end: no close-out (closing.ts)
 			if (refused) throw new Error(refused);
 			if (s.closing && cars?.length) s.closing.handedCars = cars;
+			if (s.closing && own) s.closing.own = { at: cfg.now(), ...own };
 			const closing = command ? ". This pane is closing." : ": your board line goes with this session, which quits when this turn ends and its pane closes: end your turn now.";
 			return reply(`Wrapped up: the tower has your summary${closing}${cleanup ? `\n${cleanup}` : ""}`, { wrapped: true, ...(auto && { auto }) });
 		} catch (error) {
@@ -187,6 +190,32 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			if (!(result.details as { wrapped?: boolean }).wrapped) throw new Error(result.content[0]?.text ?? 'wrap refused');
 			note('wrapped'); return true;
 		} catch (error) { return refused(error); }
+		finally { wrapping = false; }
+	}
+	let nextTry = -Infinity;
+	pi.on("agent_start", () => { nextTry = -Infinity; });
+	/** The waits ended and every todo is closed: wrap without a dialog (selfwrap.ts). Each condition of an ordinary wrap still holds; one that refuses says nothing here, and the idle nudge follows as before. */
+	async function finished(c: ExtensionContext) {
+		if (cfg.now() < nextTry || !s.file || s.closing || s.saved.wrapped || wrapping || parking.requested() || !parking.eligible() || !c.isIdle() || c.hasPendingMessages() || held() || drafting() || parking.barrier(true)) return false;
+		if (ridingLinksHere().length || d.sentHere?.().length) return false; // its cars close it (afterReceipt)
+		const done = finishedWaiting(s.branch());
+		if (!done) return false;
+		nextTry = cfg.now() + RETRY_MS;
+		const session = me(), approval = lead.approval(c, session, []);
+		if (!approval) return false;
+		wrapping = true;
+		try {
+			const verify = async () => {
+				await parking.checkBoss({ strict: true, automatic: true });
+				if (held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('A draft, a hold or a queue place came up');
+				await approval(); parking.requireReply(true);
+			};
+			const summary = `Done: ${done.join('; ')}`.slice(0, SUMMARY_MAX);
+			const result = await flow(c, { summary }, undefined, { own: { why: 'its waits ended and every todo is closed', done }, verify });
+			if ((result.details as { wrapped?: boolean }).wrapped) { note('auto-wrapped'); return true; }
+			nextTry = Infinity; // the tower may have the milestone: only a new turn tries again
+			return refused(new Error(result.content[0]?.text ?? 'wrap refused'));
+		} catch { return false; }
 		finally { wrapping = false; }
 	}
 	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.

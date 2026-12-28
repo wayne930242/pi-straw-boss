@@ -30,6 +30,22 @@ The welcome names the loop's time. If that time passed anyway, it tells the main
 A session that came back from a pause is not parked by sb again for an hour, and never while a loop is due within the hour. A loop that fires every half hour therefore keeps its tab open.
 A pause the main asks for with `boss_wrap` skips that hour.
 
+## A tab that is done
+
+When a local coordinator's waits have ended and every todo is completed or deleted, sb wraps the tab by itself: no dialog, in auto mode or not (`src/selfwrap.ts`).
+A todo must have waited since the boss last wrote.
+A tab counts as a talk with the boss, and stays, if his last message there came in or after the turn that closed the last todo, or if a question to him, a page or a card is still open.
+A card answer or a reply carried over from the command center settles a wait; it is no message in the tab.
+A todo deleted while it waited, or an open one deleted in the turn that closed the list, also keeps the tab, so no list is emptied just to close. A todo moved to another session does not count as deleted.
+
+Every condition of an ordinary wrap still holds, with the clocks of an automatic close: ten minutes idle and thirty minutes since the boss last wrote.
+Drafts, queued input, children, monitors, loops, owed replies, claims, unmerged branches and unclaimed pool posts keep the tab open. sb then tries again after ten minutes, and the idle reminder follows as before.
+A main whose cars ride a train closes by its receipts instead.
+
+The milestone says when and why sb closed the tab and lists its completed todos.
+As pi quits, sb writes the name, folder, session file, time, reason and completed todos to `closed/` in the state folder, where they stay for 14 days.
+The role record goes, as with any wrap, so nothing mistakes the main for one that is still working.
+
 ## From the last turn to the next
 
 1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.

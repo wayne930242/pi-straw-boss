@@ -43,6 +43,9 @@ A deadline, a settled link or a message through sb also wakes it. To wake it you
 The same conversation reopens. Time loops go on, and sb reopens the tab before the next one is due. Monitors and event loops do not restart, so sb never parks a tab that has one.
 A tab that came back stays open for at least an hour before sb parks it again.
 
+When a tab’s waits have ended and all its todos are closed, sb wraps it without asking you.
+If you wrote in that tab while it was closing its last todo, or later, it stays open and asks as usual.
+
 A tab that needs something from you normally stays open.
 If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {need: "Please send the path to the sample file.", todo: 3}` in `park`.
 The reply goes back to that tab. `need` says what to give it in your language, and `todo` names the waiting task, if any.

@@ -4,6 +4,8 @@ import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-cod
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
 import { setWrapEnd } from "./wraprecord.ts";
+import { noteClosed } from "./selfwrap.ts";
+import { mainName } from "./closeoutrule.ts";
 import { retainCarRole } from './roles.ts';
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
@@ -442,6 +444,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			try { if (retainCarRole(guiDir, s.file, s.closing.handedCars, cfg.now())) s.closing.keepRole = true; }
 			catch (error) { s.closing.keepRole = true; tell(`Could not retain the car role: ${(error as Error).message}`, 'warning'); }
 		}
+		if (s.closing?.own && s.file && event.reason === "quit" && !signalSeen()) try { noteClosed(guiDir, s.file, { ...s.closing.own, session: self, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], self), cwd: ctx.cwd }); } catch (error) { tell(`Could not list the closed tab: ${(error as Error).message}`, "warning"); }
 		if (s.closing && !s.closing.keepRole) roles.forget(Boolean(s.saved.successor?.main)); // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");

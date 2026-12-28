@@ -19,7 +19,7 @@ import { loopWaits } from './parkloops.ts';
 import { existsSync } from 'node:fs';
 
 /** After a refusal sb asks Herdr, the broker and the server again this much later, not at each look. */
-const RETRY_MS = 10 * 60_000;
+export const RETRY_MS = 10 * 60_000;
 
 /** Manual compaction aborts a running turn. Start it only after settle, outside the event callback. */
 function small(c: ExtensionContext) {
@@ -339,7 +339,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
+	return { eligible, hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {
