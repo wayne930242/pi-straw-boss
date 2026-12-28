@@ -5,7 +5,9 @@ import { writeJson } from "../capacity.ts";
 import type { Hub } from "../dialogs.ts";
 import type { HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
-import { armedLoop } from "./capops.ts";
+import { armedLoop } from "../armedloop.ts";
+import { localeOf } from "../locale.ts";
+import type { Acceptance } from "../train/cars.ts";
 import { freshPressure } from "./loadstate.ts";
 import { runningTrains } from "./restartguard.ts";
 import { starterGate } from "./reloadgate.ts";
@@ -20,7 +22,7 @@ import type { Reply, Request } from "./socket.ts";
 export const TYPE_MS = 5_000;
 
 /** The sessions of a reading as the pass sees them: each unit with its role, its pane's focus, its live subagents, its active loops, and its bridge. */
-export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string): boolean }): Seen[] {
+export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string, keeps: boolean, monitors: number): boolean; accepting?: ReadonlySet<string> }): Seen[] {
 	const focused = (pane: string | undefined) => {
 		const p = pane ? d.world?.panes.find((x) => x.pane_id === pane) : undefined, w = p && d.world?.workspaces.find((x) => x.workspace_id === p.workspace_id);
 		return Boolean(w?.focused && w.active_tab_id === p!.tab_id);
@@ -28,8 +30,8 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 	const one = (u: Pick<Unit, "key" | "name" | "mark" | "subs"> & { role: string; duty?: string }, remote: boolean): Seen => {
 		const pane = d.lookup(u.key)?.pane, b = d.bridgeOf(u.key);
 		return {
-			session: u.key, name: u.name, role: u.role, ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
-			monitors: b ? (b.sb?.keeps ? 0 : b.running) : undefined, loops: !b?.sb?.keeps && (d.loops?.(u.key) ?? false), ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
+			session: u.key, name: u.name, role: u.role, ...(d.accepting?.has(u.key) ? { acceptance: true } : {}), ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
+			monitors: b ? (b.sb?.keeps ? 0 : b.running) : undefined, loops: d.loops?.(u.key, !!b?.sb?.keeps, b?.running ?? 0) ?? false, ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
 		};
 	};
 	const out: Seen[] = [];
@@ -76,6 +78,8 @@ export interface StartReloads {
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** A fresh reading of the net, with the hub's bridges bound to it. */
 	read(): Promise<Net>;
+	/** All receipts, not the yard's one representative per train. */
+	acceptances?(): Pick<Acceptance, "state" | "by" | "closed">[];
 	lookup(key: string): Pick<Found, "pane"> | undefined;
 	hub(): Pick<Hub, "bridgeOf" | "reload" | "probe">;
 	world(): Promise<Pick<World, "panes" | "workspaces">>;
@@ -96,9 +100,12 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		dir: o.dir, now: o.now, log: o.log, version: () => diskVersion(o.root, o.version), red: () => redNow(o.stateDir, o.now()), trainsRun: () => trainsRun(o.stateDir, o.now),
 		may: starterGate, // until C1: the boss and this computer's standing main
 		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
-		look: async () => {
+		zh: () => localeOf(process.env, o.stateDir) === "zh-TW",
+		look: async deadline => {
 			const [net, world] = await Promise.all([o.read(), o.world().catch(() => undefined)]);
-			return seenOf(net, { lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s), loops: (s) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now()), ...(world ? { world } : {}) });
+			const accepting = new Set(o.acceptances?.().flatMap(a => a.state === "checking" && !a.closed && a.by ? [a.by] : []));
+			return seenOf(net, { accepting, lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s),
+				loops: (s, keeps, monitors) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now(), { deadline: deadline ?? Infinity, keeps, monitors }), ...(world ? { world } : {}) });
 		},
 		request: (session, ask) => o.hub().reload(session, ask),
 		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),
@@ -135,7 +142,8 @@ export function reloadReply(passes: ReloadPasses | undefined, r: Request): Promi
 	const starter = starterOf(r);
 	if (typeof starter === "string") return Promise.resolve({ ok: false, error: starter });
 	const sessions = Array.isArray(r.sessions) ? r.sessions.filter((s): s is string => Boolean(text(s, 200))).slice(0, 64) : undefined;
+	if (r.except !== undefined && (!Array.isArray(r.except) || !r.except.length || r.except.length > 64 || !r.except.every(s => text(s, 200)?.trim()))) return Promise.resolve({ ok: false, error: "--except needs 1 to 64 session ids" });
 	const deadline = typeof r.deadlineMs === "number" && Number.isFinite(r.deadlineMs) && r.deadlineMs >= 60_000 && r.deadlineMs <= 24 * 3_600_000 ? r.deadlineMs : undefined;
-	const ask: StartAsk = { starter, ...(sessions?.length ? { sessions } : {}), ...(r.stale === true ? { stale: true } : {}), ...(r.armed === true ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(text(r.why, 200) ? { why: text(r.why, 200)! } : {}) };
+	const ask: StartAsk = { starter, ...(Array.isArray(r.except) ? { except: r.except } : {}), ...(sessions?.length ? { sessions } : {}), ...(r.stale === true ? { stale: true } : {}), ...(r.armed === true ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(text(r.why, 200) ? { why: text(r.why, 200)! } : {}) };
 	return passes.start(ask).then(({ pass, added, joined }) => ({ ok: true, ...view(pass), added, joined }), (error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error) }));
 }

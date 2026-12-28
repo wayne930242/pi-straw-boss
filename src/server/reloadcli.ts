@@ -1,3 +1,4 @@
+import { envLocale, type Locale } from "../locale.ts";
 import type { Asked } from "./procscli.ts";
 import { LOOK_MS } from "./reloadpass.ts";
 
@@ -5,8 +6,8 @@ import { LOOK_MS } from "./reloadpass.ts";
 // The pass lives in the server, so this command may exit and the pass goes on; `--watch` prints one JSONL progress line per look until it ends, for MonitorCreate, and a last `monitorOutcome` line.
 // Exit codes: 0 done (a watch: the pass ended with nothing failed), 1 the server refused or was not reached (a watch: something failed or was skipped), 2 usage.
 
-export const RELOAD_USAGE = "usage: cli.mjs reload [--session ID|NAME[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--json] [--watch] | reload cancel PASS";
-export interface ReloadIo { ask(request: { cmd: string } & Record<string, unknown>): Promise<Asked>; out(text: string): void; err(text: string): void; env: NodeJS.ProcessEnv; sleep?(ms: number): Promise<void> }
+export const RELOAD_USAGE = "usage: cli.mjs reload [--session ID|NAME[,…]] [--except ID[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--json] [--watch] | reload cancel PASS";
+export interface ReloadIo { lang?: Locale; ask(request: { cmd: string } & Record<string, unknown>): Promise<Asked>; out(text: string): void; err(text: string): void; env: NodeJS.ProcessEnv; sleep?(ms: number): Promise<void> }
 
 /** `30m`, `1h`, `90s`, or a number of minutes; undefined when it is none of them. */
 export function durationMs(text: string): number | undefined {
@@ -15,10 +16,11 @@ export function durationMs(text: string): number | undefined {
 }
 
 export async function runReload(argv: string[], io: ReloadIo): Promise<number> {
+	const zh = (io.lang ?? envLocale(io.env)) === "zh-TW";
 	const usage = (why?: string) => (io.err(`${why ? `${why}\n` : ""}${RELOAD_USAGE}\n`), 2);
 	const sub = argv[0] === "status" || argv[0] === "cancel" ? argv[0] : "start", rest = sub === "start" ? argv : argv.slice(1);
 	const flags: Record<string, string | true> = {}, words: string[] = [];
-	const values = sub === "start" ? ["session", "deadline", "why"] : [], switches = sub === "start" ? ["stale", "include-armed", "watch", "json"] : sub === "status" ? ["json", "watch"] : [];
+	const values = sub === "start" ? ["session", "except", "deadline", "why"] : [], switches = sub === "start" ? ["stale", "include-armed", "watch", "json"] : sub === "status" ? ["json", "watch"] : [];
 	for (let i = 0; i < rest.length; i++) {
 		const a = rest[i]!;
 		if (!a.startsWith("--")) { words.push(a); continue; }
@@ -26,6 +28,7 @@ export async function runReload(argv: string[], io: ReloadIo): Promise<number> {
 		if (switches.includes(f)) flags[f] = true;
 		else if (values.includes(f)) {
 			if (rest[i + 1] === undefined || rest[i + 1]!.startsWith("--")) return usage(`--${f} needs a value`);
+			if (flags[f] !== undefined) return usage(`duplicate option --${f}`);
 			flags[f] = rest[++i]!;
 		} else return usage(`unknown option ${a}`);
 	}
@@ -45,13 +48,18 @@ export async function runReload(argv: string[], io: ReloadIo): Promise<number> {
 		// (a slip guard, as for `park --all`). A subagent's shell is refused here.
 		if (io.env.PI_SUBAGENT_ID?.trim()) return fail("a subagent does not start a reload pass: ask the standing main on this computer");
 		const me = io.env.PI_INTERCOM_SESSION_ID?.trim();
-		const sessions = typeof flags.session === "string" ? flags.session.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
-		const r = await io.ask({ cmd: "reload-start", ...(me ? { by: "command", session: me } : { by: "boss" }), ...(sessions?.length ? { sessions } : {}), ...(flags.stale ? { stale: true } : {}), ...(flags["include-armed"] ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(flags.why ? { why: String(flags.why).trim() } : {}) });
+		const list = (flag: string | true | undefined) => typeof flag === "string" ? flag.split(",").map(s => s.trim()) : undefined;
+		const sessions = list(flags.session), except = list(flags.except);
+		for (const [flag, names] of [["session", sessions], ["except", except]] as const) if (names && (names.length > 64 || names.some(s => !s || s.length > 200 || /[\r\n]/.test(s)))) return usage(zh ? `--${flag} 請填 1 到 64 個工作階段識別碼` : `--${flag} needs 1 to 64 session ids`);
+		const r = await io.ask({ cmd: "reload-start", ...(me ? { by: "command", session: me } : { by: "boss" }), ...(sessions?.length ? { sessions } : {}), ...(except ? { except } : {}), ...(flags.stale ? { stale: true } : {}), ...(flags["include-armed"] ? { armed: true } : {}), ...(deadline ? { deadlineMs: deadline } : {}), ...(flags.why ? { why: String(flags.why).trim() } : {}) });
 		if (!r.ok) return fail(r.error);
 		pass = (r.reply.pass as { id: string }).id;
+		const unmatched = (r.reply.pass as { unmatched?: string[] }).unmatched;
+		const action = r.reply.joined ? (zh ? "已加入執行中的重載" : "joined the running pass") : (zh ? "已啟動" : "started");
+		const line = `${action}: ${String(r.reply.line)}${unmatched?.length ? ` · ${zh ? "找不到" : "no session matches"} ${unmatched.join(", ")}` : ""}`;
+		if (flags.watch && (r.reply.joined || unmatched?.length)) io.out(`${JSON.stringify({ progress: { message: line } })}\n`);
 		if (!flags.watch) {
-			const unmatched = (r.reply.pass as { unmatched?: string[] }).unmatched;
-			say({ ...r.reply, line: `${r.reply.joined ? `added ${String(r.reply.added)} to the running pass` : `started`}: ${String(r.reply.line)}${unmatched?.length ? ` · no session matches ${unmatched.join(", ")}` : ""}` });
+			say({ ...r.reply, line });
 			return 0;
 		}
 	}

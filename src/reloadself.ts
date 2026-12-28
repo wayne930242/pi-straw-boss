@@ -17,7 +17,7 @@ export const RELOAD_COMMAND = "boss-reload";
 /** A record older than this is not this reload's. */
 const RECORD_MS = 10 * 60_000;
 
-export interface ReloadAsk { pass: string; armed: boolean; note?: string; noteOnly?: boolean }
+export interface ReloadAsk { pass: string; armed: boolean; deadline?: number; note?: string; noteOnly?: boolean }
 /** What the bridge reads of its session at the moment of the ask. */
 export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /** The editor's text; undefined when it cannot be read. */ editor: string | undefined; monitors: number }
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
@@ -29,12 +29,12 @@ export interface ReloadSelf { pending?(): boolean; ask(a: ReloadAsk, f: InProces
  * `refusal`: why this session never reloads this way (a tower run), or undefined. `changed`: told when its facts change at a start (the bridge relays them again). `subagents` and `loops` replace the reads of
  * Herdr's panes and pi-loop-monitor's folder, for tests.
  */
-export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; changed?(): void; subagents?(): Promise<number>; loops?(): boolean } = {}): ReloadSelf {
+export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; changed?(): void; subagents?(): Promise<number>; loops?(deadline: number | undefined, keeps: boolean, monitors: number): boolean } = {}): ReloadSelf {
 	const { pi, cfg, s, me, guiDir } = kit, file = () => join(guiDir, "reload-self", `${me().replace(/[^\w-]/g, "_")}.json`);
 	let scheduled: { token: string; sent: boolean } | undefined, settled = true, start = "startup", reloaded: SbFacts["reloaded"];
 	let reloading = false;
 	const kids = d.subagents ?? (async () => { const all = await panes(cfg.run); return subagents(all.find((p) => p.pane_id === s.at?.paneId), all, cfg.now()).filter((r) => !r.ended).length; });
-	const loops = d.loops ?? (() => armedLoop(join(homedir(), ".pi", "loops"), me(), cfg.now()));
+	const loops = d.loops ?? ((deadline, keeps, monitors) => armedLoop(join(homedir(), ".pi", "loops"), me(), cfg.now(), { deadline: deadline ?? Infinity, keeps, monitors }));
 	/** The monitor extension answers for this session at this moment; an older one says nothing, and a reload stops what runs. */
 	const keeps = () => { const q: { out?: { keeps?: unknown } } = {}; try { pi.events?.emit("todo-monitor:reload", q); } catch { return false; } return q.out?.keeps === true; };
 	const fire = () => {
@@ -79,7 +79,11 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		if (scheduled) return { accepted: true };
 		if (f.busy || f.queued || f.dialog) return { accepted: false, reason: "busy" };
 		if (f.editor === undefined || f.editor.trim() !== "") return { accepted: false, reason: "editor" };
-		if ((f.monitors > 0 || loops()) && !a.armed && !keeps()) return { accepted: false, reason: "monitor" };
+		if (!a.armed) {
+			const kept = keeps();
+			if (f.monitors > 0 && !kept) return { accepted: false, reason: "monitor" };
+			if (loops(a.deadline, kept, f.monitors)) return { accepted: false, reason: "loop" };
+		}
 		if ((await kids().catch(() => 1)) > 0 || blocked()) return { accepted: false, reason: blocked() ?? 'subagents' };
 		try {
 			mkdirSync(join(guiDir, "reload-self"), { recursive: true, mode: 0o700 });

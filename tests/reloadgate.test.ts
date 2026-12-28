@@ -10,7 +10,11 @@ const ok = (over: Partial<ReloadFacts> = {}): ReloadFacts => ({
 });
 
 test("targetGate: mains, chatters and trains on this computer are targets; subagents, tower runs, the head, other panes and a teammate's device never are", () => {
-	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }), { in: true }, role);
+	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }, true), { in: true }, role);
+	for (const fact of [{ role: "train" }, { role: "main", duty: "integrator" }, { role: "main", acceptance: true }]) {
+		assert.equal(targetGate({ ...fact, remote: false }).in, false);
+		assert.equal(targetGate({ ...fact, remote: false }, true).in, true);
+	}
 	for (const role of ["subagent", "tower", "head", "run", "ally", "outside"]) assert.equal(targetGate({ role, remote: false }).in, false, role);
 	assert.equal(targetGate({ role: "main", remote: true }).in, false, "a teammate's device");
 });
@@ -40,7 +44,7 @@ const rows: [string, Partial<ReloadFacts>, string][] = [
 	["busy: Herdr cannot say", { status: "unknown" }, "busy"],
 	["live subagents", { subagents: 1 }, "subagents"],
 	["a running monitor", { monitors: 1 }, "monitor"],
-	["an active loop (pi-loop-monitor's file), which the typing path reads from outside too", { bridge: "older", loops: true }, "monitor"],
+	["an active loop (pi-loop-monitor's file), which the typing path reads from outside too", { bridge: "older", loops: true }, "loop"],
 	["no bridge: its monitors cannot be read from outside (a bridge comes back after a server restart)", { bridge: "none", monitors: undefined }, "unknown"],
 	["a bridge whose monitors cannot be read", { monitors: undefined }, "unknown"],
 	["a train session while a train step runs and no hold", { train: true, trainsRun: true }, "train"],

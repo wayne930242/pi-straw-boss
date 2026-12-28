@@ -10,7 +10,7 @@ export const TYPE_IDLE_MS = 2 * 60_000;
 /** In-process requests that got no answer before the pass types instead. */
 export const REQUEST_TRIES = 2;
 
-export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "unknown" | "train" | "slots" | "red" | "editor" | "focused";
+export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "loop" | "unknown" | "train" | "slots" | "red" | "editor" | "focused";
 export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason };
 
 export interface ReloadFacts {
@@ -51,8 +51,11 @@ export interface ReloadFacts {
 const idle = (status: string) => status === "idle" || status === "done";
 
 /** Whether a unit of the net may be reloaded at all: mains of every kind, chatters and trains on this computer. A subagent finishes and ends; a tower or head run is a fresh pi that loads the new code by itself. */
-export function targetGate(t: { role: string; remote: boolean }): { in: true } | { in: false; why: string } {
+export function targetGate(t: { role: string; remote: boolean; duty?: string; acceptance?: boolean }, named = false): { in: true } | { in: false; why: string } {
 	if (t.remote) return { in: false, why: "a teammate's device" };
+	if (!named && t.role === "train") return { in: false, why: "train" };
+	if (!named && t.role === "main" && t.duty === "integrator") return { in: false, why: "integrator" };
+	if (!named && t.role === "main" && t.acceptance) return { in: false, why: "acceptance" };
 	if (t.role === "main" || t.role === "member" || t.role === "train") return { in: true };
 	if (t.role === "subagent") return { in: false, why: "a subagent finishes and ends" };
 	if (t.role === "tower" || t.role === "head" || t.role === "run" || t.role === "ally") return { in: false, why: "a tower run loads the new code by itself" };
@@ -72,7 +75,8 @@ function holdOf(f: ReloadFacts): WaitReason | undefined {
 	if (!idle(f.status)) return "busy";
 	if (f.subagents > 0) return "subagents";
 	if (f.bridge === "none" || f.monitors === undefined) return "unknown"; // its bridge may come back (a server restart drops them all until each session relays again)
-	if ((f.monitors > 0 || f.loops) && !f.armed) return "monitor";
+	if (f.monitors > 0 && !f.armed) return "monitor";
+	if (f.loops && !f.armed) return "loop";
 	if (f.train && f.trainsRun && !f.hold) return "train";
 	if (f.inFlight >= (f.red ? SLOTS_RED : SLOTS)) return f.red ? "red" : "slots";
 	if (f.bridge === "reload" && f.unanswered < REQUEST_TRIES) return undefined;

@@ -30,7 +30,7 @@ function world({ kids = 0, loops = false, refusal = undefined as string | undefi
 	const kit = { pi, cfg: { version: "1.0.0", now: () => w.t }, s: { isTower }, guiDir, me: () => "sess-1", tell: (text: string) => notices.push(text) } as unknown as Kit;
 	const make = (version = "1.0.0") => {
 		(kit.cfg as { version: string }).version = version;
-		const self = createReloadSelf(kit, { subagents: async () => kids, loops: () => loops, refusal: () => refusal, changed: () => void w.changed++ });
+		const self = createReloadSelf(kit, { subagents: async () => kids, loops: (_, kept) => loops && !kept, refusal: () => refusal, changed: () => void w.changed++ });
 		self.register();
 		return self;
 	};
@@ -67,7 +67,7 @@ test("each guard in process refuses the ask with its reason, and nothing is queu
 		["the boss types in the editor", {}, { editor: "half a sentence" }, false, "editor"],
 		["the editor cannot be read", {}, { editor: undefined }, false, "editor"],
 		["a monitor runs", {}, { monitors: 1 }, false, "monitor"],
-		["a loop is active", { loops: true }, {}, false, "monitor"],
+		["a loop is active", { loops: true }, {}, false, "loop"],
 		["a subagent runs", { kids: 1 }, {}, false, "subagents"],
 		["a tower run", { refusal: "a tower run loads the new code with its next run" }, {}, false, "a tower run loads the new code with its next run"],
 		["a tower", { isTower: true }, {}, false, "a tower loads the new code with its next run"],
@@ -80,6 +80,12 @@ test("each guard in process refuses the ask with its reason, and nothing is queu
 	}
 	const armed = world({ loops: true }), self = armed.make();
 	assert.deepEqual(await self.ask({ ...ask, armed: true }, { ...calm, monitors: 2 }), { accepted: true }, "--include-armed");
+});
+
+test("the session guard uses the pass deadline too, not the default deadline or the presence of any loop", async () => {
+	const w = world();
+	const self = createReloadSelf(w.kit, { subagents: async () => 0, loops: deadline => deadline === undefined || deadline >= w.w.t + 600_000 });
+	assert.deepEqual(await self.ask({ ...ask, deadline: w.w.t + 120_000 }, calm), { accepted: true });
 });
 
 test("a taken ask tells its note, queues sb's own command once pi settled, and the command reloads; another token does nothing", async () => {
@@ -178,11 +184,11 @@ test("the bridge: a reload from G for this bridge is checked in process and answ
 	assert.deepEqual(list.can, ["reload"]);
 	assert.deepEqual(list.sb, { pi:(await import('@earendil-works/pi-coding-agent')).VERSION,version: "1.0.0", start: "reload", reloaded: { pass: "r3", from: "0.9.0" } });
 	const message = (payload: unknown, from = "G") => regs.find((r) => r.namespace === guiNamespace("G"))!.onEvent({ type: "message", fromSessionId: from, owner: { sessionId: "G", epoch: "e1" }, payload });
-	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q1", pass: "r3", armed: false, note: "n" });
+	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q1", pass: "r3", armed: false, deadline: 123, note: "n" });
 	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q2", pass: "r3", armed: false }, "X");
 	message({ version: 1, type: "reload", to: list.bridgeId, reqId: "q3", pass: "r".repeat(17), armed: false });
 	message({ version: 1, type: "reload", to: "another", reqId: "q4", pass: "r3", armed: false });
 	await tick();
-	assert.deepEqual(asked, [[{ pass: "r3", armed: false, note: "n" }, { busy: false, queued: false, dialog: false, editor: "draft", monitors: 0 }]], "only G's, for this bridge, in shape");
+	assert.deepEqual(asked, [[{ pass: "r3", armed: false, deadline: 123, note: "n" }, { busy: false, queued: false, dialog: false, editor: "draft", monitors: 0 }]], "only G's, for this bridge, in shape");
 	assert.deepEqual(published.filter((p) => p.type === "reload-result"), [{ version: 1, type: "reload-result", bridgeId: list.bridgeId, reqId: "q1", accepted: false, reason: "editor" }]);
 });

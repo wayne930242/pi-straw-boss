@@ -175,7 +175,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
 	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
-	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
+	if (argv[0] === "reload") return runReload(argv.slice(1), { env, lang: localeOf(env, deps.stateDir ?? stateDirOf(env)), out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
 	if (argv[0] === "auto") return runAuto(argv.slice(1), { env, out, err, ask: askAs("cli auto"), input: () => readInput(deps.stdin ?? process.stdin) }); // the round before he rests (autocli.ts): a main's plan and need cards
 	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
 	let args: Args;
