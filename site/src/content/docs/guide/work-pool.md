@@ -197,7 +197,8 @@ pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.
 Nobody can claim or push the item until both links are reached and two hours have passed.
 The poster, the project's live lead or a live coordinator in that project can change the waits on an open item.
 If a moved todo says `waitsOn: "waiting for approval"`, the date only reminds the poster and lead once each.
-The same applies to a pending `wait:` reply.
+The same applies to a pending `wait:` reply. With no date, sb reminds them on its first check. If neither is online, sb notifies the project's tower.
+When work returns to the pool, a written wait carries over only if the item already had one before the claim.
 For a timer, use `until` alone or set the todo's `waitsOn` to `timer`.
 After approval, `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` clears both the written wait and any links.
 To replace only the links, supply a nonempty array.
@@ -208,7 +209,8 @@ Once you claim the item, import it first, then use the `todo update` call that `
 You can ask for a ticket with `/boss pool promote p_k3f9qa2bcd`.
 If your project has a tracker binding, try `pool {"action":"post","what":"Review the release","until":"25h"}`.
 With at least 24 hours to wait, the posting main or tower asks pi-team-work for a ticket in that same call.
-This also applies to `pool wait` on an open item and to each eligible todo in a move.
+This also applies to `pool wait` on your own open item and to each eligible todo in a move.
+Changing someone else's deadline does not request a ticket in that call.
 The reply names the ticket once it is bound to the original item. You still have to wait for the deadline and all the links.
 If the post succeeded but ticket creation failed, keep the item id and follow the promotion notice. Do not post again.
 

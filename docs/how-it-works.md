@@ -1200,6 +1200,7 @@ An open todo still blocks ordinary `boss_wrap`. A timer more than 30 minutes awa
 When only long waits remain, a local coordinator can park its conversation. The session keeps its own todos, topic and claims; no item is posted and no ticket is opened.
 For a claim you still hold in this project, the wrap reply shows how to return the item instead of posting it again.
 If the project has a tracker binding and `until` is at least 24 hours away, the posting main or tower asks pi-team-work to create a ticket during `pool post` or `pool wait`.
+Changing another poster's deadline does not request a ticket in that call.
 For a move, sb checks the original ledger and applies the rule to each todo separately.
 Shorter waits and work in projects without a binding stay in the pool.
 The reply lists each ticket only after sb verifies its binding to the original item.
@@ -1210,12 +1211,15 @@ For an older hold without an item id, the poster can retry the original `move` p
 The wrap summary lists the held todos and their deadline. They don’t require extra approval to wrap up.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
 The poster, the project's live lead or a live coordinator in the project can change an open item's waits with `pool wait`.
-A moved or returned todo keeps any written `waitsOn` condition, such as “waiting for approval”.
+A todo moved into the pool keeps a written `waitsOn` condition, such as “waiting for approval”.
+When work returns to the pool, a written condition carries over only if the item already had one before the claim. The next main need not wait for the former holder's CI job or monitor.
 Only `timer` or a date without a condition means that time alone can release the work.
 If the item still awaits a written approval or an answer on a `wait:` link at `until`, sb reminds the poster and lead once each and keeps the item blocked.
+Without a date, sb reminds them on its first look. If neither is live, sb notifies the project's tower.
+For a written wait, sb records `approval` in the shared store so `ttt claim next` also skips the item.
 Use `waitsOn` to replace the links or `[]` to clear all links and any written wait after the answer arrives.
 Use `until: "0s"` to lift only the time block.
-The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest waits back to the pool.
+The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest links and deadline back to the pool.
 Links already reached at claim send the holder no notice, but sb notifies the holder once when a link added after import lands, even if the holder cleared that link and added it back.
 
 **Claiming.** `pool list` shows open items from every local project; `all: true` adds claimed items. The default `board_read` shows up to twelve open items and the reader's waits. `only:"capacity"` includes device holds; use `link_job status` for jobs, `thread:"T1"` for a thread, and the tower's `only:"logbook"` for the log. `pool {action: "claim", item?}` takes only the named item or ticket. Without `item`, sb ranks eligible work in this project by priority, then by time in the queue, then favors work directed to this main.

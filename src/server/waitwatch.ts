@@ -5,7 +5,7 @@ import { CLOSEOUT_MS } from '../closeoutrule.ts';
 import { lineageFiles } from '../ownersources.ts';
 import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
-import { manualWait } from '../pool/waits.ts';
+import { poolKey } from '../pool/store.ts';
 import { parseLinks } from '../pool/links.ts';
 import { mayRead } from '../pool/dispatch.ts';
 import type { PoolRound } from '../pool/round.ts';
@@ -29,6 +29,8 @@ export interface WaitDelivery {
 export interface WaitDeps {
 	stateDir: string; now(): number; waitCars?(): readonly CarFile[];
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
+	/** With the project key, only a workspace tower serving that project can take this reminder. */
+	tellTower?(workspace: string | undefined, text: string, key: string, projectKey?: string): Promise<boolean>;
 	/** Whether a session clears its waits on landed cars and ended trains itself, and wakes when that lets a todo go on (cartodos.ts). */
 	settles?(session: string): boolean;
 	/** Every slip that counts, with its sender. */
@@ -136,6 +138,26 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
 			// A store writer can also put prose directly in local.waits rather than in the moved todo.
 			const needsAnswer = (link: string) => !link.startsWith('time:') && !landed(link) && (link.startsWith('wait:') || !parseLinks(link));
+			const approval = w.item?.state === 'open' && w.links.some(needsAnswer);
+			if (approval && w.item && (w.until === undefined || w.until <= now)) {
+				// A date is a reminder, not an answer. Without a date the first look is the reminder.
+				const l = `time:${w.until ?? 'undated'}`, k = (role: string) => key(target, l, role);
+				const text = `sb: ${label}:${w.until === undefined ? '' : ` time reached (${new Date(w.until).toISOString()}).`} Still waiting for approval; the item stays blocked.`;
+				if (w.session && last(l, 'landed') === -Infinity && !(await send(k('landed'), text, true))) return;
+				if (last(l, 'lead') === -Infinity) {
+					delivery ??= await d.waitDelivery();
+					if (!delivery) return nudges.finish(false);
+					const lead = await delivery.lead?.(w.item.project);
+					if (lead && delivery.live.has(lead) && mayRead(w.item, { id: lead }, lineage)) {
+						if (lead === target ? last(l, 'landed') !== -Infinity : await deliver([lead], text, k('lead'), true)) {
+							sent.marks[k('lead')] = d.now(); await sent.save();
+						}
+					} else if (!delivery.live.has(target) && last(l, 'landed') === -Infinity && last(l, 'tower') === -Infinity &&
+						await d.tellTower?.(undefined, text, k('tower'), poolKey(w.item.project).key)) {
+						sent.marks[k('tower')] = d.now(); await sent.save();
+					}
+				}
+			}
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
 				if (f.state === 'open') {
@@ -156,19 +178,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					}
 					continue;
 				}
-				if (l.startsWith('time:') && w.item?.state === 'open' && (manualWait(w.item) || w.links.some(needsAnswer))) {
-					// The date is a reminder, not an answer. Keep separate receipts so either delivery can retry.
-					const text = `sb: ${label}: time reached (${new Date(w.until!).toISOString()}). Still waiting for approval; the item stays blocked.`;
-					if (w.session && last(l, 'landed') === -Infinity && !(await send(key(target, l, 'landed'), text, true))) return;
-					if (last(l, 'lead') !== -Infinity) continue;
-					delivery ??= await d.waitDelivery();
-					if (!delivery) return nudges.finish(false);
-					const lead = await delivery.lead?.(w.item.project), receipt = key(target, l, 'lead');
-					if (lead && mayRead(w.item, { id: lead }, lineage) && (lead === target ? last(l, 'landed') !== -Infinity : await deliver([lead], text, receipt, true))) {
-						sent.marks[receipt] = d.now(); await sent.save();
-					}
-					continue;
-				}
+				if (approval && l.startsWith('time:')) continue;
 				if (!w.session) continue;
 				if (!w.item && !w.inferred && f.state === 'landed' && /^(?:car|train):/.test(l) && d.settles?.(target)) continue; // that session clears it itself (cartodo.ts)
 				const k = key(target, l, f.state), previous = last(l, f.state);

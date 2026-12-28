@@ -228,7 +228,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (session !== me() || file !== s.file || d.remote()) throw new Error('the waiting session changed');
 			const reply = poolWait(guiDir, key, session, ledger(), p, now, net && file ? { ...net, file } : undefined);
 			const it = p.until !== undefined && 'links' in reply.details && !reply.details.item.startsWith('#') && readItem(guiDir, key, reply.details.item);
-			return it ? promoteParks(kit, caller(key, project), [it], reply) : reply;
+			return it && it.posted.by === `session:${session}` ? promoteParks(kit, caller(key, project), [it], reply) : reply;
 		}
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;

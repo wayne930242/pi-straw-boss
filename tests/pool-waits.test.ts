@@ -123,6 +123,17 @@ for (const seat of ['lead', 'coordinator'] as const) test(`the live ${seat} can 
 	assert.equal((await wait()).isError, true, 'neither a standing main nor a role in the request holds the seat');
 });
 
+test('a lead setting a long wait on another post never tries to create its ticket', async t => {
+	const w = new Factory(); t.after(() => w.stopAll());
+	const { lead } = await w.pair(), { project, key } = poolKey(lead.cwd);
+	const { id } = postItem(w.stateDir, { project, by: 'session:another', task: { subject: 'review' }, now: w.now });
+	openStore(storeDirFor(project).dir).setBinding({ source: 'linear', targets: ['EX'] });
+	const reply = await lead.call('pool', { action: 'wait', item: id, until: '2d' });
+	assert.equal(readItem(w.stateDir, key, id)?.until, w.now + 2 * 86400000);
+	assert.equal(reply.isError, false, reply.result.content[0]!.text ?? 'wait failed');
+	assert.ok(!Object.hasOwn(reply.result.details as object, 'tickets'));
+});
+
 test('a default coordinator still needs a matching live role record to change a wait', async t => {
 	const w = new Factory(); t.after(() => w.stopAll());
 	await w.tower('tower-wA', 'wA:t9', 'wA:p9').start();
@@ -170,6 +181,42 @@ for (const on of ['approval from the boss', 'wait:0123456789ab']) test(`an appro
 	assert.ok('refusal' in w.claim(it.id), 'lifting the timer keeps the approval');
 	w.wait(it.id, []);
 	assert.ok(!('refusal' in w.claim(it.id)), 'an explicit clear releases it');
+});
+
+for (const on of ['approval', 'wait:0123456789ab']) test(`an undated wait reminds poster and lead on the first look only: ${on}`, async () => {
+	const w = rig(), deliver = w.deps.waitDelivery!; w.live.add('lead');
+	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => 'lead' });
+	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: on } }, now: start });
+	await w.tick(); await w.tick();
+	assert.deepEqual(w.told.map(m => m.to).sort(), ['lead', poster].sort());
+	assert.ok('refusal' in w.claim(it.id));
+});
+
+test('only the project tower gets the approval reminder if neither recipient is live', async () => {
+	const w = rig(), towers: string[] = []; w.live.delete(poster);
+	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'private question' } }, until: start + 1000, now: start });
+	w.deps.tellTower = async (_, text, key, projectKey) => {
+		assert.ok(text.includes(it.id) && !text.includes('private question'));
+		assert.equal(projectKey, w.key); towers.push(key); return true;
+	};
+	w.advance(1000); await w.tick(); await w.tick();
+	assert.equal(towers.length, 1); assert.equal(w.told.length, 0);
+});
+
+test('the shared record carries the approval block through a link edit until an explicit clear', () => {
+	const w = rig(), it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'private question' } }, now: start });
+	const saved = () => w.store.get(it.id)!.local.waits;
+	assert.deepEqual(saved(), ['approval']);
+	w.wait(it.id, [CAR]); assert.deepEqual(saved(), [CAR, 'approval']);
+	w.wait(it.id, []); assert.equal(saved(), undefined);
+});
+
+test('the first look gives a previously posted written wait a shared approval block', async () => {
+	const w = rig(), it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'await approval' } }, now: start });
+	w.store.transact(it.id, 'pool', r => { delete r.local.waits; return r; });
+	await w.tick();
+	assert.deepEqual(w.store.get(it.id)!.local.waits, ['approval']);
+	assert.deepEqual(w.told.map(m => m.to), [poster]);
 });
 
 test('prose in the store keeps the item blocked; an absent lead can receive its reminder later', async () => {

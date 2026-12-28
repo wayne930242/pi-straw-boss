@@ -10,6 +10,7 @@ import { postItem as oldPostItem } from "./fixtures/pool-store-0.161.ts";
 import { migratePools } from "../src/pool/migrate.ts";
 import { readSide } from "../src/pool/side.ts";
 import { claimable } from "../src/pool/rule.ts";
+import { poolWait } from "../src/pool/waittool.ts";
 import { claimItem, finishItem, poolDir, poolKey, postItem, purgeItems, readItem, readItems, returnItem } from "../src/pool/store.ts";
 import { waitResolver } from "../src/server/waitresolve.ts";
 /** No link reached: the store's links of an empty pool. */
@@ -65,7 +66,7 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.deepEqual(w.record(P1).ext?.sb?.task, { uid: "t_aaaaaaaaaa", metadata: { repo: "rest-api-v3" } });
 	assert.deepEqual([w.record(P6).local.title, w.record(P6).local.check], [`item ${P6}`, "npm test"]);
 	// `after` is an `item:` wait; the offer facts are the sidecar's.
-	assert.deepEqual(w.record(P6).local.waits, [`item:${P3}`]);
+	assert.deepEqual(w.record(P6).local.waits, [`item:${P3}`, 'approval']);
 	assert.equal(readSide(w.dir, P6)?.declines?.length, 1);
 	// Every uid kept, each with a fresh alias; the Item view is what the old file said.
 	assert.deepEqual(readItems(w.state, w.key).map((it) => it.id).sort(), [P1, P2, P3, P4, P5, P6]);
@@ -77,7 +78,16 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.deepEqual([held.state, held.claim?.by, held.claim?.imported, held.for?.until], ["claimed", "01a245c4-holder", undefined, NOW + 15 * MIN]);
 	const waiting = readItem(w.state, w.key, P6)!, pool = readItems(w.state, w.key);
 	assert.equal(claimable(waiting, pool, NOW, undefined, none), false, "the migrated task still has a written wait");
-	assert.equal(claimable({ ...waiting, task: { ...waiting.task, metadata: {} } }, pool, NOW, undefined, none), true, "without the written wait, its after item is done");
+	poolWait(w.state, w.key, '01a22c64-poster', [], { item: P6, waitsOn: [] }, NOW);
+	assert.equal(claimable(readItem(w.state, w.key, P6)!, pool, NOW, undefined, none), true, "the poster cleared the written wait and links");
+});
+
+test("a returned legacy claim keeps a written wait it had before the claim", () => {
+	const w = livePool(); migratePools(w.state, "0.162.0-test", { now: NOW });
+	const copy = readItem(w.state, w.key, P5)!.task;
+	returnItem(w.state, w.key, P5, { n: 1, now: NOW, why: "holder gone", copy: { ...copy, status: "pending" } });
+	assert.equal(readItem(w.state, w.key, P5)?.task.metadata?.waitsOn, "prose stays prose");
+	assert.deepEqual(w.record(P5).local.waits, ["approval"]);
 });
 
 test("the migration keeps each item's last change time as its record's updated (NewRecord.updated)", () => {
