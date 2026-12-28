@@ -317,7 +317,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release, replaces version." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
 				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
-				notDeployed: Type.Optional(Type.Object({ steps: Type.Array(Type.Integer({ minimum: 1 })), evidence: Type.String() }, { description: "No release: receiving integrator after train exit only. List all mislabeled step IDs and the evidence file." })),
+				notDeployed: Type.Optional(Type.Object({ steps: Type.Array(Type.Union([Type.Integer({ minimum: 1 }), Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z]{1,2}#[1-9][0-9]*$" })])), evidence: Type.String() }, { description: "No release: receiving integrator after train exit only. List all mislabeled step IDs (train#id for collisions) and the evidence file." })),
 				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),
 				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit containing the car head on the remote base." })),
 			}),

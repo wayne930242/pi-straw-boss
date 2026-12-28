@@ -206,20 +206,63 @@ test("carrier cannot hide the receiving train's deploy", async () => {
 	await land({ reason, notDeployed: { steps: [1], evidence } });
 });
 
+test("both trains must be named when their blocking step numbers collide", async () => {
+	const { w, land, untouched, head } = await riding([], "carrier"), booked = "2026-11-06-a";
+	publish(w, [verify(1, "ws01", version, { kind: "deploy" })]);
+	writeBoard(w.stateDir, buildBoard({ project, app, code: booked, writer: { session: TRAIN, pid: 222, started: when(w, -1000) }, now: w.now(), rows: [], cars: [] }));
+	writeFileSync(gatePath(w, 1, booked), JSON.stringify({ ...JSON.parse(readFileSync(gatePath(w, 1), "utf8")), train: booked }));
+	const evidence = join(w.root, "jobs.log"); writeFileSync(evidence, "both skipped");
+	const confirm = (steps: (string | number)[]) => land({ reason, notDeployed: { steps, evidence } });
+	const steps = [`${CODE}#1`, `${booked}#1`];
+	await assert.rejects(confirm([1]), new RegExp(`${CODE}#1.*${booked}#1`));
+	await assert.rejects(confirm([steps[0]]), new RegExp(`${booked}#1`));
+	await assert.rejects(confirm([...steps, 1]), /only the blocking/); untouched();
+	await confirm(steps);
+	assert.deepEqual(w.book.viewOf(project, app, head)?.file.states.at(-1)?.notDeployed, { steps, evidence });
+	assert.ok(w.logs.some(line => line.includes("notDeployed") && line.includes(steps.join(","))));
+});
+
+for (const scenario of ["no target on rollback", "dropped target", "no required targets"]) test(`verified redeployment: ${scenario}`, async () => {
+	const { w, land } = await riding(scenario === "no required targets" ? [] : ["ws01"]);
+	const rollback = verify(1, scenario === "dropped target" ? "ws04" : "ws01", version, { kind: "rollback" });
+	if (scenario === "no target on rollback") rollback.metadata!.sb = sb({ kind: "rollback", result: result() }, { check: runCheck() });
+	const round = scenario === "dropped target" ? 2 : 1;
+	publish(w, [rollback, verify(2, "ws01", version, { kind: "deploy", round }), verify(3, "ws01", version, { round })]);
+	await land();
+});
+
+test("a missing rollback row cannot clear its gate for a required target", async () => {
+	const { w, land } = await riding(["ws01"]);
+	publish(w, [verify(1, "ws01", version, { kind: "rollback" })]); publish(w, [verify(2, "ws01")]);
+	await assert.rejects(land(), /unresolved rollback #1/);
+});
+
+test("only a later round's passed deploy resolves a legacy rollback without a gate", async () => {
+	const { w, land } = await riding(["ws01"]);
+	for (const round of [1, 2]) {
+		publish(w, [verify(1, "ws01", version, { kind: "rollback" }), verify(2, "ws01", version, { kind: "deploy", round }), verify(3, "ws01", version, { round })]);
+		unlinkSync(gatePath(w, 1));
+		if (round === 1) await assert.rejects(land(), /rollback/); else await land();
+	}
+});
+
 test("an earlier rollback needs a later deploy before a new round can land a version", async () => {
 	const { w, land, untouched } = await riding(["ws01"]), old = "4.1.0";
 	const rows = [verify(1, "ws01", version, { kind: "deploy" }), verify(2, "ws01", old, { kind: "rollback" })];
 	publish(w, [...rows, verify(3, "ws01", old, { round: 2 })]);
-	await assert.rejects(land({ version: old }), /rollback/); untouched();
+	await assert.rejects(land({ version: old }), /rollback.*pipeline.*deploy job/); untouched();
 	publish(w, [...rows, verify(3, "ws01", version, { kind: "deploy" }), verify(4, "ws01", version, { round: 2 })]);
 	await land();
 });
 
 test("no-target refusal explains why the board cannot be used", async () => {
-	const { w, land } = await riding([]); publish(w, [], "wrong");
-	await assert.rejects(land({ reason }), /session mismatch/);
+	const { w, land } = await riding([]); publish(w, [verify(1, "ws01", version, { kind: "deploy" })], "wrong");
+	await assert.rejects(land({ reason }), /deploy #1/);
+	publish(w, [], "wrong");
+	await assert.rejects(land({ reason }), /deploy #1/);
 	writeFileSync(join(w.stateDir, "trainboard", project, CODE, "board.json"), "{");
 	await assert.rejects(land({ reason }), /board.*JSON/i);
+	await land();
 });
 
 test("old round, wrong writer, prose, newer failure, void, redeploy or rollback cannot stand for a current pass", async () => {
@@ -301,6 +344,9 @@ test("reject an uncheckable deploy-verify at creation and tell the train how to 
 	const prompt = readFileSync("prompts/train.md", "utf8");
 	assert.match(prompt, /`ci`.*no `kind=deploy` step until a release is known/);
 	const integrator = readFileSync("prompts/integrator.md", "utf8");
+	assert.match(prompt, /`rollback`.*spec.holds.target/);
+	assert.match(integrator, /ask or tell how it goes/);
+	assert.match(integrator, /after the train's read-backs passed/);
 	for (const text of [prompt, integrator]) {
 		assert.match(text, /notDeployed.*steps.*evidence/);
 		assert.doesNotMatch(text, /No targets and no release/i);

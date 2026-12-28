@@ -28,14 +28,15 @@ function current(stateDir: string, board: Board, actions: Action[], target: stri
 	const latest = actions[0];
 	if (!latest?.gate || latest.step.kind !== "deploy-verify" || !passed(stateDir, board, latest.step, latest.gate, target, version)) return false;
 	const verifiedAt = Date.parse(latest.gate.since);
-	let redeployedAt: number | undefined;
+	let redeploy: { at: number; round: number } | undefined;
 	for (const { step, gate } of actions.slice(1)) {
 		if (gate && (!isoTime(gate.updated) || Date.parse(gate.updated) > verifiedAt)) return false;
 		if (step.kind === "rollback") {
-			if (redeployedAt === undefined || !gate || Date.parse(gate.updated) > redeployedAt) return false;
-		} else if (step.kind === "deploy" && redeployedAt === undefined) {
+			// Legacy report checks have no timestamps. Only a later round establishes order.
+			if (!redeploy || (gate ? Date.parse(gate.updated) > redeploy.at : step.round >= redeploy.round)) return false;
+		} else if (step.kind === "deploy" && !redeploy) {
 			if (!gate || !passed(stateDir, board, step, gate, target, version)) return false;
-			redeployedAt = Date.parse(gate.since);
+			redeploy = { at: Date.parse(gate.since), round: step.round };
 		}
 	}
 	return true;
@@ -85,30 +86,37 @@ function blockers(code: string, board: Board | undefined, gates: Map<number, Gat
 }
 
 /** Last synchronous check before addState. The open supplies the targets and writer, not the caller or the board. */
-export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown, confirmed?: number[], received?: Ride): void {
+export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown, confirmed?: (number | string)[], received?: Ride): void {
 	if (version !== undefined && (typeof version !== "string" || version.trim() !== version || (!targets.length && !/^[a-z0-9][a-z0-9._+@/-]*$/i.test(version)) || /[\r\n]|^(none|null|unknown|n[\/-]?a|no[- ]release|merge[- ]only|skipped|pending|latest)\b/i.test(version)))
 		throw refusal("sb: landed.version must be the shipped version; for no release omit version and give reason after verifying each required target");
+	if (version !== undefined && !targets.length) return;
 	const inspect = (ride: Ride, required: boolean) => {
 		const file = boardPath(stateDir, project, ride.code), read = readBoard(file);
 		const board = read.ok ? read.board : undefined;
-		const problem = !read.ok ? read.reason : read.board.app !== app ? "app mismatch" : ride.session !== undefined && read.board.writer.session !== ride.session ? "session mismatch" : read.board.steps.some(s => s.round > read.board.round) ? "round mismatch" : undefined;
-		if (required && (problem || !ride.session)) throw refusal(`sb: missing current deploy-verify board for train ${ride.code} (${app}): ${targets.join(", ")}`);
+		const problem = !read.ok ? read.reason : read.board.app !== app ? "app mismatch" : read.board.steps.some(s => s.round > read.board.round) ? "round mismatch" : undefined;
+		if (required && (problem || !ride.session || board?.writer.session !== ride.session)) throw refusal(`sb: missing current deploy-verify board for train ${ride.code} (${app}): ${targets.join(", ")}`);
 		if (problem && problem !== "cannot read: ENOENT") throw refusal(`sb: cannot check train ${ride.code} board: ${problem}`);
 		return { board, gates: history(file, project, ride.code, app, board) };
 	};
 	const { board, gates } = inspect({ code, session }, targets.length > 0);
 	if (version === undefined) {
-		const runs = blockers(code, board, gates);
+		const runs = new Map<number | string, string>(blockers(code, board, gates));
 		if (received && received.code !== code) {
 			const prior = inspect(received, false);
-			for (const [id, label] of blockers(received.code, prior.board, prior.gates)) runs.set(id, runs.has(id) ? `${runs.get(id)} and ${label}` : label);
+			for (const [id, label] of blockers(received.code, prior.board, prior.gates)) {
+				const currentLabel = runs.get(id);
+				if (!currentLabel) { runs.set(id, label); continue; }
+				runs.delete(id);
+				runs.set(`${code}#${id}`, `${currentLabel} (${code}#${id})`);
+				runs.set(`${received.code}#${id}`, `${label} (${received.code}#${id})`);
+			}
 		}
 		const missing = [...runs].filter(([id]) => !confirmed?.includes(id));
 		if (missing.length) throw refusal(`sb: landed needs version: ${missing.map(([, label]) => label).join(", ")}. If never run, complete void (skipped). If shipped, verify the shipped version. After rollback, redeploy and verify or return the car. If mislabeled, call_tower blocked and end; after the pane closes the receiving integrator can give reason and notDeployed {steps, evidence} for every blocking step. Use ci for job status and deploy-verify for each target`);
 		if (confirmed?.some(id => !runs.has(id))) throw refusal("sb: notDeployed.steps must name only the blocking steps");
 	} else {
 		for (const [id, gate] of gates) {
-			if (gate.kind === "rollback" && !stopped(gate) && !board?.steps.some(s => s.id === id && s.kind === "rollback" && s.holds?.target && targets.includes(s.holds.target)))
+			if (gate.kind === "rollback" && !stopped(gate) && !board?.steps.some(s => s.id === id && s.kind === "rollback"))
 				throw refusal(`sb: train ${code} has an unresolved rollback #${id}; verify a redeployment before landing`);
 		}
 	}
@@ -130,6 +138,6 @@ export function checkDeployment(stateDir: string, project: string, code: string,
 			.filter(({ step, gate }) => !(step.outcome === "void" && !gate) && !stopped(gate));
 		if (prior.some(({ step }) => step.kind === "rollback")) relevant.push(...prior);
 		if (relevant.some(({ step }) => step.status !== "completed") || !current(stateDir, board, relevant, target, version))
-			throw refusal(`sb: train ${code} round ${board.round} needs a current deploy-verify for ${target} at ${version}. After rollback, deploy again first or return the car. After restart, rerun deploy-verify. Use holds.target, spec.on {target, version}, run with verify and expect`);
+			throw refusal(`sb: train ${code} round ${board.round} needs a current deploy-verify for ${target} at ${version}. After rollback, redeploy or return the car. A deploy step waiting for the pipeline's deploy job counts. After restart, rerun deploy-verify. Use holds.target, spec.on {target, version}, run with verify and expect`);
 	}
 }
