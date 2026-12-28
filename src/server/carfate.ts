@@ -35,3 +35,20 @@ export function diskFate(stateDir: string, link: string): Where | undefined {
 	const slips = slipsOfFiles(carsOnDisk(stateDir, link));
 	return new Set(slips.map((s) => s.head)).size === 1 ? whereIs(slips, slips) : undefined;
 }
+/** Every folder was read and none names this head. A file that is there and does not read, a head two cars share, or a folder that is out of reach is no such answer. */
+export function carNowhere(stateDir: string, link: string): boolean {
+	const head = link.slice(4), listed = (dir: string): string[] => { try { return readdirSync(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; } };
+	try {
+		for (const project of listed(archiveDir(stateDir)).filter(isName)) {
+			const index = archiveIndex(stateDir, project);
+			if (index.problem || [...index.lines.values()].some((line) => line.cars.some((car) => car.head.startsWith(head)))) return false;
+		}
+		const root = trainboardDir(stateDir);
+		return !listed(root).filter(isName).some((project) => listed(join(root, project, "cars")).some((name) => (/-([a-f\d]{12})\.json$/.exec(name)?.[1] ?? "").startsWith(head.slice(0, 12))));
+	} catch { return false; }
+}
+/** The todo that a car which came back needs again. One that waits, rides or has landed needs its todo no more. */
+export function backTodo(stateDir: string, head: string): string | undefined {
+	const at = diskFate(stateDir, `car:${head}`);
+	return at?.is === "back" ? at.slip.todo : undefined;
+}

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { capDir, readCaps } from '../capacity.ts';
 import { fileId, todoSnapshot } from '../peertargets.ts';
 import { readRecords } from '../roles.ts';
-import { diskFate } from '../server/carfate.ts';
+import { backTodo, diskFate } from '../server/carfate.ts';
 import { inFlight } from '../server/carplace.ts';
 import { waitResolver } from '../server/waitresolve.ts';
 import { line } from '../safetext.ts';
@@ -44,6 +44,8 @@ export function nameWorld(dir: string, me: string, now: number) {
 	const name = (session: string) => caps().find((c) => c.session === session)?.line?.who ?? '';
 	return {
 		me, dir, caps, items,
+		/** The todo that a car which came back needs again, for the look at circles. */
+		carTodo: (head: string) => backTodo(dir, head),
 		/** The main a session id stands for now: itself or its successor, alive or parked. */
 		main(prefix: string): { session: string; name: string } | undefined {
 			const known = new Set([...caps().map((c) => c.session), ...records().filter((r) => r.record.role === 'main').map((r) => fileId(r.record.file))]);

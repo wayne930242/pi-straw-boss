@@ -2,7 +2,7 @@ import { slotOf } from './record.ts';
 import { waitFolders } from './boxwaits.ts';
 import { readWaits, isOpen, type LinkWait } from './linkwaits.ts';
 import { releaseReached, tracksRelease } from '../pool/releases.ts';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { capDir, type MainCap, readCaps } from '../capacity.ts';
@@ -17,7 +17,7 @@ import { archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 import type { CarBook } from './carbook.ts';
-import { diskFate } from './carfate.ts';
+import { carNowhere, diskFate } from './carfate.ts';
 import { backWord, endingOf } from './carplace.ts';
 import { type Seek, todoSeeker } from './todoseek.ts';
 
@@ -78,26 +78,30 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			if (receipt?.train === code && receipt.by.role === 'main') owners.add(receipt.by.session);
 		}
 		const dirs = await (projects ??= readdir(root, { withFileTypes: true }).then(all => all.filter(d => d.isDirectory() && isName(d.name)).map(d => d.name), () => []));
+		let unread = false; // a file that is there and does not read says nothing of the train
 		for (const project of dirs) {
 			// board.writer is the train, not its integrator. A forming train may only have a yard.
 			if (!yards.has(project)) yards.set(project, json(join(root, project, 'yard.json'), MAX_BOARD_BYTES).then(v => v && !validateYard(v).length ? v as Yard : undefined));
 			const yard = await yards.get(project);
+			if (!yard && existsSync(join(root, project, 'yard.json'))) unread = true;
 			if (yard?.project === project && yard.trains.some(t => t.code === code && t.status !== 'refused')) {
 				owners.add(yard.writer.session);
 				if (!found.has(project)) found.set(project, 'open');
 			}
 			const dir = join(root, project, code), raw = await json(join(dir, 'board.json'), MAX_BOARD_BYTES), end = await json(join(dir, 'end.json'), MAX_END_BYTES);
 			const b = raw && !validateBoard(raw).length ? raw as Board : undefined, e = end && !validateEnd(end).length ? end as BoardEnd : undefined;
+			if (!b && !e && existsSync(dir)) unread = true;
 			if (raw && (!b || b.project !== project || b.code !== code)) continue;
 			const done = b ? trainEnd(b, e) : e;
 			if (b || e) found.set(project, better(found.get(project), done ? done.outcome : 'open'));
 			// A finished train has left the live folder; one line of the archive's index says how it ended.
-			const left = b || e ? undefined : archiveIndex(stateDir, project).lines.get(code);
+			const index = b || e ? undefined : archiveIndex(stateDir, project), left = index?.lines.get(code);
+			if (index?.problem) unread = true;
 			if (left) found.set(project, better(found.get(project), left.outcome === 'landed' ? 'landed' : 'none'));
 		}
 		if (found.size > 1) return ambiguous('more than one project uses this train code; use car:<sha> for the car you need');
 		const how = [...found.values()][0];
-		return !how ? { state: 'open', unknown: true, unmet: { why: 'no train with this code is on this computer' } } : how === 'landed' ? LANDED : how === 'none' ? { state: 'dropped', detail: ': ended and landed nothing' } : { state: 'open', owners: [...owners] };
+		return !how ? { state: 'open', unknown: true, ...(!unread && { unmet: { why: 'no train with this code is on this computer' } }) } : how === 'landed' ? LANDED : how === 'none' ? { state: 'dropped', detail: ': ended and landed nothing' } : { state: 'open', owners: [...owners] };
 	};
 	let store: ((token: string) => LinkState | undefined) | undefined;
 	const fromStore = (link: string): Fact => { const s = (store ??= round?.links() ?? poolLinks(stateDir))(link); return s === 'landed' ? LANDED : s === 'dropped' ? dropped(link) : unheard(link); };
@@ -117,7 +121,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	/** A car that has left the car book: its file or the archive says how it ended. */
 	const offBook = (ref: string): Fact => {
 		const w = seek && diskFate(stateDir, `car:${ref}`);
-		return w?.is === 'landed' ? { state: 'landed', detail: `: ${landing(endingOf(w))}` } : w?.is === 'back' ? { state: 'returned', detail: `: ${clean(backWord(w))}` } : w ? { state: 'open', owners: [w.slip.from] } : { state: 'open', unknown: true, unmet: { why: 'no car with this head was ever sent here' } };
+		return w?.is === 'landed' ? { state: 'landed', detail: `: ${landing(endingOf(w))}` } : w?.is === 'back' ? { state: 'returned', detail: `: ${clean(backWord(w))}` } : w ? { state: 'open', owners: [w.slip.from] } : { state: 'open', unknown: true, ...(seek && carNowhere(stateDir, `car:${ref}`) && { unmet: { why: 'no car with this head was ever sent here' } }) };
 	};
 	/** What the lists themselves say of a todo that no live main's file knows. */
 	const sought = async (ref: string): Promise<Fact> => {

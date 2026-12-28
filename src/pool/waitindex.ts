@@ -11,6 +11,8 @@ export interface WaitIndex {
 	closed?: Closed[];
 	/** Positive proof for todo:<uid>, independent of the ready, doing and board limits. */
 	waitTodos?: TodoKey[];
+	/** The open todos that an open todo of the same list holds back (`blockedBy`), for the look at circles. */
+	blocks?: (TodoKey & { on: number[] })[];
 }
 /** Only links still present keep their start. Older capacity files dated ticket links alone. */
 function linkTimes(links: readonly string[], entries?: Record<string, number>, now?: number) {
@@ -33,7 +35,8 @@ export function readWaitIndex(raw: Record<string, unknown>): WaitIndex {
 		if(key && until!==undefined && Array.isArray(x.links) && x.links.length===0)return [{...key,until,links:[]}];
 		return key && parsed && parsed !== 'invalid' ? [{ ...key, ...parsed, ...linkTimes(parsed.links, x.since ?? x.ticketSince), ...(x.poolCopy === true && { poolCopy: true as const }), ...(until!==undefined && {until}), ...(x.inferred === true && { inferred: true as const }) }] : [];
 	}) : [];
-	return { ...(closed.length && { closed }), ...(waits.length && { waits }), ...(waitTodos.length && { waitTodos }) };
+	const blocks = Array.isArray(raw.blocks) ? raw.blocks.flatMap(x => { const key = keyOf(x), on: number[] = key && Array.isArray(x.on) ? x.on.filter((n: unknown) => Number.isSafeInteger(n)) : []; return key && on.length ? [{ ...key, on }] : []; }) : [];
+	return { ...(closed.length && { closed }), ...(waits.length && { waits }), ...(waitTodos.length && { waitTodos }), ...(blocks.length && { blocks }) };
 }
 /** Ledger snapshots carry no completion timestamps. Keep newly observed closures first, preserving the file's order across reload. On first sight of a whole list, ties go to newer ids. */
 export function waitIndexer(prior: Closed[] = [], priorWaits:WaitIndex['waits']=[]) {
@@ -68,6 +71,8 @@ export function waitIndexer(prior: Closed[] = [], priorWaits:WaitIndex['waits']=
 		const newest = [...ended.values()].reverse(), order = new Map<string, Closed>();
 		for (const x of [...newest.filter(t => seen && !seen.has(ident(t))), ...recent.values(), ...newest]) if (ended.has(ident(x))) order.set(ident(x), ended.get(ident(x))!);
 		times = new Map(waits.map(w => [ident(w), w])); seen = new Set(ended.keys()); prior = [...order.values()].slice(0, 64);
-		return { ...(waits.length && { waits }), ...(prior.length && { closed: prior }), ...(waitTodos.length && { waitTodos }) };
+		const open = new Set((Array.isArray(raw) ? raw : []).flatMap(x => x && (x.status === 'pending' || x.status === 'in_progress') ? [x.id] : []));
+		const blocks = (Array.isArray(raw) ? raw : []).flatMap(x => { const key = x && open.has(x.id) && Array.isArray(x.blockedBy) ? keyOf(x) : undefined, on = key ? x.blockedBy.filter((id: unknown) => open.has(id)) : []; return key && on.length ? [{ ...key, on }] : []; });
+		return { ...(waits.length && { waits }), ...(prior.length && { closed: prior }), ...(waitTodos.length && { waitTodos }), ...(blocks.length && { blocks }) };
 	};
 }

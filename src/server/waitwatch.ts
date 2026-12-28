@@ -7,6 +7,7 @@ import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
 import { poolKey } from '../pool/store.ts';
 import { parseLinks } from '../pool/links.ts';
+import { circles, circleText, waitGraph } from '../pool/waitcircle.ts';
 import { mayRead } from '../pool/dispatch.ts';
 import type { PoolRound } from '../pool/round.ts';
 import { idOfFile } from '../stragglerscan.ts';
@@ -16,6 +17,7 @@ import type { poolSent } from './poolsent.ts';
 import type { CarBook } from './carbook.ts';
 import type { Slip } from './carplace.ts';
 import { ticketProgress } from './waitresolve.ts';
+import { backTodo } from './carfate.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
 import type { Fact } from './waitresolve.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
@@ -96,7 +98,9 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				projects.set(w.item.project, name.ok ? name.project : undefined);
 			}
 		}
-		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || w.facts.get(l)?.unmet || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
+		// Two writes at once, and waits from before the rule, can still close a circle.
+		const rings = periodic ? circles(waitGraph(snapshot, pool, head => backTodo(d.stateDir, head))) : [];
+		const due = rings.length > 0 || waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || w.facts.get(l)?.unmet || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
@@ -127,6 +131,25 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		}
 		const workspaceOf = (chain: string[]) => [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
 		const seenUnmet = new Set<string>(), lates = new Map<string, { chain: string[]; link: string; owner?: string; rows: { w: Waiter; label: string }[] }>();
+		/** Each main in a circle hears of it once, and all of them who cuts it, so that neither both wait for the other nor both cut. */
+		async function sayCircles() {
+			const now0 = new Set<string>();
+			for (const c of rings) {
+				const id = createHash('sha256').update(c.nodes.map(n => n.key).sort().join(' ')).digest('hex').slice(0, 16), mains = [...new Set(c.nodes.flatMap(n => n.session ?? []))];
+				const cutter = c.cut.session ?? (c.cut.item ? pool.find(i => i.id === c.cut.item)?.posted.by.replace(/^session:/, '') : undefined), dated = c.nodes.filter(n => n.until !== undefined && n.until > now);
+				const cut = c.cut.item ? `pool item ${c.cut.item}` : `#${c.cut.id}`, until = dated.length ? ` ${dated.map(n => n.item ? `Pool item ${n.item}` : `#${n.id} of main ${n.session!.slice(0, 8)}`).join(', ')} also has a date, so the circle loosens by itself on ${new Date(Math.min(...dated.map(n => n.until!))).toISOString().slice(0, 16)}Z at the earliest.` : '';
+				for (const main of [...new Set([...mains, ...(cutter ? [cutter] : [])])]) {
+					const mark = `circle:${id}:${main}`; now0.add(mark);
+					if (sent.marks[mark] !== undefined) continue;
+					delivery ??= await d.waitDelivery?.(); if (!delivery) return;
+					const order = main === cutter ? `You cut it: the wait of your ${cut} was set last${c.link ? ` (${c.link})` : ''}. Change or clear it now.` : cutter ? `Main ${cutter.slice(0, 8)} cuts it at its ${cut}, whose wait was set last. Leave your wait as it is.` : `Its last wait is that of ${cut}: change it with pool wait.`;
+					if (await deliver(lineage(main), `sb: waits in a circle: ${circleText(c, main)}. Each waits for the next, so none can end. ${order}${until}`, mark, false, 'Main')) { sent.marks[mark] = now; await sent.save(); }
+				}
+			}
+			// Told anew only when the same circle is closed again, not when a main's file was away for a look.
+			const gone = Object.entries(sent.marks).filter(([k, at]) => k.startsWith('circle:') && !now0.has(k) && now - at >= DAY).map(([k]) => k);
+			if (gone.length) { for (const k of gone) delete sent.marks[k]; await sent.save(); }
+		}
 		/** First the waiter, then its project's lead, else the tower: one line each, and no reminder after it. */
 		async function sayLate({ chain, link, owner, rows }: typeof lates extends Map<string, infer T> ? T : never) {
 			const target = chain.at(-1)!, item = rows[0]!.w.item;
@@ -269,6 +292,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			}
 		}
 		for (const group of lates.values()) await sayLate(group);
+		if (periodic) await sayCircles();
 		// A target that turned up, or a wait that went, starts anew when it is missed again.
 		const found = periodic ? Object.keys(sent.marks).filter(k => k.startsWith('unmet:') && !seenUnmet.has(k)) : [];
 		if (found.length) { for (const k of found) delete sent.marks[k]; await sent.save(); }

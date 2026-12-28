@@ -173,7 +173,7 @@ export function readCaps(dir: string, at: number = Date.now(), withWaits = false
 }
 /** A main's file without what only a reader that asks for the waits gets: its wait index, and what its todos and its runs are known by. */
 function ordinary(c: MainCap): MainCap {
-	const { waits: _w, closed: _c, waitTodos: _t, tickets: _ids, bound: _b, worked: _r, launchTiers: _tiers, runs: _runs, model: _m, ...rest } = c;
+	const { waits: _w, closed: _c, waitTodos: _t, blocks: _bl, tickets: _ids, bound: _b, worked: _r, launchTiers: _tiers, runs: _runs, model: _m, ...rest } = c;
 	return rest.todos?.some((t) => t.uid !== undefined || t.on !== undefined) ? { ...rest, todos: rest.todos.map(({ uid: _u, on: _o, ...t }) => t) } : rest;
 }
 const REVALIDATE_MS = 10 * MIN;

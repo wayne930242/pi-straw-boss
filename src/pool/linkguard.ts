@@ -3,6 +3,9 @@ import { line } from '../safetext.ts';
 import { GUARD_EVENT, type LedgerChange, READY_EVENT } from '../todoledger.ts';
 import { untilOf } from '../todo/deadline.ts';
 import { parseLinks } from './links.ts';
+import type { MainCap } from '../capacity.ts';
+import { circleText, circleThrough, waitGraph } from './waitcircle.ts';
+import { waitIndexer } from './waitindex.ts';
 import { isWords, namedRefusal, type NameWorld, wordsNaming } from './waitnames.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -90,12 +93,32 @@ function nameCheck() {
 	};
 }
 
+/** The open todos of a call whose `waitsOn` links or prerequisites it wrote: the only ones it can close a circle with. */
+function edgesWritten({ op, params, before, after }: LedgerChange): Record<string, unknown>[] {
+	if (params.action === 'import' || (op !== 'create' && op !== 'update')) return [];
+	const wait = (t: unknown) => isRecord(t) && isRecord(t.metadata) ? t.metadata.waitsOn : undefined, blocked = (t: unknown) => JSON.stringify(isRecord(t) ? t.blockedBy ?? [] : []);
+	const was = new Map(before.filter(isRecord).map(t => [t.id, t]));
+	return after.filter(isRecord).filter(t => (t.status === 'pending' || t.status === 'in_progress') && ((typeof parseLinks(wait(t)) === 'object' && wait(t) !== wait(was.get(t.id))) || (blocked(t) !== '[]' && blocked(t) !== blocked(was.get(t.id)))));
+}
+/** Why the write is refused: it closes a circle, through this list, other mains' todos, pool items or cars. */
+function circleRefusal(change: LedgerChange, written: Record<string, unknown>[], world: NameWorld): string | undefined {
+	try {
+		// Prerequisites alone name nothing in the pool, which is the slow read.
+		const links = written.some(t => isRecord(t.metadata) && typeof parseLinks(t.metadata.waitsOn) === 'object');
+		const mine: MainCap = { v: 1, session: world.me, updated: 0, open: 0, ready: [], doing: [], ...waitIndexer()({ tasks: change.after }) };
+		const graph = waitGraph([...world.caps().filter(c => c.session !== world.me), mine], links ? world.items() : [], world.carTodo);
+		const circle = written.map(t => circleThrough(graph, `${world.me}#${String(t.id)}`)).find(Boolean);
+		return circle && `This closes a circle: ${circleText(circle, world.me)}. Each waits for the next, so none can end. Wait for something outside the circle, or have one of the other waits cut first.`;
+	} catch { return; } // a file that does not read keeps no todo from being written: the server's look finds the circle
+}
+
 /** The ledger may already be listening, or ask for registrations when it loads. `names`: what this session's words may name; none where a link would wake nobody. */
 export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined, box?: BoxGuard, names?: () => NameWorld | undefined): void {
 	const named = nameCheck(), rest = (change: LedgerChange) => box?.active() ? boxCheck(change, box) : undefined;
 	const guard = (change: LedgerChange) => {
-		const no = check(change), written = no || !names ? [] : wordsWritten(change), world = written.length ? names?.() : undefined;
-		return no ?? (world ? named(change, written, world).then(reason => reason ?? rest(change)) : rest(change));
+		const bad = check(change), written = bad || !names ? [] : wordsWritten(change), edges = bad || !names ? [] : edgesWritten(change), world = written.length || edges.length ? names?.() : undefined;
+		const no = bad ?? (world && edges.length ? circleRefusal(change, edges, world) : undefined);
+		return no ?? (world && written.length ? named(change, written, world).then(reason => reason ?? rest(change)) : rest(change));
 	};
 	const register = () => events?.emit?.(GUARD_EVENT, { v: 1, id: 'sb-wait-links', imports: true, moves: true, check: guard });
 	register();

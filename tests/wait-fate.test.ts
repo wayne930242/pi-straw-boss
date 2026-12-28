@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { type MainCap, capDir, writeCap } from '../src/capacity.ts';
 import { waitIndexer } from '../src/pool/waitindex.ts';
 import { recordPath, rolesDir } from '../src/roles.ts';
+import { waitResolver } from '../src/server/waitresolve.ts';
 import { linkEnds } from '../src/server/linkends.ts';
 import { parkResolver } from '../src/server/waitresolve.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
@@ -142,4 +143,12 @@ test('the owner hears at 15 min and daily, three times; a day after the third th
 test('an owner that is parked or gone: the reminder goes to the tower, not to nobody', async () => {
 	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [{ id: 1, uid: U, status: 'pending' }], { live: false, ended: 'parked' });
 	await c.look(); await c.look(15 * MIN); assert.match(c.said('tower')[0]!, /Owner 01a21df7.*is not live\. sb: work is waiting on todo:t_abcdefghij/);
+});
+
+test('a car whose file is there but does not read, or that was not looked for, is not called unknown for good', async () => {
+	const c = computer(), dir = join(c.dir, 'trainboard', 'mp', 'cars'); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, 'api-817d7ebf1234.json'), '{"v":');
+	c.main(waiter, [waits('car:817d7ebf1')]); await c.look(); await c.look(3 * DAY);
+	assert.deepEqual(c.said().filter((x) => /nothing here can end/.test(x)), []);
+	assert.equal((await waitResolver(computer().dir, [], [], [])('car:817d7ebf1')).unmet, undefined);
 });
