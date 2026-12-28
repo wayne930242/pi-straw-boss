@@ -305,7 +305,7 @@ test("a failed connection cannot have sent restore", async t => {
 	const f = await fixture(t); await f.server.away();
 	await assert.rejects(f.env.run.core!.request({ op: "restore", id }), { code: "not_sent" });
 });
-for (const changed of ["partial", "running", "no resume", "id", "file", "duplicate"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
+for (const changed of ["partial", "running", "no resume", "id", "file", "duplicate", "starting", "ending", "missing", "away"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
 	const f = await fixture(t); f.row.state = "stuck";
 	if (changed === "partial") await f.server.silence(f.row);
 	if (changed === "running") f.row.state = "running";
@@ -313,8 +313,20 @@ for (const changed of ["partial", "running", "no resume", "id", "file", "duplica
 	if (changed === "id") f.row.resume!.argv = ["pi", "--session", "elsewhere"];
 	if (changed === "file") f.row.labels.file = f.herdr;
 	if (changed === "duplicate") f.server.rows.set("other", { ...f.row, id: "other", state: "starting" });
-	await assert.rejects(f.env.run(["pane", "restore", pane, session, f.file]), /not available|already running/);
-	assert.equal(f.server.rows.get(id)?.state, changed === "running" ? "running" : "stuck");
+	if (changed === "starting") f.row.state = "starting";
+	if (changed === "ending") f.row.ending = true;
+	if (changed === "missing") f.server.rows.clear();
+	if (changed === "away") await f.server.away();
+	await assert.rejects(f.env.run(["pane", "restore", pane, session, f.file]), { code: "not_sent" });
+	assert.equal(f.server.rows.get(id)?.state, changed === "missing" ? undefined : f.row.state);
+});
+test("a restore refused at its last list leaves the tower its attempt", async t => {
+	const f = await fixture(t); restoring(f);
+	const run = f.env.run;
+	f.env.run = async args => { if (args[1] === "restore") f.row.state = "starting"; return run(args); };
+	await assert.rejects(f.revive(), /stuck/);
+	assert.deepEqual(readLedger(f.dir, f.file).attempts, []);
+	f.env.run = run; f.row.state = "stuck"; assert.equal((await f.revive()).pane, pane);
 });
 test("resume id on a different core pane also wins, even with --agent-dir", async t => {
 	const f = await fixture(t); f.row.state = "stuck";

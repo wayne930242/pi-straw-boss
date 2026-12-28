@@ -186,20 +186,25 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			await launch(pane, r, p.args); return {};
 		}
 		if (r && method === "pane.run") await launch(pane, r);
+		if (method === "pane.restore") {
+			let id: string;
+			try {
+				const list = await fresh(), s = find(list, pane);
+				if (!visible(s)) throw missing(pane);
+				if (s.state === "running") throw new Error(`sbcore: ${pane} is already running`);
+				if (partial(list) || s.state !== "stuck" || !s.resume) throw unsupported("restore without a complete list and a stuck session with a resume command");
+				const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4], mine = identity(s);
+				if (!session || !file || (mine.session !== session && mine.session !== file) || (mine.file && mine.file !== file)
+					|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session))) throw unsupported("restore with a different or duplicate session");
+				id = s.id;
+			} catch (error) { throw new HerdrError("not_sent", (error as Error).message); }
+			return core.request({ op: "restore", id });
+		}
 		const list = await fresh(), open = pending.get(pane);
 		if (open?.opening && !list.sessions.some(s => s.id === open.id)) throw new HerdrError("open_unknown", `sbcore open ${pane}: not settled yet`);
 		const s = find(list, pane), id = s.id;
 		if (!visible(s)) throw missing(pane);
 		const row = project(s);
-		if (method === "pane.restore") {
-			if (s.state === "running") throw new HerdrError("not_sent", `sbcore: ${pane} is already running`);
-			if (partial(list) || s.state !== "stuck" || !s.resume) throw unsupported("restore without a complete list and a stuck session with a resume command");
-			const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4];
-			const mine = identity(s);
-			if (!session || !file || (mine.session !== session && mine.session !== file) || (mine.file && mine.file !== file)
-				|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session))) throw unsupported("restore with a different or duplicate session");
-			return core.request({ op: "restore", id });
-		}
 		if (method === "pane.current" || method === "pane.get") return { pane: row };
 		if (method === "pane.split" && options.splits === false) throw unsupported(method);
 		if (method === "pane.split") return reserve(p.args as string[], row.workspace_id!, row.tab_id);
