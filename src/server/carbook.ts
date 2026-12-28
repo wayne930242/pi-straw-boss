@@ -15,7 +15,7 @@ import { type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs } from "./ca
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
-import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, landedWord, type NoticeRecord, plainCar, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, isNotDeployed, landedWord, type NoticeRecord, plainCar, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines, withoutSenderKeys } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
@@ -475,6 +475,7 @@ export class CarBook {
 		const state = req.state, fields = isObject(req.fields) ? { ...req.fields } : {};
 		const bad = validateStateFields(state, fields);
 		if (bad.length) throw refusal(bad.join("; "));
+		if (fields.notDeployed !== undefined && setter.role !== "main") throw refusal("sb: only the receiving integrator after train exit can give notDeployed");
 		const car = req.car;
 		if (!isObject(car) || !SHA_RE.test(String(car.head))) throw refusal("sb: car needs a 40-hex head");
 		const head = car.head;
@@ -573,13 +574,19 @@ export class CarBook {
 			if (state === "landed") await this.landing.landed(project, record, file.car.head, String(fields.commit), label, file.app);
 		}
 		if (state === "landed") {
-			const code = setter.role === "train" ? train!.code : String(fields.carrier ?? file.states.find(s => s.state === "received")?.train);
+			const received = String(file.states.find(s => s.state === "received")?.train);
+			const code = setter.role === "train" ? train!.code : String(fields.carrier ?? received);
+			if (setter.role === "train" && received !== code && fields.reason !== undefined) keepLive(project, received);
 			// A receipt that landed inside a newer head of another train is on no plan by its own head: that train's whole plan is the proof.
 			const listed = this.trainOf(project, code)?.heads ?? openHeads(this.d.openOf?.(project, code)?.kept ?? { heads: [] });
 			const plan = this.deploymentFor(project, code, file.app, setter.role === "main" && fields.carrier !== undefined && !listed.includes(file.car.head) ? undefined : file.car.head);
 			if ("refusal" in plan) throw refusal(plan.refusal);
-			const session = this.trainOf(project, code)?.session ?? this.d.openOf?.(project, code)?.main;
-			checkDeployment(this.d.stateDir, project, code, file.app, session, plan.targets, fields.version);
+			const session = (train: string) => this.trainOf(project, train)?.session ?? this.d.openOf?.(project, train)?.main;
+			const proof = isNotDeployed(fields.notDeployed) ? fields.notDeployed : undefined;
+			if (proof && (!isAbsolute(proof.evidence) || !lstatSync(proof.evidence, { throwIfNoEntry: false })?.isFile()))
+				throw refusal("sb: notDeployed.evidence must be the absolute path of an existing file");
+			checkDeployment(this.d.stateDir, project, code, file.app, session(code), plan.targets, fields.version, proof?.steps,
+				fields.reason !== undefined && code !== received ? { code: received, session: session(received) } : undefined);
 			fields.verified = [...plan.targets];
 		}
 		let next: CarFile;
@@ -605,6 +612,7 @@ export class CarBook {
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, kept = held?.slip ?? slipText, stored: Held = { file: next, ...(held?.handover ? { handover: held.handover } : {}), ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}), ...(kept ? { slip: kept } : {}) };
 		this.keep(project, name, stored, before, label);
+		if (isNotDeployed(entry.notDeployed)) this.d.log?.("cars-notDeployed", { project, head, by: setter.session, train: String(next.states[0]?.train), carrier: String(entry.carrier ?? next.states[0]?.train), steps: entry.notDeployed.steps.join(","), evidence: entry.notDeployed.evidence });
 		let notice: string | undefined;
 		try { notice = stateLine(next, entry); } catch { notice = undefined; }
 		return { state, ...(state === 'received' && next.clash ? {clash:next.clash} : {}), ...(weight.retained ? { retained: weight.retained } : {}), ...(weight.bumped && weight.effectiveTier ? { bumped: { tier: weight.effectiveTier, train: weight.bumped } } : {}), at: entry.at, file: name, coordinator: next.coordinator, ...(notice ? { notice } : {}), ...(unchecked ? { unchecked } : {}), ...(joins ? { join: joins } : {}) };

@@ -9,7 +9,7 @@ import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
 import { appsStamp, hasIntegrationApp } from "./train/appsconfig.ts";
-import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
+import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, isNotDeployed, type NotDeployed, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
 import { isName, isObject, type Json } from "./train/spec.ts";
 import { type Manifest, rowsOfSnapshot, slipBlocks, type TrainGuard } from "./trainguard.ts";
 import type { TrainId } from "./trainrole.ts";
@@ -142,8 +142,8 @@ export interface CarToolDeps {
 	/** The integrator's wait for the notice of a car it returned at receipt or ended after its train was gone (carwait.ts, #13): no step of a train waits for that notice, so the session does. */
 	returns?: Pick<ReturnWatch, "add">;
 }
-export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; carrier?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
-const FIELD_KEYS = ["train", "carrier", "departs", "reason", "round", "evidence", "version", "commit"] as const;
+export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; carrier?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string; notDeployed?: NotDeployed }
+const FIELD_KEYS = ["train", "carrier", "departs", "reason", "round", "evidence", "version", "commit", "notDeployed"] as const;
 
 /** The slip blocks of a forwarded message body: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line. */
 function slipsOf(body: string) {
@@ -169,6 +169,7 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const role = deps.role();
 	if (!role) throw new Error("sb: train_car is for a train and for the integrator; this session is neither");
 	if (params.state === "restart") {
+		if (params.notDeployed !== undefined) throw new Error("sb: restart.notDeployed is not a field");
 		if (params.carrier !== undefined) throw new Error("sb: restart.carrier is not a field");
 		return restartList(await deps.client.restart());
 	}
@@ -182,7 +183,9 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const fits = (app: string | undefined, head: string | undefined) => (params.app === undefined || app === params.app) && (params.head === undefined || head === params.head);
 	const fields: Json = {};
 	for (const key of FIELD_KEYS) if (params[key] !== undefined) fields[key] = params[key];
-	if (typeof fields.evidence === "string" && !isAbsolute(fields.evidence)) fields.evidence = fields.evidence === "~" || fields.evidence.startsWith("~/") ? join(deps.home, fields.evidence.slice(2)) : resolve(ctx.cwd ?? process.cwd(), fields.evidence);
+	const evidencePath = (p: string) => isAbsolute(p) ? p : p === "~" || p.startsWith("~/") ? join(deps.home, p.slice(2)) : resolve(ctx.cwd ?? process.cwd(), p);
+	if (typeof fields.evidence === "string") fields.evidence = evidencePath(fields.evidence);
+	if (isNotDeployed(fields.notDeployed)) fields.notDeployed = { ...fields.notDeployed, evidence: evidencePath(fields.notDeployed.evidence) };
 	const bad = validateStateFields(state, fields);
 	if (bad.length) throw new Error(bad.join("; "));
 	const entries = ctx.sessionManager.getBranch(), { rows } = rowsOfSnapshot(snapshotOfBranch(entries));
@@ -314,6 +317,7 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release, replaces version." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
 				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
+				notDeployed: Type.Optional(Type.Object({ steps: Type.Array(Type.Integer({ minimum: 1 })), evidence: Type.String() }, { description: "No release: receiving integrator after train exit only. List all mislabeled step IDs and the evidence file." })),
 				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),
 				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit containing the car head on the remote base." })),
 			}),

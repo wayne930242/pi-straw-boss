@@ -18,6 +18,12 @@ const present = (value: unknown) => value !== undefined;
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.trim() !== "" && value.length <= max;
 const isTerminal = (state: string): state is TerminalState => (TERMINAL_STATES as readonly string[]).includes(state);
 
+export interface NotDeployed { steps: number[]; evidence: string }
+export function isNotDeployed(value: unknown): value is NotDeployed {
+	return isObject(value) && Object.keys(value).every(k => k === "steps" || k === "evidence") && text(value.evidence, 1024)
+		&& Array.isArray(value.steps) && value.steps.length > 0 && value.steps.every(id => Number.isSafeInteger(id) && id > 0) && new Set(value.steps).size === value.steps.length;
+}
+
 /** What each state carries, and how each field is read. */
 const carrier = { name: "carrier", optional: true, ok: isCode, help: "must be YYYY-MM-DD-<letters>" };
 const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unknown) => boolean; help: string }[]> = {
@@ -32,6 +38,7 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 		{ name: "evidence", ok: (v) => text(v, 1024), help: "must be a path of 1 to 1024 characters" },
 	],
 	landed: [carrier,
+		{ name: "notDeployed", optional: true, ok: isNotDeployed, help: "needs unique positive step numbers and an evidence file" },
 		{ name: "version", optional: true, ok: (v) => text(v, 128), help: "must be a non-empty string" },
 		{ name: "reason", optional: true, ok: (v) => text(v, MAX_REASON), help: `must be 1 to ${MAX_REASON} characters` },
 		{ name: "commit", ok: (v) => typeof v === "string" && SHA_RE.test(v), help: "must be 40 hex" },
@@ -44,6 +51,7 @@ const FIELDS: Record<CarState, { name: string; optional?: boolean; ok: (v: unkno
 export function validateStateFields(state: CarState, fields: Record<string, unknown>): string[] {
 	if (!(CAR_STATES as readonly string[]).includes(state)) return [`sb: state "${String(state)}" is not one of ${CAR_STATES.join(", ")}`];
 	const spec = FIELDS[state], out: string[] = [];
+	if (state === "landed" && present(fields.notDeployed) && !present(fields.reason)) out.push("sb: landed.notDeployed needs a no-release reason");
 	if (state === "landed" && present(fields.version) === present(fields.reason)) out.push(present(fields.version) ? "sb: landed takes version or a no-release reason, never both" : "sb: landed needs version");
 	for (const { name, optional, ok, help } of spec) {
 		if (optional && !present(fields[name])) continue;
@@ -88,17 +96,18 @@ export function emptyCar(car: { project: string; app: string; tickets: string[];
 
 /** What sb 0.186.0 does not know of a car file: it refuses a file that has one of these, and so lost the car after a rollback. They are kept beside the file wherever that version reads one (the saved copy, carkeep.ts) and left out of the journal. */
 const LATER = ["todo", "then", "handoff", "sent", "bumped"] as const;
-export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown };
+export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown; notDeployed?: unknown };
 /** A car file as 0.186.0 reads it, and what it does not know of it. */
 export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
-	const { todo, then, handoff, sent, bumped, ...plain } = file, verified = endOf(file)?.verified;
-	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, verified }).filter(([, v]) => v !== undefined)) as LaterFields;
-	return { file: verified === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
+	const { todo, then, handoff, sent, bumped, ...plain } = file, { verified, notDeployed } = endOf(file) ?? {};
+	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
+	return { file: verified === undefined && notDeployed === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, notDeployed: _n, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
 }
 /** A car file with what was kept beside it, unchecked: `validateCarFile` reads the whole. */
 export function wholeCar(file: unknown, later: unknown): unknown {
 	if (!isObject(file) || !isObject(later)) return file;
-	const { verified } = later, states = verified !== undefined && Array.isArray(file.states) ? file.states.map((s) => (isObject(s) && s.state === "landed" ? { ...s, verified } : s)) : file.states;
+	const landing = Object.fromEntries(["verified", "notDeployed"].filter(k => later[k] !== undefined).map(k => [k, later[k]]));
+	const states = Array.isArray(file.states) ? file.states.map(s => isObject(s) && s.state === "landed" ? { ...s, ...landing } : s) : file.states;
 	return { ...file, ...Object.fromEntries(LATER.filter((k) => later[k] !== undefined).map((k) => [k, later[k]])), states };
 }
 
