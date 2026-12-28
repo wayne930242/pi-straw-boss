@@ -145,10 +145,11 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss open base <dir> [label]` | 頁面的＋新基地：在 `<dir>` 開一個有一位聊天者的基地。 |
 | `/boss open chatter [dir]` | 在這個 session 旁，或在 `<dir>` 裡自己的分頁，開一位聊天者（`open member` 仍可用）。 |
 | `/boss open main <dir> [prompt]` | 在這個基地的新分頁開一位主智慧體，以 prompt 作為它的第一則訊息。 |
-| `/boss core` · `/boss core status` | 查看[核心試用](/pi-straw-boss/docs/zh-tw/guide/core/)（預設關閉）的設定、版本、執行中的代理數和連線指令。 |
-| `/boss core on` · `/boss core off` | 讓新的主代理在核心或 Herdr 開啟，現有代理不移動。 |
-| `/boss core show [編號]` | 開啟或切換到 Herdr 的檢視分頁。關掉分頁後，主代理會繼續執行。 |
-| `/boss core attach [編號]` | 列出從終端機查看主代理的完整指令。 |
+| `/boss core` · `/boss core status` | 查看[核心試用](/pi-straw-boss/docs/zh-tw/guide/core/)（預設關閉）的適用範圍、版本、執行中的 agent 數和連線指令。 |
+| `/boss core on` · `/boss core off` | 讓這個專案（含工作樹）的新主 agent 在核心或 Herdr 開啟。現有 agent 留在原處。 |
+| `/boss core on all` · `/boss core off all` | 一次設定所有專案，清除個別專案的例外設定。 |
+| `/boss core show [編號]` | 開啟或切換到 Herdr 的檢視分頁。關掉分頁後，主 agent 會繼續執行。 |
+| `/boss core attach [編號]` | 列出從終端機查看主 agent 的完整指令。 |
 | `/boss core install` | 確認後在這台 Mac 執行 `sbcore install`。 |
 | `/boss wrap` | 協調者、整合員或發布者閒置時，可選擇未完成的個人待辦要留在哪裡。選好去處還不算核准收工。 |
 | `/boss wrap save [摘要]` | 把所有未完成的個人待辦移到專案的本機 `ttt` 看板，再回報收工。現在就能做的也一起移。 |

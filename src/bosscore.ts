@@ -4,7 +4,8 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { editSettings, localeOf, type Locale } from "./locale.ts";
 import { coreClient, partial } from "./sbcore/client.ts";
-import { coreSettings, defaultBin } from "./sbcore/config.ts";
+import { coreScope, coreSettings, defaultBin } from "./sbcore/config.ts";
+import { repoRoot } from "./train/appsconfig.ts";
 import { paneId } from "./sbcore/ids.ts";
 import { attach, showCore } from "./sbcore/view.ts";
 import type { Kit } from "./state.ts";
@@ -12,8 +13,9 @@ import type { Kit } from "./state.ts";
 const WORDS = {
 	en: {
 		help: "Core trial: status, on, off, show, attach or install",
-		usage: "Usage: /boss core [status | on | off | show [id] | attach [id] | install]",
-		setting: (on: boolean) => `New mains open in ${on ? "core" : "Herdr"}. Existing agents stay where they are.`,
+		usage: "Usage: /boss core [status | on [all] | off [all] | show [id] | attach [id] | install]",
+		setting: (on: boolean, project: string) => `${project || "All projects"}: new mains open in ${on ? "core" : "Herdr"}. Existing agents stay where they are.`,
+		scope: (all: boolean, paths: string) => `Default: ${all ? "core" : "Herdr"}. Exceptions: ${paths}`,
 		restart: "Restart the sb server and reload existing sessions to pick up the new core settings.",
 		status: (v: string, n: number) => `Core ${v} is running with ${n} agent${n === 1 ? "" : "s"}.`,
 		partial: "Core is still finding its agents. Try again shortly.", away: "Core did not answer.",
@@ -23,8 +25,9 @@ const WORDS = {
 	},
 	"zh-TW": {
 		help: "試用核心：查狀態、開關、檢視、連線或安裝",
-		usage: "用法：/boss core [status | on | off | show [編號] | attach [編號] | install]",
-		setting: (on: boolean) => `新的主 agent 會在${on ? "核心" : " Herdr "}開啟。現有 agent 留在原處。`,
+		usage: "用法：/boss core [status | on [all] | off [all] | show [編號] | attach [編號] | install]",
+		setting: (on: boolean, project: string) => `${project || "所有專案"}：新的主 agent 會在${on ? "核心" : " Herdr "}開啟。現有 agent 留在原處。`,
+		scope: (all: boolean, paths: string) => `預設在${all ? "核心" : " Herdr "}開啟。例外專案：${paths}`,
 		restart: "請重啟 sb 伺服器，並重新載入現有對話，讓核心設定生效。",
 		status: (v: string, n: number) => `核心 ${v} 執行中，共 ${n} 位 agent。`,
 		partial: "核心還在確認有哪些 agent，請稍後再試。", away: "核心沒有回應。",
@@ -33,19 +36,27 @@ const WORDS = {
 		paths: "core.bin 和 core.home 請用絕對路徑。", invalid: "核心設定必須是 JSON 物件。",
 	},
 };
-export const coreArguments = (lang: Locale) => ["core", "core status", "core on", "core off", "core show", "core attach", "core install"].map(value => ({ value, label: value, description: WORDS[lang].help }));
+export const coreArguments = (lang: Locale) => ["core", "core status", "core on", "core on all", "core off", "core off all", "core show", "core attach", "core install"].map(value => ({ value, label: value, description: WORDS[lang].help }));
 
 export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, confirm: (title: string, body: string) => Promise<boolean>) {
 	const [action = "status", id, more] = args.trim().split(/\s+/).filter(Boolean), w = WORDS[localeOf(cfg.env, guiDir)];
 	const settings = coreSettings({ env: cfg.env, stateDir: guiDir }), home = settings?.home ?? join(homedir(), ".sbcore"), bin = settings?.bin ?? defaultBin();
-	if (more || (id && action !== "show" && action !== "attach")) return tell(w.usage, "warning");
-	if (action === "on" || action === "off") {
+	const toggle = action === "on" || action === "off";
+	if (more || (id && (toggle ? id !== "all" : action !== "show" && action !== "attach"))) return tell(w.usage, "warning");
+	const project = repoRoot(cfg.cwd());
+	if (toggle) {
+		const on = action === "on";
 		editSettings(guiDir, config => {
 			const core = config.core ?? {};
 			if (typeof core !== "object" || Array.isArray(core)) throw new Error(w.invalid);
-			config.core = { ...core, newAgents: action === "on" ? "core" : "herdr" };
+			const { all, except } = coreScope(core);
+			if (id) except.clear();
+			else if (on === all) except.delete(project);
+			else except.add(project);
+			const next = { ...core, newAgents: (id ? on : all) ? "core" : "herdr", exceptProjects: except.size ? [...except] : undefined };
+			config.core = next;
 		});
-		return tell([w.setting(action === "on"), !cfg.run.core && w.restart].filter(Boolean).join("\n"));
+		return tell([w.setting(on, id ? "" : project), !cfg.run.core && w.restart].filter(Boolean).join("\n"));
 	}
 	if (!isAbsolute(home) || !isAbsolute(bin)) return tell(w.paths, "warning");
 	if (action === "install") {
@@ -54,11 +65,12 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 		return tell(w.installed);
 	}
 	if (!["status", "show", "attach"].includes(action)) return tell(w.usage, "warning");
-	const core = coreClient(home), setting = w.setting(!!settings?.newMains);
+	const core = coreClient(home), scope = settings ?? coreScope();
+	const setting = scope.except.size ? `${w.setting(scope.usesCore(project), project)}\n${w.scope(scope.all, [...scope.except].join(", "))}` : w.setting(scope.all, "");
 	const info = await Promise.all([core.request({ op: "hello" }, 1000), core.list(1000)]).catch(() => undefined);
 	if (!info) return tell(`${w.away}\n${setting}`, "warning");
 	const [hello, list] = info;
-	if (partial(list)) return tell(w.partial, "warning");
+	if (partial(list)) return tell(`${w.partial}\n${setting}`, "warning");
 	const live = list.sessions.filter(r => !r.ending && r.state === "running");
 	const mains = live.filter(r => r.on_loss === "restore" && r.labels.group);
 	const command = (key: string) => attach(bin, home, key);

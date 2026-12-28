@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { panes, startPi, createTab } from "../src/herdr.ts";
 import { hostFor } from "../src/hostpick.ts";
+import { openSuccessor } from "../src/reviver.ts";
 import { keepViews, showCore } from "../src/sbcore/view.ts";
 import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
@@ -13,8 +14,9 @@ test("both command references and guides cover the opt-in core trial", () => {
 	for (const language of ["", "zh-tw/"]) {
 		const dir = `site/src/content/docs/${language}`;
 		const reference = readFileSync(`${dir}reference/commands.md`, "utf8");
-		for (const action of ["on", "off", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
-		assert.match(readFileSync(`${dir}guide/core.md`, "utf8"), /newAgents/);
+		for (const action of ["on", "on all", "off", "off all", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
+		const guide = readFileSync(`${dir}guide/core.md`, "utf8");
+		assert.match(guide, /newAgents/); assert.match(guide, /subagent_cancel.*subagent_resume/);
 	}
 	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents/);
 });
@@ -24,10 +26,10 @@ async function setup(t: TestContext, locale = "en") {
 	const config = join(w.stateDir, "config.json"), bin = join(f.cwd, "core's binary"), installed = join(f.cwd, "installed");
 	writeFileSync(bin, `#!/bin/sh\n[ "$1" = install ] || exit 2\nprintf '%s' "$SBCORE_HOME" > "${installed}"\n`, { mode: 0o700 });
 	writeFileSync(config, JSON.stringify({ locale, core: { home: f.cwd, bin, newAgents: "core" } }));
-	const a = w.agent({ id: "boss", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { server: null } }); a.terminalEditor(); await a.start();
+	const a = w.agent({ id: "boss", pane: "wA:p1", tab: "wA:t1", ui: true, deps: { server: null, cwd: () => f.cwd } }); a.terminalEditor(); await a.start();
 	const { run } = hostFor({ stateDir: w.stateDir, run: w.herdr.runFor("wA:p1") });
-	const open = async () => {
-		const { paneId } = await createTab(run, "wA", f.cwd, ["STRAW_BOSS_ROLE=main"], "Build");
+	const open = async (cwd = f.cwd) => {
+		const { paneId } = await createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main"], "Build");
 		await startPi(run, async () => {}, "main", paneId, ["--name", "Build"]); return paneId;
 	};
 	return { ...f, run, open, a, h: w.herdr, installed, config, bin };
@@ -69,15 +71,36 @@ test("one view per new core main; closing only the view lasts across looks", asy
 	await f.run(["pane", "close", another]); assert.equal(f.h.panes.filter(p => p.tokens.sb_view).length, 0);
 });
 
+for (const locale of ["en", "zh-TW"]) test(`project selection includes a worktree handover, not another main (${locale})`, async t => {
+	const f = await setup(t, locale), { a, run, cwd } = f;
+	const common = join(cwd, ".git"), gitdir = join(common, "worktrees", "next"), work = join(cwd, "linked"), other = join(cwd, "another");
+	mkdirSync(gitdir, { recursive: true }); mkdirSync(work); mkdirSync(join(other, ".git"), { recursive: true });
+	writeFileSync(join(work, ".git"), `gitdir: ${gitdir}\n`); writeFileSync(join(gitdir, "commondir"), "../..\n");
+	const elsewhere = () => f.open(other);
+	await a.command("core off all"); await a.command("core on"); await a.command("core status");
+	assert.ok(a.notices.at(-1)!.text.includes(realpathSync(cwd)));
+	assert.doesNotMatch(await elsewhere(), /^core:/);
+	const joined: { id: string; herdrLocation: { status: "current"; paneId: string } }[] = [];
+	const next = await openSuccessor({ stateDir: cwd, cwd: work, run, workspaceId: "wA", sessions: async () => joined, send: async () => ({ status: "sent" }), sleep: async () => {
+		const row = [...f.server.rows.values()].find(r => r.cwd === work); assert.ok(row);
+		row.labels["token:sb_role"] = "first\nmain"; joined.push({ id: "new", herdrLocation: { status: "current", paneId: `core:${row.id}` } });
+	} }, { from: { name: "Build", id: "old" }, handoff: "handoff.md", reason: "next" });
+	assert.match(next.pane, /^core:/);
+	await a.command("core on all"); await a.command("core off");
+	assert.match(await elsewhere(), /^core:/); assert.doesNotMatch(await f.open(), /^core:/);
+	await a.command("core off all"); assert.doesNotMatch(await elsewhere(), /^core:/);
+	assert.equal((await f.row(next.pane)).state, "running");
+});
+
 for (const locale of ["en", "zh-TW"]) test(`/boss core status, attach, setting and confirmed install (${locale})`, async t => {
 	const f = await setup(t, locale), a = f.a, pane = await f.open();
 	await a.command("core"); const status = a.notices.at(-1)!.text;
 	assert.match(status, locale === "en" ? /1 agent/ : /1 位/); assert.match(status, /attach /); assert.ok(status.includes(pane.slice(5)));
 	await a.command(`core attach ${pane}`); assert.match(a.notices.at(-1)!.text, /env SBCORE_HOME=.* attach /);
-	await a.command("core off"); assert.equal(JSON.parse(readFileSync(f.config, "utf8")).core.newAgents, "herdr");
+	await a.command("core off all"); assert.equal(JSON.parse(readFileSync(f.config, "utf8")).core.newAgents, "herdr");
 	if (locale === "zh-TW") assert.match(a.notices.at(-1)!.text, /Herdr 開啟/);
 	assert.equal((await f.row(pane)).state, "running"); assert.ok(!(await f.open()).startsWith("core:"));
-	await a.command("core on"); assert.deepEqual(JSON.parse(readFileSync(f.config, "utf8")), { locale, core: { bin: f.bin, home: f.cwd, newAgents: "core" } });
+	await a.command("core on all"); assert.deepEqual(JSON.parse(readFileSync(f.config, "utf8")), { locale, core: { bin: f.bin, home: f.cwd, newAgents: "core" } });
 	for (const consent of [false, true]) {
 		const answer = a.command("core install"); await new Promise<void>(resolve => setImmediate(resolve));
 		const dialog = a.dialogs.at(-1)!; assert.equal(dialog.kind, "confirm"); assert.ok(!existsSync(f.installed));

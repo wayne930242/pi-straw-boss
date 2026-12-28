@@ -50,7 +50,7 @@ export function hostFor(d: Options | { workers: Workers } | "cli" = {}): Require
 	if (!settings || d.run?.core) return base;
 	const router = routeCore(base, coreClient(settings.home), {
 		self: settings.self, bin: settings.bin ?? defaultBin(), splits: !!d.coreWorkers, herdrSocket: d.socket ?? (d.env ?? process.env).HERDR_SOCKET_PATH,
-		get newMains() { return !!coreSettings(d)?.newMains; },
+		newMains: cwd => !!coreSettings(d)?.usesCore(cwd),
 	});
 	const world = d.world ? async (tabsOf?: string) => {
 		const merged = await router.merge(await base.world(tabsOf));

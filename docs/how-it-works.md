@@ -2312,16 +2312,21 @@ The listings (`pane list`, `workspace list`, `tab list --workspace`) are request
 
 ## The subagent host
 
-**Core trial (off by default).** With `core.newAgents` set to `"core"`, sb reserves a main's id before launch and sends its program, workspace and tokens to `sbcore` in one `open`.
+**Core trial (off by default).** `/boss core on` and `/boss core off` choose the host for new mains in the current project, including handovers from its linked worktrees.
+`core.newAgents` sets the default (`"herdr"` or `"core"`); `core.exceptProjects` lists the main checkout paths that use the other host.
+`/boss core on all` and `/boss core off all` set the default and clear the exceptions.
+For a new main in core, sb reserves an id before launch and sends the program, workspace and tokens to `sbcore` in one `open`.
 The main's workers run their launch scripts in the same group and tab, with `on_loss: "tell"`; core does not restart a worker.
 Trains, towers, tower runs and standing panes stay in Herdr.
 Only a request known not to have left sb can fall back to Herdr, and only for a new main.
 A main keeps its host across a park or revive.
 Core restores a crashed main from its resume command; if core stops retrying, `boss_revive_main` requests `restore` in place.
-The tower hears once per restart, and a main interrupted mid-turn gets one reminder to check what finished.
+After an automatic restart the tower hears once, and a main interrupted mid-turn gets one reminder after it takes its role back.
+When the tower requested the restore, the handoff takes the place of that reminder.
 A main that stopped before its first message has no conversation to resume.
 
 The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
+The core row keeps the viewing pane id so a sweep or a request to show it can renew a lost mark.
 Closing the tab does not end the main, and only `/boss core show` brings the view back.
 `/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.
 `/boss core off` leaves existing agents alone.

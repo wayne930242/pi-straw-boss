@@ -12,7 +12,7 @@ import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
 	self?: string; // full core session id
-	newMains?: boolean; bin?: string; splits?: boolean; pi?: string; herdrSocket?: string;
+	newMains?: boolean | ((cwd: string) => boolean); bin?: string; splits?: boolean; pi?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
 	clock?: { elapsed(): number; sleep(ms: number): Promise<void> };
 }
@@ -293,7 +293,10 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			const reply = JSON.parse(await base.run(args, ms));
 			return out(await merge(reply.result, ws, ms));
 		}
-		if (group === "tab" && cmd === "create" && (flag(args, "--sb-resume-id") || options.newMains) && pairs(args, "--env").STRAW_BOSS_ROLE === "main") return out(reserve(args, ws!));
+		if (group === "tab" && cmd === "create" && pairs(args, "--env").STRAW_BOSS_ROLE === "main") {
+			const cwd = flag(args, "--cwd"), choose = options.newMains;
+			if (flag(args, "--sb-resume-id") || (typeof choose === "function" ? cwd && choose(cwd) : choose)) return out(reserve(args, ws!));
+		}
 		const method = `${group}.${cmd?.replaceAll("-", "_")}`;
 		const id = method === "pane.current" ? options.self && paneId(options.self) : method === "agent.start" || method === "pane.process_info" ? flag(args, "--pane") : arg;
 		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) return base.run(args, ms);
