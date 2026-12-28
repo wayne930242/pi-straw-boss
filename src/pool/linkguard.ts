@@ -75,15 +75,14 @@ function wordsWritten({ op, params, before, after }: LedgerChange): Record<strin
 }
 /** How often the same words are refused before they pass: the count and the tidy notice still name them, and no agent circles here. */
 const TIMES = 2;
-function nameCheck(world: () => NameWorld | undefined) {
+function nameCheck() {
 	const refused = new Map<string, number>();
-	return async (change: LedgerChange): Promise<string | undefined> => {
-		const written = wordsWritten(change), known = written.length ? world() : undefined;
-		for (const task of known ? written : []) {
+	return async (change: LedgerChange, written: Record<string, unknown>[], world: NameWorld): Promise<string | undefined> => {
+		for (const task of written) {
 			const words = String((task.metadata as Record<string, unknown>).waitsOn).trim(), times = refused.get(words) ?? 0;
 			if (times >= TIMES) continue;
 			// A file that does not read is no reason to keep a todo from being written.
-			const named = await wordsNaming(task, known!).catch(() => []);
+			const named = await wordsNaming(task, world).catch(() => []);
 			if (!named.length) continue;
 			refused.set(words, times + 1);
 			return namedRefusal(named, written.length > 1 || Array.isArray(change.params.tasks) ? String(task.subject ?? '') : undefined);
@@ -93,11 +92,10 @@ function nameCheck(world: () => NameWorld | undefined) {
 
 /** The ledger may already be listening, or ask for registrations when it loads. `names`: what this session's words may name; none where a link would wake nobody. */
 export function registerLinkGuard(events: Partial<ExtensionAPI['events']> | undefined, box?: BoxGuard, names?: () => NameWorld | undefined): void {
-	const named = names && nameCheck(names);
+	const named = nameCheck(), rest = (change: LedgerChange) => box?.active() ? boxCheck(change, box) : undefined;
 	const guard = (change: LedgerChange) => {
-		const no = check(change);
-		if (no || !named || !wordsWritten(change).length) return no ?? (box?.active() ? boxCheck(change, box) : undefined);
-		return named(change).then(reason => reason ?? (box?.active() ? boxCheck(change, box) : undefined));
+		const no = check(change), written = no || !names ? [] : wordsWritten(change), world = written.length ? names?.() : undefined;
+		return no ?? (world ? named(change, written, world).then(reason => reason ?? rest(change)) : rest(change));
 	};
 	const register = () => events?.emit?.(GUARD_EVENT, { v: 1, id: 'sb-wait-links', imports: true, moves: true, check: guard });
 	register();
