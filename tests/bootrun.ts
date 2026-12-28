@@ -15,11 +15,11 @@ export function boot(stored: string | null, contrast: boolean, server: string | 
 	const metas: Record<string, { content: string; attrs?: Map<string, string> } | undefined> = { "sb-themes": { content: o.map ?? MAP }, "theme-color": { content: "#1a1b26" }, ...(server !== null ? { "sb-view": { content: server } } : {}) };
 	const attrs = new Map<string, string>([["href", o.icon ?? "./icon.svg"], ...(o.standardMark ? [["data-standard", o.standardMark] as [string, string]] : [])]);
 	const wrote: string[] = [];
-	const dataset: Record<string, string> = {};
+	const dataset: Record<string, string> = {}, classes = new Set<string>();
 	const parsed: (() => void)[] = [], body = { dataset: {} as Record<string, string> };
 	const document = {
 		baseURI: "http://sb.test/t/", body: undefined as typeof body | undefined,
-		documentElement: { dataset },
+		documentElement: { dataset, classList: { toggle: (name: string, on: boolean) => void (on ? classes.add(name) : classes.delete(name)) } },
 		querySelector: (sel: string) => {
 			const meta = /^meta\[name="([\w-]+)"\]$/.exec(sel);
 			const one = meta && metas[meta[1]!];
@@ -45,5 +45,5 @@ export function boot(stored: string | null, contrast: boolean, server: string | 
 	for (const tell of parsed) tell(); // the parser is still in the head
 	document.body = body;
 	for (const tell of [...parsed, ...parsed]) tell();
-	return { route: body.dataset.route, view: dataset.view, mode: dataset.mode, phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
+	return { route: body.dataset.route, view: dataset.view, mode: dataset.mode, ade: classes.has("ade"), phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
 }
