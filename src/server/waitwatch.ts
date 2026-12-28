@@ -17,6 +17,7 @@ import type { CarBook } from './carbook.ts';
 import type { Slip } from './carplace.ts';
 import { ticketProgress } from './waitresolve.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
+import type { Fact } from './waitresolve.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
 import { type Seek, todoSeeker } from './todoseek.ts';
 import { blockerOwners } from './waitowner.ts';
@@ -32,6 +33,8 @@ export interface WaitDeps {
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
 	/** With the project key, only a workspace tower serving that project can take this reminder. */
 	tellTower?(workspace: string | undefined, text: string, key: string, projectKey?: string): Promise<boolean>;
+	/** A session's folder, by which its project's lead is found. */
+	cwdOf?(session: string): string | undefined;
 	/** Whether a session clears its waits on landed cars and ended trains itself, and wakes when that lets a todo go on (cartodos.ts). */
 	settles?(session: string): boolean;
 	/** Every slip that counts, with its sender. */
@@ -41,7 +44,7 @@ export interface WaitDeps {
 	/** Where the work of a todo handed over with its cars is, and whose list has it. */
 	todoFate?(ref: string): ReturnType<CarBook['todoFate']>;
 }
-const WEEK = 7 * 24 * 3_600_000, SOUGHT_MS = 10 * 60_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY, SOUGHT_MS = 10 * 60_000;
 const taskKey = (w: { id: number; uid?: string }) => w.uid ?? `#${w.id}`;
 /** Claim files deliberately carry satisfied prerequisites. They are not new wakes for the holder or its tower. */
 function beforeClaim(w: Waiter, link: string) {
@@ -93,7 +96,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				projects.set(w.item.project, name.ok ? name.project : undefined);
 			}
 		}
-		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
+		const due = waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || w.facts.get(l)?.unmet || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
 		const lineage = (id: string) => { let chain = chains.get(id); if (!chain) chains.set(id, chain = lineageOf(d.stateDir, id, routing)); return chain; };
@@ -120,8 +123,29 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const target = chain.at(-1)!, msg = `wait-${createHash('sha256').update(k).digest('hex').slice(0, 32)}`;
 			if (delivery!.live.has(target)) return delivery!.tell(target, text, msg);
 			if (posterOnly) return false;
-			const ws = [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
-			return delivery!.tower(ws, `${role} ${target} is not live. ${text}`, msg + '-tower');
+			return delivery!.tower(workspaceOf(chain), `${role} ${target} is not live. ${text}`, msg + '-tower');
+		}
+		const workspaceOf = (chain: string[]) => [...chain].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
+		const seenUnmet = new Set<string>(), lates = new Map<string, { chain: string[]; link: string; owner?: string; rows: { w: Waiter; label: string }[] }>();
+		/** First the waiter, then its project's lead, else the tower: one line each, and no reminder after it. */
+		async function sayLate({ chain, link, owner, rows }: typeof lates extends Map<string, infer T> ? T : never) {
+			const target = chain.at(-1)!, item = rows[0]!.w.item;
+			for (const to of ['waiter', 'lead'] as const) {
+				const words = rows.flatMap(({ w, label }) => { const word = nudges.late(w, link, !!owner); return word?.to === to ? [{ ...word, label }] : []; });
+				if (!words.length) continue;
+				const labels = words.map(x => x.label).join(', '), has = words.length > 1 ? 'have' : 'has', day = new Date(Math.min(...words.map(x => x.since))).toISOString().slice(0, 16).replace('T', ' ');
+				const who = owner ? `its owner ${owner.slice(0, 8)} was reminded three times` : 'nobody on this computer has that work';
+				const text = to === 'waiter' ? `sb: ${labels} ${has} waited on ${link} since ${day} UTC; ${who}, and sb reminds no more. Ask for it, use another link, or go on without it.` : `sb: ${labels} of main ${target.slice(0, 8)} ${has} waited on ${link} since ${day} UTC; ${who}. See that somebody takes it or that the wait is changed.`;
+				const id = `late:${target}:${labels}:${link}:${words[0]!.since}:${to}`, msg = `wait-${createHash('sha256').update(id).digest('hex').slice(0, 32)}`;
+				let ok: boolean;
+				if (to === 'waiter') ok = await deliver(chain, text, id);
+				else {
+					const folder = item?.project ?? d.cwdOf?.(target), lead = folder ? await delivery!.lead?.(item ? folder : poolKey(folder).project) : undefined;
+					ok = lead && lead !== target && delivery!.live.has(lead) && (!item || mayRead(item, { id: lead }, lineage)) ? await delivery!.tell(lead, text, msg) : await delivery!.tower(workspaceOf(chain), text, msg);
+				}
+				if (!ok) return;
+				for (const word of words) await word.done();
+			}
 		}
 		for (const w of waiters) {
 			const chain = lineage(w.session), target = chain.at(-1)!, task = taskKey(w);
@@ -175,7 +199,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
 				if (f.state === 'open') {
-					const nudge = !landed(l) && nudges.due(w, l);
+					const open = !landed(l), nudge = open && nudges.due(w, l);
 					if (nudge) {
 						delivery ??= await d.waitDelivery();
 						if (!delivery) return nudges.finish(false);
@@ -183,6 +207,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 						if (to && (!l.startsWith('todo:') || headOf(to) !== target)) nudge(to);
 					}
 					if (!w.session) continue;
+					if (open && f.unmet && !w.inferred) { if (!(await cannotEnd(l, f.unmet))) return; }
+					else if (open && !(await afterReminders(l))) return;
 					for (const [car, event] of progress.get(l) ?? []) {
 						const item = w.item ?? w.held;
 						if (item && event.project !== projects.get(item.project)) continue;
@@ -213,6 +239,27 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const posterOnly = w.item?.state === 'open' && f.state === 'landed' && !l.startsWith('time:');
 				if (!(await send(k, text, posterOnly))) return;
 			}
+			/** Nothing here can end the link. A file that did not read is no such answer (waitresolve.ts), and a thing nobody knows yet has a day to turn up. */
+			async function cannotEnd(l: string, { why, sure }: NonNullable<Fact['unmet']>) {
+				const k = `unmet:${target}:${task}:${l}`, since = Math.min(...aliases.map(s => sent.marks[`unmet:${s}:${task}:${l}`] ?? Infinity));
+				seenUnmet.add(k);
+				if (sent.marks[k] === undefined) { sent.marks[k] = Math.min(since, now); await sent.save(); }
+				if (since === Infinity) return true;
+				if (now - since < (sure ? HOUR : DAY) || last(l, 'unmet') !== -Infinity) return true;
+				return send(key(target, l, 'unmet'), `sb: ${label} waits on ${l}, and nothing here can end that wait: ${why}. Use another link, take the work yourself, or delete the ${w.item ? 'item' : 'todo'}. It stays blocked until you do.`, false);
+			}
+			/** The owner had its three reminders, or nobody here has the work: said once below, for every wait of this main on the same link. */
+			async function afterReminders(l: string) {
+				// A question to another device has its own reminders and its own end (linkwaits.ts).
+				if (l.startsWith('wait:') || !nudges.late(w, l, false)) return true;
+				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
+				const to = await owner(w, l, delivery.live);
+				if ((to && l.startsWith('todo:') && headOf(to) === target) || !nudges.late(w, l, !!to)) return true;
+				const id = `${target}:${w.item?.id ?? ''}:${l}`;
+				if (!lates.has(id)) lates.set(id, { chain, link: l, owner: to && headOf(to), rows: [] });
+				lates.get(id)!.rows.push({ w, label });
+				return true;
+			}
 			async function send(k: string, text: string, posterOnly: boolean) {
 				delivery ??= await d.waitDelivery?.(); if (!delivery) return false;
 				const ok = await deliver(chain, text, k, posterOnly);
@@ -221,6 +268,10 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				return true;
 			}
 		}
+		for (const group of lates.values()) await sayLate(group);
+		// A target that turned up, or a wait that went, starts anew when it is missed again.
+		const found = periodic ? Object.keys(sent.marks).filter(k => k.startsWith('unmet:') && !seenUnmet.has(k)) : [];
+		if (found.length) { for (const k of found) delete sent.marks[k]; await sent.save(); }
 		await nudges.finish(periodic, async (to, link, key) => {
 			const ok = await deliver(lineage(to), `sb: work is waiting on ${link}. Please check its progress.`, key, false, 'Owner').catch(() => false);
 			return ok ? d.now() : undefined;

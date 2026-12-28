@@ -339,6 +339,16 @@ test("what a landing lets go on wakes the session once, without the car's own to
 	assert.deepEqual(quiet.sent, [], "its own todo is no reason to wake");
 });
 
+test("a train that ended and landed nothing settles the todo that went with it, and clears no wait for what it carried", async () => {
+	const link = "train:2026-12-24-ha", end = { link, line: "train 1224ha ended and landed nothing", at: at(60), none: true as const }, reply = () => ({ ok: true, changed: true, cleared: [], released: [] });
+	const waiting = session(reply, [{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: { waitsOn: link } }]);
+	await waiting.todos.answered({ moves: [], landed: [end] });
+	assert.deepEqual([waiting.asked, waiting.sent], [[], []]);
+	const rode = session(reply, [{ id: 3, uid: T, subject: "the train", status: "completed", handedOver: { to: link, receipt: "r", line: "x", at: at(1) } }]);
+	await rode.todos.answered({ moves: [], landed: [end] });
+	assert.equal(rode.asked[0]![0], "todo:settle");
+});
+
 test("a landing before the wait's own date wakes the session, which clears the date; not while a prerequisite is open, another link is left, or the todo is a pool item's copy", async () => {
 	const until = "2099-01-01T00:00:00Z", wait = { waitsOn: `car:${A}`, until }, tasks = [
 		{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: wait }, { id: 6, subject: "after", status: "pending", blockedBy: [5], metadata: wait },

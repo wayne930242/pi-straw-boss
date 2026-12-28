@@ -19,6 +19,7 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 	const seen = new Set<string>(), present = new Set(caps.map(c => c.session));
 	const groups = new Map<string, { owner: string; link: string; receipts: { mark: string; next: string }[] }>();
 	let dirty = false;
+	const rows = new Map<string, { key: string; mark: string; count: number; at: number; since: number }>();
 	const identity = (session: string, task: string, link: string) => `${session === '@' ? session : head(session)}:${task}:${link}`;
 	for (const [key, at] of Object.entries(sent.marks)) if (key.startsWith('nudge:')) {
 		const [, session, task, kind, ref, stamp, count] = key.split(':');
@@ -41,6 +42,7 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 			if (old) delete sent.marks[old.key];
 			sent.marks[mark] = at; dirty = true;
 		}
+		if (!timeBlocked(w.until, now) && !item?.claim?.inherited?.includes(link)) rows.set(`${w.session}\0${task}\0${link}`, { key, mark, count, at, since: since ?? at });
 		if (count >= 3 || now - at < (count ? DAY : FIRST) || timeBlocked(w.until, now) || item?.claim?.inherited?.includes(link)) return;
 		return (owner: string) => {
 			const group = `${head(owner)}:${link}`;
@@ -48,7 +50,18 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 			groups.get(group)!.receipts.push({ mark, next: key + (count + 1) });
 		};
 	}
-	return { due, async finish(periodic: boolean, send?: (owner: string, link: string, key: string) => Promise<number | undefined>) {
+	/** The word after the last reminder, a day later: first to the waiter, then to its project's lead or the tower. A wait whose work nobody here has gets no reminder, so its word comes when the last would have been a day old. */
+	function late(w: Waiter, link: string, owned: boolean) {
+		const row = rows.get(`${w.session}\0${w.item?.id ?? w.uid ?? `#${w.id}`}\0${link}`);
+		if (!row || !(row.count === 4 || (row.count === 3 && now - row.at >= DAY) || (!owned && row.count < 3 && now - row.at >= FIRST + (3 - row.count) * DAY))) return;
+		return { to: row.count === 4 ? 'lead' as const : 'waiter' as const, since: row.since, reminded: row.count, async done() {
+			const count = row.count === 4 ? 5 : 4;
+			delete sent.marks[row.mark];
+			Object.assign(row, { mark: row.key + count, count, at: now });
+			sent.marks[row.mark] = now; await sent.save(); dirty = false;
+		} };
+	}
+	return { due, late, async finish(periodic: boolean, send?: (owner: string, link: string, key: string) => Promise<number | undefined>) {
 		// Every wait covered by the same line advances in the same journal write, or none does.
 		if (send) for (const { owner, link, receipts } of groups.values()) {
 			const at = await send(owner, link, receipts.map(r => r.next).sort()[0]!);

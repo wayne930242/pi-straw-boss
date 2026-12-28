@@ -14,7 +14,7 @@ export const ABSENT_LOOKS = 3, BLOCKED_LOOKS = 8;
 type Row = { id: number; uid?: string }; type Cleared = Row & { waitsOn?: string; until?: string };
 interface Reply { ok: boolean; changed?: boolean; id?: number; status?: string; released?: Row[]; cleared?: Cleared[]; code?: string; refusal?: string; movedTo?: string }
 interface Task { id: number; uid?: string; subject: string; description?: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; blockedBy: number[]; /** The copy of a pool item: its date may be an approval's, so it holds beside the links. */ claimed?: true; train?: { project: string; code: string } }
-interface Due { moves: Move[]; landed: { link: string; line: string; at: string }[] }
+interface Due { moves: Move[]; landed: { link: string; line: string; at: string; none?: true }[] }
 
 export interface CarTodosDeps {
 	pi: Pick<ExtensionAPI, "events" | "sendMessage">;
@@ -113,8 +113,9 @@ export function createCarTodos(d: CarTodosDeps) {
 			if (move.event === "todo:settle" && (reply.code === "moved" || reply.code === "unknown")) released((await ask(`${move.id} here`, move.event, move.fields))?.released, line);
 			await tell(reply.code === "moved" && reply.movedTo ? { moved: reply.movedTo } : { final: reply.code ?? "refused" });
 		}
-		for (const { link, line, at } of landed) {
-			if (!tasks().some((t) => linksOf(t).some((l) => sameLink(l, link)))) continue; // a move above has cleared it
+		for (const { link, line, at, none } of landed) {
+			// A train that landed nothing ends the todo that went with it. A wait for what it carried stays, and the server tells it (server/waitwatch.ts).
+			if (!tasks().some((t) => (none ? t.rides : linksOf(t)).some((l) => sameLink(l, link)))) continue; // a move above has cleared it
 			const reply = await ask(`${link} ${at}`, "todo:settle", { link, line, at });
 			if (!reply?.ok) continue;
 			const said = link.startsWith("car:") ? `${link.slice(0, 13)} ${line}` : line;

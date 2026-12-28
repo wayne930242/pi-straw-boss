@@ -73,9 +73,9 @@ test('car settle: a todo whose list is gone with it handed over tells what waits
 		if (said) assert.match(w.told[0]!.text, said);
 	}
 });
-test('train end, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
+test('a landed train, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps), code = '2026-12-09-a';
-	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'none', reason: 'no cars', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });
+	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });
 	const item = postItem(w.dir, { project: w.dir, task: { subject: 'follow up' }, now: w.deps.now(), by: 'boss' });
 	updateItem(w.dir, poolKey(w.dir).key, item.id, undefined, it => ({ ...it, state: 'dropped' }));
 	const links = [`train:${code}`, `item:${item.id}`, `todo:${other}#42`, 'todo:t_zyxwvutsrq', `todo:${other}#43`, 'ticket:MP-6804', 'release:v3/prod@1.65'];

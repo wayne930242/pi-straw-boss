@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { listCloseouts } from '../closeout.ts';
 import { fileId, todoSnapshot } from '../peertargets.ts';
 import { lineageOf } from '../pool/lineage.ts';
@@ -20,6 +20,10 @@ export interface Sought {
 /** No answer: `none` when every list was read and none holds it, `unread` when one did not read, which proves nothing. */
 export type Seek = (ref: string) => Promise<Sought | 'none' | 'unread'>;
 
+/** A session that never had a todo list. One whose list is out of reach or broken did not read, which is no "it is not there". */
+function bare(file: string, st: { size: number; isFile(): boolean }): boolean {
+	try { return st.isFile() && st.size < 64 << 20 && !readFileSync(file).includes('"customType":"todo/'); } catch { return false; }
+}
 const lists = new Map<string, { key: string; rows?: Map<string, Row> }>();
 function read(file: string): Map<string, Row> | 'gone' | undefined {
 	const st = statSync(file, { throwIfNoEntry: false });
@@ -32,7 +36,7 @@ function read(file: string): Map<string, Row> | 'gone' | undefined {
 		rows.set(`#${t.id}`, row);
 		if (t.uid) rows.set(t.uid, row);
 	}
-	const kept = { key, ...((tasks || st.size < 64 << 20) && { rows }) }; // a list older than the readable tail did not read
+	const kept = { key, ...((tasks || bare(file, st)) && { rows }) };
 	lists.set(file, kept);
 	return kept.rows;
 }

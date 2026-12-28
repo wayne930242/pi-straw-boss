@@ -337,7 +337,7 @@ test('the minute look gates offers, pushes and claims by all links plus time; ea
 	w.store.transact(dep.id, 'sync', r => bindOp(r, { source: 'linear', target: 'EX', id: 'EX-4', cache: { type: 'started' } }, w.store.info()!, start) as WorkRecord);
 	w.wait(it.id, all, '1h'); w.end('landed');
 	const caps = [{ ...w.cap, closed: [{ id: 12, uid: 't_abcdefghij' }], waits: [{ id: 4, links: [TICKET] }] }];
-	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'none', reason: 'none', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
+	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
 	await recordRelease(w.dir, { link: 'release:api/prod@1.66', at: start, workspace: 'ws', from: { id: worker, name: 'api' } });
 	await w.tick(caps); await w.tick(caps);
 	assert.deepEqual(w.told.filter(m => m.text.includes(TICKET) && /progress/i.test(m.text)).map(m => m.to).sort(), [poster, worker].sort());
@@ -372,7 +372,7 @@ for (const state of ['dropped', 'returned'] as const) test(`${state} survives a 
 	w.wait(it.id, []); assert.ok(!('refusal' in w.claim(it.id)));
 });
 
-test('a moved todo does not unlock a pool claim; a genuine deletion at the destination does', async () => {
+test('a moved todo does not unlock a pool claim, nor does a deletion at the destination: the poster hears that it was not done', async () => {
 	const w = rig(), item = w.post('after transfer'), uid = 't_abcdefghij', link = `todo:${uid}`;
 	w.wait(item.id, [link]);
 	const moved = { moveId: 'm1', from: poster, to: worker, status: 'pending' };
@@ -383,8 +383,8 @@ test('a moved todo does not unlock a pool claim; a genuine deletion at the desti
 	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'open');
 	assert.equal(w.told.length, 0); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(item.id));
 	await w.tick([source, target('deleted')]); await w.tick([source]);
-	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'landed');
-	assert.equal(w.told.length, 1); assert.ok(!('refusal' in w.claim(item.id)));
+	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'dropped');
+	assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, /deleted, not done/); assert.ok('refusal' in w.claim(item.id));
 });
 
 test('R-F002: neither a reserved claim nor its later todo replays earlier landings or the passed deadline', async () => {
@@ -472,7 +472,7 @@ for (const step of [0, 1000]) test(`R-F002: clearing then adding the same link s
 
 test('R-F002: an old proof outside the claim is not inherited; an inherited proof still counts after the book expires', async () => {
 	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR, TRAIN]); w.end('landed');
-	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'none', reason: 'none', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
+	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
 	await w.tick(); w.told.length = 0; w.wait(it.id, [CAR]); w.advance(1000);
 	const got = w.claim(it.id); assert.ok(!('refusal' in got));
 	w.cars.length = 0; w.advance(1000);
