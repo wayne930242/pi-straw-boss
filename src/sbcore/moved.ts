@@ -16,9 +16,12 @@ export async function runningInCore(dir: string, core: CoreClient, file: string,
 	try {
 		const list = await core.list(1000);
 		if (partial(list)) return;
-		const row = resolvePane(list.sessions, record.pane);
-		if (!row.ending && row.state === "running" && sameSession(identity(row), file, session)
-			&& loadRecord(path)?.pane === record.pane && !displaced(dir, core.home, row)) return record.pane;
+		const row = resolvePane(list.sessions, record.pane), owner = identity(row);
+		// During rotation one of the two identities can still name the previous conversation.
+		if ((owner.file && owner.file !== file) || (owner.session && ![session, file].includes(owner.session))) return;
+		const latest = loadRecord(path);
+		if (!row.ending && row.state === "running" && sameSession(owner, file, session) && latest?.role === "main"
+			&& latest.file === file && latest.pane === record.pane && !displaced(dir, core.home, row)) return record.pane;
 	} catch { /* An unknown owner is no reason to quit. */ }
 }
 

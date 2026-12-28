@@ -106,11 +106,13 @@ for (const cut of [true, false]) test(`only a turn cut after the idle check wake
 	assert.equal(a.sent.filter(m => m.triggerTurn && /Check what finished|確認中斷前/.test(m.content)).length, Number(cut));
 });
 
-for (const state of ["running", "different", "partial", "ended", "offline", "disabled"]) test(`Herdr startup against a core role: ${state}`, async t => {
+for (const state of ["running", "different", "conflicting label", "conflicting resume", "partial", "ended", "offline", "disabled"]) test(`Herdr startup against a core role: ${state}`, async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id), row = f.server.rows.get(pane.slice(5))!;
 	if (state !== "disabled") writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
 	if (state === "different") { row.labels.file = "other"; row.resume!.argv = ["pi", "--session", "other"]; }
+	if (state === "conflicting label") row.labels.file = "other";
+	if (state === "conflicting resume") row.resume!.argv = ["pi", "--session", "other"];
 	if (state === "partial") await f.server.silence(row);
 	if (state === "ended") row.state = "ended";
 	if (state === "offline") await f.away();
