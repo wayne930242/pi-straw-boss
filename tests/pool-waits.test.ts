@@ -107,7 +107,7 @@ for (const seat of ['lead', 'coordinator'] as const) test(`the live ${seat} can 
 	const { project, key } = poolKey(a.cwd);
 	const { id } = postItem(w.stateDir, { project, by: 'session:another', task: { subject: 'review' }, now: w.now });
 	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h', role: 'coordinator', lead: true });
-	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text);
+	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text ?? 'wait failed');
 	assert.equal(readItem(w.stateDir, key, id)?.until, w.now + 3600000);
 	const pane = w.herdr.pane(a.pane), cwd = pane.cwd;
 	pane.cwd = join(w.stateDir, 'outside'); assert.equal((await wait()).isError, true); pane.cwd = cwd;
@@ -129,7 +129,7 @@ test('a default coordinator still needs a matching live role record to change a 
 	const a = await w.tab('plain', 1, 'chat');
 	const { id } = postItem(w.stateDir, { project: a.cwd, by: 'session:another', task: { subject: 'review' }, now: w.now });
 	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h' });
-	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text);
+	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text ?? 'wait failed');
 	writeFileSync(recordPath(w.stateDir, a.file!), '{}');
 	assert.equal((await wait()).isError, true);
 });
@@ -159,7 +159,7 @@ for (const on of ['approval from the boss', 'wait:0123456789ab']) test(`an appro
 	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { cwd: w.project, waitsOn: on, until: new Date(until).toISOString() } }, now: start });
 	const deliver = w.deps.waitDelivery!; w.live.add('lead');
 	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async (project: string) => project === w.project ? 'lead' : undefined });
-	await w.tick(); assert.deepEqual(w.told, []);
+	await w.tick(); assert.equal(w.told.length, 0);
 	w.advance(1000); await w.tick(); await w.tick();
 	assert.ok('refusal' in w.claim(it.id), 'the deadline did not answer the question');
 	assert.equal(w.offers.length, 0);
@@ -187,7 +187,7 @@ test('an approval reminder goes once to a lead who posted it and never to the to
 	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => poster });
 	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until: start + 1000, now: start });
 	w.live.delete(poster); w.advance(1000); await w.tick();
-	assert.deepEqual(w.told, []);
+	assert.equal(w.told.length, 0);
 	w.live.add(poster); await w.tick(); await w.tick();
 	assert.deepEqual(w.told.map(m => m.to), [poster]);
 	assert.ok('refusal' in w.claim(it.id));
