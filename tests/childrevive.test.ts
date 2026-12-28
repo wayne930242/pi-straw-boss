@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { FakeHerdr } from "./fakes.ts";
+import { FakeHerdr, World } from "./fakes.ts";
+import { fixture } from "./core-contract.ts";
+import { fakeCore } from "./fake-core.ts";
+import { reserve, start } from "./host-contract.ts";
 import { classify, deathOf, HOST_DEATHS } from "../src/childdead.ts";
 import { childRevive, type Entry, launchOf, REVIVED, reviveCommand } from "../src/childrevive.ts";
 import { RESULT } from "../src/inherit.ts";
@@ -104,6 +107,28 @@ test("a reload during worker revival waits for core instead of closing the hidde
 	w.entries.push({ type: "custom", customType: "straw-boss", data: { workerRevive: { step: "reviving", at: w.now() - MINUTE, pane, file, death: "d", name: "worker" } } });
 	const p = w.make(5000, undefined, undefined, { run: async () => JSON.stringify({ result: { coreRead: "stale", panes: [] } }) });
 	await p.poll(); assert.deepEqual(w.steps(), ["reviving"]);
+});
+
+test("a worker revived under the core shell labels its own file and is not closed", async t => {
+	const w = world(), file = w.child("r1", "worker"), f = await fixture(t, fakeCore), worldPi = new World();
+	t.after(async () => { await worldPi.stopAll(); rmSync(w.dir, { recursive: true, force: true }); });
+	const { run } = f.host(), { paneId } = await reserve(run, f.cwd); await start(run, paneId);
+	w.result(file, "worker");
+	let worker = "";
+	const p = w.make(60_000, undefined, undefined, { pane: () => paneId, run: async args => {
+		const out = await run(args);
+		if (args[1] === "run") {
+			worker = args[2]!;
+			const row = await f.row(worker); assert.notEqual(row.pid, process.pid); assert.equal(row.argv[0], "/bin/sh");
+			const pi = worldPi.agent({ id: "worker", pane: "nowhere", outsideHerdr: true, env: { SBCORE_HOME: f.cwd, SBCORE_ID: row.id, PI_SUBAGENT_ID: "r1", PI_SUBAGENT_SESSION: file }, deps: { server: null } });
+			pi.terminalEditor(); pi.file = file; await pi.fire("session_start", { reason: "startup" });
+			await f.host(worker).call("pane.report_metadata", { pane_id: worker, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 });
+		}
+		return out;
+	} });
+	await p.poll(); w.tick(); await p.poll();
+	assert.equal(w.steps().at(-1), "revived", w.told.join(" "));
+	assert.equal((await f.row(worker)).state, "running");
 });
 
 test("a death confirmed in two looks a minute apart is revived with its own launch command beside the launcher, and told once as a line", async () => {

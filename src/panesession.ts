@@ -1,6 +1,6 @@
 import { where } from "./where.ts";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { retryTurns } from "./retryturn.ts";
@@ -60,10 +60,13 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	if (core && id && at.host.kind === "core") pi.on("session_start", async (_, ctx) => {
 		if (ctx.mode !== "tui") return;
 		try {
-			// A nested interactive pi inherits the same id, but not its owner's pid.
-			const row = (await core.list(1000)).sessions.find(s => s.id === id);
-			if (row?.state !== "running" || row.ending || row.pid !== process.pid) return;
-			await core.request({ op: "label", id, set: { file: ctx.sessionManager.getSessionFile() ?? null } });
+			const row = (await core.list(1000)).sessions.find(s => s.id === id), file = ctx.sessionManager.getSessionFile();
+			if (row?.state !== "running" || row.ending) return;
+			// Core starts a main directly, but owns only the shell of a worker. A nested pi inherits the launch file, not the right to replace it.
+			if (basename(row.argv[0]!) === "pi") {
+				if (row.pid !== process.pid) return;
+			} else if (!env.PI_SUBAGENT_ID || !file || row.labels.file || (env.PI_SUBAGENT_SESSION && env.PI_SUBAGENT_SESSION !== file)) return;
+			await core.request({ op: "label", id, set: { file: file ?? null } });
 		} catch (error) { kit.tell(`Cannot label the session file in core: ${(error as Error).message}`, "warning"); }
 	});
 	const retry = retryTurns();

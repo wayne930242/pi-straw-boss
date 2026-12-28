@@ -1,15 +1,38 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type { Session } from "../src/sbcore/protocol.ts";
-import { coreContract, until } from "./core-contract.ts";
+import { coreContract, fixture, until } from "./core-contract.ts";
+import type { CoreClient } from "../src/sbcore/client.ts";
 
 const bin = process.env.SBCORE_TEST_BIN;
 if (!bin) test("real sbcore contract", { skip: "set SBCORE_TEST_BIN to sbcore beside sbcore-holder" }, () => {});
-else coreContract(async (home, core) => {
+else {
+	coreContract(serve);
+	test("a stand-in under the real core shell reports its own session file", async t => {
+		const f = await fixture(t, serve), file = join(f.cwd, "worker.jsonl"), done = join(f.cwd, "done");
+		writeFileSync(join(f.cwd, "worker.mjs"), `
+import { writeFileSync } from "node:fs";
+import { World } from ${JSON.stringify(new URL("./fakes.ts", import.meta.url).href)};
+const world = new World(), file = ${JSON.stringify(file)};
+const worker = world.agent({ id: "worker", pane: "nowhere", outsideHerdr: true, deps: { server: null },
+	env: { SBCORE_HOME: process.env.SBCORE_HOME, SBCORE_ID: process.env.SBCORE_ID, PI_SUBAGENT_ID: "sub", PI_SUBAGENT_SESSION: file } });
+worker.terminalEditor(); worker.file = file;
+await worker.fire("session_start", { reason: "startup" });
+await world.stopAll(); writeFileSync(${JSON.stringify(done)}, String(process.pid));
+`);
+		await f.core.request({ op: "open", key: "shell", id: "shell", cwd: f.cwd, vars: { SBCORE_HOME: f.cwd }, argv: ["/bin/sh"], on_loss: "tell" });
+		await f.core.request({ op: "input", id: "shell", text: `'${process.execPath}' worker.mjs`, enter: true });
+		await until(async () => existsSync(done) || undefined);
+		const row = await f.row("core:shell");
+		assert.notEqual(Number(readFileSync(done, "utf8")), row.pid);
+		assert.equal(row.labels.file, file);
+	});
+}
+async function serve(home: string, core: CoreClient) {
 	// A PTY byte recorder, not pi. Its name exercises the same program-name
 	// mapping, including after a restore. No paths or profile from the caller.
 	const recorder = `#!${process.execPath}
@@ -71,4 +94,4 @@ process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.en
 			} finally { await away(); }
 		},
 	};
-});
+}

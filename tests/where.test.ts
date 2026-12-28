@@ -64,6 +64,26 @@ for (const child of [false, true]) test(`core session start labels its file, chi
 	}
 });
 
+test("a shell worker keeps its file through nested pi and a restored launch", async t => {
+	const f = await fixture(t, fakeCore), world = new World(), file = join(f.cwd, "worker.jsonl");
+	t.after(() => world.stopAll());
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["/bin/sh", "-l"], labels: { group: "wA" } });
+	const row = f.server.rows.get("session")!, env = { ...core, SBCORE_HOME: f.cwd, PI_SUBAGENT_ID: "sub", PI_SUBAGENT_SESSION: file };
+	row.pid = process.ppid;
+	const fire = async (id: string, path: string | undefined, mode = "tui") => {
+		const agent = world.agent({ id, pane: "nowhere", outsideHerdr: true, env, deps: { server: null } });
+		Object.assign((agent as unknown as { ctx: object }).ctx, { mode });
+		agent.file = path; await agent.fire("session_start", { reason: "startup" });
+	};
+	await fire("worker", file); assert.equal(row.labels.file, file);
+	for (const mode of ["print", "tui"]) {
+		await fire(`nested-${mode}`, join(f.cwd, "nested.jsonl"), mode);
+		await fire(`clear-${mode}`, undefined, mode); assert.equal(row.labels.file, file);
+	}
+	row.pid++; row.started++; row.life.restored = true;
+	await fire("restored", file); assert.equal(row.labels.file, file);
+});
+
 for (const mode of ["print", "tui"]) test(`a nested ${mode} pi cannot replace or clear the core owner's file`, async t => {
 	const f = await fixture(t, fakeCore), world = new World();
 	t.after(() => world.stopAll());
