@@ -23,17 +23,17 @@ export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ 
 /** What its monitor watches. */
 export const watchedBy = (u: Pick<At, "monitors">): string | undefined => u.monitors?.find((x) => x.status === "running")?.what;
 
-/** What the list says of a unit at rest: a short word, and all of it for the row's title. Nothing for one that has just stopped, has nothing open, or whose reason is not known; the sheet tells these apart. */
-export function restWords(r: Rest | undefined, watching: string | undefined, now: number, subs?: readonly { key: string }[]): { stopped?: true; say: string; full: string } | undefined {
+/** What is said of a unit at rest: a short word, all of it for the row's title, and `badge`, the time or the place that no icon can say, which is all its row in the list shows. Nothing for one that has just stopped, has nothing open, or whose reason is not known; the sheet tells these apart. */
+export function restWords(r: Rest | undefined, watching: string | undefined, now: number, subs?: readonly { key: string }[]): { stopped?: true; say: string; full: string; badge?: string } | undefined {
 	const why = restNow(r, now), same = (say: string) => ({ say, full: say });
 	if (!r) return undefined;
 	switch (why) {
 		case "you": return same(m.ade_word_need());
 		case "stopped": return { stopped: true, say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
 		case "watch": return ((what) => ({ say: m.ade_why_watch(), full: what ? m.ade_why_watch_full({ what }) : m.ade_why_watch() }))(watching ?? r.who);
-		case "wake": return ((time) => ({ say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
-		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
-		case "wait": return r.who && subs?.some((c) => c.key === r.key) ? { say: m.ade_why_kid(), full: m.ade_why_kid_full({ who: r.who }) } : same(r.who ? m.ade_why_wait({ who: r.who }) : r.at !== undefined ? m.ade_why_until({ time: whenOf(r.at, now) }) : m.ade_why_wait_some());
+		case "wake": return ((time) => ({ badge: time, say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
+		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { badge: m.ade_badge_place({ n: String(r.n) }), say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
+		case "wait": return r.who && subs?.some((c) => c.key === r.key) ? { say: m.ade_why_kid(), full: m.ade_why_kid_full({ who: r.who }) } : r.who || r.at === undefined ? same(r.who ? m.ade_why_wait({ who: r.who }) : m.ade_why_wait_some()) : ((time) => ({ badge: time, ...same(m.ade_why_until({ time })) }))(whenOf(r.at, now));
 		default: return undefined;
 	}
 }

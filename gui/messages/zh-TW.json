@@ -257,6 +257,7 @@
 	"ade_why_quota": "模型的用量到上限了，{time} 再試",
 	"ade_why_line": "排隊第 {n}",
 	"ade_why_line_full": "排隊第 {n}：{line}",
+	"ade_badge_place": "第 {n}",
 	"ade_why_queue": "排隊中",
 	"ade_why_queue_full": "排隊中：{line}",
 	"ade_why_wait": "等 {who}",

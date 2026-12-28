@@ -7,6 +7,7 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
+import { stateOf } from "../gui/adestate.ts";
 import { learn } from "../gui/agent.ts";
 import { m } from "../gui/sentences.ts";
 import type { Rest } from "../src/rest.ts";
@@ -82,7 +83,7 @@ test("done is news: the word goes once he has opened it, or ten minutes after; t
 	Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }), clearTimeout() {} });
 	try {
 		let at = 5000;
-		const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body, word = () => el.all((x) => x.classes.has("ade-row") && x.dataset.kind === "agent")[0]!.querySelector(".ade-word")!.textContent;
+		const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body, word = () => el.all((x) => x.classes.has("ade-row") && x.dataset.kind === "agent")[0]!.querySelector(".ade-go")!.title.split(" · ")[1];
 		page.body.replaceChildren(el as never);
 		list.draw(net(5000), "queue");
 		assert.equal(word(), m.ade_word_done());
@@ -237,6 +238,8 @@ test("a search that finds nobody says so and what to do; the line is gone with t
 // Why an agent rests (docs/specs/2026-12-24-ade.md §4, frames 01, 10, 12, 23).
 const NOW = new Date(2026, 11, 25, 14, 20).getTime(), MIN = 60_000, stopped = (ago = 6, n = 3): Rest => ({ why: "stopped", end: NOW - ago * MIN, n });
 const reads = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => every(net, { at: NOW, ...o }).filter((l) => l.kind !== "project").map((l) => [l.name, l.state, l.say, l.full] as const);
+/** What each unit is said to be, in its header and in full. */
+const told = (units: Unit[]) => Object.fromEntries(units.map((u) => [u.key, ((t) => [t.state, t.say, t.full])(stateOf(u, new Map(), NOW))]));
 const by = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => Object.fromEntries(reads(net, o).map((r) => [r[0], r.slice(1)]));
 
 test("a line says why its agent rests, in short and in full; at rest with nothing open it says 閒著, and a reason nobody knows never reads so", () => {
@@ -250,21 +253,29 @@ test("a line says why its agent rests, in short and in full; at rest with nothin
 		[undefined, {}, "unknown", m.ade_word_unknown()], [{ why: "lapsed" }, {}, "unknown", m.ade_word_unknown()], [{ why: "inherited" }, {}, "unknown", m.ade_word_unknown()], [{ why: "memory" }, {}, "unknown", m.ade_word_unknown()], [undefined, { mark: "unknown" }, "unknown", m.ade_word_unknown()],
 	];
 	const units = cases.map(([rest, o], i) => unit(`u${i}`, "idle", { ...o, ...(rest ? { rest } : {}) }));
-	const got = by(known({ bases: [base("harbor", units)] }));
+	const got = told(units);
 	assert.deepEqual(cases.map((_, i) => got[`u${i}`]!.slice(0, 2)), cases.map(([, , state, said]) => [state, said]));
 	assert.deepEqual(cases.map((c, i) => (c[4] === undefined ? undefined : got[`u${i}`]![2])), cases.map((c) => c[4]));
 });
 
+test("a row under a project shows its icon and only what no icon says: a time, a place in a queue; the word is its title and its link's name", () => {
+	const at = new Date(2026, 11, 25, 15).getTime();
+	const cases: [string, Partial<Unit>, string, string][] = [
+		["a", { rest: { why: "wake", at } }, "15:00", m.ade_why_wake_full({ time: "15:00" })], ["b", { rest: { why: "line", who: "box", n: 4 } }, m.ade_badge_place({ n: "4" }), m.ade_why_line_full({ n: "4", line: "box" })], ["c", { rest: { why: "wait", at } }, "15:00", m.ade_why_until({ time: "15:00" })],
+		["d", { rest: { why: "wait", who: "the vendor" } }, "", m.ade_why_wait({ who: "the vendor" })], ["e", { rest: { why: "none" } }, "", m.ade_why_none()], ["f", { mark: "working" }, "", m.ade_word_busy()], ["g", { rest: { why: "line", who: "box" } }, "", m.ade_why_queue_full({ line: "box" })],
+	];
+	const w = drawn(known({ bases: [base("harbor", cases.map(([key, o]) => unit(key, "idle", o)))] }), { at: NOW }), rows = w.rows().slice(1);
+	assert.deepEqual(rows.map((r) => [r.querySelector(".ade-go")!.textContent, r.querySelector(".ade-word")!.textContent, r.querySelector(".ade-go")!.title, r.querySelector(".ade-go")!.getAttribute("aria-label")]), cases.map(([key, , badge, word]) => [key, badge, `${key} · ${word}`, `${key}, ${word}`]));
+});
+
 test("one that waits for its subagents says so, and names which only in full; another agent's name is said", () => {
-	const net = known({ bases: [base("harbor", [unit("a", "commanding", { rest: { why: "wait", who: "core-check", key: "kid" }, subs: [unit("kid", "working", { role: "subagent", name: "core-check" })] }), unit("b", "idle", { rest: { why: "wait", who: "a", key: "a" } })])] });
-	const got = by(net);
+	const got = told([unit("a", "commanding", { rest: { why: "wait", who: "core-check", key: "kid" }, subs: [unit("kid", "working", { role: "subagent", name: "core-check" })] }), unit("b", "idle", { rest: { why: "wait", who: "a", key: "a" } })]);
 	assert.deepEqual([got.a, got.b], [["wait", m.ade_why_kid(), m.ade_why_kid_full({ who: "core-check" })], ["wait", m.ade_why_wait({ who: "a" }), m.ade_why_wait({ who: "a" })]]);
 });
 
 test("one whose reason nobody knows says how many todos it has left, and in full what it wrote it is at; with none left, that the state is not known", () => {
 	const todo = { done: 39, total: 44, now: "waits for 09:30" };
-	const net = known({ bases: [base("harbor", [unit("a", "idle", { todo }), unit("b", "idle", { todo: { done: 2, total: 2 } }), unit("c", "idle", { todo, rest: { why: "inherited" } }), unit("d", "unknown", { todo })])] });
-	const got = by(net), left = ["unknown", m.ade_left({ n: "5" }), [m.ade_why_unknown(), m.ade_left({ n: "5" }), "waits for 09:30"].join(" · ")];
+	const got = told([unit("a", "idle", { todo }), unit("b", "idle", { todo: { done: 2, total: 2 } }), unit("c", "idle", { todo, rest: { why: "inherited" } }), unit("d", "unknown", { todo })]), left = ["unknown", m.ade_left({ n: "5" }), [m.ade_why_unknown(), m.ade_left({ n: "5" }), "waits for 09:30"].join(" · ")];
 	assert.deepEqual([got.a, got.b![1], got.c, got.d![1]], [left, m.ade_word_unknown(), left, m.ade_word_unknown()]);
 });
 
@@ -387,7 +398,7 @@ test("one that just stopped turns by the page's own timer, and the row's title a
 		const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body, row = () => el.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving") && x.dataset.kind === "agent")[0]!, go = () => row().querySelector(".ade-go")!;
 		page.body.replaceChildren(el as never);
 		list.draw(known({ bases: [base("harbor", [unit("billing", "idle", { rest: stopped(2) })])] }), undefined);
-		assert.deepEqual([row().querySelector(".ade-word")!.textContent, go().title, go().getAttribute("aria-label")], [m.ade_why_none(), "billing", `billing, ${m.ade_why_none()}`]);
+		assert.deepEqual([row().querySelector(".ade-word")!.textContent, go().title, go().getAttribute("aria-label")], ["", `billing · ${m.ade_why_none()}`, `billing, ${m.ade_why_none()}`]);
 		const due = timers.filter((t) => t.ms === 3 * MIN);
 		assert.equal(due.length, 1);
 		at += 3 * MIN;
@@ -405,7 +416,7 @@ test("one that finished says 完成 in the list and in its header while he is on
 	head.append(new El("h2"), new El("p"));
 	let at = 6000;
 	const list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => at }), el = list.el as unknown as typeof page.body;
-	const row = () => el.all((x) => x.classes.has("ade-row") && x.querySelector(".ade-go")!.textContent === "fin")[0]!.querySelector(".ade-word")!.textContent;
+	const row = () => el.all((x) => x.classes.has("ade-row") && x.querySelector(".ade-go")!.textContent === "fin")[0]!.querySelector(".ade-go")!.title.split(" · ")[1];
 	const header = () => (drawHead(head as never, net, net.bases[0]!.tabs[0]!.units[0]!, { info() {}, error() {}, now: () => at }), head.querySelector(".ade-is b")!.textContent);
 	const show = (on: string) => (on === "fin" ? [header(), (list.draw(net, on), row())] : [(list.draw(net, on), row())]);
 	page.body.replaceChildren(el as never);

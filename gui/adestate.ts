@@ -53,7 +53,7 @@ const SHAPES: Record<State, Shape[]> = {
 	busy: [ring("5.4", { class: "ade-ring" }), dot("2.4")],
 	watch: [stroke("M-6.6 0C-3.8-4.6 3.8-4.6 6.6 0C3.8 4.6-3.8 4.6-6.6 0Z"), dot("1.9")],
 	wake: [ring("5.8"), stroke("M0-3.1v3.1l2.2 1.5")],
-	line: hourglass,
+	line: [stroke("M-5.6-4.4h11.2M-5.6 0h7.6M-5.6 4.4h4")], // the places in a queue
 	wait: hourglass,
 	closing: hourglass,
 	done: [stroke("M-4.8.4l3.2 3.2 6.2-7")],
@@ -124,8 +124,8 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 	if (mine?.mark !== "done") return void (f.held = undefined);
 	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
 }
-/** `say`: the word the row and the header show. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
-export interface Told { state: State; say: string; full?: string; told?: string; since?: number }
+/** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
+export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
 export const nextMinute = (since: number, at: number) => since + (Math.floor((at - since) / 60_000) + 1) * 60_000;
 const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped", watch: "watch", wake: "wake", line: "line", wait: "wait" };
@@ -144,7 +144,7 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const state = RESTS[r.rest!.why]!;
-		return is(state, { say: why.say, full: why.full, ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
+		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();
 	if (r.rest?.why === "using") return is("line", { say: m.ade_why_using() });
