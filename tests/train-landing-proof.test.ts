@@ -206,6 +206,33 @@ test("carrier cannot hide the receiving train's deploy", async () => {
 	await land({ reason, notDeployed: { steps: [1], evidence } });
 });
 
+test("a second receipt cannot hide the first train's deployment from a no-release landing", async () => {
+	const { w, head, commit, untouched } = await riding([], "carrier"), booked = "2026-11-06-a";
+	const car = { project, app, head };
+	w.book.noteTrain({ ...w.book.trainOf(project, CODE)!, code: booked, session: "former", pane: "gone" });
+	writeBoard(w.stateDir, buildBoard({ project, app, code: booked, writer: { session: "former", pid: 111, started: when(w, -1000) }, now: w.now(), rows: [], cars: [] }));
+	const gate: GateFile = { v: 1, project, app, train: booked, kind: "deploy", name: "publish", step: 7, state: "passed", since: when(w), updated: when(w), pid: 111, waits: [], message: "ok", exit: 0, spec: "a".repeat(64) };
+	writeFileSync(gatePath(w, 7, booked), JSON.stringify(gate));
+	await w.integ.set({ state: "received", car, fields: { train: CODE, departs: "now" } });
+	await assert.rejects(w.integ.set({ state: "landed", car, fields: { commit, reason } }), /2026-11-06-a.*deploy #7/); untouched();
+	const file = w.book.viewOf(project, app, head)!.file, saved = plainCar(file);
+	assert.deepEqual(validateCarFile(file), []);
+	assert.deepEqual(saved.later?.priorTrains, [booked]);
+	assert.ok(!("priorTrains" in saved.file));
+	assert.deepEqual(wholeCar(saved.file, saved.later), file);
+	await w.integ.set({ state: "landed", car, fields: { commit, version } });
+});
+
+test("a unique step accepts the qualified name only for the right train", async () => {
+	const { w, land } = await riding([], "carrier");
+	publish(w, [verify(1, "ws01", version, { kind: "deploy" })]);
+	const evidence = join(w.root, "jobs.log"); writeFileSync(evidence, "skipped");
+	const confirm = (steps: (string | number)[]) => land({ reason, notDeployed: { steps, evidence } });
+	await assert.rejects(confirm(["2026-11-06-a#1"]), /deploy #1/);
+	await assert.rejects(confirm([1, `${CODE}#1`]), /only the blocking/);
+	await confirm([`${CODE}#1`]);
+});
+
 test("both trains must be named when their blocking step numbers collide", async () => {
 	const { w, land, untouched, head } = await riding([], "carrier"), booked = "2026-11-06-a";
 	publish(w, [verify(1, "ws01", version, { kind: "deploy" })]);
@@ -227,6 +254,20 @@ for (const scenario of ["no target on rollback", "dropped target", "no required 
 	const rollback = verify(1, scenario === "dropped target" ? "ws04" : "ws01", version, { kind: "rollback" });
 	if (scenario === "no target on rollback") rollback.metadata!.sb = sb({ kind: "rollback", result: result() }, { check: runCheck() });
 	const round = scenario === "dropped target" ? 2 : 1;
+	publish(w, [rollback, verify(2, "ws01", version, { kind: "deploy", round }), verify(3, "ws01", version, { round })]);
+	await land();
+});
+
+for (const round of [1, 2]) for (const edit of [false, true]) test(`rollback ${edit ? "edited after run" : "with unknown target"} blocks a read-back in round ${round}`, async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	const rollback = verify(1, edit ? "ws01" : "ws1", version, { kind: "rollback" });
+	const rows = [rollback, verify(2, "ws04"), verify(3, "ws01", version, { round })];
+	publish(w, rows);
+	if (edit) {
+		rows[0] = verify(1, "ws04", version, { kind: "rollback", result: result({ outcome: "failed" }) });
+		writeBoard(w.stateDir, buildBoard({ project, app, code: CODE, writer: { session: TRAIN, pid: 222, started: when(w, -1000) }, now: w.now(), rows, cars: [] }));
+	}
+	await assert.rejects(land(), /rollback/); untouched();
 	publish(w, [rollback, verify(2, "ws01", version, { kind: "deploy", round }), verify(3, "ws01", version, { round })]);
 	await land();
 });

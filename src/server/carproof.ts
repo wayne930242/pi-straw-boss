@@ -50,6 +50,19 @@ function readVersion(stateDir: string, board: Board, step: BoardStep): string | 
 
 interface Ride { code: string; session?: string }
 
+/** A finished rollback's row can change. An unrecognized target cannot rule any required target out. */
+function rollbackTarget(stateDir: string, board: Board, step: BoardStep, gate: GateFile | undefined, known: Set<string | undefined>) {
+	let target = step.holds?.target;
+	if (gate) {
+		const read = readJsonFile(stepFile(stateDir, board.project, board.code, step.id), MAX_SPEC_BYTES);
+		if (read.ok && isObject(read.value) && specHash(read.value) === gate.spec) {
+			const spec = read.value.spec;
+			target = isObject(spec) && isObject(spec.holds) && typeof spec.holds.target === "string" ? spec.holds.target : undefined;
+		}
+	}
+	return known.has(target) ? target : undefined;
+}
+
 /** The board is editable and capped. A gate remains evidence even when its row is missing or says something else. */
 function history(file: string, project: string, code: string, app: string, board?: Board): Map<number, GateFile> {
 	const dir = dirname(file), gates = new Map<number, GateFile>();
@@ -86,7 +99,7 @@ function blockers(code: string, board: Board | undefined, gates: Map<number, Gat
 }
 
 /** Last synchronous check before addState. The open supplies the targets and writer, not the caller or the board. */
-export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown, confirmed?: (number | string)[], received?: Ride): void {
+export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown, confirmed?: (number | string)[], received: string[] = []): void {
 	if (version !== undefined && (typeof version !== "string" || version.trim() !== version || (!targets.length && !/^[a-z0-9][a-z0-9._+@/-]*$/i.test(version)) || /[\r\n]|^(none|null|unknown|n[\/-]?a|no[- ]release|merge[- ]only|skipped|pending|latest)\b/i.test(version)))
 		throw refusal("sb: landed.version must be the shipped version; for no release omit version and give reason after verifying each required target");
 	if (version !== undefined && !targets.length) return;
@@ -100,20 +113,19 @@ export function checkDeployment(stateDir: string, project: string, code: string,
 	};
 	const { board, gates } = inspect({ code, session }, targets.length > 0);
 	if (version === undefined) {
-		const runs = new Map<number | string, string>(blockers(code, board, gates));
-		if (received && received.code !== code) {
-			const prior = inspect(received, false);
-			for (const [id, label] of blockers(received.code, prior.board, prior.gates)) {
-				const currentLabel = runs.get(id);
-				if (!currentLabel) { runs.set(id, label); continue; }
-				runs.delete(id);
-				runs.set(`${code}#${id}`, `${currentLabel} (${code}#${id})`);
-				runs.set(`${received.code}#${id}`, `${label} (${received.code}#${id})`);
+		const runs = new Map<string, string>(), unique = new Map<number, string | undefined>();
+		for (const train of new Set([code, ...received])) {
+			const ride = train === code ? { board, gates } : inspect({ code: train }, false);
+			for (const [id, label] of blockers(train, ride.board, ride.gates)) {
+				const name = `${train}#${id}`;
+				runs.set(name, `${label} (${name})`);
+				unique.set(id, unique.has(id) ? undefined : name);
 			}
 		}
-		const missing = [...runs].filter(([id]) => !confirmed?.includes(id));
+		const named = new Set(confirmed?.map(id => typeof id === "string" ? id : unique.get(id)));
+		const missing = [...runs].filter(([name]) => !named.has(name));
 		if (missing.length) throw refusal(`sb: landed needs version: ${missing.map(([, label]) => label).join(", ")}. If never run, complete void (skipped). If shipped, verify the shipped version. After rollback, redeploy and verify or return the car. If mislabeled, call_tower blocked and end; after the pane closes the receiving integrator can give reason and notDeployed {steps, evidence} for every blocking step. Use ci for job status and deploy-verify for each target`);
-		if (confirmed?.some(id => !runs.has(id))) throw refusal("sb: notDeployed.steps must name only the blocking steps");
+		if (confirmed && confirmed.length !== runs.size) throw refusal("sb: notDeployed.steps must name only the blocking steps");
 	} else {
 		for (const [id, gate] of gates) {
 			if (gate.kind === "rollback" && !stopped(gate) && !board?.steps.some(s => s.id === id && s.kind === "rollback"))
@@ -121,7 +133,13 @@ export function checkDeployment(stateDir: string, project: string, code: string,
 		}
 	}
 	if (!board || !targets.length) return;
-	const actions = board.steps.filter(s => s.round === board.round && (s.kind === "deploy-verify" || version !== undefined && (s.kind === "deploy" || s.kind === "rollback"))).sort((a, b) => b.id - a.id)
+	const known = new Set(board.steps.filter(s => s.kind === "deploy" || s.kind === "deploy-verify").map(s => s.holds?.target));
+	const steps = board.steps.map(step => {
+		if (step.kind !== "rollback" || version === undefined) return step;
+		const target = rollbackTarget(stateDir, board, step, gates.get(step.id), known);
+		return { ...step, holds: { ...step.holds, target } };
+	});
+	const actions = steps.filter(s => s.round === board.round && (s.kind === "deploy-verify" || version !== undefined && (s.kind === "deploy" || s.kind === "rollback"))).sort((a, b) => b.id - a.id)
 		.map(step => ({ step, gate: gates.get(step.id) }));
 	for (const target of targets) {
 		const relevant = actions.filter(({ step, gate }) => (!step.holds?.target || step.holds.target === target) && !(step.kind === "rollback" && step.why === "skipped" && step.outcome === "void" && !gate));
@@ -133,7 +151,7 @@ export function checkDeployment(stateDir: string, project: string, code: string,
 			continue;
 		}
 		// Carry only unresolved history: old deploys alone never replace this round's read-back.
-		const prior = board.steps.filter(s => s.round < board.round && (!s.holds?.target || s.holds.target === target) && (s.kind === "rollback" || s.kind === "deploy"))
+		const prior = steps.filter(s => s.round < board.round && (!s.holds?.target || s.holds.target === target) && (s.kind === "rollback" || s.kind === "deploy"))
 			.sort((a, b) => b.id - a.id).map(step => ({ step, gate: gates.get(step.id) }))
 			.filter(({ step, gate }) => !(step.outcome === "void" && !gate) && !stopped(gate));
 		if (prior.some(({ step }) => step.kind === "rollback")) relevant.push(...prior);
