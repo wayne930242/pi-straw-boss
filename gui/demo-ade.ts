@@ -19,6 +19,7 @@ export function adeFromUrl(net: Net, change: (edit: (net: Net) => void) => void,
 		main("ade/error", "stopped-main", "error", { since: Date.now() - 3 * MIN }), main("ade/near", "full-main", "idle", { compact: { at: NEAR.at } }), main(HAND, "handover-main", "idle"),
 	] }] });
 	if (new URLSearchParams(search).has("rest")) net.bases.push(...rests(Date.now()));
+	if (new URLSearchParams(search).has("away")) net.away = putAside(Date.now());
 	const now = Date.now(), over = (key: string, name: string, ago: number): Unit => ({ ...main(`ade/done/${key}`, name, "done"), role: "subagent", ended: true, endedAt: now - ago });
 	net.bases.at(-1)!.tabs[0]!.units.unshift(main("ade/done", "finished-main", "done", { since: now, subs: [over("old", "ended-an-hour-ago", 3_600_000), over("mid", "ended-a-minute-ago", 60_000), over("new", "ended-now", 0)] }));
 	const units = (n: Net) => n.bases.find((b) => b.id === "wade")!.tabs[0]!.units;
@@ -54,6 +55,13 @@ function rests(now: number): Net["bases"] {
 			one("turn", "on-the-test-machine", { why: "using", who: "test machine" }), one("fields", "report-fields", { why: "none" }), one("titles", "older-session"), one("export", "ledger-export", undefined, { mark: "working", since: now - 2 * MIN }),
 		]),
 	];
+}
+/** `?ade&away`: mains sb put away, two of which take somebody, and a tab that closed by itself. */
+function putAside(now: number): NonNullable<Net["away"]> {
+	const one = (session: string, project: string, why: string, hours: number, more: object = {}) => ({ kind: "parked" as const, state: "waits" as const, session: `${REST}${session}`, name: session, project, workspace: "wade", since: now - 300 * MIN, why, until: now + hours * 60 * MIN, status: "waiting" as const, ...more });
+	return { room: 1, next: now + 120 * MIN, rows: [one("refund-tests", "Harbor API", "the test run", 1, { status: "red" }), one("month-end", "Harbor API", "Monday's export", 2), one("order-import", "Orchard Data", "the supplier's file", 30)],
+		needs: [one("tax-table", "Harbor API", "the new tax table", 1, { state: "failed", status: "failed", error: "its folder is gone", command: "pi --session demo.jsonl" }), one("price-date", "Orchard Data", "your answer", 9, { state: "boss", need: "From which date do the new prices count?" })],
+		closed: [{ kind: "closed", session: `${REST}login-copy`, name: "login-copy", project: "Lighthouse Web", workspace: "wade", why: "", at: now - 1200 * MIN }] };
 }
 /** The todos of one that rests, or undefined for any other session. */
 export function adeTodos(key: string): Todo[] | undefined {

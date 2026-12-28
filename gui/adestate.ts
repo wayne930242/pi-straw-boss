@@ -6,7 +6,8 @@ import type { Monitor } from "../src/monitors.ts";
 import type { Rest, Reason } from "../src/rest.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
-import { restWords, watchedBy } from "./aderest.ts";
+import type { Put } from "./adeaway.ts";
+import { restWords, watchedBy, whenOf } from "./aderest.ts";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
@@ -85,8 +86,9 @@ export const raiserOf = (wait: BossWait | undefined) => wait?.card?.from?.key ??
 /** The units that wait for him: a question, a dialog, or a card a tower holds, with what each asks. The card is its raiser's, in the session that stands for that agent, and the tower's only once the agent is gone. */
 export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key)), waits = new Map<string, Asking>();
-	/** The session that stands for the agent of `key`, where the net has it. */
-	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : undefined))(key && sessionOf(agentOf(key))?.key);
+	const asleep = net.away ? [...net.away.needs, ...net.away.rows] : [];
+	/** The session that stands for the agent of `key`, where the net has it, or sb put it away. */
+	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : asleep.find((r) => r.session === key || (key && r.agent === agentOf(key)))?.session))(key && sessionOf(agentOf(key))?.key);
 	const add = (key: string, { asked, since }: Asking) => {
 		const had = waits.get(key), from = [had?.since, since].filter((t): t is number => t !== undefined);
 		waits.set(key, { asked: had?.asked ?? asked, ...(from.length ? { since: Math.min(...from) } : {}) });
@@ -98,12 +100,14 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	}
 	// The server's record says that it waits, not since when: `unit.since` is when it began the work it goes on with, and one whose mark waits has its time from its alert.
 	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, {});
+	for (const r of asleep) if (r.state === "boss") add(r.session, { asked: r.need });
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});
 	return waits;
 }
 
 /** What the rule reads of a unit. `tower`: no server gives a tower a reason to rest, so its mark says all there is. */
-export interface Facts { key: string; mark: Mark; ended?: boolean; endedAt?: number; since?: number; rest?: Rest; monitors?: Monitor[]; todo?: { done?: number; total?: number; now?: string }; subs?: readonly { key: string }[]; tower?: boolean }
+export interface Facts { key: string; mark: Mark; ended?: boolean; endedAt?: number; since?: number; rest?: Rest; monitors?: Monitor[]; todo?: { done?: number; total?: number; now?: string }; subs?: readonly { key: string }[]; tower?: boolean; /** sb put it away: no pi runs it. */ put?: Put }
+export const putFacts = (put: Put): Facts => ({ key: put.session, mark: "idle", put });
 /** When what is finished stops being shown; undefined for what is not, for a run that ended without finishing, and for one whose end nobody knows (a server of before). */
 export const over = (r: Pick<Facts, "mark" | "ended" | "endedAt" | "since">) => (r.ended ? r.endedAt && r.endedAt + GONE_MS : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
 /** What he has made of the finishes, the same for the list and the header so that both say the same: `seen`, those he has left behind (a session's key with the time it took that state), and `held`, the one he is on, whose finish was news when he got there and stays so while he is there. */
@@ -132,10 +136,21 @@ const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped",
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
+/** One that sb put away: when it is opened again, and why that takes somebody. */
+function putState(p: Put, at: number): Told {
+	if (p.kind === "closed") return { state: "done", say: m.ade_put_closed(), full: `${m.board_away_done()} · ${whenOf(p.at, at)}` };
+	const time = whenOf(p.until, at), same = (state: State, full: string, say = full): Told => ({ state, say, full });
+	if (p.state === "failed") return same("error", m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? "", command: p.command ?? "" }), STATES.error.word());
+	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(m.board_park_unmet({ why: p.unmet ?? p.why }));
+	if (p.status === "red") return same("line", m.board_park_red(), m.ade_put_room());
+	return p.status === "wake" ? same("wake", m.board_park_waking(), m.board_waking()) : { ...same("wake", m.board_park_until({ why: p.why, time }), m.ade_why_until({ time })), badge: time };
+}
+
 export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {
 	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined || state === "need" ? {} : { since: r.since }), ...more }); // how long it waits is the question's to say
 	const wait = waits.get(r.key);
 	if (wait) return is("need", { ...(wait.since === undefined ? {} : { since: wait.since }), ...(wait.asked ? { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` } : {}) });
+	if (r.put) return putState(r.put, at);
 	if (r.ended) return is("done");
 	if (r.mark === "error") return is("error");
 	if (r.mark === "working") return is("busy");

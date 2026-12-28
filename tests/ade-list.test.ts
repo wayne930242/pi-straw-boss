@@ -7,8 +7,10 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
-import { stateOf } from "../gui/adestate.ts";
+import { putAway, wakeFoot } from "../gui/adeaway.ts";
+import { putFacts, stateOf, waitsOf } from "../gui/adestate.ts";
 import { learn } from "../gui/agent.ts";
+import { whenOf } from "../gui/aderest.ts";
 import { m } from "../gui/sentences.ts";
 import type { Rest } from "../src/rest.ts";
 import { groupUnits as shared } from "../gui/grouping.ts";
@@ -598,4 +600,56 @@ test("ADE-F008: the search box he clicked holds nothing: one that starts to need
 	w.el.all((x) => x.classes.has("ade-go"))[0]!.focus();
 	w.list.draw(net("working"), undefined);
 	assert.equal(group(), 2);
+});
+
+// The mains sb put away (docs/specs/2026-12-26-wait-parking.md, "The list"), in ADE.
+type Away = NonNullable<Net["away"]>;
+const HOUR = 60 * MIN, asleep = (session: string, o: Partial<Away["rows"][number]> = {}): Away["rows"][number] => ({ kind: "parked", state: "waits", session, name: session, project: "Harbor", workspace: "harbor", since: NOW - HOUR, why: `the ${session}`, until: NOW + HOUR, status: "waiting", ...o });
+const ended = (session: string): Away["closed"][number] => ({ kind: "closed", session, name: session, project: "Web", workspace: "web", why: "", at: NOW - HOUR });
+const away = (o: Partial<Away>): Away => ({ rows: [], needs: [], closed: [], room: 0, ...o });
+
+test("those put away are one folded line at the end, with the count and the next wake; opened, by project and the soonest first; the tabs that closed by themselves fold inside it", () => {
+	const net = known({ bases: [base("harbor", [unit("queue", "working")])], away: away({ rows: [asleep("report"), asleep("import", { project: "Orchard", until: NOW + 2 * HOUR }), asleep("export", { until: NOW + 3 * HOUR })], closed: [ended("copy")], next: NOW + HOUR }) });
+	const at = (...flips: string[]) => below(net, { at: NOW, flips: new Set(flips) }), head = `# ${m.board_away({ count: "3" })} (${m.board_away_next({ time: whenOf(NOW + HOUR, NOW) })})`, shut = `${m.board_away_closed({ count: "1" })} [done]`;
+	assert.deepEqual(at(), ["# HARBOR open", "queue [busy]", `${head} shut`]);
+	assert.deepEqual(at("z:away"), ["# HARBOR open", "queue [busy]", `${head} open`, "Harbor", "  report [wake]", "  export [wake]", "Orchard", "  import [wake]", `${shut} shut`]);
+	assert.deepEqual(at("z:away", "z:closed").slice(-2), [`${shut} open`, "  copy [done]"]);
+	assert.deepEqual(below(net, { at: NOW, here: "import" }).slice(2, 3), [`${head} open`], "the one he is on is never folded away");
+	assert.deepEqual(below(net, { at: NOW, query: "exp" }), [`${head}`, "  export [wake]"], "a search goes through the fold");
+	const line = linesOf(net, { ...none, at: NOW, flips: new Set(["z:away"]) }).rows.find((l) => l.name === "report")!;
+	assert.deepEqual([line.say, line.full, line.route], [whenOf(NOW + HOUR, NOW), m.board_park_until({ why: "the report", time: whenOf(NOW + HOUR, NOW) }), { view: "session", ws: "harbor", key: "report" }]);
+	assert.deepEqual(below(known({ bases: [], away: away({ closed: [ended("copy")] }) }), { at: NOW }), [`# ${m.board_away_closed({ count: "1" })} shut`], "with nothing else put away it stands by itself");
+	assert.deepEqual(below(known({ bases: [], away: away({}) }), { at: NOW }), []);
+});
+
+test("one put away that somebody must act on stands in 要你處理: it could not be opened again, its wait can no longer be met, or it waits for his answer", () => {
+	const net = known({ bases: [base("harbor", [unit("queue", "working")])], away: away({ needs: [asleep("a", { state: "failed", status: "failed", error: "no pane", command: "pi --session x" }), asleep("b", { state: "unmet", unmet: "the vendor closed" }), asleep("c", { state: "boss", need: "Which date?" })], rows: [asleep("d", { status: "red" })] }) });
+	const got = listed(net, { at: NOW });
+	assert.deepEqual(got.top.map((l) => [l.name, l.state, l.told]), [["c", "need", "Which date?"], ["a", "error", undefined], ["b", "stopped", m.board_park_unmet({ why: "the vendor closed" })]]);
+	assert.equal(got.need, 3);
+	assert.deepEqual(got.rows.map(say), [`# HARBOR (${above(3)}) open`, "queue [busy]", `# ${m.board_away({ count: "1" })} shut`]);
+	assert.equal(got.top[1]!.full, m.board_park_failed({ error: "no pane", command: "pi --session x" }));
+});
+
+test("a tower's card that one put away raised is its row, once, with the question", () => {
+	const wait = { id: "W1", text: "Which date?", from: "c", raiser: "c", at: NOW - 5 * MIN } as never;
+	const net = known({ bases: [base("harbor", [unit("queue", "working")], { tower: { ...unit("tower"), role: "tower", service: { state: "asleep", localRuns: [], allyRuns: [], memory: { bossWaits: [wait] } } } as never })], away: away({ needs: [asleep("c", { state: "boss", need: "W1 · Which date?" })] }) });
+	assert.deepEqual([...waitsOf(net, NOW).keys()], ["c"]);
+	assert.deepEqual(top(net, { at: NOW }), ["c [need]"]);
+});
+
+test("the foot of one put away says what it waits for and wakes it once, with the words he typed; a refusal is said and lets him press again", async () => {
+	const sent: unknown[] = [], answers = [{ ok: false, status: 409, body: { reason: "is open again" } }, { ok: true, status: 200, body: {} }], post = async (path: string, body: unknown) => (sent.push([path, body]), answers.shift()!);
+	const net = known({ bases: [], away: away({ rows: [asleep("report")], closed: [ended("copy")] }) }), foot = () => wakeFoot(putAway(net, "report")!, { live: true, at: NOW, post }) as unknown as typeof page.body;
+	const [say, box, go] = foot().children as unknown as [HTMLElement, HTMLInputElement, HTMLButtonElement];
+	assert.deepEqual([say.textContent, go.textContent, go.disabled], [stateOf(putFacts(putAway(net, "report")!), new Map(), NOW).full, m.board_wake(), false]);
+	box.value = " go on "; go.click();
+	assert.equal(go.disabled, true, "one press");
+	await new Promise((r) => setTimeout(r));
+	assert.deepEqual([say.textContent, go.disabled, box.value], ["is open again", false, " go on "]);
+	go.click();
+	await new Promise((r) => setTimeout(r));
+	assert.deepEqual([sent, go.disabled, go.textContent], [[["board/wake", { session: "report", text: "go on" }], ["board/wake", { session: "report", text: "go on" }]], true, m.board_waking()]);
+	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
+	assert.deepEqual([other.children.at(-1)!.textContent, (other.children.at(-1) as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
 });

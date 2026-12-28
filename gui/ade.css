@@ -42,6 +42,11 @@ html[data-mode="ade"] .ade-row:is([data-word="idle"], [data-word="done"], [data-
 html[data-mode="ade"] .ade-line { grid-area: 1 / 4; display: flex; min-width: 0; max-width: 140px; margin-left: 10px; color: var(--dim); font: 12px var(--sans); white-space: nowrap; }
 html[data-mode="ade"] .ade-word { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
 html[data-mode="ade"] :is(.ade-rows .ade-row:not([data-kind="project"]), .ade-top .ade-row[data-sub]) .ade-word:not(:empty) { padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--ade-state) 16%, transparent); color: var(--text); line-height: 18px; font-variant-numeric: tabular-nums; }
+html[data-mode="ade"] .ade-row[data-kind="label"] > .ade-go { grid-column: 2 / -1; padding: 0; color: var(--dim); font-size: 12px; cursor: default; }
+html[data-mode="ade"] .cmp-bar:has(.ade-wake) { text-align: left; }
+html[data-mode="ade"] .ade-wake { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html[data-mode="ade"] .ade-wake > span { flex: 1 0 100%; overflow-wrap: anywhere; }
+html[data-mode="ade"] .ade-wake > input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--text); font: 13px var(--sans); }
 html[data-mode="ade"] .ade-kids { flex: none; order: -1; font-variant-numeric: tabular-nums; }
 html[data-mode="ade"] .ade-kids:not(:empty) { margin-right: 8px; }
 html[data-mode="ade"] .ade-time { display: none; }
@@ -300,7 +305,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-rows { grid-area: 2 / 1; padding: 0 12px; }
 	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
 	html[data-mode="ade"] .ade-find { grid-area: 4 / 1; padding: 8px 12px 0; }
-	html[data-mode="ade"] .ade-search { height: 44px; font-size: 16px; }
+	html[data-mode="ade"] :is(.ade-search, .ade-wake > input) { height: 44px; font-size: 16px; }
 	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
 	/* A row's arrow and icon are one target of 44 by 44. */
