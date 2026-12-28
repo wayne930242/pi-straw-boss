@@ -1,5 +1,6 @@
 import { type HerdrRun, type HerdrApi, type HerdrCall, HerdrError, type Sleep, type Place, type Workspace, type Pane, type HerdrTab, STANDIN_AGENT, STANDIN_SOURCE } from "./herdrmodel.ts";
 export * from "./herdrmodel.ts";
+import { where } from "./where.ts";
 import { execFileExe } from "./exe.mjs";
 import { readFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -153,7 +154,7 @@ function metadata(args: string[]): { method: string; params: Record<string, unkn
  * loaded machine turns into seconds, and these are the calls every session makes as it starts and on its timers. Every other command still goes to `run`.
  * A request that fails rejects with Herdr's own error (a HerdrError with its code); nothing falls back to the CLI.
  */
-export const socketRun = (run: HerdrRun, call: HerdrCall, pane = process.env.HERDR_PANE_ID): HerdrRun => async (args, timeoutMs) => {
+export const socketRun = (run: HerdrRun, call: HerdrCall, pane = where(process.env).paneId): HerdrRun => async (args, timeoutMs) => {
 	const request = listing(args) ?? current(args, pane) ?? metadata(args);
 	return request ? JSON.stringify({ result: await call(request.method, request.params, timeoutMs) }) : run(args, timeoutMs);
 };

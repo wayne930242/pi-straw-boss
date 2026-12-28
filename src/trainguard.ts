@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
@@ -846,7 +847,8 @@ export function registerTrainSigns(kit: Kit, roles: Pick<Roles, "trainOf">): voi
 	const { s, cfg } = kit;
 	(kit.pi as unknown as { on(event: string, handler: (event: unknown, ctx: { sessionManager: { getBranch(): readonly unknown[]; getSessionFile(): string | undefined } }) => unknown): void }).on("session_start", (_event, ctx) => {
 		s.file = ctx.sessionManager.getSessionFile();
-		s.trainSign = signsOfTrain(cfg.env, ctx.sessionManager.getBranch(), roles.trainOf({ paneId: cfg.env.HERDR_PANE_ID, tabId: cfg.env.HERDR_TAB_ID, workspaceId: cfg.env.HERDR_WORKSPACE_ID }));
+		const { paneId, tabId, workspaceId } = where(cfg.env);
+		s.trainSign = signsOfTrain(cfg.env, ctx.sessionManager.getBranch(), roles.trainOf({ paneId, tabId, workspaceId }));
 	});
 }
 

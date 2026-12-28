@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { autoSummary, clock } from "./autostate.ts";
 import { asBoss } from "./autoscope.ts";
@@ -26,7 +27,7 @@ export const beforeLines = (b: Before): string[] => [
 ];
 
 export function createBossAuto({ pi, cfg, s, guiDir, me, tell }: Kit, server: ServerLook | undefined, collect?: AutoCollect) {
-	const who = () => ({ name: pi.getSessionName() || s.ownName || me().slice(0, 8) || "a session", session: me(), pane: cfg.env.HERDR_PANE_ID, pid: process.pid });
+	const who = () => ({ name: pi.getSessionName() || s.ownName || me().slice(0, 8) || "a session", session: me(), pane: where(cfg.env).paneId, pid: process.pid });
 	/** The list of the last period stands in his terminal now, so the server carries nothing of it on to the next one; one that is not told so carries it, and he reads it twice. */
 	const printed = (ctx: ExtensionCommandContext, until: unknown) => { if (ctx.hasUI && !s.remoteOrigin && until) void server?.ask({ cmd: "auto-printed", until }, { start: "never" }).catch(() => undefined); };
 	const show = (ctx: ExtensionCommandContext): void => {

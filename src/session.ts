@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { where } from "./where.ts";
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import type { Briefing } from "./briefing.ts";
 import type { Control } from "./closemain.ts";
@@ -177,7 +178,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// Subagents a Herdr restart brought back as plain pi sessions are closed, and this session is asked to resume them (restored.ts).
 		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => steerKept(pi, { customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 		// A subagent whose own pi died while this session lives is revived from its session file, and its result brought here (childrevive.ts).
-		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => env.HERDR_PANE_ID, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => steerKept(pi, { customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
+		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => where(env).paneId, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => steerKept(pi, { customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
 		// A session a tower revived picks up the subagents it launched before it died (inherit.ts), at its claim and at every start after (a /reload), until none is left to watch.
 		startInherit = () => {
 			if (inherits || s.isTower || hostOwnsRuns()) return;
@@ -445,9 +446,10 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
 		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.
-		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && env.HERDR_PANE_ID) {
+		const { paneId } = where(env);
+		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && paneId) {
 			// A herdr or sh that is not found throws; the shutdown goes on (the GUI is released below), and the pane is left open with the reason on stderr.
-			try { (terminal ?? herdrAfterExit(cfg)).closePaneAfterExit(process.pid, env.HERDR_PANE_ID); } catch (error) { process.stderr.write(`straw-boss: the pane was not closed: ${(error as Error).message}\n`); }
+			try { (terminal ?? herdrAfterExit(cfg)).closePaneAfterExit(process.pid, paneId); } catch (error) { process.stderr.write(`straw-boss: the pane was not closed: ${(error as Error).message}\n`); }
 		}
 		s.dashboard?.stop();
 		s.dashboard = undefined;

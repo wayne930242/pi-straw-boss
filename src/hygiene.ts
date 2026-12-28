@@ -1,9 +1,11 @@
+import { where } from "./where.ts";
 import { execFileExe } from "./exe.mjs";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { stateDirOf } from "./server/paths.ts";
-import { herdrRun, panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
+import { hostFor } from "./hostpick.ts";
+import { panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
 import { resultProcesses } from "./terminal/herdr-processes.ts";
 import { type Cwd, readCwds } from "./procs/cwd.ts";
 import { type Holder, parseWorktreeList, refusal, removeTargets } from "./procs/guard.ts";
@@ -99,7 +101,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 	const call = deps.call ?? ((request) => callServer(env, request)), now = deps.now ?? Date.now, exists = deps.exists ?? existsSync, real = deps.real ?? physical;
 	const table = deps.table ?? (() => readTable()), cwdsOf = deps.cwds ?? ((pids) => readCwds(pids)), markersOf = deps.markers ?? ((pids) => readOwners(pids));
 	const git = deps.git ?? runGit, cli = deps.cli ?? cliCommand;
-	const herdr: HerdrRun = herdrRun;
+	const herdr = hostFor("cli");
 	const idleShells = deps.idleShells ?? ((workspace: string) => idleShellPids(herdr, workspace));
 	const workspacesOf = deps.workspaces ?? (() => herdrWorkspaces(herdr)), terminalOf = deps.terminalOf ?? (async (pane) => (await herdrPanes(herdr)).find((p) => p.pane_id === pane)?.terminal_id);
 	const every = deps.every ?? ((fn, ms) => {
@@ -127,7 +129,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 		if (/[$`*?[]/.test(word)) throw new Error(`the target ${JSON.stringify(word)} is not a literal checkout; name the checkout literally (or use worktree_remove)`);
 		if (via === "herdr" && !target) {
 			// `herdr worktree remove` without `--workspace` takes the workspace of the caller.
-			target = env.HERDR_WORKSPACE_ID?.trim() ?? "";
+			target = where(env).workspaceId?.trim() ?? "";
 			if (!target) throw new Error("herdr worktree remove without --workspace takes the caller's workspace, which this pi does not know: name it with --workspace");
 		}
 		if (via !== "herdr") {
@@ -241,7 +243,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 				if (env[OWNER_KEY] === id) delete env[OWNER_KEY];
 				return;
 			}
-			const pane = env.HERDR_PANE_ID, self: Self = { cwd: ctx.cwd, notify };
+			const pane = where(env).paneId, self: Self = { cwd: ctx.cwd, notify };
 			try { self.file = ctx.sessionManager?.getSessionFile?.(); } catch { /* no session file */ }
 			current = { self, pane };
 			if (subagentId || isTrain) enlist();

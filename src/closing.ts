@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { spawn } from "node:child_process";
 import { resolveExe } from "./exe.mjs";
 import { report } from "./herdr.ts";
@@ -40,7 +41,7 @@ export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unkn
 		const out = Promise.race([Promise.resolve().then(() => (normal ? undefined : closeout?.())).catch(() => {}), cfg.sleep(CLOSEOUT_MS)]);
 		void out.then(() => {
 			if (close !== s.closing) return;
-			const pane = cfg.env.HERDR_PANE_ID, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
+			const pane = where(cfg.env).paneId, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);
 		}).then(() => setTimeout(() => {
 			if (close !== s.closing || !s.quit) return;

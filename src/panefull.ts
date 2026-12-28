@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerChild, registerPane, sessionConfig } from "./panesession.ts";
 import { registerDeliverySeen } from "./deliveryseen.ts";
@@ -85,7 +86,7 @@ export function createStrawBoss(deps: Deps = {}) {
 	const cfg = sessionConfig(deps), { env, run, now } = cfg;
 	return function strawBoss(pi: ExtensionAPI): void {
 		if (env.PI_SUBAGENT_ID) registerChild(pi, cfg);
-		if (!env.HERDR_PANE_ID) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
+		if (!where(env).paneId) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		if (env.PI_SUBAGENT_ID) return;
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);

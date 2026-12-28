@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,9 +18,8 @@ import { openBrowser } from "./openbrowser.ts";
 import { VERSION } from "./server/version.ts";
 import { copyText } from "./pairing.ts";
 import type { Ask } from "./host.ts";
-import { herdrApi, herdrCall, herdrRun, herdrWorld, socketRun, worldOf } from "./herdr.ts";
+import { hostFor } from "./hostpick.ts";
 import { slotOf } from "./server/record.ts";
-import { herdrEvents, herdrWatch } from "./server-watch.ts";
 import { registerDelegated } from "./workercap.ts";
 import { type Config, createKit, type Deps, type Kit } from "./state.ts";
 import { registerTrust } from "./trust/ask.ts";
@@ -45,9 +45,9 @@ const ADOPT_MS = 2_000;
 const INTEGRATION_MS = 20_000;
 const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 
-export function sessionConfig({ rotation, run: given, world: reading, api = herdrApi(), call = herdrCall(), copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, watch = herdrWatch(), stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, events = herdrEvents(), detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = given ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs }: Deps = {}): Config {
-	// A run that is not injected is the real CLI, with its listings over the socket; an injected one answers everything itself, listings included.
-	const run = given ?? socketRun(herdrRun, call), world = reading ?? (given ? worldOf(given) : herdrWorld(call));
+export function sessionConfig(deps: Deps = {}): Config {
+	const { run, world, api, call, watch, events } = hostFor(deps);
+	const { rotation, copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = deps.run ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs } = deps;
 	return { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs };
 }
 
@@ -67,7 +67,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	s.autoOn = auto.on;
 	registerTrust(pi, kit, undefined, auto.trust);
 	interceptUi(pi, auto);
-	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
+	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, where(env).paneId, "turn-only").takeSubmit : undefined;
 	const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 	return { retry, bridge, auto, priorityProof };
 }
@@ -77,7 +77,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const { env } = cfg, id = env.PI_SUBAGENT_ID;
 	if (!id) throw new Error("A child needs PI_SUBAGENT_ID");
 	const kit = createKit(pi, cfg), { guiDir } = kit;
-	if (env.HERDR_PANE_ID || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
+	if (where(env).paneId || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
 	if (!env.STRAW_BOSS_RUN_NONCE) {
 		registerChildPool(kit);registerTicketClaims(kit);
@@ -87,7 +87,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 			return (reply?.answer as {text?:string}|undefined)?.text;
 		});
 	}
-	if (!env.HERDR_PANE_ID) return;
+	if (!where(env).paneId) return;
 	const { auto, priorityProof } = registerPane(kit);
 	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });
 	registerDoctor(pi, { env, role: () => "child", tell: kit.tell });

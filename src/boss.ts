@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { where } from "./where.ts";
 import { boardCommand } from "./boardcmd.ts";
 import { waitingForBoss } from './parkboss.ts';
 import { changePark } from './roles.ts';
@@ -39,7 +40,7 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 	const { pi, cfg, s, guiDir, tell } = kit;
 	const auto = createBossAuto(kit, server, collect), focus = async (tab: string) => void (await (terminal ?? herdrOperations(cfg)).focusTab(tab));
 	// A boss event sent from here records who sent it (auto mode lists the requester of what it acted on; §2).
-	const sender = () => ({ session: kit.me?.(), pane: cfg.env?.HERDR_PANE_ID, pid: process.pid });
+	const sender = () => ({ session: kit.me?.(), pane: where(cfg.env ?? {}).paneId, pid: process.pid });
 	// D15: `/boss tower <prompt>` ensures the tower as a bare `/boss tower` does, then posts the prompt as a `boss` event, the way the GUI's composer does. Nothing is typed anywhere and focus stays.
 	const handToTower = async (prompt: string, answers?: string) => {
 		if (!server || !towerRunsEnabled(guiDir)) return tell("/boss tower <prompt> needs the tower runs (towerRuns.enabled in the state directory's config.json): the tower is a resident session now, so open it with /boss tower and write to it there.", "warning");

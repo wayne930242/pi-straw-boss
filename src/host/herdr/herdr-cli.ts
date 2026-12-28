@@ -4,6 +4,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 import { Deadline } from "@weihung1017/maestro/core/deadline";
 import { gitEnvironment } from "@weihung1017/maestro/core/git-environment";
+import { where } from "../../where.ts";
 import { resolveExe } from "../../exe.mjs";
 
 /** The herdr program by its full path (`HERDR_BIN_PATH`, else PATH), as sb starts every program; a bare name is never started. */
@@ -57,7 +58,7 @@ export function isHerdrAvailable(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	if (env.HERDR_ENV !== "1") return false;
+	if (!where(env).herdrEnv) return false;
 	const names = herdrExecutableNames(platform);
 	const windows = platform === "win32";
 	// An empty POSIX entry means the current directory and spawn honours it, so

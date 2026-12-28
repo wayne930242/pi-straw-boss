@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -192,7 +193,7 @@ export interface GateDeps {
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
-	const boss = recordTopicInput(pi, guiDir, cfg.env?.HERDR_PANE_ID, 'quotes', () => s.command?.held() ? cfg.now() : undefined);
+	const boss = recordTopicInput(pi, guiDir, where(cfg.env ?? {}).paneId, 'quotes', () => s.command?.held() ? cfg.now() : undefined);
 	pi.on("before_agent_start", e => {
 		const text = e.messageType === "user" ? boss.takeQueued(e.prompt) : undefined;
 		return s.command?.start(text, e.messageType === "custom" ? e.message : undefined);
