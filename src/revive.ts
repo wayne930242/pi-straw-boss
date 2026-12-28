@@ -271,7 +271,8 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file), own = inCore(record.pane);
 		const here = ps.coreRows?.find(r => r.pane === record.pane);
-		const twin = ps.coreRows?.find(r => r !== here && sameSession(r, file, session));
+		// A stuck copy cannot restart itself. Only its own main can ask for an in-place restore.
+		const twin = ps.coreRows?.find(r => r !== here && (own || ps.coreRead !== "ok" || r.state !== "stuck") && sameSession(r, file, session));
 		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) || twin?.state === "ending" ? "waiting"
 			: twin ? "running" : !own ? undefined : !here ? "ended"
 			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";

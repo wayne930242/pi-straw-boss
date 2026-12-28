@@ -239,6 +239,13 @@ test("resume id on a different core pane also wins, even with --agent-dir", asyn
 	assert.equal(await f.look(), "live");
 });
 
+test("an old stuck row does not hide a Herdr crash, but it still holds while core is away", async t => {
+	const f = await fixture(t); f.record(f.file, "wA:p7"); f.row.state = "stuck";
+	assert.equal(await f.look(), "dead");
+	await f.server.away(); assert.equal(await f.look(), "restoring");
+	await assert.rejects(f.revive(), /restoring/);
+});
+
 for (const kind of ["exit", "balance", "cli", "async", "resize"]) test(`core id cannot reach Herdr: ${kind}`, async () => {
 	const saved = process.env;
 	try {
