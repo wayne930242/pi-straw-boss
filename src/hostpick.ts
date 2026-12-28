@@ -15,7 +15,8 @@ import { coreSettings } from "./sbcore/config.ts";
 import { coreClient } from "./sbcore/client.ts";
 import { routeCore } from "./sbcore/router.ts";
 import { paneRows } from "./sbcore/facts.ts";
-import { orcaContext } from "./where.ts";
+import { orcaContext, where } from "./where.ts";
+import type { CoreProvider } from "./sbcore/surface.ts";
 
 type Access = Pick<Deps, "run" | "world" | "api" | "call" | "watch" | "events">;
 
@@ -26,12 +27,13 @@ export const worldFor = (d: Pick<Access, "run" | "world">, call: HerdrCall) => d
 interface Workers {
 	HerdrSurfaceProvider: typeof HerdrSurfaceProvider;
 	OrcaProvider: typeof OrcaProvider;
+	CoreProvider: typeof CoreProvider;
 	createPiScriptShellResolver: typeof createPiScriptShellResolver;
 	herdrMarkerWriter: typeof herdrMarkerWriter;
 	herdrMarkerSessionReader: typeof herdrMarkerSessionReader;
 }
 
-type Options = Access & Pick<Deps, "env" | "stateDir"> & { socket?: string };
+type Options = Access & Pick<Deps, "env" | "stateDir"> & { socket?: string; coreWorkers?: boolean };
 /** Core is opt-in. The base transport stays intact when there is nothing to route. */
 export function hostFor(d: { workers: Workers }): ReturnType<typeof workerHost>;
 export function hostFor(d: "cli"): typeof herdrRun;
@@ -47,7 +49,7 @@ export function hostFor(d: Options | { workers: Workers } | "cli" = {}): Require
 	const settings = coreSettings(d);
 	if (!settings || d.run?.core) return base;
 	const router = routeCore(base, coreClient(settings.home), {
-		self: settings.self, splits: false, herdrSocket: d.socket ?? (d.env ?? process.env).HERDR_SOCKET_PATH,
+		self: settings.self, splits: !!d.coreWorkers, herdrSocket: d.socket ?? (d.env ?? process.env).HERDR_SOCKET_PATH,
 		get newMains() { return !!coreSettings(d)?.newMains; },
 	});
 	const world = d.world ? async (tabsOf?: string) => {
@@ -58,10 +60,11 @@ export function hostFor(d: Options | { workers: Workers } | "cli" = {}): Require
 }
 
 // Adapted from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
-function workerHost({ HerdrSurfaceProvider, OrcaProvider, createPiScriptShellResolver, herdrMarkerWriter, herdrMarkerSessionReader }: Workers) {
+function workerHost({ HerdrSurfaceProvider, OrcaProvider, CoreProvider, createPiScriptShellResolver, herdrMarkerWriter, herdrMarkerSessionReader }: Workers) {
 	// Maestro retains the owner on /reload but calls the new binding for each launch. Cancellation needs that same owner.
 	const OWNER = Symbol.for("pi-straw-boss/orca-owner/v1");
-	const owners = globalThis as typeof globalThis & { [OWNER]?: OrcaProvider };
+	const CORE = Symbol.for("pi-straw-boss/core-owner/v1");
+	const owners = globalThis as typeof globalThis & { [OWNER]?: OrcaProvider; [CORE]?: CoreProvider };
 	function registerOrcaQuit(pi: ExtensionAPI) {
 		const stop = owners[OWNER]?.stopLinks; // A retired API cannot stop a new owner.
 		if (stop) pi.on("session_shutdown", event => { if (event.reason === "quit") stop(); });
@@ -83,9 +86,14 @@ function workerHost({ HerdrSurfaceProvider, OrcaProvider, createPiScriptShellRes
 		resolve: resolveHerdrBinding,
 		createProvider(binding, paneConfig, resolveScriptShell) {
 			owners[OWNER]?.stopLinks?.(); // An owner from before this feature may still occupy the global slot.
-			const context = orcaContext();
-			if (context) return owners[OWNER] = new OrcaProvider(context, paneConfig.maxPerTab);
+			delete owners[CORE];
+			const at = where(process.env);
+			if (at.host.kind === "orca") return owners[OWNER] = new OrcaProvider(at.host.context, paneConfig.maxPerTab);
 			delete owners[OWNER];
+			if (at.host.kind === "core") {
+				const { run, call } = hostFor({ coreWorkers: true });
+				return owners[CORE] = new CoreProvider(at.sbPane!, run.core!, call);
+			}
 			return createHerdrProvider(binding, paneConfig, resolveScriptShell);
 		},
 		createLaunchProvider(snapshot) {
@@ -96,10 +104,10 @@ function workerHost({ HerdrSurfaceProvider, OrcaProvider, createPiScriptShellRes
 				return owners[OWNER];
 			}
 			if (context) throw new Error("Restart Pi to switch the terminal host to Orca");
-			return createLaunchSurfaceProvider(snapshot);
+			return owners[CORE] ?? createLaunchSurfaceProvider(snapshot);
 		},
 		markers() {
-			if (owners[OWNER] || orcaContext()) return undefined;
+			if (owners[OWNER] || owners[CORE] || orcaContext() || where(process.env).host.kind === "core") return undefined;
 			const path = process.env.HERDR_SOCKET_PATH;
 			return path ? { write: herdrMarkerWriter(path), readSession: herdrMarkerSessionReader(path) } : undefined;
 		},

@@ -25,10 +25,11 @@ function tokens(s: Session) {
 }
 export function asPane(s: Session): Pane {
 	const id = paneId(s.id), t = tokens(s), { tab, group, title, file } = s.labels;
+	const external = s.state === "running" && s.on_loss === "tell" && !file && s.labels.worker;
 	const pi = s.state === "running" && (basename(s.argv[0]!) === "pi" || t[marker] === "live");
 	return {
 		pane_id: id, tab_id: tab || id, workspace_id: group, terminal_id: launch(s), cwd: s.cwd, tokens: t,
-		...(title && { label: title }), ...(pi && { agent: "pi" }), ...(pi && s.status && { agent_status: s.status }),
+		...(title && { label: title }), ...(external && { agent: external }), ...(pi && { agent: "pi" }), ...(pi && s.status && { agent_status: s.status }),
 		...(file && pi && { agent_session: { value: file } }),
 	};
 }

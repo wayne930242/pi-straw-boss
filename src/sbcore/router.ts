@@ -187,9 +187,11 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (method === "pane.run") {
 			if (!r) throw unsupported("pane.run outside a reservation");
 			// The worker provider has both paths before launch. Never quote or reparse the script as a shell command.
-			const { script, file } = p;
-			if (p.text !== undefined || typeof script !== "string" || !isAbsolute(script) || typeof file !== "string" || !isAbsolute(file)) throw unsupported(method);
-			await launch(pane, r, { argv: ["/bin/bash", script], file });
+			const { script, file, worker } = p;
+			if (p.text !== undefined || typeof script !== "string" || !isAbsolute(script)) throw unsupported(method);
+			if (worker === "codex" || worker === "agy") r.labels.worker = worker;
+			else if (typeof file !== "string" || !isAbsolute(file)) throw unsupported(method);
+			await launch(pane, r, { argv: ["/bin/bash", script], ...(typeof file === "string" && { file }) });
 			return {};
 		}
 		if (method === "pane.restore") {
@@ -213,7 +215,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (!visible(s)) throw missing(pane);
 		const row = asPane(s);
 		if (method === "pane.current" || method === "pane.get") return { pane: row };
-		if (method === "pane.split" && options.splits === false) throw unsupported(method);
+		if (method === "pane.split" && (options.splits === false || partial(list) || s.state !== "running")) throw unsupported(method);
 		if (method === "pane.split") return reserve(p.args as string[], row.workspace_id!, row.tab_id);
 		if (method === "pane.layout") {
 			const [width, height] = s.size ?? [120, 40];
@@ -230,7 +232,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			if (method === "pane.read") return { read: { text: (await core.request({ op: "read", id }, ms)).text!.join("\n") } };
 			if (method === "agent.prompt") {
 				if (typeof p.text !== "string") throw unsupported(method);
-				if (!row.agent) throw new HerdrError("agent_not_found", "agent_not_found");
+				if (row.agent !== "pi") throw new HerdrError("agent_not_found", "agent_not_found");
 				if (s.status === "blocked") throw new HerdrError("agent_blocked", "agent_blocked");
 				return await core.request({ op: "input", id, text: p.text, enter: true }, ms);
 			}

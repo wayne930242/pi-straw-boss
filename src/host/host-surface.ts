@@ -3,8 +3,9 @@ import { createPiScriptShellResolver } from "@weihung1017/maestro/adapters/pi/sc
 import { hostFor } from "../hostpick.ts";
 import { HerdrSurfaceProvider } from "./herdr/herdr-surface-provider.ts";
 import { herdrMarkerWriter, herdrMarkerSessionReader } from "./marker-transport.ts";
+import { CoreProvider } from "../sbcore/surface.ts";
 import { OrcaProvider } from "./orca.ts";
 
 export const { hostSurfaceBinding, registerOrcaQuit, resolveHerdrBinding, createHerdrProvider, createLaunchSurfaceProvider } = hostFor({
-	workers: { HerdrSurfaceProvider, OrcaProvider, createPiScriptShellResolver, herdrMarkerWriter, herdrMarkerSessionReader },
+	workers: { HerdrSurfaceProvider, OrcaProvider, CoreProvider, createPiScriptShellResolver, herdrMarkerWriter, herdrMarkerSessionReader },
 });
