@@ -129,7 +129,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 		items.replaceChildren();
 		step(true);
 		document.addEventListener("pointerdown", away, true);
-		if (by === more) find.focus(); // a phone's keyboard would cover the list before he saw it
+		(by === more ? find : by).focus(); // off the message box on a phone, whose keyboard would cover the list before he saw it
 		void search();
 	};
 	[more.onclick, slash.onclick, find.oninput] = [open(more), open(slash), () => void search()];

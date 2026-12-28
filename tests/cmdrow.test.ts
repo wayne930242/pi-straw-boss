@@ -443,3 +443,18 @@ test("收鍵盤 takes the focus off the box, which keeps it until the press land
 	hide.click();
 	assert.deepEqual([hide.textContent, held, blurred], [m.ade_hide_keyboard(), true, 1]);
 });
+
+test("a press on / or ＋ leaves the focus in the box until it lands: ADE hides / over an empty box that has no focus, and the press with it", async () => {
+	const w = mounted();
+	await w.wait();
+	const slash = w.at("cmd-slash")[0]!;
+	for (const b of [slash, w.at("cmp-attach")[0]!]) {
+		let held = false;
+		(b as unknown as { onpointerdown(e: object): void }).onpointerdown({ preventDefault: () => (held = true) });
+		assert.ok(held);
+	}
+	w.box.focus();
+	slash.click();
+	assert.equal(w.at("cmd-list")[0]!.hidden, false);
+	assert.equal(document.activeElement, slash, "then the keyboard gives its room to the list");
+});
