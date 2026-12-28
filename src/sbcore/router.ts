@@ -272,15 +272,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		}
 	}
 	const target = (method: string, p: Record<string, unknown>) => p.pane_id ?? p.tab_id ?? p.target ?? (method === "pane.current" ? p.caller_pane_id ?? (options.self && paneId(options.self)) : undefined);
-	async function guardView(method: string, id: unknown) {
-		if (!options.bin || !id || !/^(?:agent\.(prompt|start)|pane\.(run|send_text|send_input|send_keys))$/.test(method)) return;
-		const { result } = JSON.parse(await base.run(["pane", "list"])) as { result: { panes: Pane[] } };
-		if (result.panes.some(p => p.pane_id === id && p.tokens?.sb_view)) throw unsupported("typing into a viewer");
-	}
 	const call: HerdrCall = async (method, p, ms) => {
 		const id = target(method, p);
 		if (inCore(id)) return dispatch(method, id, p, ms);
-		await guardView(method, id);
 		const reply = await base.call(method, p, ms);
 		if (method === "session.snapshot") {
 			const r = reply as { snapshot: Rows };
@@ -291,7 +285,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const api: HerdrApi = async (method, p) => {
 		const id = target(method, p);
 		if (inCore(id)) await call(method, p);
-		else { await guardView(method, id); await base.api(method, p); }
+		else await base.api(method, p);
 	};
 	const run: HerdrRun = async (args, ms) => {
 		const [group, cmd, arg, ...rest] = args, ws = flag(args, "--workspace");
@@ -302,9 +296,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (group === "tab" && cmd === "create" && (flag(args, "--sb-resume-id") || options.newMains) && pairs(args, "--env").STRAW_BOSS_ROLE === "main") return out(reserve(args, ws!));
 		const method = `${group}.${cmd?.replaceAll("-", "_")}`;
 		const id = method === "pane.current" ? options.self && paneId(options.self) : method === "agent.start" || method === "pane.process_info" ? flag(args, "--pane") : arg;
-		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) {
-			await guardView(method, id); return base.run(args, ms);
-		}
+		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) return base.run(args, ms);
 		const tokens: Record<string, string | null> = pairs(rest, "--token");
 		rest.forEach((v, i) => { if (v === "--clear-token") tokens[rest[i + 1]!] = null; });
 		const reply = await dispatch(method, id, { args: method === "agent.start" ? args.slice(args.indexOf("--") + 1) : args,

@@ -50,6 +50,16 @@ test("broker and pane reads share the five-second pause after a timeout", async 
 	clock.advance(5000); await panes(h.run); assert.equal(calls, 3);
 });
 
+test("a Herdr send does not need a pane list with the core trial configured", async t => {
+	const f = await fixture(t, fakeCore);
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd, newAgents: "herdr" } }));
+	const calls: string[][] = [], { run } = hostFor({ stateDir: f.cwd, run: async args => {
+		calls.push(args); if (args[1] === "list") throw new Error("list unavailable"); return "{}";
+	} });
+	const send = ["pane", "send-text", "wA:p1", "hello"];
+	await run(send); assert.deepEqual(calls, [send]);
+});
+
 test("hostFor routes calls, snapshots, CLI lists and events, reserving only new mains in core when enabled", async t => {
 	const f = await fixture(t, fakeCore);
 	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd, newAgents: "core" } }));

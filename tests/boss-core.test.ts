@@ -61,7 +61,6 @@ test("one view per new core main; closing only the view lasts across looks", asy
 	assert.equal(v.workspace_id, "wA"); assert.equal(f.h.tabs.find(tab => tab.tab_id === v.tab_id)?.label, "Build");
 	assert.match(f.h.typed[0]!.text, new RegExp(`attach ${id}`));
 	assert.ok(!(await panes(f.run)).some(p => p.pane_id === v.pane_id));
-	await assert.rejects(f.run(["pane", "run", v.pane_id, "echo no"]), /viewer/);
 	await f.h.runFor("")(["pane", "close", v.pane_id]);
 	assert.equal((await f.row(pane)).state, "running"); await panes(f.run); assert.equal(views().length, 0);
 	await f.a.command(`core show ${id}`); await f.a.command(`core show ${id}`); assert.equal(views().length, 1);
