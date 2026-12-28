@@ -80,7 +80,8 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 		try {
 			const done = await d.reopen!(workspace, { session: row.session, reason: line(`sb itself: ${text}`).slice(0, 300), result: { key: row.key!, text } });
 			d.log("main-reopened", { workspace, session: row.session });
-			d.notice(workspace, `main_reopened: ${rowName(row)} died, and sb itself reopened the same session in tab ${done.tab}, because a result waited for it: ${text}. It gets the result there. Nothing to decide: do not revive or replace it.`, `main_reopened:${row.key}`);
+			const queued = d.notice(workspace, `main_reopened: ${rowName(row)} died, and sb itself reopened the same session in tab ${done.tab}, because a result waited for it: ${text}. It gets the result there. Nothing to decide: do not revive or replace it.`, `main_reopened:${row.key}`);
+			if (!queued) d.log("main-reopened-untold", { workspace, session: row.session }); // its queue is full or holds the notice
 		} catch (cause) {
 			if (cause instanceof ReviveBusy) return; // another tower is at it: the next look sees what became of it
 			const why = (cause as Error).message;

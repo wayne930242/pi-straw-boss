@@ -40,14 +40,14 @@ function sweeps() {
 	for (const dir of [stateDir, sessions, checkout]) mkdirSync(dir, { recursive: true });
 	const herdr = new FakeHerdr(), notices: { text: string; key: string }[] = [], logs: string[] = [], asked: string[] = [], reopened: ReviveRequest[] = [];
 	const w = {
-		now: Date.parse("2026-12-28T13:30:00Z"), recovering: false, listed: [] as { id: string }[],
+		now: Date.parse("2026-12-28T13:30:00Z"), recovering: false, /** The tower's queue takes a notice; a full or a held one does not. */ takes: true, listed: [] as { id: string }[],
 		/** What pi-todo-monitor answers; undefined is "unknown", or a package without the function. */
 		results: (async () => [ended()]) as (session: string) => Promise<MonitorResult[] | undefined>,
 		open: (async (request) => ({ tab: "wA:t100", pane: "wA:p101", main: request.session, file: "" })) as (request: ReviveRequest) => Promise<Revived>,
 	};
 	const watch = createDeadWatch({
 		stateDir, run: herdr.runFor("none"), now: () => w.now, sessions: async () => w.listed as never, root: sessions, recovering: () => w.recovering,
-		workspaces: async () => [{ workspace: "wA", checkout }], notice: (_ws, text, key) => !!notices.push({ text, key }), log: (event) => void logs.push(event),
+		workspaces: async () => [{ workspace: "wA", checkout }], notice: (_ws, text, key) => w.takes && !!notices.push({ text, key }), log: (event) => void logs.push(event),
 		results: (session) => (asked.push(session), w.results(session)),
 		reopen: async (workspace, request) => (assert.equal(workspace, "wA"), reopened.push(request), w.open(request)),
 	});
@@ -77,6 +77,17 @@ test("a dead main with a finished monitor is reopened by the sweep, once, after 
 	w.now += MIN;
 	await w.sweep();
 	assert.deepEqual([w.reopened.length, w.notices.length, w.asked.length], [1, 1, 1]);
+});
+
+test("a reopen whose notice the tower's queue does not take leaves a line in the log", async () => {
+	for (const takes of [true, false]) {
+		const w = sweeps();
+		w.takes = takes;
+		w.crash();
+		await w.confirm();
+		assert.equal(w.reopened.length, 1);
+		assert.deepEqual(w.logs, takes ? ["main-reopened"] : ["main-reopened", "main-reopened-untold"]);
+	}
 });
 
 test("a monitor that ends hours after the death: today's main_died first, the reopen when the result is there, one question a minute until then", async () => {
