@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utime
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type CarView, coordinatorWord } from "../src/train/cars.ts";
+import { gateDeps, runGate } from "../src/server/traingate.ts";
 import { serverCli } from "../src/server/version.ts";
 import { acceptanceWord } from "../src/train/spec.ts";
 import { birthOf } from "../src/procs/birth.ts";
@@ -16,6 +17,19 @@ import { CODE, evidence, type Json, result, runCheck, SHA_A, SHA_B, SHA_C, sb } 
 // a run step's MonitorCreate to the gate wrapper in place, and passes a step only on evidence that the model cannot write: the monitor's own stream, git, the disk, and the branch.
 
 afterEach(cleanup);
+
+test("a gated step cannot change kind or return to pending for deletion", async () => {
+	const r = rig({ todo: "ledger" });
+	const id = await r.begin(sb({ kind: "deploy" }, { check: runCheck({ cwd: r.cwd, run: "true", log: join(r.cwd, "deploy.log") }) }));
+	const input: Json = { description: r.describe(id), command: "true", timeout: 300000 };
+	assert.ok((await r.monitor(input)).ok);
+	assert.equal(await runGate(r.frozen(id), gateDeps(process.env, { out: () => {}, signals: () => {}, heavy: () => undefined })), 0);
+	r.wrapperRun(input, id, "deploy", "passed");
+	await refused(r.update(id, "pending"), /gate/);
+	assert.ok((await r.complete(id, result())).ok);
+	await refused(r.update(id, "completed", { sb: { ...r.sbOf(id), kind: "ci", result: result({ outcome: "void", why: "superseded" }) } }), /gate.*kind/);
+	await refused(r.todo({ action: "delete", id }), /never deleted/);
+});
 const word = (car: string | undefined, what: string, where: string) => acceptanceWord({ ...(car === undefined ? {} : { car }), what, where });
 const asRefusal = (reply: Reply) => (assert.equal(reply.ok, false, "the call was blocked"), reply.reason!);
 const refused = async (promise: Promise<Reply>, pattern: RegExp | string) => {
@@ -778,7 +792,7 @@ test("a step without a monitor that holds a lane or target waits for an earlier 
 	assert.equal((await r.update(id, "in_progress", { sb: { ...r.sbOf(id), name: "push again" } })).ok, true);
 	// A target is held apart from a lane.
 	earlier(r, "2026-11-05-b", [stepRow(1, "in_progress", { target: "t1" }, "deploy")]);
-	const dep = await r.create(sb({ kind: "deploy", name: "d" }, { check: check(r), on: { head: SHA_A }, holds: { target: "t1" } }), "d");
+	const dep = await r.create(sb({ kind: "ci", name: "d" }, { check: check(r), on: { head: SHA_A }, holds: { target: "t1" } }), "d");
 	assert.equal(dep.ok, true);
 	await refused(r.update(3, "in_progress"), "sb: step #3 waiting: target t1 (held by 2026-11-05-b); start it when it is free");
 });
