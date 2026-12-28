@@ -22,6 +22,7 @@ interface Server {
 	away(): Promise<void>; back(): Promise<void>; close(): Promise<void>; kill(row: Session): Promise<void>;
 	silence(row: Session): Promise<() => Promise<void>>;
 	delayEnd?(clock: ReturnType<typeof fakeClock>): void;
+	breakExec(): () => void;
 }
 export async function until<T>(check: () => Promise<T | undefined>) {
 	for (let i = 0; i < 500; i++) {
@@ -158,7 +159,10 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		assert.equal((await panes(f.run))[0]?.agent_status, "working");
 		await f.away(); const [cached] = await panes(f.run);
 		assert.equal(cached?.pane_id, f.id); assert.ok(!("agent_status" in cached!));
-		await assert.rejects(f.run(["pane", "close", f.id]));
+		const clock = fakeClock();
+		const jump = { ...clock, now: () => clock.now() + (clock.elapsed() >= 50 ? 3600_000 : 0) };
+		await assert.rejects(herdrOperations(f.host(undefined, f.core, jump).run).closePane(f.id), { code: "timeout" });
+		assert.equal(clock.elapsed(), 10_000);
 		await f.back(); assert.equal((await get(f, f.id)).agent, "pi");
 	});
 	test("a blocked agent, unlike a shell, reports agent_blocked", async t => {
@@ -195,6 +199,34 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		await h.run(["pane", "list"]); await h.call("pane.list", {}, 450); await h.call("session.snapshot", {}, 3000);
 		assert.deepEqual(budgets, [1000, 450, 1000]);
 	});
+	test("a silent core costs one listing per five seconds; a good read or watch cancels the wait", async t => {
+		const f = await main(t), clock = fakeClock(); let calls = 0, silent = false;
+		const h = f.host(undefined, { ...f.core, async list(ms) {
+			calls++;
+			if (silent) throw new HerdrError("timeout", "silent");
+			return f.core.list(ms);
+		} }, clock);
+		await panes(h.run); silent = true; await panes(h.run);
+		clock.advance(4999); await h.call("tab.list", {});
+		assert.equal((await panes(h.run))[0]?.pane_id, f.id); assert.equal(h.coreRead, "stale"); assert.equal(calls, 2);
+		clock.advance(1); await h.call("session.snapshot", {}); assert.equal(calls, 3);
+		silent = false; await get(h, f.id); await panes(h.run); assert.equal(h.coreRead, "ok"); assert.equal(calls, 5);
+		silent = true; await panes(h.run); silent = false;
+		const ready = Promise.withResolvers<void>(), updated = Promise.withResolvers<void>();
+		const stop = h.events(["pane.updated"], e => (e ? updated : ready).resolve());
+		try {
+			await ready.promise; await panes(h.run); assert.equal(h.coreRead, "ok"); assert.equal(calls, 7);
+			silent = true; await panes(h.run); silent = false;
+			await report(f.run, "pane", f.id, { x: "change" }); await updated.promise;
+			await panes(h.run); assert.equal(h.coreRead, "ok"); assert.equal(calls, 9);
+		} finally { stop(); }
+	});
+	test("empty metadata changes neither a reservation's title nor the running pane's", async t => {
+		const f = await make(t), h = f.host(), { paneId: pane_id } = await reserve(h.run, f.cwd);
+		await h.call("pane.report_metadata", { pane_id }); await start(h.run, pane_id);
+		assert.equal((await get(h, pane_id)).label, "work");
+		await h.call("pane.report_metadata", { pane_id }); assert.equal((await get(h, pane_id)).label, "work");
+	});
 	test("one silent holder delays only its own session", async t => {
 		const f = await main(t), { paneId: other } = await reserve(f.run, f.cwd);
 		await start(f.run, other, "other");
@@ -202,13 +234,98 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		try {
 			assert.equal((await f.core.list()).adopting, 1);
 			const h = f.host(); f.h.addPane("wA:p1", "wA:t1");
-			assert.equal((await panes(h.run)).length, 3);
+			assert.equal((await panes(h.run)).length, 3); assert.equal(h.coreRead, "adopting");
+			assert.equal((await h.call("pane.list", {}) as { coreRead: string }).coreRead, "adopting");
 			await assert.rejects(get(h, f.missing), { code: "adopting" });
 			await assert.rejects(h.call("agent.prompt", { target: other, text: "no" }), { code: "detached" });
 			await h.call("agent.prompt", { target: f.id, text: "yes" });
 			await f.received(f.id, "\x1b[200~yes\x1b[201~\r");
 			await h.run(["pane", "close", f.id]); assert.equal((await f.row(f.id)).state, "ended");
 		} finally { await resume(); }
+	});
+	test("close retries its very first list through a one-second restart and observes exit", async t => {
+		const f = await main(t), clock = fakeClock(); await f.away(); let away = true;
+		const h = f.host(undefined, { ...f.core, async list(ms) {
+			if (away && clock.elapsed() >= 1000) { await f.back(); away = false; }
+			return f.core.list(ms);
+		} }, clock);
+		await herdrOperations(h.run).closePane(f.id); assert.equal((await f.row(f.id)).state, "ended");
+	});
+	test("an end that loses the holder after withdrawal still waits for exit", async t => {
+		const f = await main(t), h = f.host(undefined, { ...f.core, async request(q, ms) {
+			const reply = await f.core.request(q, ms);
+			if (q.op === "end") throw new HerdrError("detached", "session not attached");
+			return reply;
+		} });
+		await herdrOperations(h.run).closePane(f.id); assert.equal((await f.row(f.id)).state, "ended");
+	});
+	for (const lost of [false, true]) test(`failed exec after commit, withdrawal ${lost ? "unconfirmed" : "confirmed"}`, async t => {
+		const f = await make(t), clock = fakeClock(), h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (lost && q.op === "end") throw new HerdrError("closed", "withdrawal lost");
+			return f.core.request(q, ms);
+		} }, clock);
+		const { paneId } = await reserve(h.run, f.cwd), repair = f.server.breakExec();
+		try {
+			await assert.rejects(start(h.run, paneId), lost ? { code: "open_unknown" } : { code: "open_withdrawn", message: /exec:/ });
+			const s = await f.row(paneId);
+			if (!lost) { assert.equal(s.state, "ended"); assert.equal(s.resume, null); }
+			await assert.rejects(start(h.run, paneId), { code: lost ? "busy" : "pane_not_found" });
+			await herdrOperations(f.host().run).closePane(paneId);
+		} finally { repair(); }
+		assert.equal((await f.row(paneId)).state, "ended");
+		const next = await reserve(h.run, f.cwd); await start(h.run, next.paneId);
+		assert.deepEqual((await panes(h.run)).map(p => p.pane_id), [next.paneId]);
+	});
+	test("never sent: a failed connect releases the split without blocking its tab", async t => {
+		const f = await main(t), clock = fakeClock(), h = f.host(undefined, f.core, clock), ops = herdrOperations(h.run);
+		const child = await ops.splitPane(f.id, f.cwd); await f.away();
+		await assert.rejects(start(h.run, child, "member"), { code: "not_sent" }); assert.equal(clock.elapsed(), 0);
+		await f.back(); assert.equal((await f.core.list()).sessions.length, 1);
+		await assert.rejects(ops.closePane(child), { code: "pane_not_found" });
+		await assert.rejects(start(h.run, child, "member"), { code: "pane_not_found" });
+		await ops.closeTab(f.id); assert.equal((await f.row(f.id)).state, "ended");
+		await start(h.run, (await reserve(h.run, f.cwd)).paneId, "member");
+	});
+	test("tab close ends every known pane before reporting an uncertain split; only a complete late list clears it", async t => {
+		const f = await main(t), clock = fakeClock(); let missing = false, adopting = 0;
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (missing && q.op === "open") { clock.advance(ms!); throw new HerdrError("closed", "lost before commit"); }
+			return f.core.request(q, ms);
+		}, async list(ms) { return { ...await f.core.list(ms), adopting }; } }, clock);
+		const ops = herdrOperations(h.run), known = await ops.splitPane(f.id, f.cwd), child = await ops.splitPane(f.id, f.cwd);
+		await start(h.run, known, "other"); missing = true;
+		await assert.rejects(start(h.run, child, "member"), { code: "open_unknown" });
+		const failure = await ops.closeTab(f.id).then(() => undefined, (e: HerdrError) => e);
+		assert.deepEqual((await f.core.list()).sessions.map(s => s.state), ["ended", "ended"]);
+		assert.equal(failure?.code, "timeout"); assert.ok(failure.message.includes(child));
+		clock.advance(3600_000); adopting = 1; await panes(h.run);
+		await assert.rejects(start(h.run, child, "member"), { code: "busy" });
+		adopting = 0; await panes(h.run);
+		await assert.rejects(start(h.run, child, "member"), { code: "pane_not_found" });
+	});
+	for (const outage of [0, 1000, 14_000, 16_000, 26_000]) test(`same key through ${outage} ms outage ${outage ? "after" : "before"} commit`, async t => {
+		const f = await make(t), clock = fakeClock(), attempts: string[] = [];
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op !== "open") return f.core.request(q, ms);
+			attempts.push(JSON.stringify(q));
+			if (attempts.length === 1) {
+				if (outage) await f.core.request(q, ms);
+				throw new HerdrError("closed", "lost");
+			}
+			if (clock.elapsed() < outage) throw new HerdrError("not_sent", "away");
+			return f.core.request(q, ms);
+		}, async list(ms) {
+			if (clock.elapsed() < outage) throw new HerdrError("socket_error", "away");
+			return f.core.list(ms);
+		} }, { ...clock, now: () => clock.now() - (clock.elapsed() >= 250 ? 3600_000 : 0) });
+		const { paneId } = await reserve(h.run, f.cwd), opening = start(h.run, paneId), ops = herdrOperations(h.run);
+		if (outage < 15_000) await opening;
+		else { await assert.rejects(opening, { code: "open_unknown" }); assert.equal(clock.elapsed(), 15_000); }
+		assert.equal(new Set(attempts).size, 1); assert.equal((await f.row(paneId)).state, "running");
+		await assert.rejects(start(h.run, paneId), { code: outage < 15_000 ? "pane_not_found" : "busy" });
+		assert.equal((await f.core.list()).sessions.length, 1);
+		if (outage > 25_000) { await assert.rejects(ops.closePane(paneId), { code: "timeout" }); clock.advance(1000); }
+		await ops.closePane(paneId); assert.equal((await f.row(paneId)).state, "ended");
 	});
 	test("a committed open survives a lost reply and a one-second core outage with one owner", async t => {
 		const f = await make(t), clock = fakeClock(), attempts: string[] = []; let back = false;
@@ -226,6 +343,8 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		assert.ok(attempts.length > 2); assert.equal(new Set(attempts).size, 1);
 		assert.equal((await get(h, paneId)).tokens?.sb_open_main, "1");
 		assert.equal((await f.core.list()).sessions.length, 1);
+		await assert.rejects(start(h.run, paneId), { code: "pane_not_found" });
+		await herdrOperations(h.run).closePane(paneId); assert.equal((await f.row(paneId)).state, "ended");
 	});
 	test("an exhausted open is not a refusal: a later close can still collect the agent", async t => {
 		const f = await make(t), clock = fakeClock(); let opens = 0;
@@ -252,10 +371,23 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		} }, clock);
 		const { paneId } = await reserve(h.run, f.cwd);
 		const opening = start(h.run, paneId), closing = herdrOperations(h.run).closePane(paneId);
+		await assert.rejects(start(h.run, paneId), { code: "busy" });
 		const [opened, closed] = await Promise.allSettled([opening, closing]);
 		assert.equal(opened.status, "rejected");
 		assert.equal(opened.reason.code, "open_unknown"); assert.match(opened.reason.message, /outcome unknown/);
+		await assert.rejects(start(h.run, paneId), { code: "pane_not_found" });
 		assert.equal(closed.status, "fulfilled"); assert.equal((await f.row(paneId)).state, "ended");
+	});
+	for (const stale of [false, true]) test(stale ? "stale worker identity is frozen at the last read" : "clock rollback cannot extend a worker lease", async t => {
+		const f = await main(t), clock = fakeClock(), id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
+		await f.run(["pane", "run", id, "echo hey"]);
+		const worker = f.host(id, f.core, clock), peer = f.host(undefined, f.core, clock);
+		await f.core.request({ op: "label", id: id.slice(5), set: { file: "/s.jsonl" } });
+		await worker.call("pane.report_metadata", { pane_id: id, tokens: { piha_delegated_v1: "live" }, ttl_ms: 15000 });
+		assert.equal((await get(peer, id)).agent, "pi");
+		if (stale) { await f.away(); clock.advance(60_000); } else clock.advance(-3600_000);
+		const row = (await panes(peer.run)).find(p => p.pane_id === id);
+		assert.equal(row?.agent, stale ? "pi" : undefined); assert.equal(row?.agent_session?.value, stale ? "/s.jsonl" : undefined);
 	});
 	test("worker evidence expires even with a persistent file; a shell cannot identify its foreground", async t => {
 		const f = await main(t), clock = fakeClock(), id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
@@ -364,6 +496,9 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		const { paneId } = await reserve(run, cwd);
 		await assert.rejects(run(["agent", "start", "other", "--kind", "pi", "--pane", paneId, "--", "--session", join(cwd, "main.jsonl")]), { code: "core_error", message: /duplicate resume/ });
 		assert.equal((await core.list()).sessions.length, 1);
+		await assert.rejects(herdrOperations(run).closePane(paneId), { code: "pane_not_found" });
+		await assert.rejects(start(run, paneId), { code: "pane_not_found" });
+		await start(run, (await reserve(run, cwd)).paneId, "other");
 	});
 	test("the child sees SBCORE_HOME, its role and its Herdr socket", async t => {
 		const { ready, id, cwd } = await main(t);

@@ -54,6 +54,9 @@ test("an incompatible replacement cannot take a write", async t => {
 	const f = await main(t);
 	f.server.obsolete();
 	await assert.rejects(report(f.run, "pane", f.id, { x: "no" }), /incompatible/);
+	const next = await reserve(f.run, f.cwd);
+	await assert.rejects(start(f.run, next.paneId), { code: "not_sent", message: /incompatible/ });
+	assert.equal(f.server.opened.length, 1);
 });
 test("a lost open answer reuses its key; an unattached live holder isn't a gone pane", async t => {
 	const f = await fixture(t, fakeCore), host = f.client(), { paneId: id } = await reserve(host.run, f.cwd);

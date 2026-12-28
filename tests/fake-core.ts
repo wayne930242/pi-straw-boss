@@ -16,7 +16,7 @@ export async function fakeCore(home: string) {
 		rows.set(session.id, session);
 		for (const s of watchers) send(s, { session, event });
 	}
-	let dropOpen = false, detached = false, silent = "", delay: ReturnType<typeof fakeClock> | undefined;
+	let broken = false, dropOpen = false, detached = false, silent = "", delay: ReturnType<typeof fakeClock> | undefined;
 	const opened: Request[] = [];
 	function handle(s: Socket, q: Request) {
 		const { op, id = "" } = q;
@@ -35,6 +35,10 @@ export async function fakeCore(home: string) {
 				labels: q.labels ?? {}, on_loss: q.on_loss ?? "tell", life: { reopen: null, losses: [] }, resume: q.resume ?? null,
 				size: [120, 40], status: null, why: null };
 			update(row);
+			if (broken) {
+				const why = "exec: No such file or directory";
+				update({ ...row, state: "lost", why }); return send(s, { error: why });
+			}
 			const name = q.argv!.at(-1);
 			update({ ...row, state: "running", pid: ++pid, holder: ++pid, started: pid, status: name === "working" || name === "blocked" ? name : null });
 			if (dropOpen) { dropOpen = false; return s.destroy(); }
@@ -80,6 +84,7 @@ export async function fakeCore(home: string) {
 	await back();
 	return {
 		away, back, close: away, opened, rows,
+		breakExec() { broken = true; return () => { broken = false; }; },
 		loseOpen: () => { dropOpen = true; }, detach: () => { detached = true; },
 		obsolete: () => { features = features.filter(f => f !== "label"); },
 		async silence(row: Session) { silent = row.id; return async () => { silent = ""; }; },

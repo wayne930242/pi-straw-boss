@@ -12,14 +12,16 @@ if (!bin) test("real sbcore contract", { skip: "set SBCORE_TEST_BIN to sbcore be
 else coreContract(async (home, core) => {
 	// A PTY byte recorder, not pi. Its name exercises the same program-name
 	// mapping, including after a restore. No paths or profile from the caller.
-	writeFileSync(join(home, "pi"), `#!${process.execPath}
+	const recorder = `#!${process.execPath}
 const name = process.argv.at(-1);
 if (name === "slow") process.on("SIGHUP", () => {});
 if (name === "working" || name === "blocked") process.stdout.write("\\x1b]7501;state=" + name + "\\x07");
 process.stdin.setRawMode(true);
 process.stdin.on("data", bytes => process.stdout.write(bytes.toString("hex")));
 process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.env.STRAW_BOSS_ROLE, process.env.HERDR_SOCKET_PATH].join(" ") + "\\r\\n");
-`, { mode: 0o700 });
+`;
+	const install = () => writeFileSync(join(home, "pi"), recorder, { mode: 0o700 });
+	install();
 	mkdirSync(join(home, "user"), { mode: 0o700 });
 	const env = { HOME: join(home, "user"), TMPDIR: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh", SBCORE_HOME: home };
 	let child: ChildProcess;
@@ -40,6 +42,7 @@ process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.en
 	try { await back(); } catch (e) { await away(); throw e; }
 	return {
 		away, back,
+		breakExec() { writeFileSync(join(home, "pi"), "#!/nonexistent/interpreter\n"); return install; },
 		async kill(s: Session) { assert.ok(s.pid > 1); process.kill(s.pid, "SIGKILL"); },
 		async silence(s: Session) {
 			assert.ok(s.holder > 1); process.kill(s.holder, "SIGSTOP");
