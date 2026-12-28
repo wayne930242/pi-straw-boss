@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFileExe } from "../exe.mjs";
 import type { Pane, Session } from "../herdr.ts";
+import { incomplete } from "../sbcore/facts.ts";
 import { checkoutOf, physical } from "../procs/worktree.ts";
 import { inspectIgnored } from "./worktreepruneignored.ts";
 import { carBranches } from './wrapprune.ts';
@@ -33,6 +34,7 @@ const dirs = (root: string) => readdirSync(root, { withFileTypes: true }).filter
 const inside = (path: string, parent: string) => { const rel = relative(parent, path); return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel); };
 async function livePaths(d: ScanDeps) {
 	const [panes, sessions] = await Promise.all([d.panes(), d.sessions()]);
+	if (incomplete(panes)) throw new Error("incomplete core pane list");
 	const paths = new Set<string>();
 	const add = (cwd: unknown) => {
 		if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("incomplete live cwd snapshot");

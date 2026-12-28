@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { coreHolder, type CoreFacts } from "./sbcore/facts.ts";
+import { coreHolder, incomplete, type CoreFacts } from "./sbcore/facts.ts";
+import { inCore } from "./sbcore/ids.ts";
 import { join } from "node:path";
 import { describe, cutOf } from "./cut.ts";
 import type { HostChild } from "./host/park.ts";
@@ -145,6 +146,7 @@ export function stragglers(d: StragglerDeps) {
 			for (const r of [...open.values()]) {
 				const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
 				if (!active()) return void (scanned = false); // rescan even the earlier rows removed from open but not yet told
+				if (!facts) continue;
 				let v = classifyRun(facts);
 				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
 				if (v.state === "confirming" || v.state === "straggler") {
@@ -192,7 +194,7 @@ export function stragglers(d: StragglerDeps) {
 		}
 	}
 
-	async function factsOf(r: ScanRun, entry: RunEntry | undefined, c: { now: number; ends: Ends; ps: Pane[]; ss: Session[]; trackedIds: Set<string>; trackedFiles: Set<string>; parks: Map<string, { files: Set<string> }>; rec: (f: string) => StragglerRecord }): Promise<RunFacts> {
+	async function factsOf(r: ScanRun, entry: RunEntry | undefined, c: { now: number; ends: Ends; ps: Pane[]; ss: Session[]; trackedIds: Set<string>; trackedFiles: Set<string>; parks: Map<string, { files: Set<string> }>; rec: (f: string) => StragglerRecord }): Promise<RunFacts | undefined> {
 		const closedOut = entry?.state === "closed-out" ? (entry.closeout && d.mine?.(entry.closeout) ? "mine" : "other") : undefined;
 		const legacy = c.ends.legacy.get(r.session), ownEnd = c.ends.ids.has(r.id) || (legacy !== undefined && legacy > (r.generated ?? 0));
 		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
@@ -200,6 +202,7 @@ export function stragglers(d: StragglerDeps) {
 		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = (c.parks.get(r.launcher)?.files.has(r.session) ?? false) && !(closedOut === "mine" && r.launcher !== d.file()); // a reopened main's park stays its own; an adopter cannot unpark another main's (SR-F010)
 		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
 		if (["tracked", "ended", "parked", "handled"].includes(classifyRun(cheap).state)) return cheap;
+		if (incomplete(c.ps) && inCore(r.surface)) return;
 		const s = sessionFacts(r.session);
 		const onFile = c.ps.filter((p) => p.agent_session?.value === r.session);
 		const paneFacts: PaneFact[] = [];
@@ -268,9 +271,9 @@ export function stragglers(d: StragglerDeps) {
 		for (const r of all) {
 			const entry = rec(r.launcher).runs[r.id], told = entry?.state === "offered" || entry?.state === "adopting";
 			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified as if never told.
-			const facts = await factsOf(r, told ? undefined : entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec }), verdict = classifyRun(facts);
-			if (!active()) return;
-			out.push({ run: r, verdict, panes: facts.panes });
+			const facts = await factsOf(r, told ? undefined : entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
+			if (!facts || !active()) return;
+			out.push({ run: r, verdict: classifyRun(facts), panes: facts.panes });
 		}
 		return out;
 	}

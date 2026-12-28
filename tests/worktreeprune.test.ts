@@ -111,6 +111,17 @@ test("origin/HEAD wins over local main; master is the fallback when neither exis
 	assert.deepEqual((await scanWorktrees(w)).candidates.map(c => c.branch), ["topic"]);
 });
 
+test("an incomplete core list stops worktree pruning, including at the final recheck", async t => {
+	const w = world(t), p = w.add("idle"); w.age(p);
+	for (const coreRead of ["never", "stale", "partial"]) {
+		const report = await scanWorktrees({ ...w, panes: async () => Object.assign([], { coreRead }) });
+		assert.match(report.problems.join(), /incomplete core/); assert.deepEqual(report.candidates, []);
+	}
+	let reads = 0;
+	const report = await scanWorktrees({ ...w, panes: async () => Object.assign([], { coreRead: ++reads === 1 ? "ok" : "partial" }) }, true);
+	assert.match(report.failures[0]?.reason ?? "", /incomplete core/); assert.ok(existsSync(p));
+});
+
 test("apply fails closed when live data is unavailable or a pane arrives after inspection", async (t) => {
 	const w = world(t), p = w.add("idle"); w.age(p); const { scanWorktrees } = await import("../src/server/worktreeprune.ts");
 	const offline = await scanWorktrees({ ...w, sessions: async () => { throw new Error("broker unavailable"); } }, true);

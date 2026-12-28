@@ -17,7 +17,7 @@ export const sameSession = (r: ReturnType<typeof identity>, file: string, id?: s
 type Snapshot = readonly unknown[] & CoreFacts;
 export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(r => r.state !== "stuck") : ps.coreRows;
 export function coreHolder(ps: Snapshot, file: string | undefined, id?: string, recorded?: string, except?: string) {
-	if (incomplete(ps) && inCore(recorded)) return recorded;
+	if (recorded !== except && incomplete(ps) && inCore(recorded)) return recorded;
 	return coreClaims(ps)?.find(r => {
 		if (r.pane === except) return false;
 		if (file) return sameSession(r, file, id);

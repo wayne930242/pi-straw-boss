@@ -31,9 +31,9 @@ function world() {
 	};
 	const old = (ms = 10 * 60_000) => (clock.now() - ms) / 1000;
 	/** A run of the launcher `launcherId`: its script, its activity, and its session (a task and a tool call left open). */
-	const run = (launcherId: string, id: string, name: string, o: { autoExit?: boolean } = {}) => {
+	const run = (launcherId: string, id: string, name: string, o: { autoExit?: boolean; surface?: string } = {}) => {
 		const session = join(dir, `2026-12-01T00-01-00-000Z_${id}-aaaaaaaa-bbbbbbbb-cccc.jsonl`), art = join(dir, "artifacts", launcherId), script = join(art, "subagent-scripts", `${name}-${id}.sh`);
-		writeFileSync(script, `#!/bin/bash\n# Subagent launch script for ${name}\n# Generated: ${new Date(clock.now() - 20 * 60_000).toISOString()}\n# Session: ${session}\n# Surface: wA:p9\nPI_SUBAGENT_NAME=${q(name)} PI_SUBAGENT_AGENT='worker' PI_SUBAGENT_SESSION=${q(session)} PI_SUBAGENT_ID=${q(id)} PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi --session ${q(session)}\n`);
+		writeFileSync(script, `#!/bin/bash\n# Subagent launch script for ${name}\n# Generated: ${new Date(clock.now() - 20 * 60_000).toISOString()}\n# Session: ${session}\n# Surface: ${o.surface ?? "wA:p9"}\nPI_SUBAGENT_NAME=${q(name)} PI_SUBAGENT_AGENT='worker' PI_SUBAGENT_SESSION=${q(session)} PI_SUBAGENT_ID=${q(id)} PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi --session ${q(session)}\n`);
 		writeFileSync(join(art, "subagent-activity", `${id}.json`), JSON.stringify({ updatedAt: clock.now() - 10 * 60_000 }));
 		writeFileSync(session, [{ type: "session", id: `kid-${id}`, cwd: dir }, { type: "message", timestamp: new Date(clock.now() - 11 * 60_000).toISOString(), message: { role: "user", content: [{ type: "text", text: "do it" }] } }, { type: "message", timestamp: new Date(clock.now() - 10 * 60_000 - 5000).toISOString(), message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }] } }].map((r) => JSON.stringify(r)).join("\n") + "\n");
 		utimesSync(session, old(), old());
@@ -49,6 +49,20 @@ function world() {
 	});
 	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+test("an incomplete list gives no verdict for a stopped core worker; a Herdr run still gets its offer", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
+	w.run("aaaa0001", "r1", "worker", { surface: "core:worker" }); w.run("aaaa0001", "r2", "peer");
+	let coreRead = "stale";
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead, coreRows: [] } });
+	const look = w.make(main, { run });
+	await look.start(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1, undefined); assert.equal(readRecord(main).runs.r2?.state, "offered");
+	assert.equal(w.sent.length, 1); assert.doesNotMatch(w.sent[0]!.text, /someone else/);
+	assert.equal(await w.make(main, { run }).survey(), undefined);
+	coreRead = "ok"; await look.poll(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+});
 
 for (const parent of [true, false]) test(`no rescue offer while core recovers the ${parent ? "predecessor" : "worker"}`, async t => {
 	const w = world(), main = w.mainFile("aaaa0001"), pred = w.mainFile("aaaa0002");

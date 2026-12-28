@@ -89,6 +89,15 @@ for (const by of ["label", "reserved id", "pane"]) test(`a fork cannot reopen wh
 	const fork = { id: session, step: "opened", opened: { pane: by === "pane" ? pane : "old" } } as Parameters<typeof forkPresence>[1];
 	assert.match(forkPresence(f.dir, fork, [], await panes(f.env.run)).conflict ?? "", /core:abc123/);
 });
+test("a listed fork is not its own rival when another holder is silent", async t => {
+	const f = await fixture(t), fork = { id: session, step: "opened", opened: { pane } } as Parameters<typeof forkPresence>[1];
+	const live: Session = { id: session, herdrLocation: { status: "current", paneId: pane } };
+	const other: typeof f.row = { ...f.row, id: "other", labels: {}, resume: null };
+	f.server.rows.set(other.id, other); await f.server.silence(other);
+	assert.equal(forkPresence(f.dir, fork, [live], await panes(f.env.run)).live, live);
+	other.resume = f.row.resume;
+	assert.match(forkPresence(f.dir, fork, [live], await panes(f.env.run)).conflict ?? "", /core:other/);
+});
 test("a recovering child still holds its bound task", async t => {
 	const f = await fixture(t); f.row.ending = true;
 	assert.match(childLine({ metadata: { herdr: { pane, session: f.file } } }, { panes: await panes(f.env.run) }) ?? "", /core:abc123/);
