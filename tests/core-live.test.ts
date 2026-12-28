@@ -22,6 +22,7 @@ import { gatherDead, readLedger } from "../src/revive.ts";
 import { reviveMain } from "../src/reviver.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient, listGate } from "../src/sbcore/client.ts";
+import { run as cli } from "../src/server/cli.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { createLog } from "../src/server/log.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
@@ -400,10 +401,16 @@ for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening
 		await tick(); gate.responsive();
 		await restart().tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "open"); return;
 	}
-	const giveBack = (...flags: string[]) => runPool([...args, ...flags], { stateDir: dir, now: () => now, out() {}, err() {} });
+	const giveBack = (...flags: string[]) => runPool([...args, ...flags], { stateDir: dir, now: () => now, live: [], out() {}, err() {} });
 	assert.notEqual(giveBack(), 0); assert.notEqual(giveBack(confirm, "core:other"), 0);
 	assert.notEqual(giveBack(confirm, pane, "--claim", String(n + 1)), 0);
 	if (outcome === "timeout") updateItem(dir, key, item.id, n, x => ({ ...x, claim: { ...x.claim!, imported: now } }));
-	assert.equal(giveBack(confirm, pane), outcome === "timeout" ? 1 : 0);
+	const release = (sessions = env.sessions) => cli(["pool", ...args, confirm, pane], { stateDir: dir, env: {}, out() {}, err() {}, pruneSessions: sessions });
+	updateItem(dir, key, item.id, n, x => ({ ...x, claim: { ...x.claim!, opening: Date.now() - 1 } }));
+	assert.equal(await release(async () => { throw new Error("broker unavailable"); }), 1);
+	f.sessions.push({ id: held.claim!.by });
+	assert.equal(await release(), 1); assert.equal(findItem(dir, item.id)?.item.state, "claimed");
+	f.sessions.length = 0;
+	assert.equal(await release(), outcome === "timeout" ? 1 : 0);
 	assert.equal(findItem(dir, item.id)?.item.state, outcome === "timeout" ? "claimed" : "open");
 });
