@@ -18,5 +18,5 @@ core.request = async (q, ms) => {
 };
 await moveHost({ stateDir: dir, root: dir, run, now: Date.now, sleep: async () => {}, alive: () => true,
 	sessions: async () => [{ id, pid: Number(pid), status: "idle", herdrLocation: { status: "current", paneId: pane } }],
-	check: async () => ({ accepted: true }), signal() { throw new Error("unexpected signal"); } }, id);
+	served: () => true, check: async () => ({ accepted: true }), signal() { throw new Error("unexpected signal"); } }, id);
 throw new Error("no end");

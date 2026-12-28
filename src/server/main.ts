@@ -964,6 +964,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
 			log: (event, facts) => log.line(event, facts),
 			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),
+			served: ws => !!towers?.identityOf(ws),
 			check: (session, movePid) => guiHost!.dialogs().hub.reload(session, { pass: "move", noteOnly: true, armed: false, movePid }) });
 		stops.push(mover.stop);
 		mover.start();

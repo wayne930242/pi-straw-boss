@@ -36,6 +36,7 @@ Run `/boss core move` in an idle main to switch hosts.
 From another tab, use `/boss core move <id>` with the conversation id, pane id or core id shown by `/boss core`.
 Moving one main does not change the default for new mains.
 Both hosts must be running, and the conversation must already be saved.
+The workspace needs a tower on the sb server, so someone hears if the move fails.
 Clear the editor, answer any open question, wait for queued messages and child agents to finish, and stop active monitors and loops first.
 A parked main must wake before it can move.
 Workers, trains and towers stay put.

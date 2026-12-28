@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localeOf } from "../locale.ts";
 import { movingNow } from "../dead.ts";
@@ -20,6 +20,8 @@ import { appendQuiet } from "./towerstore.ts";
 export interface MoveDeps {
 	run: HerdrRun; stateDir: string; root: string; slot?: string; sleep: Sleep; now(): number;
 	sessions(): Promise<Session[]>; alive(pid: number): boolean; signal(pid: number): void;
+	/** A live tower service hears of a move that ends without a main; nobody else would when the asker is the main itself. */
+	served(workspace: string): boolean;
 	check(id: string, pid: number): Promise<{ accepted: boolean; reason?: string } | undefined>;
 	log?(event: string, facts: Record<string, string>): void;
 	notice?(workspace: string, text: string, key: string): void;
@@ -82,6 +84,7 @@ async function begin(d: MoveDeps, target: string) {
 		const r = loadRecord(path);
 		if (!r || r.file !== file || r.role !== "main" || r.duty === "worker" || r.park || r.ended || r.handedOver || r.pane !== source || !r.terminal) refuse("main");
 		if (r.moving) refuse("locked");
+		if (!d.served(r.workspace)) refuse("unserved");
 		const cwd = await checkedCwd(d, file, r.workspace);
 		const bytes = statSync(file).size;
 		const check = await d.check(id, pid);
@@ -180,7 +183,7 @@ async function settle(d: MoveDeps, file: string, m: Moving, workspace: string, c
 		}
 		if (reason === "down_expired") {
 			if (d.alive(m.pid)) reason = "unconfirmed";
-			else if (!now || rival(now, file, id)) reason = "down_unknown";
+			else if (!now || rival(now, file, id) || (r?.moving?.shell && now.ps.some(p => p.pane_id === r.pane && p.terminal_id === r.moving!.shell && p.agent))) reason = "down_unknown";
 		}
 	}
 	const key = `move-${id}-${m.at}`, folder = join(d.stateDir, "core-notices"), receipt = join(folder, key);
@@ -196,6 +199,13 @@ async function settle(d: MoveDeps, file: string, m: Moving, workspace: string, c
 		if (done) writeJson(path, { ...done, moving: undefined });
 	} catch { refuse("unconfirmed"); }
 	refuse(reason);
+}
+
+// Every shutdown appends bookkeeping of its own (claimlook.ts); only a message is a turn.
+function messageAfter(file: string, bytes: number) {
+	return readFileSync(file).subarray(bytes).toString("utf8").split("\n").some(line => {
+		try { return ["message", "custom_message"].includes(JSON.parse(line).type); } catch { return false; }
+	});
 }
 
 async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
@@ -222,7 +232,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		}
 		refuse("waiting");
 	}
-	if (!m.sent && m.bytes !== undefined && statSync(file).size > m.bytes) m.cut = true;
+	if (!m.sent && m.bytes !== undefined && messageAfter(file, m.bytes)) m.cut = true;
 	const r = loadRecord(path)!, name = sessionNotes(file).name;
 	const inspect = () => look(d, !inCore(m.from) && (!m.sent || !!m.back));
 	const alone = async (pane?: string) => {
@@ -251,25 +261,28 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 				m = { ...m, back: true }; save({ moving: m });
 			}
 			const core = m.back ? inCore(m.from) : m.to === "core";
+			let unused: { paneId: string; tabId: string } | undefined;
 			try {
 				if (!core && inCore(m.from)) leftCore(d.stateDir, run.core!.home, m.terminal, id, file, m.at);
 				const tab = await createTab(core ? run : run.herdr!, r.workspace, cwd, ["STRAW_BOSS_ROLE=main"], name && tabLabel(name), core ? id : undefined);
-				pane = tab.paneId;
+				unused = tab; pane = tab.paneId;
 				const before = await alone(), shell = before.ps.find(p => p.pane_id === pane);
-				if (core && before.ps.coreRead !== "ok") {
-					await run(["pane", "close", pane]); // release the unsent reservation
-					throw new HerdrError("not_sent", "core offline");
-				}
+				if (core && before.ps.coreRead !== "ok") throw new HerdrError("not_sent", "core offline");
 				if (!core && (!shell?.terminal_id || shell.agent_session)) refuse("changed");
 				// Preserve the previous terminal for roles.held. Record the target before any start can reach it.
 				m = { ...m, sent: d.now(), shell: shell?.terminal_id };
 				save({ pane, tab: tab.tabId, moving: m, ended: undefined });
 				inTime();
+				unused = undefined;
 				await startPi(run, sleep, `move-${randomUUID().slice(0, 8)}`, pane, ["--session", file], async () => {
 					const retry = await alone();
 					return !core && retry.ps.some(p => p.pane_id === pane && p.terminal_id === m.shell && !p.agent_session);
 				});
 			} catch (e) {
+				if (unused) { // nothing was started in it
+					await (core ? run(["pane", "close", unused.paneId]) : closeShell(run, { ...m, from: unused.paneId, tab: unused.tabId }, true)).catch(() => {});
+					m = { ...m, sent: undefined, shell: undefined };
+				}
 				if (e instanceof MoveRefused) throw e;
 				if (e instanceof HerdrError && e.code === "open_unknown") await sleep(15_000);
 				else if (e instanceof HerdrError && ["not_sent", "core_error", "open_withdrawn"].includes(e.code)) m.sent = undefined;
@@ -302,9 +315,10 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 	}
 }
 
-async function closeShell(run: HerdrRun, m: Moving) {
+/** `fresh`: the tab was opened a moment ago, before its terminal was read. */
+async function closeShell(run: HerdrRun, m: Moving, fresh = false) {
 	const tab = (await panes(run)).filter(p => p.tab_id === m.tab);
-	if (tab.length !== 1 || tab[0]?.pane_id !== m.from || tab[0].terminal_id !== m.terminal || tab[0].agent_session) return;
+	if (tab.length !== 1 || tab[0]?.pane_id !== m.from || (!fresh && tab[0].terminal_id !== m.terminal) || tab[0].agent_session) return;
 	const info = await processReader({ run })(m.from), fg = info?.foreground_processes;
 	if (info?.shell_pid && fg?.length === 1 && fg[0]?.pid === info.shell_pid) {
 		await run(["pane", "close", m.from]); return true;

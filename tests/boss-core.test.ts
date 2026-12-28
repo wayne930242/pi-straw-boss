@@ -53,10 +53,11 @@ for (const locale of ["en", "zh-TW"]) test(`move asks the server about this pane
 		[["down_failed", "down_expired"], /stopped.*not running|已停止.*沒有執行/],
 		[["down_twin", "down_changed"], /main was stopped|主 agent 已停止/],
 		[["unconfirmed"], /not confirmed|尚未確認/],
+		[["unserved"], /no tower.*Nothing was moved|沒有塔台.*沒有移動/],
 	] as const) for (reason of errors) {
 		await a.command("core move"); assert.match(a.notices.at(-1)!.text, expected);
 	}
-	for (reason of ["busy", "editor", "question", "monitor", "loop", "subagents", "main", "file", "changed", "offline", "locked", "twin", "waiting", "failed", "bridge"]) {
+	for (reason of ["busy", "editor", "question", "monitor", "loop", "subagents", "main", "file", "changed", "offline", "locked", "twin", "waiting", "failed", "bridge", "unserved"]) {
 		await a.command("core move"); const text = a.notices.at(-1)!.text;
 		assert.doesNotMatch(text, /[Uu]sage|用法/);
 		assert.match(text, locale === "en" ? /[a-z]+ .*\./ : /[\u4e00-\u9fff].*。/);

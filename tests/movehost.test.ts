@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createTab, HerdrError, panes, report, startPi, type Session } from "../src/herdr.ts";
@@ -15,6 +15,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { located } from "../src/sbcore/location.ts";
 
 const id = "a1b2c3d4-0000-4000-8000-00000000d1ad", source = "wA:p1";
+const claimsOff = '{"type":"custom","customType":"straw-boss-claims","data":{"off":true},"id":"1","parentId":null,"timestamp":"2026-12-01T00:00:00.000Z"}\n';
 async function world(t: TestContext) {
 	const f = await fixture(t, fakeCore), { cwd: dir, h } = f, { run } = f.host();
 	mkdirSync(join(dir, "roles")); h.shellPids = true; h.workspace("wA").worktree = { checkout_path: dir };
@@ -38,12 +39,13 @@ async function world(t: TestContext) {
 	const d: MoveDeps = { run, stateDir: dir, root: dir, sessions: async () => peers.slice(), now: clock.now,
 		log: (event, facts) => logs.push(JSON.stringify({ event, ...facts })),
 		notice: (workspace, text, key) => { notices.push({ workspace, text, key }); },
-		check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
+		served: () => true, check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
 		signal(pid) {
 			const p = h.panes.find(p => p.processes?.[0]?.pid === pid)!;
 			assert.ok(p); signals.push(pid); p.processes = [];
 			clock.at(clock.elapsed() + lag.ms, () => { p.agent = "shell"; delete p.agent_session; });
 			peers.splice(peers.findIndex(s => s.pid === pid), 1);
+			appendFileSync(file, claimsOff); // sb's own shutdown (claimlook.ts)
 		},
 		async sleep(ms) {
 			clock.advance(ms);
@@ -88,7 +90,7 @@ test("one idle main there and back, without a revive or any change to the conver
 		const record = f.read(); assert.equal(record.pane, result.pane); assert.equal(record.moving, undefined);
 		assert.equal(record.terminal, (await panes(f.d.run)).find(p => p.pane_id === result.pane)?.terminal_id);
 		assert.equal(record.openedBy, "tower"); assert.equal(record.duty, "coordinator");
-		assert.equal(readFileSync(f.file, "utf8"), f.contents); assert.equal(f.peers.length, 1);
+		assert.equal(readFileSync(f.file, "utf8"), f.contents + claimsOff); assert.equal(f.peers.length, 1);
 		assert.throws(() => readFileSync(ledgerPath(f.cwd, f.file)), /ENOENT/);
 	}
 	assert.deepEqual(f.signals, [1000]); assert.deepEqual(f.h.closed, [source]);
@@ -100,7 +102,7 @@ for (const cut of [true, false]) test(`only a turn cut after the idle check wake
 	await moveHost(f.d, id);
 	const { run } = f.d; let launch: ReturnType<typeof f.read> | undefined;
 	f.d.run = Object.assign(async (args: string[]) => {
-		if (cut && args[1] === "process-info") appendFileSync(f.file, '{"type":"message","message":{"role":"user","content":"private text"}}\n');
+		if (args[1] === "process-info") appendFileSync(f.file, cut ? '{"type":"message","message":{"role":"user","content":"private text"}}\n' : claimsOff);
 		if (args[1] === "start") launch = f.read();
 		return run(args);
 	}, { core: run.core, herdr: run.herdr });
@@ -131,6 +133,19 @@ for (const state of ["running", "different", "conflicting label", "conflicting r
 	} else assert.ok(w.broker.registrations.length);
 });
 
+for (const taken of [false, true]) test(`core answering late still ends the older copy in Herdr, unless that copy took the role: ${taken}`, async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	const { pane } = await moveHost(f.d, id);
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+	await f.away();
+	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null } });
+	a.file = f.file; a.terminalEditor(); await a.start(); assert.equal(a.stopped, false);
+	if (taken) writeFileSync(f.path, JSON.stringify({ ...f.read(), pane: source }));
+	await f.back();
+	for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(done => setTimeout(done, 50));
+	assert.equal(a.stopped, !taken); if (!taken) assert.equal(f.read().pane, pane);
+});
+
 test("a power loss that undoes end cannot let the old core main join or replace its Herdr successor", async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id), original = await f.row(pane);
@@ -146,7 +161,7 @@ test("a power loss that undoes end cannot let the old core main join or replace 
 
 for (const cut of ["before end", "after end", "reserved", "started", "joined"]) test(`restart: ${cut}`, async t => {
 	const f = await world(t), { d, file, path, here } = f;
-	const moving = { from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id };
+	const moving = { stopping: true, bytes: statSync(file).size, from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id };
 	writeFileSync(path, JSON.stringify({ ...f.read(), moving }));
 	takeLock(f.cwd, file, d.now()); writeFileSync(`${ledgerPath(f.cwd, file)}.lock`, "98765432");
 	if (cut !== "before end") d.signal(1000);
@@ -157,6 +172,10 @@ for (const cut of ["before end", "after end", "reserved", "started", "joined"]) 
 		if (cut === "joined") await d.sleep(1);
 	}
 	for (let i = 0; i < 2; i++) await recoverMoves({ ...d, run: f.host().run });
+	if (cut === "before end") { // still alive: settled quietly once the move has run out
+		assert.ok(f.read().moving); assert.equal(f.peers.length, 1);
+		f.clock.advance(300_000); await recoverMoves(d); assert.deepEqual(f.notices, []);
+	}
 	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1);
 	assert.equal(f.read().pane, f.peers[0]!.herdrLocation!.paneId);
 	assert.equal(f.server.opened.length + f.h.calls.filter(c => c[1] === "start").length, cut === "before end" ? 0 : 1);
@@ -294,6 +313,34 @@ test("a slow shutdown stays pending across a restart, even with the old peer sti
 	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1); assert.equal(f.server.opened.length, 1);
 });
 
+for (const why of ["expired", "read"]) test(`a tab opened for a start that never went out is closed again: ${why}`, async t => {
+	const f = await world(t); await moveHost(f.d, id);
+	const { run } = f.d; let created: string | undefined, fail = false;
+	f.d.run = Object.assign(run.bind(null), { core: run.core, herdr: async (args: string[], ms?: number) => {
+		if (args[0] === "tab" && args[1] === "create" && !created) {
+			const r = await run.herdr!(args, ms); created = f.h.panes.at(-1)!.pane_id;
+			if (why === "expired") f.clock.advance(240_000); else fail = true;
+			return r;
+		}
+		return run.herdr!(args, ms);
+	} }) as never;
+	const { sessions } = f.d;
+	f.d.sessions = async () => { if (fail) { fail = false; throw new HerdrError("timeout", "one lost read"); } return sessions(); };
+	await moveHost(f.d, id).catch(() => {});
+	assert.ok(created); assert.ok(f.h.closed.includes(created), "the unused tab is gone");
+	if (why === "read") { assert.equal(f.peers.length, 1); assert.equal(f.read().moving, undefined); }
+	else assert.equal(f.h.commands("agent", "start").length, 0);
+});
+
+test("a pi of ours still starting when the move runs out is not called stopped on both hosts", async t => {
+	const f = await world(t); await moveHost(f.d, id);
+	f.h.onAgentStart = p => { p.processes = [{ pid: 4242, name: "pi" }]; };
+	await assert.rejects(moveHost(f.d, id), /waiting/);
+	f.clock.advance(300_000); await recoverMoves(f.d);
+	assert.equal(f.notices.length, 1); assert.doesNotMatch(f.notices[0]!.text, /not running|沒有執行/);
+	assert.match(f.notices[0]!.text, /before sb could confirm|無法確認是否已重啟/);
+});
+
 test("core disappearing before any start goes straight back to Herdr", async t => {
 	const f = await world(t), { sessions } = f.d; let cut = false;
 	f.d.sessions = async () => {
@@ -362,9 +409,10 @@ for (const result of ["late", "absent", "refused", "both failed"]) test(`move to
 	if (result === "absent") assert.ok(waited >= 15_000);
 });
 
-for (const reason of ["busy", "question", "monitor", "loop", "subagents", "editor", "train", "tower", "worker", "parked", "locked", "offline", "twin", "changed"]) test(`no end or open for ${reason}`, async t => {
+for (const reason of ["busy", "question", "monitor", "loop", "subagents", "editor", "train", "tower", "worker", "parked", "locked", "offline", "twin", "changed", "unserved"]) test(`no end or open for ${reason}`, async t => {
 	const f = await world(t);
-	if (reason === "locked") t.after(takeLock(f.cwd, f.file, Date.now()));
+	if (reason === "unserved") f.d.served = () => false;
+	else if (reason === "locked") t.after(takeLock(f.cwd, f.file, Date.now()));
 	else if (reason === "offline") await f.away();
 	else if (reason === "twin") f.h.addPane("wB:p1", "wB:t1").agent_session = { value: f.file };
 	else if (reason === "changed") { f.here.terminal_id += "-new"; f.here.processes = [{ pid: 2000, name: "pi" }]; }
@@ -373,6 +421,6 @@ for (const reason of ["busy", "question", "monitor", "loop", "subagents", "edito
 	else if (reason === "worker") writeFileSync(f.path, JSON.stringify({ ...f.read(), duty: "worker" }));
 	else if (reason === "train" || reason === "tower") f.here.tokens.sb_role = reason;
 	else f.d.check = async () => ({ accepted: false, reason });
-	await assert.rejects(moveHost(f.d, id), /busy|question|monitor|loop|subagents|editor|main|locked|offline|twin|changed/);
+	await assert.rejects(moveHost(f.d, id), /busy|question|monitor|loop|subagents|editor|main|locked|offline|twin|changed|unserved/);
 	assert.deepEqual(f.signals, []); assert.equal(f.server.opened.length, 0); assert.equal(f.read().moving, undefined);
 });
