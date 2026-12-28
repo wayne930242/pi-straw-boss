@@ -30,7 +30,7 @@ async function setup(t: TestContext, locale = "en") {
 	const { run } = hostFor({ stateDir: w.stateDir, run: w.herdr.runFor("wA:p1") });
 	const open = async (cwd = f.cwd) => {
 		const { paneId } = await createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main"], "Build");
-		await startPi(run, async () => {}, "main", paneId, ["--name", "Build"]); return paneId;
+		await startPi(run, async () => {}, `main-${paneId}`, paneId, ["--name", "Build"]); return paneId;
 	};
 	return { ...f, run, open, a, h: w.herdr, installed, config, bin };
 }
