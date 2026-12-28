@@ -2374,6 +2374,7 @@ If delivery fails, the main gets its own reminder.
 A main that stopped before its first message has no conversation to resume.
 
 The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
+A main in core holds no Herdr workspace open, and Herdr closes one with its last pane. So parking and the tower's idle close count Herdr's own panes, and before sb closes the last one it opens the view of a main that core still runs there (`src/sbcore/view.ts`, `holdsOpen`, `keepWorkspace`).
 The core row keeps the viewing terminal id so a sweep or a request to show it can renew a lost mark without mistaking a reused pane id for the old view.
 Closing the tab does not end the main, and only `/boss core show` brings the view back.
 `/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.

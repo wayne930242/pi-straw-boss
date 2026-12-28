@@ -16,7 +16,7 @@ import { createRescue } from "../src/host/rescue.ts";
 import { opener } from "../src/opener.ts";
 import { runPool } from "../src/pool/cli.ts";
 import { postItem, findItem, updateItem } from "../src/pool/store.ts";
-import { gatherDead, readLedger } from "../src/revive.ts";
+import { gatherDead, readLedger, ReviveBusy } from "../src/revive.ts";
 import { openSuccessor, reviveMain } from "../src/reviver.ts";
 import { createSpawn } from "../src/spawn.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -262,10 +262,18 @@ test("a parked main that core brings back early is not opened again, and is welc
 test("a parked main waits without a failed attempt while core cannot answer for it, then opens once", async t => {
 	const f = await fixture(t), w = parkedInCore(f, { wake: "due" });
 	for (const state of ["lost", "starting"] as const) { f.row.state = state; await w.sweep(); }
+	f.row.state = "ended"; // but a list that is not complete says so: it may as well run
 	const back = await f.server.silence(f.row); await w.sweep(); await w.sweep(); await back();
 	assert.deepEqual([w.opened, w.park()?.failures, w.park()?.failed], [[], undefined, undefined]);
 	f.row.state = "ended"; await w.sweep();
 	assert.deepEqual([w.opened, w.failed], [[w.since], []]);
+});
+for (const look of [1, 2]) test(`core going away at look ${look} of a reopening is no failed attempt`, async t => {
+	const f = await fixture(t), w = parkedInCore(f, { wake: "due" }), run = f.env.run; f.row.state = "ended";
+	let n = 0, back: (() => Promise<void>) | undefined;
+	f.env.run = Object.assign(async (args: string[], ms?: number) => { if (args[0] === "pane" && args[1] === "list" && ++n === look) back = await f.server.silence(f.row); return run(args, ms); }, { core: run.core, herdr: run.herdr }) as HerdrRun;
+	await assert.rejects(reviveMain(f.env, { session, reason: "due", parkAt: w.since }), ReviveBusy);
+	await back!(); assert.equal([...f.server.rows.values()].filter(r => r.state === "running").length, 0);
 });
 test("a main that wrapped itself in core opens again in core from its record", async t => {
 	const f = await fixture(t), path = recordPath(f.dir, f.file), now = Date.now();

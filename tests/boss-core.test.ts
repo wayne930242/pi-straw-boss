@@ -5,10 +5,10 @@ import { test, type TestContext } from "node:test";
 import { panes, startPi, createTab } from "../src/herdr.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { openSuccessor } from "../src/reviver.ts";
-import { keepViews, showCore } from "../src/sbcore/view.ts";
+import { holdsOpen, keepViews, keepWorkspace, showCore } from "../src/sbcore/view.ts";
 import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
-import { World } from "./fakes.ts";
+import { until, World } from "./fakes.ts";
 
 test("both command references and guides cover the opt-in core trial", () => {
 	for (const language of ["", "zh-tw/"]) {
@@ -112,6 +112,37 @@ test("one view per new core main; closing only the view lasts across looks", asy
 	await f.run(["pane", "close", pane]); assert.equal(views().length, 0);
 	const another = await f.open(); assert.equal(f.h.panes.filter(p => p.tokens.sb_view).length, 1);
 	await f.run(["pane", "close", another]); assert.equal(f.h.panes.filter(p => p.tokens.sb_view).length, 0);
+});
+
+test("show gives a main whose workspace went with its last tab a new one, with one view", async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
+	await f.run.herdr!(["workspace", "close", "wA"]); assert.equal(f.h.panes.length, 0);
+	await f.a.command(`core show ${id}`);
+	const [view, ...more] = f.h.panes.filter(p => p.tokens.sb_view === id), group = f.h.workspaces.at(-1)!.workspace_id;
+	assert.deepEqual(more, []); assert.equal(view!.workspace_id, group); assert.match(f.a.notices.at(-1)!.text, /new one.*\/reload/);
+	const row = await f.row(pane); assert.equal(row.state, "running"); assert.equal(row.labels.group, group);
+	assert.equal((await panes(f.run, group)).find(p => p.pane_id === pane)?.workspace_id, group);
+	const n = f.h.workspaces.length; await f.a.command(`core show ${id}`);
+	assert.equal(f.h.workspaces.length, n); assert.match(f.a.notices.at(-1)!.text, /Closing it leaves/);
+});
+
+for (const other of [false, true]) test(`before sb closes the last Herdr pane, a main left in core gets its view back; another pane there=${other}`, async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
+	const views = () => f.h.panes.filter(p => p.tokens.sb_view === id).length;
+	await f.run.herdr!(["pane", "close", f.h.panes.find(p => p.tokens.sb_view === id)!.pane_id]);
+	f.h.panes = f.h.panes.filter(p => p.pane_id === "wA:p1"); if (other) f.h.addPane("wA:p8", "wA:t8", "shell");
+	await f.a.command("close"); await until(() => f.a.stopped, "the main quit");
+	assert.equal(views(), other ? 0 : 1);
+});
+
+test("the view of a core main that leaves does not hold its workspace; another's does", async t => {
+	const f = await setup(t), one = await f.open(), two = await f.open(), bare = f.run.herdr!;
+	f.h.panes = f.h.panes.filter(p => p.tokens.sb_view);
+	assert.equal(holdsOpen(await panes(bare), "wA", one), true);
+	await bare(["pane", "close", f.h.panes.find(p => p.tokens.sb_view === two.slice(5))!.pane_id]);
+	assert.equal(holdsOpen(await panes(bare), "wA", one), false);
+	await keepWorkspace(f.run, f.bin, "wA", one);
+	assert.deepEqual(f.h.panes.map(p => p.tokens.sb_view).sort(), [one.slice(5), two.slice(5)].sort());
 });
 
 for (const locale of ["en", "zh-TW"]) test(`project selection includes a worktree handover, not another main (${locale})`, async t => {

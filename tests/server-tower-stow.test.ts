@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { TowerWorld } from "./tower-world.ts";
@@ -8,7 +9,10 @@ import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { readService } from "../src/server/towerstore.ts";
 import { type Entry, updateMemory } from "../src/server/towermemory.ts";
-import { TOWER_LABEL } from "../src/herdr.ts";
+import { panes, TOWER_LABEL } from "../src/herdr.ts";
+import { hostFor } from "../src/hostpick.ts";
+import { coreClient } from "../src/sbcore/client.ts";
+import { fakeCore } from "./fake-core.ts";
 
 // A tower's standing pane closes between runs (the boss's order of 2026-11-28, 「只在有卡片等我時才留」; src/server/towerstow.ts): once no run is live, nothing waits to wake one, and no card waits for the boss, the
 // pane closes (never the tab: Herdr drops the emptied tab itself) and the service goes on with no pane. The next event, the boss's word, a card, or an ensure-tower opens it again as the first open did.
@@ -200,6 +204,20 @@ test("the pane stays while it is the workspace's last pane: closing it would clo
 	assert.ok(!world.herdr.closed.includes(pane));
 	// Once another pane opens in the workspace, the pane closes.
 	world.herdr.addPane("wA:p1", "wA:t1", "shell");
+	await stowed(pane);
+});
+
+test("a main in core whose view is closed is no other pane of the workspace: the tower keeps the last one", async t => {
+	const home = mkdtempSync(join(tmpdir(), "sb-stow-core-")), core = await fakeCore(home); t.after(() => core.close());
+	const config = join(world.slot.dir, "config.json");
+	writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), core: { home } }));
+	await coreClient(home).request({ op: "open", id: "m1", key: "m1", argv: ["pi"], cwd: home, labels: { group: "wA" }, on_loss: "restore", resume: { argv: ["pi", "--session", "x"], cwd: home } });
+	const { s, pane } = await setup(true);
+	assert.ok((await panes(hostFor({ stateDir: world.slot.dir, run: world.herdr.runFor("") }).run, "wA")).some(p => p.pane_id === "core:m1"));
+	await promptIn(s, pane);
+	await until(() => logged("tower-stow-kept", "last"), "the keep to be logged");
+	assert.ok(!world.herdr.closed.includes(pane));
+	world.herdr.addPane("wA:p5", "wA:t5", "shell"); world.herdr.pane("wA:p5").tokens.sb_view = "m1";
 	await stowed(pane);
 });
 

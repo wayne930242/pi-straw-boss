@@ -23,6 +23,7 @@ const WORDS = {
 		status: (v: string, n: number) => `Core ${v} is running with ${n} agent${n === 1 ? "" : "s"}.`,
 		partial: "Core is still finding its agents. Try again shortly.", away: "Core did not answer.",
 		pick: "Choose one running main by its id from /boss core.", shown: "The view is open. Closing it leaves the agent running.",
+		rehomed: "Herdr had closed the agent's workspace with its last tab, so its view is in a new one. Run /reload there to give it a tower again.",
 		install: "Install core?", confirm: "This installs a login service on this Mac.", installed: "Core installed.", cancelled: "Core was not installed.",
 		paths: "Use absolute paths for core.bin and core.home.", invalid: "The core setting must be a JSON object.",
 	},
@@ -35,6 +36,7 @@ const WORDS = {
 		status: (v: string, n: number) => `核心 ${v} 執行中，共 ${n} 位 agent。`,
 		partial: "核心還在確認有哪些 agent，請稍後再試。", away: "核心沒有回應。",
 		pick: "請從 /boss core 選一位執行中的主 agent，指定他的編號。", shown: "已開啟檢視。關掉分頁後，agent 會繼續執行。",
+		rehomed: "原本的工作區已隨最後一個分頁關閉，所以改在新的工作區開啟檢視。請在那裡執行 /reload，讓這位 agent 重新接上塔台。",
 		install: "要安裝核心嗎？", confirm: "安裝後，登入這台 Mac 時會自動啟動核心。", installed: "已安裝核心。", cancelled: "未安裝核心。",
 		paths: "core.bin 和 core.home 請用絕對路徑。", invalid: "核心設定必須是 JSON 物件。",
 	},
@@ -87,6 +89,5 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 	const row = matches[0];
 	if (matches.length !== 1 || !row) return tell(w.pick, "warning");
 	if (action === "attach") return tell(command(row.id));
-	await showCore(cfg.run.herdr ?? cfg.run, bin, core, row, true);
-	tell(w.shown);
+	tell(await showCore(cfg.run.herdr ?? cfg.run, bin, core, row, true) ? w.rehomed : w.shown);
 }

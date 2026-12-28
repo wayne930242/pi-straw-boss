@@ -27,7 +27,7 @@ import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
-import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
+import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveBusy, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's
 // successor (§8, tools.ts `boss_handover`). Both make a tab the way an open does (createTab, the one-time claim, startPi, the wait for the pi's role) and close it when they fail.
@@ -93,6 +93,8 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 	const samePark = (r: DeadRow) => parking ? ((p) => p?.park.session === session && p.ended.at === parkAt && !!p.park.wake)(putAway(r.record)) : !putAway(r.record);
 	const revivable = (r: DeadRow) => parking ? r.verdict.state === "parked" : REVIVABLE.includes(r.verdict.state);
 	if (!parking && row.verdict.state === "parked") throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
+	const unsure = (r: DeadRow | undefined) => { if (parking && r?.waitingCore) throw new ReviveBusy(r.verdict.reason); }; // no attempt was made: the next look asks again
+	unsure(row);
 	if (!revivable(row)) throw new ReviveRefused(`it is ${row.verdict.state}: ${row.verdict.reason}`);
 	if (!samePark(row)) throw new ReviveRefused('its pause changed before it was reopened');
 	// No run decided this one, so it holds for the death the sweep saw and no other state (§12).
@@ -137,6 +139,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
 		if (again && !sameDeath(again)) throw new ReviveRefused(changed);
+		unsure(again);
 		if (!again || !samePark(again) || !revivable(again)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		if (again.record.pane !== row.record.pane) throw new ReviveRefused("the recorded pane changed");
 		const restore = inCore(again.record.pane) && again.stuck;

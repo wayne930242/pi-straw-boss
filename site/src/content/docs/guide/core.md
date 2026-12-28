@@ -7,6 +7,8 @@ The core trial is off by default.
 With it on, a new main runs in `sbcore` and opens a viewing tab in its Herdr workspace.
 Close that tab to stop watching, or use `/boss close` in the main to stop the main itself.
 You still need Herdr for workspaces, towers and trains.
+Herdr closes a workspace with its last tab, so keep one tab open there.
+If the workspace is gone, the main keeps running without a tower; `/boss core show <id>` from another workspace gives it a new one, and `/reload` in that view connects its tower.
 
 ## Start with a test project
 

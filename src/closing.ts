@@ -3,8 +3,10 @@ import { spawn } from "node:child_process";
 import { resolveExe } from "./exe.mjs";
 import { report } from "./herdr.ts";
 import type { Kit } from "./state.ts";
+import { coreSettings, defaultBin } from "./sbcore/config.ts";
+import { keepWorkspace } from "./sbcore/view.ts";
 
-const MARK_MS = 1000, CLOSEOUT_MS = 20_000, EXIT_POLLS = 120;
+const MARK_MS = 1000, VIEW_MS = 5000, CLOSEOUT_MS = 20_000, EXIT_POLLS = 120;
 export const RETIRE_WAIT_MS = EXIT_POLLS * 500 + 15_000; // afterExit plus shutdown and Herdr overhead, for each independent exit witness
 /**
  * Closes a pane once the pi process `pid` has exited (at most 60 s), from a process of its own, so pi's shutdown runs to the end first. Windows has no sh, so there
@@ -30,7 +32,7 @@ export const afterExit = (pid: number, args: string[]) => {
  */
 /** A close that is a normal end (the boss: 「Wrap up or handoff 掉的，記得都要當成正常結束」): a wrap-up, a handover's close, a tower's close after a done report. It runs no close-out. */
 export type NormalEnd = "wrap" | "handover" | "done" | "park";
-export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unknown>, wrappedGuard?: () => boolean) {
+export function createClosing({ cfg, s, me, guiDir }: Kit, closeout?: () => Promise<unknown>, wrappedGuard?: () => boolean) {
 	return (keepPane: boolean, normal?: NormalEnd, beforeQuit?: () => boolean): string | undefined => {
 		if (!s.quit) return "This session has not started yet.";
 		if (s.handing || s.rotating || s.saved?.pendingTransfer || s.saved?.pendingRotation || s.saved?.rotation?.transferId) return 'Unresolved handoff: check MonitorList and LoopList before closing.';
@@ -44,6 +46,10 @@ export function createClosing({ cfg, s, me }: Kit, closeout?: () => Promise<unkn
 			if (close !== s.closing) return;
 			const pane = where(cfg.env).paneId, marked = pane ? report(cfg.run, "pane", pane, { sb_closing: "1" }).catch(() => {}) : undefined;
 			return Promise.race([marked, cfg.sleep(MARK_MS)]);
+		}).then(() => {
+			if (close !== s.closing || keepPane || !cfg.run.core || !s.at?.workspaceId) return;
+			const bin = coreSettings({ env: cfg.env, stateDir: guiDir })?.bin ?? defaultBin();
+			return Promise.race([keepWorkspace(cfg.run, bin, s.at.workspaceId, s.at.paneId).catch(() => {}), cfg.sleep(VIEW_MS)]);
 		}).then(() => setTimeout(() => {
 			if (close !== s.closing || !s.quit) return;
 			if (ready && !ready()) {

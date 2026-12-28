@@ -7,6 +7,8 @@ description: 關掉 Herdr 分頁後，讓主 agent 繼續執行。
 開啟後，新的主 agent 會在 `sbcore` 執行，Herdr 工作區會自動開一個分頁讓你查看。
 不想看了就關掉分頁；要結束主 agent，請在主 agent 裡執行 `/boss close`。
 工作區、塔台和合併火車仍需要 Herdr。
+關掉最後一個分頁時，Herdr 會連工作區一起關閉，所以請至少留一個分頁。
+如果工作區已經關閉，主 agent 會繼續執行，但沒有塔台；請到別的工作區執行 `/boss core show <編號>`，在新的工作區打開檢視，再於檢視分頁執行 `/reload` 接上塔台。
 
 ## 先用測試專案試跑
 
