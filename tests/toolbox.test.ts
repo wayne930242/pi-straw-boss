@@ -537,7 +537,9 @@ test("Switch now joins a running pass, respecting its exclusions and retaining u
 	const { pass } = await w.passes.start({ starter: { kind: "boss" }, sessions: ["busy", "except", "missing"], except: ["except"], why: "install" });
 	await w.passes.step();
 	await w.ok("switch", { id: r.packages[0].id, on: false });
-	assert.equal((await w.ok("reload")).question.pass, pass.id);
+	const { question } = await w.ok("reload");
+	assert.equal(question.pass, pass.id);
+	assert.deepEqual(question.agents.map((a: { name: string }) => a.name), ["busy", "settings"]);
 	assert.deepEqual(pass.targets.map(t => t.session), ["busy", "settings"]);
 	assert.deepEqual(pass.excluded?.map(t => t.session), ["except"]);
 	assert.deepEqual(pass.unmatched, ["missing"]);

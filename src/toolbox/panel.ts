@@ -63,11 +63,15 @@ export function createToolbox(o: Options) {
 			else if (s.bridge && old.has(s.session) && old.get(s.session) !== s.bridge.id) old.delete(s.session);
 		}
 		const pending = seen.filter(s => old.has(s.session));
-		const agents = pending.map(s => ({ name: s.name, busy: !["idle", "done"].includes(s.status) || !!s.subagents || !!s.monitors || s.loops }));
+		let agents = pending.map(s => ({ session: s.session, name: s.name, busy: !["idle", "done"].includes(s.status) || !!s.subagents || !!s.monitors || s.loops }));
 		if (changed || !pending.length) pass = undefined;
 		if (reload && pending.length) {
 			try {
-				pass = (await passes.start({ starter: { kind: "boss" }, settingsSessions: pending.map(s => s.session), why: "Toolbox settings" })).pass.id;
+				const joined = (await passes.start({ starter: { kind: "boss" }, settingsSessions: pending.map(s => s.session), why: "Toolbox settings" })).pass;
+				pass = joined.id;
+				// What the running pass leaves out does not reload now: do not name it as if it did.
+				const going = new Set(joined.targets.map(t => t.session)), left = new Set(joined.excluded?.map(e => e.session));
+				agents = agents.filter(a => going.has(a.session) || !left.has(a.session));
 			} catch (error) {
 				const current = passes.status();
 				if (!current || current.ended) throw error;
@@ -75,7 +79,7 @@ export function createToolbox(o: Options) {
 			}
 		}
 		const busy = agents.filter(a => a.busy).length;
-		lastQuestion = { agents, idle: agents.length - busy, busy, pass };
+		lastQuestion = { agents: agents.map(({ name, busy }) => ({ name, busy })), idle: agents.length - busy, busy, pass };
 		return lastQuestion;
 	}
 	async function serve(ask: ToolboxRequest, remote: boolean): Promise<Reply> {

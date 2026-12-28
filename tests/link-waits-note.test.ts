@@ -117,8 +117,8 @@ for (const state of ["held", "carded"] as const) test(`a sender cannot add a not
 test("a sender note with no holder reaches the tower; an unknown order is dropped with a log", async () => {
 	const w = world([]);
 	await w.router.take(notice({ id: OUT, kind: undefined }), "w15X");
-	await w.router.take(notice({ re: OUT, toHolder: true }, "the new line"), "w15X");
-	assert.match(w.towers[0] ?? "", /L2.*L1.*the new line/);
+	await w.router.take(notice({ re: OUT, toHolder: true }, `the new line ${"x".repeat(1500)} its end`), "w15X");
+	assert.match(w.towers[0] ?? "", /L2.*L1.*the new line.* its end/);
 	assert.deepEqual(ledger().map(e => e.state), ["open", "done"]);
 	await w.router.take(notice({ re: ASK, toHolder: true }), "w15X");
 	assert.equal(w.towers.length, 1);

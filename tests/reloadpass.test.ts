@@ -88,6 +88,14 @@ test("a restarted pass refuses different options without changing targets; ident
 	assert.deepEqual(joined.pass.unmatched, ["missing"]);
 });
 
+test("sessions a settings join adds to an --include-armed pass still wait for their monitors", async () => {
+	const { passes, asked } = world([unit("busy", { status: "working" }), unit("mon", { monitors: 1 })]);
+	await passes.start({ starter: boss, armed: true, sessions: ["busy"] });
+	assert.equal((await passes.start({ starter: boss, settingsSessions: ["mon"] })).joined, true);
+	await settle(passes);
+	assert.deepEqual(asked(), []);
+});
+
 test("only an explicit join reloads completed sessions still on the old version, once each", async () => {
 	const { passes, make, asked, reloaded, w } = world([unit("api"), unit("web"), unit("current"), unit("busy", { status: "working" })]);
 	const { pass } = await passes.start({ starter: boss });

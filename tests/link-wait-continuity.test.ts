@@ -144,6 +144,13 @@ for (const action of ['note', 'cancel']) test(`only the verified successor can $
 	assert.equal(w.row().state, action === 'note' ? 'taken' : 'cancelled');
 });
 
+test('a raiser that handed over may still cancel while no successor is live', async () => {
+	const w = world(watch, { id: old }); w.send(); rotate(old, 'next');
+	assert.equal(await w.router.cancel(watch.id, PEER, 'L1'), 0);
+	assert.equal(await w.router.cancel(old, PEER, 'L1'), 1);
+	assert.equal(w.row().state, 'cancelled');
+});
+
 test('raiser progress, 15 min nudge, day escalation and closing report go only to the verified successor', async () => {
 	const w = world(watch, { id: 'next' }); w.send(); rotate(old, 'next'); await w.receive({ state: 'told' });
 	w.clock.advance(15 * 60_000); await w.router.tick(); w.clock.advance(DAY); await w.router.tick(); await w.restart().tick();

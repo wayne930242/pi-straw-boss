@@ -168,6 +168,8 @@ export function createReloadPasses(d: PassDeps) {
 			const blocked = new Set(active.excluded?.map(e => e.session));
 			const join = settings ? { ...ask, settingsSessions: settings.filter(id => !blocked.has(id)), except: active.selection?.except } : ask;
 			const { targets, unmatched, excluded } = pick(join, seen, active.targets);
+			// Whoever started this pass with --include-armed did not name these sessions: their monitors and loops still hold them back.
+			if (settings) for (const t of targets) t.unarmed = true;
 			active.targets.push(...targets);
 			if (!settings) {
 				active.unmatched = unmatched;
