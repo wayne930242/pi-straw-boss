@@ -11,6 +11,7 @@ A check command can cover a dated todo without a marker.
 A date alone proves nothing about what the main needs.
 For automatic parking or an idle reminder, sb looks at everything since the boss last wrote: a `?` or `？` in any normal answer, a page shown to him, or a command handed to him with `robot_hand` that has not come back.
 Any of them keeps the tab open without a reminder, also when other answers follow. A command he copied has no result of its own, so it holds until he writes.
+A `?` in a closed code block, a code span or inside a URL is no question. One in a quotation or a figure of speech still holds, since sb cannot tell whom it asks.
 sb guesses nothing from words: an answer that waits for him without a question mark does not hold the tab. A wait for him belongs in a card or a todo, and a look at the parked row shows the last answer.
 Explicit parking skips these checks but still needs a normal reply to the boss's last message and no unanswered part of a question form.
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
@@ -28,7 +29,7 @@ Cron, one-shot and dated dynamic loops are armed again when the session opens. E
 A minute that passes while the session is closed is lost, even if only the delay after it was still running.
 So a pause ends five minutes before the first minute of any time loop, and that loop fires in the reopened session (`src/parkloops.ts`).
 
-The tab can still open late: the Mac slept, the device was red or the server was down. The park record keeps every loop with a time, and the welcome names each one whose minute passed before the session joined, so that a missed round runs once:
+The tab can still open late: the Mac slept, the device was red or the server was down. The park record keeps every loop with a time, and the welcome names each one whose minute passed before its pi started, so that a missed round runs once:
 
 | Loop | What the package does | What the welcome says |
 | --- | --- | --- |
@@ -38,7 +39,7 @@ The tab can still open late: the Mac slept, the device was red or the server was
 | Any that expired meanwhile | Drops it | Do its work once now; the welcome quotes its prompt |
 | Still to come | Fires it on time | It will wake you |
 
-A minute that passes after the session joined is not a missed one: the package fires it.
+A minute that passes after its pi started is not a missed one: the package fires it. If that pi closes before it took the welcome, the next one gets a welcome of its own, with the loops missed by then. A `/reload` starts nothing anew.
 
 A session that came back from a pause is not parked by sb again for an hour, and never while a loop is due within the hour. A loop that fires every half hour therefore keeps its tab open.
 A pause the main asks for with `boss_wrap` skips that hour.
@@ -47,7 +48,7 @@ A pause the main asks for with `boss_wrap` skips that hour.
 
 When a local coordinator's waits have ended and every todo is completed or deleted, sb wraps the tab by itself: no dialog, in auto mode or not (`src/selfwrap.ts`).
 A todo must have waited since the boss last wrote.
-His opening a parked or finished tab by hand, on the board, in the terminal or with `pi --session`, counts as his input: the thirty minutes start there. sb then does not wrap that tab until it has parked again or he has written in it once more.
+His opening a parked or finished tab by hand, on the board, in the terminal or with `pi --session`, counts as his input: the thirty minutes start there. So does his press on one that is already due; the first cause stays and his press is named after it. sb then does not wrap that tab until it has parked again or he has written in it once more.
 A tab counts as a talk with the boss, and stays, if his last message there came in or after the turn that closed the last todo, or if a question to him, a page or a card is still open.
 A card answer or a reply carried over from the command center settles a wait; it is no message in the tab.
 A todo deleted while it waited, or an open one deleted in the turn that closed the list, also keeps the tab, so no list is emptied just to close. A todo moved to another session does not count as deleted.
@@ -58,6 +59,7 @@ A main whose cars ride a train closes by its receipts instead.
 
 The milestone says when and why sb closed the tab and lists its completed todos.
 Nobody agreed to this close, so nothing that reaches pi during it may be lost. Once pi has been asked to quit it cannot stay open; sb then keeps typed text and an unsent draft in full, and opens the tab again at once. A message that pi had started is in the transcript already.
+A tab that parks keeps them the same way and wakes for them. Only what was typed in the tab carries the boss's name: a line of an extension, or one with another agent's sb header, does not.
 The page answers 409 for a message to a tab that is closing, and its box keeps the text.
 As pi quits, sb writes the name, folder, session file, time, reason and completed todos to `closed/` in the state folder, where they stay for 14 days, unless it is opened again first.
 The role record goes, as with any wrap, so nothing mistakes the main for one that is still working.
@@ -81,7 +83,7 @@ Core has no such state: this is sb's own.
 
 A look reads the session file, the role record and the capacity files: the last answer, the todos, what each link stands for, the session id and the file. It starts no process and changes nothing.
 A workspace's tower looks into and wakes its own workspace's mains, the head tower and the boss any.
-A plain main reads of a put-away main what `board_read` gives it of a live one: the board row, never the last answer or the file.
+A plain main reads of a put-away main what `board_read` gives it of a live one: the board row, never the last answer, the file or the folder. Of a failed reopening it learns that it failed; the reason, which can name a path, is for its tower and the boss.
 
 A wake by hand takes an optional line of what to do. It goes through the ordinary wake: one mark on the role record, one reopening however often it is pressed or if the deadline falls at the same moment.
 The reopened session reads who woke it and the line. Its waits stay as they were, and sb does not park it again for an hour.
@@ -112,6 +114,7 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
    After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
 3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
    It waits at most 10 minutes from its due time, because that time can be a customer's update window. Then it opens anyway: one tab in each minute's sweep, the longest due first.
+   One that joined and closed again has its turn like any other; one whose session is still listed as open has none, so it does not hold up the rest.
    Only critical memory (`kern.memorystatus_vm_pressure_level` 4 on macOS) still holds it, and the row then stands outside the fold as overdue.
    The server uses the workspace opener, the revive lock, pi file and identity checks, not a tower run or a new main. This path spends no crash retries.
    A failed open retains the wait for one retry.
