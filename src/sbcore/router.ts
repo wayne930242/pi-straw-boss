@@ -2,7 +2,7 @@ import { basename, isAbsolute } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { HerdrError, type HerdrApi, type HerdrCall, type HerdrRun, type HerdrTab, type Pane } from "../herdrmodel.ts";
 import type { HerdrEvents } from "../server-watch.ts";
-import type { CoreClient, Listing } from "./client.ts";
+import { partial, type CoreClient, type Listing } from "./client.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
 import { asPane, asTabs, marker, tokenLabels, visible, workerLease, workerLimit } from "./rows.ts";
@@ -41,14 +41,15 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const clock = options.clock ?? { now: Date.now, elapsed: () => performance.now(), sleep: (ms: number) => pause(ms) };
 	const now = clock.elapsed;
 	const project = (s: Session) => asPane(s, clock.now());
-	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, list.adopting);
-	let last: { sessions: Session[]; at: number } | undefined, coreRead: "ok" | "adopting" | "stale" | "never" = "never";
+	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, partial(list));
+	let last: { sessions: Session[]; at: number } | undefined, coreRead: "ok" | "partial" | "stale" | "never" = "never";
 	let retryAt = 0, reads = 0;
 	function responsive() { retryAt = 0; reads++; }
 	async function fresh(ms?: number) {
 		const began = now(), list = await core.list(ms);
-		if (list.adopting === 0) for (const [key, r] of pending) {
-			if (r.absentAfter !== undefined && began >= r.absentAfter && !list.sessions.some(s => s.id === r.id)) pending.delete(key);
+		for (const [key, r] of pending) if (r.absentAfter !== undefined) {
+			// Present: an ordinary session from now on. Absent: only a late, complete list can tell.
+			if (list.sessions.some(s => s.id === r.id) || (!partial(list) && began >= r.absentAfter)) pending.delete(key);
 		}
 		responsive(); last = { sessions: list.sessions, at: clock.now() };
 		return list;
@@ -59,7 +60,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const list = now() < retryAt ? undefined : await fresh(Math.min(ms, 1000)).catch(e => {
 			if (e instanceof HerdrError && e.code === "timeout" && reads === before) retryAt = now() + 5000;
 		});
-		coreRead = list ? (list.adopting ? "adopting" : "ok") : last ? "stale" : "never";
+		coreRead = list ? (partial(list) ? "partial" : "ok") : last ? "stale" : "never";
 		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
 		const live = known.filter(s => visible(s) && (!workspace || workspace === s.labels.group));
 		return { ...rows, coreRead, ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
@@ -76,8 +77,14 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	// uncertain, don't retry open: it could undo the cleanup on a replacement core.
 	async function refused(id: string, e: HerdrError, deadline: number) {
 		if (e.code === "not_sent" || (e.code === "core_error" && e.message.endsWith("invalid or existing id"))) return e;
-		const list = await fresh(Math.min(1000, deadline - now()));
-		if (!list.sessions.some(s => s.id === id)) return list.adopting === 0 ? e : undefined;
+		let list: Listing | undefined;
+		while (!list) try { list = await fresh(Math.min(1000, deadline - now())); } catch (why) {
+			if (!interrupted(why) || now() >= deadline) throw why;
+			await clock.sleep(Math.min(250, deadline - now()));
+		}
+		// Saved before the launch, and a failed launch is answered only with the holder's lock taken:
+		// a silent holder is another session's.
+		if (!list.sessions.some(s => s.id === id)) return e;
 		await core.request({ op: "end", id }, Math.min(5000, deadline - now()));
 		return new HerdrError("open_withdrawn", `${e.message}; withdrawn`);
 	}
@@ -92,7 +99,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const request = { op: "open", id, cwd, labels, vars, key: `sb:${id}`, argv, on_loss: args ? "restore" : "tell", resume } as const;
 		r.opening = (async () => {
 			const deadline = now() + 15_000;
-			let uncertain = false;
+			let uncertain = false, reason = "";
 			for (let left = 15_000; left > 0; left = deadline - now()) {
 				try {
 					const result = await core.request(request, Math.min(left, 12_000));
@@ -102,7 +109,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 					// A refusal from a replacement core cannot settle a previously lost reply.
 					if (!uncertain && e instanceof HerdrError && (e.code === "not_sent" || (e.code === "core_error" && !e.message.includes("still starting")))) {
 						const failure = await refused(id, e, deadline).catch(() => undefined);
-						if (!failure) break;
+						if (!failure) { reason = ` (${e.message})`; break; }
 						pending.delete(pane); throw failure;
 					}
 					uncertain = true;
@@ -111,22 +118,25 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			}
 			// Core bounds each request at 15 s. Count from the last lost answer, not the first send.
 			r.absentAfter = now() + 15_000;
-			throw new HerdrError("open_unknown", `sbcore open ${pane}: outcome unknown; do not dispatch again`);
+			throw new HerdrError("open_unknown", `sbcore open ${pane}: outcome unknown${reason}; do not dispatch again`);
 		})();
 		await r.opening;
 	}
 	async function close(pane: string, tab: boolean) {
-		// Settle *before* listing: opening a split removes its reservation.
 		const uncertain: string[] = [];
-		for (const [key, r] of pending) {
-			if (key !== pane && !(tab && r.labels.tab === pane)) continue;
-			if (!r.opening) { pending.delete(key); if (key === pane) return; continue; }
-			await r.opening.catch(() => {});
-			if (pending.has(key)) uncertain.push(key);
+		const mine = () => [...pending].filter(([key, r]) => !uncertain.includes(key) && (key === pane || (tab && r.labels.tab === pane)));
+		async function settle() {
+			for (const [key, r] of mine()) {
+				if (!r.opening) { pending.delete(key); continue; }
+				await r.opening.catch(() => {});
+				if (pending.has(key)) uncertain.push(key);
+			}
 		}
+		// Settle *before* listing: opening a split removes its reservation.
+		if (pending.has(pane) && !pending.get(pane)!.opening) { pending.delete(pane); return; }
+		await settle();
 		// end acknowledges withdrawal, not process exit. The holder may take 5 s to kill it.
-		const deadline = now() + 10_000;
-		let missing = uncertain;
+		let deadline = now() + 10_000, missing = uncertain;
 		while (now() < deadline) {
 			try {
 				const list = await fresh(Math.min(1000, deadline - now()));
@@ -134,6 +144,8 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				const root = list.sessions.some(s => paneId(s.id) === pane) ? find(list, pane) : undefined;
 				const targets = (tab ? list.sessions.filter(s => project(s).tab_id === pane) : root ? [root] : []).filter(s => s.state !== "ended");
 				if (!targets.length && !missing.length) {
+					// A split may have begun to open while its tab was ending.
+					if (mine().length) { await settle(); deadline = now() + 10_000; continue; }
 					if (!root && !uncertain.includes(pane)) find(list, pane);
 					for (const key of uncertain) pending.delete(key);
 					return;
@@ -160,7 +172,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const tokens = method === "pane.report_metadata" ? (p.tokens ?? {}) as Record<string, string | null> : undefined;
 		const change = (s?: Session): Record<string, string | null> => tokens ? tokenLabels(tokens, s) : { title: String(p.title) };
 		const metadata = method === "pane.report_metadata" || method === "pane.rename" || method === "tab.rename";
-		if (r?.opening && metadata) await r.opening;
+		if (r?.opening) { if (metadata && r.absentAfter === undefined) await r.opening; }
 		else if (r && metadata) {
 			if (tokens && marker in tokens) throw unsupported("worker lease before launch");
 			for (const [k, v] of Object.entries(change())) if (v === null) delete r.labels[k]; else r.labels[k] = v;
@@ -172,7 +184,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			await launch(pane, r, p.args); return {};
 		}
 		if (r && method === "pane.run") await launch(pane, r);
-		const s = find(await fresh(), pane), id = s.id;
+		const list = await fresh(), open = pending.get(pane);
+		if (open?.opening && !list.sessions.some(s => s.id === open.id)) throw new HerdrError("open_unknown", `sbcore open ${pane}: not settled yet`);
+		const s = find(list, pane), id = s.id;
 		if (!visible(s)) throw missing(pane);
 		const row = project(s);
 		if (method === "pane.current" || method === "pane.get") return { pane: row };

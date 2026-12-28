@@ -6,7 +6,9 @@ import { HerdrError } from "../herdrmodel.ts";
 import { generation, type Feature, type Request, type Session } from "./protocol.ts";
 
 const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "detail", "input", "input.text", "input.bytes", "input.keys", "read"];
-export interface Listing { sessions: Session[]; pid: number; adopting: number }
+export interface Listing { sessions: Session[]; pid: number; adopting: number; database?: boolean }
+/** A row missing from such a list proves nothing: a holder is silent, or core runs without its records. */
+export const partial = (l: Listing) => l.adopting > 0 || l.database === false;
 interface Reply extends Partial<Listing> {
 	error?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
 	session?: Session; event?: string;

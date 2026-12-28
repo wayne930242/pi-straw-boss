@@ -233,8 +233,8 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		try {
 			assert.equal((await f.core.list()).adopting, 1);
 			const h = f.host(); f.h.addPane("wA:p1", "wA:t1");
-			assert.equal((await panes(h.run)).length, 3); assert.equal(h.coreRead, "adopting");
-			assert.equal((await h.call("pane.list", {}) as { coreRead: string }).coreRead, "adopting");
+			assert.equal((await panes(h.run)).length, 3); assert.equal(h.coreRead, "partial");
+			assert.equal((await h.call("pane.list", {}) as { coreRead: string }).coreRead, "partial");
 			await assert.rejects(get(h, f.missing), { code: "adopting" });
 			await assert.rejects(h.call("agent.prompt", { target: other, text: "no" }), { code: "detached" });
 			await h.call("agent.prompt", { target: f.id, text: "yes" });
@@ -289,6 +289,70 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		assert.equal((await f.row(paneId)).state, "ended");
 		const next = await reserve(h.run, f.cwd); await start(h.run, next.paneId);
 		assert.deepEqual((await panes(h.run)).map(p => p.pane_id), [next.paneId]);
+	});
+	test("a refusal before the commit keeps core's reason through a slow list and beside a silent holder", async t => {
+		const f = await main(t), clock = fakeClock(); let slow = 2, low = false;
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (low && q.op === "open") throw new HerdrError("core_error", "sbcore open: core_error low memory");
+			return f.core.request(q, ms);
+		}, async list(ms) {
+			if (low && slow-- > 0) { clock.advance(ms!); throw new HerdrError("timeout", "slow"); }
+			return f.core.list(ms);
+		} }, clock);
+		const poor = await reserve(h.run, f.cwd); low = true;
+		await assert.rejects(start(h.run, poor.paneId), { code: "core_error", message: /low memory/ });
+		assert.equal(slow, -1); low = false;
+		await assert.rejects(start(h.run, poor.paneId), { code: "pane_not_found" });
+		const other = await reserve(h.run, f.cwd); await start(h.run, other.paneId, "other");
+		const resume = await f.server.silence(await f.row(other.paneId));
+		try {
+			const twin = await reserve(h.run, f.cwd);
+			await assert.rejects(start(h.run, twin.paneId), { code: "core_error", message: /duplicate/ });
+			await assert.rejects(start(h.run, twin.paneId), { code: "pane_not_found" });
+		} finally { await resume(); }
+	});
+	test("a refusal nobody could check names core's reason in the unknown outcome", async t => {
+		const f = await make(t), clock = fakeClock(), h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op === "open") throw new HerdrError("core_error", "low memory");
+			return f.core.request(q, ms);
+		}, async list() { throw new HerdrError("socket_error", "away"); } }, clock);
+		const { paneId } = await reserve(h.run, f.cwd);
+		await assert.rejects(start(h.run, paneId), { code: "open_unknown", message: /low memory/ });
+		assert.ok(clock.elapsed() >= 15_000 && clock.elapsed() < 16_000);
+	});
+	test("an unknown open is not a gone pane, and is ours again once a list shows it", async t => {
+		const f = await make(t), clock = fakeClock(); let held: Parameters<CoreClient["request"]>[0] | undefined;
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op !== "open") return f.core.request(q, ms);
+			held = q; clock.advance(ms!); throw new HerdrError("timeout", "no answer");
+		} }, clock);
+		const { paneId } = await reserve(h.run, f.cwd);
+		await assert.rejects(start(h.run, paneId), { code: "open_unknown" });
+		await assert.rejects(get(h, paneId), { code: "open_unknown" });
+		await assert.rejects(report(h.run, "pane", paneId, { x: "y" }), { code: "open_unknown" });
+		await f.core.request(held!);
+		await report(h.run, "pane", paneId, { x: "y" });
+		assert.equal((await get(h, paneId)).tokens?.x, "y"); assert.equal((await f.core.list()).sessions.length, 1);
+	});
+	test("a core without its database cannot prove that an agent is gone", async t => {
+		const f = await main(t), clock = fakeClock(); let database = true;
+		const h = f.host(undefined, { ...f.core, async list(ms) {
+			const list = await f.core.list(ms);
+			return database ? list : { ...list, sessions: [], database };
+		} }, clock);
+		await panes(h.run); assert.equal(h.coreRead, "ok"); database = false;
+		await panes(h.run); assert.equal(h.coreRead, "partial");
+		await assert.rejects(get(h, f.id), { code: "adopting" });
+	});
+	test("tab close also ends a split that began to open after the close", async t => {
+		const f = await main(t); let late: Promise<unknown> | undefined;
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op === "end" && !late) late = start(h.run, await ops.splitPane(f.id, f.cwd), "member");
+			if (q.op === "open") await pause(500);
+			return f.core.request(q, ms);
+		} }), ops = herdrOperations(h.run);
+		await ops.closeTab(f.id); await late;
+		assert.deepEqual((await f.core.list()).sessions.map(s => s.state), ["ended", "ended"]);
 	});
 	test("never sent: a failed connect releases the split without blocking its tab", async t => {
 		const f = await main(t), clock = fakeClock(), h = f.host(undefined, f.core, clock), ops = herdrOperations(h.run);
