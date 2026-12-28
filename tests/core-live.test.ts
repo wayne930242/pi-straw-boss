@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -17,11 +17,12 @@ import { coreClient } from "../src/sbcore/client.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { createLog } from "../src/server/log.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
-import { protectedSet } from "../src/server/procs.ts";
+import { createProcs, protectedSet } from "../src/server/procs.ts";
 import { slotOf } from "../src/server/record.ts";
 import { createDeadWatch } from "../src/server/deadwatch.ts";
 import { createStanding } from "../src/server/standing.ts";
 import { pruneState } from "../src/server/stateprune.ts";
+import { updateRecord } from "../src/stragglerrecord.ts";
 import { fakeCore } from "./fake-core.ts";
 
 const id = "abc123", pane = `core:${id}`, session = "a1b2c3d4-0000-4000-8000-00000000d1ad";
@@ -46,11 +47,12 @@ async function fixture(t: TestContext) {
 	const router = routeCore({ run: base, call: fail, api: fail, events: () => () => {} }, client);
 	const env = { run: router.run as HerdrRun, stateDir: dir, sessionsRoot: root, sessions: async () => sessions, sleep: async () => {},
 		workspaceId: "wA", cwd: dir, tower: () => ({ id: "tower", name: "tower" }), send: async () => ({ status: "sent" }) };
-	const look = async () => (await gatherDead({ ...env, root, now: Date.now() }))[0]!.verdict.state;
+	const look = async () => (await gatherDead({ ...env, root, now: Date.now() })).find(r => r.session === session)!.verdict.state;
 	const revive = () => reviveMain(env, { session, reason: "resume" });
-	const rescue = () => createRescue({ ...env, file: () => undefined, now: Date.now, active: () => true, tracked: () => new Set(), tell: () => {} }).call({ sessionPath: file });
-	const protect = () => protectedSet([], { ...env, self: 10, agentDir: dir });
-	return { dir, env, row, file, calls, sessions, server, look, revive, rescue, protect };
+	const rescue = (path = file) => createRescue({ ...env, file: () => file, now: Date.now, active: () => true, tracked: () => new Set(), tell: () => {} }).call({ sessionPath: path });
+	const herdr = file.replace(session, session.replace(/d1ad$/, "beef"));
+	const record = (path: string, pane: string) => writeFileSync(recordPath(dir, path), JSON.stringify({ role: "main", pane, tab: pane, workspace: "wA", file: path, at }));
+	return { dir, env, row, file, calls, sessions, server, look, revive, rescue, herdr, record };
 }
 
 for (const state of ["lost", "starting", "running", "unknown"] as const) test(`${state}: old file never opens another pi`, async t => {
@@ -59,20 +61,35 @@ for (const state of ["lost", "starting", "running", "unknown"] as const) test(`$
 	await assert.rejects(f.revive(), /live|restoring/);
 	assert.ok(f.calls.every(c => c[1] === "list"));
 });
-for (const reading of ["partial", "stale", "never"]) test(`${reading}: no death, prune, reap, prompt or rescue`, async t => {
+for (const reading of ["partial", "stale", "never"]) test(`${reading}: only core waits; Herdr still sees deaths, prunes, prompts and resumes`, async t => {
 	const f = await fixture(t), { env, dir } = f;
 	f.row.state = "stuck";
 	if (reading === "partial") await f.server.silence(f.row);
 	else { if (reading === "stale") await f.look(); await f.server.away(); }
-	const report = await pruneState({ slot: slotOf(dir, {}), env: {}, now: Date.now, panes: () => panes(env.run), workspaces: async () => [], sessions: env.sessions });
+	const other = session.replace(/d1ad$/, "beef"), now = Date.now();
+	writeFileSync(f.herdr, JSON.stringify({ type: "session", id: other, cwd: dir }) + "\n");
+	utimesSync(f.herdr, 1, (now - 300_000) / 1000);
+	f.record(f.herdr, "wA:p2");
+	const state = async () => (await gatherDead({ ...env, root: env.sessionsRoot, now })).find(r => r.session === other)!.verdict.state;
+	assert.equal(await state(), "dead");
+	f.sessions.push({ id: other }); assert.equal(await state(), "live"); f.sessions.pop();
+	assert.equal(!!(await f.rescue(f.herdr)), reading === "never");
+	updateRecord(f.file, r => { r.runs.worker = { file: f.herdr, pane: "wA:p2", name: "worker", state: "offered", at: "t" }; });
+	assert.equal(await f.rescue(f.herdr), undefined);
+	updateRecord(f.file, r => { r.runs.worker!.pane = pane; });
+	if (reading === "never") assert.equal((await f.rescue(f.herdr))?.block, true);
+	const prune = (days: number) => pruneState({ slot: slotOf(dir, {}), env: {}, now: () => now + days * 86_400_000, panes: () => panes(env.run), workspaces: async () => [], sessions: env.sessions });
+	assert.equal((await prune(20)).roles.sighted, 1);
+	assert.equal((await prune(21)).roles.remove, 1);
+	assert.equal(existsSync(recordPath(dir, f.file)), true);
 	let looks = 0;
 	const standing = createStanding({ ...env, world: worldOf(env.run), api: fail, now: Date.now, command: () => "cmd", log: createLog(join(dir, "log")) });
 	standing.attach({ workspace: "wA", pane: () => "p1", label: () => "A", live: () => { looks++; return true; }, status: () => undefined });
 	await standing.tick(); await standing.stop();
-	assert.deepEqual([await f.look(), !!report.skipped.roles, await f.protect().then(() => false, () => true), looks, !!(await f.rescue())], ["restoring", true, true, 0, true]);
+	assert.deepEqual([await f.look(), looks > 0, !!(await f.rescue())], ["restoring", true, true]);
 	await assert.rejects(f.revive(), /restoring/);
 });
-test("standing discards its second read when core turns partial", async t => {
+test("standing still types in Herdr when core turns partial on the second read", async t => {
 	const { env, dir, row, server } = await fixture(t);
 	let count = 0, writes = 0;
 	const standing = createStanding({ ...env, world: async () => {
@@ -82,7 +99,7 @@ test("standing discards its second read when core turns partial", async t => {
 		api: fail, now: Date.now, command: () => "cmd", log: createLog(join(dir, "log")) });
 	standing.attach({ workspace: "wA", pane: () => "p1", label: () => "A", live: () => true, status: () => undefined }, true);
 	await standing.tick(); await standing.stop();
-	assert.deepEqual([count, writes], [2, 0]);
+	assert.deepEqual([count, writes], [2, 1]);
 });
 test("standing never adopts core, even with a fresh list", async t => {
 	const { env, dir } = await fixture(t);
@@ -90,11 +107,16 @@ test("standing never adopts core, even with a fresh list", async t => {
 	standing.attach({ workspace: "wA", pane: () => pane, label: () => "A", live: () => true, status: () => undefined });
 	assert.equal(standing.here("wA"), undefined); await standing.stop();
 });
-test("core, holder and shell trees survive reap", async t => {
-	const f = await fixture(t); f.row.argv = ["/bin/sh"];
-	f.sessions.push({ id: session });
-	const protectedTrees = (await f.protect()).filter(p => p.tree).map(p => p.pid);
-	assert.deepEqual([1, f.row.pid, f.row.holder].map(p => protectedTrees.includes(p)), [true, true, true]);
+test("hello and reap need no core list; only the worker's own processes go", async t => {
+	const { env, dir, server } = await fixture(t); await server.away();
+	const uid = 123, proc = (pid: number, ppid: number, comm = "node") => ({ pid, ppid, pgid: pid, uid, started: `t${pid}`, cpu: 0, comm, zombie: false });
+	const table = [proc(100, 1), proc(101, 100), proc(110, 100, "/opt/test/sbcore"), proc(111, 110), proc(120, 100, "sbcore-holder"), proc(121, 120), proc(130, 100, "/opt/test/sbcore-holder"), proc(140, 100, "sbcore")];
+	const reaped: number[] = [];
+	const reg = createProcs({ dir, now: Date.now, log() {}, self: [10], ownUid: uid, read: async () => table, startOf: pid => table.find(p => p.pid === pid)?.started,
+		cwds: async () => new Map(), markers: async () => new Map(), protect: tb => protectedSet(tb, { ...env, agentDir: dir, self: 10 }),
+		reap: async refs => { reaped.push(...refs.map(r => r.pid)); return { termed: refs.length, killed: 0, skipped: 0, groups: 0, left: [] }; } });
+	await reg.hello({ pid: 100, id: "w1", started: "t100" }); await reg.tick(); reg.bye("w1"); await reg.settled();
+	assert.deepEqual(reaped, [101]);
 });
 test("broker protects a live worker without a fresh marker", async t => {
 	const f = await fixture(t); f.row.argv = ["/bin/sh"];

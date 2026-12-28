@@ -4,6 +4,7 @@ import { boardPath, boardState, readBoard, readEnd, trainboardDir } from "../tra
 import type { TrainId } from "../trainrole.ts";
 import { STALE_MS } from "../dead.ts";
 import { incomplete } from "../sbcore/facts.ts";
+import { inCore } from "../sbcore/ids.ts";
 import type { Pane, Session, Workspace } from "../herdr.ts";
 import { integrationOff } from "../trainswitch.ts";
 import { idOfName, reviveDir, sessionHeader } from "../revive.ts";
@@ -91,7 +92,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	const { value: ps } = p, { value: ws } = w, { value: sessions } = s;
 	if (!Array.isArray(ps) || ps.some((x) => typeof x?.pane_id !== "string" || !x.pane_id) || !Array.isArray(ws) || ws.some((x) => typeof x?.workspace_id !== "string" || !x.workspace_id)) return fail("Herdr returned an invalid snapshot");
 	if (!Array.isArray(sessions) || sessions.some((x) => typeof x?.id !== "string" || !x.id)) return fail("broker returned an invalid snapshot");
-	if (incomplete(ps)) return fail("core did not return a complete list");
+	const coreAway = incomplete(ps);
 	if (d.skip?.()) return fail("server is leaving");
 	const now = d.now(), { slot } = d, root = slot.stateDir;
 	const attempt = (kind: Kind, fn: () => void) => {
@@ -159,7 +160,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 		}
 		const recent = records.map(({ path, record }) => {
 			const file = stat(record.file), stored = stat(path), id = idOfName(record.file) ?? sessionHeader(record.file)?.id;
-			const kept = (record.park && (!record.park.failed || record.park.until > now)) || !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
+			const kept = (coreAway && (inCore(record.pane) || inCore(record.handedOver?.pane))) || (record.park && (!record.park.failed || record.park.until > now)) || !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
 				paneIds.has(record.pane) || paneFiles.has(record.file) || (id !== undefined && active.has(id)) || protectedIds.has(fileId(record.file)) ||
 				(file !== undefined && now - file.mtimeMs <= STALE_MS) ||
 				(record.train !== undefined && record.role === "train" && trainRestoreNeeded(root, record.train, now));

@@ -8,7 +8,6 @@ import { type Began, sameBegan } from "../procs/proc.ts";
 import { baseName, descendants, identOf, isOrphan, readTable, refOf, sameProc, type Proc, type Ref } from "../procs/table.ts";
 import { type Checkout, checkoutOf, physical, under } from "../procs/worktree.ts";
 import { beganOf, birthsFor, sameNow, startOf, type StartReads } from "../startof.ts";
-import type { CoreFacts } from "../sbcore/facts.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { writeJson } from "./record.ts";
 
@@ -566,7 +565,12 @@ export interface ProtectSources extends Partial<ProcessSource> {
  */
 export async function protectedSet(table: readonly Proc[], { run, readProcesses, stateDir, agentDir, self }: ProtectSources): Promise<Protect[]> {
 	const out: Protect[] = [{ pid: self, why: "sb-server", tree: true }];
-	for (const p of table) if (baseName(p.comm) === "herdr") out.push({ ...refOf(p), why: "herdr" });
+	// The holder is the program's parent even while core is down. Both names fit Linux comm's 15 bytes.
+	for (const p of table) {
+		const name = baseName(p.comm);
+		if (name === "herdr") out.push({ ...refOf(p), why: "herdr" });
+		else if (name === "sbcore" || name === "sbcore-holder") out.push({ ...refOf(p), why: "core", tree: true });
+	}
 	// The birth, else the start time, that the record names limits the protection to that process: a pid reused since is not spared. The text does not count where the table has births (Linux), as that of a live server
 	// changes there with the clock: the pid of a server.json without a birth (0.188.1 and older) is spared as it is; a reused one spared by mistake is only left running.
 	const born = new Set(table.filter((p) => p.birth).map((p) => p.pid));
@@ -578,9 +582,7 @@ export async function protectedSet(table: readonly Proc[], { run, readProcesses,
 	if (run) {
 		try {
 			const infoFor = processReader({ run, readProcesses });
-			const { result } = JSON.parse(await run(["pane", "list"])) as { result?: CoreFacts & { panes?: { pane_id: string }[] } };
-			if ((run.core || result?.coreRead) && result?.coreRead !== "ok") throw new ProcsRefusal("core did not return a complete list; nothing was signalled");
-			for (const pid of result?.corePids ?? []) if (pid > 0) out.push({ pid, why: "core", tree: true });
+			const { result } = JSON.parse(await (run.herdr ?? run)(["pane", "list"])) as { result?: { panes?: { pane_id: string }[] } };
 			const listed = result?.panes ?? [];
 			// A slow pane holds only its own slot. Keep the listing order and wait for every
 			// answer before judging a hello or a reap. Only the socket reader fans out, never the CLI.
@@ -599,9 +601,7 @@ export async function protectedSet(table: readonly Proc[], { run, readProcesses,
 			}
 			await Promise.all(Array.from({ length: Math.min(listed.length, readProcesses ? PANE_READS : 1) }, worker));
 			for (const row of answers) for (const protection of row) out.push(protection);
-		} catch (error) {
-			if (run.core || error instanceof ProcsRefusal) throw error;
-		}
+		} catch { /* Herdr unavailable */ }
 	}
 	return out;
 }

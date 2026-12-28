@@ -4,7 +4,6 @@ import { paneId } from "./ids.ts";
 
 export interface CoreFacts {
 	coreRead?: "ok" | "partial" | "stale" | "never";
-	corePids?: number[];
 	coreRows?: ReturnType<typeof identity>[];
 }
 export function identity(s: Session) {
@@ -12,11 +11,13 @@ export function identity(s: Session) {
 	return { pane: paneId(s.id), state: s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
 }
 
+export const sameSession = (r: ReturnType<typeof identity>, file: string, id: string) => r.file === file || r.session === id || r.session === file;
+
 // Keep the verdict with this exact read, including an empty list. A later,
 // concurrent read through the same router may have a different verdict.
 export function paneRows(result: CoreFacts & { panes: Pane[] }): Pane[] & CoreFacts {
-	const { panes, coreRead, coreRows, corePids } = result;
-	if (coreRead) Object.defineProperties(panes, { coreRead: { value: coreRead }, coreRows: { value: coreRows }, corePids: { value: corePids } });
+	const { panes, coreRead, coreRows } = result;
+	if (coreRead) Object.defineProperties(panes, { coreRead: { value: coreRead }, coreRows: { value: coreRows } });
 	return panes;
 }
 export const incomplete = (rows: CoreFacts & Pane[]) => rows.coreRead !== undefined && rows.coreRead !== "ok";

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { incomplete, type CoreFacts } from "./sbcore/facts.ts";
+import { incomplete, sameSession, type CoreFacts } from "./sbcore/facts.ts";
 import { inCore } from "./sbcore/ids.ts";
 import { classify, type DeadFacts, type DeadState, type DeadVerdict } from "./dead.ts";
 import { type CoordinatorDuty, isCoordinatorDuty, isLongLived, type MainKind } from "./duty.ts";
@@ -271,8 +271,8 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file), own = inCore(record.pane);
 		const here = ps.coreRows?.find(r => r.pane === record.pane);
-		const twin = ps.coreRows?.some(r => r !== here && (r.file === file || r.session === session || r.session === file));
-		const core: DeadFacts["core"] = incomplete(ps) || (own && !ps.coreRead) ? "waiting"
+		const twin = ps.coreRows?.some(r => r !== here && sameSession(r, file, session));
+		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) ? "waiting"
 			: twin ? "running" : !own ? undefined : !here ? "ended"
 			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";
 		const verdict = classify({ now: d.now, record, core, invalid, mtimeMs, held: !!held, listed: !!listed, recovering: !own && Boolean(d.recovering), seen });

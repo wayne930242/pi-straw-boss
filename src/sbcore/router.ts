@@ -64,8 +64,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		coreRead = list ? (partial(list) ? "partial" : "ok") : last ? "stale" : "never";
 		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
 		const live = known.filter(s => visible(s) && (!workspace || workspace === s.labels.group));
-		const corePids = list ? [list.pid, ...list.sessions.filter(s => s.state !== "ended").flatMap(s => [s.pid, s.holder])] : undefined;
-		return { ...rows, coreRead, corePids, coreRows: live.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
+		return { ...rows, coreRead, coreRows: live.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -315,5 +314,5 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		});
 		return () => { stop(); unwatch(); };
 	};
-	return { run: Object.assign(run, { core }), call, api, events, merge, get coreRead() { return coreRead; } };
+	return { run: Object.assign(run, { core, herdr: base.run }), call, api, events, merge, get coreRead() { return coreRead; } };
 }

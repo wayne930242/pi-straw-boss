@@ -1,4 +1,3 @@
-import { incomplete } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import { type HerdrApi, type HerdrWorld, isStandin, type Pane, releaseStandin, reportStandin, type Sleep, STANDIN_HEAD } from "../herdr.ts";
 import type { Locale } from "../locale.ts";
@@ -178,10 +177,6 @@ export function promptCommand(cli: string, stateDir: string, workspace: string):
 export function createStanding(o: StandingOptions) {
 	const t: StandingTimers = { ...STANDING, ...o.timers };
 	const { run, api, sleep, now, log } = o;
-	const complete = (snapshot: Awaited<ReturnType<HerdrWorld>>) => {
-		if (incomplete(snapshot.panes)) throw new Error("core did not return a complete list");
-		return snapshot.panes;
-	};
 	const wait = o.wait ?? { now, sleep };
 	const alive = o.alive ?? pidAlive;
 	const groups = (o.platform ?? process.platform) !== "win32";
@@ -247,7 +242,6 @@ export function createStanding(o: StandingOptions) {
 	/** One look at one standing pane: it gathers the facts, the gate (typegate.ts) says whether the command may be typed, and what else the pane needs (the stand-in, a notice) follows from the rule that said no. */
 	const look = async (m: Mine, panes: Pane[]) => {
 		const target = m.target, paneId = target.pane(), pane = panes.find((p) => p.pane_id === paneId);
-		if (inCore(paneId)) return;
 		const attached = Boolean(pane) && target.live();
 		const status = attached ? target.status() : undefined;
 		let command = "";
@@ -279,7 +273,7 @@ export function createStanding(o: StandingOptions) {
 			fresh: () => m.fresh,
 			...(o.once?.() ? { once: () => ({ made: m.made, polled: m.polled === true, now: now(), windowMs: ONCE_MS }) } : {}),
 			read: async () => {
-				const [info, again] = await Promise.all([processInfo(paneId), o.world().then(w => complete(w).find(p => p.pane_id === paneId), () => undefined)]);
+				const [info, again] = await Promise.all([processInfo(paneId), o.world().then(w => w.panes.find(p => p.pane_id === paneId), () => undefined)]);
 				seat = again;
 				return info;
 			},
@@ -370,7 +364,7 @@ export function createStanding(o: StandingOptions) {
 		if (stopped || !mines.size) return;
 		let panes: Pane[];
 		try {
-			panes = complete(await o.world());
+			panes = (await o.world()).panes;
 		} catch {
 			return; // Herdr does not answer: nothing is known
 		}
@@ -450,7 +444,6 @@ export function createStanding(o: StandingOptions) {
 				if (!present(m) || attempt) break;
 				const pane = m.target.pane();
 				if (inCore(pane)) return;
-				if (run.core) complete(await o.world());
 				const info = await processInfo(pane);
 				if (!info?.foreground_processes?.some((p) => p.pid === m.seen?.pid)) break;
 				log.line("prompt-interrupt", { workspace, pid: m.seen?.pid });
