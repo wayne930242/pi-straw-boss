@@ -304,8 +304,10 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				} else if (!claimed) await membership.adoptOpener();
 				mainDuty.migrate(pi.getSessionName());
 				if (rotated && live()) finishRotation(rotated, taken.promoted ? undefined : taken.text);
-				if (taken.promoted && live()) s.coreMainReady?.();
-				if (resumed && taken.promoted && event.reason === "startup" && isLongLived(mainDuty.now())) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
+				if (!taken.promoted || !live()) return;
+				const rearm = resumed && event.reason === "startup" && isLongLived(mainDuty.now());
+				if (s.coreMainReady) s.coreMainReady(rearm ? REARM_TEXT : "");
+				else if (rearm) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
 			};
 			return promotion();
 		};

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { type ExtensionUIContext, createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createStrawBoss } from "../src/panefull.ts";
@@ -10,12 +10,12 @@ import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { World, PROMPT_DIR, type Peer, until } from "./fakes.ts";
 
-test("a mid-turn core restore keeps the main's prompt and tools in its first model request", async t => {
+for (const [duty, working] of [["coordinator", true], ["standing", true], ["standing", false]] as const) test(`a core restore keeps the ${duty} main's prompt and tools in its first model request, working=${working}`, async t => {
 	const f = await fixture(t, fakeCore), world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(f.cwd), cwd = join(agentDir, "project"), root = join(agentDir, "sessions");
 	mkdirSync(cwd); mkdirSync(root);
 	herdr.workspaces[0]!.worktree = { checkout_path: cwd };
-	await f.core.request({ op: "open", id: "m1", key: "m1", cwd, argv: ["pi"], on_loss: "restore", labels: { group: "wA", "token:sb_open_main": "first\n1" } });
+	await f.core.request({ op: "open", id: "m1", key: "m1", cwd, argv: ["pi"], on_loss: "restore", labels: { group: "wA", "token:sb_open_main": "first\n1", "token:sb_open_duty": `first\n${duty}` } });
 	const row = f.server.rows.get("m1")!; row.pid = process.pid; row.started = 1;
 	t.after(() => world.stopAll());
 	const start = async (file?: string) => {
@@ -29,10 +29,8 @@ test("a mid-turn core restore keeps the main's prompt and tools in its first mod
 		let settled = false, called = false, main = false;
 		const removed: string[] = [];
 		faux.setResponses([context => {
-			for (const m of context.messages) if (m.role === "system") {
-				removed.push(...(m.toolsRemoved ?? []).map(tool => tool.name));
-				main ||= JSON.stringify(m).includes("You are the main agent of Herdr tab");
-			}
+			main = getCurrentSystemPrompt(context.messages).includes(duty === "standing" ? "You are the standing main of Herdr tab" : "You are the main agent of Herdr tab");
+			for (const m of context.messages) if (m.role === "system") removed.push(...(m.toolsRemoved ?? []).map(tool => tool.name));
 			return fauxAssistantMessage([fauxToolCall("late_tool", {})], { stopReason: "toolUse" });
 		}, fauxAssistantMessage("Done.")]);
 		const loader = new DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true, extensionFactories: [pi => {
@@ -58,10 +56,15 @@ test("a mid-turn core restore keeps the main's prompt and tools in its first mod
 			await until(() => settled, "model completed");
 			assert.deepEqual(removed, []); assert.ok(main); assert.ok(called);
 			assert.equal(session.messages.filter(m => m.role === "custom" && m.customType === "sb_core_restored").length, Number(!!file));
+			assert.ok(!session.messages.some(m => m.role === "custom" && String(m.content).includes("Herdr restart")));
+			if (file && duty === "standing") {
+				const text = session.messages.filter(m => m.role === "custom").map(m => String(m.content)).join("\n");
+				assert.match(text, /Re-arm your watches/); assert.equal(text.includes("mid-turn"), working);
+			}
 			return manager.getSessionFile()!;
 		} finally { broker.disconnect(pair); session.dispose(); }
 	};
 	const file = await start();
-	row.started++; row.life.restored = true; row.life.losses = [1];
+	row.started++; row.life.restored = working; row.life.losses = [1];
 	await start(file);
 });

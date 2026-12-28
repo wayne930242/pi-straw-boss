@@ -74,8 +74,8 @@ export function registerPane(kit: Kit, parent?: Parent) {
 			if (ctx.mode !== "tui" || mine !== generation) return;
 			const file = ctx.sessionManager.getSessionFile() ?? null;
 			// The role and the launch can arrive in either order if the first list failed.
-			let delay = 1000, ready = false, notify: (() => void) | undefined;
-			s.coreMainReady = () => { ready = true; notify?.(); };
+			let delay = 1000, rearm: string | undefined, notify: (() => void) | undefined;
+			s.coreMainReady = extra => { rearm = extra; notify?.(); };
 			const label = async () => {
 				try {
 					const list = await core.list(1000);
@@ -87,8 +87,8 @@ export function registerPane(kit: Kit, parent?: Parent) {
 					notify = () => tellOnce(guiDir, row, "pi", text => {
 						pi.sendMessage({ customType: "sb_core_restored", content: text, display: true }, { triggerTurn: true });
 						return true;
-					});
-					if (ready) notify();
+					}, rearm);
+					if (rearm !== undefined) notify();
 					await core.request({ op: "label", id, set: { file } });
 				} catch (error) {
 					if (mine !== generation) return;
