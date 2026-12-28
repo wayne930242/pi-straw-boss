@@ -390,7 +390,10 @@ export function opener(env: OpenerEnv) {
 			if (error instanceof UnconfirmedRetry && error.sent) throw error;
 			if (uncertain && !absent) throw uncertain;
 			// Release the claim only after a core pane is known gone. A close timeout is not proof.
-			if (inCore(paneId) && !absent && !(error instanceof HerdrError && ["not_sent", "open_withdrawn", "core_error"].includes(error.code))) await terminal.closePane(paneId);
+			if (inCore(paneId) && !absent && !(error instanceof HerdrError && ["not_sent", "open_withdrawn", "core_error"].includes(error.code))) {
+				try { await terminal.closePane(paneId); }
+				catch (close) { throw new Error(`${(error as Error).message}; ${(close as Error).message}`, { cause: error }); }
+			}
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool
 			dropDeparture(departed);

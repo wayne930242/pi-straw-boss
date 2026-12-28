@@ -472,7 +472,7 @@ for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening
 		return env.run(args);
 	};
 	const open = opener({ ...env, run, sleep: async ms => { elapsed += ms; }, terminal: { closePane: async () => { closed++; throw new HerdrError("timeout", "close timed out"); } } });
-	await assert.rejects(open({ sender: "tower", request: "do", pool: item.id }), outcome === "timeout" ? /close timed out/ : /unknown/);
+	await assert.rejects(open({ sender: "tower", request: "do", pool: item.id }), outcome === "timeout" ? /failed launch.*close timed out/ : /unknown/);
 	if (outcome !== "absent") assert.equal(findItem(dir, item.id)?.item.claim?.corePane, pane, "the lease remembers which core pane to check");
 	assert.deepEqual([tried, checked, closed, findItem(dir, item.id)?.item.state], [true, outcome !== "timeout", outcome === "timeout" ? 1 : 0, outcome === "absent" ? "open" : "claimed"]);
 	if (outcome === "absent") return;
