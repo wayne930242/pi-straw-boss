@@ -141,7 +141,11 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				// A missing split or one broken link must not spare its siblings.
 				const ends = await Promise.allSettled(targets.filter(s => !s.ending).map(s =>
 					core.request({ op: "end", id: s.id }, Math.min(1000, deadline - now()))));
-				for (const end of ends) if (end.status === "rejected" && !interrupted(end.reason) && end.reason?.code !== "detached") throw end.reason;
+				for (const end of ends) if (end.status === "rejected") {
+					// A replacement may not have adopted the holder yet. Only a list can settle absence.
+					const e: unknown = end.reason;
+					if (!(e instanceof HerdrError && ["detached", "pane_not_found"].includes(e.code))) throw e;
+				}
 			} catch (e) {
 				if (!interrupted(e) && !(e instanceof HerdrError && e.code === "adopting")) throw e;
 			}

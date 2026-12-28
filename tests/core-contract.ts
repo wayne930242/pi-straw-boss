@@ -155,15 +155,14 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		} finally { stop(); }
 	});
 	test("stale rows remain listed without a status and cannot authorize a write or close", async t => {
-		const f = await main(t, "working");
-		assert.equal((await panes(f.run))[0]?.agent_status, "working");
-		await f.away(); const [cached] = await panes(f.run);
+		const f = await main(t, "working"), clock = fakeClock();
+		const h = f.host(undefined, f.core, { ...clock, now: () => clock.now() + (clock.elapsed() >= 50 ? 3600_000 : 0) });
+		assert.equal((await panes(h.run))[0]?.agent_status, "working");
+		await f.away(); const [cached] = await panes(h.run);
 		assert.equal(cached?.pane_id, f.id); assert.ok(!("agent_status" in cached!));
-		const clock = fakeClock();
-		const jump = { ...clock, now: () => clock.now() + (clock.elapsed() >= 50 ? 3600_000 : 0) };
-		await assert.rejects(herdrOperations(f.host(undefined, f.core, jump).run).closePane(f.id), { code: "timeout" });
+		await assert.rejects(herdrOperations(h.run).closePane(f.id), { code: "timeout" });
 		assert.equal(clock.elapsed(), 10_000);
-		await f.back(); assert.equal((await get(f, f.id)).agent, "pi");
+		await f.back(); assert.equal((await get(h, f.id)).agent, "pi");
 	});
 	test("a blocked agent, unlike a shell, reports agent_blocked", async t => {
 		const f = await main(t, "blocked");
@@ -249,6 +248,21 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 			if (away && clock.elapsed() >= 1000) { await f.back(); away = false; }
 			return f.core.list(ms);
 		} }, clock);
+		await herdrOperations(h.run).closePane(f.id); assert.equal((await f.row(f.id)).state, "ended");
+	});
+	test("a replacement core can miss the holder between list and end", async t => {
+		const f = await main(t); let adopting = false, replaced = false;
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op === "end" && !replaced) {
+				replaced = adopting = true;
+				throw new HerdrError("pane_not_found", "unknown session");
+			}
+			return f.core.request(q, ms);
+		}, async list(ms) {
+			const list = await f.core.list(ms);
+			if (!adopting) return list;
+			adopting = false; return { ...list, sessions: [], adopting: 1 };
+		} }, fakeClock());
 		await herdrOperations(h.run).closePane(f.id); assert.equal((await f.row(f.id)).state, "ended");
 	});
 	test("an end that loses the holder after withdrawal still waits for exit", async t => {
@@ -346,12 +360,12 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		await assert.rejects(start(h.run, paneId), { code: "pane_not_found" });
 		await herdrOperations(h.run).closePane(paneId); assert.equal((await f.row(paneId)).state, "ended");
 	});
-	test("an exhausted open is not a refusal: a later close can still collect the agent", async t => {
+	for (const reply of ["timeout", "still starting"]) test(`an exhausted open (${reply}) is not a refusal: a later close can still collect the agent`, async t => {
 		const f = await make(t), clock = fakeClock(); let opens = 0;
 		const h = f.host(undefined, { ...f.core, async request(q, ms) {
 			if (q.op !== "open") return f.core.request(q, ms);
 			opens++; await f.core.request(q, ms); clock.advance(ms ?? 12000);
-			throw new HerdrError("timeout", "no reply");
+			throw new HerdrError(reply === "timeout" ? "timeout" : "core_error", reply);
 		} }, clock);
 		const { paneId } = await reserve(h.run, f.cwd);
 		await assert.rejects(start(h.run, paneId), { code: "open_unknown", message: /outcome unknown/ });
@@ -484,7 +498,8 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 	});
 	test("end withdraws the resume command", async t => {
 		const { row, run, id } = await main(t), before = await row(id);
-		assert.deepEqual(before.resume?.argv, ["pi", "--session", "main"]); await run(["pane", "close", id]);
+		assert.deepEqual(before.resume?.argv, ["pi", "--session", "main"]);
+		await assert.rejects(start(run, id), { code: "pane_not_found" }); await run(["pane", "close", id]);
 		const ended = await until(async () => { const s = await row(id); return s.state === "ended" ? s : undefined; });
 		assert.equal(ended.resume, null); assert.deepEqual(ended.life.reopen, before.resume);
 	});
