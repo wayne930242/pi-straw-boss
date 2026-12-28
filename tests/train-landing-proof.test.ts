@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { gateDeps, type GateFile, runGate } from "../src/server/traingate.ts";
@@ -115,6 +115,37 @@ test("a merge that ships no version lands with a reason once every target was re
 	assert.deepEqual([entry.state, entry.version, entry.reason, entry.verified], ["landed", undefined, reason, ["ws01", "ws04"]]);
 });
 
+test("a new round cannot turn a deployed train into a no-release landing", async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	const merge = verify(1, "ws01", version, { kind: "merge" });
+	const next = [verify(3, "ws01", version, { kind: "assemble", round: 2, result: result({ outcome: "void", why: "skipped" }) }), verify(4, "ws01", version, { round: 2 })];
+	for (const kind of ["deploy", "rollback"]) {
+		publish(w, [merge, verify(2, "ws01", version, { kind }), ...next]);
+		await assert.rejects(land({ reason }), /round 1.*#2.*ws01/); untouched();
+	}
+	publish(w, [merge, verify(2, "ws01", version, { kind: "ci" }), ...next]);
+	await land({ reason });
+});
+
+test("a deploy outside the car's required targets still shipped a version", async () => {
+	const { w, land, untouched } = await riding([]);
+	publish(w, [verify(1, "ws04", version, { kind: "deploy" })]);
+	await assert.rejects(land({ reason }), /round 1.*#1.*ws04/); untouched();
+	await land();
+});
+
+test("a gated deploy marked void still needs resolution, not another round", async () => {
+	const { w, land, untouched } = await riding(["ws01"]);
+	const deploy = verify(1, "ws01", version, { kind: "deploy", result: result({ outcome: "void", why: "skipped" }) });
+	for (const round of [1, 2]) {
+		publish(w, [deploy, verify(2, "ws01", version, { round })]);
+		await assert.rejects(land({ reason }), /call_tower.*blocked.*ci.*deploy-verify/); untouched();
+	}
+	// Same board with an unrun placeholder: no gate ever started.
+	unlinkSync(join(w.stateDir, "trainboard", project, CODE, "gate-1.json"));
+	await land({ reason });
+});
+
 test("old round, wrong writer, prose, newer failure, void, redeploy or rollback cannot stand for a current pass", async () => {
 	const { w, land, untouched } = await riding();
 	const newer = (over: Json) => [...both(), verify(3, "ws04", version, over)];
@@ -192,6 +223,7 @@ test("reject an uncheckable deploy-verify at creation and tell the train how to 
 		assert.match(validateStep(sb({ kind: "deploy-verify" }, spec)).join(" "), /deploy-verify.*expect/);
 	}
 	const prompt = readFileSync("prompts/train.md", "utf8");
+	assert.match(prompt, /`ci`.*no `kind=deploy` step until.*release/);
 	for (const term of ["spec.on", "expect", "verify", "reason", "no release", "rerun after restart", "Rollback verification never lands"]) assert.ok(prompt.includes(term), term);
 });
 

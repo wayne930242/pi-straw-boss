@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { boardPath, readBoard, readJsonFile, writerNote, type Board, type BoardStep } from "../train/board.ts";
 import { isObject, isoTime, readbackVersion, validateStep } from "../train/spec.ts";
@@ -49,21 +50,31 @@ function readVersion(stateDir: string, board: Board, step: BoardStep): string | 
 /** Last synchronous check before addState. The open supplies the targets and writer, not the caller or the board. */
 export function checkDeployment(stateDir: string, project: string, code: string, app: string, session: string | undefined, targets: string[], version: unknown): void {
 	if (version !== undefined && (typeof version !== "string" || version.trim() !== version || (!targets.length && !/^[a-z0-9][a-z0-9._+@/-]*$/i.test(version)) || /[\r\n]|^(none|null|unknown|n[\/-]?a|no[- ]release|merge[- ]only|skipped|pending|latest)\b/i.test(version)))
-		throw refusal("sb: landed.version must be the shipped version; for no release and no required targets omit version and give reason");
-	if (!targets.length) return;
+		throw refusal("sb: landed.version must be the shipped version; for no release omit version and give reason after verifying each required target");
+	if (!targets.length && version !== undefined) return;
 	const file = boardPath(stateDir, project, code), read = readBoard(file);
+	if (!targets.length && !read.ok && read.reason === "cannot read: ENOENT") return;
 	if (!read.ok || read.board.app !== app || read.board.writer.session !== session || read.board.steps.some(s => s.round > read.board.round))
 		throw refusal(`sb: missing current deploy-verify board for train ${code} (${app}): ${targets.join(", ")}`);
-	const board = read.board;
-	const actions = board.steps.filter(s => s.round === board.round && ["deploy", "deploy-verify", "rollback"].includes(s.kind)).sort((a, b) => b.id - a.id)
-		.map(step => ({ step, gate: readGate(join(dirname(file), `gate-${step.id}.json`)) }));
+	const board = read.board, gateFile = (id: number) => join(dirname(file), `gate-${id}.json`);
+	// No release is a claim about the whole train. A new round needs fresh read-backs but cannot undo a run, even one later marked void.
+	if (version === undefined) {
+		for (const step of board.steps) {
+			if (step.kind !== "deploy" && step.kind !== "rollback") continue;
+			if (step.status === "completed" && step.outcome === "void" && !lstatSync(gateFile(step.id), { throwIfNoEntry: false })) continue;
+			throw refusal(`sb: landed needs version: train ${code} round ${step.round} ${step.kind} #${step.id} (${step.holds?.target ?? "unspecified target"}) prevents a no-release landing. If never run, complete it void (skipped). If shipped, verify and give the shipped version. After rollback, redeploy and verify or return the car. If mislabeled, call_tower blocked with the evidence; a new round cannot erase a run. Use ci for job status and deploy-verify for read-back`);
+		}
+	}
+	const kinds = version === undefined ? ["deploy-verify"] : ["deploy", "deploy-verify", "rollback"];
+	const actions = board.steps.filter(s => s.round === board.round && kinds.includes(s.kind)).sort((a, b) => b.id - a.id)
+		.map(step => ({ step, gate: readGate(gateFile(step.id)) }));
 	for (const target of targets) {
 		const relevant = actions.filter(({ step, gate }) => (!step.holds?.target || step.holds.target === target) && !(step.kind === "rollback" && step.why === "skipped" && step.outcome === "void" && !gate));
 		if (version === undefined) {
 			// A merge that ships nothing: the train read the target back after it and deployed nothing there, so the target still runs what it ran.
 			const ran = relevant.filter(({ step, gate }) => gate || step.outcome !== "void"), at = ran[0] && readVersion(stateDir, board, ran[0].step);
-			if (relevant.some(({ step }) => step.status !== "completed") || ran.some(({ step }) => step.kind !== "deploy-verify") || !at || !current(stateDir, board, ran, target, at))
-				throw refusal(`sb: landed needs version: train ${code} has required target ${target}. When the merge ships no version, give reason instead after a deploy-verify of round ${board.round} passed for ${target} at the version it already ran, with no deploy or rollback there in the round`);
+			if (relevant.some(({ step }) => step.status !== "completed") || !at || !current(stateDir, board, ran, target, at))
+				throw refusal(`sb: landed needs version: train ${code} has required target ${target}. When the merge ships no version, give reason instead after a deploy-verify of round ${board.round} passed for ${target} at the version it already ran, with no deploy or rollback in any round`);
 			continue;
 		}
 		if (relevant.some(({ step }) => step.status !== "completed") || !current(stateDir, board, relevant, target, version))
