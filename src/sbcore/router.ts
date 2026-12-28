@@ -111,7 +111,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				waiting = true;
 				for (const s of targets) if (!s.ending) await core.request({ op: "end", id: s.id });
 			} catch (e) {
-				if (!((waiting || uncertain.length) && interrupted(e)) && !(uncertain.length && e instanceof HerdrError && ["adopting", "pane_not_found"].includes(e.code))) throw e;
+				const reconnecting = (waiting || uncertain.length) && interrupted(e);
+				const undiscovered = uncertain.length && e instanceof HerdrError && ["adopting", "pane_not_found"].includes(e.code);
+				if (!reconnecting && !undiscovered) throw e;
 			}
 			await clock.sleep(50);
 		}
@@ -183,7 +185,12 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 					if (!next || !visible(next) || next.state !== "running" || current?.terminal_id !== row.terminal_id || current?.agent !== row.agent
 						|| current?.agent_session?.value !== row.agent_session?.value) throw new HerdrError("partial_input", "sbcore: text sent, keys not sent");
 				}
-				await core.request({ op: "input", id, keys }, ms);
+				try { await core.request({ op: "input", id, keys }, ms); }
+				catch (e) {
+					if (typeof p.text !== "string") throw e;
+					const outcome = interrupted(e) ? "key delivery unknown" : "keys not sent";
+					throw new HerdrError("partial_input", `sbcore: text sent, ${outcome}`);
+				}
 				return {};
 			}
 			throw unsupported(method);

@@ -13,7 +13,9 @@ else coreContract(async (home, core) => {
 	// A PTY byte recorder, not pi. Its name exercises the same program-name
 	// mapping, including after a restore. No paths or profile from the caller.
 	writeFileSync(join(home, "pi"), `#!${process.execPath}
-if (process.argv.at(-1) === "slow") process.on("SIGHUP", () => {});
+const name = process.argv.at(-1);
+if (name === "slow") process.on("SIGHUP", () => {});
+if (name === "working" || name === "blocked") process.stdout.write("\\x1b]7501;state=" + name + "\\x07");
 process.stdin.setRawMode(true);
 process.stdin.on("data", bytes => process.stdout.write(bytes.toString("hex")));
 process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.env.STRAW_BOSS_ROLE, process.env.HERDR_SOCKET_PATH].join(" ") + "\\r\\n");

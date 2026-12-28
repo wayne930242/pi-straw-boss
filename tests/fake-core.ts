@@ -31,9 +31,12 @@ export async function fakeCore(home: string) {
 			if (q.resume && [...rows.values()].some(r => r.resume && r.resume.cwd === q.resume!.cwd && JSON.stringify(r.resume.argv) === JSON.stringify(q.resume!.argv))) return send(s, { error: "invalid or duplicate resume" });
 			keys.set(q.key!, id);
 			screens.set(id, `ready ${q.vars?.SBCORE_HOME} ${q.vars?.STRAW_BOSS_ROLE} ${q.vars?.HERDR_SOCKET_PATH}\n`);
-			update({ id, argv: q.argv!, cwd: q.cwd!, state: "running", pid: ++pid, holder: ++pid, started: pid, ending: false,
+			const row: Session = { id, argv: q.argv!, cwd: q.cwd!, state: "starting", pid: 0, holder: 0, started: 0, ending: false,
 				labels: q.labels ?? {}, on_loss: q.on_loss ?? "tell", life: { reopen: null, losses: [] }, resume: q.resume ?? null,
-				size: [120, 40], status: null, why: null });
+				size: [120, 40], status: null, why: null };
+			update(row);
+			const name = q.argv!.at(-1);
+			update({ ...row, state: "running", pid: ++pid, holder: ++pid, started: pid, status: name === "working" || name === "blocked" ? name : null });
 			if (dropOpen) { dropOpen = false; return s.destroy(); }
 			return send(s, { id });
 		}
@@ -81,7 +84,6 @@ export async function fakeCore(home: string) {
 		obsolete: () => { features = features.filter(f => f !== "label"); },
 		async silence(row: Session) { silent = row.id; return async () => { silent = ""; }; },
 		delayEnd(clock: ReturnType<typeof fakeClock>) { delay = clock; },
-		starting(row: Session) { update({ ...row, state: "starting", started: 0, pid: 0 }); },
 		async kill(row: Session) {
 			update({ ...row, state: row.resume ? "lost" : "stuck" });
 			if (row.on_loss === "restore" && row.resume) update({ ...row, pid: ++pid, started: pid, life: { ...row.life, restored: false, losses: [1] } }, "restored");
