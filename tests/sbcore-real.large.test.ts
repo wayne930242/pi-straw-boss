@@ -43,7 +43,7 @@ else {
 		const parent = first.paneId, r = await f.row(parent); await f.ready(parent);
 		assert.equal(r.labels.group, "wA"); assert.equal(f.h.typed.length, 1);
 		await f.h.runFor("")(["pane", "close", f.h.typed[0]!.pane]); assert.equal((await f.row(parent)).pid, r.pid);
-		await showCore(run.herdr!, bin!, dir, r, true); assert.equal(f.h.typed.length, 2);
+		await showCore(run.herdr!, bin!, client, r, true); assert.equal(f.h.typed.length, 2);
 		const workers = new CoreProvider(parent, client, call), kid = await workers.createSurface({ name: "worker", cwd: dir });
 		await workers.runScript(kid, "read answer", { scriptPath: join(dir, "job.sh"), scriptPreamble: `# Subagent launch script for test\n# Session: ${dir}/worker.jsonl` });
 		assert.equal((await f.row(kid)).labels.tab, parent); await workers.closeSurface(kid);

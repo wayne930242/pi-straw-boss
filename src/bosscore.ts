@@ -67,6 +67,6 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 	const row = matches[0];
 	if (matches.length !== 1 || !row) return tell(w.pick, "warning");
 	if (action === "attach") return tell(command(row.id));
-	await showCore(cfg.run.herdr ?? cfg.run, bin, home, row, true);
+	await showCore(cfg.run.herdr ?? cfg.run, bin, core, row, true);
 	tell(w.shown);
 }

@@ -35,11 +35,23 @@ async function setup(t: TestContext, locale = "en") {
 
 test("an older sweep cannot close a newer view, and simultaneous shows share one tab", async t => {
 	const f = await setup(t), pane = await f.open(), row = await f.row(pane);
-	const show = () => showCore(f.run.herdr!, f.bin, f.cwd, row, true);
+	const show = () => showCore(f.run.herdr!, f.bin, f.core, row, true);
 	const views = () => f.h.panes.filter(p => p.tokens.sb_view === row.id);
 	await keepViews(f.run.herdr!, []); assert.equal(views().length, 1);
 	await f.run.herdr!(["pane", "close", views()[0]!.pane_id]);
 	await Promise.all([show(), show()]); assert.equal(views().length, 1);
+});
+
+test("a sweep and show both recover an expired view token without opening a second tab", async t => {
+	const f = await setup(t), pane = await f.open(), row = await f.row(pane);
+	const view = f.h.panes.find(p => p.tokens.sb_view === row.id)!;
+	delete view.tokens.sb_view;
+	await keepViews(f.run.herdr!, [row]); assert.equal(view.tokens.sb_view, row.id);
+	delete view.tokens.sb_view;
+	await f.a.command(`core show ${row.id}`);
+	assert.equal(f.h.typed.length, 1); assert.equal(view.tokens.sb_view, row.id);
+	assert.equal(row.labels.view, view.pane_id);
+	assert.ok(!(await panes(f.run)).some(p => p.pane_id === view.pane_id));
 });
 
 test("one view per new core main; closing only the view lasts across looks", async t => {

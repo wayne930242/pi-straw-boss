@@ -6,7 +6,7 @@ import { listGate, partial, type CoreClient, type Listing } from "./client.ts";
 import { claims, identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
-import { keepViews, showCore } from "./view.ts";
+import { keepViews, showCore, viewOf } from "./view.ts";
 import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
 
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
@@ -61,7 +61,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const known = list ? list.sessions : last?.map(s => ({ ...s, status: null })) ?? [];
 		// A withdrawn command hides its pane, but its process can still own the file until exit.
 		const present = known.filter(s => s.state !== "ended" && (!workspace || workspace === s.labels.group)), live = present.filter(visible);
-		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.filter(p => !p.tokens?.sb_view).concat(live.map(asPane)) }),
+		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.filter(p => !viewOf(p, list && !partial(list) ? present : [])).concat(live.map(asPane)) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -127,7 +127,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (options.bin && request.on_loss === "restore" && !labels.tab) {
 			const list = await fresh().catch(() => undefined);
 			const row = list && !partial(list) && list.sessions.find(s => s.id === id);
-			if (row) await showCore(base.run, options.bin, core.home, row).catch(() => {});
+			if (row) await showCore(base.run, options.bin, core, row).catch(() => {});
 		}
 	}
 	async function close(pane: string, tab: boolean) {
