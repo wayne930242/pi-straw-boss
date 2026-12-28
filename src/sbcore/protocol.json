@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sbcore, generation 1",
+  "generation": 1,
+  "features": ["hello", "list", "watch", "open", "end", "restore", "label", "detail", "input", "size", "view", "read",
+    "watch.restored", "watch.silent", "watch.large", "watch.tight",
+    "input.text", "input.bytes", "input.keys", "size.take", "size.give", "size.over", "view.bytes", "view.rows"],
+  "$defs": {
+    "resume": {
+      "type": "object", "required": ["argv", "cwd"],
+      "properties": {"argv": {"$ref":"#/$defs/argv"}, "cwd": {"type":"string"}}
+    },
+    "argv": {"type":"array", "minItems":1, "items":{"type":"string"}},
+    "session": {
+      "type": "object", "required": ["id", "state", "pid", "holder", "status", "resume",
+        "labels", "argv", "cwd", "started", "on_loss", "why", "ending", "life"],
+      "properties": {
+        "id": {"type":"string"}, "state": {"enum":["starting","running","lost","ended","stuck","unknown"]},
+        "pid": {"type":"integer"}, "holder": {"type":"integer"},
+        "status": {"enum":[null,"working","blocked","done","error","idle"]}, "detail":{},
+        "labels":{"$ref":"#/properties/labels"}, "argv":{"$ref":"#/$defs/argv"}, "cwd":{"type":"string"},
+        "started":{"type":"integer"}, "on_loss":{"$ref":"#/properties/on_loss"},
+        "why":{"type":["null","string"]}, "ending":{"type":"boolean"},
+        "life":{"type":"object","required":["reopen","losses"],"properties":{
+          "restored":{"type":["null","boolean"]},
+          "reopen":{"oneOf":[{"type":"null"},{"$ref":"#/$defs/resume"}]},
+          "losses":{"type":"array","items":{"type":"integer"}}
+        }},
+        "resume": {"oneOf":[{"type":"null"},{"$ref":"#/$defs/resume"}]},
+        "exit": {"type":["null","integer"]}, "total": {"type":"integer"}, "checkpoint": {"type":"integer"},
+        "lost_bytes": {"type":"integer"}, "replayed": {"type":"integer"}, "size":{"type":"array","items":{"type":"integer"}}
+      }
+    },
+    "event": {"type":"object", "oneOf":[
+      {"required":["session"],"properties":{"session":{"$ref":"#/$defs/session"},
+       "event":{"enum":["label","detail","silent","large","restored"]},"bytes":{"type":"integer"},"working":{"type":"boolean"}}},
+      {"required":["event","tight"],"properties":{"event":{"const":"tight"},"tight":{"type":"boolean"}}}
+    ]},
+    "sizeLost": {"type":"object","required":["event","id"],"properties":{"event":{"const":"size-lost"},"id":{"type":"string"}}},
+    "viewAck": {"type":"object","required":["ok","size","paint_bytes"],
+      "description":"Bytes view: the initial paint uses size [columns, rows]. Only with size_marks: true do replacement paints start with CSI 8;rows;columns t.",
+      "properties":{"ok":{"const":true},"size":{"$ref":"#/$defs/rowFrame/properties/size"},"paint_bytes":{"type":"integer","minimum":1}}},
+    "run": {"type":"object","required":["text","fg","bg","flags"],"properties":{
+      "text":{"type":"string"},"fg":{"type":"string"},"bg":{"type":"string"},"underline":{"type":"string"},"flags":{"type":"integer"}
+    }},
+    "rowFrame": {"type":"object","required":["size","cursor","title","rows"],"properties":{
+      "size":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}},
+      "cursor":{"type":"object","required":["row","col","visible"],"properties":{
+        "row":{"type":"integer"},"col":{"type":"integer"},"visible":{"type":"boolean"}}},
+      "title":{"type":["null","string"]},
+      "rows":{"type":"array","items":{"type":"object","required":["row","runs"],"properties":{
+        "row":{"type":"integer","minimum":0},"runs":{"type":"array","items":{"$ref":"#/$defs/run"}}
+      }}}
+    }}
+  },
+  "type": "object", "required": ["op"],
+  "properties": {
+    "op": {"enum":["hello","list","watch","open","end","restore","label","detail","input","size","view","read"]},
+    "set":{"type":"object","additionalProperties":{"type":["string","null"]},
+      "description":"Merge labels, removing names set to null. The result may hold 64 labels; each name plus value may use 1024 UTF-8 bytes."},
+    "detail":{"description":"Replaces the previous JSON value in memory, at most 1024 UTF-8 bytes in compact JSON."},
+    "id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,32}$"}, "key":{"type":"string","minLength":1},
+    "argv":{"$ref":"#/$defs/argv"}, "cwd":{"type":"string"},
+    "labels":{"type":"object","maxProperties":64,"additionalProperties":{"type":"string"}},
+    "vars":{"type":"object","additionalProperties":{"type":"string"}},
+    "on_loss":{"enum":["restore","tell"]}, "resume":{"$ref":"#/$defs/resume"},
+    "other_hosts":{"type":"array","items":{"$ref":"#/$defs/resume"}},
+    "text":{"type":"string"}, "enter":{"type":"boolean"}, "bytes":{"type":"string","contentEncoding":"base64"},
+    "cols":{"type":"integer","minimum":2,"maximum":512}, "rows":{"type":"integer","minimum":2,"maximum":256},
+    "keys":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}},
+    "size_marks":{"type":"boolean","default":false},
+    "kind":{"enum":["bytes","rows"],"default":"bytes"},"fps":{"type":"integer","minimum":1,"maximum":60,"default":10},
+    "action":{"enum":["take","give"],"default":"take"},"over":{"type":"boolean"},
+    "scroll":{"type":"boolean"}
+  },
+  "oneOf": [
+    {"properties":{"op":{"enum":["hello","list","watch"]}}},
+    {"properties":{"op":{"const":"open"}},"required":["key","argv","cwd"]},
+    {"properties":{"op":{"enum":["end","restore","view","read"]}},"required":["id"]},
+    {"properties":{"op":{"const":"label"}},"required":["id","set"]},
+    {"properties":{"op":{"const":"detail"}},"required":["id","detail"]},
+    {"properties":{"op":{"const":"size"}},"required":["id"],"oneOf":[
+      {"properties":{"action":{"const":"take"}},"required":["cols","rows"]},
+      {"properties":{"action":{"const":"give"}},"required":["action"]}]},
+    {"properties":{"op":{"const":"input"}},"required":["id"],"oneOf":[{"required":["text"]},{"required":["bytes"]},{"required":["keys"]}]}
+  ]
+}
