@@ -66,25 +66,25 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
 	if (core && at.paneId && !env.PI_SUBAGENT_ID) {
-		let again: NodeJS.Timeout | undefined, turn = 0;
-		pi.on("session_shutdown", () => { turn++; clearTimeout(again); });
+		let turn = 0;
+		pi.on("session_shutdown", () => { turn++; });
 		pi.on("session_start", async (_, ctx) => {
 			const file = ctx.sessionManager.getSessionFile(), session = ctx.sessionManager.getSessionId(), mine = ++turn, until = cfg.now() + 60_000;
-			clearTimeout(again);
-			const look = async (): Promise<void> => {
-				const pane = file ? await runningInCore(guiDir, core, file, session) : false;
+			if (!file) return;
+			const zh = localeOf(env, guiDir) === "zh-TW";
+			// After a login core can settle its row later than Herdr brings this pi back. Until then this one must not join: it could take the role.
+			for (let first = true; ; first = false) {
+				const pane = await runningInCore(guiDir, core, file, session);
 				if (mine !== turn || pane === false) return;
-				if (pane === undefined) {
-					// After a login core can answer later than Herdr brings this pi back. After a minute someone may be at work here.
-					if (cfg.now() < until) again = setTimeout(() => void look(), 1000).unref();
-					return;
+				if (pane) {
+					s.displaced = true;
+					ctx.ui.notify(zh ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。` : `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
+					return ctx.shutdown();
 				}
-				s.displaced = true;
-				ctx.ui.notify(localeOf(env, guiDir) === "zh-TW" ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。`
-					: `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
-				ctx.shutdown();
-			};
-			await look();
+				if (cfg.now() >= until) return;
+				if (first) ctx.ui.notify(zh ? "正在確認這段對話是否已在核心執行，最多等 1 分鐘。" : "Checking whether core already runs this conversation. This takes up to 1 minute.", "info");
+				await cfg.sleep(1000);
+			}
 		});
 	}
 	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {

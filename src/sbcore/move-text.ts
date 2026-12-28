@@ -14,7 +14,7 @@ const reasons: Record<string, [string, string]> = {
 	locked: ["A move or recovery is in progress. Wait for it to finish.", "對話正在移動或復原。請等它完成。"],
 	changed: ["The original pane or process changed. Check where the main is running before trying again.", "原本的窗格或程序已變更。請先確認主 agent 在哪裡執行再試。"],
 	twin: ["Another pi has this conversation. Check the open panes before trying again.", "另一個 pi 已開啟這段對話。請先查看已開啟的窗格再試。"],
-	unserved: ["This workspace has no tower on the sb server to tell if the move fails. Nothing was moved. Run /boss tower first.", "這個工作區在 sb 伺服器上沒有塔台，移動失敗時沒有人會知道，所以沒有移動。請先執行 /boss tower。"],
+	unserved: ["This workspace has no tower on the sb server to tell if the move fails. Nothing was moved. Run /boss tower first. If towerRuns.enabled is false in config.json, turn it on before that.", "這個工作區在 sb 伺服器上沒有塔台，移動失敗時沒有人會知道，所以沒有移動。請先執行 /boss tower。如果 config.json 的 towerRuns.enabled 是 false，要先改成 true。"],
 	untouched: ["Nothing was moved. Restart the sb server and try again.", "沒有移動任何主 agent。請重啟 sb 伺服器再試。"],
 	waiting_stop: ["The main has not finished stopping. The sb server will check again. Do not reopen the conversation.", "主 agent 還沒完全停止。sb 伺服器會再檢查，請勿重開對話。"],
 	waiting: ["The main was stopped. The sb server is still trying to reopen it. Do not open another copy.", "主 agent 已停止。sb 伺服器會繼續嘗試重開，請勿另開同一段對話。"],

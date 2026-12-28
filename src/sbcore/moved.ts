@@ -24,7 +24,8 @@ export async function runningInCore(dir: string, core: CoreClient, file: string,
 		const latest = loadRecord(path);
 		if (!row.ending && row.state === "running" && sameSession(owner, file, session) && latest?.role === "main"
 			&& latest.file === file && latest.pane === record.pane && !displaced(dir, core.home, row)) return record.pane;
-		return false;
+		// Core brings a lost row back by itself: not settled yet.
+		return row.on_loss === "restore" && !row.ending && ["lost", "starting"].includes(row.state) ? undefined : false;
 	} catch { /* An unknown owner is no reason to quit. */ }
 }
 

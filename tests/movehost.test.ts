@@ -133,17 +133,24 @@ for (const state of ["running", "different", "conflicting label", "conflicting r
 	} else assert.ok(w.broker.registrations.length);
 });
 
-for (const taken of [false, true]) test(`core answering late still ends the older copy in Herdr, unless that copy took the role: ${taken}`, async t => {
+for (const [late, end] of [["offline", "back"], ["lost", "back"], ["starting", "back"], ["offline", "taken"], ["offline", "never"]] as const) test(`an older copy in Herdr joins nothing until core has settled the row: ${late}, ${end}`, async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id);
 	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
-	await f.away();
-	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null } });
-	a.file = f.file; a.terminalEditor(); await a.start(); assert.equal(a.stopped, false);
-	if (taken) writeFileSync(f.path, JSON.stringify({ ...f.read(), pane: source }));
-	await f.back();
-	for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(done => setTimeout(done, 50));
-	assert.equal(a.stopped, !taken); if (!taken) assert.equal(f.read().pane, pane);
+	const row = f.server.rows.get(pane.slice(5))!, clock = fakeClock(); let asked = 0;
+	if (late === "offline") await f.away(); else row.state = late;
+	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null, now: clock.now, sleep: async (ms: number) => {
+		clock.advance(ms); if (ms !== 1000 || ++asked !== 5) return;
+		assert.equal(w.broker.registrations.length, 0); assert.equal(a.tokens.sb_role, undefined);
+		assert.ok(a.notices.some(n => /core|核心/.test(n.text)));
+		if (end === "taken") writeFileSync(f.path, JSON.stringify({ ...f.read(), pane: source }));
+		if (end === "back") { if (late === "offline") await f.back(); else row.state = "running"; }
+	} } });
+	a.file = f.file; a.terminalEditor(); await a.start();
+	assert.ok(asked >= 5); assert.equal(a.stopped, end === "back");
+	if (end === "back") { assert.equal(f.read().pane, pane); assert.equal(w.broker.registrations.length, 0); assert.equal(a.tokens.sb_role, undefined); }
+	else assert.ok(w.broker.registrations.length);
+	if (end === "never") assert.ok(asked <= 61);
 });
 
 test("a power loss that undoes end cannot let the old core main join or replace its Herdr successor", async t => {

@@ -2364,7 +2364,7 @@ The server starts no new copy after 4 minutes and the usual death check resumes 
 It logs each attempt and queues one notice for the workspace’s tower if the move ends without a confirmed main.
 A receipt in `core-notices/` identifies a core row that must be ended again if power loss undoes `end` after the move to Herdr.
 In the other direction, a pi restored in Herdr quits before joining if its role record names a running copy of the same conversation on a complete core list.
-If core cannot answer yet, that pi starts as usual and asks again for one minute.
+While core cannot answer or is still bringing its row back, that pi waits up to one minute before it joins.
 A workspace without a tower on the sb server refuses the move, because nobody else would hear of a failure.
 
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
