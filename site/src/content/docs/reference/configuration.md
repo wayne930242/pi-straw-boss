@@ -35,6 +35,9 @@ The settings file is `<agentDir>/straw-boss/config.json`, where `<agentDir>` is 
 | `towerRuns.max` | 4 | The most pi runs at once. |
 | `towerRuns.headless` | `false` | Every tower run is a `pi --mode rpc` child of the sb server, with no pane; a tower's tab is a viewer typed into once. Off is 0.84.0's behavior. See [Headless runs](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#headless-runs). |
 | `towerRuns.pi` | none | pi's CLI file for headless runs, when the `pi` on the server's `PATH` is not the one. |
+| `core.newAgents` | `herdr` | Set to `core` to [try core](/pi-straw-boss/docs/guide/core/) for new mains. |
+| `core.home` | `~/.sbcore` | Absolute path to core's data directory. |
+| `core.bin` | `~/.sbcore/current/sbcore` | Absolute path of the binary for viewing and installation. |
 | `integration` | `on` (`off` under `STRAW_BOSS_DESK=1`) | `off` turns the [merge train](/pi-straw-boss/docs/guide/merge-train/) off on this computer. On is `on`, `true`, `1`, or `yes`; off is `off`, `false`, `0`, or `no`. Any other value, and a file that cannot be read, turns it off with a notice. |
 | `locale` | from the environment | sb's language, `zh-TW` or `en`: the stand-in, the head's label, the tower prompt, a run's cards, and the `/boss` commands. Without it `LC_ALL`, `LC_MESSAGES`, or `LANG` decides, else the system's language. `/boss locale` sets it. See [Language](/pi-straw-boss/docs/reference/how-it-works/the-sb-server/#language). |
 | `stallWatch.enabled` | `true` | The [stall watch](/pi-straw-boss/docs/guide/process-hygiene/#the-stall-watch): the sb server tells a workspace's tower when a pi session looks frozen. It never stops the session. `false` turns it off. Every `stallWatch` key is read once a minute, so a change needs no restart. |

@@ -2312,6 +2312,20 @@ The listings (`pane list`, `workspace list`, `tab list --workspace`) are request
 
 ## The subagent host
 
+**Core trial (off by default).** With `core.newAgents` set to `"core"`, sb reserves a main's id before launch and sends its program, workspace and tokens to `sbcore` in one `open`.
+The main's workers run their launch scripts in the same group and tab, with `on_loss: "tell"`; core does not restart a worker.
+Trains, towers, tower runs and standing panes stay in Herdr.
+Only a request known not to have left sb can fall back to Herdr, and only for a new main.
+A main keeps its host across a park or revive.
+Core restores a crashed main from its resume command; if core stops retrying, `boss_revive_main` requests `restore` in place.
+The tower hears once per restart, and a main interrupted mid-turn gets one reminder to check what finished.
+A main that stopped before its first message has no conversation to resume.
+
+The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
+Closing the tab does not end the main, and only `/boss core show` brings the view back.
+`/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.
+`/boss core off` leaves existing agents alone.
+
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
 
 pi-straw-boss hosts subagents itself, on the Maestro engine (`@weihung1017/maestro`, installed from npm at version 0.2.0), in a simple mode: one task per child, in a Herdr split pane, its result back as a message. A plain `pi install npm:pi-straw-boss` brings it; dispatch needs only Herdr. A `worker` starts at nice 10 on macOS and Linux (its launch script renices itself before pi starts, so what the worker runs inherits it): under contention the sb server, the broker, the towers and the sessions you type in are served first. `capacity.workerNice` in `config.json` sets it (0 to 19; 0 turns it off); Windows, other agents, and a renice that fails keep normal priority.

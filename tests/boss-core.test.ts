@@ -8,6 +8,16 @@ import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
 import { World } from "./fakes.ts";
 
+test("both command references and guides cover the opt-in core trial", () => {
+	for (const language of ["", "zh-tw/"]) {
+		const dir = `site/src/content/docs/${language}`;
+		const reference = readFileSync(`${dir}reference/commands.md`, "utf8");
+		for (const action of ["on", "off", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
+		assert.match(readFileSync(`${dir}guide/core.md`, "utf8"), /newAgents/);
+	}
+	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents/);
+});
+
 async function setup(t: TestContext, locale = "en") {
 	const f = await fixture(t, fakeCore), w = new World(); t.after(() => w.stopAll());
 	const config = join(w.stateDir, "config.json"), bin = join(f.cwd, "core's binary"), installed = join(f.cwd, "installed");

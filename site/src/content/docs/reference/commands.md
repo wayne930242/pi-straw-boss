@@ -143,6 +143,11 @@ The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-s
 | `/boss open base <dir> [label]` | The page's + New base: a base in `<dir>` with one chatter. |
 | `/boss open chatter [dir]` | A chatter beside this session, or in a tab of its own in `<dir>` (`open member` still works). |
 | `/boss open main <dir> [prompt]` | A main in a new tab of this base, with the prompt as its first message. |
+| `/boss core` · `/boss core status` | Check the [core trial](/pi-straw-boss/docs/guide/core/) (off by default), version, running agents and attach commands. |
+| `/boss core on` · `/boss core off` | Open new mains in core or Herdr. Existing agents stay put. |
+| `/boss core show [id]` | Open or focus a Herdr view of a core main. Closing the view leaves the main running. |
+| `/boss core attach [id]` | Print the command for viewing the main from a terminal. |
+| `/boss core install` | Ask before running `sbcore install` on this Mac. |
 | `/boss wrap` | In an idle coordinator, integrator or releaser, choose where to keep unfinished personal todos. Choosing a destination does not approve the wrap. |
 | `/boss wrap save [summary]` | Move all unfinished personal todos, including ready work, to this project's local `ttt` backlog, then report and close. |
 | `/boss wrap leave [summary]` | Report and close without moving or changing the todos. Reopen the same session and branch to resume. See [Wrap options](/pi-straw-boss/docs/guide/work-pool/#where-to-keep-unfinished-work). |
