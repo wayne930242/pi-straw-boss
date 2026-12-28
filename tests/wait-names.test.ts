@@ -159,3 +159,17 @@ test('a wait on a loop that expired or was deleted is named once; one that is th
 		const said = look.take()!; assert.match(said, /loop that is over.*#7 "Loop 7", #10 "Loop 10"/); assert.doesNotMatch(said, /#8|#9/);
 	} finally { rmSync(file, { force: true }); }
 });
+
+test('a batch hears of all its words at once', async () => {
+	const w = computer([row(2, 'Weekly cut')]); w.main('01a2ffff-0000-7000-8000-000000000009', 'other desk', [row(5, 'Fix')]);
+	const said = await guard(w.dir).check('create', { tasks: [{ subject: 'first', waitsOn: '01a29cc3 tells' }, { subject: 'second', waitsOn: '01a2ffff tells' }] }, []);
+	assert.match(said!, /of "first"/); assert.match(said!, /of "second"/);
+});
+
+test('a name the words set aside, or that belongs to the next step, is no name to wait for; the same name as the doer is', async () => {
+	const w = computer([row(2, 'Weekly cut')]), g = guard(w.dir);
+	for (const words of ['政鈺確認；不擋 01a29cc3', '不以 01a29cc3 先完成為條件', 'the box is free, then tell 01a29cc3', '備份完成，告訴 01a29cc3', 'dev servers allowed; then the notes of 01a29cc3', 'Luna answers. Then the page with 01a29cc3'])
+		assert.equal(await g.create(words), undefined, words);
+	for (const words of ['Luna answers; then 01a29cc3 releases', 'slice 3 live, then the genres of 01a29cc3', '等老闆決定；01a29cc3 上線', 'the slip went to 01a29cc3', 'backup of the box (01a29cc3)'])
+		assert.match(await g.create(words) ?? 'passed', /names work/, words);
+});

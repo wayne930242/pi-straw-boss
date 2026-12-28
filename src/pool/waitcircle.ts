@@ -5,7 +5,9 @@ import { itemWaits } from './waits.ts';
 // Waits that close a circle never end (docs/specs/2026-12-29-wait-links.md, "Circles"). The graph is what every main's capacity file says of its open todos, with the pool's items and the cars whose todo is known. A todo needs all it
 // waits for, so one link in a circle holds it, whatever its other links do. Pure.
 
-export interface CircleNode { key: string; session?: string; id?: number; item?: string; until?: number }
+/** `parked`: a main sb put away, whose waits stand though it is closed. */
+export type GraphCap = MainCap & { parked?: true };
+export interface CircleNode { key: string; uid?: string; parked?: true; session?: string; id?: number; item?: string; until?: number }
 interface Edge { to: string; /** The link, for a wait; none for a `blockedBy`. */ link?: string; since?: number }
 export interface Graph { nodes: Map<string, CircleNode>; edges: Map<string, Edge[]> }
 export interface Circle { nodes: CircleNode[]; /** The node whose wait closed it: the one that cuts it. */ cut: CircleNode; link?: string }
@@ -13,12 +15,12 @@ export interface Circle { nodes: CircleNode[]; /** The node whose wait closed it
 const numbered = (session: string, id: number) => `${session}#${id}`;
 
 /** `carTodo`: the uid of the todo that a car which came back needs again, by the head a link names. */
-export function waitGraph(caps: readonly MainCap[], items: readonly Item[], carTodo: (head: string) => string | undefined = () => undefined): Graph {
+export function waitGraph(caps: readonly GraphCap[], items: readonly Item[], carTodo: (head: string) => string | undefined = () => undefined): Graph {
 	const nodes = new Map<string, CircleNode>(), edges = new Map<string, Edge[]>(), byUid = new Map<string, string>();
 	const add = (from: string, edge: Edge) => { const list = edges.get(from); if (list) list.push(edge); else edges.set(from, [edge]); };
 	for (const c of caps) for (const t of [...(c.waitTodos ?? []), ...(c.waits ?? [])]) {
 		const key = numbered(c.session, t.id);
-		if (!nodes.has(key)) nodes.set(key, { key, session: c.session, id: t.id });
+		if (!nodes.has(key)) nodes.set(key, { key, session: c.session, id: t.id, ...(t.uid && { uid: t.uid }), ...(c.parked && { parked: true as const }) });
 		if (t.uid) byUid.set(t.uid, key);
 	}
 	for (const it of items) if (it.state === 'open' || it.state === 'claimed') nodes.set(`item:${it.id}`, { key: `item:${it.id}`, item: it.id, ...(it.until !== undefined && { until: it.until }) });
@@ -40,8 +42,9 @@ export function waitGraph(caps: readonly MainCap[], items: readonly Item[], carT
 		for (const w of c.waits ?? []) {
 			const from = numbered(c.session, w.id);
 			if (w.until !== undefined) nodes.get(from)!.until = w.until;
-			// A todo that waits for its own car was told already that it came back.
-			if (!w.inferred) for (const link of w.links) { const to = target(link); if (to && !(to === from && link.startsWith('car:'))) add(from, { to, link, since: w.since?.[link] ?? 0 }); }
+			// A todo that waits for its own car was told already that it came back, and one that waits for its own ticket waits for the tracker to close it.
+			const own = (to: string, link: string) => (link.startsWith('car:') && to === from) || (link.startsWith('ticket:') && w.uid !== undefined && items.some((it) => it.claim?.uid === w.uid && to === `item:${it.id}`));
+			if (!w.inferred) for (const link of w.links) { const to = target(link); if (to && !own(to, link)) add(from, { to, link, since: w.since?.[link] ?? 0 }); }
 		}
 		for (const b of c.blocks ?? []) for (const id of b.on) add(numbered(c.session, b.id), { to: numbered(c.session, id) });
 	}
@@ -54,10 +57,11 @@ export function waitGraph(caps: readonly MainCap[], items: readonly Item[], carT
 	return { nodes, edges };
 }
 
-/** The shortest circle through `start`, if there is one. */
-export function circleThrough(g: Graph, start: string): Circle | undefined {
+/** The shortest circle through `start`, if there is one; with `by`, one that leaves it by such an edge. */
+export function circleThrough(g: Graph, start: string, by: (to: string) => boolean = () => true): Circle | undefined {
 	const back = new Map<string, { from: string; edge: Edge }>(), queue = [start];
 	for (let at = queue.shift(); at !== undefined; at = queue.shift()) for (const edge of g.edges.get(at) ?? []) {
+		if (at === start && !by(edge.to)) continue;
 		if (edge.to === start) {
 			const steps: { from: string; edge: Edge }[] = [{ from: at, edge }];
 			for (let node = at; node !== start; node = back.get(node)!.from) steps.unshift(back.get(node)!);
@@ -67,9 +71,11 @@ export function circleThrough(g: Graph, start: string): Circle | undefined {
 	}
 	return undefined;
 }
-/** The fixed rule for who cuts: the wait that was set last, since that one closed the circle; of two set together, the later key. Every main reads the same answer from it. */
+/** The fixed rule for who cuts: of the mains that are awake, the one whose wait was set last, since that one closed the circle; of two set together, the later key. Every main reads the same answer from it. A main put away cuts
+ * only when all are, since it does nothing before it is woken. */
 function circleOf(g: Graph, steps: { from: string; edge: Edge }[]): Circle {
-	const last = steps.filter((s) => s.edge.link !== undefined).sort((a, b) => b.edge.since! - a.edge.since! || (a.from < b.from ? 1 : -1))[0] ?? steps.at(-1)!;
+	const links = steps.filter((s) => s.edge.link !== undefined), awake = links.filter((s) => !g.nodes.get(s.from)!.parked);
+	const last = (awake.length ? awake : links).sort((a, b) => b.edge.since! - a.edge.since! || (a.from < b.from ? 1 : -1))[0] ?? steps.at(-1)!;
 	return { nodes: steps.map((s) => g.nodes.get(s.from)!), cut: g.nodes.get(last.from)!, ...(last.edge.link && { link: last.edge.link }) };
 }
 /** Every circle once, no todo in two of them: once the first is cut, the next look finds the other. */
@@ -87,6 +93,6 @@ export function circles(g: Graph): Circle[] {
 /** `#3 of 01a2b1d5 → item p_… → #3 of 01a2b1d5`, from `me` when it is one of them. */
 export function circleText(c: Circle, me?: string): string {
 	const at = Math.max(0, c.nodes.findIndex((n) => n.session === me)), order = [...c.nodes.slice(at), ...c.nodes.slice(0, at)];
-	const name = (n: CircleNode) => (n.item ? `pool item ${n.item}` : n.session === me ? `your #${n.id}` : `#${n.id} of main ${n.session!.slice(0, 8)}`);
+	const name = (n: CircleNode) => (n.item ? `pool item ${n.item}` : n.session === me ? `your #${n.id}` : `#${n.id} of main ${n.session!.slice(0, 8)}${n.parked ? ' (parked)' : ''}`);
 	return [...order, order[0]!].map(name).join(' → ');
 }

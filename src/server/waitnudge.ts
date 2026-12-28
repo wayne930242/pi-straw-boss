@@ -54,21 +54,18 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 	function late(w: Waiter, link: string, owned: boolean) {
 		const row = rows.get(`${w.session}\0${w.item?.id ?? w.uid ?? `#${w.id}`}\0${link}`);
 		if (!row || !(row.count === 4 || (row.count === 3 && now - row.at >= DAY) || (!owned && row.count < 3 && now - row.at >= FIRST + (3 - row.count) * DAY))) return;
-		return { to: row.count === 4 ? 'lead' as const : 'waiter' as const, since: row.since, reminded: row.count, async done() {
+		return { to: row.count === 4 ? 'lead' as const : 'waiter' as const, since: row.since, done() {
 			const count = row.count === 4 ? 5 : 4;
 			delete sent.marks[row.mark];
 			Object.assign(row, { mark: row.key + count, count, at: now });
-			sent.marks[row.mark] = now; await sent.save(); dirty = false;
+			sent.marks[row.mark] = now;
 		} };
 	}
-	return { due, late, async finish(periodic: boolean, send?: (owner: string, link: string, key: string) => Promise<number | undefined>) {
-		// Every wait covered by the same line advances in the same journal write, or none does.
-		if (send) for (const { owner, link, receipts } of groups.values()) {
-			const at = await send(owner, link, receipts.map(r => r.next).sort()[0]!);
-			if (at === undefined) continue;
-			for (const { mark, next } of receipts) { delete sent.marks[mark]; sent.marks[next] = at; }
-			await sent.save(); dirty = false;
-		}
+	/** The reminders due now, one for each owner and link: every wait it covers advances with it, or none does. */
+	const lines = () => [...groups.values()].map(({ owner, link, receipts }) => ({ owner, link, key: receipts.map(r => r.next).sort()[0]!, done() {
+		for (const { mark, next } of receipts) { delete sent.marks[mark]; sent.marks[next] = now; }
+	} }));
+	return { due, late, lines, async finish(periodic: boolean) {
 		// A missing capacity file is not an end while its session or successor is recoverable.
 		if (periodic) for (const [id, row] of prior) if (!seen.has(id) && now - row.at >= 7 * DAY && (row.session === '@' || mayForget(row.session))) {
 			delete sent.marks[row.key]; dirty = true;

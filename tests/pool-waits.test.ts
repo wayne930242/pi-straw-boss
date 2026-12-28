@@ -245,8 +245,7 @@ test('PW-F007: with no poster, no lead and no tower of the project, the head tow
 	const w = rig(); w.live.delete(poster);
 	for (const until of [undefined, start + 1000]) postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until, now: start });
 	w.advance(1000); for (let i = 0; i < 4; i++) await w.tick();
-	assert.deepEqual(w.told.map(m => m.to), ['tower', 'tower']);
-	assert.ok(w.told.every(m => /the item stays blocked/.test(m.text)));
+	assert.deepEqual(w.told.map(m => m.to), ['tower']); assert.equal(w.told[0]!.text.match(/the item stays blocked/g)!.length, 2);
 });
 
 test('PW-F008: a clear by a session on an older sb, which leaves the text behind, opens the item', async () => {
@@ -271,7 +270,7 @@ test('a literal timer and a date alone open at the deadline, with no lead remind
 	w.live.add('lead'); const deliver = w.deps.waitDelivery!;
 	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => 'lead' });
 	w.advance(1000); await w.tick(); await w.tick();
-	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
+	assert.deepEqual(w.told.map(m => m.to), [poster]); assert.equal(w.told[0]!.text.match(/time reached/g)!.length, 2);
 	for (const it of items) assert.ok(!('refusal' in w.claim(it.id)));
 });
 
@@ -353,7 +352,8 @@ test('the minute look gates offers, pushes and claims by all links plus time; ea
 	await assert.rejects(pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: 't', device: 'd', label: 'box' }, now: start + 1000, send: async () => assert.fail('early push') }));
 	w.advance(3599000); await w.tick(); await w.tick();
 	assert.equal(w.offers.length, 1); assert.match(w.offers[0]!, new RegExp(it.id));
-	assert.equal(w.told.filter(m => m.to === poster).length, all.length + 2, 'one per link, progress and time');
+	const said = w.told.filter(m => m.to === poster).map(m => m.text).join('\n'); for (const l of all) assert.equal(said.split(`waits on ${l}`).length + said.split(`; ${l}`).length - 2, l === TICKET ? 2 : 1, `${l} once, the ticket's progress too`);
+	assert.equal(said.match(/ime reached/g)!.length, 1);
 	assert.equal(w.told.filter(m => m.to === worker).length, 2, 'progress, then ticket closed');
 	assert.deepEqual(poolList(w.dir, start + 3600000).items[0]!.waitsOn, all.map(l => `${l} landed`));
 	const rows = await readerWaits(join(w.dir, 'board'), poster, start + 3600000); assert.deepEqual(rows[0]!.links, all.map(l => `${l} landed`));
@@ -500,10 +500,9 @@ for (const [fields, detail] of [
 		at: new Date(w.advance(1000)).toISOString(), by: { role: 'train', name: 'train', session: 'train' },
 	});
 	await w.tick(); await w.tick(); // Rebuild the watch from disk on each look.
-	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
-	const [landing, progress] = w.told.map(m => m.text);
+	assert.deepEqual(w.told.map(m => m.to), [poster]); const landing = w.told[0]!.text;
 	assert.ok(landing!.includes(`landed ${detail} at aaaaaaaaaaaa (1 of 2 links reached)`), landing);
-	assert.equal(progress, `sb: ${item.id} waits on ${TICKET}: progress: car:817d7ebf1000 (api) landed ${detail}; the ticket is still open.`);
+	assert.ok(landing.startsWith(`sb: ${item.id} waits on ${TICKET}: progress: car:817d7ebf1000 (api) landed ${detail}; the ticket is still open. It waits on ${CAR}`), landing);
 	assert.equal(w.store.get(item.id)!.local.reached?.[TICKET]?.state, 'open');
 	assert.ok('refusal' in w.claim(item.id));
 });

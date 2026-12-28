@@ -123,16 +123,31 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		const w = seek && diskFate(stateDir, `car:${ref}`);
 		return w?.is === 'landed' ? { state: 'landed', detail: `: ${landing(endingOf(w))}` } : w?.is === 'back' ? { state: 'returned', detail: `: ${clean(backWord(w))}` } : w ? { state: 'open', owners: [w.slip.from] } : { state: 'open', unknown: true, ...(seek && carNowhere(stateDir, `car:${ref}`) && { unmet: { why: 'no car with this head was ever sent here' } }) };
 	};
-	/** What the lists themselves say of a todo that no live main's file knows. */
-	const sought = async (ref: string): Promise<Fact> => {
-		const known = handed(ref), s = known.state !== 'open' || known.knownOpen || !seek ? undefined : await seek(ref);
+	const ofItem = (it: Item): Fact => it.state === 'done' ? LANDED : it.state === 'dropped' ? dropped(`item:${it.id}`) : { state: 'open', knownOpen: true };
+	/** What became of a todo that no live main has open: the cars that carry it, then the pool item it went to or was the copy of, and the lists themselves. A live main's file gives only hints (`gone`: it saw the deletion). Its list
+	 * was cleared after the work, or the copy went back to the pool, and only the list and the pool say so. Every reader of a `todo:` link asks here. */
+	const became = async (ref: string, gone: boolean): Promise<Fact> => {
+		const known = handed(ref), item = moved.get(ref);
+		if (known.state !== 'open' || known.knownOpen) return known;
+		const s = await seek?.(ref);
+		if (s && typeof s === 'object') {
+			if (s.state === 'completed') return LANDED;
+			if (s.state === 'deleted' && !item) {
+				const copyOf = items.find(it => it.id === s.item || it.claim?.uid === ref);
+				if (copyOf) return ofItem(copyOf);
+				// An ended item leaves the pool after a week, and its tomb says how it ended.
+				const swept = s.item && fromStore(`item:${s.item}`);
+				return !swept ? DELETED : swept.state === 'open' ? { state: 'open', unknown: true } : swept;
+			}
+		}
+		if (item) return ofItem(item);
+		if (gone && !(s && typeof s === 'object')) return s === 'unread' ? { state: 'open', unknown: true } : DELETED;
 		if (!s) return known;
 		if (s === 'none') return { state: 'open', unknown: true, unmet: { why: 'no todo list on this computer has it', sure: true } };
 		if (s === 'unread') return { state: 'open', unknown: true };
-		if (s.state === 'completed') return LANDED;
-		if (s.state === 'deleted') return DELETED;
+		if (s.state === 'moved') return { state: 'open', unknown: true, unmet: { why: `it was moved to ${s.to === 'pool' ? 'the pool' : `main ${clean(s.to).slice(0, 8)}`}, and no list or pool here has it since` } };
 		if (s.state === 'back') return { state: 'returned', detail: `: ${clean(s.detail)}` };
-		return s.left ? { state: 'open', owners: [s.session], unmet: { why: `it is open on the list of main ${s.session.slice(0, 8)}, which is closed`, sure: true } } : { state: 'open', knownOpen: true, owners: [s.session] };
+		return s.left ? { state: 'open', owners: [s.session], unmet: { why: `it is open on the list of main ${s.session.slice(0, 8)}, which has closed`, sure: true } } : { state: 'open', knownOpen: true, owners: [s.session] };
 	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	return async (link: string, project?: string): Promise<Fact> => {
@@ -174,15 +189,16 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 			case 'todo': {
 				if (ref.startsWith('t_')) {
 					const item = moved.get(ref);
-					if (item) return item.state === 'done' ? LANDED : { state: 'open', knownOpen: true };
+					if (item && item.state !== 'dropped') return ofItem(item);
 					if (caps.some(c => c.waitTodos?.some(t => t.uid === ref))) return {state:'open',knownOpen:true};
-					return ((ends) => ends.length ? ends.some(t => !t.gone) ? LANDED : DELETED : sought(ref))(caps.flatMap(c => c.closed?.filter(t => t.uid === ref) ?? []));
+					const ends = caps.flatMap(c => c.closed?.filter(t => t.uid === ref) ?? []);
+					return ends.some(t => !t.gone) ? LANDED : became(ref, ends.length > 0);
 				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
 				if (matches[0]?.waitTodos?.some(t => t.id === Number(id))) return {state:'open',knownOpen:true};
 				const end = matches[0]?.closed?.find(t => t.id === Number(id));
-				return end ? end.gone ? DELETED : LANDED : sought(ref);
+				return end && !end.gone ? LANDED : became(ref, !!end);
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : await tracksRelease(stateDir,link) ? OPEN : { state: 'open', unmet: { why: 'no release of this app and environment was ever recorded here, and only a recorded one ends the wait' } };
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.

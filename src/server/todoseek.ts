@@ -2,20 +2,26 @@ import { readFileSync, statSync } from 'node:fs';
 import { listCloseouts } from '../closeout.ts';
 import { fileId, todoSnapshot } from '../peertargets.ts';
 import { lineageOf } from '../pool/lineage.ts';
-import { readRecords } from '../roles.ts';
+import type { GraphCap } from '../pool/waitcircle.ts';
+import { type WaitIndex, waitIndexer } from '../pool/waitindex.ts';
+import { poolMark } from '../pool/waits.ts';
+import { parkedRoles, readRecords } from '../roles.ts';
 import { ridingLinks } from '../todo/handed.ts';
+import { fromJournal } from '../todo/journal.ts';
 import { diskFate } from './carfate.ts';
 import { backWord } from './carplace.ts';
 
 // What became of a todo that no live main's capacity file knows (docs/specs/2026-12-29-wait-links.md): the lists themselves say, in the session files of every main this computer has a record of. A main that completed a todo and quit,
 // one that handed over (its finished todos stay behind), and one with more than 64 closures all leave it there. All lists read in under a second (140 of them, 2026-12-29); each is read again only once its file changed.
 
-interface Row { status: 'completed' | 'deleted' | 'open' | 'moved'; uid?: string; rides?: string[] }
-interface List { session: string; rows?: Map<string, Row> }
+interface Row { status: 'completed' | 'deleted' | 'open' | 'moved'; uid?: string; rides?: string[]; /** The pool item it was the copy of. */ item?: string; /** Where a move sent it. */ to?: string }
+interface List { session: string; file: string; rows?: Map<string, Row> }
 export interface Sought {
-	state: 'completed' | 'deleted' | 'open' | 'back';
+	state: 'completed' | 'deleted' | 'open' | 'back' | 'moved';
 	/** Whose list says so. */ session: string; detail?: string;
 	/** Open on the list of a main that is closed: nobody works on it. */ left?: true;
+	/** The pool item a deleted todo was the copy of: deleting the copy gives the item back. */ item?: string;
+	/** Moved there, and no list has it since. */ to?: string;
 }
 /** No answer: `none` when every list was read and none holds it, `unread` when one did not read, which proves nothing. */
 export type Seek = (ref: string) => Promise<Sought | 'none' | 'unread'>;
@@ -24,51 +30,80 @@ export type Seek = (ref: string) => Promise<Sought | 'none' | 'unread'>;
 function bare(file: string, st: { size: number; isFile(): boolean }): boolean {
 	try { return st.isFile() && st.size < 64 << 20 && !readFileSync(file).includes('"customType":"todo/'); } catch { return false; }
 }
-const lists = new Map<string, { key: string; rows?: Map<string, Row> }>();
-function read(file: string): Map<string, Row> | 'gone' | undefined {
+type Task = { id: number; uid?: string; status: string; moved?: { to?: unknown } };
+function rowOf(t: Task): Row {
+	const rides = ridingLinks(t), item = poolMark(t)?.item;
+	return { status: t.moved ? 'moved' : t.status === 'completed' || t.status === 'deleted' ? t.status : 'open', ...(t.uid && { uid: t.uid }), ...(rides.length && { rides }), ...(item && { item }), ...(typeof t.moved?.to === 'string' && { to: t.moved.to }) };
+}
+interface Kept { key: string; rows?: Map<string, Row>; index?: WaitIndex; /** The state before the deletion, by uid, for those asked for. */ before: Map<string, Row | undefined> }
+const lists = new Map<string, Kept>();
+function load(file: string): Kept | 'gone' {
 	const st = statSync(file, { throwIfNoEntry: false });
 	if (!st) return 'gone';
 	const key = `${st.size}:${st.mtimeMs}`, had = lists.get(file);
-	if (had?.key === key) return had.rows;
-	const tasks = todoSnapshot(file)?.tasks as { id: number; uid?: string; status: string; moved?: unknown }[] | undefined, rows = new Map<string, Row>();
+	if (had?.key === key) return had;
+	const tasks = todoSnapshot(file)?.tasks as Task[] | undefined, rows = new Map<string, Row>();
 	for (const t of tasks ?? []) {
-		const rides = ridingLinks(t), row: Row = { status: t.moved ? 'moved' : t.status === 'completed' || t.status === 'deleted' ? t.status : 'open', ...(t.uid && { uid: t.uid }), ...(rides.length && { rides }) };
+		const row = rowOf(t);
 		rows.set(`#${t.id}`, row);
 		if (t.uid) rows.set(t.uid, row);
 	}
-	const kept = { key, ...((tasks || bare(file, st)) && { rows }) };
+	const kept: Kept = { key, before: new Map(), ...((tasks || bare(file, st)) && { rows }), ...(tasks && { index: waitIndexer()({ tasks }, 0) }) };
 	lists.set(file, kept);
-	return kept.rows;
+	return kept;
+}
+/** A deleted todo as its list had it last. A list is cleared once its work is done, and its last state says only `deleted`; one that was opened again before it was deleted is not done. */
+function beforeDeletion(file: string, uid: string): Row | undefined {
+	const kept = lists.get(file);
+	if (!kept) return undefined;
+	if (!kept.before.has(uid)) {
+		let row: Row | undefined;
+		try { row = fromJournal(readFileSync(file, 'utf8'), (s) => ((t) => (t && t.status !== 'deleted' ? rowOf(t) : undefined))((s.tasks as Task[]).find((t) => t.uid === uid))); } catch { /* the last state stands */ }
+		kept.before.set(uid, row);
+	}
+	return kept.before.get(uid);
+}
+
+/** The open todos and waits of the mains sb put away, as their capacity file would have them (docs/specs/2026-12-26-wait-parking.md). They are closed and their waits stand. When each wait was set is not known: `since` is 0. */
+export function parkedLists(stateDir: string): GraphCap[] {
+	return parkedRoles(stateDir).flatMap((r) => {
+		if (r.handedOver) return [];
+		let kept: ReturnType<typeof load>;
+		try { kept = load(r.file); } catch { return []; }
+		return kept === 'gone' || !kept.index ? [] : [{ v: 1 as const, session: fileId(r.file), updated: 0, open: 0, doing: [], ready: [], parked: true as const, ...kept.index }];
+	});
 }
 
 /** `alive`: the sessions whose own files answer, or will. One look's answers are kept by its caller. */
 export function todoSeeker(stateDir: string, alive: (session: string) => boolean): Seek {
 	let all: Promise<{ lists: List[]; unread: boolean; parked: Set<string>; chain(id: string): string[] }> | undefined;
-	const load = async () => {
+	const readAll = async () => {
 		const records = readRecords(stateDir), closeouts = listCloseouts(stateDir), found: List[] = [], parked = new Set<string>();
 		const files = new Set([...records.flatMap(({ record: r }) => (r.role === 'main' ? [r.file] : [])), ...closeouts.flatMap((c) => c.record.main.file ?? [])]);
 		for (const { record: r } of records) if (r.ended?.reason === 'parked') parked.add(fileId(r.file));
 		let unread = false;
 		for (const file of files) {
 			await new Promise<void>((go) => setImmediate(go)); // the server answers others between two files
-			let rows: ReturnType<typeof read>;
-			try { rows = read(file); } catch { rows = undefined; }
-			if (rows === 'gone') continue;
+			let kept: ReturnType<typeof load> | undefined;
+			try { kept = load(file); } catch { /* did not read */ }
+			if (kept === 'gone') continue;
+			const rows = kept?.rows;
 			if (!rows) unread = true;
-			found.push({ session: fileId(file), ...(rows && { rows }) });
+			found.push({ session: fileId(file), file, ...(rows && { rows }) });
 		}
 		for (const file of lists.keys()) if (!files.has(file)) lists.delete(file);
 		return { lists: found, unread, parked, chain: (id: string) => lineageOf(stateDir, id, { records, closeouts }) };
 	};
 	return async (ref) => {
-		const { lists: every, unread, parked, chain } = await (all ??= load()), [prefix, number] = ref.split('#');
+		const { lists: every, unread, parked, chain } = await (all ??= readAll()), [prefix, number] = ref.split('#');
+		const find = (l: List, id: string) => ((row) => (row ? [{ session: l.session, row: (row.status === 'deleted' && row.uid && ((was) => (was?.status === 'completed' ? was : undefined))(beforeDeletion(l.file, row.uid))) || row }] : []))(l.rows?.get(id));
 		let hits: { session: string; row: Row }[];
 		if (number) {
-			const own = every.filter((l) => l.session.startsWith(prefix!)).flatMap((l) => ((row) => (row ? [{ session: l.session, row }] : []))(l.rows?.get(`#${number}`)));
+			const own = every.filter((l) => l.session.startsWith(prefix!)).flatMap((l) => find(l, `#${number}`));
 			if (own.length !== 1) return unread ? 'unread' : 'none';
 			const uid = own[0]!.row.uid;
-			hits = uid ? every.flatMap((l) => ((row) => (row ? [{ session: l.session, row }] : []))(l.rows?.get(uid))) : own;
-		} else hits = every.flatMap((l) => ((row) => (row ? [{ session: l.session, row }] : []))(l.rows?.get(ref)));
+			hits = uid ? every.flatMap((l) => find(l, uid)) : own;
+		} else hits = every.flatMap((l) => find(l, ref));
 		// A finished copy settles it: an older list keeps the todo as it was when the work moved on.
 		const open = hits.filter((h) => h.row.status === 'open'), held = open.find((h) => alive(h.session) || parked.has(h.session));
 		const reopened = (from: string) => held !== undefined && held.session !== from && chain(from).includes(held.session);
@@ -81,8 +116,10 @@ export function todoSeeker(stateDir: string, alive: (session: string) => boolean
 		}
 		if (held) return { state: 'open', session: held.session };
 		const gone = hits.find((h) => h.row.status === 'deleted');
-		if (gone) return { state: 'deleted', session: gone.session };
+		if (gone) return { state: 'deleted', session: gone.session, ...(gone.row.item && { item: gone.row.item }) };
 		if (open.length) return ((last) => ({ state: 'open' as const, session: last.session, left: true as const }))(open.find((h) => chain(h.session).length === 1) ?? open.at(-1)!);
+		const away = hits.find((h) => h.row.status === 'moved');
+		if (away) return { state: 'moved', session: away.session, ...(away.row.to && { to: away.row.to }) };
 		return unread ? 'unread' : 'none';
 	};
 }

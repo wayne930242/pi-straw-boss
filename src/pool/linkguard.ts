@@ -3,7 +3,6 @@ import { line } from '../safetext.ts';
 import { GUARD_EVENT, type LedgerChange, READY_EVENT } from '../todoledger.ts';
 import { untilOf } from '../todo/deadline.ts';
 import { parseLinks } from './links.ts';
-import type { MainCap } from '../capacity.ts';
 import { circleText, circleThrough, waitGraph } from './waitcircle.ts';
 import { waitIndexer } from './waitindex.ts';
 import { isWords, namedRefusal, type NameWorld, wordsNaming } from './waitnames.ts';
@@ -81,6 +80,7 @@ const TIMES = 2;
 function nameCheck() {
 	const refused = new Map<string, number>();
 	return async (change: LedgerChange, written: Record<string, unknown>[], world: NameWorld): Promise<string | undefined> => {
+		const said: string[] = [];
 		for (const task of written) {
 			const words = String((task.metadata as Record<string, unknown>).waitsOn).trim(), times = refused.get(words) ?? 0;
 			if (times >= TIMES) continue;
@@ -88,8 +88,9 @@ function nameCheck() {
 			const named = await wordsNaming(task, world).catch(() => []);
 			if (!named.length) continue;
 			refused.set(words, times + 1);
-			return namedRefusal(named, written.length > 1 || Array.isArray(change.params.tasks) ? String(task.subject ?? '') : undefined);
+			said.push(namedRefusal(named, written.length > 1 || Array.isArray(change.params.tasks) ? String(task.subject ?? '') : undefined));
 		}
+		return said.length ? said.join('\n') : undefined; // a batch hears of all its words at once
 	};
 }
 
@@ -105,9 +106,11 @@ function circleRefusal(change: LedgerChange, written: Record<string, unknown>[],
 	try {
 		// Prerequisites alone name nothing in the pool, which is the slow read.
 		const links = written.some(t => isRecord(t.metadata) && typeof parseLinks(t.metadata.waitsOn) === 'object');
-		const mine: MainCap = { v: 1, session: world.me, updated: 0, open: 0, ready: [], doing: [], ...waitIndexer()({ tasks: change.after }) };
-		const graph = waitGraph([...world.caps().filter(c => c.session !== world.me), mine], links ? world.items() : [], world.carTodo);
-		const circle = written.map(t => circleThrough(graph, `${world.me}#${String(t.id)}`)).find(Boolean);
+		const others = [...world.caps().filter(c => c.session !== world.me), ...world.parked()], items = links ? world.items() : [];
+		const graphOf = (tasks: unknown[]) => waitGraph([...others, { v: 1, session: world.me, updated: 0, open: 0, ready: [], doing: [], ...waitIndexer()({ tasks }) }], items, world.carTodo);
+		// Only an edge this call adds closes a circle. One that stood before is cut link by link.
+		const was = graphOf(change.before), now = graphOf(change.after);
+		const circle = written.map(t => { const key = `${world.me}#${String(t.id)}`, had = new Set((was.edges.get(key) ?? []).map(e => e.to)); return circleThrough(now, key, to => !had.has(to)); }).find(Boolean);
 		return circle && `This closes a circle: ${circleText(circle, world.me)}. Each waits for the next, so none can end. Wait for something outside the circle, or have one of the other waits cut first.`;
 	} catch { return; } // a file that does not read keeps no todo from being written: the server's look finds the circle
 }

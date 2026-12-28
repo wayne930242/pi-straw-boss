@@ -58,9 +58,9 @@ test('one owner reminder covers the same link on two todos and an item; retries 
 	w.at(first); w.accept(false); await w.tick(c); assert.equal(w.notices.length, 1);
 	w.accept(true); await w.tick(c); assert.equal(w.notices[0]!.key, w.notices[1]!.key);
 	for (let i = 1; i <= 3; i++) { w.at(first + i * day); await w.tick(c); }
-	const late = ['01a245c4', 'tower:undefined'];
-	assert.deepEqual(w.notices.map(n => n.to), [owner, owner, owner, owner, ...late, ...late], 'one failed attempt and three delivered reminders; then one word for both todos and one for the item, to the waiter and to the tower');
-	assert.match(w.notices[4]!.text, /todo #7, todo #8 have waited/);
+	await w.tick(c); // the lead's or the tower's word comes a look after the waiter's
+	assert.deepEqual(w.notices.map(n => n.to), [owner, owner, owner, owner, poster, 'tower:undefined'], 'one failed attempt and three delivered reminders; then one message to the waiter and one to the tower, with a line for both todos and one for the item');
+	for (const n of w.notices.slice(4)) assert.match(n.text, /^sb: 2 notices about waits, one line each:\n- .*todo #7, todo #8 .*have waited.*\n- .*has waited/);
 	assert.equal(Object.keys(journal(w.dir)).filter(k => k.startsWith('nudge:') && k.endsWith(':5')).length, 3);
 });
 
@@ -97,7 +97,7 @@ test('a failed delivery retries the same id; handover of both ends, renumbering 
 	w.at(first + day + 1000); await w.tick(moved); assert.equal(w.notices.at(-1)!.to, heir);
 	const file = join(w.dir, `${heir}.jsonl`); w.live.delete(heir);
 	writeCloseout(closeoutPath(w.dir, file), { v: 1, at: start, step: 'closed', main: { session: heir, file, name: canary, workspace: 'here' }, lineage: [], runs: [], role: null });
-	w.at(first + 2 * day + 1000); await w.tick(moved); w.at(first + 4 * day); await w.tick(moved);
+	w.at(first + 2 * day + 1000); await w.tick(moved); w.at(first + 4 * day); await w.tick(moved); await w.tick(moved);
 	assert.deepEqual(w.notices.map(n => n.to), [owner, owner, heir, 'tower:here', other, 'tower:undefined']); assert.ok(w.notices.every(n => !/PRIVATE/.test(n.text)));
 });
 
@@ -108,7 +108,7 @@ test('a train goes to the integrator, not the train; a forming train uses its ya
 	yard('demo'); const c = waits(`train:${code}`, `train:${next}`);
 	w.at(first); await w.tick(c); assert.deepEqual(w.notices.map(n => n.to).sort(), [owner, other].sort());
 	writeEnd(w.dir, 'demo', code, { v: 1, outcome: 'none', reason: 'no cars', at: iso, by: other, evidence: 'yard' });
-	yard('second'); w.at(day + first); await w.tick(c); assert.deepEqual(w.notices.slice(2).map(n => n.to), [poster, poster]);
+	yard('second'); w.at(day + first); await w.tick(c); assert.deepEqual(w.notices.slice(2).map(n => n.to), [poster]); assert.match(w.notices[2]!.text, /landed nothing; .*ambiguous/);
 });
 
 test('local capacity proves open todo by uid or by prefix and id, never by prefix alone; a claimed item goes to its holder', async () => {
@@ -117,11 +117,11 @@ test('local capacity proves open todo by uid or by prefix and id, never by prefi
 	const dir = join(w.dir, 'capacity'); writeCap(dir, cap(owner, { ...waitIndexer()({ tasks }, start), todos: tasks }));
 	const c = waits(`todo:${target}`, `todo:${owner}#2`, `todo:${owner}#7`, `item:${held.item.id}`);
 	w.at(first); await w.tick(c, ...readCaps(dir, start, true));
-	assert.deepEqual(w.notices.map(n => n.to), [owner, owner, owner]);
-	assert.ok(w.notices.every(n => !n.text.includes(canary) && !n.text.includes('#7')));
+	assert.deepEqual(w.notices.map(n => n.to), [owner]); assert.equal(w.notices[0]!.text.split('\n').length, 4);
+	assert.ok(!w.notices[0]!.text.includes(canary) && !w.notices[0]!.text.includes('#7'));
 	assert.doesNotMatch(JSON.stringify(readCaps(dir)), /t_zyxwvutsrq/);
 	w.at(day + first); await w.tick(c, cap(owner, { closed: [{ id: 2, uid: target }] }));
-	assert.deepEqual(w.notices.slice(3).map(n => n.to), [poster, poster, poster, owner]); assert.match(w.notices[5]!.text, /#7, and nothing here can end that wait/);
+	assert.deepEqual(w.notices.slice(1).map(n => n.to), [poster, owner]); assert.match(w.notices[1]!.text, /todo #7 .*#7, and nothing here can end that wait.*2 of 4/s);
 });
 
 test('ticket ownership uses the first doing hit, not a pending todo; a confirmed local ticket claim is enough without a todo', async () => {
@@ -185,8 +185,8 @@ test('seed 1241: every look respects age, successful-send spacing and the cap ac
 		const ok = seed % 3 !== 0; w.accept(ok); const before = w.notices.length; await w.tick(c);
 		// The third reminder is followed by a word to the waiter and one to the tower, each until it is delivered.
 		const due = count < 3 ? ms >= first && ms - last >= day : count === 3 ? ms - last >= day : count === 4;
-		assert.equal(w.notices.length - before, due ? count === 3 && ok ? 2 : 1 : 0, `look ${i} at ${ms}`);
-		if (due && ok) { last = ms; count = count === 3 ? 5 : count + 1; }
+		assert.equal(w.notices.length - before, due ? 1 : 0, `look ${i} at ${ms}`);
+		if (due && ok) { last = ms; count++; }
 	}
 	assert.equal(count, 5);
 });

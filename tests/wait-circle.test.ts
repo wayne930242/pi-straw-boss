@@ -12,6 +12,8 @@ import { nameWorld } from '../src/pool/waitnames.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import type { LedgerChange } from '../src/todoledger.ts';
 import { carsDir } from '../src/train/board.ts';
+import type { Item } from '../src/pool/rule.ts';
+import { computer, heir, owner, U, W, waiter, waits } from './wait-rig.ts';
 import { newState, plantCar, sha } from './train-archive-rig.ts';
 
 // Waits that close a circle: refused at the write, and found by the server's look when two writes crossed (src/pool/waitcircle.ts).
@@ -22,11 +24,11 @@ type Row = { id: number; uid: string; subject: string; status: string; blockedBy
 const row = (id: number, uid: string, waitsOn?: string, more: Partial<Row> = {}): Row => ({ id, uid, subject: `todo ${id}`, status: 'pending', ...(waitsOn && { metadata: { waitsOn } }), ...more });
 const cap = (session: string, tasks: Row[], at = NOW): MainCap => ({ v: 1, session, updated: at, open: tasks.length, doing: [], ready: [], ...waitIndexer()({ tasks }, at) });
 
-function guard(dir: string, others: MainCap[]) {
+function guard(dir: string, others: MainCap[], me = A) {
 	for (const c of others) writeCap(capDir(join(dir, 'board')), c);
 	let check!: (change: LedgerChange) => unknown;
-	registerLinkGuard({ emit: (_e, data) => { check = (data as { check: typeof check }).check; } }, undefined, () => nameWorld(dir, A, NOW));
-	return async (after: Row[], before: Row[], params: Record<string, unknown> = { id: after[0]!.id }) => await check({ op: 'update', params: { action: 'update', waitsOn: after[0]!.metadata?.waitsOn, ...params }, before, after, sessionId: A, cwd: dir } as LedgerChange) as string | undefined;
+	registerLinkGuard({ emit: (_e, data) => { check = (data as { check: typeof check }).check; } }, undefined, () => nameWorld(dir, me, NOW));
+	return async (after: Row[], before: Row[], params: Record<string, unknown> = { id: after[0]!.id }) => await check({ op: 'update', params: { action: 'update', waitsOn: after[0]!.metadata?.waitsOn, ...params }, before, after, sessionId: me, cwd: dir } as LedgerChange) as string | undefined;
 }
 const state = () => mkdtempSync(join(tmpdir(), 'wait-circle-'));
 
@@ -94,4 +96,39 @@ test('a car on its way lands without its todo, so it closes no circle; one that 
 	const own = newState(); plantCar(own, sha(1), { end: 'returned' });
 	const file = join(carsDir(own, 'acme'), readdirSync(carsDir(own, 'acme'))[0]!); writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), todo: u('a') }));
 	assert.equal(await guard(own, [])([row(3, u('a'), car)], [row(3, u('a'))]), undefined, 'its own car is no circle: the waiter hears that it came back');
+});
+
+test('taking a link or a prerequisite away is never refused, though a circle stands; a new edge is', async () => {
+	const other = cap(B, [row(7, u('b'), `todo:${u('a')}`), row(8, u('c'))]), write = guard(state(), [other]), ring = `todo:${u('b')}`, free = `todo:${u('c')}`;
+	assert.equal(await write([row(3, u('a'), ring)], [row(3, u('a'), `${ring} ${free}`)]), undefined, 'a link less');
+	const was = [row(3, u('a'), undefined, { blockedBy: [2, 4] }), row(2, u('d'), ring), row(4, u('e'))];
+	assert.equal(await write([{ ...was[0]!, blockedBy: [2] }, was[1]!, was[2]!], was, { id: 3, removeBlockedBy: [4], waitsOn: undefined }), undefined, 'a prerequisite less');
+	assert.match((await write([row(3, u('a'), `${free} ${ring}`)], [row(3, u('a'), free)]))!, /circle/, 'one new edge of two');
+});
+
+test('a todo of a ticket may wait until the tracker closes that ticket', () => {
+	const dir = state(), { project, key } = poolKey(dir), it = postItem(dir, { project, by: `session:${C}`, task: { subject: 'MP-1 page' }, now: NOW }), got = claimItem(dir, key, it.id, { by: A, now: NOW }); assert.ok(!('refusal' in got));
+	const bound = { ...got.item, source: { id: 'MP-1', kind: 'linear' } } as unknown as Item, mine = cap(A, [row(3, got.item.claim!.uid!, 'ticket:MP-1')]);
+	assert.deepEqual(circles(waitGraph([mine], [bound])), []);
+	const ring = [cap(A, [row(3, got.item.claim!.uid!, `todo:${u('b')}`)]), cap(B, [row(7, u('b'), 'ticket:MP-1')])];
+	assert.equal(circles(waitGraph(ring, [bound])).length, 1, 'but not a todo of somebody that waits for this one');
+});
+
+test('a circle through a parked main is refused at the write, found by the look, and cut by the main that is awake', async () => {
+	const ring: Row = { id: 1, uid: U, subject: 'x', status: 'pending', metadata: { waitsOn: `todo:${W}` } }, c = computer();
+	c.main(owner, [ring], { live: false, ended: 'parked' }); c.main(waiter, [waits(`todo:${U}`)]);
+	await c.look(); await c.look(60_000); assert.deepEqual(c.told.map((m) => m.to), [waiter]);
+	assert.match(c.said()[0]!, /your #698 → #1 of main 01a21df7 \(parked\) → your #698.*You cut it/);
+	assert.match((await guard(c.dir, [], waiter)([waits(`todo:${U}`) as never], [{ ...waits('Luna') } as never]))!, /closes a circle: your #698 → #1 of main 01a21df7 \(parked\)/);
+	const asleep = computer(); asleep.main(owner, [ring, { id: 2, uid: u('d'), status: 'pending', blockedBy: [1] }, { id: 3, uid: u('e'), status: 'pending' }], { live: false, ended: 'parked' });
+	asleep.main(heir, [{ id: 698, uid: W, status: 'pending', metadata: { waitsOn: `todo:${U}` } }], { live: false, ended: 'parked' }); await asleep.look(); await asleep.look(60_000);
+	assert.deepEqual(asleep.told.map((m) => m.to), ['tower'], 'all parked: the tower hears of it, once');
+});
+
+test('a circle is told once although one of its mains hands over; the successor hears of it when it still stands a day later', async () => {
+	const c = computer(), ring: Row = { id: 1, uid: U, subject: 'x', status: 'pending', metadata: { waitsOn: `todo:${W}` } }, said = (to: string) => c.said(to).filter((t) => /circle/.test(t)).length;
+	c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [ring]); await c.look(); assert.deepEqual([said(waiter), said(owner)], [1, 1]);
+	c.main(owner, [ring], { live: false, ended: 'quit', to: heir }); c.main(heir, [ring]); await c.look(60_000);
+	assert.deepEqual([said(waiter), said(heir)], [1, 0]);
+	await c.look(86_400_000); await c.look(86_400_000); await c.look(86_400_000); assert.deepEqual([said(waiter), said(heir)], [1, 1]);
 });

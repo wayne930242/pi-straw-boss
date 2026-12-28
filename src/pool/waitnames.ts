@@ -4,6 +4,7 @@ import { fileId, todoSnapshot } from '../peertargets.ts';
 import { readRecords } from '../roles.ts';
 import { backTodo, diskFate } from '../server/carfate.ts';
 import { inFlight } from '../server/carplace.ts';
+import { parkedLists } from '../server/todoseek.ts';
 import { waitResolver } from '../server/waitresolve.ts';
 import { line } from '../safetext.ts';
 import { ridingLinks } from '../todo/handed.ts';
@@ -40,17 +41,19 @@ export function nameWorld(dir: string, me: string, now: number) {
 	const caps = once(() => readCaps(capDir(join(dir, 'board')), now, true)), records = once(() => readRecords(dir)), items = once(() => devicePool(dir) ?? []);
 	const resolve = once(() => waitResolver(dir, caps(), items(), []));
 	const memo = once(() => ({ records: records() })), head = (session: string) => lineageOf(dir, session, memo()).at(-1)!;
-	const parked = (session: string) => records().some(({ record: r }) => r.ended?.reason === 'parked' && fileId(r.file) === session);
+	const asleep = (session: string) => records().some(({ record: r }) => r.ended?.reason === 'parked' && fileId(r.file) === session);
 	const name = (session: string) => caps().find((c) => c.session === session)?.line?.who ?? '';
 	return {
 		me, dir, caps, items,
+		/** The lists of the mains sb put away. */
+		parked: once(() => { const live = new Set(caps().map((c) => c.session)); return parkedLists(dir).filter((c) => !live.has(c.session)); }),
 		/** The todo that a car which came back needs again, for the look at circles. */
 		carTodo: (head: string) => backTodo(dir, head),
 		/** The main a session id stands for now: itself or its successor, alive or parked. */
 		main(prefix: string): { session: string; name: string } | undefined {
 			const known = new Set([...caps().map((c) => c.session), ...records().filter((r) => r.record.role === 'main').map((r) => fileId(r.record.file))]);
 			const heads = new Set([...known].filter((id) => id.toLowerCase().startsWith(prefix.toLowerCase())).map(head)), [session] = heads;
-			return heads.size === 1 && session !== me && (caps().some((c) => c.session === session) || parked(session!)) ? { session: session!, name: name(session!) } : undefined;
+			return heads.size === 1 && session !== me && (caps().some((c) => c.session === session) || asleep(session!)) ? { session: session!, name: name(session!) } : undefined;
 		},
 		/** The live mains with a name no other has. */
 		names: once(() => { const all = caps().flatMap((c) => (c.line?.who ? [{ session: c.session, name: c.line.who }] : [])); return all.filter((x) => x.session !== me && x.name.length >= 4 && all.filter((y) => y.name === x.name).length === 1); }),
@@ -77,9 +80,14 @@ function ranked(words: string, todos: Todo[]): Todo[] {
 	return todos.map((t) => ({ t, n: score(t) })).sort((a, b) => b.n - a.n || Number(b.t.status === 'in_progress') - Number(a.t.status === 'in_progress') || b.t.id - a.t.id).map(({ t }) => t);
 }
 
+/** The words without the names that they set aside themselves: one that is told, or that something does not depend on, and the names in a step that comes after the wait (a sentence that begins with "then"), unless the sentence begins with
+ * the name: then that main does it. A name in brackets or with a date behind it stays: real waits say who does it there. */
+const AFTER = /(?<=[;；.。]\s*)(?:then|然後|之後再)\s+(?!(?:main |tab )?[\da-f]{8}(?![\w]))[^;；.。]*/gi, ASIDE = /(不以|不擋|不等|不影響|\btell|告訴|\breport to)\s*(?:main |tab )?[\w-]*\w/gi;
+export const waitedWords = (words: string) => words.replace(AFTER, ' ').replace(ASIDE, '$1');
+
 /** The open work the words of a wait name. `own`: the waiting todo's subject and ticket, which name its own work. `brief`: whether there is any, without reading another main's list. */
-export async function namedWork(words: string, world: NameWorld, { own = '', brief = false }: { own?: string; brief?: boolean } = {}): Promise<Named[]> {
-	const found: Named[] = [], links = new Set<string>(), mains = new Map<string, Named['main'] & {}>();
+export async function namedWork(text: string, world: NameWorld, { own = '', brief = false }: { own?: string; brief?: boolean } = {}): Promise<Named[]> {
+	const words = waitedWords(text), found: Named[] = [], links = new Set<string>(), mains = new Map<string, Named['main'] & {}>();
 	const add = async (link: string) => {
 		const parsed = parseLinks(link), one = typeof parsed === 'object' ? parsed.links[0]! : undefined;
 		if (!one || links.has(one) || !(await world.open(one))) return;

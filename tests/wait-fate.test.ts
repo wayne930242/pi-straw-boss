@@ -1,52 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { type MainCap, capDir, writeCap } from '../src/capacity.ts';
-import { waitIndexer } from '../src/pool/waitindex.ts';
-import { recordPath, rolesDir } from '../src/roles.ts';
+import { claimItem, finishItem, poolKey, postItem, readItem, returnItem, updateItem } from '../src/pool/store.ts';
+import { recordPath } from '../src/roles.ts';
+import { claimsReply } from '../src/server/claimops.ts';
 import { waitResolver } from '../src/server/waitresolve.ts';
 import { linkEnds } from '../src/server/linkends.ts';
 import { parkResolver } from '../src/server/waitresolve.ts';
-import { createPoolWatch } from '../src/server/poolwatch.ts';
 import { writeEnd } from '../src/train/board.ts';
+import { addState, emptyCar } from '../src/train/cars.ts';
+import { computer, DAY, heir, HOUR, MIN, other, owner, type Row, U, W, waiter, waits } from './wait-rig.ts';
 
 // What becomes of a wait when its target ends without a live main to say so, or can end no more (docs/specs/2026-12-29-wait-links.md).
 
-const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, U = 't_abcdefghij', W = 't_zyxwvutsrq';
-const waiter = '01a2b1d5-0000-7000-8000-000000000001', owner = '01a21df7-0000-7000-8000-000000000002', heir = '01a29c65-0000-7000-8000-000000000003', other = '01a2ffff-0000-7000-8000-000000000004';
-type Row = { id: number; uid?: string; subject?: string; status: string; metadata?: Record<string, unknown>; blockedBy?: number[]; moved?: unknown; handedOver?: unknown };
-
-function computer() {
-	const dir = mkdtempSync(join(tmpdir(), 'wait-fate-')), live = new Set([waiter]), told: { to: string; text: string }[] = [];
-	const w = { now: Date.parse('2026-12-29T04:00:00Z') };
-	const caps = new Map<string, MainCap>(), index = new Map<string, ReturnType<typeof waitIndexer>>();
-	const tell = async (to: string, text: string) => (told.push({ to, text }), true);
-	const lead: { of?: string } = {};
-	const deps = { stateDir: dir, cwdOf: () => dir, now: () => w.now, log: () => {}, live: () => live, tell, tellTower: async () => false, tellHead: async () => false, waitCars: () => [],
-		waitDelivery: async () => ({ live, tell, lead: async () => lead.of, tower: async (_ws: string | undefined, text: string) => tell('tower', text) }) };
-	let watch = createPoolWatch(deps);
-	return {
-		dir, live, told, w, lead,
-		/** A main's list as its session file and, while it runs, its capacity file have it. */
-		main(session: string, tasks: Row[], o: { live?: boolean; ended?: string; to?: string } = {}) {
-			const all = tasks.map((t) => ({ subject: `todo ${t.id}`, ...t })), file = join(dir, `2026_${session}.jsonl`);
-			writeFileSync(file, `${JSON.stringify({ type: 'custom', id: 'a', parentId: null, customType: 'todo/v1', data: { v: 1, sessionId: session, tasks: all, nextId: 999 } })}\n`);
-			mkdirSync(rolesDir(dir), { recursive: true });
-			writeFileSync(recordPath(dir, file), JSON.stringify({ role: 'main', pane: 'p', tab: 't', workspace: 'w', at: 1, file, ...(o.ended && { ended: { at: 2, reason: o.ended } }), ...(o.to && { handedOver: { at: 2, to: o.to } }) }));
-			if (o.live === false) { live.delete(session); caps.delete(session); return; }
-			live.add(session);
-			if (!index.has(session)) index.set(session, waitIndexer());
-			caps.set(session, { v: 1, session, updated: w.now, open: all.length, doing: [], ready: [], ...index.get(session)!({ tasks: all }, w.now) });
-			writeCap(capDir(join(dir, 'board')), caps.get(session)!);
-		},
-		async look(after = 0) { w.now += after; await watch.tick([], [...caps.values()], undefined, []); },
-		restart() { watch = createPoolWatch(deps); },
-		said: (to = waiter) => told.filter((m) => m.to === to).map((m) => m.text),
-	};
-}
-const waits = (link: string, more: Record<string, unknown> = {}): Row => ({ id: 698, uid: W, status: 'pending', metadata: { waitsOn: link, ...more } });
 
 test('a waiter wakes when the other main completes the todo, also when that main quits before the server looks', async () => {
 	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [{ id: 1, uid: U, status: 'in_progress' }]);
@@ -84,7 +51,7 @@ test('a parked waiter is woken by the same proof', async () => {
 test('a deleted todo is told as deleted, not done, and never as reached; one completed first and cleared away later is done', async () => {
 	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [{ id: 1, uid: U, status: 'pending' }]); await c.look();
 	c.main(owner, [{ id: 1, uid: U, status: 'deleted' }]); await c.look(MIN);
-	assert.match(c.said()[0]!, /todo:t_abcdefghij: deleted, not done \(0 of 1 links reached\)\.$/); assert.doesNotMatch(c.said()[0]!, /take #698/);
+	assert.match(c.said()[0]!, /todo:t_abcdefghij: deleted, not done \(0 of 1 links reached\)\. It stays blocked: wait on what replaces it/); assert.doesNotMatch(c.said()[0]!, /take #698/);
 	await c.look(HOUR); assert.equal(c.said().length, 1);
 	const d = computer(); d.main(waiter, [waits(`todo:${U}`)]); d.main(owner, [{ id: 1, uid: U, status: 'completed' }]); d.main(owner, [{ id: 1, uid: U, status: 'deleted' }]);
 	await d.look(); assert.match(d.said()[0]!, /: landed.*take #698/);
@@ -95,10 +62,10 @@ test('a deleted todo is told as deleted, not done, and never as reached; one com
 test('a target on no list, and one on the list of a closed main, are told once after an hour; one that turns up in time is not', async () => {
 	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]);
 	await c.look(); await c.look(59 * MIN); assert.deepEqual(c.said(), []);
-	await c.look(MIN); assert.match(c.said()[0]!, /nothing here can end that wait: no todo list on this computer has it\. Use another link/);
+	await c.look(MIN); assert.match(c.said()[0]!, /nothing here can end that wait: no todo list on this computer has it\. It stays blocked: wait on another link/);
 	await c.look(HOUR); c.restart(); await c.look(DAY); assert.equal(c.said().length, 1);
 	const shut = computer(); shut.main(waiter, [waits(`todo:${U}`)]); shut.main(owner, [{ id: 1, uid: U, status: 'in_progress' }], { live: false, ended: 'quit' });
-	await shut.look(); await shut.look(HOUR); assert.match(shut.said()[0]!, /open on the list of main 01a21df7, which is closed/);
+	await shut.look(); await shut.look(HOUR); assert.match(shut.said()[0]!, /open on the list of main 01a21df7, which has closed/);
 	const late = computer(); late.main(waiter, [waits(`todo:${U}`)]); await late.look(); await late.look(30 * MIN);
 	late.main(owner, [{ id: 1, uid: U, status: 'pending' }]); await late.look(20 * MIN); await late.look(20 * MIN); assert.deepEqual(late.said().filter((x) => /nothing here/.test(x)), []);
 });
@@ -135,7 +102,7 @@ test('the owner hears at 15 min and daily, three times; a day after the third th
 		await c.look(DAY); await c.look(DAY); assert.equal(c.said(owner).length, 3); assert.deepEqual(c.said(), []);
 		await c.look(DAY - MIN); assert.deepEqual(c.said(), []);
 		await c.look(MIN); assert.match(c.said()[0]!, /#698 has waited on todo:t_abcdefghij since 2026-12-29 04:00 UTC; its owner 01a21df7 was reminded three times/);
-		assert.match(c.said(lead ?? 'tower')[0]!, /#698 of main 01a2b1d5 has waited/);
+		assert.deepEqual(c.said(lead ?? 'tower'), []); await c.look(MIN); assert.match(c.said(lead ?? 'tower')[0]!, /#698 of main 01a2b1d5 has waited/);
 		c.restart(); await c.look(3 * DAY); assert.deepEqual([c.said().length, c.said(lead ?? 'tower').length, c.said(owner).length], [1, 1, 3]);
 	}
 });
@@ -151,4 +118,106 @@ test('a car whose file is there but does not read, or that was not looked for, i
 	c.main(waiter, [waits('car:817d7ebf1')]); await c.look(); await c.look(3 * DAY);
 	assert.deepEqual(c.said().filter((x) => /nothing here can end/.test(x)), []);
 	assert.equal((await waitResolver(computer().dir, [], [], [])('car:817d7ebf1')).unmet, undefined);
+});
+
+// ---- what the review of 12/29 found
+
+const until = new Date(Date.parse('2026-12-29T04:00:00Z') + 20 * DAY).toISOString(), away = { waitsOn: 'timer', until };
+const nobody = (told: { text: string }[]) => told.filter((m) => /no holder|nobody on this computer/.test(m.text));
+
+test('work that is put off to a date has a holder: its waiter is not told that nobody has it', async () => {
+	const held: Record<string, (c: ReturnType<typeof computer>) => void> = {
+		'a todo of the same main': (c) => c.main(waiter, [waits(`todo:${U}`), { id: 1, uid: U, status: 'pending', metadata: away }]),
+		'a todo of another main': (c) => { c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [{ id: 1, uid: U, status: 'pending', metadata: away }]); },
+	};
+	for (const [name, set] of Object.entries(held)) {
+		const c = computer(); set(c); await c.look(); for (let i = 0; i < 5; i++) await c.look(DAY);
+		assert.deepEqual(nobody(c.told), [], name);
+	}
+});
+
+test('without a holder the notice says what was looked at, and neither that nobody has the work nor to go on without it', async () => {
+	const c = computer(), it = postItem(c.dir, { project: poolKey(c.dir).project, by: `session:${heir}`, task: { subject: 'pooled' }, now: c.w.now }); c.main(waiter, [waits(`item:${it.id}`)]);
+	await c.look(); await c.look(3 * DAY + 15 * MIN); await c.look(MIN);
+	for (const to of [waiter, 'tower']) { const said = c.said(to).at(-1)!; assert.match(said, /no holder.*this computer.*another computer/); assert.doesNotMatch(said, /nobody|go on without/); }
+});
+
+test('a landing the predecessor alone was told of reaches the successor a day later, once; so do a deletion and a dead end', async () => {
+	for (const [end, said] of [['completed', /landed.*take #698/], ['deleted', /deleted, not done/]] as const) {
+		const c = computer(), wait = waits(`todo:${U}`); c.main(owner, [{ id: 1, uid: U, status: 'pending' }, wait]);
+		await c.look(); c.main(owner, [{ id: 1, uid: U, status: end }, wait]); await c.look(MIN); assert.equal(c.said(owner).length, 1);
+		c.main(owner, [{ id: 1, uid: U, status: end }, wait], { live: false, ended: 'quit', to: waiter, before: [[{ id: 1, uid: U, status: 'pending' }, wait]] }); c.main(waiter, [wait]);
+		await c.look(23 * HOUR); assert.deepEqual(c.said(), [], 'the predecessor may have passed it on');
+		for (let i = 0; i < 6; i++) await c.look(DAY);
+		assert.equal(c.said().filter((t) => said.test(t)).length, 1, end);
+	}
+	const c = computer(); c.main(owner, [waits('car:817d7ebf1')]); await c.look(); await c.look(DAY); assert.equal(c.said(owner).length, 1);
+	c.main(owner, [waits('car:817d7ebf1')], { live: false, ended: 'quit', to: waiter }); c.main(waiter, [waits('car:817d7ebf1')]);
+	await c.look(DAY); await c.look(DAY); assert.equal(c.said().filter((t) => /no car with this head/.test(t)).length, 1);
+});
+
+test('what this computer has no record of may still come: the notice says so, and names no deletion', async () => {
+	const c = computer(); c.main(waiter, [waits('car:817d7ebf1')]); await c.look(); await c.look(DAY);
+	assert.match(c.said()[0]!, /no car with this head was ever sent here.*may still come.*ends by itself/); assert.doesNotMatch(c.said()[0]!, /nothing here can end|delete|stays blocked/);
+	const by = { role: 'main' as const, name: 'i', session: owner, workspace: 'w' };
+	c.cars.push(addState(emptyCar({ project: 'mp', app: 'v3', tickets: ['MP-1'], branch: 'b', head: '817d7ebf1'.padEnd(40, '0'), coordinator: owner }), { state: 'landed', at: new Date(c.w.now).toISOString(), by, fields: { commit: 'f'.repeat(40), version: '1.0.0' } }));
+	await c.look(MIN); assert.match(c.said()[1]!, /landed.*take #698/);
+});
+
+test('a pool copy given back is open in the pool, not deleted; when the item then ends, that is what is told', async () => {
+	for (const live of [true, false]) {
+		const c = computer(), { project, key } = poolKey(c.dir), it = postItem(c.dir, { project, by: `session:${heir}`, task: { subject: 'pooled' }, now: c.w.now });
+		const got = claimItem(c.dir, key, it.id, { by: owner, now: c.w.now }); assert.ok(!('refusal' in got)); const uid = got.item.claim!.uid!, metadata = { pool: { key, item: it.id, claim: got.n } };
+		c.main(waiter, [waits(`todo:${uid}`)]); c.main(owner, [{ id: 1, uid, status: 'pending', metadata }]); await c.look();
+		c.main(owner, [{ id: 1, uid, status: 'deleted', metadata }], live ? {} : { live, ended: 'quit' }); assert.ok(returnItem(c.dir, key, it.id, { n: got.n, now: c.w.now, why: 'not now' }));
+		assert.equal(readItem(c.dir, key, it.id)!.state, 'open');
+		await c.look(11 * MIN); assert.deepEqual(c.said(), []);
+		const again = claimItem(c.dir, key, it.id, { by: heir, now: c.w.now }); assert.ok(!('refusal' in again)); finishItem(c.dir, key, it.id, { n: again.n, now: c.w.now });
+		await c.look(11 * MIN); assert.match(c.said()[0]!, /landed.*take #698/, `live ${live}`);
+	}
+});
+
+test('a todo moved to the pool ends with its item: a dropped one is told as not done', async () => {
+	const c = computer(), { project, key } = poolKey(c.dir), it = postItem(c.dir, { project, by: `session:${owner}`, task: { subject: 'pooled', uid: U }, movedUid: U, now: c.w.now });
+	c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [{ id: 1, uid: U, status: 'deleted', moved: { moveId: 'm', from: owner, to: 'pool', status: 'pending' } }]); await c.look(); assert.deepEqual(c.said(), []);
+	updateItem(c.dir, key, it.id, undefined, (x) => ({ ...x, state: 'dropped' }));
+	await c.look(MIN); await c.look(MIN); assert.equal(c.said().filter((t) => /not done/.test(t)).length, 1);
+	const swept = computer(); swept.main(waiter, [waits(`todo:${U}`)]); swept.main(owner, [{ id: 1, uid: U, status: 'deleted', moved: { moveId: 'm', from: owner, to: 'pool', status: 'pending' } }]);
+	await swept.look(); await swept.look(2 * HOUR); assert.deepEqual(swept.said().filter((t) => /no todo list/.test(t)), [], 'its list has it: it moved away');
+});
+
+test('the day a wait has before it counts as a dead end goes on over a handover', async () => {
+	const c = computer(); c.main(owner, [waits('car:817d7ebf1')]); await c.look(); await c.look(20 * HOUR);
+	c.main(owner, [waits('car:817d7ebf1')], { live: false, ended: 'quit', to: waiter }); c.main(waiter, [waits('car:817d7ebf1')]);
+	await c.look(MIN); await c.look(5 * HOUR); assert.match(c.said().join('\n'), /no car with this head/);
+});
+
+test('a todo cleared away after it was completed is done, one reopened first is not; the list itself says, live or quit', async () => {
+	const at = (status: string): Row[] => [{ id: 1, uid: U, status }];
+	for (const live of [true, false]) for (const [before, done] of [[[at('pending')], false], [[at('pending'), at('completed')], true], [[at('completed'), at('in_progress')], false]] as const) {
+		const c = computer(); c.main(owner, at('deleted'), { ...(!live && { live, ended: 'quit' }), before: [...before] }); c.main(waiter, [waits(`todo:${U}`)]);
+		await c.look(); assert.match(c.said()[0] ?? 'silent', done ? /landed.*take #698/ : /deleted, not done/, JSON.stringify([live, before.map((x) => x[0]!.status)]));
+	}
+});
+
+test('a guess from prose ends no date and clears no wait: the words may name more than the car', async () => {
+	const by = { role: 'main' as const, name: 'i', session: owner, workspace: 'w' }, head = 'a2e6a6c1e'.padEnd(40, '0');
+	for (const more of [{ until }, {}]) {
+		const c = computer(); c.cars.push(addState(emptyCar({ project: 'mp', app: 'v3', tickets: ['MP-1'], branch: 'b', head, coordinator: owner }), { state: 'landed', at: '2026-12-28T13:00:00Z', by, fields: { commit: 'f'.repeat(40), version: '1.0.0' } }));
+		c.main(waiter, [waits('a2e6a6c1e is live; Luna confirms the numbers', more)]); await c.look();
+		assert.doesNotMatch(c.said().join('\n'), /: clear waitsOn|clear waitsOn and until/); if (!until) assert.match(c.said()[0]!, /if that is all it waits for/i);
+	}
+});
+
+test('a main may be parked on a todo sb cannot find (docs/how-it-works.md, boss_wrap park)', async () => {
+	const { dir } = computer(), reply = await claimsReply({ slot: { stateDir: dir, dir } as never, cars: () => [], slips: () => [] }, { cmd: 'park-links', sessions: ['s'], links: ['todo:t_abcdefghij'] } as never);
+	assert.equal((reply as { refusal?: string }).refusal, undefined);
+});
+
+test('one message for each main and look, with one line for each wait', async () => {
+	const c = computer(), V = 't_aaaaaaaaaa'; c.main(owner, [{ id: 1, uid: U, status: 'completed' }, { id: 2, uid: V, status: 'deleted' }]);
+	c.main(waiter, [waits(`todo:${U} todo:${V}`), { ...waits(`todo:${U}`), id: 7, uid: 't_bbbbbbbbbb' }]);
+	await c.look(); assert.equal(c.said().length, 1); const lines = c.said()[0]!.split('\n'); assert.equal(lines.length, 3);
+	assert.match(lines[1]!, /#698 waits on todo:t_abcdefghij: landed; todo:t_aaaaaaaaaa: deleted, not done \(1 of 2 links reached\)/); assert.match(lines[2]!, /#7 waits on todo:t_abcdefghij: landed.*take #7/);
+	c.restart(); await c.look(MIN); assert.equal(c.said().length, 1);
 });
