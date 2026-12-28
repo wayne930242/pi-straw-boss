@@ -159,6 +159,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		claimed(here: Here): RoleRecord["role"] | undefined {
 			return within(here)?.role;
 		},
+		moving: (here: Here) => within(here)?.moving,
 		/** Whether the record is a main's from this very terminal: a pi started in the shell that outlived the session, which no restore brought. */
 		sameShell(here: Here): boolean {
 			const record = within(here);

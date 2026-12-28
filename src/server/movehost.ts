@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createTab, HerdrError, panes, startPi, waitFor, workspaces, type HerdrRun, type Session, type Sleep } from "../herdr.ts";
-import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, takeLock } from "../revive.ts";
+import { sendSignal } from "../procs/kill.ts";
+import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, sessionsDir, takeLock } from "../revive.ts";
 import { loadRecord, recordPath, roleFiles, type Moving, type RoleRecord } from "../roles.ts";
 import { sameSession } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
@@ -76,8 +77,29 @@ function lock(d: MoveDeps, file: string, recovery = false) {
 	catch (e) { if (e instanceof ReviveBusy) refuse("locked"); throw e; }
 }
 
+export function createMover(o: Omit<MoveDeps, "root" | "signal"> & { env: NodeJS.ProcessEnv }) {
+	const d: MoveDeps = { ...o, root: sessionsDir(o.env), signal: pid => sendSignal(pid, "SIGTERM") };
+	let timer: NodeJS.Timeout | undefined, stopped = false;
+	const retry = () => {
+		if (!stopped && !timer && d.run.core) timer = setTimeout(start, 30_000).unref();
+	};
+	function start() {
+		timer = undefined;
+		if (d.run.core) void recoverMoves(d).then(pending => { if (pending) retry(); }, retry);
+	}
+	return { start, stop() { stopped = true; clearTimeout(timer); }, async move(target: unknown) {
+		if (typeof target !== "string" || !target) return { ok: false, error: "main" };
+		try { return { ok: true, ...await moveHost(d, target) }; }
+		catch (e) {
+			if (!(e instanceof MoveRefused) || e.message === "waiting" || e.message === "offline") retry();
+			return { ok: false, error: e instanceof MoveRefused ? e.message : "waiting" };
+		}
+	} };
+}
+
 // A restart never repeats the destructive step. If it was not sent, the original wins.
 export async function recoverMoves(d: MoveDeps) {
+	let pending = false;
 	for (const { path, record } of await roleFiles(d.stateDir)) {
 		const { moving: m, file } = record;
 		if (!m || m.slot !== d.slot) continue;
@@ -88,9 +110,10 @@ export async function recoverMoves(d: MoveDeps) {
 			if (r?.moving?.at !== m.at || r.file !== file) continue;
 			if (d.now() - m.at >= 300_000 || d.now() < m.at) { writeJson(path, { ...r, moving: undefined }); continue; }
 			await resume(d, file, m, await checkedCwd(d, file, r.workspace));
-		} catch { /* Busy or incomplete: the next look retries while the move is fresh. */ }
+		} catch { pending = true; }
 		finally { unlock?.(); }
 	}
+	return pending;
 }
 
 async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {

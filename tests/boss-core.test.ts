@@ -34,8 +34,23 @@ async function setup(t: TestContext, locale = "en") {
 		const { paneId } = await createTab(run, "wA", cwd, ["STRAW_BOSS_ROLE=main"], "Build");
 		await startPi(run, async () => {}, `main-${++n}`, paneId, ["--name", "Build"]); return paneId;
 	};
-	return { ...f, run, open, a, h: w.herdr, installed, config, bin };
+	return { ...f, run, open, a, w, h: w.herdr, installed, config, bin };
 }
+
+for (const locale of ["en", "zh-TW"]) test(`move asks the server about this pane or an explicit target and reports the result (${locale})`, async t => {
+	const { a, w } = await setup(t, locale), requests: unknown[] = [];
+	let reason = "";
+	w.ask = async r => { requests.push(r); return reason ? { ok: false, error: reason } : { ok: true, pane: "core:next" }; };
+	await a.command("core move");
+	assert.match(a.notices.at(-1)!.text, /core:next/);
+	await a.command("core move 12345678");
+	assert.deepEqual(requests, [{ cmd: "core-move", target: "wA:p1" }, { cmd: "core-move", target: "12345678" }]);
+	for (reason of ["busy", "editor", "question", "monitor", "loop", "subagents", "main", "file", "changed", "offline", "locked", "twin", "waiting", "failed", "bridge"]) {
+		await a.command("core move"); const text = a.notices.at(-1)!.text;
+		assert.doesNotMatch(text, /[Uu]sage|用法/);
+		assert.match(text, locale === "en" ? /[a-z]+ .*\./ : /[\u4e00-\u9fff].*。/);
+	}
+});
 
 test("an older sweep cannot close a newer view, and simultaneous shows share one tab", async t => {
 	const f = await setup(t), pane = await f.open(), row = await f.row(pane);

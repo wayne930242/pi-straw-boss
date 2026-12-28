@@ -27,6 +27,8 @@ import { childRevive } from "./childrevive.ts";
 import { keyOf, REARM_TEXT, REVIVE_TOKEN } from "./revive.ts";
 import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
+import { moveText } from "./sbcore/move-text.ts";
+import { localeOf as moveLocale } from "./locale.ts";
 import { rotationOf } from "./rotatestart.ts";
 import { recovery, rotationDelivery } from './transfer/rotation.ts';
 import { hostRecovery } from "./host/recovery.ts";
@@ -256,6 +258,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			})();
 			if (decided.duty && s.duty === undefined) s.duty = decided.duty; // the entries win; the record speaks only where they hold none
 			const { resumed } = decided;
+			const move = resumed && placed && roles.moving(placed);
 			s.restoredOpener = decided.opener;
 			s.restored = resumed; // consumed by the promotion that makes this session the tab's main (membership.ts), also when the guard makes it; each attempt sets it again, the one that failed having reset it
 			await membership.joinNet(true).catch((error) => { throw Object.assign(error as Error, { joining: true }); });
@@ -305,7 +308,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				mainDuty.migrate(pi.getSessionName());
 				if (rotated && live()) finishRotation(rotated, taken.promoted ? undefined : taken.text);
 				if (!taken.promoted || !live()) return;
-				const rearm = resumed && event.reason === "startup" && isLongLived(mainDuty.now());
+				if (move && move.from !== s.at.paneId) tell(moveText(moveLocale(env, guiDir), { pane: s.at.paneId, back: move.back }));
+				const rearm = !move && resumed && event.reason === "startup" && isLongLived(mainDuty.now());
 				if (s.coreMainReady) s.coreMainReady(rearm ? REARM_TEXT : "");
 				else if (rearm) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
 			};

@@ -110,7 +110,7 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 				if (runMode?.active()) return /^wait(?:\s|$)/.test(args.trim()) && runMode.waits ? await runMode.waits(args.trim().slice(4), ctx) : tell("A tower run takes no /boss command: it is the server's, and it ends with tower_done.", "warning");
 				const line = args.trim(), unpair = /^gui\s+unpair\s+(\S+)$/.exec(line), logs = /^server\s+logs(?:\s+(\S+))?$/.exec(line), sub = /^close\s+all\s+(.+)$/.exec(line), other = /^close\s+(.+)$/.exec(line), dismiss = /^dismiss(?:\s+(.+))?$/.exec(line), open = /^open(?:\s+([\s\S]*))?$/.exec(line), link = /^link(?:\s+([\s\S]*))?$/.exec(line);
 				const send = /^send(?=\s|$)([\s\S]*)$/.exec(line), stop = /^stop(?=\s|$)([\s\S]*)$/.exec(line), answer = /^answer(?=\s|$)([\s\S]*)$/.exec(line);
-				if (/^core(?:\s|$)/.test(line)) return await bossCore(kit, line.slice(4), async (title, body) => ctx.hasUI && host.here(() => ctx.ui.confirm(title, body, hereOnlyOpts())));
+				if (/^core(?:\s|$)/.test(line)) return await bossCore(kit, line.slice(4), async (title, body) => ctx.hasUI && host.here(() => ctx.ui.confirm(title, body, hereOnlyOpts())), server);
 				if (wrap && /^wrap(?:\s|$)/.test(line)) { done?.(); return await runWrapCommand(kit, ctx, line, wrap, host.here); }
 				if (send) return await ((words) => (words ? paths.send(words.query, words.after, words.text) : paths.send("", false, "")))(parseSend(send[1]));
 				if (stop) return await paths.stop(parseStop(stop[1]) ?? "");

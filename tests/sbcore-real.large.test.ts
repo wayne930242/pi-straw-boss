@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { fork, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -7,10 +7,11 @@ import { test } from "node:test";
 import { panes, report, type Session as Peer } from "../src/herdr.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { newMainTab } from "../src/sbcore/newmain.ts";
-import { showCore } from "../src/sbcore/view.ts";
+import { keepViews, showCore } from "../src/sbcore/view.ts";
 import { CoreProvider } from "../src/sbcore/surface.ts";
 import { openSuccessor, reviveMain } from "../src/reviver.ts";
-import { recordPath, parkRole } from "../src/roles.ts";
+import { moveHost, recoverMoves, type MoveDeps } from "../src/server/movehost.ts";
+import { loadRecord, recordPath, parkRole } from "../src/roles.ts";
 import { createDeadWatch } from "../src/server/deadwatch.ts";
 import { tellOnce } from "../src/sbcore/recovery.ts";
 import { coreHolder } from "../src/sbcore/facts.ts";
@@ -84,6 +85,59 @@ else {
 		assert.equal(notices.length, 1); assert.equal(messages.length, 1);
 		assert.deepEqual((await client.list()).sessions.filter(s => s.state === "running").map(s => s.pid), [back.pid]);
 		await run(["pane", "close", wake.pane]);
+	});
+	test("move there, kill the server after end, recover in Herdr and move back into core", async t => {
+		const f = await fixture(t, serve), { cwd: dir, h } = f;
+		mkdirSync(join(dir, "roles")); h.shellPids = true; h.workspace("wA").worktree = { checkout_path: dir };
+		writeFileSync(join(dir, "config.json"), JSON.stringify({ core: { home: dir, bin } }));
+		const { run } = hostFor({ stateDir: dir, run: h.runFor("") }), client = run.core!, request = client.request;
+		client.request = (q, ms) => {
+			if (q.op === "open") {
+				q.argv[0] = join(dir, "pi"); q.vars = { ...q.vars, PATH: `${dir}:/usr/bin:/bin` };
+			}
+			return request(q, ms);
+		};
+		const id = "a1b2c3d4-0000-4000-8000-00000000ce55", file = join(dir, `2026-12-01T00-00-00-000Z_${id}.jsonl`), path = recordPath(dir, file);
+		writeFileSync(file, JSON.stringify({ type: "session", id, cwd: dir }) + "\n");
+		const first = h.addPane("wA:p1", "wA:t1"), peers: Peer[] = [];
+		const joinHerdr = (p: typeof first) => {
+			assert.equal(peers.length, 0);
+			p.processes = [{ pid: 900000, name: "pi" }]; p.tokens.sb_role = "main"; p.agent_session = { value: file };
+			peers.push({ id, pid: 900000, status: "idle", herdrLocation: { status: "current", paneId: p.pane_id } });
+		};
+		joinHerdr(first); h.onAgentStart = joinHerdr;
+		writeFileSync(path, JSON.stringify({ role: "main", file, workspace: "wA", pane: first.pane_id, tab: first.tab_id, terminal: first.terminal_id, at: Date.now() }));
+		const d: MoveDeps = { stateDir: dir, root: dir, run, now: Date.now, sessions: async () => peers.slice(),
+			check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
+			signal(pid) {
+				assert.equal(pid, 900000); const p = h.pane(peers.pop()!.herdrLocation!.paneId!);
+				p.processes = []; p.agent = "shell"; delete p.agent_session;
+			},
+			async sleep() {
+				const row = (await client.list()).sessions.find(r => r.state === "running");
+				if (!row || peers.length) return;
+				const paneId = `core:${row.id}`; await f.ready(paneId);
+				assert.equal(row.resume?.argv.at(-1), id); assert.equal(row.argv.at(-1), file);
+				await client.request({ op: "label", id: row.id, set: { file } }); await report(run, "pane", paneId, { sb_role: "main" });
+				peers.push({ id, pid: row.pid, status: "idle", herdrLocation: { status: "current", paneId } });
+			} };
+		const viewCount = () => h.panes.filter(p => p.tokens.sb_view).length;
+		const { pane } = await moveHost(d, id), old = await f.row(pane); assert.equal(viewCount(), 1);
+		const child = fork(new URL("./movehost-kill.ts", import.meta.url), [dir, id, pane, String(old.pid)], {
+			execArgv: [], cwd: dir, env: { HOME: join(dir, "user"), PI_CODING_AGENT_DIR: dir, PATH: "/usr/bin:/bin", HERDR_SOCKET_PATH: join(dir, "unused") } });
+		const exit = once(child, "exit");
+		try {
+			const [message] = await Promise.race([once(child, "message"), exit]);
+			assert.deepEqual(message, { ended: old.id });
+		} finally { child.kill("SIGKILL"); await exit; }
+		assert.equal(child.signalCode, "SIGKILL"); assert.ok(loadRecord(path)?.moving);
+		await until(async () => (await f.row(pane)).state === "ended" || undefined);
+		peers.length = 0; await keepViews(run.herdr!, (await client.list()).sessions); assert.equal(viewCount(), 0);
+		await recoverMoves(d); assert.equal(peers.length, 1); assert.match(loadRecord(path)!.pane, /^wA:/);
+		const moved = await moveHost(d, id); assert.notEqual(moved.pane, pane);
+		assert.equal(viewCount(), 1); assert.equal(loadRecord(path)?.moving, undefined);
+		assert.deepEqual((await client.list()).sessions.filter(r => r.state === "running").map(r => r.pid), [peers[0]?.pid]);
+		await run(["pane", "close", moved.pane]); assert.equal(viewCount(), 0);
 	});
 	test("the worker survives core restart on its file; script exit ends the row and releases it", async t => {
 		const f = await fixture(t, serve), host = f.host(), { paneId } = await reserve(host.run, f.cwd);

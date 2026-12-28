@@ -9,11 +9,14 @@ import { repoRoot } from "./train/appsconfig.ts";
 import { paneId } from "./sbcore/ids.ts";
 import { attach, showCore } from "./sbcore/view.ts";
 import type { Kit } from "./state.ts";
+import { moveText } from "./sbcore/move-text.ts";
+import type { ServerLook } from "./server-look.ts";
+import { where } from "./where.ts";
 
 const WORDS = {
 	en: {
-		help: "Core trial: status, on, off, show, attach or install",
-		usage: "Usage: /boss core [status | on [all] | off [all] | show [id] | attach [id] | install]",
+		help: "Core trial: move an idle main between Herdr and core, check status, switch, show, attach or install",
+		usage: "Usage: /boss core [status | on [all] | off [all] | move [id] | show [id] | attach [id] | install]",
 		setting: (on: boolean, project: string) => `${project || "All projects"}: new mains open in ${on ? "core" : "Herdr"}. Existing agents stay where they are.`,
 		scope: (all: boolean, paths: string) => `Default: ${all ? "core" : "Herdr"}. Exceptions: ${paths}`,
 		restart: "Restart the sb server and reload existing sessions to pick up the new core settings.",
@@ -24,8 +27,8 @@ const WORDS = {
 		paths: "Use absolute paths for core.bin and core.home.", invalid: "The core setting must be a JSON object.",
 	},
 	"zh-TW": {
-		help: "試用核心：查狀態、開關、檢視、連線或安裝",
-		usage: "用法：/boss core [status | on [all] | off [all] | show [編號] | attach [編號] | install]",
+		help: "試用核心：在 Herdr 和核心之間移動閒置的主 agent、查狀態、開關、檢視、連線或安裝",
+		usage: "用法：/boss core [status | on [all] | off [all] | move [編號] | show [編號] | attach [編號] | install]",
 		setting: (on: boolean, project: string) => `${project || "所有專案"}：新的主 agent 會在${on ? "核心" : " Herdr "}開啟。現有 agent 留在原處。`,
 		scope: (all: boolean, paths: string) => `預設在${all ? "核心" : " Herdr "}開啟。例外專案：${paths}`,
 		restart: "請重啟 sb 伺服器，並重新載入現有對話，讓核心設定生效。",
@@ -36,13 +39,18 @@ const WORDS = {
 		paths: "core.bin 和 core.home 請用絕對路徑。", invalid: "核心設定必須是 JSON 物件。",
 	},
 };
-export const coreArguments = (lang: Locale) => ["core", "core status", "core on", "core on all", "core off", "core off all", "core show", "core attach", "core install"].map(value => ({ value, label: value, description: WORDS[lang].help }));
+export const coreArguments = (lang: Locale) => ["core", "core status", "core on", "core on all", "core off", "core off all", "core move", "core show", "core attach", "core install"].map(value => ({ value, label: value, description: WORDS[lang].help }));
 
-export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, confirm: (title: string, body: string) => Promise<boolean>) {
+export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, confirm: (title: string, body: string) => Promise<boolean>, server?: ServerLook) {
 	const [action = "status", id, more] = args.trim().split(/\s+/).filter(Boolean), w = WORDS[localeOf(cfg.env, guiDir)];
 	const settings = coreSettings({ env: cfg.env, stateDir: guiDir }), home = settings?.home ?? join(homedir(), ".sbcore"), bin = settings?.bin ?? defaultBin();
 	const toggle = action === "on" || action === "off";
-	if (more || (id && (toggle ? id !== "all" : action !== "show" && action !== "attach"))) return tell(w.usage, "warning");
+	if (more || (id && (toggle ? id !== "all" : action !== "show" && action !== "attach" && action !== "move"))) return tell(w.usage, "warning");
+	if (action === "move") {
+		const request = { cmd: "core-move", target: id ?? where(cfg.env).sbPane };
+		const result = await (server ? server.ask(request, { start: "never", timeoutMs: 240_000 }) : cfg.ask?.(request, { start: "never" }));
+		return tell(moveText(localeOf(cfg.env, guiDir), result ?? { error: "offline" }), result?.ok ? "info" : "warning");
+	}
 	const project = repoRoot(cfg.cwd());
 	if (toggle) {
 		const on = action === "on";

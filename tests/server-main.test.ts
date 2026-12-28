@@ -44,6 +44,7 @@ test("a started server writes server.json (mode 600) with its identity, answers 
 	assert.equal(s.client.connected, true);
 	assert.equal(s.client.sessionId, record.intercomId, "the server registered its own intercom id");
 	assert.ok(!logText().includes(record.secret), "the secret never reaches the log");
+	assert.deepEqual((await ask(s, { cmd: "core-move", target: "wA:p1" })).reply, { ok: false, error: "offline" });
 });
 
 test("while it starts the record says restarting (reason starting, the starter as by) with since moving, hello says ready is false, and ready clears it", async () => {
