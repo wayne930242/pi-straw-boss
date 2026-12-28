@@ -741,6 +741,7 @@ test("SIGTERM while waiting stops the gate without running anything", async () =
 	g.leave("SIGTERM");
 	assert.equal(await g.done, 143);
 	assert.match(last(g).monitorOutcome.message, /stopped by SIGTERM while waiting/);
+	assert.equal(readGate(join(codeDir(w), "gate-1.json"))?.notStarted, true);
 	assert.equal(existsSync(ran), false);
 });
 
