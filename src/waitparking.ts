@@ -143,6 +143,10 @@ export function returnedAt(branch: readonly unknown[]) {
 	const at = Date.parse(String(back?.timestamp));
 	return Number.isFinite(at) ? at : undefined;
 }
+/** An answer without what is certainly no question of its own: closed code blocks, code spans, and a `?` inside a URL. A quotation stays in: whether it asks him cannot be told. */
+const spoken = (text: string) => text.replace(/^[ \t]*(`{3,}|~{3,})[^\n`]*\n(?:[^]*?\n)??[ \t]*\1[`~]*[ \t]*$/gm, ' ')
+	.replace(/(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^])*?(?<!`)\1(?!`)/g, ' ')
+	.replace(/https?:\/\/[^\s"'`<>()[\]\u0080-\uffff]+/gi, url => /[?]\W*$/.test(url) ? '?' : ' ');
 /** Whether something put to him since his last words still stands: a form with a part left out and, unless the main itself asks to park, a page, a command to run or a question mark in any answer since. */
 function unanswered(branch: readonly unknown[], automatic: boolean) {
 	const wrote = (e: unknown) => bossInput(e) && (!byHisHand(e) || parkedAnswer(brought(e)));
@@ -159,7 +163,7 @@ function unanswered(branch: readonly unknown[], automatic: boolean) {
 			if (automatic && toolName === 'robot_hand' && object(details) && details.run === undefined && (details.status === 'clipboard' || String(details.status).startsWith('herdr-') && --back < 0)) return true;
 		}
 		if (wrote(e)) return false;
-		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(textOf(e.message.content))) return true;
+		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(spoken(textOf(e.message.content)))) return true;
 	}
 	return false;
 }
