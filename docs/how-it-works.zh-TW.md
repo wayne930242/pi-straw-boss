@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ a4df5b0f8 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ b7ca8ef41 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -1748,7 +1748,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 
 ### 救回死掉的主智慧體
 
-死掉的 main（當掉、被 kill、它的窗格或分頁在 Herdr 裡被關掉）由它的塔台救回成原本的自己：同一個 pi session 開在新分頁裡，帶著它的角色、種類、名稱、看板列、待辦，以及它握著的等待。程式找出死亡，用一則 `main_died` 通知喚醒塔台的一次執行；由那次執行用 `boss_revive_main` 決定。main 從不救別的 main，沒有執行的決定就什麼都不救。
+死掉的 main（當掉、被 kill、它的窗格或分頁在 Herdr 裡被關掉）由它的塔台救回成原本的自己：同一個 pi session 開在新分頁裡，帶著它的角色、種類、名稱、看板列、待辦，以及它握著的等待。程式找出死亡，用一則 `main_died` 通知喚醒塔台的一次執行；由那次執行用 `boss_revive_main` 決定。main 從不救別的 main。只有一種死亡不需要執行來決定：死掉的 main 有 monitor 已經跑完、結果在等它時，sb 會自己重新打開那個 main。
 
 <details>
 <summary>細節</summary>
@@ -1756,6 +1756,8 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 **死亡長什麼樣子。** main 的角色紀錄（狀態資料夾裡的 `roles/<key>.json`）只有刻意關閉才會刪掉。不是關閉、也不是 `/reload` 的關機，會在紀錄裡寫上 `ended: {at, reason}`：`/quit` 或 Ctrl-D 寫 `quit`，同一個 pi 換到別的 session 寫 `new`、`resume` 或 `fork`，pi 把 SIGHUP 或 SIGTERM 轉成退出時寫 `signal`（一個加在 pi 自己的監聽器之後的監聽器分得出兩者）。當掉、`kill -9`，以及 Herdr 關掉的窗格或分頁，完全不跑關機流程，也就不留標記：2026-11-23 的實測發現 `herdr pane close` 和 `herdr tab close` 結束 pi 時沒有 `session_shutdown`。接著由一張表（`src/dead.ts`）判定每筆紀錄：`closed`（沒有紀錄）、`invalid`（它的檔案沒通過下面的檢查）、`live`（有窗格在跑它的檔案、broker 列出它的 id，或檔案在最近一分鐘內動過）、`quit`、`stale`（檔案 24 小時沒動）、`restoring`（Herdr 的復原時窗還開著，或這次死亡只看到一次），以及 `dead`。用 `boss_handover` 交接過的 main 不論之後怎麼結束都判為 `handed`，從不通知也不救回：它的工作在接班者手上。
 
 **誰動手。** sb server 的塔台每分鐘巡一次它服務的每個工作區。一個 main 或火車若在相隔一分鐘的兩次巡視中都是 `dead`，且不在 Herdr 的復原時窗內，就成為該工作區佇列上的一則 `main_died` 通知，每次死亡一則（以發現時 session 檔的大小與 mtime 為準）；通知寫出這個 main、它的種類、分頁、看板那一行、檔案多久沒動，以及依類別分的子智慧體。救回後 10 分鐘內又死的 main，或最近 24 小時內救回失敗過的 main，只列出、不通知。執行的簡報在「未經關閉就結束的 main」下列出工作區裡死掉與已退出的 main，給死掉 main 的 `tower_reply` 會留給它的救回並告訴執行這件事，而替一個自己的 main 已死的寄件者呼叫 `boss_open_main` 時，結果會說那個 main 可以救回。pi 塔台有同一個工具，但不巡視。
+
+**main 死後才跑完的 monitor。** `MonitorCreate` 的指令在它的 pi 死掉後仍會繼續跑，pi-todo-monitor 會把結果留到那個 session 下次啟動。所以每次巡視都會為每個死掉的 main 或火車問 pi-todo-monitor 一次：有沒有已經跑完的 monitor 還欠它一次 `onDone` 或 `onSignal` 喚醒，一分鐘問一次。有的話，sb 會依照下面的步驟和拒絕條件，自己重新打開同一個 session，main 會收到結果一次。它的交接會寫出是哪個 monitor，並說明 monitor 和迴圈都還在，所以不必重新啟動。塔台會收到一則 `main_reopened` 通知，不需要決定什麼。如果無法重新打開（最近 24 小時內已救回兩次、上次救回後 10 分鐘內又死掉，或開啟程序拒絕或失敗），塔台會收到 `main_died` 通知，附上等待中的結果和原因。還活著、已收工、已停放、特意關閉、已交棒或已退出的 main 都不會重新打開；monitor 還在跑，或沒有 `onDone` 也沒有 `onSignal` 的也不會。執行程式失聯的 monitor，要相隔一分鐘的兩次檢查都是如此才算數。窗格或分頁在 Herdr 裡被關掉的 main 也不會重新打開：當掉時窗格會留在它的 shell，所以 sb 只在那個窗格還在時重新打開 main，其餘交給執行決定。這需要能回答這個問題的 pi-todo-monitor；版本較舊時，每次死亡都由執行決定。
 
 **`boss_revive_main {action, session, reason}`。** `list` 列出工作區裡有角色紀錄的 main 與火車及其狀態；`revive` 接受 session 的 id、8 個字元以上的 id 前綴或它的名稱，以及一行理由。本機執行與 pi 塔台有這個工具；盟友執行與總塔台沒有。以下情況它會拒絕、說明理由，並且什麼都不開：
 
@@ -4909,7 +4911,7 @@ Herdr（0.9.5）會在一秒內，丟掉它不認得標籤的已回報智慧體�
 | 帶著車廂單（一行 `car:`，或一行裡的 `car: <app> \| tickets:`）或 `train:` 清單的 `call_tower` `shared` 或 `milestone` | 喚醒（`milestone` 在保留之後）；讀得通的車廂單由程式送給整合員（[合併火車](#merge-train)） | 相同；`train:` 清單（一個 `train:` 區塊，或旁邊有 `project:` 或 `code:` 的 `train:` 行）會先於其中任何車廂單被讀，讀不通的（沒有 `project:` 或 `code:`，或 `code:` 不是火車代碼）連同其中的車廂單一起被拒絕並要求重送，什麼都不記下；從 0.135.0 起，來自專案整合員的清單由程式開啟它的火車 |
 | 其他任何 `call_tower` `shared`（報備） | 1 秒時喚醒 | 記下；只在它和另一個 session（任何工作區）仍有效的報備，或寄件者的工作區裡另一個主智慧體或火車的看板那一行或未完成項目重疊時，才在 1 秒時喚醒，並在同一則事件裡附上衝突與呼叫；否則告訴寄件者「recorded, no clash seen」。提到[資源隊伍](#資源排隊)的，會回覆隊伍的現況；第一行是 `line: <name>` 的，是要求調整那條隊伍，在 1 秒時喚醒 |
 | 帶有 `waits-on=`、`ask=`、`relay=`、`in-reply-to=`、`fwd=`、`origin=`、`remote=` 或 `handed-to=`（sb 為交接出去的主智慧體寫的通知；舊版 Straw Boss 的通知沒有 `handed-to=`，就依它的字句與其中寄件者自己的 session 辨認）的 `call_tower` | 依它的 `why` 喚醒；`waits-on=` 的呼叫由程式送到它的裝置，`waits-cancel=yes` 以不喚醒任何東西的 milestone 記下（[裝置之間的等待](#waits-between-devices)） | 相同，從不記下 |
-| 其他任何 intercom 訊息（`tower_send`、廣播、交接、沒有標頭的訊息）、老闆的話、server 通知（產能、`main_died`、停滯、run 結束後才失敗的工具、退回的等待、link 等待的路由器、ledger 清掃、保留下來的 worker）、`wakeAfter` 計時器 | 1 秒時喚醒 | 相同 |
+| 其他任何 intercom 訊息（`tower_send`、廣播、交接、沒有標頭的訊息）、老闆的話、server 通知（產能、`main_died`、`main_reopened`、停滯、run 結束後才失敗的工具、退回的等待、link 等待的路由器、ledger 清掃、保留下來的 worker）、`wakeAfter` 計時器 | 1 秒時喚醒 | 相同 |
 | 主塔台擱置的通知 | 安靜地排入：下一個 run 取走它 | 相同 |
 
 <details>
