@@ -107,13 +107,16 @@ else {
 		};
 		joinHerdr(first); h.onAgentStart = joinHerdr;
 		writeFileSync(path, JSON.stringify({ role: "main", file, workspace: "wA", pane: first.pane_id, tab: first.tab_id, terminal: first.terminal_id, at: Date.now() }));
+		let release: (() => void) | undefined, lag = 0;
 		const d: MoveDeps = { stateDir: dir, root: dir, run, now: Date.now, sessions: async () => peers.slice(),
 			check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
 			signal(pid) {
 				assert.equal(pid, 900000); const p = h.pane(peers.pop()!.herdrLocation!.paneId!);
-				p.processes = []; p.agent = "shell"; delete p.agent_session;
+				p.processes = []; lag = 300;
+				release = () => { p.agent = "shell"; delete p.agent_session; };
 			},
-			async sleep() {
+			async sleep(ms) {
+				if (release && (lag -= ms) <= 0) { release(); release = undefined; }
 				const row = (await client.list()).sessions.find(r => r.state === "running");
 				if (!row || peers.length) return;
 				const paneId = `core:${row.id}`; await f.ready(paneId);

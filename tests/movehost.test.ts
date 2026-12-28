@@ -9,6 +9,8 @@ import { moveHost, recoverMoves, type MoveDeps } from "../src/server/movehost.ts
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { World } from "./fakes.ts";
+import { fakeClock } from "./fake-clock.ts";
+import { located } from "../src/sbcore/location.ts";
 
 const id = "a1b2c3d4-0000-4000-8000-00000000d1ad", source = "wA:p1";
 async function world(t: TestContext) {
@@ -29,14 +31,17 @@ async function world(t: TestContext) {
 	joinHerdr(here);
 	writeFileSync(path, JSON.stringify({ role: "main", pane: source, tab: here.tab_id, terminal: here.terminal_id, workspace: "wA", file, openedBy: "tower", duty: "coordinator", at: Date.now() }));
 	h.onAgentStart = (p, args) => { assert.equal(args.at(-1), file); joinHerdr(p); };
-	const d: MoveDeps = { run, stateDir: dir, root: dir, sessions: async () => peers.slice(), now: Date.now,
+	const clock = fakeClock(), lag = { ms: 300 };
+	const d: MoveDeps = { run, stateDir: dir, root: dir, sessions: async () => peers.slice(), now: clock.now,
 		check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
 		signal(pid) {
 			const p = h.panes.find(p => p.processes?.[0]?.pid === pid)!;
-			assert.ok(p); signals.push(pid); p.agent = "shell"; p.processes = []; delete p.agent_session;
+			assert.ok(p); signals.push(pid); p.processes = [];
+			clock.at(clock.elapsed() + lag.ms, () => { p.agent = "shell"; delete p.agent_session; });
 			peers.splice(peers.findIndex(s => s.pid === pid), 1);
 		},
-		async sleep() {
+		async sleep(ms) {
+			clock.advance(ms);
 			for (const row of f.server.rows.values()) {
 				const pane = `core:${row.id}`, index = peers.findIndex(p => p.herdrLocation?.paneId === pane);
 				if (row.state === "ended" && index >= 0) peers.splice(index, 1);
@@ -47,8 +52,28 @@ async function world(t: TestContext) {
 			}
 		},
 	};
-	return { ...f, d, peers, path, file, contents, here, signals, read: () => loadRecord(path)! };
+	return { ...f, d, peers, path, file, contents, here, signals, clock, lag, read: () => loadRecord(path)! };
 }
+
+test("Herdr's 300 ms look vs the move's 250 ms poll: 150 exits at each broker speed", async t => {
+	let seed = 7;
+	const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+	const failures = [];
+	for (const net of [20, 60, 150]) for (let i = 0; i < 150; i++) {
+		const { d, clock, lag, peers } = await world(t), { signal, sessions, alive } = d;
+		let exit = 0; const phase = rnd() * 300;
+		d.signal = pid => {
+			exit = clock.elapsed() + 100 + rnd() * 1000;
+			lag.ms = phase + Math.ceil((exit + 5 - phase) / 300) * 300 - clock.elapsed();
+			signal(pid);
+		};
+		d.alive = pid => pid === 1000 && exit ? clock.elapsed() < exit : alive(pid);
+		d.sessions = async () => { clock.advance(net); return sessions(); };
+		const result = await moveHost(d, id).catch(() => undefined);
+		if (!result?.pane.startsWith("core:") || peers.length !== 1) failures.push({ net, i });
+	}
+	assert.deepEqual(failures, []);
+});
 
 test("one idle main there and back, without a revive or any change to the conversation", async t => {
 	const f = await world(t);
@@ -93,6 +118,22 @@ for (const cut of ["before end", "after end", "reserved", "started", "joined"]) 
 	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1);
 	assert.equal(f.read().pane, f.peers[0]!.herdrLocation!.paneId);
 	assert.equal(f.server.opened.length + f.h.calls.filter(c => c[1] === "start").length, cut === "before end" ? 0 : 1);
+});
+
+test("one missed broker-side core list during join does not withdraw the new pi", async t => {
+	const f = await world(t), core = f.d.run.core!; let missed = false;
+	f.d.sessions = located({ listSessions: async () => f.peers.map(p => p.herdrLocation?.paneId?.startsWith("core:")
+		? { ...p, herdrLocation: { status: "not_hosted" } } as Session : p) }, { ...core, list: async ms => {
+		if (!missed) { missed = true; throw new HerdrError("timeout", "list timed out"); }
+		return core.list(ms);
+	} });
+	const result = await moveHost(f.d, id);
+	assert.ok(missed); assert.equal((await f.row(result.pane)).state, "running"); assert.equal(f.server.opened.length, 1);
+});
+
+test("a new terminal after a live Herdr update still holds the same foreground main", async t => {
+	const f = await world(t); f.here.terminal_id += "-new";
+	assert.match((await moveHost(f.d, id)).pane, /^core:/); assert.deepEqual(f.h.closed, [source]);
 });
 
 test("a second pi taking the file between exit and broker disconnect wins", async t => {
@@ -153,7 +194,7 @@ for (const reason of ["busy", "question", "monitor", "loop", "subagents", "edito
 	if (reason === "locked") t.after(takeLock(f.cwd, f.file, Date.now()));
 	else if (reason === "offline") await f.away();
 	else if (reason === "twin") f.h.addPane("wB:p1", "wB:t1").agent_session = { value: f.file };
-	else if (reason === "changed") f.here.terminal_id += "-new";
+	else if (reason === "changed") { f.here.terminal_id += "-new"; f.here.processes = [{ pid: 2000, name: "pi" }]; }
 	else if (reason === "busy") f.peers[0]!.status = "thinking";
 	else if (reason === "parked") writeFileSync(f.path, JSON.stringify({ ...f.read(), ended: { reason: "parked", at: Date.now() } }));
 	else if (reason === "worker") writeFileSync(f.path, JSON.stringify({ ...f.read(), duty: "worker" }));

@@ -26,7 +26,7 @@ async function look(d: MoveDeps) {
 function rival({ ps, peers }: Awaited<ReturnType<typeof look>>, file: string, id: string, except?: string) {
 	return ps.some(p => p.pane_id !== except && [file, id].includes(p.agent_session?.value ?? ""))
 		|| ps.coreRows?.some(r => r.pane !== except && sameSession(r, file, id))
-		|| peers.some(s => s.id === id && (!except || s.herdrLocation?.paneId !== except));
+		|| peers.some(s => s.id === id && (!except || (s.herdrLocation?.paneId && s.herdrLocation.paneId !== except)));
 }
 async function checkedCwd(d: MoveDeps, file: string, workspace: string) {
 	const ws = (await workspaces(d.run)).find(w => w.workspace_id === workspace);
@@ -54,8 +54,8 @@ export async function moveHost(d: MoveDeps, target: string) {
 		const check = await d.check(id, pid);
 		if (!check?.accepted) refuse(!check?.reason || check.reason === "note" ? "bridge" : check.reason);
 		const now = await look(d), p = now.ps.find(p => p.pane_id === source);
-		if (rival(now, file, id, source)) refuse("twin");
-		if (!p || p.terminal_id !== r.terminal || p.workspace_id !== r.workspace || p.tab_id !== r.tab || p.agent_session?.value !== file) refuse("changed");
+		if (rival(now, file, id, source) || now.peers.some(s => s.id === id && s.pid !== pid)) refuse("twin");
+		if (!p?.terminal_id || (inCore(source) && p.terminal_id !== r.terminal) || p.workspace_id !== r.workspace || p.tab_id !== r.tab || p.agent_session?.value !== file) refuse("changed");
 		if (p.agent !== "pi" || p.tokens?.sb_role !== "main") refuse("main");
 		const mine = now.peers.find(s => s.id === id && s.pid === pid && s.herdrLocation?.paneId === source);
 		if (mine?.status?.split(" · ", 1)[0] !== "idle" || (p.agent_status && !["idle", "done"].includes(p.agent_status))) refuse("busy");
@@ -63,7 +63,7 @@ export async function moveHost(d: MoveDeps, target: string) {
 		if (!info?.foreground_processes?.some(f => f.pid === pid) || info.shell_pid === pid) refuse("changed");
 		if (inCore(source) && !now.ps.coreRows?.some(row => row.pane === source && row.on_loss === "restore" && (row.session === id || row.session === file))) refuse("file");
 		if (JSON.stringify(loadRecord(path)) !== JSON.stringify(r)) refuse("changed");
-		const moving: Moving = { slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: r.terminal, tab: r.tab };
+		const moving: Moving = { slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: p.terminal_id, tab: r.tab };
 		writeJson(path, { ...r, moving });
 		// A lost answer to end is not proof the old pi is still running.
 		try {
@@ -124,7 +124,12 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		if (r?.moving?.at !== m.at || r.file !== file) refuse("changed");
 		writeJson(path, { ...r, ...patch });
 	};
-	const gone = await waitFor(sleep, async () => !d.alive(m.pid) && !(await d.sessions()).some(s => s.id === id && s.pid === m.pid), 15_000, 250);
+	const gone = await waitFor(sleep, async () => {
+		if (d.alive(m.pid) || (await d.sessions()).some(s => s.id === id && s.pid === m.pid)) return false;
+		// Herdr drops agent_session on its next 300 ms look, not at process exit.
+		if (!inCore(m.from)) return !(await panes(run.herdr!)).some(p => p.pane_id === m.from && p.terminal_id === m.terminal && [file, id].includes(p.agent_session?.value ?? ""));
+		return !(await panes(run)).coreRows?.some(row => row.pane === m.from && row.state === "ending");
+	}, 15_000, 250);
 	if (!gone) {
 		const now = await look(d);
 		if (now.peers.some(s => s.id === id && s.pid === m.pid && s.herdrLocation?.paneId === m.from)
