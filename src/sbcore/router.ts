@@ -84,7 +84,11 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		}
 		// Saved before the launch, and a failed launch is answered only with the holder's lock taken:
 		// a silent holder is another session's.
-		if (!list.sessions.some(s => s.id === id)) return e;
+		if (!list.sessions.some(s => s.id === id)) {
+			// A core keeps its database while it runs, so one without it is not the one that saved the row,
+			// unless the refusal itself says that nothing could be saved.
+			return list.database === false && !e.message.endsWith("database not writable") ? undefined : e;
+		}
 		await core.request({ op: "end", id }, Math.min(5000, deadline - now()));
 		return new HerdrError("open_withdrawn", `${e.message}; withdrawn`);
 	}

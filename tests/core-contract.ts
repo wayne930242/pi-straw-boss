@@ -344,6 +344,15 @@ export function coreContract(serve: (home: string, client: CoreClient) => Promis
 		await panes(h.run); assert.equal(h.coreRead, "partial");
 		await assert.rejects(get(h, f.id), { code: "adopting" });
 	});
+	for (const saved of [true, false]) test(`a refusal seen from a core without its database is ${saved ? "unknown" : "certain if nothing could be saved"}`, async t => {
+		const f = await make(t), clock = fakeClock(), why = saved ? "exec: No such file or directory" : "database not writable";
+		const h = f.host(undefined, { ...f.core, async request(q, ms) {
+			if (q.op === "open") throw new HerdrError("core_error", `sbcore open: core_error ${why}`);
+			return f.core.request(q, ms);
+		}, async list(ms) { return { ...await f.core.list(ms), database: false }; } }, clock);
+		const { paneId } = await reserve(h.run, f.cwd);
+		await assert.rejects(start(h.run, paneId), { code: saved ? "open_unknown" : "core_error", message: new RegExp(why) });
+	});
 	test("tab close also ends a split that began to open after the close", async t => {
 		const f = await main(t); let late: Promise<unknown> | undefined;
 		const h = f.host(undefined, { ...f.core, async request(q, ms) {
