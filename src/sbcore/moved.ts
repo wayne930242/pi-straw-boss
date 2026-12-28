@@ -2,8 +2,25 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeJson } from "../server/record.ts";
-import { identity } from "./facts.ts";
+import { loadRecord, recordPath } from "../roles.ts";
+import { partial, type CoreClient } from "./client.ts";
+import { identity, sameSession } from "./facts.ts";
+import { inCore, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
+
+// Herdr may restore its last save from just before a move into core. Only a
+// complete list and the exact live row named by this role can displace it.
+export async function runningInCore(dir: string, core: CoreClient, file: string, session: string) {
+	const path = recordPath(dir, file), record = loadRecord(path);
+	if (record?.role !== "main" || record.file !== file || !inCore(record.pane)) return;
+	try {
+		const list = await core.list(1000);
+		if (partial(list)) return;
+		const row = resolvePane(list.sessions, record.pane);
+		if (!row.ending && row.state === "running" && sameSession(identity(row), file, session)
+			&& loadRecord(path)?.pane === record.pane && !displaced(dir, core.home, row)) return record.pane;
+	} catch { /* An unknown owner is no reason to quit. */ }
+}
 
 // end can be lost on power failure. Keep its receipt independently of the role:
 // rotating, closing, or moving again can replace that record before the next login.

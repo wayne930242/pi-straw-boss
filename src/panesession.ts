@@ -43,7 +43,8 @@ import { readPolicy } from './link/policy.ts';
 import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 
 import { partial } from "./sbcore/client.ts";
-import { displaced, moveReceipt } from "./sbcore/moved.ts";
+import { displaced, moveReceipt, runningInCore } from "./sbcore/moved.ts";
+import { localeOf } from "./locale.ts";
 import { tellOnce } from "./sbcore/recovery.ts";
 
 const NUDGE_MS = 15_000;
@@ -64,6 +65,15 @@ type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
+	if (core && at.paneId && !env.PI_SUBAGENT_ID) pi.on("session_start", async (_, ctx) => {
+		const sm = ctx.sessionManager, file = sm.getSessionFile();
+		const pane = file && await runningInCore(guiDir, core, file, sm.getSessionId());
+		if (!pane) return;
+		s.displaced = true;
+		ctx.ui.notify(localeOf(env, guiDir) === "zh-TW" ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。`
+			: `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
+		ctx.shutdown();
+	});
 	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
 		let retryNotice: NodeJS.Timeout | undefined;
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;

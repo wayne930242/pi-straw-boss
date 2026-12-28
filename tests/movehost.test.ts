@@ -89,6 +89,23 @@ test("one idle main there and back, without a revive or any change to the conver
 	assert.equal([...f.server.rows.values()][0]?.state, "ended");
 });
 
+for (const state of ["running", "different", "partial", "ended", "offline", "disabled"]) test(`Herdr startup against a core role: ${state}`, async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	const { pane } = await moveHost(f.d, id), row = f.server.rows.get(pane.slice(5))!;
+	if (state !== "disabled") writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+	if (state === "different") { row.labels.file = "other"; row.resume!.argv = ["pi", "--session", "other"]; }
+	if (state === "partial") await f.server.silence(row);
+	if (state === "ended") row.state = "ended";
+	if (state === "offline") await f.away();
+	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null } });
+	a.file = f.file; a.terminalEditor(); await a.start();
+	assert.equal(a.stopped, state === "running");
+	if (state === "running") {
+		assert.ok(a.notices.some(n => n.text.includes(pane))); assert.equal(w.broker.registrations.length, 0);
+		assert.equal(a.tokens.sb_role, undefined); assert.equal(f.read().pane, pane);
+	} else assert.ok(w.broker.registrations.length);
+});
+
 test("a power loss that undoes end cannot let the old core main join or replace its Herdr successor", async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id), original = await f.row(pane);
