@@ -125,10 +125,10 @@ test("broker protects a live worker without a fresh marker", async t => {
 	f.sessions.push({ id: session });
 	assert.equal((await f.rescue())?.block, true);
 });
-test("lost and partial looks never confirm a stuck death; Herdr recovery does not delay core", async t => {
+for (const recovering of [true, false]) test(`lost and partial looks never confirm a stuck death; Herdr recovering=${recovering}`, async t => {
 	const f = await fixture(t), notices: string[] = [];
 	let now = Date.now();
-	const watch = createDeadWatch({ ...f.env, root: f.env.sessionsRoot, recovering: () => true, now: () => now,
+	const watch = createDeadWatch({ ...f.env, root: f.env.sessionsRoot, recovering: () => recovering, now: () => now,
 		workspaces: async () => [{ workspace: "wA", label: "A" }], notice: (_, text) => !!notices.push(text), log: () => {} });
 	f.row.state = "lost"; await watch.sweep(); now += 61_000;
 	f.row.state = "stuck"; const back = await f.server.silence(f.row);
@@ -221,6 +221,17 @@ test("restore not_sent never falls back to Herdr or ends the original", async t 
 	f.env.run = async args => { if (args[1] === "restore") throw new HerdrError("not_sent", "not_sent"); return run(args); };
 	await assert.rejects(f.revive(), /not_sent/); assert.ok(f.calls.every(c => c[1] === "list"));
 	assert.equal(f.server.rows.get(id)?.state, "stuck");
+});
+for (const changed of ["partial", "running", "no resume", "id", "file", "duplicate"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
+	const f = await fixture(t); f.row.state = "stuck";
+	if (changed === "partial") await f.server.silence(f.row);
+	if (changed === "running") f.row.state = "running";
+	if (changed === "no resume") f.row.resume = null;
+	if (changed === "id") f.row.resume!.argv = ["pi", "--session", "elsewhere"];
+	if (changed === "file") f.row.labels.file = f.herdr;
+	if (changed === "duplicate") f.server.rows.set("other", { ...f.row, id: "other", state: "starting" });
+	await assert.rejects(f.env.run(["pane", "restore", pane, session, f.file]), /not available|already running/);
+	assert.equal(f.server.rows.get(id)?.state, changed === "running" ? "running" : "stuck");
 });
 test("resume id on a different core pane also wins, even with --agent-dir", async t => {
 	const f = await fixture(t); f.row.state = "stuck";

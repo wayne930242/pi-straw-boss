@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { panes, type Session } from "../src/herdr.ts";
+import { HerdrError, panes, type Session } from "../src/herdr.ts";
 import { createHost } from "../src/host.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { tabChannels } from "../src/tabchannel.ts";
 import type { Channel, Kit } from "../src/state.ts";
+import { located } from "../src/sbcore/location.ts";
+import { fakeClock } from "./fake-clock.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 
@@ -26,6 +28,15 @@ for (const via of ["tab", "viewer"]) test(`${via}: only missing and not_hosted l
 	assert.equal(got[0]?.herdrLocation?.tab?.label, "work"); assert.equal(got[1]?.herdrLocation?.workspace?.id, "wA");
 	assert.equal(list[0]?.herdrLocation, undefined);
 	await f.away(); assert.deepEqual(await sessions(), list);
+});
+
+for (const state of ["stuck", "partial"]) test(`${state}: a broker pid is no proof of a location`, async t => {
+	const f = await fixture(t, fakeCore), id = "abc";
+	await f.core.request({ op: "open", id, key: id, cwd: f.cwd, argv: ["pi"], labels: { group: "wA" } });
+	const row = f.server.rows.get(id)!;
+	if (state === "partial") await f.server.silence(row); else row.state = state;
+	const list = [{ id: "other", pid: row.pid }];
+	assert.deepEqual(await located({ listSessions: async () => list }, f.core)(), list);
 });
 
 test("hostFor routes calls, snapshots, CLI lists and events, but never chooses core for a new main", async t => {
