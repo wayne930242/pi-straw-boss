@@ -9,9 +9,9 @@ import { claimItem, devicePool, poolKey, postItem, readItem, storeOf, updateItem
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { mirrorCopy } from '../src/pool/waitstore.ts';
 import type { ReviveRequest } from '../src/opener.ts';
-import { deliverPark } from '../src/parkdelivery.ts';
+import { deliverPark, wokenBy } from '../src/parkdelivery.ts';
 import type { DeadRow } from '../src/revive.ts';
-import { changePark, loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
+import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import { emptyCar } from '../src/train/cars.ts';
@@ -67,6 +67,8 @@ function rig(order: 'sweep first' | 'look first' = 'sweep first') {
 		landed() { cars[0]!.states.push({ state: 'landed', at: new Date(clock.now).toISOString(), by: { role: 'train', name: 'train', session: 's', workspace: 'w' }, commit: '9f3c'.padEnd(40, '0'), version: '1.65.0' }); },
 		said: (to = waiter) => told.filter((m) => m.to === to).map((m) => m.text),
 		change: (fn: (p: Parked) => Parked) => changePark(dir, files.get(waiter)!.file, loadRecord(recordOf(waiter))!.ended!.at, fn),
+		/** What cartodo.ts asks before it wakes the session for a landing. */
+		woken: (links: string[]) => wokenBy(dir, files.get(waiter)!.file, clock.now, links),
 		record: (session = waiter) => loadRecord(recordOf(session))?.park,
 		iso: (after: number) => new Date(clock.now + after).toISOString(),
 	};
@@ -83,7 +85,8 @@ for (const order of ['sweep first', 'look first'] as const) {
 			r.main(owner, [work()]); r.main(waiter, [waits(link)]); await r.minute(); r.park(waiter); await r.minutes(3);
 			assert.deepEqual([r.opened, r.said()], [[], []], kind);
 			if (kind === 'todo') r.main(owner, [work('completed')]); else if (kind === 'car') r.landed(); else updateItem(r.dir, key, it.id, undefined, (x) => ({ ...x, state: 'done' }));
-			await r.minutes(6); await r.minute(DAY + MIN);
+			await r.minutes(6);
+			assert.equal(r.woken([link]), true); assert.equal(r.woken([link, 'car:1234567']), false); await r.minute(DAY + MIN); assert.equal(r.woken([link]), false);
 			assert.deepEqual(r.opened, [waiter], kind); assert.equal(r.said().length, 1, `${kind}: ${r.said().join('\n---\n')}`);
 			assert.match(r.said()[0]!, new RegExp(`${link}[^\n]*landed`)); assert.match(r.said()[0]!, /Clear that link/); parkedNotLive(r);
 		}
@@ -130,6 +133,31 @@ test('a main that heard that nothing can end its wait and keeps it is parked wit
 	const r = rig(); r.main(waiter, [waits('release:demo/prod@2.0.0')]); await r.minute(); await r.minute(DAY + MIN); assert.equal(r.said().length, 1);
 	r.park(waiter); for (let day = 0; day < 5; day++) await r.minute(DAY);
 	assert.deepEqual(r.opened, []); assert.equal(r.said().length, 1); assert.deepEqual(awayOf(r.dir, r.clock.now).needs, []);
+});
+
+test('woken by a message as its link lands, the main hears of both in that one wake', async () => {
+	const r = rig(); r.main(waiter, [waits('car:abcdef01')]); await r.minute(); r.park(waiter); r.landed();
+	wakeParked(r.dir, waiter, 'Your car abcdef01 landed. A notice is waiting.'); await r.minutes(5);
+	assert.deepEqual(r.opened, [waiter]); assert.equal(r.said().length, 1, r.said().join('\n---\n')); assert.match(r.said()[0]!, /A notice is waiting\. car:abcdef01 .*landed/);
+});
+
+test('a message that wakes a main whose reopening had failed brings the end along again', async () => {
+	const r = rig(); r.data.red = true; r.main(owner, [work()]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); r.park(waiter); r.main(owner, [work('completed')]); await r.minutes(2);
+	r.change((p) => ({ ...p, failed: 'launcher down', told: true })); wakeParked(r.dir, waiter, 'A message arrived.'); r.data.red = false; await r.minutes(4);
+	assert.equal(r.said().length, 1, r.said().join('\n---\n')); assert.match(r.said()[0]!, new RegExp(`A message arrived\\. todo:${U}: landed`));
+});
+
+test('an owner that parks after its third reminder has somebody at work: the waiter is not told that nobody answers', async () => {
+	const r = rig(); r.main(owner, [work()]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); await r.minute(16 * MIN); await r.minute(DAY + MIN); await r.minute(DAY + MIN); assert.equal(r.said(owner).length, 3);
+	r.main(owner, [waits('car:abcdef01', {}, 1, U)]); r.park(owner); for (let day = 0; day < 4; day++) await r.minute(DAY + MIN);
+	assert.deepEqual([r.said(), r.said('tower').filter((t) => /#698/.test(t)), r.said(owner).length], [[], [], 3]);
+});
+
+test('an approval that is late on an item of a parked main goes to the lead, not to the parked main or its tower', async () => {
+	const r = rig(), { project } = poolKey(r.dir); r.data.lead = lead; r.main(owner, [work()]); r.main(waiter, [waits(`todo:${U}`)]);
+	const it = postItem(r.dir, { project, by: `session:${waiter}`, now: r.clock.now, until: r.clock.now + HOUR, task: { subject: 'after his word', metadata: { waitsOn: 'approval from the boss' } } } as never);
+	await r.minute(); r.park(waiter); await r.minute(HOUR); await r.minutes(3);
+	assert.deepEqual(r.told.filter((m) => /approval/.test(m.text)).map((m) => m.to), [lead]); assert.match(r.said(lead).find((t) => /approval/.test(t))!, new RegExp(it.id)); assert.deepEqual([r.opened, r.said()], [[], []]);
 });
 
 test('a wake that never opened the tab does not count as told: opened by hand, the main hears of the end itself', async () => {

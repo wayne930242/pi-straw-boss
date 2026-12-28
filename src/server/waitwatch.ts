@@ -247,7 +247,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				if (!delivery) return nudges.finish(false);
 				const lead = last(l, 'lead') === -Infinity ? await leadOf(w.item.project, target) : undefined, asked = last(l, 'approval') !== -Infinity, note = (role: string, done = stamp(k(role))) => ({ key: k(role), text, done });
 				const reads = lead !== undefined && delivery.live.has(lead) && mayRead(w.item, { id: lead }, lineage);
-				if (w.session && !asked && !pause) box.main(target, 'Waiter', '', { ...note('approval', () => { stamp(k('approval'))(); stamp(k('landed'))(); if (reads && lead === target) stamp(k('lead'))(); }), quiet: true }, now);
+				if (w.session && !asked) box.main(target, 'Waiter', '', { ...note('approval', () => { stamp(k('approval'))(); stamp(k('landed'))(); if (reads && lead === target) stamp(k('lead'))(); }), quiet: true }, now);
 				if (last(l, 'lead') === -Infinity) {
 					if (reads && lead === target) { if (asked) { stamp(k('lead'))(); dirty = true; } }
 					else if (reads) box.main(lead, 'Lead', '', { ...note('lead'), quiet: true }, now);
@@ -277,7 +277,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					if (!w.session) continue;
 					if (open && f.unmet && !w.inferred) cannotEnd(l, f.unmet);
 					else if (open && !(await afterReminders(l))) return nudges.finish(false);
-					if (!pause) for (const [car, event] of progress.get(l) ?? []) {
+					for (const [car, event] of progress.get(l) ?? []) {
 						const item = w.item ?? w.held;
 						if (item && event.project !== projects.get(item.project)) continue;
 						if (!(event.at >= ticketStart(w, l))) continue;

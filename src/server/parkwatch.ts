@@ -162,7 +162,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				const answer = !wake && host.answered(workspace, session, since, p.boss?.card);
 				if (answer) wake = typeof answer === 'string' ? answer : 'A wait card was answered.';
 				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
-				if (!p.wake && p.links.length) { // whatever wakes it, its links that ended are part of the one wake
+				if (!p.ends && !p.hand && p.links.length) { // whatever wakes it, its links that ended are part of the one wake
 					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
 					const over: string[] = [];
 					for (const link of p.links) {
@@ -175,7 +175,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				}
 				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
 				if (!wake) continue;
-				const why = { wake, ...(unmet && { unmet: true as const }), ...(ends.length && { ends, advice: [...advice].join(' ') }) }, asked = (x: Parked): Parked => (x.wake ? x : { ...x, ...why });
+				const why = { wake, ...(unmet && { unmet: true as const }), ...(ends.length && { ends, advice: [...advice].join(' ') }) }, asked = (x: Parked): Parked => (x.wake === p.wake ? { ...x, ...why } : x);
 				if (!served) {
 					// A service can disappear briefly while its tower registers again. Count elapsed time, not sweeps.
 					const failed = edit(x => ({ ...asked(x), unservedAt: x.unservedAt ?? now,

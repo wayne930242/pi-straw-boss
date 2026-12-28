@@ -5,11 +5,12 @@ import { type DeadRow, keptText, keyOf, parkWelcome, readLedger, updateLedger } 
 import { changePark, loadRecord, recordPath } from './roles.ts';
 import { HOUR, putAway } from './waitparking.ts';
 
-/** The ends that the wake of this session's pause named, from its reopening until an hour after its welcome. */
-export function wokenBy(dir: string, file: string | undefined, now: number): readonly string[] {
-	if (!file) return [];
+/** Whether the wake of this session's pause named the landing of these links: from its reopening until an hour after its welcome. */
+export function wokenBy(dir: string, file: string | undefined, now: number, links: readonly string[]): boolean {
+	if (!file) return false;
 	const last = readLedger(dir, file).parkedDelivery;
-	return putAway(loadRecord(recordPath(dir, file)))?.park.ends ?? (last?.at !== undefined && now - last.at < HOUR ? last.ends : undefined) ?? [];
+	const ends = putAway(loadRecord(recordPath(dir, file)))?.park.ends ?? (last?.at !== undefined && now - last.at < HOUR ? last.ends : undefined);
+	return !!ends && links.every(l => ends.includes(`${l} landed`));
 }
 export type ParkSend = (to: string, text: string, id: string) => Promise<{ status: string; detail?: string }>;
 /** Both a hand start and the launcher come here under the same revive lock. Acknowledge exactly the prefix sent: late arrivals stay due, without repeating the welcome. */

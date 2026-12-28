@@ -481,6 +481,11 @@ test('refused for a wait in words, the parking hint and the call give the link t
 	assert.equal(await guard![1].check({ op: 'update', params: { action: 'update', id: 1, waitsOn }, before: [task], after: [next], sessionId: id, cwd: w.cwd }), undefined);
 	w.ledger.commit([next as never]); assert.equal(await w.parks(41), true);
 });
+test('the advice that sb adds to a todo result gives that link too', async () => {
+	const w = await rig('release desk says so', 4), { uid } = deskMain(w.dir, w.now), result = await w.a.tool('todo', { action: 'list' });
+	const event = await w.a.fireChained('tool_result', { toolName: 'todo', toolCallId: 'x', input: { action: 'list' }, ...result, isError: false });
+	assert.match((event.content as { text: string }[]).map(c => c.text).join('\n'), new RegExp(`unclear wait: #1[^]*todo:${uid}`));
+});
 test('the todo tool lets the waits through that parking can check: a loop and a timer', async () => {
 	const w = await rig(), guard = [...w.ledger.guards].find(([id]) => id === 'sb-wait-links')![1];
 	for (const metadata of [{ waitsOn: link }, { waitsOn: 'timer', until: w.when(4) }]) {
