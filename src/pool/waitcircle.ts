@@ -5,7 +5,7 @@ import { itemWaits } from './waits.ts';
 // Waits that close a circle never end (docs/specs/2026-12-29-wait-links.md, "Circles"). The graph is what every main's capacity file says of its open todos, with the pool's items and the cars whose todo is known. A todo needs all it
 // waits for, so one link in a circle holds it, whatever its other links do. Pure.
 
-/** `parked`: a main sb put away, whose waits stand though it is closed. */
+/** `parked`: a main sb put away, whose waits stand though it is closed, and the items it posted. */
 export type GraphCap = MainCap & { parked?: true };
 export interface CircleNode { key: string; uid?: string; parked?: true; session?: string; id?: number; item?: string; until?: number }
 interface Edge { to: string; /** The link, for a wait; none for a `blockedBy`. */ link?: string; since?: number }
@@ -14,8 +14,8 @@ export interface Circle { nodes: CircleNode[]; /** The node whose wait closed it
 
 const numbered = (session: string, id: number) => `${session}#${id}`;
 
-/** `carTodo`: the uid of the todo that a car which came back needs again, by the head a link names. */
-export function waitGraph(caps: readonly GraphCap[], items: readonly Item[], carTodo: (head: string) => string | undefined = () => undefined): Graph {
+/** `carTodo`: the uid of the todo that a car which came back needs again, by the head a link names. `heir`: the main that has a session's work now, for the poster of an item. */
+export function waitGraph(caps: readonly GraphCap[], items: readonly Item[], carTodo: (head: string) => string | undefined = () => undefined, heir: (session: string) => string = (s) => s): Graph {
 	const nodes = new Map<string, CircleNode>(), edges = new Map<string, Edge[]>(), byUid = new Map<string, string>();
 	const add = (from: string, edge: Edge) => { const list = edges.get(from); if (list) list.push(edge); else edges.set(from, [edge]); };
 	for (const c of caps) for (const t of [...(c.waitTodos ?? []), ...(c.waits ?? [])]) {
@@ -23,7 +23,9 @@ export function waitGraph(caps: readonly GraphCap[], items: readonly Item[], car
 		if (!nodes.has(key)) nodes.set(key, { key, session: c.session, id: t.id, ...(t.uid && { uid: t.uid }), ...(c.parked && { parked: true as const }) });
 		if (t.uid) byUid.set(t.uid, key);
 	}
-	for (const it of items) if (it.state === 'open' || it.state === 'claimed') nodes.set(`item:${it.id}`, { key: `item:${it.id}`, item: it.id, ...(it.until !== undefined && { until: it.until }) });
+	// An item's wait is its poster's to change, so it sleeps with its poster.
+	const asleep = new Set(caps.flatMap((c) => (c.parked ? [c.session] : []))), sleeps = (by: string) => asleep.size > 0 && by.startsWith('session:') && asleep.has(heir(by.slice(8)));
+	for (const it of items) if (it.state === 'open' || it.state === 'claimed') nodes.set(`item:${it.id}`, { key: `item:${it.id}`, item: it.id, ...(sleeps(it.posted.by) && { parked: true as const }), ...(it.until !== undefined && { until: it.until }) });
 	/** The todo or item a link stands for, when it is open here. */
 	const target = (link: string): string | undefined => {
 		const ref = link.slice(link.indexOf(':') + 1);

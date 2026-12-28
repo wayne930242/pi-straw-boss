@@ -80,14 +80,18 @@ function ranked(words: string, todos: Todo[]): Todo[] {
 	return todos.map((t) => ({ t, n: score(t) })).sort((a, b) => b.n - a.n || Number(b.t.status === 'in_progress') - Number(a.t.status === 'in_progress') || b.t.id - a.t.id).map(({ t }) => t);
 }
 
-/** The words without the names that they set aside themselves: one that is told, or that something does not depend on, and the names in a step that comes after the wait (a sentence that begins with "then"), unless the sentence begins with
- * the name: then that main does it. A name in brackets or with a date behind it stays: real waits say who does it there. */
-const AFTER = /(?<=[;；.。]\s*)(?:then|然後|之後再)\s+(?!(?:main |tab )?[\da-f]{8}(?![\w]))[^;；.。]*/gi, ASIDE = /(不以|不擋|不等|不影響|\btell|告訴|\breport to)\s*(?:main |tab )?[\w-]*\w/gi;
-export const waitedWords = (words: string) => words.replace(AFTER, ' ').replace(ASIDE, '$1');
+/** The words without the names that they set aside themselves: one that is told, or that something does not depend on, and the names in a step that comes after the wait (a sentence that begins with "then"), unless the step begins with
+ * the name of a main, a car, a ticket or other work: then that is waited for as well. A name in brackets or with a date behind it stays: real waits say who does it there. `names`: the live mains'. */
+const LATER = /(?<=[;；.。]\s*)(?:then|然後|之後再)\s+([^;；.。]*)/gi, ASIDE = /(不以|不擋|不等|不影響|\btell|告訴|\breport to)\s*(?:main |tab )?[\w-]*\w/gi;
+const KIND = /^(?:(?:the|main|tab|car|train|item|ticket|todo|release)\s+)*/i, WORK = /^(?:[\da-f]{7,40}(?!\w)|(?:car|train|item|ticket|todo|release|wait):\S|[A-Za-z][\w/.]*[-#]\d|\d{4}-\d{2}-\d{2}-[a-z]|[pt]_[a-z2-7]{10}(?!\w))/i;
+export const waitedWords = (words: string, names: readonly string[] = []) => words.replace(LATER, (step: string, rest: string) => {
+	const first = rest.replace(KIND, '');
+	return WORK.test(first) || names.some((n) => first.startsWith(n) && says(first, n)) ? step : ' ';
+}).replace(ASIDE, '$1');
 
 /** The open work the words of a wait name. `own`: the waiting todo's subject and ticket, which name its own work. `brief`: whether there is any, without reading another main's list. */
 export async function namedWork(text: string, world: NameWorld, { own = '', brief = false }: { own?: string; brief?: boolean } = {}): Promise<Named[]> {
-	const words = waitedWords(text), found: Named[] = [], links = new Set<string>(), mains = new Map<string, Named['main'] & {}>();
+	const words = waitedWords(text, world.names().map((n) => n.name)), found: Named[] = [], links = new Set<string>(), mains = new Map<string, Named['main'] & {}>();
 	const add = async (link: string) => {
 		const parsed = parseLinks(link), one = typeof parsed === 'object' ? parsed.links[0]! : undefined;
 		if (!one || links.has(one) || !(await world.open(one))) return;

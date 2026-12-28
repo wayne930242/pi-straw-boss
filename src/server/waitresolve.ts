@@ -150,6 +150,9 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		return s.left ? { state: 'open', owners: [s.session], unmet: { why: `it is open on the list of main ${s.session.slice(0, 8)}, which has closed`, sure: true } } : { state: 'open', knownOpen: true, owners: [s.session] };
 	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
+	/** A main on an older sb writes a deletion without `gone`, and a pool copy given back closes only its number: the list tells either from a completion. A move reaches the old number whatever the next main does with the todo, so there only that
+	 * session's own list counts. */
+	const erased = async (ref: string) => { const s = await seek?.(ref); return typeof s === 'object' && s.state === 'deleted' && (s.undone || s.item !== undefined) && (!ref.includes('#') || s.session.startsWith(ref.split('#')[0]!)); };
 	return async (link: string, project?: string): Promise<Fact> => {
 		// A store record can predate the tool's validator. Never interpret an invalid token as a path.
 		const parsed = parseLinks(link);
@@ -192,13 +195,13 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 					if (item && item.state !== 'dropped') return ofItem(item);
 					if (caps.some(c => c.waitTodos?.some(t => t.uid === ref))) return {state:'open',knownOpen:true};
 					const ends = caps.flatMap(c => c.closed?.filter(t => t.uid === ref) ?? []);
-					return ends.some(t => !t.gone) ? LANDED : became(ref, ends.length > 0);
+					return ends.some(t => !t.gone) && !(await erased(ref)) ? LANDED : became(ref, ends.length > 0);
 				}
 				const [s, id] = ref.split('#'), matches = caps.filter(c => c.session.slice(0, 8) === s);
 				if (matches.length > 1) return ambiguous('more than one session has this prefix; use todo:<uid>');
 				if (matches[0]?.waitTodos?.some(t => t.id === Number(id))) return {state:'open',knownOpen:true};
 				const end = matches[0]?.closed?.find(t => t.id === Number(id));
-				return end && !end.gone ? LANDED : became(ref, !!end);
+				return end && !end.gone && !(await erased(ref)) ? LANDED : became(ref, !!end);
 			}
 			case 'release': return await releaseReached(stateDir,link) ? LANDED : await tracksRelease(stateDir,link) ? OPEN : { state: 'open', unmet: { why: 'no release of this app and environment was ever recorded here, and only a recorded one ends the wait' } };
 			// Only a record bound to the ticket (its `remote`, phase 4) or its tomb reaches it; an item that merely carries the ticket does not (RV-F010). Otherwise the tracker seam's.

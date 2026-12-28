@@ -7,7 +7,7 @@ import { type MainCap, capDir, readCaps, writeCap } from '../src/capacity.ts';
 import { registerLinkGuard } from '../src/pool/linkguard.ts';
 import { recordRelease, settleReleases } from '../src/pool/releases.ts';
 import { waitIndexer } from '../src/pool/waitindex.ts';
-import { countNamed, nameWorld } from '../src/pool/waitnames.ts';
+import { countNamed, nameWorld, waitedWords } from '../src/pool/waitnames.ts';
 import { recordPath, rolesDir } from '../src/roles.ts';
 import type { Kit } from '../src/state.ts';
 import { tidy } from '../src/tidy.ts';
@@ -172,4 +172,12 @@ test('a name the words set aside, or that belongs to the next step, is no name t
 		assert.equal(await g.create(words), undefined, words);
 	for (const words of ['Luna answers; then 01a29cc3 releases', 'slice 3 live, then the genres of 01a29cc3', '等老闆決定；01a29cc3 上線', 'the slip went to 01a29cc3', 'backup of the box (01a29cc3)'])
 		assert.match(await g.create(words) ?? 'passed', /names work/, words);
+});
+
+test('a later step that begins with a name is waited for, whatever the name stands for', async () => {
+	const w = computer([row(2, 'Weekly cut')]), g = guard(w.dir); w.main('01a2ffff-0000-7000-8000-000000000009', 'integ desk', [row(5, 'Fix')]);
+	for (const words of ['Luna answers; then the main 01a29cc3 releases', 'Luna answers; then integ desk releases']) assert.match(await g.create(words) ?? 'passed', /names work/, words);
+	for (const words of ['Luna answers; then MP-7700 closes', 'backup done; then car 817d7ebf1 lands', 'backup done. Then train 2026-12-30-gj lands', 'Luna answers; then todo:t_abcdefghij ends', 'Luna 回覆；然後 MP-7700 結案', 'x; then p_abcdefghij is done', 'x; then t_abcdefghij is done', 'x; then release:api/prod@1.2.0 is out'])
+		assert.equal(waitedWords(words), words);
+	assert.doesNotMatch(waitedWords('Luna answers; then tell her about MP-7700'), /MP-7700/);
 });

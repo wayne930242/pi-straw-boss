@@ -1318,7 +1318,7 @@ Without one of those prefixes on the first word, `waitsOn` is free text, such as
 - A car, train or pool item that has not ended: its link.
 - A release of an app and environment that already has one on record: `release:<app>/<env>@<version>`.
 
-Only ids, exact names and known apps count, never a guess. A name that the words set aside (`不以 …`, `不擋 …`, `tell …`), or that stands in a later step (`; then …`, unless the name begins that step), does not count. A batch is told of all its words at once. What has ended, what sb does not know, a path, the main's own session and the todo's own ticket pass. If the words only mention the thing and something else ends the wait, end them with `only named: <why>`; the reason stays in the wait. The same words are refused twice at most in a session, then they pass and are counted.
+Only ids, exact names and known apps count, never a guess. A name that the words set aside (`不以 …`, `不擋 …`, `tell …`), or that stands in a later step (`; then …`), does not count. A later step that begins with the name (`; then MP-7700 closes`) is waited for as well. A batch is told of all its words at once. What has ended, what sb does not know, a path, the main's own session and the todo's own ticket pass. If the words only mention the thing and something else ends the wait, end them with `only named: <why>`; the reason stays in the wait. The same words are refused twice at most in a session, then they pass and are counted.
 A teammate's session and a tower run get no such answer, and imports, moves and edits of other fields are never refused.
 
 `board_read {only: "capacity"}` counts the open waits in words that name such work as `wordWaits`, for each main and for the device, and the device line says `3 waits in words name work`. Once per wait, the notice about [todos to settle](#wrapping-up-an-idle-main) names an old one with its replacement.
@@ -1326,7 +1326,7 @@ A teammate's session and a tower run get no such answer, and imports, moves and 
 A malformed list on an old todo does not prevent imports, moves, edits to other fields, or completion.
 
 A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing; a train that ended and landed nothing is told so and is not reached; `item:` when the pool item is done.
-A `todo:<session8>#<id>` or `todo:<uid>` link is reached when the capacity file records completion. A deleted todo is told as `deleted, not done` and is not reached, unless it had been completed first: a list is often cleared after the work. A pool copy that is given back waits for its item.
+A `todo:<session8>#<id>` or `todo:<uid>` link is reached when the capacity file records completion. A deleted todo is told as `deleted, not done` and is not reached, unless it had been completed first: a list is often cleared after the work, and its session file says what it was before. That also holds for a main on an older sb, which records a deletion like a completion. A pool copy that is given back waits for its item.
 Moving a todo satisfies only the link to its original `todo:<session8>#<id>`.
 If you move it to another session, `todo:<uid>` waits for that session to complete it.
 If sb matches the move to a local pool item, the original UID waits for that item to reach `done`.
@@ -1341,6 +1341,8 @@ The server checks once a minute and again when its car book changes.
 Each wake goes to the waiter's current successor, or to the tower if that session is offline.
 One look sends a main at most one message, with one line for each wait. A wait whose links ended together has one line.
 Moving a todo to a successor keeps its UID and does not repeat the notice. If the wait still stands a day after the predecessor heard that it was over, the successor is told once too.
+A todo that was completed and opened again counts as open. Its next completion is told to a wait that was set after the first notice; a wait that stood all along gets no second one.
+If one main cannot be told, or its lead cannot be looked up, the server logs it, tells the others, and tries again at the next look.
 An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again.
 The server does not edit the todo.
 

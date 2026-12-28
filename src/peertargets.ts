@@ -1,8 +1,7 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import type { Pane, Session } from "./herdr.ts";
 import { readRecords } from "./roles.ts";
-import { fromJournal } from "./todo/journal.ts";
+import { readBack } from "./todo/readback.ts";
 
 // call_peer's targets as sb finds them at the call (callpeer.ts; the boss, 2026-11-26: 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」). The reads here are the ones the
 // targets need beyond the net reading: the last writer on the session's own branch, the handover marks of the role records, and a main's todo list from its session file. No pi imports.
@@ -41,28 +40,11 @@ export function itemKey(of: string): { uid: string } | { session: string; id: nu
 	return m ? { session: m[1]!, id: Number(m[2]) } : undefined;
 }
 
-const CHUNK = 1 << 20, MAX = 64 << 20;
+/** How far back a list is looked for. */
+export const LIST_BYTES = 64 << 20;
 /** The active branch's ledger, back to its checkpoint within the last 64 MB. A sibling in the window cannot supply a missing base. */
 export function todoSnapshot(file: string): { tasks: { id: number; uid?: string }[] } | undefined {
-	let fd: number | undefined;
-	try {
-		fd = openSync(file, "r");
-		const size = fstatSync(fd).size;
-		for (let span = Math.min(size, CHUNK); ; span = Math.min(size, span * 4)) {
-			const buf = Buffer.alloc(span);
-			if (readSync(fd, buf, 0, span, size - span) !== span) return undefined;
-			const offset = span === size ? 0 : buf.indexOf(10) + 1;
-			if (offset || span === size) {
-				const data = fromJournal(buf.toString("utf8", offset), s => s);
-				if (data) return data;
-			}
-			if (span >= size || span >= MAX) return undefined;
-		}
-	} catch {
-		return undefined;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
+	try { return readBack(file, s => s, LIST_BYTES).found; } catch { return undefined; }
 }
 
 /** A live main as the selector sees it. */

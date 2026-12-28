@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { claimItem, finishItem, poolKey, postItem, readItem, returnItem, updateItem } from '../src/pool/store.ts';
@@ -220,4 +220,91 @@ test('one message for each main and look, with one line for each wait', async ()
 	await c.look(); assert.equal(c.said().length, 1); const lines = c.said()[0]!.split('\n'); assert.equal(lines.length, 3);
 	assert.match(lines[1]!, /#698 waits on todo:t_abcdefghij: landed; todo:t_aaaaaaaaaa: deleted, not done \(1 of 2 links reached\)/); assert.match(lines[2]!, /#7 waits on todo:t_abcdefghij: landed.*take #7/);
 	c.restart(); await c.look(MIN); assert.equal(c.said().length, 1);
+});
+
+// ---- what the second review of 12/29 found
+
+const list = (status: string, more: Partial<Row> = {}): Row[] => [{ id: 1, uid: U, status, ...more }];
+
+test('a main on an older sb writes a deletion like a completion: its list tells them apart', async () => {
+	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, list('pending')); await c.look();
+	c.main(owner, list('deleted'), { before: [list('pending')] }); c.older(owner); await c.look(MIN);
+	assert.match(c.said().join('\n'), /deleted, not done/); assert.doesNotMatch(c.said().join('\n'), /take #698/);
+	const done = computer(); done.main(waiter, [waits(`todo:${U}`)]); done.main(owner, list('deleted'), { before: [list('pending'), list('completed')] }); done.older(owner);
+	await done.look(); assert.match(done.said()[0]!, /landed.*take #698/);
+});
+
+test('a pool copy given back is not reached by its number either', async () => {
+	const c = computer(), { project, key } = poolKey(c.dir), it = postItem(c.dir, { project, by: `session:${heir}`, task: { subject: 'pooled' }, now: c.w.now });
+	const got = claimItem(c.dir, key, it.id, { by: owner, now: c.w.now }); assert.ok(!('refusal' in got)); const uid = got.item.claim!.uid!, metadata = { pool: { key, item: it.id, claim: got.n } };
+	c.main(waiter, [waits('todo:01a21df7#1')]); c.main(owner, [{ id: 1, uid, status: 'pending', metadata }]); await c.look();
+	c.main(owner, [{ id: 1, uid, status: 'deleted', metadata }]); assert.ok(returnItem(c.dir, key, it.id, { n: got.n, now: c.w.now, why: 'not now' }));
+	await c.look(MIN); assert.deepEqual(c.said(), []);
+});
+
+test('a move reaches the link to the old number, also when the main that took the todo deletes it', async () => {
+	const c = computer(); c.main(waiter, [waits('todo:01a21df7#1')]);
+	c.main(owner, list('deleted', { moved: { moveId: 'm', from: owner, to: heir, status: 'pending' } })); c.main(heir, [{ id: 4, uid: U, status: 'deleted' }], { before: [[{ id: 4, uid: U, status: 'pending' }]] });
+	await c.look(); assert.match(c.said()[0] ?? 'silent', /landed.*take #698/);
+});
+
+test('at its date a guess from prose clears no wait, and a timer is not told that its date says nothing', async () => {
+	const by = { role: 'main' as const, name: 'i', session: owner, workspace: 'w' }, head = 'a2e6a6c1e'.padEnd(40, '0'), day = new Date(Date.parse('2026-12-29T04:00:00Z') + DAY).toISOString(), c = computer();
+	c.cars.push(addState(emptyCar({ project: 'mp', app: 'v3', tickets: ['MP-1'], branch: 'b', head, coordinator: owner }), { state: 'landed', at: '2026-12-28T13:00:00Z', by, fields: { commit: 'f'.repeat(40), version: '1.0.0' } }));
+	c.main(waiter, [waits('a2e6a6c1e is live; Luna confirms the numbers', { until: day })]); await c.look(); await c.look(DAY);
+	assert.match(c.said().at(-1)!, /time reached .*if that is all it waits for/); assert.doesNotMatch(c.said().join('\n'), /All links reached; clear the wait/);
+	const timer = computer(); timer.main(waiter, [waits('timer', { until: day })]); await timer.look(); await timer.look(DAY); assert.match(timer.said()[0]!, /time reached/); assert.doesNotMatch(timer.said()[0]!, /says nothing/);
+});
+
+test('a session file longer than one string says too that a cleared todo was completed first', async () => {
+	const c = computer(), file = join(c.dir, `2026_${owner}.jsonl`); c.main(waiter, [waits(`todo:${U}`)]);
+	c.main(owner, list('deleted'), { live: false, ended: 'quit', before: [list('pending'), list('completed')] });
+	// The conversation between the two states is a hole in the file, with a line end in each MB.
+	const lines = readFileSync(file, 'utf8').trimEnd().split('\n'), last = `\n${lines.pop()!}\n`, first = `${lines.join('\n')}\n`, mb = 1 << 20, size = 540 * mb, fd = openSync(file, 'w');
+	ftruncateSync(fd, size); writeSync(fd, first, 0); for (let at = mb; at < size; at += mb) writeSync(fd, '\n', at); writeSync(fd, last, size); closeSync(fd);
+	assert.ok(statSync(file).size > 0x1fffffe8); await c.look(); assert.match(c.said()[0] ?? 'silent', /landed.*take #698/);
+});
+
+test('the day of a dead end goes on when no main has the wait for a look of the handover', async () => {
+	const c = computer(); c.main(owner, [waits('car:817d7ebf1')]); await c.look(); await c.look(20 * HOUR);
+	c.main(owner, [waits('car:817d7ebf1')], { live: false, ended: 'quit', to: waiter }); c.main(waiter, []); c.main(heir, [{ id: 3, uid: 't_cccccccccc', status: 'pending', metadata: { waitsOn: 'car:a2e6a6c1e' } }]); await c.look(MIN);
+	c.main(waiter, [waits('car:817d7ebf1')]); await c.look(MIN); await c.look(5 * HOUR); assert.match(c.said().join('\n'), /no car with this head/);
+});
+
+test('a dead end that turned up and is missed again is told anew, an hour after it went', async () => {
+	const c = computer(), dead = () => c.said().filter((t) => /nothing here can end/.test(t)).length; c.main(waiter, [waits(`todo:${U}`)]); await c.look(); await c.look(HOUR); assert.equal(dead(), 1);
+	c.main(owner, list('pending')); await c.look(MIN); await c.look(HOUR); c.main(owner, list('pending'), { live: false, ended: 'quit' });
+	await c.look(11 * MIN); await c.look(30 * MIN); assert.equal(dead(), 1); await c.look(HOUR); await c.look(HOUR); await c.look(HOUR); assert.equal(dead(), 2);
+});
+
+test('a wait set again on a todo that was reopened is woken by its second completion', async () => {
+	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, list('in_progress')); await c.look();
+	c.main(owner, list('completed')); await c.look(MIN); assert.equal(c.said().length, 1);
+	c.main(waiter, [{ id: 698, uid: W, status: 'in_progress' }]); await c.look(MIN); c.main(owner, list('in_progress')); await c.look(HOUR);
+	c.main(waiter, [waits(`todo:${U}`)]); await c.look(MIN); c.main(owner, list('completed')); await c.look(HOUR); assert.equal(c.said().length, 2); await c.look(HOUR); assert.equal(c.said().length, 2);
+	c.main(owner, list('in_progress')); await c.look(HOUR); c.main(owner, list('completed')); await c.look(HOUR); assert.equal(c.said().length, 2, 'a wait that stood all along was told already');
+});
+
+test('a todo completed, reopened and deleted within minutes is told as deleted: what its list said before is asked again', async () => {
+	const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, list('completed')); await c.look(); assert.match(c.said()[0]!, /landed/);
+	c.main(owner, list('in_progress'), { before: [list('completed')] }); await c.look(MIN); c.main(owner, list('deleted'), { before: [list('completed'), list('in_progress')] });
+	await c.look(MIN); assert.match(c.said()[1] ?? 'silent', /deleted, not done/);
+});
+
+test('a list that `todo clear` emptied still says what became of its todos', async () => {
+	for (const [before, said] of [[[list('pending'), list('completed')], /landed.*take #698/], [[list('pending')], /deleted, not done/]] as const) {
+		const c = computer(); c.main(waiter, [waits(`todo:${U}`)]); c.main(owner, [], { live: false, ended: 'quit', before: [...before] });
+		await c.look(); assert.match(c.said()[0] ?? 'silent', said);
+	}
+});
+
+test('a main that cannot be told, or a lead that cannot be looked up, holds back no other main', async () => {
+	const c = computer(), V = 't_aaaaaaaaaa'; c.main(owner, [...list('completed'), { id: 2, uid: V, status: 'pending' }]);
+	c.broken.set(waiter, 'throws'); c.main(waiter, [waits(`todo:${U}`)]); c.main(heir, [{ ...waits(`todo:${U}`), id: 5, uid: 't_bbbbbbbbbb' }]);
+	await c.look(); assert.match(c.said(heir)[0] ?? 'silent', /landed.*take #5/); assert.ok(c.logged.includes('wait-told-not'));
+	c.broken.clear(); await c.look(MIN); assert.match(c.said()[0] ?? 'silent', /landed.*take #698/, 'tried again at the next look'); assert.equal(c.said(heir).length, 1);
+	const d = computer(); d.lead.throws = true; d.main(waiter, [waits(`todo:${U}`)]); d.main(owner, list('pending')); await d.look();
+	for (const t of [15 * MIN, DAY, DAY, DAY]) await d.look(t);
+	d.main(heir, [{ id: 9, uid: V, status: 'completed' }, { ...waits(`todo:${V}`), id: 5, uid: 't_bbbbbbbbbb' }]); await d.look(MIN);
+	assert.match(d.said(heir)[0] ?? 'silent', /landed.*take #5/); assert.match(d.said('tower')[0] ?? 'silent', /#698 of main 01a2b1d5 has waited/, 'the tower stands in for the lead'); assert.ok(d.logged.includes('wait-lead-unread'));
 });

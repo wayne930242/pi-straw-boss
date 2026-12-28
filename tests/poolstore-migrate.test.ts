@@ -108,8 +108,9 @@ test("RV-F010: a ticket: wait is reached only by a record bound to that ticket, 
 	assert.ok(!("refusal" in got));
 	finishItem(w.state, w.key, d.id, { n: got.n, now: NOW });
 	const resolve = waitResolver(w.state, [], readItems(w.state, w.key), []);
-	assert.deepEqual(await resolve("ticket:MP-6550"), { state: "open" }, "a dropped item tagged with it");
-	assert.deepEqual(await resolve("ticket:MP-77"), { state: "open" }, "a done item tagged with it");
+	const unbound = { state: "open", unmet: { why: "this computer has no record of the ticket, so its end cannot be seen here" } };
+	assert.deepEqual(await resolve("ticket:MP-6550"), unbound, "a dropped item tagged with it");
+	assert.deepEqual(await resolve("ticket:MP-77"), unbound, "a done item tagged with it");
 	assert.deepEqual(await resolve("ticket:MP-9"), { state: "landed" }, "a record bound to it");
 });
 

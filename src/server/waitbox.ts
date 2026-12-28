@@ -31,18 +31,19 @@ export function waitBox(towerOf: (session: string) => string | undefined) {
 			queued.set(note.key, now);
 			put(`tower:${workspace ?? ''}:${first?.id ?? ''}`, () => ({ name: '', here: () => true, send: async (d, text, id) => (await first?.tell(text, id)) || d.tower(workspace, text, id) }), 'Tower', '', note);
 		},
-		/** Every box once. A message that did not arrive leaves its notes without a receipt. */
-		async flush(delivery: WaitDelivery, save: () => Promise<void>) {
+		/** Every box once. A message that did not arrive leaves its notes without a receipt, and one receiver that breaks the sending holds back no other. */
+		async flush(delivery: WaitDelivery, save: () => Promise<void>, failed: (to: string, error: unknown) => void) {
 			for (const box of boxes.values()) if (box.lines.size) {
 				const here = box.here(delivery), rows = [...box.lines.values()].flatMap((l) => { const notes = here ? l.notes : l.notes.filter((n) => !n.quiet); return notes.length ? [{ ...l, notes }] : []; });
 				for (const role of here ? [undefined] : new Set(rows.map((r) => r.role))) {
 					const some = role === undefined ? rows : rows.filter((r) => r.role === role), notes = some.flatMap((r) => r.notes);
 					if (!notes.length) continue;
 					const lines = some.map((r) => r.of + r.notes.map((n, i) => (i && r.of ? n.next ?? ` It${n.text}` : n.text)).join('')), body = lines.length === 1 ? `sb: ${lines[0]}` : `sb: ${lines.length} notices about waits, one line each:\n${lines.map((x) => `- ${x}`).join('\n')}`;
-					const ok = await (here ? box.send(delivery, body, idOf(notes)) : box.tower!(delivery, `${role} ${box.name} is not live. ${body}`, idOf(notes))).catch(() => false);
-					if (!ok) continue;
-					for (const n of notes) n.done();
-					await save();
+					try {
+						if (!(await (here ? box.send(delivery, body, idOf(notes)) : box.tower!(delivery, `${role} ${box.name} is not live. ${body}`, idOf(notes))))) continue;
+						for (const n of notes) n.done();
+						await save();
+					} catch (error) { failed(box.name || 'tower', error); }
 				}
 			}
 		},

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { type MainCap, capDir, writeCap } from '../src/capacity.ts';
 import { registerLinkGuard } from '../src/pool/linkguard.ts';
-import { claimItem, poolKey, postItem } from '../src/pool/store.ts';
+import { claimItem, poolKey, postItem, updateItem } from '../src/pool/store.ts';
 import { circles, circleText, waitGraph } from '../src/pool/waitcircle.ts';
 import { waitIndexer } from '../src/pool/waitindex.ts';
 import { nameWorld } from '../src/pool/waitnames.ts';
@@ -131,4 +131,13 @@ test('a circle is told once although one of its mains hands over; the successor 
 	c.main(owner, [ring], { live: false, ended: 'quit', to: heir }); c.main(heir, [ring]); await c.look(60_000);
 	assert.deepEqual([said(waiter), said(heir)], [1, 0]);
 	await c.look(86_400_000); await c.look(86_400_000); await c.look(86_400_000); assert.deepEqual([said(waiter), said(heir)], [1, 1]);
+});
+
+test('a circle through a pool item whose poster is parked, or handed over to a parked main, is cut by the main that is awake', async () => {
+	for (const handed of [false, true]) {
+		const c = computer(), { project, key } = poolKey(c.dir); c.main(owner, [], { live: false, ended: 'parked' }); if (handed) c.main(heir, [], { live: false, ended: 'quit', to: owner });
+		const it = postItem(c.dir, { project, by: `session:${handed ? heir : owner}`, task: { subject: 'pooled', metadata: { waitsOn: `todo:${W}` } }, now: c.w.now }); c.main(waiter, [waits(`item:${it.id}`)]);
+		assert.ok(updateItem(c.dir, key, it.id, undefined, (x) => ({ ...x, waitSince: { [`todo:${W}`]: c.w.now + 1 } })));
+		await c.look(); await c.look(60_000); assert.match(c.said().join('\n'), /circle.*You cut it: the wait of your #698/, `handed over ${handed}`); assert.equal(c.told.length, 1);
+	}
 });

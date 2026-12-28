@@ -21,7 +21,7 @@ import { backTodo } from './carfate.ts';
 import { resolveWaiters, type Waiter } from './waiters.ts';
 import type { Fact } from './waitresolve.ts';
 import { canNudge, nudgeBook } from './waitnudge.ts';
-import { parkedLists, type Seek, todoSeeker } from './todoseek.ts';
+import { parkedListsApart, type Seek, todoSeeker } from './todoseek.ts';
 import { waitBox } from './waitbox.ts';
 import { NO_RETURN } from '../todo/deadline.ts';
 import { blockerOwners } from './waitowner.ts';
@@ -33,7 +33,7 @@ export interface WaitDelivery {
 	tower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
 }
 export interface WaitDeps {
-	stateDir: string; now(): number; waitCars?(): readonly CarFile[];
+	stateDir: string; now(): number; log?(event: string, facts: Record<string, string>): void; waitCars?(): readonly CarFile[];
 	waitDelivery?(): Promise<WaitDelivery | undefined>;
 	/** With the project key, only a workspace tower serving that project can take this reminder. */
 	tellTower?(workspace: string | undefined, text: string, key: string, projectKey?: string): Promise<boolean>;
@@ -74,7 +74,9 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 	const sought = new Map<string, { at: number; answer: Awaited<ReturnType<Seek>> }>();
 	const seeker = (snapshot: readonly MainCap[], now: number): Seek => {
 		const ask = todoSeeker(d.stateDir, s => snapshot.some(c => c.session === s));
-		for (const [ref, x] of sought) if (now - x.at >= SOUGHT_MS || now < x.at) sought.delete(ref);
+		// One that a live main has open will end anew: what its list said before is then no answer.
+		const open = new Set(snapshot.flatMap(c => c.waitTodos?.flatMap(t => [`${c.session.slice(0, 8)}#${t.id}`, ...(t.uid ? [t.uid] : [])]) ?? []));
+		for (const [ref, x] of sought) if (now - x.at >= SOUGHT_MS || now < x.at || open.has(ref)) sought.delete(ref);
 		return async ref => { const had = sought.get(ref); if (had) return had.answer; const answer = await ask(ref); sought.set(ref, { at: now, answer }); return answer; };
 	};
 	const look = async () => {
@@ -101,7 +103,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			}
 		}
 		// Two writes at once, and waits from before the rule, can still close a circle.
-		const rings = periodic ? circles(waitGraph([...snapshot, ...parkedLists(d.stateDir).filter(c => !snapshot.some(x => x.session === c.session))], pool, head => backTodo(d.stateDir, head))) : [];
+		const asleep = periodic ? (await parkedListsApart(d.stateDir)).filter(c => !snapshot.some(x => x.session === c.session)) : [], heirs = asleep.length ? await routes() : undefined;
+		const rings = periodic ? circles(waitGraph([...snapshot, ...asleep], pool, head => backTodo(d.stateDir, head), s => heirs ? lineageOf(d.stateDir, s, heirs).at(-1)! : s)) : [];
 		const due = rings.length > 0 || waiters.some(w => canNudge(w) || w.links.some(l => w.facts.get(l)?.state !== 'open' || w.facts.get(l)?.unmet || progress.has(l))) || (periodic && Object.entries(sent.marks).some(([k, at]) => k.startsWith('nudge:') && at <= cutoff));
 		if (!expired.length && (!due || !d.waitDelivery)) return;
 		const routing = await routes(), chains = new Map<string, string[]>();
@@ -129,7 +132,11 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		let delivery: WaitDelivery | undefined, dirty = false;
 		const workspaceOf = (session: string) => [...lineage(session)].reverse().map(id => routing.records.find(r => idOfFile(r.record.file) === id)?.record.workspace ?? routing.closeouts.find(r => r.record.main.session === id)?.record.main.workspace).find(Boolean);
 		const box = waitBox(workspaceOf), mark = (k: string) => sent.marks[k] ?? box.at(k), stamp = (k: string, at = d.now()) => () => { sent.marks[k] = at; };
-		const seenUnmet = new Set<string>(), lates = new Map<string, { target: string; link: string; owner?: string; rows: { w: Waiter; label: string }[] }>();
+		/** One main's trouble is logged, and the others hear what is theirs. */
+		const trouble = (event: string, of: string, error: unknown) => d.log?.(event, { of: of.slice(0, 8), error: String(error).slice(0, 200) });
+		/** The lead of a project. Without an answer there is none for this look. */
+		const leadOf = async (project: string, of: string) => { try { return await delivery!.lead?.(project); } catch (error) { trouble('wait-lead-unread', of, error); return undefined; } };
+		const seenUnmet = new Set<string>(), settled = new Set<string>(), lates = new Map<string, { target: string; link: string; owner?: string; rows: { w: Waiter; label: string }[] }>();
 		/** Each main in a circle hears of it once, and all of them who cuts it, so that neither both wait for the other nor both cut. */
 		function sayCircles() {
 			const standing = new Set<string>();
@@ -141,7 +148,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const dated = c.nodes.filter(n => n.until !== undefined && n.until > now), cut = c.cut.item ? `pool item ${c.cut.item}` : `#${c.cut.id}`;
 				const until = dated.length ? ` ${dated.map(n => n.item ? `Pool item ${n.item}` : `#${n.id} of main ${n.session!.slice(0, 8)}`).join(', ')} also has a date, so the circle loosens by itself on ${new Date(Math.min(...dated.map(n => n.until!))).toISOString().slice(0, 16)}Z at the earliest.` : '';
 				const heard = (main: string) => mark(`circle:${id}:${main}`) !== undefined || told.some(k => headOf(k.split(':')[2]!) === main && now - sent.marks[k]! < DAY);
-				if (c.nodes.every(n => n.parked)) {
+				if (c.cut.parked) { // so is everyone else who could cut it
 					const k = `circle:${id}:${cutter}`;
 					if (!heard(cutter!)) box.tower(workspaceOf(cutter!), { key: k, text: `waits in a circle among parked mains: ${circleText(c)}. Each waits for the next, so none is ever woken. Wake main ${cutter!.slice(0, 8)} and have it change the wait of its ${cut}.${until}`, done: stamp(k, now) }, now);
 					continue;
@@ -168,7 +175,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					? `${labels} ${has} waited on ${link} since ${day} UTC; ${who}. sb reminds no more. Ask where that work stands, then keep this wait, or set one that will end.`
 					: `${labels} of main ${target.slice(0, 8)} ${has} waited on ${link} since ${day} UTC; ${who}. Find out who has it, or have the wait changed.` };
 				if (to === 'waiter') { box.main(target, 'Waiter', '', note, now); continue; }
-				const folder = item?.project ?? d.cwdOf?.(target), lead = folder ? await delivery!.lead?.(item ? folder : poolKey(folder).project) : undefined;
+				const folder = item?.project ?? d.cwdOf?.(target), lead = folder ? await leadOf(item ? folder : poolKey(folder).project, target) : undefined;
 				if (lead && lead !== target && delivery!.live.has(lead) && (!item || mayRead(item, { id: lead }, lineage))) box.main(lead, 'Lead', '', note, now);
 				else box.tower(workspaceOf(target), note, now);
 			}
@@ -208,7 +215,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const text = `${label}:${w.until === undefined ? '' : ` time reached (${new Date(w.until).toISOString()}).`} Still waiting for approval; the item stays blocked.`;
 				delivery ??= await d.waitDelivery();
 				if (!delivery) return nudges.finish(false);
-				const lead = last(l, 'lead') === -Infinity ? await delivery.lead?.(w.item.project) : undefined, asked = last(l, 'approval') !== -Infinity, note = (role: string, done = stamp(k(role))) => ({ key: k(role), text, done });
+				const lead = last(l, 'lead') === -Infinity ? await leadOf(w.item.project, target) : undefined, asked = last(l, 'approval') !== -Infinity, note = (role: string, done = stamp(k(role))) => ({ key: k(role), text, done });
 				const reads = lead !== undefined && delivery.live.has(lead) && mayRead(w.item, { id: lead }, lineage);
 				if (w.session && !asked) box.main(target, 'Waiter', '', { ...note('approval', () => { stamp(k('approval'))(); stamp(k('landed'))(); if (reads && lead === target) stamp(k('lead'))(); }), quiet: true }, now);
 				if (last(l, 'lead') === -Infinity) {
@@ -223,6 +230,12 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const ends: { l: string; k: string; detail: string; state: Fact['state'] }[] = [];
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
+				if (!l.startsWith('time:') && !w.inferred && !f.unknown && !f.unmet) {
+					// The target is there: a dead end told before is over. The end of one that is open again still counts as told for a wait that stood all along; a wait set after that word has its own end to come.
+					settled.add(`${task}:${l}`);
+					const over = ['unmet', ...(f.knownOpen && !held ? ['landed', 'dropped', 'returned'] : [])], set = w.since?.[l] ?? -Infinity;
+					for (const s of aliases) for (const state of over) { const k = key(s, l, state), at = sent.marks[k]; if (at !== undefined && (state === 'unmet' || set > at)) { delete sent.marks[k]; dirty = true; } }
+				}
 				if (f.state === 'open') {
 					const open = !landed(l), nudge = open && nudges.due(w, l);
 					if (nudge) {
@@ -259,7 +272,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 					continue;
 				}
 				if (l.startsWith('time:')) {
-					const reachedAt = `ime reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : w.item ? '' : ` ${w.links.length > 1 ? 'Its links have not all ended' : 'The date says nothing of what it waits for'}: look where that stands, then go on or set a new wait.`}`;
+					const reachedAt = `ime reached (${new Date(w.until!).toISOString()}).${w.item ? '' : w.links.length === 1 ? ' If it waits for anything besides this date, look where that stands first; then go on or set a new wait.' : !all ? ' Its links have not all ended: look where that stands, then go on or set a new wait.'
+						: w.inferred ? ` Its words name ${w.links.filter(x => !x.startsWith('time:')).join(', ')}, which landed: if that is all it waits for, clear the wait on #${w.id}.` : ` All links reached; clear the wait on #${w.id}.`}`;
 					say(k, `: t${reachedAt}`, false, ` T${reachedAt}`);
 				} else ends.push({ l, k, state: f.state, detail: f.detail ?? `: ${f.state}` });
 			}
@@ -274,7 +288,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			/** Nothing here can end the link. A file that did not read is no such answer (waitresolve.ts), and a thing nobody knows yet has a day to turn up. */
 			function cannotEnd(l: string, { why, sure }: NonNullable<Fact['unmet']>) {
 				const k = `unmet:${target}:${task}:${l}`, since = Math.min(...Object.entries(sent.marks).flatMap(([x, at]) => x.startsWith('unmet:') && x.endsWith(`:${task}:${l}`) && headOf(x.split(':')[1]!) === target ? [at] : []), Infinity);
-				seenUnmet.add(k);
+				seenUnmet.add(k); settled.add(`${task}:${l}`);
 				if (sent.marks[k] === undefined) { sent.marks[k] = Math.min(since, now); dirty = true; }
 				const told = last(l, 'unmet');
 				if (since === Infinity || now - since < (sure ? HOUR : DAY) || (told !== -Infinity && !unheard(l, 'unmet', told))) return;
@@ -303,13 +317,13 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		for (const group of lates.values()) await sayLate(group);
 		if (periodic) sayCircles();
 		for (const r of nudges.lines()) box.main(headOf(r.owner), 'Owner', '', { key: r.key, text: `work is waiting on ${r.link}. Please check its progress; nothing to answer, its waiter is told when it ends.`, done: r.done }, now);
-		// A target that turned up, or a wait that went, starts anew when it is missed again.
-		if (periodic) for (const k of Object.keys(sent.marks)) if (k.startsWith('unmet:') && !seenUnmet.has(k)) { delete sent.marks[k]; dirty = true; }
+		// A target that turned up starts anew when it is missed again. A wait that no main has now may be on its way to the next one.
+		if (periodic) for (const [k, at] of Object.entries(sent.marks)) if (k.startsWith('unmet:') && !seenUnmet.has(k) && (settled.has(k.split(':').slice(2).join(':')) || now - at >= 2 * DAY)) { delete sent.marks[k]; dirty = true; }
 		if (dirty) await sent.save();
 		if (!box.empty) {
 			delivery ??= await d.waitDelivery();
 			if (!delivery) return nudges.finish(false);
-			await box.flush(delivery, () => sent.save());
+			await box.flush(delivery, () => sent.save(), (to, error) => trouble('wait-told-not', to, error));
 		}
 		await nudges.finish(periodic);
 	};
