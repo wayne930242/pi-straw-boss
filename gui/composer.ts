@@ -259,6 +259,8 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 	const which = (body: Record<string, unknown>) => post("commands", body), row = o.commands?.row ? mountCommands({ ask: which, press: (c) => pressed(c) }) : undefined, cmds = row ?? (o.commands && offeredBy(which));
 	const form = h("form", { class: "composer" }, h("i", { class: "deco", "data-slot": "composer-edge", "aria-hidden": "true" }), menu, h("div", { class: "cmp-row" }, attach, row?.slash, picker, box, h("div", { class: "cmp-acts" }, shut, send, follow, stop)), row?.row, h("div", { class: "cmp-foot" }, note), bar, activity, row?.list);
 	if (o.target) form.querySelector(".cmp-row")!.prepend(o.target.button);
+	// ADE on a phone hides / over an empty box without the focus (adetalk.css) and moves ＋: a press that took the focus first would find neither there.
+	for (const b of [attach, row?.slash]) if (b) b.onpointerdown = (e) => e.preventDefault();
 	root.replaceChildren(form);
 	let unit: Unit = { name: "", control: false, live: false, mark: "unknown", online: false }, busy = false, asking = false;
 	const gone = () => !form.isConnected || held.has(key); // what an answer says belongs to the composer after this one
