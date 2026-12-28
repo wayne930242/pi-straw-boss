@@ -405,7 +405,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { dis
 	/* A header's notices hang by their button (render.ts `hang`), which a sheet does not. */
 	html[data-mode="ade"] .psheet[popover] { top: auto !important; left: 0 !important; }
 	html[data-mode="ade"] .psheet-veil { position: fixed; z-index: 29; inset: 0 0 var(--ade-bar); background: var(--scrim); }
-	html[data-mode="ade"] body:not([data-route="settings"]) :is(.drawer.on, :is(.ade-sheet, .cmd-list, .tcard, .dialog):not([hidden], [data-aside]), .dossier.full, dialog[open]:not([data-aside]), [popover]:popover-open) + .psheet-veil, html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) + .psheet-veil, html[data-mode="ade"] body:not([data-route="settings"]) .target-veil > .psheet-veil { display: block !important; }
+	html[data-mode="ade"] body:not([data-route="settings"]) :is(.drawer.on, :is(.ade-sheet, .cmd-list, .tcard, .dialog):not([hidden], [data-aside]), .dossier.full, dialog[open]:not([data-aside]), [popover]:popover-open, .tiles:has(.tile)) + .psheet-veil, html[data-mode="ade"] body:not([data-route="settings"]) .target-veil > .psheet-veil { display: block !important; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles.psheet.psheet:not(:has(.tile)) { display: none; }
 	html[data-mode="ade"] .target-veil { inset: 0 0 var(--ade-bar); padding: 0; background: none; }
 	/* With the keyboard up the bar is gone, and a sheet ends at the keyboard. */
