@@ -68,6 +68,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		get cardsElsewhere() { return cardsElsewhere; },
 		get locate() { return locate; },
 		get lose() { return lose; },
+		get untab() { return untab; },
 		get register() { return register; },
 		get prove() { return prove; },
 		get herdrChanged() { return herdrChanged; },
@@ -101,7 +102,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 	const { release, publish, register, retryWaits, dropWaits, answeredWait, keptWait } = createTowerIdentity(core);
-	const { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
+	const { proven, renew, stow, unstow, untab, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------

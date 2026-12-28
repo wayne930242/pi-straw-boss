@@ -101,7 +101,7 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		}
 	};
 
-	/** The boss closed the tower, or its tab is gone: the identity leaves, the marks go, `sb_tower_quit` records how many members the base had, and the record goes. The queue stays. A new service holds back rows older than 24 h for the local owner. */
+	/** The boss closed the tower, its workspace is gone, or a stranger holds its ids (a tab that is gone ends no tower: `untab`): the identity leaves, the marks go, `sb_tower_quit` records how many members the base had, and the record goes. The queue stays. A new service holds back rows older than 24 h for the local owner. */
 	const lose = async (l: Live, why: string, stranger = false) => {
 		// A look of this service that is waiting on Herdr stops at its next question: it types nothing after the service is gone.
 		voidSeat(l);
@@ -192,7 +192,10 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		}
 	};
 
-	/** One look at every service's tab. A tab that is gone ends its service, except in the minute after a Herdr restart (or this server's start), when it is looked for again. */
+	/**
+	 * One look at every service's tab. A tab that is gone takes the service's pane, never the service (`untab`): a tower that ends turns its workspace's mains into chatters. In the minute after a Herdr restart (or this
+	 * server's start) it is looked for again first. The record may move while Herdr answers (the idle close, a pane made again): what was asked of the old one says nothing of the new one, and the next look decides.
+	 */
 	const reconcile = async () => {
 		let all: Workspace[];
 		try {
@@ -209,20 +212,20 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 				if (!recovering && !all.some((w) => w.workspace_id === l.record.workspace)) await lose(l, "its workspace is gone");
 				continue;
 			}
+			const record = l.record;
 			let found: Pane | undefined;
 			try {
 				found = all.some((w) => w.workspace_id === l.record.workspace) ? await locate(l, recovering) : undefined;
 			} catch {
 				continue; // a pane or tab list that failed is unknown, not a tab that is gone
 			}
-			// Headless runs: a viewer that ended closed its pane (`exec`), and the service goes on with no tab (f_close=view); only a gone workspace ends it.
-			if (!found && headless() && !isHeadL(l) && !recovering && all.some((w) => w.workspace_id === l.record.workspace)) {
-				await untab(l);
-				continue;
-			}
+			if (l.stopped || services.get(record.workspace) !== l || l.record !== record) continue;
 			if (!found) {
+				if (recovering) continue;
 				// A service not seated on this Herdr is lost as a stranger's workspace unless it still carries the label of the one the service made: the id may name the boss's own workspace of a lost session (RVSEAT6-F006).
-				if (!recovering) await lose(l, "its tab is gone", !l.seated && all.find((w) => w.workspace_id === l.record.workspace)?.label !== l.record.label);
+				const ws = all.find((w) => w.workspace_id === record.workspace), own = l.seated || ws?.label === record.label;
+				if (ws && !isHeadL(l) && (own || headless())) await untab(l, record);
+				else await lose(l, "its tab is gone", !own);
 				continue;
 			}
 			// After a Herdr came back the ids prove nothing: the pane under the recorded id must be in a tab the service made (`seatGate`), else it is a stranger's (a lost session's counters named the boss's own workspace).
@@ -264,13 +267,17 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		log.line("tower-unstow-failed", { workspace: kept.workspace });
 		core.hub.runs.poke(kept.workspace);
 	};
-	/** Headless runs: the service's viewer pane is gone, and the service goes on with no tab. The identity registers again with no pane, as after a move (`tower-found`). */
-	const untab = async (l: Live) => {
-		if (l.stopped || services.get(l.record.workspace) !== l) return;
-		l.record = { ...l.record, pane: "", tab: "" };
+	/** The service's pane is gone, and the service goes on with no tab, as after an idle close (towerstow.ts): the next run, card or ensure-tower opens it again. The identity registers again with no pane, as after a move (`tower-found`). `was`: the record whose pane was not found; one that moved meanwhile is left. */
+	const untab = async (l: Live, was: ServiceRecord) => {
+		if (l.stopped || services.get(was.workspace) !== l || l.record !== was) return;
+		const wait = stow.lost(was.workspace);
+		l.record = { ...was, pane: "", tab: "" };
 		writeService(slot, l.record);
-		log.line("tower-untabbed", { workspace: l.record.workspace });
-		if (l.client) await core.hub.release(l).then(() => services.set(l.record.workspace, core.hub.adopt(l.record, false, true)));
+		log.line("tower-untabbed", { workspace: was.workspace, pane: was.pane, ...(wait ? { againIn: wait } : {}) });
+		if (l.client) await core.hub.release(l).then(() => services.set(was.workspace, core.hub.adopt(l.record, false, true)));
+		// The tab still stands with a pane of the boss's or of an ally run in it: it is no longer the tower's, and its glyph would say so after a Herdr restart.
+		const left = (await tabs(run, was.workspace).catch(() => [])).find((x) => x.tab_id === was.tab && x.label === TOWER_LABEL);
+		if (left) await run(["tab", "rename", left.tab_id, FORMER_LABEL]).catch(() => {});
 	};
 	const look = () => (core.n.looking = core.n.looking.then(metered(core.o.meter, "tower-look", reconcile)).catch((cause: Error) => error("reconcile", cause.message)));
 	/** The service moves to another record (its pane closed or made between runs, a viewer made): written, its identity registered again with it, and the standing pane's state begun anew. `fresh`: the pane was just made. */
@@ -278,5 +285,5 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 	const stow = createStow<Live>({ meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await core.hub.publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
 		headless, attended: () => !core.o.unattended?.(), status: (ws) => core.hub.runs.status(ws), queued: (ws) => core.hub.runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => core.hub.runs.startsWithin(ws, ms), cards: (l) => core.hub.cardsFor(l), prompt: (ws) => core.hub.standing.here(ws), reseat, lose });
-	return { proven, renew, stow, unstow, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };
+	return { proven, renew, stow, unstow, untab, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };
 }

@@ -21,8 +21,10 @@ export interface StowTimers {
 	intervalMs: number;
 	/** How long nothing may have kept the pane before it closes: a burst of events, or a milestone's 30 s wait, reuses it. */
 	idleMs: number;
+	/** A tab lost within this long of being made is not made again for as long: a shell that cannot start gets a tab a minute, not one after the other. */
+	againMs: number;
 }
-export const STOW: StowTimers = { intervalMs: 3000, idleMs: 30_000 };
+export const STOW: StowTimers = { intervalMs: 3000, idleMs: 30_000, againMs: 60_000 };
 
 /** Why a standing pane stays. */
 export type Keep = "head" | "unready" | "cards" | "run" | "held" | "queued" | "soon" | "recent" | "gone" | "agent" | "tab" | "last" | "parked" | "prompt" | "draft" | "program" | "unknown";
@@ -154,6 +156,10 @@ export function createStow<L>(o: StowPort<L>) {
 	/** Since when nothing kept each workspace's pane (the clock starts again with every reason that means work), and the pane-side reason last logged. */
 	const since = new Map<string, { pane: string; at: number }>(), said = new Map<string, Keep>();
 	const opening = new Map<string, Promise<L | undefined>>();
+	/** When each workspace's tab was last made here, and the time before which a run, an ally run or a card makes none (`lost`). */
+	const madeAt = new Map<string, number>(), barred = new Map<string, number>();
+	/** The close under way: a tab made before it has written its record would be left out of `service.json`. */
+	let closing: Promise<void> | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined, looking: Promise<void> = Promise.resolve(), stopped = false;
 	const error = (code: string, text: string) => log.line("error", { code, text: text.slice(0, 300) });
 	const readProcesses = processReader(o);
@@ -197,7 +203,9 @@ export function createStow<L>(o: StowPort<L>) {
 				if (seat === "open") await o.seat(l);
 				else if (seat === "stranger" && !o.recovering()) return void (await o.lose(l, "its workspace carries another label after a Herdr restart", true));
 			}
-			if (o.ready(l) && o.cards(l) > 0) await open(ws, "cards");
+			const cards = o.cards(l) > 0;
+			// What waited out a bar (`lost`) gets its tab here: its wake was spent when it came.
+			if (o.ready(l) && (cards || (barred.has(ws) && o.queued(ws) > 0))) await open(ws, cards ? "cards" : "run");
 			return;
 		}
 		const at = o.now();
@@ -217,7 +225,7 @@ export function createStow<L>(o: StowPort<L>) {
 		}
 		// Asked again after the reads: an event, a card, or a run that came meanwhile keeps the pane.
 		if (stopped || o.current(ws) !== l || o.record(l) !== record || !idleOf(l, o.now()).stow || o.prompt(ws)?.draft) return;
-		await close(l, record);
+		await (closing = close(l, record)).finally(() => (closing = undefined));
 	};
 	const look = () => (looking = looking.then(metered(o.meter, "tower-stow", async () => {
 		for (const l of o.list()) {
@@ -229,8 +237,9 @@ export function createStow<L>(o: StowPort<L>) {
 	/** Makes the tab of a tower with no pane again, as the first open made it (the tower glyph, first, the pane marked `sb_role=tower`), and seats the service in it. Undefined when the workspace proved a stranger's and the service ended. */
 	const open = (workspace: string, why: "run" | "ally" | "cards" | "ensure"): Promise<L | undefined> => {
 		const pending = opening.get(workspace) ?? (async () => {
+			await closing;
 			const l = o.current(workspace);
-			if (!l || o.record(l).pane) return l;
+			if (!l || o.record(l).pane || (why !== "ensure" && o.now() < (barred.get(workspace) ?? 0))) return l;
 			const record = o.record(l), target = (await workspaces(run)).find((w) => w.workspace_id === workspace);
 			const verdict = seatOpen({ seated: o.seated(l), label: target?.label, record: record.label });
 			if (verdict === "gone") throw new Error(`the workspace of ${record.id} is gone`);
@@ -240,6 +249,8 @@ export function createStow<L>(o: StowPort<L>) {
 			try {
 				const dir = record.cwd ?? target!.worktree?.checkout_path ?? o.stateDir;
 				made = await createTab(run, workspace, dir, [], TOWER_LABEL);
+				madeAt.set(workspace, o.now());
+				barred.delete(workspace);
 				if (o.current(workspace) !== l) throw new Error("the service ended while its tab was made");
 				await report(run, "pane", made.paneId, { sb_role: "tower" });
 				await o.api("tab.move", { tab_id: made.tabId, insert_index: 0 }).catch((cause: Error) => error("tab-move", cause.message));
@@ -259,6 +270,12 @@ export function createStow<L>(o: StowPort<L>) {
 	return {
 		look,
 		open,
+		/** The service's tab is gone without this look closing it (towerseat.ts `untab`). One that was made less than `againMs` ago is not made again for as long, but for an ensure-tower. Returns the seconds of that wait, 0 for none. */
+		lost(workspace: string): number {
+			const at = o.now(), again = at - (madeAt.get(workspace) ?? -Infinity) < t.againMs;
+			if (again) barred.set(workspace, at + t.againMs);
+			return again ? Math.ceil(t.againMs / 1000) : 0;
+		},
 		/** Whether the tower with no pane gets its tab again before a run starts (`reopenGate`). */
 		wants,
 		start() {

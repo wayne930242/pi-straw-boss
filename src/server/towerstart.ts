@@ -54,8 +54,8 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 				await sleep(core.o.residentMs ?? RESIDENT_MS);
 			}
 			if (l.stopped || core.n.stopped) return;
-			// The resident closed its pane when it quit, and with it its tab: nothing is left to stand in.
-			if (waited && (await core.hub.locate(l, true).then((p) => !p, () => false))) return void (await core.hub.lose(l, "the resident tower closed its tab"));
+			// The resident closed its pane when it quit, and with it its tab: nothing is left to stand in. A tower that had no pane had none to lose: it waited for a read that failed.
+			if (waited && record.pane && (await core.hub.locate(l, true).then((p) => !p, () => false))) return void (await core.hub.lose(l, "the resident tower closed its tab"));
 			l.state = "registering";
 			if (!(await core.hub.register(l))) return;
 			l.state = "live";
@@ -249,7 +249,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		if (existing && !existing.stopped && tabless(existing) && !hint && !claim) { const l = await core.hub.stow.open(ws, "ensure"); if (l) return (await Promise.race([l.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]), answer(l, false)); }
 		if (existing && !existing.stopped) {
 			// A pane list that fails is unknown: the ask fails, the service stays.
-			const here = await core.hub.locate(existing, false);
+			const record = existing.record, here = await core.hub.locate(existing, false);
 			// A pane under the recorded id that is a stranger's (a lost session's reused id) is no tower: the service ends and a tower is made anew.
 			const stranger = here && !existing.seated && (await core.hub.prove(existing, here)) === "stranger";
 			if (here && !stranger) {
@@ -259,6 +259,11 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 			}
 			// No tab is no proof of whose workspace it is: an unseated service writes to it only while it still carries the label the service made (RVSEAT6-F006).
 			const foreign = stranger || (!existing.seated && (await workspaces(run).catch(() => [])).find((w) => w.workspace_id === ws)?.label !== existing.record.label);
+			// Its own tab is lost: the tower stands, and gets a tab again. Ended and made anew, it would turn the workspace's mains into chatters in between.
+			if (!foreign && !hint && !claim) {
+				await core.hub.untab(existing, record);
+				return openFor(target, hint, cwd, handedBy, claim, view);
+			}
 			await core.hub.lose(existing, stranger ? "its workspace now holds another tab under the ids it made" : "its tab is gone", Boolean(foreign));
 		}
 		// A resident tower of an older build keeps its workspace; it is the tower until it leaves.

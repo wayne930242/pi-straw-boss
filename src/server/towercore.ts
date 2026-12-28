@@ -49,6 +49,7 @@ export interface TowersHub {
 	renew: (l: Live, runId: string) => Promise<string | undefined>;
 	stow: ReturnType<typeof createStow<Live>>;
 	unstow: (l: Live) => void;
+	untab: (l: Live, record: ServiceRecord) => Promise<void>;
 	workerEnds: ReturnType<typeof workerEndsOf>;
 	gate: ReturnType<typeof createGate>;
 	residentOf: (l: Live) => Promise<string | undefined>;
