@@ -19,18 +19,20 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 			continue;
 		}
 		// pi-intercom rejects a different payload under a replayed id. Freeze even the welcome and hold line before sending.
-		let pending = parkedDelivery?.since === since ? parkedDelivery.pending : undefined;
+		// Per opening: a text written for a pi that closed before it took it is out of date.
+		const { joinedAt: opened } = record.park;
+		let pending = parkedDelivery?.since === since && parkedDelivery.opened === opened ? parkedDelivery.pending : undefined;
 		if (!pending) {
 			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
 			pending = { text: n ? keptText(batch) : parkWelcome({ ...row, record: { ...record, file } }, batch, now(), held && heldLine(holderName(held))), count: batch.length };
-			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, batches: n, pending }; });
+			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, opened, batches: n, pending }; });
 		}
 		const { text, count } = pending;
-		const result = await send(session, text, `park-${keyOf(file)}-${since}-${n}`);
+		const result = await send(session, text, `park-${keyOf(file)}-${since}-${n}${opened === undefined ? '' : `-${opened}`}`);
 		if (result.status !== 'sent') throw new Error(`The reopened main did not take its message: ${result.detail ?? result.status}`);
 		updateLedger(dir, file, now(), ledger => {
 			for (const m of ledger.missed.splice(0, count)) if (m.dlv) keptReceipt(dir, session, m.dlv, m.text, now());
-			ledger.parkedDelivery = { since, batches: n + 1 };
+			ledger.parkedDelivery = { since, opened, batches: n + 1 };
 		});
 	}
 }

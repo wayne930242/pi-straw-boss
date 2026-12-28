@@ -7,7 +7,8 @@ import { homedir, tmpdir } from 'node:os';
 import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
 import { attachLedger } from './ledger-fake.ts';
-import { loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
+import { changePark, loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
+import { wakeAway } from '../src/away.ts';
 import { deliverPark } from '../src/parkdelivery.ts';
 import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
@@ -17,7 +18,7 @@ import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
 import { claimOp } from '@weihung1017/work-store/rules';
-import { BY_HAND, conversation, parkRequest, waiting, WELCOME } from '../src/waitparking.ts';
+import { BOSS, BY_HAND, conversation, parkRequest, waiting, WELCOME } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 import { awayCommand } from '../src/parkboard.ts';
@@ -173,6 +174,52 @@ test('the reopened session notes when it joined, and its welcome counts no loop 
 	assert.equal(loadRecord(w.role)?.park?.joinedAt, at - 30_000); w.clock.now = at + 60_000;
 	await deliverPark(w.dir, { record, session: id, file: w.file, verdict: { state: 'live', reason: '' } }, async (_to, text) => (texts.push(text), { status: 'sent' }), () => w.clock.now);
 	assert.match(texts[0]!, /still to come will wake you.*1 \(/); assert.doesNotMatch(texts[0]!, /One-shot/);
+});
+/** Parks by itself for a one-shot loop at `at`. `open` starts pi on its file again (`gap`: how long its own Herdr takes to answer before it is a main); `deliver` is the server's try to hand it its message. */
+async function parkedFor(at: number) {
+	const w = await rig('timer', 6), texts: string[] = [], ids: string[] = []; loopFile([loop(at)]); assert.equal(await w.parks(10), true); await w.a.stop('quit');
+	const open = async (n: number, { gap = 0, pane = `wA:p2${n}`, reason = 'startup' } = {}) => {
+		if (!world.herdr.panes.some(p => p.pane_id === pane)) { world.herdr.addTab(pane.replace('p', 't'), `again ${n}`); world.herdr.addPane(pane, pane.replace('p', 't')); }
+		const run = world.herdr.runFor(pane) as (...a: unknown[]) => Promise<string>; let slow = gap;
+		const b = world.agent({ id, name: 'Release watch', pane, tab: pane.replace('p', 't'), ui: true, deps: { now: () => w.clock.now, run: ((...a: unknown[]) => { w.clock.now += slow; slow = 0; return run(...a); }) as never } });
+		b.file = w.file; b.cwd = w.cwd; await b.fire('session_start', { reason }); await world.quiet(); await b.call('boss_promote'); return b;
+	};
+	const deliver = (status: string) => deliverPark(w.dir, { record: loadRecord(w.role)! as RoleRecord & { file: string }, session: id, file: w.file, verdict: { state: 'live', reason: '' } }, async (_to, text, mail) => (texts.push(text), ids.push(mail), { status }), () => w.clock.now);
+	return { w, open, deliver, texts, ids };
+}
+for (const pane of ['another pane', 'the same pane']) test(`a first reopening that closed before its message arrived, then one after the loop's minute, in ${pane}: that welcome hands the round over`, async () => {
+	const at = minuteOf(Date.now() + 3 * hour), { w, open, deliver, texts, ids } = await parkedFor(at), seat = pane === 'the same pane' ? { pane: 'wA:p21' } : {};
+	w.clock.now = at - 4 * 60_000; const b = await open(1); await assert.rejects(deliver('failed')); await assert.rejects(deliver('failed'));
+	assert.equal(texts[1], texts[0], 'one opening, one text: the broker refuses another under the same id'); assert.equal(ids[1], ids[0]); await b.stop('quit');
+	w.clock.now = at + 10 * 60_000; await open(2, seat); await deliver('sent');
+	assert.match(texts.at(-1)!, /One-shot loops never fire.*1 \(/); assert.notEqual(ids.at(-1), ids[0]);
+});
+test('the minute passes while pi starts: its loops were armed before, so the welcome hands nothing over', async () => {
+	const at = minuteOf(Date.now() + 3 * hour), { w, open, deliver, texts } = await parkedFor(at);
+	w.clock.now = at - 10_000; await open(1, { gap: 30_000 }); assert.ok(w.clock.now > at); await deliver('sent');
+	assert.doesNotMatch(texts.at(-1)!, /One-shot loops never fire/); assert.match(texts.at(-1)!, /still to come/);
+});
+test('a reload before the message arrives moves no loop to the missed ones: the running pi has fired it', async () => {
+	const at = minuteOf(Date.now() + 3 * hour), { w, open, deliver, texts } = await parkedFor(at);
+	w.clock.now = at - 60_000; const b = await open(1); await b.stop('reload'); w.clock.now = at + 60_000; await open(1, { reason: 'reload' }); await deliver('sent');
+	assert.equal(loadRecord(w.role)?.park, undefined); assert.doesNotMatch(texts.at(-1)!, /One-shot loops never fire/);
+});
+test('both reopenings failed and he wakes it hours later: the welcome is written anew, with his hand and the missed loop', async () => {
+	const at = minuteOf(Date.now() + 3 * hour), { w, open, deliver, texts } = await parkedFor(at);
+	for (const n of [1, 2]) { w.clock.now = at - (5 - n) * 60_000; const b = await open(n); await assert.rejects(deliver('failed')); await b.stop('quit'); }
+	changePark(w.dir, w.file, loadRecord(w.role)!.ended!.at, p => ({ ...p, failed: 'It did not take its message', failures: 2 })); w.clock.now = at + 3 * hour; wakeAway(w.dir, id, { by: BOSS }, w.clock.now);
+	await open(3); await deliver('sent'); assert.match(texts.at(-1)!, /The boss opened it by hand/); assert.match(texts.at(-1)!, /One-shot loops never fire.*1 \(/);
+});
+/** What reaches a tab between sb's order to quit and the end of its pi, as it parks by itself. */
+for (const how of ['draft', 'typed', 'extension', 'another agent'] as const) test(`what reaches a tab after parking asked it to quit is kept under its own name and wakes it: ${how}`, async () => {
+	const w = await rig('timer', 6), ctx = w.a['ctx'] as { shutdown(): void }, quit = ctx.shutdown, words = how === 'another agent' ? '[straw net from=worker kind=call_peer] The build is red.' : 'words at the last second';
+	ctx.shutdown = () => void (async () => {
+		if (how === 'draft') Object.assign(w.a.ui, { getEditorText: () => words });
+		else for (const h of w.a['handlers'].get('input') ?? []) await h({ type: 'input', text: words, source: how === 'extension' ? 'extension' : 'interactive' }, w.a['ctx']);
+		quit();
+	})();
+	await w.parks(10); await w.a.stop('quit');
+	assert.deepEqual(readLedger(w.dir, w.file).missed.map(m => [m.from, m.text]), [[how === 'draft' ? 'a draft the boss had not sent' : how === 'typed' ? BOSS : 'input during shutdown', words]]); assert.ok(loadRecord(w.role)?.park?.wake);
 });
 test('a loop on an event, one without a time, an unreadable file or a loop of another session keeps the tab', async () => {
 	const at = Date.now() + 3 * hour, event = { trigger: { type: 'event', source: 'ready' } };

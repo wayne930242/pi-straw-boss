@@ -131,6 +131,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		const { file, ended } = hit.parked;
 		const kept = changePark(dir, file, ended.at, p => {
 			already = !!p.wake && !p.failed;
+			if (already && reason === BY_HAND && !p.wake!.endsWith(BY_HAND)) p = { ...p, wake: `${p.wake} ${BY_HAND}` }; // the first cause stays; his press counts as his input
 			note(file);
 			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, unmet: undefined, failed: undefined, told: undefined, failures: 0 };
 		});

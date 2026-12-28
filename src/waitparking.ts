@@ -20,7 +20,7 @@ export interface Parked {
 	/** Its time loops as they stood when it closed. */ loops?: DatedLoop[];
 	/** When its wake was asked for, or fell due. */ wakeAt?: number;
 	/** A due wake is held back because memory is critically short. */ critical?: true;
-	/** When the reopened session joined: from then on its loops fire by themselves. */ joinedAt?: number;
+	/** When the pi that has it open now started: from then on its loops fire by themselves. */ joinedAt?: number;
 	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
 	/** Its wake names a wait that can no longer be met. */ unmet?: true;
 	/** When this finished tab had wrapped by itself: it is opened again, not resumed from a wait. */ closed?: number;

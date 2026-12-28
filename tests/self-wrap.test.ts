@@ -118,6 +118,19 @@ for (const how of ['typed', 'mail', 'a turn', 'editor', 'typed, and the pane is 
 	assert.deepEqual(readLedger(w.stateDir, a.file!).missed.map(m => m.text), how.startsWith('typed') || how === 'editor' ? [words] : []);
 	if (how.startsWith('typed')) assert.match(JSON.stringify(handled), /handled/);
 });
+for (const how of ['an extension', 'another agent']) test(`a line of ${how} that comes as the finished tab quits does not carry the boss's name`, async () => {
+	const a = await rig(() => story()), ctx = a['ctx'] as { shutdown(): void }, quit = ctx.shutdown, text = how === 'an extension' ? 'New intercom message above.' : '[straw net from=worker kind=call_peer] The build is red.'; writeFileSync(a.file!, '');
+	ctx.shutdown = () => void (async () => { for (const h of a['handlers'].get('input') ?? []) await h({ type: 'input', text, source: how === 'an extension' ? 'extension' : 'interactive' }, a['ctx']); quit(); })();
+	await w.look(10); for (let i = 0; i < 400 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5)); await a.stop('quit');
+	assert.deepEqual(readLedger(w.stateDir, a.file!).missed.map(m => [m.from, m.text]), [['input during shutdown', text]]);
+});
+test('late words open the finished tab again also while a car of it still rides', async () => {
+	const a = await rig(() => story()), reply = w.carReply!, ctx = a['ctx'] as { shutdown(): void }, quit = ctx.shutdown; writeFileSync(a.file!, '');
+	w.carReply = async r => r.cmd === 'cars-rows' ? { ok: true, rows: [], receipts: [{ id: 'c1', app: 'web', head: 'aabbccd', ticket: 'T-1', landed: false }] } : reply(r);
+	ctx.shutdown = () => void (async () => { for (const h of a['handlers'].get('input') ?? []) await h({ type: 'input', text: 'One more thing', source: 'interactive' }, a['ctx']); quit(); })();
+	await w.look(10); for (let i = 0; i < 400 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5)); await a.stop('quit');
+	assert.deepEqual(parkedRoles(w.stateDir).map(r => r.park.session), ['main']);
+});
 test('an ordinary quit of a self-wrap opens nothing again', async () => {
 	const a = await rig(() => story()); await w.look(10); for (let i = 0; i < 400 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
 	await a.stop('quit'); assert.equal(closedTabs(w.stateDir, w.now).length, 1); assert.deepEqual(parkedRoles(w.stateDir), []);

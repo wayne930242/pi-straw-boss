@@ -191,7 +191,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					const file = path(s.file), temp = `${file}.${process.pid}.tmp`, at = cfg.now();
 					// A revive that fails after pi has joined must not consume the wait. Its server clears it after the first message is accepted.
 					const prior = role === 'main' ? load(file, true) : undefined;
-					const resuming = prior?.park && prior.file === s.file ? { park: { ...prior.park, joined: true, joinedAt: prior.park.joinedAt ?? at }, ended: prior.ended } : {};
+					const resuming = prior?.park && prior.file === s.file ? { park: { ...prior.park, joined: true, joinedAt: s.startedAt ?? prior.park.joinedAt ?? at }, ended: prior.ended } : {};
 					writeFileSync(temp, JSON.stringify({ ...resuming, role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
 					renameSync(temp, file);
 				} catch (error) {
@@ -275,7 +275,8 @@ export function reopenRole(dir: string, role: RoleRecord & { file: string }, at:
 	mkdirSync(rolesDir(dir), { recursive: true, mode: 0o700 });
 	return sideLock(rolesDir(dir), keyOf(role.file), () => {
 		const path = recordPath(dir, role.file), temp = `${path}.${process.pid}.tmp`;
-		if (loadRecord(path)) return false;
+		const held = loadRecord(path);
+		if (held && held.ended?.reason !== 'handed-over-car') return false; // one kept for its riding car alone is closed
 		writeFileSync(temp, JSON.stringify({ ...role, at, ended: { reason: 'parked', at }, park } satisfies RoleRecord), { mode: 0o600 });
 		renameSync(temp, path);
 		return true;
