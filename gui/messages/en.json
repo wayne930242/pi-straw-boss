@@ -266,6 +266,8 @@
 	"ade_why_line": "No. {n} in line",
 	"ade_why_line_full": "No. {n} in line: {line}",
 	"ade_badge_place": "#{n}",
+	"ade_put_late": "Late",
+	"refuse_closing": "This tab is closing, so nothing was sent. Your words are kept.",
 	"ade_put_room": "Waits for room",
 	"ade_put_closed": "Closed by itself",
 	"ade_why_queue": "In line",

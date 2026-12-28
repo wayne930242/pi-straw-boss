@@ -9,7 +9,7 @@ import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
 import { putAway, wakeFoot } from "../gui/adeaway.ts";
 import { putFacts, stateOf, waitsOf } from "../gui/adestate.ts";
-import { barOf } from "../gui/composer.ts";
+import { barOf, draftOf, joinDraft } from "../gui/composer.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
 import { m } from "../gui/sentences.ts";
@@ -632,6 +632,14 @@ test("one put away that somebody must act on stands in 要你處理: it could no
 	assert.equal(got.top[1]!.full, m.board_park_failed({ error: "no pane", command: "pi --session x" }));
 });
 
+test("one that should have been opened again says that it is late: just past its time in the fold, long past it above, and with no memory left why nothing opens", () => {
+	const late = m.board_park_overdue({ time: whenOf(NOW - MIN, NOW) }), row = (session: string, o: Partial<Away["rows"][number]> = {}) => asleep(session, { until: NOW - MIN, overdue: NOW - MIN, ...o });
+	const net = known({ bases: [], away: away({ rows: [row("a")], needs: [row("b", { state: "overdue", status: "wake" }), row("c", { state: "overdue", critical: true }), row("d", { state: "overdue", need: "Which date?" })] }) });
+	const got = listed(net, { at: NOW, flips: new Set(["z:away"]) });
+	assert.deepEqual(got.top.map((l) => [l.name, l.state, l.say, l.told]), [["d", "need", m.ade_word_need(), "Which date?"], ["b", "stopped", m.ade_put_late(), late], ["c", "stopped", m.ade_put_late(), `${late} ${m.board_park_critical()}`]]);
+	assert.deepEqual(got.rows.slice(2).map((l) => [l.name, l.state, l.say, l.full]), [["a", "wake", m.ade_put_late(), `the a · ${late}`]], "never a time that has passed as one to come");
+});
+
 test("a tower's card that one put away raised is its row, once, with the question", () => {
 	const wait = { id: "W1", text: "Which date?", from: "c", raiser: "c", at: NOW - 5 * MIN } as never;
 	const net = known({ bases: [base("harbor", [unit("queue", "working")], { tower: { ...unit("tower"), role: "tower", service: { state: "asleep", localRuns: [], allyRuns: [], memory: { bossWaits: [wait] } } } as never })], away: away({ needs: [asleep("c", { state: "boss", need: "W1 · Which date?" })] }) });
@@ -642,14 +650,17 @@ test("a tower's card that one put away raised is its row, once, with the questio
 test("the foot of one put away says what it waits for and wakes it once, with the words he typed; a refusal is said and lets him press again", async () => {
 	const sent: unknown[] = [], answers = [{ ok: false, status: 409, body: { reason: "is open again" } }, { ok: true, status: 200, body: {} }], post = async (path: string, body: unknown) => (sent.push([path, body]), answers.shift()!);
 	const net = known({ bases: [], away: away({ rows: [asleep("report")], closed: [ended("copy")] }) }), foot = () => wakeFoot(putAway(net, "report")!, { live: true, at: NOW, post }) as unknown as typeof page.body;
+	joinDraft("report", "half a\nmessage");
 	const [say, box, go] = foot().children as unknown as [HTMLElement, HTMLInputElement, HTMLButtonElement];
 	assert.deepEqual([say.textContent, go.textContent, go.disabled], [stateOf(putFacts(putAway(net, "report")!), new Map(), NOW).full, m.board_wake(), false]);
-	box.value = " go on "; go.click();
+	assert.equal(box.value, "half a\nmessage", "what he typed before it was put away is there");
+	box.value = " go on "; (box as unknown as { oninput(): void }).oninput(); go.click();
 	assert.equal(go.disabled, true, "one press");
 	await new Promise((r) => setTimeout(r));
 	assert.deepEqual([say.textContent, go.disabled, box.value], ["is open again", false, " go on "]);
 	go.click();
 	await new Promise((r) => setTimeout(r));
+	assert.deepEqual([box.value, draftOf("report")], ["", ""], "what went leaves the box");
 	assert.deepEqual([sent, go.disabled, go.textContent], [[["board/wake", { session: "report", text: "go on" }], ["board/wake", { session: "report", text: "go on" }]], true, m.board_waking()]);
 	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
 	assert.deepEqual([true, false].map((live) => barOf({ name: "copy", live, online: live, control: false, mark: "idle", foot: other as never })), ["", ""], "it stands where the box did, also while the stream still says live");

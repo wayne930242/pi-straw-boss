@@ -338,7 +338,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		try {
 			const r = await flight.answer;
 			if (gone()) return;
-			if (!r.ok) return (r.status === 504 || leaveNote(key), say(towerWhy(r) ?? (r.status === 403 && r.body.error === "local_only" ? m.composer_local_only() : undefined) ?? r.body.reason ?? m.refused({ status: r.status }), "error")); // shown here, so only an unconfirmed send keeps its note
+			if (!r.ok) return (r.status === 504 || leaveNote(key), say(towerWhy(r) ?? operateWhy(r) ?? (r.status === 403 && r.body.error === "local_only" ? m.composer_local_only() : undefined) ?? r.body.reason ?? m.refused({ status: r.status }), "error")); // shown here, so only an unconfirmed send keeps its note
 			if (sent === undefined) return say("");
 			leaveNote(key);
 			say(flight.said ?? "", "ok");

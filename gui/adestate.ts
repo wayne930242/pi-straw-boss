@@ -100,7 +100,7 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	}
 	// The server's record says that it waits, not since when: `unit.since` is when it began the work it goes on with, and one whose mark waits has its time from its alert.
 	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, {});
-	for (const r of asleep) if (r.state === "boss") add(r.session, { asked: r.need });
+	for (const r of asleep) if (r.need) add(r.session, { asked: r.need });
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});
 	return waits;
 }
@@ -142,6 +142,10 @@ function putState(p: Put, at: number): Told {
 	const time = whenOf(p.until, at), same = (state: State, full: string, say = full): Told => ({ state, say, full });
 	if (p.state === "failed") return same("error", m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? "", command: p.command ?? "" }), STATES.error.word());
 	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(m.board_park_unmet({ why: p.unmet ?? p.why }));
+	if (p.overdue !== undefined) {
+		const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(" ");
+		return { ...same(p.state === "overdue" ? "stopped" : "wake", `${p.why} · ${late}`, m.ade_put_late()), ...(p.state === "overdue" ? { told: late } : { badge: m.ade_put_late() }) };
+	}
 	if (p.status === "red") return same("line", m.board_park_red(), m.ade_put_room());
 	return p.status === "wake" ? same("wake", m.board_park_waking(), m.board_waking()) : { ...same("wake", m.board_park_until({ why: p.why, time }), m.ade_why_until({ time })), badge: time };
 }

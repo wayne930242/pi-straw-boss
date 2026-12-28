@@ -60,7 +60,7 @@ function rests(now: number): Net["bases"] {
 function putAside(now: number): NonNullable<Net["away"]> {
 	const one = (session: string, project: string, why: string, hours: number, more: object = {}) => ({ kind: "parked" as const, state: "waits" as const, session: `${REST}${session}`, name: session, project, workspace: "wade", since: now - 300 * MIN, why, until: now + hours * 60 * MIN, status: "waiting" as const, ...more });
 	return { room: 1, next: now + 120 * MIN, rows: [one("refund-tests", "Harbor API", "the test run", 1, { status: "red" }), one("month-end", "Harbor API", "Monday's export", 2), one("order-import", "Orchard Data", "the supplier's file", 30)],
-		needs: [one("tax-table", "Harbor API", "the new tax table", 1, { state: "failed", status: "failed", error: "its folder is gone", command: "pi --session demo.jsonl" }), one("price-date", "Orchard Data", "your answer", 9, { state: "boss", need: "From which date do the new prices count?" })],
+		needs: [one("tax-table", "Harbor API", "the new tax table", 1, { state: "failed", status: "failed", error: "its folder is gone", command: "pi --session demo.jsonl" }), one("price-date", "Orchard Data", "your answer", 9, { state: "boss", need: "From which date do the new prices count?" }), one("stock-count", "Harbor API", "the night import", -1, { state: "overdue", overdue: now - 60 * MIN, critical: true })],
 		closed: [{ kind: "closed", session: `${REST}login-copy`, name: "login-copy", project: "Lighthouse Web", workspace: "wade", why: "", at: now - 1200 * MIN }] };
 }
 /** The todos of one that rests, or undefined for any other session. */

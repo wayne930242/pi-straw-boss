@@ -258,6 +258,8 @@
 	"ade_why_line": "排隊第 {n}",
 	"ade_why_line_full": "排隊第 {n}：{line}",
 	"ade_badge_place": "第 {n}",
+	"ade_put_late": "逾時",
+	"refuse_closing": "這個分頁正在收起，沒有送出。你打的字還留著。",
 	"ade_put_room": "等空位",
 	"ade_put_closed": "自己收工",
 	"ade_why_queue": "排隊中",

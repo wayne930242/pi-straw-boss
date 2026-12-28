@@ -20,8 +20,8 @@ const ENDED: Record<string, () => string> = {
 };
 export const REFUSAL_CODES = Object.keys(CODE);
 const say = (fn: (() => string) | undefined, locale?: string) => (fn as ((i: object, o?: object) => string) | undefined)?.({}, locale ? { locale } : undefined);
-/** What an operate box refused, in the page's words by its why word; none for another error or a word the page has no sentence for (the box's own text stays). */
-export const operateWhy = (r: Pick<Answer, "status" | "body">, locale?: string) => (r.body.error === "operate_refused" && typeof r.body.why === "string" && Object.hasOwn(OPERATE_WHY, r.body.why) ? say(OPERATE_WHY[r.body.why], locale) : undefined);
+/** What an operate box refused, in the page's words by its why word, and that a tab was closing (src/control.ts); none for another error or a word the page has no sentence for (the box's own text stays). */
+export const operateWhy = (r: Pick<Answer, "status" | "body">, locale?: string) => (r.body.error === "closing" ? say(m.refuse_closing, locale) : r.body.error === "operate_refused" && typeof r.body.why === "string" && Object.hasOwn(OPERATE_WHY, r.body.why) ? say(OPERATE_WHY[r.body.why], locale) : undefined);
 /** A refused write or attach in the page's words by the server's code; an unknown code shows the server's text, and none shows the status. */
 export const refusalText = (r: Answer, locale?: string) => operateWhy(r, locale) ?? say(CODE[String(r.body.error)], locale) ?? r.body.reason ?? m.refused({ status: r.status }, locale ? { locale: locale as "en" } : undefined);
 /** The mirror's `ended` reason in the page's words, or as the server wrote it. */
