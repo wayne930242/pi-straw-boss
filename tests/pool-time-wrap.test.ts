@@ -47,8 +47,8 @@ const task = (id: number, more: Partial<Task> = {}): Task => ({ id, subject: `ta
 
 test("partial todo results: strictly past 30 minutes, using current ledger and injected clock, never errors or closed rows", async () => {
 	const w = await rig();
-	w.list([task(1, { status: "in_progress" }), task(2, { status: "completed" }), task(3, { status: "deleted" }), task(4, { metadata: { until: "not a date" } })]);
-	for (const delta of [0, 1, -1, 45 * minute, -60 * minute]) {
+	for (const [i, delta] of [0, 1, -1, 45 * minute, -60 * minute].entries()) {
+		w.list([task(5 + i, { status: "in_progress" }), task(2, { status: "completed" }), task(3, { status: "deleted" }), task(4, { metadata: { until: "not a date" } })]); // a wait it was not told of (pool-hint.test.ts)
 		w.clock.now = start + 15 * minute - delta;
 		const result = await w.result();
 		assert.equal(moveOf(result), null);
@@ -60,21 +60,6 @@ test("partial todo results: strictly past 30 minutes, using current ledger and i
 	const structuredContent = { preserved: true };
 	const patches = await w.a.fireAll("tool_result", { toolName: "todo", input: { action: "update", id: 1 }, content: [], details: { partial: true }, structuredContent, isError: false });
 	assert.ok(patches.some(p => (p as { structuredContent?: unknown }).structuredContent === structuredContent));
-});
-
-test("the same advice is said once an hour; other waits, or the same ones after a gap, are said at once", async () => {
-	const w = await rig(), later = { until: iso(start + 600 * minute) }, one = task(1, { metadata: later }), two = task(2, { metadata: later });
-	const ids = async () => { const result = await w.result(); assert.equal(moveOf(result), null); return result ? [...result.matchAll(/#(\d+)/g)].map(m => Number(m[1])) : null; };
-	w.list([one]);
-	assert.deepEqual([await ids(), await ids()], [[1], null]);
-	w.list([one, two]);
-	assert.deepEqual([await ids(), await ids()], [[1, 2], null]);
-	w.clock.now += 61 * minute;
-	assert.deepEqual([await ids(), await ids()], [[1, 2], null]);
-	w.list([]);
-	assert.equal(await ids(), null);
-	w.list([one, two]);
-	assert.deepEqual(await ids(), [1, 2]);
 });
 
 test("45-minute todo: stay open without prompting a move; an explicit move still flushes before approval", async () => {

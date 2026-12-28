@@ -103,7 +103,7 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 test("the model names cards and nothing else: the schema takes ids and the two words of a settle, and an act, an option, or a reason in the arguments chooses nothing; the press is the row the boss picked", async () => {
 	const schema = waitAskParameters() as unknown as { properties: Record<string, { maxItems?: number; minItems?: number; items?: { pattern?: string } }>; required?: string[] };
 	assert.deepEqual(Object.keys(schema.properties), ["ids", "quote", "where"], "quote and where write down what he said elsewhere (tests/answered-cards.test.ts); nothing here is a choice");
-	assert.deepEqual([schema.properties.ids!.minItems, schema.properties.ids!.maxItems, schema.properties.ids!.items?.pattern, schema.required ?? []], [1, 4, "^W[0-9]+$", []]);
+	assert.deepEqual([schema.properties.ids!.minItems, schema.properties.ids!.maxItems, schema.properties.ids!.items?.pattern, schema.required ?? []], [1, 4, "^[WQ][0-9]+$", []]);
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card(CHOICE) as never });
 	const out = await h.text({ ids: ["W1"], act: "choose", option: 0, choose: "Deploy", reason: "the model says so", answer: "Deploy" }, /2\) Hold/);
@@ -168,6 +168,7 @@ test("the result says per card what the boss did: an option, done, a skip with i
 	assert.equal(esc.sent.length, 0);
 	const none = harness();
 	assert.equal(await none.text({}), "No open wait card in your scope.");
+	assert.equal(await none.text({ ids: ["Q5"] }), "Q5: a need card is answered in a main's pane or with /boss auto ask, not here.", "a tower's run has none");
 	assert.equal(none.dialogs.length, 0);
 });
 

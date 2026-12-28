@@ -5,7 +5,8 @@ import { isatty } from "node:tty";
 import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { passed } from "../heavy/passed.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
-import { full, heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
+import { heldBy, idsOf, waitsText } from "../heavyhold.ts";
+import { full, heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, type SlotWho, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
@@ -14,6 +15,7 @@ import { codeOf, startProgram } from "../procs/program.ts";
 import { heldDuration } from "./awake.ts";
 import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
+import { cliCommand } from "./version.ts";
 
 // `cli.mjs heavy run` and `heavy list` (docs/specs/2026-12-05-load-gate.md §4.4, §4.5). `run` is what a heavy `MonitorCreate` runs (heavyguard.ts rewrites it): it waits for a heavy slot, printing a
 // JSON progress line at once and then one a minute so the monitor counts it as progress, runs the program in a process group of its own (as the train gate does) with `SB_HEAVY_HELD` set, holds the
@@ -36,7 +38,7 @@ const usage = (io: HeavyIo, why?: string) => (io.err(`${why ? `${why}\n` : ""}${
 function listText(l: Look, now: number, use: ReturnType<typeof readSlotUse>): string {
 	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000)), used = (id: string) => ((u) => (u ? [useText(u), `peak ${megabytes(u.peakRssMb)}, ${u.peakProcs} procs`, `cpu ${Math.round(u.cpuS)} s`] : []))(use?.get(id));
 	return [
-		...(heavyLines(l, now, use)[0] ? heavyLines(l, now, use) : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
+		...heavyLines(l, now, use), ...(l.holders.length || l.waiters.length ? [] : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
 		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${Math.floor(heldDuration(now - Date.parse(h.since), use?.get(h.id)?.awakeMs) / 60_000)} min`, ...used(h.id)].filter(Boolean).join(", ")}): ${h.head}`),
 		...l.waiters.map((w, i) => `waiting ${i + 1}: ${w.name || w.label} (${w.tier}, ${w.class}) ${w.label} · ${min(w.queuedAt)} min: ${w.head}`),
 	].join("\n") + "\n";
@@ -61,7 +63,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	if (!CLASSES.includes(cls ?? "") || !isTier(tier) || !session?.trim() || session.length > 200 || (bypass !== undefined && bypass !== "boss" && bypass !== "tower") || !program.length) return usage(io, "heavy run needs --class, --tier, --session and a program after --");
 
 	const stop = stopOf(io);
-	if (!bypass && await answered(program, io, stop, () => slotsFull(io))) return 0;
+	if (!bypass && await answered(program, io, stop, () => slotsFull(io, { class: cls as HeavyClass, session, ...heldFor(program, io.env, session) }))) return 0;
 	if (stop.came()) return STOPPED;
 	const taken = await takeSlot(program, { class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
 	if (taken === "stopped") return STOPPED;
@@ -92,12 +94,16 @@ export async function answered(program: readonly string[], io: HeavyIo, stop: St
 	if (line !== undefined) io.err(`${line}\n`);
 	return line !== undefined;
 }
-const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...stateReadings(io.stateDir, io.now ?? Date.now), now: io.now ?? Date.now, log: heavyLog(io.stateDir, io.env) });
+const tableOf = (io: HeavyIo) => io.table ?? openTable({ dir: heavyDirOf(lockDirOf(io.stateDir)), ...((log) => ({ ...stateReadings(io.stateDir, io.now ?? Date.now, log), log }))(heavyLog(io.stateDir, io.env)), now: io.now ?? Date.now });
 
 /** Whether a heavy program of this process would have to wait for its slot now. */
-export const slotsFull = (io: HeavyIo) => !io.env.SB_HEAVY_HELD && full(() => tableOf(io));
+export const slotsFull = (io: HeavyIo, who?: SlotWho) => !io.env.SB_HEAVY_HELD && full(() => tableOf(io), who);
+/** The program as a shell command, for the heavy detector. Plain words stay bare: the rules of `capacity.heavy` see no quoted ones. */
+export const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)).join(" ");
+/** What a hold is asked for a program: the text it runs, the words as they were `typed`, and every id of its session. */
+export const heldFor = (program: readonly string[], env: NodeJS.ProcessEnv, session: string, typed: readonly string[] = program) => ({ command: program[1] === "-c" ? program[2] ?? "" : quoted(program), typed: typed.join(" "), ids: idsOf(env, session) });
 
-export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
 export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: { k: number; id?: string } | undefined; caps?: Caps | undefined } | "stopped"> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
@@ -108,13 +114,15 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
 			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
 			try {
-				for (let told = -Infinity; ;) {
-					const a = ticket.try();
+				for (let told = -Infinity, said = ""; ;) {
+					const a = ticket.try(), by = a.held || a.off ? undefined : a.holds;
 					if (a.held || a.off) { held = a.held; level = held?.level; break; } // turned off meanwhile: it runs with no slot (review F003)
-					if ((lent = ask.lend?.(a.holders))) { level = a.count.level; break; }
-					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${matched ? ` · matched: ${matched.slice(0, 100)}` : ""}` } })}\n`));
+					if (!by && (lent = ask.lend?.(a.holders))) { level = a.count.level; break; }
+					const ids = by?.map((h) => h.id).join() ?? "";
+					if (ids !== said && (said = ids)) (told = -Infinity, io.out(`sb: ${waitsText(by!, idsOf(io.env, session), cliCommand(), now())}\n`));
+					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: by ? `waiting: ${by.map((h) => heldBy(h, now())).join(", ")}: ${by[0]!.why}` : `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${matched ? ` · matched: ${matched.slice(0, 100)}` : ""}` } })}\n`));
 					await Promise.race([sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
 					if (stop.came()) return "stopped";
 				}

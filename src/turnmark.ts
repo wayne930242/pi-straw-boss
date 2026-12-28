@@ -3,7 +3,7 @@ import { capTasksOf } from "./capacity.ts";
 import { isTier, type Tier } from "./priority.ts";
 import { CHANGED_EVENT } from "./todoledger.ts";
 
-// What `cli.mjs turn run` and `turn join` (server/turncli.ts) learn from the pi process it is called in: that the boss started the turn, which only that process knows (`TurnProof`), and a main's todo in progress. While a
+// What `cli.mjs turn run`, `turn join` (server/turncli.ts) and `hold` (server/holdcli.ts) learn from the pi process it is called in: that the boss started the turn, which only that process knows (`TurnProof`), and a main's todo in progress. While a
 // `bash` or `MonitorCreate` call that names it runs, this process's environment, which both tools hand their command, carries `SB_TURN_BOSS` and `SB_TURN_TODO`. The command text stays as the agent wrote it,
 // so pi-todo-ledger reads the same command. `turn run` hands the marks to no program.
 
@@ -16,7 +16,7 @@ export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").spli
 export const SESSION_PID = "SB_SESSION_PID";
 /** The project of the session, whose lead may order its entries: that of the folder its main runs in. Its subagents have their main's (host/jobenv.ts `projectExports`), wherever they work. */
 export const SESSION_PROJECT = "SB_SESSION_PROJECT";
-const CALLS = /\bturn\s+(?:run|join)\b/;
+const CALLS = /\b(?:turn\s+(?:run|join)|hold\s+(?:start|except|extend|end))\b/;
 /** Set while a shell call of a teammate's turn runs, whatever it runs (a script or a quoted word hides a name): that turn speaks for no main and sets no target for the boss (server/autocli.ts). */
 export const TURN_REMOTE = "SB_TURN_REMOTE";
 

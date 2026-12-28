@@ -329,6 +329,14 @@ test("the last 20 times are kept per key, and an estimate they miss is named", (
 	assert.deepEqual([trimPast(many).length, trimPast(many)[0]?.key], [50, "k10"]);
 });
 
+test("what waits for an entry that a hold stops has no forecast, however far behind it is, and the others keep theirs", () => {
+	const w = world(), [held, next, last, free] = ["held", "next", "last", "free"].map((what) => w.join(what).ticket.entry) as [Entry, Entry, Entry, Entry];
+	const look = { line: "box2", width: 1, holders: [], waiters: [{ entry: held, held: "ab12cd34" }, { entry: { ...next, after: { entry: held.id } }, unmet: true as const }, { entry: { ...last, after: { entry: next.id } }, unmet: true as const }, { entry: free }] };
+	assert.deepEqual([...forecast(look, w.wall.now(), () => 0).keys()], [free.id]);
+	const carried = { ...look, waiters: [look.waiters[0]!, { entry: { ...next, with: held.id }, carried: true as const }, look.waiters[2]!, look.waiters[3]!] };
+	assert.deepEqual([...forecast(carried, w.wall.now(), () => 0).keys()], [free.id], "nor what waits for one that it carries");
+});
+
 test("the forecast sums what is ahead, low and high, and names no time while a pause has no end", () => {
 	const w = world(), a = w.join("a", { est: { low: 10 * MIN, high: 20 * MIN } }), b = w.join("b", { est: { low: 5 * MIN, high: 10 * MIN } }), c = w.join("c");
 	a.ticket.try().turn!.starts({ pid: 1 });

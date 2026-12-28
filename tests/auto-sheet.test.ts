@@ -853,3 +853,54 @@ test("the primary server refuses auto-check while its socket listens but its rou
 		hold.resolve(); await (await starting).handle.ready; assert.equal((await check()).ok, true);
 	} finally { hold.resolve(); t.mock.restoreAll(); syncBuiltinESMExports(); await starting; await sw.close(); }
 });
+
+/** A main that does not collect the round, with these need cards of its own among the others', and maybe a wait card of its own. */
+async function raiser(own: number[], waits = 0) {
+	const t = await terminal(4, "en_US.UTF-8"), shown: string[] = [], press: ((options: string[]) => string | undefined)[] = [];
+	t.state.round.collector.session = "different";
+	for (const c of t.cards) if (own.includes(c.n)) c.asker.session = "boss";
+	for (let i = 1; i <= waits; i++) t.state.waits.push({ id: `W${i}`, state: "open", text: "wait", at: "2026-12-25", card: { type: "choice", lang: "en", do: `Pick ${i}?`, from: { id: "boss", name: "boss", role: "main" }, options: [{ label: "East", then: "go east" }, { label: "West", then: "go west" }] } });
+	t.a.ui.select = async (title: string, options: string[]) => { shown.push(title.split("\n")[0]!); assert.ok(!t.component, "one dialog at a time"); return press.shift()?.(options); };
+	const ask = (params: Record<string, unknown> = {}) => { const done = t.a.tool("boss_wait_ask", params); return { done, text: async () => ((await done) as { content: { text: string }[] }).content[0]!.text, up: () => until(() => !!t.component, "the sheet") }; };
+	return { ...t, get component() { return t.component; }, shown, press, ask };
+}
+
+test("boss_wait_ask without ids: a main's wait cards first, then the need cards it raised in the sheet, answered by the store's own path", async () => {
+	const t = await raiser([2, 3], 1); t.press.push((o) => o.find((x) => x.includes("West")));
+	const call = t.ask(); await call.up();
+	assert.deepEqual(t.shown, ["[Alpha] W1"]);
+	assert.match(t.draw(), /Q2 .*Q3 /); assert.doesNotMatch(t.draw(), /Q1 |Q4 |W1/, "another main's cards are not its to show");
+	t.key(down, "2", prev, prev); t.key(send);
+	assert.deepEqual((await call.text()).split("\n"), ['W1: the boss chose "West" (then: go west); the tower was told.', "Q2: answered by the boss; the server sends you his words in a message.", "Q3: no answer; it stays open in /boss auto ask; do not ask it again for 10 minutes.", "This is the boss's answer: no wait_card message follows."]);
+	assert.deepEqual(t.sends().slice(0, 2).map((r) => r.cmd), ["tower-memory", "auto-answer"]);
+	assert.deepEqual(t.answers().map((a) => [a.id, a.digest, a.replies]), [["id-2", "digest-2", [{ choices: [0] }]]]);
+	assert.deepEqual([t.requests.find((r) => r.cmd === "auto-answer")!.session, ((await call.done) as { details: unknown }).details], ["boss", { asked: 3, answered: true }]);
+	t.cards.splice(1, 1); t.state.waits.length = 0;
+	assert.match(await t.ask().text(), /^Q3: the boss left it unanswered 0 min ago; /, "not again for 10 minutes");
+	t.state.now += 10 * 60_000;
+	const again = t.ask(); await again.up(); t.key(esc); assert.match(await again.text(), /^Q3: no answer/);
+});
+
+test("boss_wait_ask takes Q ids, says which are not its own or were answered elsewhere, and leaves marks of other cards unsent", async () => {
+	const t = await raiser([2, 3]), sheet = await t.open(); // he marks Q1 in /boss auto ask, begins to write on Q4 and leaves
+	t.key("1", tab, tab, "3", "later", esc); await sheet.done;
+	const call = t.ask({ ids: ["Q3", "Q1", "Q9"] }); await call.up();
+	assert.match(t.draw(), /Q3 /); assert.doesNotMatch(t.draw(), /Q1 |Q2 /);
+	t.key(down, "1"); assert.match(t.draw(), /Send 1 answers/); t.key(send);
+	assert.deepEqual((await call.text()).split("\n"), ["Q1: not an open need card you raised.", "Q9: not an open need card you raised.", "Q3: answered by the boss; the server sends you his words in a message."]);
+	assert.deepEqual(t.answers().map((a) => a.id), ["id-3"]);
+	const kept = await t.open(); assert.match(t.draw(), /■ Q1 /, "his mark on another card is still there"); t.key(prev, prev); assert.match(t.draw(), /Q4[\s\S]*later/, "and so are his words"); t.key(esc); await kept.done;
+	const refused = t.ask({ ids: ["Q2"] }); await refused.up(); t.state.fail = "id-2"; t.key(down, "1", send);
+	assert.match(await refused.text(), /^Q2: his answer was not taken \(answered elsewhere\); it stays open/);
+	t.state.now += 10 * 60_000;
+	const late = t.ask({ ids: ["Q2"] }); await late.up(); t.cards.splice(1, 1); await t.tick(); t.key(esc);
+	assert.equal(await late.text(), "Q2: answered elsewhere first, or taken back.");
+});
+
+test("a wait card he left ends the round before the need cards; his words end no need card, and a tower's run names where one is answered", async () => {
+	const t = await raiser([2], 1); t.press.push(() => undefined);
+	assert.deepEqual((await t.ask().text()).split("\n").map((x) => x.slice(0, 40)), ["W1: no answer (Esc); it stays open for t", "Q2: not shown (the boss left the dialog)"]);
+	assert.ok(!t.component);
+	assert.match(await t.ask({ ids: ["Q2"], quote: "yes", where: "this pane" }).text(), /^Q2: his words end no need card\. Show it to him with ids alone/);
+	assert.equal(t.sends().length, 0);
+});

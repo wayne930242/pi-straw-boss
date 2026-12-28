@@ -7,9 +7,9 @@ import type { After, Est, Pause, Pin } from "./lines.ts";
 export const ANSWER_MS = 5 * 60_000;
 /** Short first: an entry whose high estimate is no longer than `SHORT_MS` goes before longer ones, but before none that has waited `PASS_MS`, and none of a high todo. `OLD_PASS_MS`: what an sb before 0.198.0 waits, which knows no rule for a high one. */
 export const SHORT_MS = 3 * 60_000, PASS_MS = 15 * 60_000, OLD_PASS_MS = 30 * 60_000;
-export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After; booked?: number; queuedAt?: number; tier?: string; urgent?: string; boss?: true; pin?: Pin; placed?: true }
-/** `kept`, `unmet`, `carried`, `barred`: why others pass a waiter (lines.ts `Waiter`). */
-interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** It counts as short. */ short?: true; /** What waits for it stands at the front, or waits since then (lines.ts `firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where that is not `PASS_MS` (lines.ts `passOf`). */ passMs?: number; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
+export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After; with?: string; booked?: number; queuedAt?: number; tier?: string; urgent?: string; boss?: true; pin?: Pin; placed?: true }
+/** `kept`, `unmet`, `carried`, `barred`, `held`: why others pass a waiter (lines.ts `Waiter`). */
+interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** The hold on heavy work it waits for. */ held?: string; /** It counts as short. */ short?: true; /** What waits for it stands at the front, or waits since then (lines.ts `firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where that is not `PASS_MS` (lines.ts `passOf`). */ passMs?: number; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
 
 /** The time an entry has booked (`--at`). A value another version wrote in a form of its own is none. */
@@ -33,7 +33,7 @@ export function barrier<E extends ForecastEntry>(l: { width: number; holders: re
 }
 
 /** Whether a waiter may take a turn when it is the first. */
-export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried && w.barred === undefined;
+export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried && w.barred === undefined && w.held === undefined;
 /** A pin that a person, the tower or a lead set; one without a word is an older version's, or theirs. */
 export const byHand = (pin: Pin) => pin.by !== "sb" && pin.by !== "short";
 /** The line's order from the one by age, tier and given places (`base`): each short entry goes ahead of the longer ones directly before it. It stops behind another short one, one at the front, a booking that is due, one that somebody placed, and one that
@@ -54,10 +54,15 @@ export function shortFirst<W extends Passed & { entry: ForecastEntry }>(base: re
 /** The waiters as they are listed: a kept place below those who wait. */
 export const listed = <W extends { kept?: true }>(waiters: readonly W[]): W[] => [...waiters.filter((w) => !w.kept), ...waiters.filter((w) => w.kept)];
 
-/** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end. `ran`: how long a turn's program has run, nothing before it started. */
+/** When each waiter's turn comes, in ms from now, by the low ends and by the high ends: a forecast, never a promise. Nothing while a pause has no end, nor for what a hold stops and what waits for that: it may end sooner than it says. `ran`: how long a turn's program has run, nothing before it started. */
 export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: number, ran: (e: E) => number | undefined): Map<string, Est> {
 	const out = new Map<string, Est>();
 	if (l.pause && l.pause.until === undefined) return out;
+	const stuck = new Set(l.waiters.filter((w) => w.held !== undefined).map((w) => w.entry.id));
+	for (let n = -1; stuck.size && n < stuck.size;) { // what waits for one of those, or is carried by one, and so on
+		n = stuck.size;
+		for (const { entry: e } of l.waiters) if ((e.after && "entry" in e.after && stuck.has(e.after.entry)) || (e.with !== undefined && stuck.has(e.with))) stuck.add(e.id);
+	}
 	const from = Math.max(0, (l.pause?.until ?? now) - now), asc = (a: number, b: number) => a - b;
 	const starts = (side: "low" | "high") => {
 		const ends = new Map<string, number>(), start = new Map<string, number>();
@@ -68,7 +73,7 @@ export function forecast<E extends ForecastEntry>(l: ForecastLine<E>, now: numbe
 			return rest;
 		}).sort(asc);
 		const free = left.length >= l.width ? left.slice(left.length - l.width) : [...Array<number>(l.width - left.length).fill(0), ...left]; // a narrowed line passes on only once enough turns ended
-		let queue = l.waiters.filter((w) => !w.carried && !w.parted && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
+		let queue = l.waiters.filter((w) => !w.carried && !w.parted && !stuck.has(w.entry.id) && (side === "high" || !w.kept)); // a kept place may come back or not; a carried entry has no turn of its own
 		const shorts = queue.some((w) => w.short), base = [...queue].sort((a, b) => (a.base ?? 0) - (b.base ?? 0));
 		const ready = ({ entry: { after: a, ...e } }: ForecastLine<E>["waiters"][number]) => (bookedAt(e) !== undefined ? e.booked! - now : !a ? 0 : "at" in a ? a.at - now : ends.get(a.entry) ?? (queue.some((q) => q.entry.id === a.entry) ? Infinity : 0));
 		while (queue.length) {
@@ -99,7 +104,7 @@ export const ranOf = (now: number) => (e: { startedAt?: number }) => (e.startedA
 export const unanswered = ({ entry: e }: { entry?: { kind: "command" | "join"; state: string; cap: number; startedAt?: number; asked?: number } }, now: number): boolean =>
 	e?.kind === "join" && e.state === "held" && e.startedAt !== undefined && now - e.startedAt >= e.cap && now - (e.asked ?? e.startedAt + e.cap) >= ANSWER_MS;
 
-/** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, it would run into a booking, its place is kept, or another run carries it). */
+/** Where a session stands in a line: it has the turn, its turn is offered to it, or its place among those who can take one; no `place` for an entry that others pass (it waits for a time or another entry, it would run into a booking, a hold stops it, its place is kept, or another run carries it). */
 export interface Place { line: string; at: "using" | "offered" | "waiting"; place?: number; entry?: string }
 interface PlaceLine { line: string; holders: readonly { entry?: { session: string; state: string } }[]; waiters: readonly (Passed & { entry: { session: string; id?: string } })[] }
 /** The places of every session that is in a line, by its id: the turns it has first, then the nearest place. */

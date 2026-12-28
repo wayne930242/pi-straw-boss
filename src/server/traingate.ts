@@ -13,6 +13,7 @@ import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMe
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
 import { heavyOf } from "../heavy.ts";
 import { capLine, capsOf } from "../heavycaps.ts";
+import { holdText, idsOf } from "../heavyhold.ts";
 import { type Attempt, heavyDirOf, heavyLog, type Held, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 
@@ -85,7 +86,7 @@ export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<Gat
 	home: env.HOME || homedir(),
 	pid: process.pid,
 	lockDir: (stateDir) => lockDirOf(stateDir),
-	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), ...stateReadings(stateDir, Date.now), log: heavyLog(stateDir, env) }),
+	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), ...((log) => ({ ...stateReadings(stateDir, Date.now, log), log }))(heavyLog(stateDir, env)) }),
 	...over,
 });
 
@@ -401,65 +402,82 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 	try {
 		if (load && !d.load()) return refuse("this computer has no load average to wait on (a load spec needs macOS or Linux)", sb, id);
 		const dir = d.lockDir(stateDir);
-		// ---- waits
-		for (;;) {
-			const l = readLoad();
-			const boards = readTrainboards(stateDir, { project, max: d.maxBoards ?? GATE_MAX_BOARDS }), opened = departedApp(stateDir);
-			// A read that was cut cannot say who holds what: everything is held, which for a gate is a refusal (it would otherwise run beside a train it did not see).
-			if (boards.truncated) return refuse(`more than ${d.maxBoards ?? GATE_MAX_BOARDS} trainboards of project ${project}, so what is held cannot be known; remove the folders of ended trains under ${join(stateDir, "trainboard", project)}`, sb, id);
-			// The same for a folder that could not be listed: what is in it is unknown.
-			if (boards.unlisted.length) return refuse(`what trains of project ${project} hold cannot be known: ${boards.unlisted.join("; ")}`, sb, id);
-			const trains = boards.trains.map((b) => factsOf(b, { now: clock.now(), alive: d.alive, opened }));
-			const step: FactStep = { id, kind: String(sb.kind), status: "in_progress", round: Number(sb.round), ...(holds ? { holds } : {}), ...(load ? { load } : {}), ...(lockName ? { lock: lockName } : {}), ...(isObject(spec.recut) ? { recut: true as const } : {}) };
-			const own: TrainFacts = trains.find((t) => t.code === code) ?? { project, code, state: "live", steps: [step] };
-			const locks = lockName ? (() => { const h = holderOf(dir, lockName, { startOf: d.startOf }); return h ? { [lockName]: { train: h.train, step: h.step } } : {}; })() : {};
-			waits = stepWaits(own, step, { trains: [own, ...trains.filter((t) => t.code !== code)], ...(l ? { load: { now: r1(l.now), cores: l.cores } } : {}), locks });
-			if (waits.length === 0 && lockName && !(started ??= d.startOf(d.pid))) {
-				// A lock without the holder's start time cannot tell a reused pid from its holder: wait a beat for it.
-				line("waiting", "waiting: this process's start time cannot be read yet (the lock records it)");
-				if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
-				continue;
-			}
-			if (waits.length === 0 && lockName) {
-				const taken = takeLock(dir, lockName, { train: code, step: id, pid: d.pid, ...(started ? { started } : {}) }, { startOf: d.startOf });
-				if (taken.ok) lock = taken;
-				else waits = [{ lock: { name: lockName, ...(taken.holder ? { holder: { train: taken.holder.train, step: taken.holder.step } } : {}) } }];
-			}
-			if (waits.length === 0) break;
-			// A re-cut whose base broke ends at once (stacked trains §4): the train starts a new round, it does not wait through the base's.
-			const broken = waits.find((w): w is Extract<Wait, { base: unknown }> => "base" in w && w.base.broken !== undefined);
-			if (broken) return refuse(`base train ${broken.base.train} ${broken.base.broken!.replace(/^base train \S+ /, "")}; start round ${Number(sb.round) + 1}: complete this round's open steps void (superseded), then assemble on the base, or stack on ${broken.base.train}'s new head once it is ready to merge`, sb, id);
-			line("waiting", waitMessage(waits));
-			if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
-		}
-		waits = [];
-		// ---- a heavy slot, after the named lock (load-gate §4.5), for a heavy run only (review F001): a `high` request, held while the command runs; workers take no named lock, so no cycle forms. A table that
-		// cannot be read takes none, and slots turned off meanwhile let the step run with none.
-		const run = String(check.run), heavy = (() => { try { return heavyOf(run, readHeavyConfig(stateDir).rules); } catch { return undefined; } })();
-		const table = heavy && (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
-		if (heavy && table) {
-			const name = `train ${String(sb.app)} #${id}`;
-			const ticket = table.ticket({ threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
+		// ---- waits, then a heavy slot for a heavy run only (load-gate §4.5; review F001): a `high` request, taken after the named lock and held while the command runs; workers take no named lock, so no cycle forms. A table that cannot be read
+		// takes none, and slots turned off meanwhile let the step run with none. A hold on heavy work (heavyhold.ts) may last for hours, so a step it stops gives its lock back to those it does not stop, keeps its place at the slots, and after
+		// the hold waits for everything again.
+		const run = String(check.run);
+		let table: Table | undefined, unread = false, queuedAt: number | undefined;
+		/** The slot this step needs now and where it is asked for, if any. */
+		const asks = () => {
 			try {
-				for (let told = -Infinity; ;) {
-					let a: Attempt;
-					try { a = ticket.try(); } catch { break; } // the table failed: the step runs without a slot
-					if (a.held || a.off) { slot = a.held; break; }
-					if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", `waiting: heavy slot (${ordinal(a.place)} of ${a.waiting}; ${a.count.level}: ${a.holders.length} of ${a.count.inForce} slots in use by ${a.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
-					await Promise.race([clock.sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
-					if (signalled) return finish("stopped", `stopped by ${signalled} while waiting`);
+				const heavy = unread ? undefined : heavyOf(run, readHeavyConfig(stateDir).rules);
+				if (!heavy || !(table ??= d.heavy?.(stateDir, dir)) || table.count().total <= 0) return undefined;
+				const name = `train ${String(sb.app)} #${id}`;
+				return { table, req: { threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high" as const, head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid, command: run, ids: idsOf(d.env, code), ...(queuedAt !== undefined ? { queuedAt } : {}) } };
+			} catch { return undefined; }
+		};
+		const held = (a = asks()) => { try { return Boolean(a?.table.heldBy(a.req).length); } catch { return false; } };
+		for (;;) {
+			for (;;) {
+				const l = readLoad();
+				const boards = readTrainboards(stateDir, { project, max: d.maxBoards ?? GATE_MAX_BOARDS }), opened = departedApp(stateDir);
+				// A read that was cut cannot say who holds what: everything is held, which for a gate is a refusal (it would otherwise run beside a train it did not see).
+				if (boards.truncated) return refuse(`more than ${d.maxBoards ?? GATE_MAX_BOARDS} trainboards of project ${project}, so what is held cannot be known; remove the folders of ended trains under ${join(stateDir, "trainboard", project)}`, sb, id);
+				// The same for a folder that could not be listed: what is in it is unknown.
+				if (boards.unlisted.length) return refuse(`what trains of project ${project} hold cannot be known: ${boards.unlisted.join("; ")}`, sb, id);
+				const trains = boards.trains.map((b) => factsOf(b, { now: clock.now(), alive: d.alive, opened }));
+				const step: FactStep = { id, kind: String(sb.kind), status: "in_progress", round: Number(sb.round), ...(holds ? { holds } : {}), ...(load ? { load } : {}), ...(lockName ? { lock: lockName } : {}), ...(isObject(spec.recut) ? { recut: true as const } : {}) };
+				const own: TrainFacts = trains.find((t) => t.code === code) ?? { project, code, state: "live", steps: [step] };
+				const locks = lockName ? (() => { const h = holderOf(dir, lockName, { startOf: d.startOf }); return h ? { [lockName]: { train: h.train, step: h.step } } : {}; })() : {};
+				waits = stepWaits(own, step, { trains: [own, ...trains.filter((t) => t.code !== code)], ...(l ? { load: { now: r1(l.now), cores: l.cores } } : {}), locks });
+				if (waits.length === 0 && lockName && !(started ??= d.startOf(d.pid))) {
+					// A lock without the holder's start time cannot tell a reused pid from its holder: wait a beat for it.
+					line("waiting", "waiting: this process's start time cannot be read yet (the lock records it)");
+					if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
+					continue;
 				}
-			} finally {
-				ticket.leave();
+				if (waits.length === 0 && lockName && !held()) {
+					const taken = takeLock(dir, lockName, { train: code, step: id, pid: d.pid, ...(started ? { started } : {}) }, { startOf: d.startOf });
+					if (taken.ok) lock = taken;
+					else waits = [{ lock: { name: lockName, ...(taken.holder ? { holder: { train: taken.holder.train, step: taken.holder.step } } : {}) } }];
+				}
+				if (waits.length === 0) break;
+				// A re-cut whose base broke ends at once (stacked trains §4): the train starts a new round, it does not wait through the base's.
+				const broken = waits.find((w): w is Extract<Wait, { base: unknown }> => "base" in w && w.base.broken !== undefined);
+				if (broken) return refuse(`base train ${broken.base.train} ${broken.base.broken!.replace(/^base train \S+ /, "")}; start round ${Number(sb.round) + 1}: complete this round's open steps void (superseded), then assemble on the base, or stack on ${broken.base.train}'s new head once it is ready to merge`, sb, id);
+				line("waiting", waitMessage(waits));
+				if (!(await pause(d.beatMs, () => {}))) return finish("stopped", `stopped by ${signalled} while waiting`);
 			}
-			// The step's runner caps at the level the slot's take read (the spec's Q2: train steps too; review RV-F002), never above the gate's own environment; an assignment in the run is kept.
-			if (slot?.level) try {
-				const caps = capsOf(run, { level: slot.level, threads: slot.threads ?? (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
-				for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: slot.id, var: name, value: value.slice(0, 40) });
-				capEnv = Object.fromEntries(caps?.set ?? []);
-				capped = caps && capLine(caps);
-			} catch { /* no level read: no caps */ }
+			waits = [];
+			const a = asks();
+			if (a) {
+				const ticket = a.table.ticket(a.req);
+				queuedAt ??= ticket.queuedAt;
+				try {
+					for (let told = -Infinity; !lockName || lock || held(a);) { // with the lock given back, only until the hold is over
+						let got: Attempt;
+						try { got = ticket.try(); } catch { unread = true; break; } // the table failed: the step runs without a slot
+						if (got.held || got.off) { slot = got.held; break; }
+						if (got.holds) (lock?.release(), lock = undefined);
+						if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", got.holds ? `waiting: ${got.holds.map((h) => holdText(h, clock.now())).join("; ")}` : `waiting: heavy slot (${ordinal(got.place)} of ${got.waiting}; ${got.count.level}: ${got.holders.length} of ${got.count.inForce} slots in use by ${got.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
+						await Promise.race([clock.sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
+						if (signalled) return finish("stopped", `stopped by ${signalled} while waiting`);
+					}
+				} finally {
+					ticket.leave();
+				}
+			}
+			if (!lockName || lock) break;
+			slot?.release(); // never a slot without the lock
+			slot = undefined;
 		}
+		// The step's runner caps at the level the slot's take read (the spec's Q2: train steps too; review RV-F002), never above the gate's own environment; an assignment in the run is kept.
+		if (slot?.level) try {
+			const caps = capsOf(run, { level: slot.level, threads: slot.threads ?? (d.threads ?? readJobThreads)(stateDir), env: d.env, rules: readHeavyConfig(stateDir).rules }), log = heavyLog(stateDir, d.env);
+			for (const [name, value] of caps?.kept ?? []) log("heavy-cap-kept", { id: slot.id, var: name, value: value.slice(0, 40) });
+			capEnv = Object.fromEntries(caps?.set ?? []);
+			capped = caps && capLine(caps);
+		} catch { /* no level read: no caps */ }
 
 		// ---- run
 		mkdirSync(dirname(logFile), { recursive: true });

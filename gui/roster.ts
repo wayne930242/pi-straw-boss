@@ -5,7 +5,7 @@ import type { EntryView, HeavyJob, HolderView, LineView, LinesView, WaiterView }
 import { h, type Kid } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { formatRoute } from "./router.ts";
-import { clock, type Fact, type HolderSay, sayHolder, sayPast, sayPause, sayRelated, sayWaiters, span, type WaiterSay } from "./rosterwords.ts";
+import { clock, type Fact, type HolderSay, sayHold, sayHolder, sayPast, sayPause, sayRelated, sayWaiters, span, type WaiterSay } from "./rosterwords.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -134,6 +134,7 @@ export function mountRoster(io: RosterIo): Roster {
 		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text));
 		return h("section", { class: "ln ln-heavy", "aria-label": m.roster_heavy() },
 			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
+			...(v.holds ?? []).map((x) => h("p", { class: "ln-paused" }, h("b", null, sayHold(x, at)))),
 			h("p", { class: "ln-hint" }, m.roster_heavy_note()),
 			v.holders.length ? h("ul", null, ...v.holders.map((j) => job(j, m.roster_ran({ time: span(at - j.since) })))) : null,
 			v.waiters.length ? h("ol", { "aria-label": m.roster_wait_label({ line: m.roster_heavy() }) }, ...v.waiters.map((j) => job(j, m.roster_waited({ time: span(at - j.since) })))) : null);
@@ -147,8 +148,8 @@ export function mountRoster(io: RosterIo): Roster {
 		if (next !== sig) {
 			sig = next;
 			const held = document.activeElement as HTMLElement | null, inside = held && body.contains(held), its = held?.closest<HTMLElement>("[data-line]")?.dataset.line;
-			const find = (session: string) => who.get(session), empty = !v || (!v.lines.length && !v.heavy?.holders.length && !v.heavy?.waiters.length);
-			settle(body, h("div", { class: "ln-body" }, ...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length) ? [heavy(v.heavy, find, at)] : [])])));
+			const find = (session: string) => who.get(session), empty = !v || (!v.lines.length && !v.heavy?.holders.length && !v.heavy?.waiters.length && !v.heavy?.holds);
+			settle(body, h("div", { class: "ln-body" }, ...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length || v.heavy.holds) ? [heavy(v.heavy, find, at)] : [])])));
 			if (inside && !focus && !body.contains(held)) [focus, line] = [held.dataset.mark, its];
 		}
 		if (!focus) return;
