@@ -9,7 +9,8 @@ import { HerdrError, panes, worldOf, type HerdrRun, type Session } from "../src/
 import { herdrExec, herdrExecAsync } from "../src/host/herdr/herdr-cli.ts";
 import { createRescue } from "../src/host/rescue.ts";
 import { opener } from "../src/opener.ts";
-import { postItem, findItem } from "../src/pool/store.ts";
+import { runPool } from "../src/pool/cli.ts";
+import { postItem, findItem, updateItem } from "../src/pool/store.ts";
 import { gatherDead } from "../src/revive.ts";
 import { reviveMain } from "../src/reviver.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
@@ -231,12 +232,29 @@ for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening
 	await assert.rejects(open({ sender: "tower", request: "do", pool: item.id }), outcome === "timeout" ? /close timed out/ : /unknown/);
 	if (outcome !== "absent") assert.equal(findItem(dir, item.id)?.item.claim?.corePane, pane, "the lease remembers which core pane to check");
 	assert.deepEqual([tried, checked, closed, findItem(dir, item.id)?.item.state], [true, outcome !== "timeout", outcome === "timeout" ? 1 : 0, outcome === "absent" ? "open" : "claimed"]);
-	if (outcome !== "partial") return;
-	writeFileSync(join(dir, "config.json"), JSON.stringify({ core: { home: dir } }));
-	const yes = async () => true, watch = createPoolWatch({ stateDir: dir, now: () => Date.now() + 3_600_000,
-		log() {}, tell: yes, tellHead: yes, tellTower: yes, live: () => new Set(), cwdOf: () => dir });
+	if (outcome === "absent") return;
+	const { key, item: held } = findItem(dir, item.id)!, { n, opening } = held.claim!;
+	if (outcome !== "timeout") writeFileSync(join(dir, "config.json"), JSON.stringify({ core: { home: dir } }));
 	const back = await f.server.silence(f.row);
-	await watch.tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "claimed");
-	await back(); await watch.tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "claimed");
-	f.server.rows.clear(); await watch.tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "open");
+	if (outcome === "present") await f.server.away();
+	let now = opening! - 1;
+	const notices: string[] = [], yes = async () => true;
+	const restart = () => createPoolWatch({ stateDir: dir, now: () => now, log() {}, tell: yes, tellHead: yes,
+		tellTower: async (workspace, text) => !!notices.push(`${workspace}: ${text}`), live: () => new Set(), cwdOf: () => dir });
+	const tick = async () => { await restart().tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "claimed"); };
+	await tick(); assert.equal(notices.length, 0); now++;
+	await tick(); await back(); now += 72 * 3_600_000; await tick();
+	assert.equal(notices.length, 1);
+	assert.ok(notices[0]!.startsWith("wA: "));
+	const args = ["return", "--item", item.id, "--claim", String(n)], confirm = "--nothing-running-in";
+	assert.ok(notices[0]!.includes(`pool ${args.join(" ")} ${confirm} ${pane}`));
+	if (outcome === "partial") {
+		f.server.rows.clear(); await restart().tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "open"); return;
+	}
+	const giveBack = (...flags: string[]) => runPool([...args, ...flags], { stateDir: dir, now: () => now, out() {}, err() {} });
+	assert.notEqual(giveBack(), 0); assert.notEqual(giveBack(confirm, "core:other"), 0);
+	assert.notEqual(giveBack(confirm, pane, "--claim", String(n + 1)), 0);
+	if (outcome === "timeout") updateItem(dir, key, item.id, n, x => ({ ...x, claim: { ...x.claim!, imported: now } }));
+	assert.equal(giveBack(confirm, pane), outcome === "timeout" ? 1 : 0);
+	assert.equal(findItem(dir, item.id)?.item.state, outcome === "timeout" ? "claimed" : "open");
 });

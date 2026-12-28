@@ -150,8 +150,14 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		const claim = it.claim!;
 		if (claim.corePane && claim.opening !== undefined && now >= claim.opening && claim.imported === undefined && !d.live().has(claim.by)) {
 			const settings = coreSettings(d);
-			const list = settings && await coreClient(settings.home).list(1000);
-			if (!list || partial(list) || list.sessions.some(s => paneId(s.id) === claim.corePane && s.state !== "ended")) return;
+			const list = settings && await coreClient(settings.home).list(1000).catch(() => undefined);
+			if (!list || partial(list) || list.sessions.some(s => paneId(s.id) === claim.corePane && s.state !== "ended")) {
+				if (claim.coreTold) return;
+				const text = `Pool item ${it.id} is still claimed: ${claim.corePane} did not join and may be running. Check the pane. Only after confirming nothing is running there, return it with cli.mjs pool return --item ${it.id} --claim ${claim.n} --nothing-running-in ${claim.corePane}`;
+				if (await d.tellTower(claim.coreWorkspace, text, `pool_core:${it.id}:${claim.n}`))
+					updateItem(d.stateDir, key, it.id, claim.n, x => ({ ...x, claim: { ...x.claim!, coreTold: true } }));
+				return;
+			}
 		}
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.

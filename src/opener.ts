@@ -337,7 +337,7 @@ export function opener(env: OpenerEnv) {
 			if (pooledAt && inCore(paneId)) {
 				// Persist before sending: even a server restart must not expire a claim on a silent holder.
 				const saved = updateItem(env.stateDir!, pooledAt.key, pooledAt.item.id, pooledAt.n, it =>
-					it.claim?.by === pooledAt.id ? { ...it, claim: { ...it.claim, corePane: paneId } } : undefined);
+					it.claim?.by === pooledAt.id ? { ...it, claim: { ...it.claim, corePane: paneId, coreWorkspace: workspace.workspace_id } } : undefined);
 				if (!saved) throw new Error("pool claim changed before core launch");
 			}
 			const reserved = plan ? recordFork() : undefined, launch = { model: worker?.model ?? model, thinking, thinkingBias: pooledAt?.item.dispatch?.opened?.thinkingBias ?? thinkingBias, pick };
