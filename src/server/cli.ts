@@ -40,6 +40,7 @@ import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
+import { runHold } from "./holdcli.ts";
 import { runTurn } from "./turncli.ts";
 import { runSkylink } from "../skylink/client.ts";
 import { runReload } from "./reloadcli.ts";
@@ -171,6 +172,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
+	if (argv[0] === "hold") return runHold(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // a hold on heavy work (holdcli.ts)
 	if (argv[0] === "skylink") return runSkylink(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err });
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)

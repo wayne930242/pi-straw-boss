@@ -52,6 +52,8 @@ test("the view of one reading is made once, whoever asks, and carries the heavy 
 	assert.equal(reads, 2);
 	assert.deepEqual(view.heavy, { inForce: 2, holders: [{ id: "h1", session: "S", name: "web", label: "web vitest", since: Date.UTC(2026, 11, 24, 1) }], waiters: [{ id: "h2", session: "T", label: "api tsc", since: 5 }] });
 	assert.equal(linesView(w.reading(), () => { throw new Error("unreadable"); }).heavy, undefined);
+	const hold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk", scope: "all", from: 1, until: 9, except: [{ session: "S", at: 2 }] };
+	assert.deepEqual(linesView(w.reading(), () => ({ holders: [], waiters: [], count: { total: 3, inForce: 2 }, holds: [hold] }) as never).heavy?.holds, [{ id: "ab12cd34", name: "lead", why: "disk", scope: "all", until: 9 }], "a hold's own line, without who is let through");
 });
 
 test("a joined turn over its cap needs the boss only once nobody answered for 5 minutes; a command never does", () => {

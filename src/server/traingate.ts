@@ -13,6 +13,7 @@ import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMe
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
 import { heavyOf } from "../heavy.ts";
 import { capLine, capsOf } from "../heavycaps.ts";
+import { holdText, idsOf } from "../heavyhold.ts";
 import { type Attempt, heavyDirOf, heavyLog, type Held, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 
@@ -85,7 +86,7 @@ export const gateDeps = (env: NodeJS.ProcessEnv = process.env, over: Partial<Gat
 	home: env.HOME || homedir(),
 	pid: process.pid,
 	lockDir: (stateDir) => lockDirOf(stateDir),
-	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), ...stateReadings(stateDir, Date.now), log: heavyLog(stateDir, env) }),
+	heavy: (stateDir, lockDir) => openTable({ dir: heavyDirOf(lockDir), ...((log) => ({ ...stateReadings(stateDir, Date.now, log), log }))(heavyLog(stateDir, env)) }),
 	...over,
 });
 
@@ -439,13 +440,13 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		const table = heavy && (() => { try { const t = d.heavy?.(stateDir, dir); return t && t.count().total > 0 ? t : undefined; } catch { return undefined; } })();
 		if (heavy && table) {
 			const name = `train ${String(sb.app)} #${id}`;
-			const ticket = table.ticket({ threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid });
+			const ticket = table.ticket({ threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high", head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid, command: run, ids: idsOf(d.env, code) });
 			try {
 				for (let told = -Infinity; ;) {
 					let a: Attempt;
 					try { a = ticket.try(); } catch { break; } // the table failed: the step runs without a slot
 					if (a.held || a.off) { slot = a.held; break; }
-					if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", `waiting: heavy slot (${ordinal(a.place)} of ${a.waiting}; ${a.count.level}: ${a.holders.length} of ${a.count.inForce} slots in use by ${a.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
+					if (clock.now() - told >= d.beatMs) (told = clock.now(), line("waiting", a.holds ? `waiting: ${a.holds.map((h) => holdText(h, clock.now())).join("; ")}` : `waiting: heavy slot (${ordinal(a.place)} of ${a.waiting}; ${a.count.level}: ${a.holders.length} of ${a.count.inForce} slots in use by ${a.holders.map((h) => h.name || h.label).join(", ") || "nobody"})`));
 					await Promise.race([clock.sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stopped]);
 					if (signalled) return finish("stopped", `stopped by ${signalled} while waiting`);
 				}

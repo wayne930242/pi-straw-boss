@@ -15,6 +15,7 @@ import { trainStatus } from "../src/server/traincmds.ts";
 import { cleanTail, fit, gateDeps, GRACE_MS, KILL_WAIT_MS, lastBytes, lastLine, type GateDeps, readGate, readSpec, runGate, startMs, writerAlive } from "../src/server/traingate.ts";
 import { heldLocks, holderAlive, holderOf, lockDirOf, takeLock } from "../src/server/trainlock.ts";
 import { CAP_VARS } from "../src/heavycaps.ts";
+import type { HeavyHold } from "../src/heavyhold.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from "../src/train/board.ts";
@@ -571,6 +572,20 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	const next = start(w, step(w, 5, { run: ": heavy" }, { lock: "gate" }), { heavy: () => h.table() });
 	assert.equal(await next.done, 0, "a free slot is taken at once");
 	assert.equal(next.lines.some((l) => /heavy slot/.test(l.progress.message)), false);
+});
+
+test("a heavy step waits while a hold on heavy work stands, says whose it is, and runs after it", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran"), hold: HeavyHold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk nearly full", scope: "all", from: 0, until: Date.UTC(2100, 0), except: [] };
+	let holds = [hold], asked: unknown;
+	const table = () => openTable({ dir: h.heavyDir, slots: () => ({ total: 1, inForce: 1, level: "green" }), holds: { standing: () => holds, over: (who) => ((asked = who), holds) } });
+	const g = start(w, step(w, 4, { run: `: heavy; echo ran > '${ran}'` }), { heavy: table });
+	await until(() => g.lines.some((l) => /held/.test(l.progress.message)), "the hold");
+	assert.match(g.lines.at(-1)!.progress.message, /^waiting: heavy work held \(all\) by lead, ab12cd34, .*: disk nearly full$/);
+	assert.deepEqual([existsSync(ran), h.slotFiles(), (asked as { command: string }).command], [false, [], `: heavy; echo ran > '${ran}'`]);
+	holds = [];
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.ok(existsSync(ran));
 });
 
 test("heavy slots: a run that is not heavy takes no slot, and runs while every slot is held (review F001)", async () => {

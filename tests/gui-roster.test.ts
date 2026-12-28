@@ -57,6 +57,16 @@ test("a line says who has the turn, for how long against what was said, who wait
 	assert.deepEqual([link.dataset.route, link.getAttribute("aria-label")], [formatRoute({ view: "session", ws: "w1", key: "a1" }), "開啟 billing-main"]);
 });
 
+test("a hold on heavy work is one line above the heavy jobs: whose, what, why and until when; an entry it stops has no place and no forecast", () => {
+	const hold = { id: "ab12cd34", name: "sb-lead", why: "磁碟快滿了", scope: "all" as const, until: NOW + 90 * MIN }, quiet = demoLines("empty", NOW), busy = demoLines("busy", NOW);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [hold] } }).has("ln-heavy")[0]!.textContent, /sb-lead 暫停了所有吃重工作，最晚到 11:30：磁碟快滿了/);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [{ ...hold, boss: true, scope: "test" }] } }).has("ln-heavy")[0]!.textContent, /你暫停了測試，最晚到 11:30/);
+	const [box2, ...rest] = busy.lines, d = desk({ lines: [{ ...box2!, waiters: box2!.waiters.map((w, i) => (i ? w : { ...w, held: hold.id })) }, ...rest], heavy: { ...busy.heavy!, holds: [hold] } }), first = d.has("ln-wait", d.section("box2"))[0]!;
+	assert.equal(d.has("ln-place", first)[0]!.textContent, "–");
+	assert.match(first.textContent, /等吃重工作恢復才開始/);
+	assert.doesNotMatch(first.textContent, /輪到/);
+});
+
 test("one line when nothing is held and nobody waits; a server with no lines says the same", () => {
 	assert.deepEqual(desk(demoLines("empty", NOW)).el.find((x) => x.classes.has("ln-body"))[0]!.textContent, "目前沒有人在用共用資源，也沒有人在等。");
 	assert.deepEqual(desk(undefined).text("ln-empty").length, 1);
