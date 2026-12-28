@@ -76,8 +76,9 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		// A move only probes. Older bridges receive noteOnly and refuse without scheduling a reload.
 		if (a.noteOnly && a.movePid !== undefined) {
 			if (a.movePid !== process.pid || !s.isMain || s.isTower || s.isTrain || s.duty === "worker" || d.refusal?.()) return { accepted: false, reason: "main" };
-			const why = blocked() || scheduled || reloading || s.closing || s.rotating || f.busy || f.queued ? "busy"
-				: f.dialog ? "question" : f.editor !== "" ? "editor" : f.monitors ? "monitor"
+			// A question keeps its turn open: name it, or the boss waits for an idle that never comes.
+			const why = blocked() || scheduled || reloading || s.closing || s.rotating ? "busy"
+				: f.dialog ? "question" : f.busy || f.queued ? "busy" : f.editor !== "" ? "editor" : f.monitors ? "monitor"
 				: loops(undefined, false, 0) ? "loop" : await kids().catch(() => 1) ? "subagents" : undefined;
 			return why ? { accepted: false, reason: why } : { accepted: true };
 		}

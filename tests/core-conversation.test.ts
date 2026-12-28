@@ -10,7 +10,7 @@ import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { World, PROMPT_DIR, type Peer, until } from "./fakes.ts";
 
-for (const [duty, working] of [["coordinator", true], ["standing", true], ["standing", false]] as const) test(`a core restore keeps the ${duty} main's prompt and tools in its first model request, working=${working}`, async t => {
+for (const [duty, working, cut] of [["coordinator", true, true], ["standing", true, true], ["standing", true, false], ["standing", false, false], ["coordinator", true, false]] as const) test(`a core restore keeps the ${duty} main's prompt and tools in its first model request, working=${working}, cut=${cut}`, async t => {
 	const f = await fixture(t, fakeCore), world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(f.cwd), cwd = join(agentDir, "project"), root = join(agentDir, "sessions");
 	mkdirSync(cwd); mkdirSync(root);
@@ -20,6 +20,8 @@ for (const [duty, working] of [["coordinator", true], ["standing", true], ["stan
 	t.after(() => world.stopAll());
 	const start = async (file?: string) => {
 		const manager = file ? SessionManager.open(file) : SessionManager.create(cwd, root), id = manager.getSessionId();
+		if (file && cut) manager.appendMessage({ role: "user", content: [{ type: "text", text: "Go on." }], timestamp: 1 });
+		const quiet = !!file && !cut && duty === "coordinator"; // core counts work that ended within 5 s; the reply was complete
 		const pair: Peer = { id, name: "Build", pane: "core:m1", regs: new Map() };
 		broker.connect(pair);
 		const env = { SBCORE_ID: "m1", SBCORE_HOME: f.cwd, PI_INTERCOM_SESSION_ID: id, PI_CODING_AGENT_DIR: agentDir, STRAW_BOSS_ROLE: "main" };
@@ -53,13 +55,18 @@ for (const [duty, working] of [["coordinator", true], ["standing", true], ["stan
 				await until(() => row.labels["token:sb_role"]?.endsWith("\nmain"), "first main joined");
 				await session.prompt("Start.");
 			}
+			if (quiet) {
+				await until(() => row.labels.file === file && row.labels["token:sb_role"]?.endsWith("\nmain"), "main joined again"); await new Promise(done => setTimeout(done, 100));
+				assert.equal(session.messages.filter(m => m.role === "custom" && m.customType === "sb_core_restored").length, 0); assert.equal(called, false);
+				return file;
+			}
 			await until(() => settled, "model completed");
 			assert.deepEqual(removed, []); assert.ok(main); assert.ok(called);
 			assert.equal(session.messages.filter(m => m.role === "custom" && m.customType === "sb_core_restored").length, Number(!!file));
 			assert.ok(!session.messages.some(m => m.role === "custom" && String(m.content).includes("Herdr restart")));
 			if (file && duty === "standing") {
 				const text = session.messages.filter(m => m.role === "custom").map(m => String(m.content)).join("\n");
-				assert.match(text, /Re-arm your watches/); assert.equal(/mid-turn|核心已復原這次工作/.test(text), working);
+				assert.match(text, /Re-arm your watches/); assert.equal(/mid-turn|核心已復原這次工作/.test(text), cut);
 			}
 			return manager.getSessionFile()!;
 		} finally { broker.disconnect(pair); session.dispose(); }

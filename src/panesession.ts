@@ -100,6 +100,9 @@ export function registerPane(kit: Kit, parent?: Parent) {
 			// Do not label, join, or deliver a turn to a restored copy while its owner is being verified.
 			s.displaced = moveReceipt(guiDir, core.home, id);
 			const file = ctx.sessionManager.getSessionFile() ?? null;
+			// Core also calls work that ended in its last 5 s cut. A complete last reply leaves nothing to check.
+			const last = ctx.sessionManager.getBranch().findLast(e => e.type === "message" || e.type === "custom_message");
+			const closed = last?.type === "message" && last.message.role === "assistant" && last.message.stopReason === "stop";
 			// The role and the launch can arrive in either order if the first list failed.
 			let delay = 1000, rearm: string | undefined, notify: (() => void) | undefined;
 			s.coreMainReady = extra => { rearm = extra; notify?.(); };
@@ -118,7 +121,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 					notify = () => {
 						clearTimeout(retryNotice);
 						if (mine !== generation) return;
-						const pending = tellOnce(guiDir, row, "pi", text => {
+						const pending = tellOnce(guiDir, closed ? { ...row, life: { ...row.life, restored: false } } : row, "pi", text => {
 							pi.sendMessage({ customType: "sb_core_restored", content: text, display: true }, { triggerTurn: true });
 							return true;
 						}, rearm);

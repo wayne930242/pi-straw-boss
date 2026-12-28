@@ -85,7 +85,7 @@ test("each guard in process refuses the ask with its reason, and nothing is queu
 test("a move asks for a fresh idle check, never a reload, even with kept monitors", async () => {
 	const move = { pass: "move", movePid: process.pid, noteOnly: true, armed: false };
 	for (const [why, extra, opts] of [
-		["busy", { busy: true }, {}], ["busy", { queued: true }, {}], ["question", { dialog: true }, {}],
+		["busy", { busy: true }, {}], ["busy", { queued: true }, {}], ["question", { dialog: true }, {}], ["question", { dialog: true, busy: true }, {}],
 		["editor", { editor: " " }, {}], ["editor", { editor: undefined }, {}], ["monitor", { monitors: 1 }, {}],
 		["loop", {}, { loops: true }], ["subagents", {}, { kids: 1 }], [undefined, {}, {}],
 	] as const) {
