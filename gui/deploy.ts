@@ -128,10 +128,11 @@ export function deployPanel(o: DeployOpts): HTMLElement & { close(): void } {
 		over = "ready";
 		stop();
 		note.setAttribute("role", "status");
-		note.textContent = m.deploy_ready();
+		const notice = typeof a.body.notice === "string" ? a.body.notice : "";
+		note.textContent = [m.deploy_ready(), notice].filter(Boolean).join(" · ");
 		rows = rows.map((r) => ({ ...r, state: "done", ms: r.state === "active" ? time.now() - r.since : r.ms }));
 		draw(); // in silence: a finish plays no clip (boss, 2026-11-24: only what waits on the boss rings)
-		stopGo = time.after(() => o.ready(a.body), matchMedia("(prefers-reduced-motion: reduce)").matches ? 600 : 1500);
+		stopGo = time.after(() => o.ready(a.body), notice ? 5000 : matchMedia("(prefers-reduced-motion: reduce)").matches ? 600 : 1500);
 	}, () => fail(undefined, m.no_answer()));
 	draw();
 	/** The tile is closed: polling and the way on to the unit stop (the unit still appears in the net). */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -193,6 +193,16 @@ for (const first of [true, false]) test(`a core loss reaches the tower once acro
 		workspaces: async () => [{ workspace: "wA" }], notice: (_, text) => !!notes.push(text), log: () => {} }).sweep();
 	const back = await f.server.silence(f.row); await sweep(); assert.deepEqual(notes, []); await back();
 	await sweep(); await sweep(); assert.equal(notes.length, 1); assert.match(notes[0]!, first ? /first message|第一則/ : /restored|復原/);
+});
+
+test("prune old core notices only after a complete list no longer shows the launch", async t => {
+	const f = await fixture(t), folder = join(f.dir, "core-notices"); f.row.life.restored = true;
+	const note = () => tellOnce(f.dir, f.row, "pi", () => true);
+	const prune = (dry = false) => pruneState({ slot: slotOf(f.dir, {}), env: {}, now: () => Date.now() + 30 * 86_400_000, panes: () => panes(f.env.run), workspaces: async () => [], sessions: f.env.sessions }, dry);
+	note(); await prune(); assert.equal(readdirSync(folder).length, 1);
+	f.row.started++; note(); const back = await f.server.silence(f.row);
+	await prune(); await back(); await prune(true); assert.equal(readdirSync(folder).length, 2);
+	await prune(); assert.equal(readdirSync(folder).length, 1); note(); assert.equal(readdirSync(folder).length, 1);
 });
 
 for (const recovering of [true, false]) test(`lost and partial looks never confirm a stuck death; Herdr recovering=${recovering}`, async t => {

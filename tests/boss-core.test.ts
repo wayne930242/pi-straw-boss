@@ -75,6 +75,7 @@ for (const locale of ["en", "zh-TW"]) test(`/boss core status, attach, setting a
 	assert.match(status, locale === "en" ? /1 agent/ : /1 位/); assert.match(status, /attach /); assert.ok(status.includes(pane.slice(5)));
 	await a.command(`core attach ${pane}`); assert.match(a.notices.at(-1)!.text, /env SBCORE_HOME=.* attach /);
 	await a.command("core off"); assert.equal(JSON.parse(readFileSync(f.config, "utf8")).core.newAgents, "herdr");
+	if (locale === "zh-TW") assert.match(a.notices.at(-1)!.text, /Herdr 開啟/);
 	assert.equal((await f.row(pane)).state, "running"); assert.ok(!(await f.open()).startsWith("core:"));
 	await a.command("core on"); assert.deepEqual(JSON.parse(readFileSync(f.config, "utf8")), { locale, core: { bin: f.bin, home: f.cwd, newAgents: "core" } });
 	for (const consent of [false, true]) {

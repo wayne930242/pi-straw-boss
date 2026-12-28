@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { boardPath, boardState, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import type { TrainId } from "../trainrole.ts";
 import { STALE_MS } from "../dead.ts";
-import { incomplete } from "../sbcore/facts.ts";
+import { incomplete, type CoreFacts } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import type { Pane, Session, Workspace } from "../herdr.ts";
 import { integrationOff } from "../trainswitch.ts";
@@ -34,7 +34,7 @@ export interface PruneDeps {
 	slot: Slot;
 	env: NodeJS.ProcessEnv;
 	now(): number;
-	panes(): Promise<Pane[]>;
+	panes(): Promise<Pane[] & CoreFacts>;
 	workspaces(): Promise<Workspace[]>;
 	sessions(): Promise<Session[]>;
 	carHolders?(): Iterable<string>;
@@ -206,6 +206,16 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	});
 
 	attempt("revive", () => {
+		const folder = join(root, "core-notices");
+		if (ps.coreRead === "ok") for (const item of entries(folder)) {
+			const match = /^(?:(?:pi|tower)-(?:back|first)-([a-f0-9]+)-(\d+)-(\d+)|(?:both|reviving)-([a-f0-9]+))$/.exec(item.name);
+			if (!item.isFile() || !match) continue;
+			const stored = Buffer.from(match[1] ?? match[4]!, "hex").toString(), terminal = match[1] ? `${stored}:${match[2]}:${match[3]}` : stored;
+			const path = join(folder, item.name), st = stat(path);
+			out.revive.scanned++;
+			if (!st?.isFile() || st.size || now - st.mtimeMs <= REVIVE_AGE || ps.some(p => p.terminal_id === terminal)) continue;
+			remove(path); out.revive.remove++;
+		}
 		const dir = reviveDir(root);
 		for (const item of entries(dir)) {
 			if (!item.isFile() || !/^[0-9a-f]{32}\.json$/.test(item.name)) continue;
