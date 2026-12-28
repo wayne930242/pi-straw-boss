@@ -251,8 +251,8 @@ test('PW-F007: with no poster, no lead and no tower of the project, the head tow
 
 test('PW-F008: a clear by a session on an older sb, which leaves the text behind, opens the item', async () => {
 	const w = rig(), it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, now: start });
-	await w.tick(); assert.ok('refusal' in w.claim(it.id));
-	w.store.transact(it.id, 'old', r => { r.local.waits = []; return r; });
+	await w.tick(); await w.tick(); assert.ok('refusal' in w.claim(it.id));
+	w.store.transact(it.id, 'pool', r => { r.local.waits = []; return r; });
 	await w.tick();
 	assert.ok(!('refusal' in w.claim(it.id)));
 });

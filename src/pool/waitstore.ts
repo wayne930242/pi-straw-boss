@@ -19,12 +19,20 @@ export function projectLinks(snapshot?: (project: string) => Links | undefined) 
 /** Dispatch checks the latest wait proofs before a holder releases its claim or the tower offers the item. */
 export const dispatchWaiting = (it: Item, now: number) => timeBlocked(it.until, now) || manualWait(it) || (itemWaits(it).length > 0 && waitStates(it, projectLinks()(it.project)).some(w => w.state !== 'landed'));
 
+function withoutText(it: Item): Item {
+	const { waitsOn: _on, ...metadata } = it.task.metadata!;
+	return { ...it, task: { ...it.task, metadata } };
+}
+
 /** Older records keep the text but lack the shared blocker. Recheck the item under its lock before adding it. */
 export function shareApproval(dir: string, it: Item) {
 	if (it.state !== 'open' || !manualWait(it) || itemWaits(it).includes(APPROVAL)) return it;
 	try {
 		return updateItem(dir, poolKey(it.project).key, it.id, undefined, current =>
-			current.state === 'open' && manualWait(current) ? { ...current, ...waitFields(sharedWaits(current), current.reached) } : undefined);
+			current.state !== 'open' || !manualWait(current) ? undefined
+				// Shared before and gone now: a session on an older sb cleared the waits and could not clear the text.
+				: current.reached?.[APPROVAL] && !itemWaits(current).length ? withoutText(current)
+				: { ...current, ...waitFields(sharedWaits(current), current.reached) });
 	} catch (e) { if (!(e instanceof PoolBusy)) throw e; }
 }
 

@@ -197,7 +197,7 @@ pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.
 Nobody can claim or push the item until both links are reached and two hours have passed.
 The poster, the project's live lead or a live coordinator in that project can change the waits on an open item.
 If a moved todo says `waitsOn: "waiting for approval"`, the date only reminds the poster and lead once each.
-The same applies to a pending `wait:` reply. With no date, sb reminds them on its first check. If neither is online, sb notifies the project's tower.
+The same applies to a pending `wait:` reply. With no date, sb reminds them on its first check. If neither is online, sb notifies the project's tower, or else the head tower.
 When work returns to the pool, a written wait carries over only if the item already had one before the claim.
 For a timer, use `until` alone or set the todo's `waitsOn` to `timer`.
 After approval, `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` clears both the written wait and any links.

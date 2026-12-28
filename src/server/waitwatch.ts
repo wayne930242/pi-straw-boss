@@ -141,19 +141,23 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			const approval = w.item?.state === 'open' && w.links.some(needsAnswer);
 			if (approval && w.item && (w.until === undefined || w.until <= now)) {
 				// A date is a reminder, not an answer. Without a date the first look is the reminder.
-				const l = `time:${w.until ?? 'undated'}`, k = (role: string) => key(target, l, role);
+				// Its own receipt: an older sb may have told the poster "time reached". An undated wait: link asks its own question.
+				const l = `time:${w.until ?? ['undated', ...w.links.filter(x => x.startsWith('wait:') && needsAnswer(x))].join('+')}`, k = (role: string) => key(target, l, role);
 				const text = `sb: ${label}:${w.until === undefined ? '' : ` time reached (${new Date(w.until).toISOString()}).`} Still waiting for approval; the item stays blocked.`;
-				if (w.session && last(l, 'landed') === -Infinity && !(await send(k('landed'), text, true))) return;
+				if (w.session && last(l, 'approval') === -Infinity) {
+					if (!(await send(k('approval'), text, true))) return;
+					if (last(l, 'approval') !== -Infinity) { sent.marks[k('landed')] = d.now(); await sent.save(); }
+				}
 				if (last(l, 'lead') === -Infinity) {
 					delivery ??= await d.waitDelivery();
 					if (!delivery) return nudges.finish(false);
 					const lead = await delivery.lead?.(w.item.project);
 					if (lead && delivery.live.has(lead) && mayRead(w.item, { id: lead }, lineage)) {
-						if (lead === target ? last(l, 'landed') !== -Infinity : await deliver([lead], text, k('lead'), true)) {
+						if (lead === target ? last(l, 'approval') !== -Infinity : await deliver([lead], text, k('lead'), true)) {
 							sent.marks[k('lead')] = d.now(); await sent.save();
 						}
-					} else if (!delivery.live.has(target) && last(l, 'landed') === -Infinity && last(l, 'tower') === -Infinity &&
-						await d.tellTower?.(undefined, text, k('tower'), poolKey(w.item.project).key)) {
+					} else if (!delivery.live.has(target) && last(l, 'approval') === -Infinity && last(l, 'tower') === -Infinity &&
+						(await d.tellTower?.(undefined, text, k('tower'), poolKey(w.item.project).key) || await delivery.tower(undefined, text, k('tower')))) {
 						sent.marks[k('tower')] = d.now(); await sent.save();
 					}
 				}

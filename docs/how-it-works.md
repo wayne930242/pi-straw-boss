@@ -1215,7 +1215,7 @@ A todo moved into the pool keeps a written `waitsOn` condition, such as “waiti
 When work returns to the pool, a written condition carries over only if the item already had one before the claim. The next main need not wait for the former holder's CI job or monitor.
 Only `timer` or a date without a condition means that time alone can release the work.
 If the item still awaits a written approval or an answer on a `wait:` link at `until`, sb reminds the poster and lead once each and keeps the item blocked.
-Without a date, sb reminds them on its first look. If neither is live, sb notifies the project's tower.
+Without a date, sb reminds them on its first look. If neither is live, sb notifies the project's tower, or else the head tower.
 For a written wait, sb records `approval` in the shared store so `ttt claim next` also skips the item.
 Use `waitsOn` to replace the links or `[]` to clear all links and any written wait after the answer arrives.
 Use `until: "0s"` to lift only the time block.
