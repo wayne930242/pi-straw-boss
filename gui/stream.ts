@@ -3,10 +3,12 @@ import { m } from "./sentences.ts";
 
 // The page's connection to the net: one live stream that is judged by what it delivers, not by its readyState, because a
 // background tab can be throttled or frozen and the stream may drop without an error. The server sends the full snapshot on
-// connect and a `ping` event every 15 s; the page treats 45 s of silence as dead, and on coming back to the foreground
+// connect and a `ping` event every 15 s; the page treats 45 s of silence as dead, a new connection that says nothing at all sooner, and on coming back to the foreground
 // reconnects when the stream is closed or has been quiet for 20 s, to get a fresh full snapshot instead of replaying what it missed.
 
 export const WATCHDOG_MS = 45_000;
+/** A new connection's first word (`hello` comes at once) is waited for this long, twice as long at each next try: a phone's line can be dead after it slept or changed networks, and a conversation he opens then waits for it. */
+export const ANSWER_MS = 8000;
 export const STALE_MS = 20_000;
 export const BASE_MS = 1000;
 export const MAX_MS = 30_000;
@@ -64,9 +66,12 @@ export function createStream(deps: Deps): Stream {
 		source = undefined;
 		old?.close();
 	};
-	const heard = () => {
+	const watch = (ms: number) => {
 		deps.clearTimeout(watchdog);
-		watchdog = deps.setTimeout(() => lost(), WATCHDOG_MS);
+		watchdog = deps.setTimeout(() => lost(), ms);
+	};
+	const heard = () => {
+		watch(WATCHDOG_MS);
 		set({ state: "live", attempt: 0, lastContact: deps.now() });
 	};
 	// The stream is gone: retry with backoff, or give up past the limit. A hidden page waits for resume() instead of holding a retry timer.
@@ -118,8 +123,8 @@ export function createStream(deps: Deps): Stream {
 			set({ problem: parse<string>(data) ?? m.problem_unknown() });
 			heard();
 		});
-		// A first attempt that never answers is caught by the same watchdog.
-		watchdog = deps.setTimeout(() => lost(), WATCHDOG_MS);
+		mine.listen("hello", () => source === mine && watch(WATCHDOG_MS)); // the line works: a slow one may take its time over the picture
+		watch(Math.min(WATCHDOG_MS, ANSWER_MS * 2 ** status.attempt));
 	};
 	return {
 		start() {

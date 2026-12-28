@@ -12,7 +12,7 @@ import type { RoleRecord } from "./roles.ts";
 // | quit      | the record's `ended` mark is a quit (/quit, Ctrl-D, /new, /resume, /fork)                         | not unasked: listed, revived only when a request names it |
 // | stale     | the file has not moved for 24 h                                                                    | listed only                                               |
 // | restoring | Herdr's recovery window is open, or the death was seen in fewer than 2 looks 60 s apart            | waits                                                     |
-// | dead      | none of the above: a crash, a kill, a pane or tab Herdr closed (no shutdown ran), or a signal      | raises `main_died`; a run decides with boss_revive_main   |
+// | dead      | none of the above: a crash, a kill, a pane or tab Herdr closed (no shutdown ran), or a signal      | raises `main_died`; a run decides with boss_revive_main (monitorwake.ts: sb itself, when a monitor's result waits and its pane still stands) |
 
 export type DeadState = "closed" | "invalid" | "live" | "handed" | "quit" | "stale" | "restoring" | "dead";
 /** How long a moving session file counts as held, how old a file is stale, and how far apart the two looks that confirm a death must be. */

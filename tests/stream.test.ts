@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Net } from "../src/net.ts";
-import { backoff, BASE_MS, createStream, MAX_ATTEMPTS, MAX_MS, type Source, STALE_MS, type Status, WATCHDOG_MS } from "../gui/stream.ts";
+import { ANSWER_MS, backoff, BASE_MS, createStream, MAX_ATTEMPTS, MAX_MS, type Source, STALE_MS, type Status, WATCHDOG_MS } from "../gui/stream.ts";
 
 class FakeSource implements Source {
 	closed = false;
@@ -19,7 +19,7 @@ class FakeSource implements Source {
 	send(type: "message" | "ping" | "problem", payload: unknown = "") {
 		this.raw(type, JSON.stringify(payload));
 	}
-	raw(type: "message" | "ping" | "problem" | "delta", data: string) {
+	raw(type: "message" | "ping" | "problem" | "delta" | "hello", data: string) {
 		this.handlers.get(type)?.(data);
 	}
 	error() {
@@ -100,11 +100,40 @@ test("45 s without any message is a dead stream: it is closed and retried after 
 	assert.deepEqual([t.nets, t.state().state, t.state().attempt], [["a", "b"], "live", 0]);
 });
 
-test("a connection that never answers is caught by the same watchdog", () => {
+test("a connection that says nothing at all is given up after 8 s, and each next one gets twice as long, up to the watchdog", () => {
 	const t = setup();
 	t.stream.start();
-	t.advance(WATCHDOG_MS);
-	assert.deepEqual([t.sources[0]!.closed, t.state().state], [true, "reconnecting"]);
+	for (const [n, wait] of [ANSWER_MS, 2 * ANSWER_MS, 4 * ANSWER_MS, WATCHDOG_MS].entries()) {
+		t.advance(wait - 1);
+		assert.equal(t.sources[n]!.closed, false, `connection ${n + 1}`);
+		t.advance(1);
+		assert.deepEqual([t.sources[n]!.closed, t.state().state, t.state().attempt], [true, "reconnecting", n + 1]);
+		t.advance(backoff(n + 1, 0.5));
+	}
+});
+
+test("another conversation on a line that went dead: the page says so and tries again after 8 s, not after 45", () => {
+	const t = setup();
+	t.stream.start();
+	t.sources[0]!.send("message", net("a"));
+	t.stream.restart();
+	t.advance(ANSWER_MS);
+	assert.deepEqual([t.sources[1]!.closed, t.state().state], [true, "reconnecting"]);
+	t.advance(BASE_MS);
+	t.sources[2]!.send("message", net("b"));
+	assert.deepEqual([t.nets, t.state().state], [["a", "b"], "live"]);
+});
+
+test("a slow line that has said hello keeps its 45 s for the first picture", () => {
+	const t = setup();
+	t.stream.start();
+	t.advance(ANSWER_MS - 1);
+	t.sources[0]!.raw("hello", "{}");
+	assert.equal(t.state().state, "connecting", "hello is no picture yet");
+	t.advance(WATCHDOG_MS - 1);
+	assert.equal(t.sources[0]!.closed, false);
+	t.advance(1);
+	assert.equal(t.sources[0]!.closed, true);
 });
 
 test("backoff doubles from 1 s to a 30 s cap and is spread by ±20 %", () => {

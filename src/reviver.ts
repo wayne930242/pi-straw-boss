@@ -60,7 +60,7 @@ export async function reviveMain(env: OpenerEnv, req: ReviveRequest): Promise<Re
 		throw error;
 	}
 }
-async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:box }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
+async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:box, result }: ReviveRequest, undo: { fn?: () => void }): Promise<Revived> {
 	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (!env.stateDir) throw new ReviveRefused("this tower keeps no state folder, so it reads no role record");
 	const why = reason.trim();
@@ -78,7 +78,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		row = pick(first.rows, session);
 	} catch (error) {
 		// A main closed for good with unfinished subagent runs (docs/specs/2026-12-01-straggler-rescue.md §5, Reopen): its role record comes back from its close-out record, and it is revived as a quit main.
-		if (parkAt !== undefined || box) throw error;
+		if (parkAt !== undefined || box || result) throw error;
 		const reopened = error instanceof ReviveRefused ? reopenClosed(env.stateDir, session, workspace.workspace_id, first.everywhere, first.sessions, env.tower().id, { label: workspace.label, existing: new Set((await workspaces(run)).map((w) => w.workspace_id)) }) : undefined;
 		if (!reopened) throw error;
 		[undo.fn, key] = [reopened.undo, reopened.key];
@@ -92,6 +92,10 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 	const parking = parkAt !== undefined;
 	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
 	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
+	// No run decided this one, so it holds for the death the sweep saw and no other state (§12).
+	const sameDeath = (r: DeadRow) => !result || (r.verdict.state === "dead" && r.key === result.key && !r.record.wrapped && r.stands === true);
+	const changed = "it changed since the sweep found it dead";
+	if (!sameDeath(row)) throw new ReviveRefused(changed);
 	const rivals = livePanes(first.everywhere, first.sessions, row.record.pane);
 	if(box&&(row.key!==box.key||row.record.role!== 'main'||row.verdict.state!=='dead'&&row.verdict.state!=='restoring'))throw new ReviveRefused('The report changed before revive');
 	const refusal = roleRefusal(row, { reportDelegate:box?.delegate, integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
@@ -129,6 +133,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		await assertSettingsSafe([cwd]);
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
+		if (again && !sameDeath(again)) throw new ReviveRefused(changed);
 		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		if (again.record.pane !== row.record.pane) throw new ReviveRefused("the recorded pane changed");
 		const restore = inCore(again.record.pane) && again.stuck;
@@ -172,7 +177,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			if (parking) await deliverPark(env.stateDir, row, env.send, Date.now);
 			else {
 				const missed = readLedger(env.stateDir, row.file, row.session).missed;
-				const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
+				const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...(result ? { result: result.text } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
 				if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 				receipt?.(launch);
 				updateLedger(env.stateDir, row.file, Date.now(), l => { l.missed = l.missed.filter(m => !missed.some(old => m.at === old.at && m.from === old.from && m.text === old.text)); });

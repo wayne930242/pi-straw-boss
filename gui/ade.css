@@ -41,6 +41,8 @@ html[data-mode="ade"] .ade-go::after { content: ""; position: absolute; inset: 0
 html[data-mode="ade"] .ade-row:is([data-word="idle"], [data-word="done"], [data-word="term"], [data-word="unknown"]) > .ade-go { color: var(--dim); }
 html[data-mode="ade"] .ade-line { grid-area: 1 / 4; display: flex; min-width: 0; max-width: 140px; margin-left: 10px; color: var(--dim); font: 12px var(--sans); white-space: nowrap; }
 html[data-mode="ade"] .ade-word { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
+html[data-mode="ade"] .ade-kids { flex: none; order: -1; font-variant-numeric: tabular-nums; }
+html[data-mode="ade"] .ade-kids:not(:empty) { margin-right: 8px; }
 html[data-mode="ade"] .ade-time { display: none; }
 /* In the group a row has two lines: the name and how long, then the state's word and what it asks. */
 html[data-mode="ade"] .ade-top .ade-row { grid-template-columns: 12px 16px minmax(0, 1fr) auto; grid-template-rows: 18px 18px; align-content: center; height: 46px; }
