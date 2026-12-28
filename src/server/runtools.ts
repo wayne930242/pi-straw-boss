@@ -30,6 +30,7 @@ import { readLines } from "../lineboard.ts";
 import { lineNames, lineOf } from "../lines.ts";
 import { type TowerLineArgs, towerLine } from "../linetool.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
+import { reservePromotion } from "../pool/promote.ts";
 import { dropPost } from "../pool/drop.ts";
 import { findItem, markUnplaceable, poolEnabled, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
@@ -205,7 +206,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "tower_line", "pool_drop", "pool_unplaceable"] as const;
+export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "tower_line", "pool", "pool_drop", "pool_unplaceable"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -301,6 +302,15 @@ export async function runTool(host: ToolHost, kind: Kind, name: string, args: Re
 	}
 	if (name === "boss_open_main" && args.project !== undefined && args.role !== INTEGRATOR && kind === "head") throw new Error("Only a local tower dispatch can select a main's project");
 	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
+	if (name === "pool") {
+		if (kind !== "local") throw new Error("Only a local workspace tower can promote a pool item");
+		if (args.action !== "promote" || Object.keys(args).some(k => !["action", "item", "project"].includes(k))) throw new Error("A tower run can only promote the item and project on a pool notice");
+		const id = str(args, "item", 32), dir = dirname(host.boardDir), found = findItem(dir, id);
+		if (!found || args.project !== found.item.project) throw new Error("No such pool item in this project");
+		const { key, item: { project } } = found, net = await host.reach.read();
+		if (!net.ps.some(p => p.workspace_id === host.who.workspace && p.cwd && poolKey(p.cwd).key === key)) throw new Error("A tower promotes only in projects its own workspace's panes are in");
+		return json(reservePromotion(dir, { id, key, project, cwd: project }, new Set(net.sessions.map(s => s.id)), host.now(), "tower-run"));
+	}
 	if (name === "pool_drop" && kind !== "local") throw new Error("Only a local workspace tower drops a pool item");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);

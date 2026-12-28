@@ -1,3 +1,4 @@
+import { HOLDER_NOTE_CAP } from "../link/holdertypes.ts";
 import { LIMITS } from "../link/kinds.ts";
 import type { WaitsDeps } from "./linkwaits.ts";
 import { waitQueue } from "./waitqueue.ts";
@@ -15,7 +16,7 @@ const retryable = (code: unknown) => code === "no_tower" || code === "no_holder"
 export function waitBodies(d: Pick<WaitsDeps, "slot" | "now" | "send" | "caps" | "log">, keepMs: number, notify: AnswerFailure) {
 	const q = waitQueue<Body>(d.slot, "waitanswers.json");
 	const send = async (ws: string, part: Part) => {
-		const needed = part.inReplyTo ? "tower-reply" : part.wait?.re ? "tower.note" : part.wait?.kind === "approval" ? "tower.approval" : part.wait ? "tower.wait" : undefined;
+		const needed = part.inReplyTo ? "tower-reply" : part.wait?.toHolder ? HOLDER_NOTE_CAP : part.wait?.re ? "tower.note" : part.wait?.kind === "approval" ? "tower.approval" : part.wait ? "tower.wait" : undefined;
 		if (needed && !d.caps(part.team, part.device).includes(needed)) return { ok: false, code: "no_caps", error: `no fresh ${needed} capability` };
 		return d.send(ws, part).catch((e: Error) => ({ ok: false, code: undefined, error: e.message }));
 	};

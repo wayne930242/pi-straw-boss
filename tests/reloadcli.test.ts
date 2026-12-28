@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { armedLoop } from "../src/armedloop.ts";
 import { runBossReload } from "../src/bossreload.ts";
 import type { Dialogs } from "../src/bridge.ts";
 import { REGISTER } from "../src/bridgewire.ts";
@@ -106,7 +107,7 @@ test("cli.mjs reload asks the running server and never starts one; a main's shel
 		const code = await run(["reload", ...args], { env: { ...world.env, ...env }, ctx: world.ctx(), out: (s) => { stdout += s; }, err: (s) => { stderr += s; } });
 		return { code, stdout, stderr };
 	};
-	const plain = { PI_INTERCOM_SESSION_ID: "", PI_SUBAGENT_ID: "" };
+	const plain = { PI_INTERCOM_SESSION_ID: "", PI_SUBAGENT_ID: "", LC_ALL: "en_US.UTF-8" };
 	const child = await cli({ PI_INTERCOM_SESSION_ID: "kid", PI_SUBAGENT_ID: "kid" });
 	assert.equal(child.code, 1);
 	assert.match(child.stderr, /a subagent does not start a reload pass/);
@@ -130,13 +131,20 @@ test("cli.mjs reload asks the running server and never starts one; a main's shel
 	assert.equal(started.code, 0, started.stderr);
 	assert.match(started.stdout, /^started: reload r1 · 0\/2 done/);
 	assert.deepEqual(asked[1], { cmd: "reload-start", by: "boss", sessions: ["api", "web"], stale: true, deadlineMs: 600_000, why: "after the install" });
-	const joined = await cli({ PI_INTERCOM_SESSION_ID: "web" }, "--json");
-	assert.equal(JSON.parse(joined.stdout).joined, true);
+	const refusedJoin = await cli({ PI_INTERCOM_SESSION_ID: "web" }, "--include-armed");
+	assert.equal(refusedJoin.code, 1);
+	assert.match(refusedJoin.stderr, /r1.*reload status r1.*reload cancel r1/);
+	const joined = await cli(plain, "--session", "api,web", "--stale", "--deadline", "10m", "--why", "after the install");
+	assert.match(joined.stdout, /^joined.*reload r1/i);
 	assert.deepEqual([asked[2]!.by, asked[2]!.session], ["command", "web"]);
 	const status = await cli(plain, "status", "--json");
 	assert.equal(JSON.parse(status.stdout).pass.id, "r1");
 	const cancel = await cli(plain, "cancel", "r1");
-	assert.match(cancel.stdout, /^reload r1 cancelled · 0 reloaded · 0 typed · 2 skipped \(web: cancelled; co: cancelled\)/, "api was asked already: it may still reload");
+	assert.match(cancel.stdout, /^reload r1 cancelled · 0 reloaded · 0 typed · 1 skipped \(web: cancelled\)/, "api was asked already: it may still reload");
+	assert.equal((await cli(plain, "--except", ",")).code, 2);
+	const excluded = await cli(plain, "--except", "api,co");
+	assert.match(excluded.stdout, /api: --except.*co: --except/);
+	assert.deepEqual(p.status()?.targets.map(t => t.session), ["web"]);
 	// --watch: a pass that ends after two looks.
 	const lines: string[] = [];
 	let looks = 0;
@@ -151,9 +159,9 @@ test("/boss reload starts a pass as the boss with this session last, and shows o
 	const d = { server, me: () => "me-1", tell: (t: string) => told.push(t) };
 	assert.equal(await runBossReload("park all", d), false);
 	assert.equal(await runBossReload("reloads", d), false);
-	assert.equal(await runBossReload("reload --stale --include-armed api nobody", d), true);
-	assert.deepEqual(sent.at(-1), { cmd: "reload-start", by: "boss", session: "me-1", sessions: ["api", "nobody"], stale: true, armed: true });
-	assert.match(told.at(-1)!, /^Started: reload r1 · 0\/3 done · no session matches nobody\. This session goes last/);
+	assert.equal(await runBossReload("reload --stale --include-armed --except web,ops api nobody", d), true);
+	assert.deepEqual(sent.at(-1), { cmd: "reload-start", by: "boss", session: "me-1", sessions: ["api", "nobody"], except: ["web", "ops"], stale: true, armed: true });
+	assert.match(told.at(-1)!, /^Started: reload r1 · 0\/3 done · no session matches nobody\. \/boss reload status/);
 	await runBossReload("reload status", d);
 	assert.deepEqual(sent.at(-1), { cmd: "reload-status" });
 	await runBossReload("reload cancel r1", d);
@@ -222,6 +230,39 @@ test("a typed reload whose Enter failed says `/reload` was left in the editor; o
 	assert.deepEqual(p.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "typing failed: Enter was not pressed, so `/reload` is left in its editor: herdr timed out"]]);
 });
 
+test("a pending delayed wake survives only on a monitor that keeps its clocks", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-reload-")), now = new Date(2026, 11, 28, 9, 1).getTime();
+	const loop = { id: "wake", status: "active", trigger: { type: "cron", schedule: "0 9 * * *" }, recurring: true, expiresAt: now + 86_400_000 };
+	writeFileSync(join(dir, "loops-main.json"), JSON.stringify({ loops: [loop] }));
+	// The 09:00 wake fires at 09:02:38.760. Re-arming at 09:01 would miss it even though the pass ends at 09:02.
+	const pass = { deadline: now + 60_000, keeps: false, monitors: 0 };
+	assert.equal(armedLoop(dir, "main", now, pass), true);
+	assert.equal(armedLoop(dir, "main", now - 120_000, pass), true, "protect the next minute too");
+	assert.equal(armedLoop(dir, "main", now, { ...pass, keeps: true, deadline: Infinity }), false);
+});
+
+test("the net's train and integrator and all current acceptance holders stay out unless named; a distant cron can reload", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-reload-")), now = new Date(2026, 11, 28, 12, 0).getTime();
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ locale: "en" }));
+	const units = [unit("car", { role: "train" }), unit("driver", { duty: "integrator" }), ...["tester", "past", "soon", "later", "event"].map(s => unit(s))];
+	for (const [name, schedule] of [["soon", "1 12 * * *"], ["later", "10 12 * * *"], ["event", ""]]) {
+		const trigger = schedule ? { type: "cron", schedule } : { type: "event", source: "monitor" };
+		writeFileSync(join(dir, `loops-${name}.json`), JSON.stringify({ loops: [{ id: "a", status: "active", trigger, recurring: false, expiresAt: now + 86_400_000 }] }));
+	}
+	const p = startReloads({ dir, stateDir: dir, root: dir, loopsDir: dir, version: "2", now: () => now, log() {}, lookup: () => undefined, world: async () => ({ panes: [], workspaces: [] }),
+		acceptances: () => [{ state: "checking", by: "tester" }, { state: "accepted", by: "past" }],
+		read: async () => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units }] }] }),
+		hub: () => ({ bridgeOf: s => ({ id: s, reload: true, running: s === "event" ? 1 : 0 }), reload: async () => ({ accepted: true }), probe: async () => ({ editor: "empty" }) }), run: async () => assert.fail("no typing") });
+	t.after(p.stop);
+	const start = await reloadReply(p, { cmd: "reload-start", by: "boss", deadlineMs: 120_000 });
+	await p.step();
+	assert.match(String(start?.line), /car: train.*driver: integrator.*tester: acceptance/);
+	assert.deepEqual(p.status()?.targets.map(t => [t.name, t.state, t.why]), [["past", "requested", undefined], ["soon", "waiting", "loop"], ["later", "requested", undefined], ["event", "waiting", "monitor"]]);
+	p.cancel("r1");
+	const explicit = await p.start({ starter: { kind: "boss" }, sessions: ["driver", "car", "tester"], except: ["driver"] });
+	assert.deepEqual(explicit.pass.targets.map(t => t.name), ["car", "tester"]);
+});
+
 test("the typed reload is exactly two Herdr calls with their timeouts; the server's reads spawn nothing", async () => {
 	const calls: [string[], number | undefined][] = [];
 	await typeInto(async (args, ms) => (calls.push([args, ms]), ""))("wA:p3");
@@ -253,7 +294,7 @@ test("the typed reload is exactly two Herdr calls with their timeouts; the serve
 		const { pass } = await reloads.start({ starter: { kind: "boss" } });
 		await reloads.step();
 		reloads.stop();
-		assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["A", "requested", undefined], ["B", "typed", undefined], ["C", "waiting", "monitor"]], "C's active loop holds it");
+		assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["A", "requested", undefined], ["B", "typed", undefined], ["C", "waiting", "loop"]], "C's active loop holds it");
 		assert.deepEqual(run.map(([a]) => a.slice(0, 2).join(" ")), ["pane send-text", "pane send-keys"], "the typed reload's two calls, and no other");
 		assert.equal(spawned, 0, "nothing of the server's own spawns");
 	} finally {

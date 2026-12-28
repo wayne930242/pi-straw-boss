@@ -72,19 +72,28 @@ test("a manual pass keeps its targets, results and deadline across an install, e
 	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), [["reloaded", "2.0.0"], ["reloaded", w.disk], ["skipped", undefined]]);
 });
 
-test("an explicit join adds same-version sessions for new settings unless already targeted or --stale", async () => {
-	const { passes, asked, w, reloaded } = world([unit("busy", { status: "working" }), unit("api"), unit("web")]);
-	for (const s of w.seen) s.bridge!.version = w.disk;
-	await passes.start({ starter: boss, sessions: ["busy"] });
+test("a restarted pass refuses different options without changing targets; identical selectors may join", async () => {
+	const { passes, make } = world([unit("busy", { status: "working" }), unit("api")]);
+	const ask = { starter: boss, sessions: ["busy", "missing"], why: "settings" };
+	await passes.start(ask);
 	await settle(passes);
-	assert.equal((await passes.start({ starter: boss, stale: true })).added, 0);
-	assert.equal((await passes.start({ starter: boss, sessions: ["api"] })).added, 1);
+	passes.stop();
+	const again = make();
+	for (const change of [{ stale: true }, { armed: true }, { why: "install" }, { deadlineMs: MIN }, { sessions: ["api"] }, { except: ["api"] }]) {
+		await assert.rejects(again.start({ ...ask, ...change }), /r1.*reload status r1.*reload cancel r1/);
+	}
+	const joined = await again.start({ ...ask, sessions: ["missing", "busy"] });
+	assert.equal(joined.joined, true);
+	assert.deepEqual(joined.pass.targets.map(t => t.session), ["busy"]);
+	assert.deepEqual(joined.pass.unmatched, ["missing"]);
+});
+
+test("sessions a settings join adds to an --include-armed pass still wait for their monitors", async () => {
+	const { passes, asked } = world([unit("busy", { status: "working" }), unit("mon", { monitors: 1 })]);
+	await passes.start({ starter: boss, armed: true, sessions: ["busy"] });
+	assert.equal((await passes.start({ starter: boss, settingsSessions: ["mon"] })).joined, true);
 	await settle(passes);
-	reloaded("api");
-	await settle(passes);
-	assert.equal((await passes.start({ starter: boss })).added, 1, "only web is new");
-	await settle(passes);
-	assert.deepEqual(asked(), ["api", "web"]);
+	assert.deepEqual(asked(), []);
 });
 
 test("only an explicit join reloads completed sessions still on the old version, once each", async () => {
@@ -100,12 +109,19 @@ test("only an explicit join reloads completed sessions still on the old version,
 	const again = make(true);
 	await settle(again);
 	assert.deepEqual(asked(), []);
-	assert.equal((await again.start({ starter: boss, sessions: ["web"] })).added, 1);
-	assert.equal((await again.start({ starter: boss })).added, 1);
+	assert.equal((await again.start({ starter: boss })).added, 2);
 	await settle(again);
-	assert.equal((await again.start({ starter: boss, stale: true })).added, 0);
+	assert.equal((await again.start({ starter: boss })).added, 0);
 	assert.deepEqual(asked().sort(), ["api", "web"]);
 	assert.equal(again.status()?.deadline, pass.deadline);
+});
+
+test("a manual pass saved before selectors were persisted keeps its named integrator", async () => {
+	const { w, make, asked } = world([unit("driver", { duty: "integrator" })]);
+	writeFileSync(join(w.dir, "r1.json"), JSON.stringify({ id: "r1", starter: boss, started: w.t, deadline: w.t + MIN, armed: false, stale: false,
+		targets: [{ session: "driver", name: "driver", state: "waiting" }] }));
+	await settle(make());
+	assert.deepEqual(asked(), ["driver"]);
 });
 
 test("a legacy automatic pass remains readable but cannot reload a session or discover another one", async () => {
@@ -140,6 +156,23 @@ for (const how of ["requested", "typed"]) test(`a ${how} reload in flight across
 	await settle(again);
 	assert.equal(again.status()!.deadline, pass.deadline);
 	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), Array(2).fill(["reloaded", w.disk]));
+});
+
+test("a newer bridge satisfies the install, whether waiting or in flight; unknown still fails after retry", async () => {
+	const { passes, make, w, reloaded, asked } = world([unit("new"), unit("waiting", { status: "working" }), unit("unknown")]);
+	await passes.start({ starter: boss });
+	await settle(passes);
+	passes.stop();
+	w.disk = "0.199.1";
+	const again = make(true);
+	for (const u of w.seen) { reloaded(u.session); u.bridge!.version = "0.199.2"; }
+	delete w.seen[2]!.bridge!.version;
+	await settle(again);
+	reloaded("unknown");
+	delete w.seen[2]!.bridge!.version;
+	await settle(again);
+	assert.deepEqual(asked(), ["new", "unknown", "unknown"]);
+	assert.deepEqual(again.status()!.targets.map(t => [t.state, t.to]), [["reloaded", "0.199.2"], ["reloaded", "0.199.2"], ["failed", undefined]]);
 });
 
 test("a retry that still loads the old version fails instead of reporting success or retrying forever", async () => {
@@ -249,7 +282,7 @@ test("at most 3 reloads at a time, and 1 at red; the oldest bundle first", async
 test("a train with a running step waits outside a maintenance hold and is skipped at the deadline; inside a hold it is reloaded; an integrator too", async () => {
 	const { w, passes, asked } = world([unit("car", { role: "train" }), unit("integ", { duty: "integrator" }), unit("plain")]);
 	w.trains = true;
-	const { pass } = await passes.start({ starter: boss });
+	const { pass } = await passes.start({ starter: boss, sessions: ["car", "integ", "plain"] });
 	await settle(passes);
 	assert.deepEqual(asked(), ["plain"]);
 	w.t += DEADLINE_MS;
@@ -257,7 +290,7 @@ test("a train with a running step waits outside a maintenance hold and is skippe
 	assert.deepEqual(passes.status(pass.id)!.targets.filter((t) => t.name !== "plain").map((t) => [t.name, t.state, t.why]), [["car", "skipped", "train"], ["integ", "skipped", "train"]]);
 	const held = world([unit("car", { role: "train" })]);
 	[held.w.trains, held.w.hold] = [true, true];
-	await held.passes.start({ starter: boss });
+	await held.passes.start({ starter: boss, sessions: ["car"] });
 	await settle(held.passes);
 	assert.deepEqual(held.asked(), ["car"]);
 });
@@ -314,10 +347,12 @@ test("named sessions: by name, id or id prefix; a name that matches none is list
 	const first = await passes.start({ starter: boss, sessions: ["web", "nobody"] });
 	assert.deepEqual(first.pass.targets.map((t) => t.name), ["web"]);
 	assert.deepEqual(first.pass.unmatched, ["nobody"]);
-	const second = await passes.start({ starter: boss, sessions: ["api-", "web", "ops"] });
+	const second = await passes.start({ starter: boss, sessions: ["web", "nobody"] });
 	assert.equal(second.joined, true);
 	assert.equal(second.pass.id, first.pass.id);
-	assert.deepEqual(second.pass.targets.map((t) => t.name), ["web", "api-main-1234", "ops"]);
+	assert.deepEqual(second.pass.targets.map((t) => t.name), ["web"]);
+	passes.cancel(first.pass.id);
+	assert.deepEqual((await passes.start({ starter: boss, sessions: ["api-", "ops"] })).pass.targets.map(t => t.name), ["api-main-1234", "ops"]);
 });
 
 test("a name or id prefix that matches more than one session refuses the start, and nothing is done; an exact name wins over a prefix", async () => {
@@ -327,7 +362,7 @@ test("a name or id prefix that matches more than one session refuses the start, 
 	assert.equal(passes.status(), undefined);
 	assert.deepEqual(w.requests, []);
 	assert.deepEqual((await passes.start({ starter: boss, sessions: ["web"] })).pass.targets.map((t) => t.name), ["web"], "web, not webhook");
-	await assert.rejects(passes.start({ starter: boss, sessions: ["api-1111"] }), /names more than one session/, "nor added to a running pass");
+	await assert.rejects(passes.start({ starter: boss, sessions: ["api-1111"] }), /reload status r1/, "nor added to a running pass");
 	assert.deepEqual(passes.status()!.targets.map((t) => t.name), ["web"]);
 });
 

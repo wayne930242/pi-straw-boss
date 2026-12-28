@@ -215,7 +215,9 @@ If you posted it yourself with `/boss pool post`, you see the reminder once, the
 sb never drops it automatically.
 
 A request to create a ticket goes to the holder, then to the poster if the holder is offline, or to the project's tower if neither is online.
-Use the call in the notice, for example `pool {"action":"promote","item":"p_k3f9qa2bcd"}`.
+If no workspace tower has a pane in the project, sb waits until one does rather than asking the head tower.
+The workspace tower runs the call itself, including the `project` from the notice.
+For a holder or poster the call looks like `pool {"action":"promote","item":"p_k3f9qa2bcd"}`.
 With pi-team-work 0.7 and ttt 4.2 or later, the reply names the ticket and gives the holder a `todo update` call to set `metadata.ticket`.
 Keep waiting on `item:p_k3f9qa2bcd` as before. Anyone waiting on the new ticket also gets notified on completion.
 If the result is uncertain, check the tracker. Do not create a second ticket.

@@ -76,6 +76,13 @@ export async function waitTargets(d: WaitsDeps) {
 		}
 		return id;
 	}
-	return { resolve, moved, handle, trusted, terminal };
+	function raisedBy(ws: string, w: LinkWait, from: string, net?: Net) {
+		const id = w.raiser?.id;
+		if (!id || !moved(id)) return id === from;
+		return !!net && resolve(ws, w, id, waitMains(ws, net))?.id === from;
+	}
+	/** The raiser that handed over may still withdraw its wait while no successor is live to do it. */
+	const orphanOf = (ws: string, w: LinkWait, from: string, net?: Net) => w.raiser?.id === from && !!net && !resolve(ws, w, from, waitMains(ws, net));
+	return { resolve, moved, handle, trusted, terminal, raisedBy, orphanOf };
 }
 export type WaitTargets = Awaited<ReturnType<typeof waitTargets>>;

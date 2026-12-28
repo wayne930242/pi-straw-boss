@@ -9,7 +9,7 @@ import { askIdOk, encodePlaintext, LIMITS } from "./kinds.ts";
 import { nearestTeams, oneTeamEach, resolveDevice, towerAt, type MemberRef } from "./routing.ts";
 import type { InboxItem } from "./store.ts";
 
-import { type SendRequest, type SendResult, REPORT_CAP, CAPS_STALE_MS, capsList, CAPS_REFRESH_MS, CAPS_MIN_MS, CAPS_OFF_MS, REPLY_OFF_MS, FALLBACK_LOG_MS, POST_WAIT_MS, refusal, type TeamRun } from "./holdertypes.ts";
+import { type SendRequest, type SendResult, REPORT_CAP, HOLDER_NOTE_CAP, CAPS_STALE_MS, capsList, CAPS_REFRESH_MS, CAPS_MIN_MS, CAPS_OFF_MS, REPLY_OFF_MS, FALLBACK_LOG_MS, POST_WAIT_MS, refusal, type TeamRun } from "./holdertypes.ts";
 
 export class HolderSend {
 	private readonly c: HolderCore;
@@ -58,6 +58,7 @@ export class HolderSend {
 		// An approval (D14) and its `escalated` go only to a build that lists `tower.approval`: there is no plain form of a card for another device's boss.
 		const approval = req.wait?.kind === "approval" || req.wait?.state === "escalated";
 		const withAsk = req.awaitsReply !== undefined && peer.includes("tower.awaitsReply"), withWait = req.wait !== undefined && peer.includes("tower.wait") && (req.wait.kind === undefined || peer.includes(approval ? "tower.approval" : "tower.standing")) && (!approval || peer.includes("tower.approval"));
+		if (req.wait?.toHolder && (!withWait || !peer.includes("tower.note") || !peer.includes(HOLDER_NOTE_CAP))) return { ok: false, code: "not_sent", error: "That device cannot receive a note from the sender. Open a new wait instead." };
 		if (req.wait?.state === "held" && !peer.includes("tower.held")) return { ok: false, error: "That device does not list tower.held" };
 		if (approval && !withWait) return { ok: false, code:'not_sent', error: "That device's build takes no approvals (tower.approval), so nothing was sent" };
 		// A note's wait (`re`, 0.93.0) goes only to a build that lists tower.note; to any other the notice goes without it, to its standing main.
