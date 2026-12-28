@@ -1,3 +1,4 @@
+import { registerDeferred } from './deferred.ts';
 import { where } from "./where.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerChild, registerPane, sessionConfig } from "./panesession.ts";
@@ -59,6 +60,7 @@ import { registerDoctor } from "./doctorlive.ts";
 import { createTopics } from "./topicmain.ts";
 import { registerTopicGate } from "./topicgate.ts";
 import { registerOwed } from "./owed/main.ts";
+import { forksDir, readFork } from './fork.ts';
 import { createForks, registerForkGuard } from "./forkmain.ts";
 import { registerForkImport } from "./forkimport.ts";
 import { registerCarry } from "./carry.ts";
@@ -197,6 +199,10 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits
 		mainDuty.trainOn(() => Boolean(trainGuard)); // a train's todo and MonitorCreate calls, and the integrator's train todos (nothing loads with the merge train off)
+		registerDeferred(pi, () => !link.attended() || (kit.role() === 'main' && mainDuty.now() === 'standing'), cfg.env, id => {
+			const fork = readFork(forksDir(guiDir), id);
+			return Boolean(fork?.origin && fork.source.id === kit.me());
+		});
 		registerBoss(kit, { collect, mainDuty, leaveFactory, runMode, host, membership, reach, closeSelf, wrap, server: look, paths: createBossPaths(kit, { host, server: look, closeSelf, here: host.here }), doctor, cars: carRows, asks, parking }); // asks: the open questions to the boss, their probe and /boss asks (askrows.ts)
 	};
 }

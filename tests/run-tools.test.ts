@@ -108,6 +108,18 @@ test("a run's pi is given the tower tools and read-only files and nothing else: 
 	for (const n of ["bash", "write", "edit", "subagent", "subagent_resume", "intercom"]) assert.ok(!all.includes(n), `${n} is not registered`);
 });
 
+test('tower help and malformed calls stay in pi, including schema errors that skip tool_result', async () => {
+	const { out, srv } = await run([
+		['call_tower', { why: 'help' }], ['pool', { action: 'help', topic: 'promote' }],
+		['call_tower', { why: 'blocked', waitsOn: {} }], ['pool', { action: 'drop' }],
+	], { tools: LOCAL_RUN_TOOLS });
+	assert.match(out[0]!, /linkWait.*declined/s);
+	assert.match(out[1]!, /promote: give item and project/);
+	assert.match(out[2]!, /Usage: .*waitsOn.what/);
+	assert.match(out[3]!, /Usage: .*promote: give item and project/s);
+	assert.deepEqual(srv.requests.filter(q => q.cmd === 'run-tool'), []);
+});
+
 test("the allowlist names exactly the tools the run registers, and every tool the tower prompt and the brief name", () => {
 	assert.deepEqual([...RUN_TOWER_TOOLS].sort(), ["board_read", "boss_close_main", "boss_open_main", "boss_revive_main", "boss_server", "boss_wait_ask", "call_tower", "link_request", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "tower_line", "pool", "pool_drop", "pool_unplaceable"].sort());
 	assert.deepEqual([...RUN_FILE_TOOLS], ["read", "grep", "find", "ls"]);

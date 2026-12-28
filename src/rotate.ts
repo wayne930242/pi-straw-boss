@@ -183,7 +183,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "boss_rotate", label: "boss_rotate", description: BOSS_ROTATE_DESCRIPTION, parameters: rotationParameters(),
+				name: "boss_rotate", label: "boss_rotate", exposure: 'deferred', description: BOSS_ROTATE_DESCRIPTION, parameters: rotationParameters(),
 				execute: async (_id, { handoff, reason, brief }, _signal, _update, ctx) => {
 					const caller = callerRefusal();
 					if (caller) throw new Error(caller);

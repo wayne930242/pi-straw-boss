@@ -50,6 +50,13 @@ before(() => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const verdict = (tool: string, input: Record<string, unknown>) => decide(tool, input, [sender], scope).kind;
+test('remote help needs no approval, but extra action fields still do', () => {
+	assert.equal(verdict('call_tower', {why:'help'}), 'allow');
+	assert.equal(verdict('pool', {action:'help', topic:'done'}), 'allow');
+	assert.equal(verdict('pool', {action:'help'}), 'allow');
+	assert.equal(verdict('pool', {action:'help', item:'x'}), 'gate');
+	assert.equal(verdict('call_tower', {why:'help', message:'send'}), 'gate');
+});
 
 test("read: a tracked file inside the project is allowed, in any spelling pi's own read accepts", () => {
 	assert.equal(verdict("read", { path: "src/a.ts" }), "allow");

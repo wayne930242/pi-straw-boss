@@ -11,6 +11,16 @@ The Herdr network and tower commands below do not apply to Orca.
 `/boss` commands are the boss's typed input only: a tower run, an ally run, or a paired device's composer cannot type them, except where a row says otherwise.
 `/boss` and `boss_promote` are unavailable in a sub workspace.
 
+Use `tool_search {query:"boss_fork"}` to load a tool by name, then call it on the next turn.
+Pi loads `boss_fork`, `boss_rotate`, `boss_duty`, `sb_ward`, `sb_doctor`, `link_request` and `link_job` on demand where the role permits them.
+When an sb notice asks the agent to use one, sb loads it with the notice.
+Standing mains and linked unattended computers start with `link_job` already available.
+Sessions without tool search keep their usual tools.
+
+For usage without sending a message or waking anyone, call `call_tower {why:"help"}` or `pool {action:"help"}`.
+To look up one pool action, use its name as the topic, for example `pool {action:"help", topic:"done"}`.
+On the command line, `cli.mjs -h` and `cli.mjs --help` print usage and exit with code 0, including after a subcommand.
+
 "Who has it" names the kind of session, as [Concepts](/pi-straw-boss/docs/guide/concepts/) defines them:
 
 - **Joined sessions**: every pi that joined its tab's net (chatters and mains).

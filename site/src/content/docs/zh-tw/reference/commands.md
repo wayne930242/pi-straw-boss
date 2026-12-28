@@ -13,6 +13,16 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 `/boss` 指令只屬於老闆親自輸入：塔台 run、隊友 run 或已配對裝置的輸入框都不能輸入，除非某一列另有說明。
 `/boss` 與 `boss_promote` 在子工作區裡無法使用。
 
+用 `tool_search {query:"boss_fork"}` 按名稱載入工具，下一回合就能呼叫。
+`boss_fork`、`boss_rotate`、`boss_duty`、`sb_ward`、`sb_doctor`、`link_request` 和 `link_job` 要用時才載入，能用哪些仍由角色決定。
+sb 的通知若請智慧體呼叫其中一項工具，就會一併載入，不必再查。
+值守主智慧體和已連線的無人機器一開始就能用 `link_job`。
+沒有工具搜尋功能的 session 仍照原來的方式載入工具。
+
+用 `call_tower {why:"help"}` 或 `pool {action:"help"}` 查用法，不會送出訊息，也不會喚醒任何人。
+只想查工作池的某個動作，就把名稱填在 `topic`，例如 `pool {action:"help", topic:"done"}`。
+在命令列執行 `cli.mjs -h` 或 `cli.mjs --help`，會印出用法並以結束碼 0 離開，旗標放在子指令後面也可以。
+
 「誰有」欄指 session 的種類，定義見[概念](/pi-straw-boss/docs/zh-tw/guide/concepts/)：
 
 - **已加入的 session**：每個加入分頁的網的 pi（聊天者與主智慧體）。

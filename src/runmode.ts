@@ -19,6 +19,7 @@ import type { Level } from "./link/config.ts";
 import type { Link } from "./link/runtime.ts";
 import { HERE_ONLY } from "./link/request.ts";
 import { ALLY_ESCALATE_DESCRIPTION, allyEscalateParameters } from "./link/waitcall.ts";
+import { poolHelp, registerHelp, towerHelp } from './toolhelp.ts';
 import { finishPromotion, type reservePromotion } from "./pool/promote.ts";
 import { POOL_UNPLACEABLE_DESCRIPTION, poolUnplaceableParameters } from "./pool/tool.ts";
 import type { ServerLook } from "./server-look.ts";
@@ -305,6 +306,11 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 					return (def: Parameters<ExtensionAPI["registerTool"]>[0]) => {
 						if (!(claim!.kind === "ally" ? ALLY_REGISTERED : claim!.kind === "head" ? HEAD_REGISTERED : REGISTERED).has(def.name)) return;
 						target.registerTool({ ...def, execute: async (id, params, signal, _update, context) => {
+							if (def.name === 'call_tower') {
+								const call = params as { why?: string; message?: string };
+								if (call.why === 'help') return { content: [{ type: 'text', text: towerHelp() }], details: undefined };
+								if (typeof call.message !== 'string') throw new Error('call_tower needs message');
+							}
 							const pick = def.name === "boss_open_main" ? prepared.get(params as object) ?? await prepareOpen(params as MainInput, context, signal) : undefined;
 							const done = await tool(def.name, pick ? { ...params as object, ...pick.launch } : params, id);
 							return { content: [{ type: "text" as const, text: done.text + (pick?.warning ?? "") }], details: done.details };
@@ -325,11 +331,14 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		tools.addReviveMain();
 		tools.addTowerComms();
 		if (claim!.kind === "local") {
+			registerHelp(pi, 'run');
 			registerLinkRequest();
 			pi.registerTool({
-				name: "pool", label: "pool", description: "On a promotion notice only: create the ticket for its item in its project.",
-				parameters: Type.Object({ action: Type.Literal("promote"), item: Type.String(), project: Type.String() }, { additionalProperties: false }),
+				name: "pool", label: "pool", description: "On a promotion notice only: create the ticket for its item in its project. help: usage only.",
+				parameters: Type.Object({ action: Type.Union([Type.Literal('promote'), Type.Literal('help')]), item: Type.Optional(Type.String()), project: Type.Optional(Type.String()), topic: Type.Optional(Type.String()) }, { additionalProperties: false }),
 				execute: async (id, params) => {
+					if (params.action === 'help') return { content: [{ type: 'text', text: poolHelp('run', params.topic) }], details: undefined };
+					if (!params.item || !params.project || params.topic !== undefined) throw new Error(poolHelp('run', 'promote'));
 					const reserved = await tool("pool", params, id);
 					const done = await finishPromotion(kit, reserved.details as ReturnType<typeof reservePromotion>);
 					return { content: [{ type: "text" as const, text: done.text }], details: done.details };
