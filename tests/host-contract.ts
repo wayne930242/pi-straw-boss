@@ -108,7 +108,7 @@ export function contract(make: (t: TestContext) => Promise<Fixture>) {
 	check("a lost answer does not repeat a write", async ({ id, f }) => assert.equal(await f.lostAnswer(id), 1));
 	check("a worker split shares its parent's tab", async ({ ops, peer, id, f, run }) => {
 		const split = await ops.splitPane(id, f.cwd);
-		await run(["pane", "run", split, "echo hey"]);
+		await run(["pane", "run", split, "read answer"]); // keep the command alive for the inspection
 		assert.notEqual(split, id);
 		assert.equal((await get(peer, split)).tab_id, (await get(peer, id)).tab_id);
 		await assert.rejects(peer.call("agent.prompt", { target: split, text: "no" }), { code: "agent_not_found" });

@@ -90,15 +90,15 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		await core.request({ op: "end", id }, Math.min(5000, deadline - now()));
 		return new HerdrError("open_withdrawn", `${e.message}; withdrawn`);
 	}
-	async function launch(pane: string, r: Reservation, args?: string[]) {
-		const pi = options.pi ?? "pi", target = args && flag(args, "--session");
+	async function launch(pane: string, r: Reservation, program: { args: string[] } | { argv: string[]; file?: string }) {
+		const target = "args" in program && flag(program.args, "--session");
 		const session = target && (isAbsolute(target) ? options.sessionId?.(target) : target);
 		if (target && !session) throw unsupported("missing resume session id");
-		const argv = args ? [pi, ...args] : [options.shell ?? "/bin/sh", "-l"];
+		const argv = "args" in program ? [options.pi ?? "pi", ...program.args] : program.argv;
 		const resume = session ? { argv: ["pi", "--session", session], cwd: r.cwd } : undefined;
 		if (r.opening) throw new HerdrError("busy", "already opening this session");
-		const { id, cwd, labels, vars } = r;
-		const request = { op: "open", id, cwd, labels, vars, key: `sb:${id}`, argv, on_loss: args ? "restore" : "tell", resume } as const;
+		const { id, cwd, vars } = r, labels = "file" in program && program.file ? { ...r.labels, file: program.file } : r.labels;
+		const request = { op: "open", id, cwd, labels, vars, key: `sb:${id}`, argv, on_loss: "args" in program ? "restore" : "tell", resume } as const;
 		r.opening = (async () => {
 			const deadline = now() + 15_000;
 			let uncertain = false, reason = "";
@@ -183,9 +183,17 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (method === "agent.start") {
 			if (!r) throw missing(pane);
 			if (!Array.isArray(p.args)) throw unsupported(method);
-			await launch(pane, r, p.args); return {};
+			await launch(pane, r, { args: p.args }); return {};
 		}
-		if (r && method === "pane.run") await launch(pane, r);
+		if (method === "pane.run") {
+			if (!r) throw unsupported("pane.run outside a reservation");
+			// The worker provider has both paths before launch. Never quote or reparse the script as a shell command.
+			const { script, file, text } = p;
+			if (typeof script === "string" && isAbsolute(script) && typeof file === "string" && isAbsolute(file)) await launch(pane, r, { argv: ["/bin/bash", script], file });
+			else if (script === undefined && file === undefined && typeof text === "string") await launch(pane, r, { argv: [options.shell ?? "/bin/sh", "-c", text] });
+			else throw unsupported(method);
+			return {};
+		}
 		if (method === "pane.restore") {
 			let id: string;
 			try {
@@ -230,11 +238,10 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (s.state !== "running") throw new HerdrError("detached", `sbcore: session ${s.state}`);
 		try {
 			if (method === "pane.read") return { read: { text: (await core.request({ op: "read", id }, ms)).text!.join("\n") } };
-			if (method === "agent.prompt" || method === "pane.run") {
+			if (method === "agent.prompt") {
 				if (typeof p.text !== "string") throw unsupported(method);
-				if (method === "agent.prompt" && !row.agent) throw new HerdrError("agent_not_found", "agent_not_found");
-				if (method === "agent.prompt" && s.status === "blocked") throw new HerdrError("agent_blocked", "agent_blocked");
-				if (method === "pane.run" && (!r || row.agent)) throw unsupported("pane.run outside a new worker shell");
+				if (!row.agent) throw new HerdrError("agent_not_found", "agent_not_found");
+				if (s.status === "blocked") throw new HerdrError("agent_blocked", "agent_blocked");
 				return await core.request({ op: "input", id, text: p.text, enter: true }, ms);
 			}
 			if (method === "pane.send_input" || method === "pane.send_keys" || method === "pane.send_text") {

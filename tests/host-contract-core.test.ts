@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { normalize } from "node:path";
 import { test, type TestContext } from "node:test";
 import { report } from "../src/herdr.ts";
+import { herdrOperations } from "../src/terminal/herdr.ts";
 import { newId, paneId, resolvePane } from "../src/sbcore/ids.ts";
 import { asPane, asTabs } from "../src/sbcore/rows.ts";
 import { coreContract, fixture } from "./core-contract.ts";
@@ -35,6 +36,26 @@ async function main(t: TestContext) {
 	await start(host.run, id);
 	return { ...f, ...host, id };
 }
+test("pane.run opens the command once, without typing into a shell or reusing a running pane", async t => {
+	const f = await main(t), writes: string[] = [];
+	const host = f.host(undefined, { ...f.core, request(q, ms) { writes.push(q.op); return f.core.request(q, ms); } });
+	const pane = await herdrOperations(host.run).splitPane(f.id, f.cwd);
+	await host.run(["pane", "run", pane, "echo hey"]);
+	await assert.rejects(host.run(["pane", "run", pane, "again"]), { code: "unsupported" });
+	assert.deepEqual(writes, ["open"]);
+	assert.deepEqual((await f.row(pane)).argv, ["/bin/sh", "-c", "echo hey"]);
+});
+test("a worker's script and file travel together on open, even across a lost reply", async t => {
+	const f = await main(t), pane_id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
+	const script = `${f.cwd}/it's a worker.sh`, file = `${f.cwd}/it's a session.jsonl`;
+	await assert.rejects(f.call("pane.run", { pane_id, script }), { code: "unsupported" });
+	f.server.loseOpen(); await f.call("pane.run", { pane_id, script, file });
+	const [open, replay] = f.server.opened.slice(1);
+	assert.deepEqual(open, replay);
+	assert.deepEqual(open?.argv, ["/bin/bash", script]); assert.equal(open?.on_loss, "tell");
+	assert.equal(open?.labels?.file, file); assert.equal(open?.resume, undefined);
+	await assert.rejects(f.call("pane.run", { pane_id, script, file }), { code: "unsupported" });
+});
 test("only a running pi or a marked worker is an agent; siblings keep the main's tab", async t => {
 	const f = await main(t), s = await f.row(f.id);
 	const shell = { ...s, id: "worker", argv: ["/bin/sh"], labels: { group: "wA", tab: f.id, file: "/session", title: "worker" } };
