@@ -153,7 +153,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			const list = settings && await coreClient(settings.home).list(1000).catch(() => undefined);
 			if (!list || partial(list) || list.sessions.some(s => paneId(s.id) === claim.corePane && s.state !== "ended")) {
 				if (claim.coreTold) return;
-				const text = `Pool item ${it.id} is still claimed: ${claim.corePane} did not join and may be running. Check the pane. Only after confirming nothing is running there, return it with cli.mjs pool return --item ${it.id} --claim ${claim.n} --nothing-running-in ${claim.corePane}`;
+				const text = `Pool item ${it.id} is still claimed: ${claim.corePane} did not join and may be running. Check the pane. Only after confirming nothing is running there, run this command if you have a shell, or ask the boss or a main to run it: cli.mjs pool return --item ${it.id} --claim ${claim.n} --nothing-running-in ${claim.corePane}`;
 				if (await d.tellTower(claim.coreWorkspace, text, `pool_core:${it.id}:${claim.n}`))
 					updateItem(d.stateDir, key, it.id, claim.n, x => ({ ...x, claim: { ...x.claim!, coreTold: true } }));
 				return;

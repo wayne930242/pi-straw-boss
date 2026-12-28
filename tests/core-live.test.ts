@@ -390,6 +390,7 @@ for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening
 	await tick(); await back(); now += 72 * 3_600_000; await tick();
 	assert.equal(notices.length, 1);
 	assert.ok(notices[0]!.startsWith("wA: "));
+	await t.test("the tower can pass the command on without a shell", () => assert.match(notices[0]!, /ask the boss or a main/i));
 	const args = ["return", "--item", item.id, "--claim", String(n)], confirm = "--nothing-running-in";
 	assert.ok(notices[0]!.includes(`pool ${args.join(" ")} ${confirm} ${pane}`));
 	if (outcome === "partial") {
