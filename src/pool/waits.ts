@@ -36,9 +36,17 @@ export function waitFields(waitsOn: string[], reached?: Item['reached']) {
 	return { waitsOn, after: after.length ? after : undefined, links: links.length ? links : undefined };
 }
 
+/** Typed links live in the store. A moved or returned todo keeps a written wait in its own metadata. */
+export function manualWait(it: Item): boolean {
+	const on = it.task.metadata?.waitsOn;
+	return typeof on === 'string' && !!on.trim() && on.trim() !== 'timer';
+}
+
 /** As in work-store blocks(): a live source (including a reopened item) beats a saved observation. */
 export function waitStates(it: Item, resolve: Links): { link: string; state: LinkState }[] {
-	return itemWaits(it).map(link => ({ link, state: resolve(link) ?? it.reached?.[link]?.state ?? 'open' }));
+	const states = itemWaits(it).map(link => ({ link, state: resolve(link) ?? it.reached?.[link]?.state ?? 'open' }));
+	if (manualWait(it)) states.push({ link: 'approval', state: 'open' }); // Never expose the waiter's words.
+	return states;
 }
 
 /** Only typed ledger waits and valid deadlines belong to the store. Preserve prose and old unparseable metadata verbatim. */
@@ -52,7 +60,7 @@ export function taskWaits(task: PoolTask) {
 	return { task: { ...task, metadata }, waitsOn, until };
 }
 
-/** Claim moves use the ledger's string form. A free-text wait on the task stays the holder's own reminder. */
+/** Claim moves use the ledger's string form. A literal timer is not a link. */
 export function claimMetadata(it: Item) {
 	const links = itemWaits(it);
 	return { ...(links.length && { waitsOn: links.join(' ') }), ...(it.until !== undefined && { until: new Date(it.until).toISOString() }), ...it.task.metadata };

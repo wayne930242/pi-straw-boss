@@ -223,7 +223,10 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
 		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
 		if (p.action === 'wait') {
-			const reply = poolWait(guiDir, key, me(), ledger(), p, now);
+			const session = me(), file = s.file, item = readItem(guiDir, key, String(p.item));
+			const net = item?.state === 'open' && item.posted.by !== `session:${session}` && who() === 'main' && file && d.read ? await d.read().catch(() => undefined) : undefined;
+			if (session !== me() || file !== s.file || d.remote()) throw new Error('the waiting session changed');
+			const reply = poolWait(guiDir, key, session, ledger(), p, now, net && file ? { ...net, file } : undefined);
 			const it = p.until !== undefined && 'links' in reply.details && !reply.details.item.startsWith('#') && readItem(guiDir, key, reply.details.item);
 			return it ? promoteParks(kit, caller(key, project), [it], reply) : reply;
 		}

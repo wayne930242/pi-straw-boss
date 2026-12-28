@@ -188,7 +188,11 @@ pool {"action":"post","what":"檢查發版結果","waitsOn":["release:api/prod@1
 ```
 
 兩個條件都達成，而且過了兩小時，才能認領或推送這件工作。
-只想清除連結，用 `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}`；想換連結，就填入新的陣列。
+項目還沒人認領時，張貼者、專案目前的主管或在線的專案協調者都可以修改等待條件。
+如果移入的待辦寫著 `waitsOn: "等核准"`，或還在等 `wait:` 連結的答覆，時間到了只會各提醒張貼者和主管一次，工作仍不能認領。
+若只要等時間到，就只填 `until`，或把待辦的 `waitsOn` 設為 `timer`。
+收到核准後，用 `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` 一併清除文字等待和所有連結。
+若只想換連結，就填入非空的陣列。
 已經認領的項目，要先匯入，再照 `pool wait` 的回覆呼叫 `todo update`。
 
 ## 替項目開票

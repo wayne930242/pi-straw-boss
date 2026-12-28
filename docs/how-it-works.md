@@ -1209,8 +1209,12 @@ A blocked move stays on this computer even if the post named a device.
 For an older hold without an item id, the poster can retry the original `move` path or let sb post it when less than 24 hours remain.
 The wrap summary lists the held todos and their deadline. They don’t require extra approval to wrap up.
 A moved todo keeps its links and deadline as well as the conditions on the post; the later deadline applies.
-`pool wait` replaces the links on an open item with `waitsOn`, clears them with `[]` and leaves them alone if only `until` changes.
-Use `until: "0s"` to lift the time block without changing the links.
+The poster, the project's live lead or a live coordinator in the project can change an open item's waits with `pool wait`.
+A moved or returned todo keeps any written `waitsOn` condition, such as “waiting for approval”.
+Only `timer` or a date without a condition means that time alone can release the work.
+If the item still awaits a written approval or an answer on a `wait:` link at `until`, sb reminds the poster and lead once each and keeps the item blocked.
+Use `waitsOn` to replace the links or `[]` to clear all links and any written wait after the answer arrives.
+Use `until: "0s"` to lift only the time block.
 The claim file carries the waits into the todo; after import, `pool wait` gives the holder the `todo update` call, and a return carries the latest waits back to the pool.
 Links already reached at claim send the holder no notice, but sb notifies the holder once when a link added after import lands, even if the holder cleared that link and added it back.
 

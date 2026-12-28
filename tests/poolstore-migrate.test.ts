@@ -75,7 +75,9 @@ test("the live shapes become records and sidecars with their uids, and the pool 
 	assert.deepEqual([it.posted, it.away, it.history.length], [{ by: "session:01a22c64-poster", name: "poster", at: NOW - 60 * MIN }, undefined, 2]);
 	const held = readItem(w.state, w.key, P5)!;
 	assert.deepEqual([held.state, held.claim?.by, held.claim?.imported, held.for?.until], ["claimed", "01a245c4-holder", undefined, NOW + 15 * MIN]);
-	assert.equal(claimable(readItem(w.state, w.key, P6)!, readItems(w.state, w.key), NOW, undefined, none), true, "its after item is done");
+	const waiting = readItem(w.state, w.key, P6)!, pool = readItems(w.state, w.key);
+	assert.equal(claimable(waiting, pool, NOW, undefined, none), false, "the migrated task still has a written wait");
+	assert.equal(claimable({ ...waiting, task: { ...waiting.task, metadata: {} } }, pool, NOW, undefined, none), true, "without the written wait, its after item is done");
 });
 
 test("the migration keeps each item's last change time as its record's updated (NewRecord.updated)", () => {

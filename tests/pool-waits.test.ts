@@ -23,6 +23,7 @@ import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts'
 import { writeEnd } from '../src/train/board.ts';
 import { addState, emptyCar } from '../src/train/cars.ts';
 import { World } from './fakes.ts';
+import { Factory, duty } from './factory-world.ts';
 import { attachLedger } from './ledger-fake.ts';
 
 const CAR = 'car:817d7ebf1', TRAIN = 'train:2026-12-09-a', TICKET = 'ticket:EX-4', RELEASE = 'release:api/prod@1.65';
@@ -100,6 +101,39 @@ for (const child of [false, true]) test(`${child ? 'child' : 'main'} post and wa
 	}
 });
 
+for (const seat of ['lead', 'coordinator'] as const) test(`the live ${seat} can set another poster's open wait only in its project`, async t => {
+	const w = new Factory(); t.after(() => w.stopAll());
+	const { lead, main } = await w.pair(), a = seat === 'lead' ? lead : main;
+	const { project, key } = poolKey(a.cwd);
+	const { id } = postItem(w.stateDir, { project, by: 'session:another', task: { subject: 'review' }, now: w.now });
+	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h', role: 'coordinator', lead: true });
+	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text);
+	assert.equal(readItem(w.stateDir, key, id)?.until, w.now + 3600000);
+	const pane = w.herdr.pane(a.pane), cwd = pane.cwd;
+	pane.cwd = join(w.stateDir, 'outside'); assert.equal((await wait()).isError, true); pane.cwd = cwd;
+	const directed = newDispatch({ event: 'private', requester: { id: poster, tower: true }, tower: poster, body: 'review', cwd: project, project, now: w.now, uid: 't_abcdefghij' });
+	postItemOnce(w.stateDir, directed);
+	assert.equal((await a.call('pool', { action: 'wait', item: directed.id, until: '2h' })).isError, true, 'the seat cannot read this dispatch');
+	const held = postItem(w.stateDir, { project, by: 'session:another', task: { subject: 'held' }, now: w.now });
+	assert.ok(!('refusal' in claimItem(w.stateDir, key, held.id, { by: worker, now: w.now })));
+	assert.equal((await a.call('pool', { action: 'wait', item: held.id, until: '2h' })).isError, true);
+	assert.equal(readItem(w.stateDir, key, held.id)?.until, undefined);
+	pane.tokens!.sb_closing = 'yes'; assert.equal((await wait()).isError, true); delete pane.tokens!.sb_closing;
+	await duty(a);
+	assert.equal((await wait()).isError, true, 'neither a standing main nor a role in the request holds the seat');
+});
+
+test('a default coordinator still needs a matching live role record to change a wait', async t => {
+	const w = new Factory(); t.after(() => w.stopAll());
+	await w.tower('tower-wA', 'wA:t9', 'wA:p9').start();
+	const a = await w.tab('plain', 1, 'chat');
+	const { id } = postItem(w.stateDir, { project: a.cwd, by: 'session:another', task: { subject: 'review' }, now: w.now });
+	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h' });
+	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text);
+	writeFileSync(recordPath(w.stateDir, a.file!), '{}');
+	assert.equal((await wait()).isError, true);
+});
+
 function rig() {
 	const dir = mkdtempSync(join(tmpdir(), 'pool-waits-')), { project, key } = poolKey(dir), store = openStore(storeDirFor(project).dir);
 	mkdirSync(join(project, '.straw-boss'));
@@ -119,6 +153,55 @@ function rig() {
 	const claim = (id: string) => claimItem(dir, key, id, { by: worker, now });
 	return { dir, project, key, store, post, cars, end, told, offers, deps, cap, wait, tick, claim, live, advance: (ms: number) => now += ms };
 }
+
+for (const on of ['approval from the boss', 'wait:0123456789ab']) test(`an approval deadline reminds the poster and lead once without releasing work: ${on}`, async () => {
+	const w = rig(), until = start + 1000;
+	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { cwd: w.project, waitsOn: on, until: new Date(until).toISOString() } }, now: start });
+	const deliver = w.deps.waitDelivery!; w.live.add('lead');
+	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async (project: string) => project === w.project ? 'lead' : undefined });
+	await w.tick(); assert.deepEqual(w.told, []);
+	w.advance(1000); await w.tick(); await w.tick();
+	assert.ok('refusal' in w.claim(it.id), 'the deadline did not answer the question');
+	assert.equal(w.offers.length, 0);
+	assert.deepEqual(poolList(w.dir, until).items[0]?.waitsOn, [`${on.startsWith('wait:') ? on : 'approval'} open`]);
+	assert.deepEqual(w.told.map(m => m.to).sort(), ['lead', poster].sort());
+	assert.ok(w.told.every(m => m.text.includes(it.id) && /approval/.test(m.text) && !m.text.includes(on)));
+	poolWait(w.dir, w.key, poster, [], { item: it.id, until: '0s' }, until);
+	assert.ok('refusal' in w.claim(it.id), 'lifting the timer keeps the approval');
+	w.wait(it.id, []);
+	assert.ok(!('refusal' in w.claim(it.id)), 'an explicit clear releases it');
+});
+
+test('prose in the store keeps the item blocked; an absent lead can receive its reminder later', async () => {
+	const w = rig(), deliver = w.deps.waitDelivery!;
+	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => 'lead' });
+	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check' }, waitsOn: ['approval'], until: start + 1000, now: start });
+	w.advance(1000); await w.tick(); assert.deepEqual(w.told.map(m => m.to), [poster]);
+	w.live.add('lead'); await w.tick(); await w.tick();
+	assert.deepEqual(w.told.map(m => m.to), [poster, 'lead']);
+	assert.ok('refusal' in w.claim(it.id));
+});
+
+test('an approval reminder goes once to a lead who posted it and never to the tower', async () => {
+	const w = rig(), deliver = w.deps.waitDelivery!;
+	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => poster });
+	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until: start + 1000, now: start });
+	w.live.delete(poster); w.advance(1000); await w.tick();
+	assert.deepEqual(w.told, []);
+	w.live.add(poster); await w.tick(); await w.tick();
+	assert.deepEqual(w.told.map(m => m.to), [poster]);
+	assert.ok('refusal' in w.claim(it.id));
+});
+
+test('a literal timer and a date alone open at the deadline, with no lead reminder', async () => {
+	const w = rig(), until = start + 1000;
+	const items = [undefined, 'timer'].map(waitsOn => postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'approval report', metadata: { waitsOn } }, until, now: start }));
+	w.live.add('lead'); const deliver = w.deps.waitDelivery!;
+	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => 'lead' });
+	w.advance(1000); await w.tick(); await w.tick();
+	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
+	for (const it of items) assert.ok(!('refusal' in w.claim(it.id)));
+});
 
 test('R-F001: a mixed move in a bound project retains every tombstoned todo even without a responder', async t => {
 	const { a, dir, key, ledger } = await session(t);

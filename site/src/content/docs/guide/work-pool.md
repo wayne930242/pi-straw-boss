@@ -195,7 +195,12 @@ pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.
 ```
 
 Nobody can claim or push the item until both links are reached and two hours have passed.
-Use `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` to clear just the links, or supply a new array to replace them.
+The poster, the project's live lead or a live coordinator in that project can change the waits on an open item.
+If a moved todo says `waitsOn: "waiting for approval"`, the date only reminds the poster and lead once each.
+The same applies to a pending `wait:` reply.
+For a timer, use `until` alone or set the todo's `waitsOn` to `timer`.
+After approval, `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` clears both the written wait and any links.
+To replace only the links, supply a nonempty array.
 Once you claim the item, import it first, then use the `todo update` call that `pool wait` gives you.
 
 ## Creating a ticket for an item

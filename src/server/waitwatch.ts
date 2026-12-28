@@ -5,6 +5,9 @@ import { CLOSEOUT_MS } from '../closeoutrule.ts';
 import { lineageFiles } from '../ownersources.ts';
 import { lineageOf } from '../pool/lineage.ts';
 import type { Item } from '../pool/rule.ts';
+import { manualWait } from '../pool/waits.ts';
+import { parseLinks } from '../pool/links.ts';
+import { mayRead } from '../pool/dispatch.ts';
 import type { PoolRound } from '../pool/round.ts';
 import { idOfFile } from '../stragglerscan.ts';
 import type { CarFile } from '../train/cars.ts';
@@ -19,6 +22,7 @@ import { blockerOwners } from './waitowner.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
+	lead?(project: string): Promise<string | undefined>;
 	tell(session: string, text: string, key: string): Promise<boolean>;
 	tower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
 }
@@ -130,6 +134,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			};
 			const reached = w.links.filter(landed).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
+			// A store writer can also put prose directly in local.waits rather than in the moved todo.
+			const needsAnswer = (link: string) => !link.startsWith('time:') && !landed(link) && (link.startsWith('wait:') || !parseLinks(link));
 			for (const l of w.links) {
 				const f = w.facts.get(l)!;
 				if (f.state === 'open') {
@@ -147,6 +153,19 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 						if (!(event.at >= ticketStart(w, l))) continue;
 						const part = `progress:${l}:${car}`;
 						if (last(part, 'landed') === -Infinity && !(await send(key(target, part, 'landed'), `sb: ${label} waits on ${l}: progress: ${event.detail}`, w.item?.state === 'open'))) return;
+					}
+					continue;
+				}
+				if (l.startsWith('time:') && w.item?.state === 'open' && (manualWait(w.item) || w.links.some(needsAnswer))) {
+					// The date is a reminder, not an answer. Keep separate receipts so either delivery can retry.
+					const text = `sb: ${label}: time reached (${new Date(w.until!).toISOString()}). Still waiting for approval; the item stays blocked.`;
+					if (w.session && last(l, 'landed') === -Infinity && !(await send(key(target, l, 'landed'), text, true))) return;
+					if (last(l, 'lead') !== -Infinity) continue;
+					delivery ??= await d.waitDelivery();
+					if (!delivery) return nudges.finish(false);
+					const lead = await delivery.lead?.(w.item.project), receipt = key(target, l, 'lead');
+					if (lead && mayRead(w.item, { id: lead }, lineage) && (lead === target ? last(l, 'landed') !== -Infinity : await deliver([lead], text, receipt, true))) {
+						sent.marks[receipt] = d.now(); await sent.save();
 					}
 					continue;
 				}
