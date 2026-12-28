@@ -12,7 +12,7 @@ import { paneId } from "./ids.ts";
  * can operate its workers; a stale list never proves that one has exited. */
 export class CoreProvider extends LaunchPolicy implements SurfaceProvider {
 	readonly name = "core";
-	readonly #owned = new Map<string, "reserved" | "sent" | "unknown">();
+	readonly #owned = new Map<string, "reserved" | "sent" | "unknown" | "refused">();
 	readonly #parent: string;
 	readonly #core: CoreClient;
 	readonly #call: HerdrCall;
@@ -40,7 +40,11 @@ export class CoreProvider extends LaunchPolicy implements SurfaceProvider {
 		this.#owned.set(id, "sent");
 		try { await this.#call("pane.run", { pane_id: id, script: scriptPath, file, worker }); }
 		catch (e) {
-			if (!(e instanceof HerdrError && e.code === "open_unknown")) throw e;
+			if (!(e instanceof HerdrError && e.code === "open_unknown")) {
+				// An id collision belongs to the prior opener, not to Maestro's failure cleanup.
+				this.#owned.set(id, "refused");
+				throw e;
+			}
 			this.#owned.set(id, "unknown");
 			throw new AcquisitionUncertainError(e.message, { kind: "command-dispatch", surfaceId: id });
 		}
@@ -55,7 +59,7 @@ export class CoreProvider extends LaunchPolicy implements SurfaceProvider {
 			this.#owned.set(id, "sent");
 			return this.#live(ms);
 		}
-		return list.sessions.filter(s => s.on_loss === "tell" && this.#owned.has(paneId(s.id)) && !["ended", "stuck", "lost"].includes(s.state));
+		return list.sessions.filter(s => s.on_loss === "tell" && this.#owned.get(paneId(s.id)) === "sent" && !["ended", "stuck", "lost"].includes(s.state));
 	}
 	async listSurfaces(opts?: { timeoutMs?: number }) {
 		return (await this.#live(opts?.timeoutMs)).map(s => ({ id: paneId(s.id), group: s.labels.tab, workspaceId: s.labels.group, cwd: s.cwd }));
@@ -73,20 +77,22 @@ export class CoreProvider extends LaunchPolicy implements SurfaceProvider {
 		return { pids: foregroundProcesses.map(p => p.pid), foregroundProcesses };
 	}
 	async closeSurface(id: string) {
-		if (!this.#owned.has(id)) throw new Error("Not this main’s worker");
-		if (this.#owned.get(id) !== "reserved") await this.#live();
+		const state = this.#owned.get(id);
+		if (!state) throw new Error("Not this main’s worker");
+		if (state === "refused") { this.#owned.delete(id); return; }
+		if (state !== "reserved") await this.#live();
 		await this.#call("pane.close", { pane_id: id }); this.#owned.delete(id);
 	}
 	async waitForSurfaceAbsence(id: string) {
 		if ((await this.inspectSurface(id)).kind !== "missing") throw new Error("Core has not confirmed exit");
 	}
 	async readScreen(id: string, lines?: number) {
-		if (!this.#owned.has(id)) throw new Error("Not this main’s worker");
+		if (this.#owned.get(id) !== "sent") throw new Error("Not this main’s worker");
 		const { read } = await this.#call("pane.read", { pane_id: id }) as { read: { text: string } };
 		return lines ? read.text.split("\n").slice(-lines).join("\n") : read.text;
 	}
 	async sendKeys(id: string, key: string) {
-		if (!this.#owned.has(id) || key !== "Escape") throw new Error("Core workers accept only Escape");
+		if (this.#owned.get(id) !== "sent" || key !== "Escape") throw new Error("Core workers accept only Escape");
 		await this.#call("pane.send_keys", { pane_id: id, keys: ["esc"] });
 	}
 	attachSurface(id: string): SurfaceHandle {

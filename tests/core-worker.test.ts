@@ -2,9 +2,26 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CoreProvider } from "../src/sbcore/surface.ts";
+import { HerdrError } from "../src/herdrmodel.ts";
 import { hostSurfaceBinding } from "../src/host/host-surface.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
+
+test("cleanup of a refused worker cannot end the existing id", async t => {
+	const f = await fixture(t, fakeCore);
+	await f.core.request({ op: "open", id: "main", key: "main", argv: ["pi"], cwd: f.cwd, labels: { group: "wA" }, on_loss: "restore" });
+	const host = f.host(undefined, { ...f.core, async request(q, ms) {
+		if (q.op === "open") throw new HerdrError("core_error", "invalid or existing id");
+		return f.core.request(q, ms);
+	} });
+	const worker = new CoreProvider("core:main", f.core, host.call);
+	const id = await worker.createSurface({ cwd: f.cwd, name: "worker" });
+	await f.core.request({ op: "open", id: id.slice(5), key: "other", argv: ["pi"], cwd: f.cwd, on_loss: "tell" });
+	await assert.rejects(worker.runScript(id, "echo hello", { scriptPath: join(f.cwd, "script"), scriptPreamble: `# Session: ${f.cwd}/a` }), /existing id/);
+	await worker.closeSurface(id);
+	assert.equal((await f.row(id)).state, "running");
+});
 
 for (const kind of ["launch", "resume", "codex"]) test(`core host runs the ${kind} script beside its main`, async t => {
 	const f = await fixture(t, fakeCore), saved = process.env;
