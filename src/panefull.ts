@@ -211,4 +211,5 @@ function headlessRun(pi: ExtensionAPI, cfg: Config): void {
 	registerHeavy(kit, undefined, createRunMode(kit, look, cfg.runSide, link)); // after the run mode, whose refusals come first: a tower run's heavy commands pass the line and count, an ally run's wait (heavyguard.ts)
 }
 
-export default createStrawBoss();
+// Pi can reuse this module across sessions. Pick the host from this invocation's environment.
+export default function full(pi: ExtensionAPI) { createStrawBoss()(pi); }

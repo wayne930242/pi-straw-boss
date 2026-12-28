@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { World } from "./fakes.ts";
 import { fakeCore } from "./fake-core.ts";
 import { fixture } from "./core-contract.ts";
@@ -42,12 +43,13 @@ test("all Orca contexts outrank core, including a chat that cannot launch", () =
 });
 
 test("a core id loads the pane factory without exporting a Herdr id", async () => {
-	const saved = process.env, tools: string[] = [];
+	const saved = process.env, cwd = process.cwd(), commands: string[] = [];
 	try {
+		process.chdir(tmpdir());
 		process.env = { ...core, HOME: saved.HOME, PI_CODING_AGENT_DIR: saved.PI_CODING_AGENT_DIR };
-		await entry({ on() {}, registerTool: ({ name }: { name: string }) => tools.push(name), registerFlag() {}, registerCommand() {}, registerMessageRenderer() {}, events: { on() {}, emit() {} } } as unknown as Parameters<typeof entry>[0]);
-		assert.ok(tools.includes("boss_topic")); assert.equal(process.env.HERDR_PANE_ID, undefined);
-	} finally { process.env = saved; }
+		await entry({ on() {}, registerTool() {}, registerFlag() {}, registerCommand: (name: string) => commands.push(name), registerMessageRenderer() {}, events: { on() {}, emit() {} } } as unknown as Parameters<typeof entry>[0]);
+		assert.ok(commands.includes("boss")); assert.equal(process.env.HERDR_PANE_ID, undefined);
+	} finally { process.env = saved; process.chdir(cwd); }
 });
 for (const child of [false, true]) test(`core session start labels its file, child=${child}`, async t => {
 	const f = await fixture(t, fakeCore), world = new World();

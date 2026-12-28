@@ -18,9 +18,9 @@ test("without core settings even a core home does not wrap Herdr or open a socke
 		api: async () => {}, events: () => () => {}, watch: () => () => {}, world: async () => empty };
 	const options = { ...base, env: { SBCORE_HOME: "/unused" } };
 	const host = hostFor(options);
-	assert.deepEqual(host, base);
 	await host.run(["pane", "list"]); await host.world(); host.events(["pane.created"], () => {})();
 	assert.equal(connect.mock.callCount(), 0);
+	assert.deepEqual(host, base);
 	// Positive control: a session in core must not inherit the Herdr-only transport.
 	assert.equal(coreSettings(options), undefined);
 	assert.deepEqual(coreSettings({ env: { ...options.env, SBCORE_ID: "abc" } }), { self: "abc", home: "/unused" });

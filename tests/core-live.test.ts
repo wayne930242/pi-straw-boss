@@ -44,7 +44,7 @@ async function fixture(t: TestContext) {
 		return JSON.stringify({ result: { workspaces: [{ workspace_id: "wA", label: "A" }], tabs: [], panes: [{ pane_id: "p1", tab_id: "t1" }] } });
 	};
 	const router = routeCore({ run: base, call: fail, api: fail, events: () => () => {} }, client);
-	const env = { run: router.run, stateDir: dir, sessionsRoot: root, sessions: async () => sessions, sleep: async () => {},
+	const env = { run: router.run as HerdrRun, stateDir: dir, sessionsRoot: root, sessions: async () => sessions, sleep: async () => {},
 		workspaceId: "wA", cwd: dir, tower: () => ({ id: "tower", name: "tower" }), send: async () => ({ status: "sent" }) };
 	const look = async () => (await gatherDead({ ...env, root, now: Date.now() }))[0]!.verdict.state;
 	const revive = () => reviveMain(env, { session, reason: "resume" });
@@ -71,6 +71,18 @@ for (const reading of ["partial", "stale", "never"]) test(`${reading}: no death,
 	await standing.tick(); await standing.stop();
 	assert.deepEqual([await f.look(), !!report.skipped.roles, await f.protect().then(() => false, () => true), looks, !!(await f.rescue())], ["restoring", true, true, 0, true]);
 	await assert.rejects(f.revive(), /restoring/);
+});
+test("standing discards its second read when core turns partial", async t => {
+	const { env, dir, row, server } = await fixture(t);
+	let count = 0, writes = 0;
+	const standing = createStanding({ ...env, world: async () => {
+		if (++count === 2) await server.silence(row);
+		return worldOf(env.run)();
+	}, run: async () => { writes++; return ""; }, readProcesses: async () => ({ shell_pid: 22, foreground_processes: [{ name: "sh", pid: 22 }] }),
+		api: fail, now: Date.now, command: () => "cmd", log: createLog(join(dir, "log")) });
+	standing.attach({ workspace: "wA", pane: () => "p1", label: () => "A", live: () => true, status: () => undefined }, true);
+	await standing.tick(); await standing.stop();
+	assert.deepEqual([count, writes], [2, 0]);
 });
 test("standing never adopts core, even with a fresh list", async t => {
 	const { env, dir } = await fixture(t);
