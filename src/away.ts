@@ -15,7 +15,7 @@ import { BOSS, BY_HAND, DAY, OVERDUE_MS, putAway, ROOM_MS } from './waitparking.
 // The mains sb put away (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, the list behind it, a look into one without opening it, and the wake by hand. The terminal, the page, `board_read` and the towers' tools all read it here.
 
 /** `why` is what it waits for in words, `until` its next wake; `state` says whether somebody has to act. `agent`: whose session it is (server/agents.ts), on the page's snapshot. */
-export interface AwayRow extends ParkLine { kind: 'parked'; state: 'waits' | 'failed' | 'unmet' | 'boss'; session: string; agent?: string; name: string; project: string; workspace: string; since: number }
+export interface AwayRow extends ParkLine { kind: 'parked'; state: 'waits' | 'failed' | 'unmet' | 'overdue' | 'boss'; session: string; agent?: string; name: string; project: string; workspace: string; since: number }
 /** A tab that wrapped by itself, `at` that time. */
 export interface ClosedRow { kind: 'closed'; agent?: string; session: string; name: string; project: string; workspace: string; why: string; at: number }
 /** `rows`: behind the fold, soonest first. `needs`: those somebody has to act on; they stand in the ordinary list instead. `room`: how many of `rows` wait for the device to leave red. */
@@ -34,11 +34,11 @@ function projectOf(cwd: string | undefined, workspace: string) {
 	projects.set(cwd, basename(repo));
 	return basename(repo);
 }
-function rowOf({ park: p, workspace, file, ended }: Sleeping): AwayRow {
+function rowOf({ park: p, workspace, file, ended }: Sleeping, now: number): AwayRow {
 	const status = p.failed ? 'failed' : p.red ? 'red' : p.wake ? 'wake' : 'waiting';
 	const need = status === 'waiting' && p.boss ? [p.boss.card, p.boss.need].filter(Boolean).join(' · ') : '';
-	const unmet = p.unmet && p.wake;
-	return { kind: 'parked', state: p.failed ? 'failed' : unmet ? 'unmet' : need ? 'boss' : 'waits', session: p.session, name: p.name, project: projectOf(p.cwd, workspace), workspace, since: ended.at, why: p.why, until: p.until, status, ...(need && { need }), ...(unmet && { unmet }),
+	const unmet = p.unmet && p.wake, due = p.wakeAt ?? p.until, late = !!p.critical || now - due >= OVERDUE_MS, overdue = !p.failed && due <= now && (late || status === 'waiting') ? due : undefined; // a wake just asked for is on its way
+	return { kind: 'parked', state: p.failed ? 'failed' : unmet ? 'unmet' : overdue !== undefined && late ? 'overdue' : need ? 'boss' : 'waits', session: p.session, name: p.name, project: projectOf(p.cwd, workspace), workspace, since: ended.at, why: p.why, until: p.until, status, ...(need && { need }), ...(unmet && { unmet }), ...(overdue !== undefined && { overdue }), ...(p.critical && { critical: true as const }),
 		...(p.failed && { error: p.failed, command: openCommand(file), unserved: p.failed === `No tower serves workspace ${workspace}` }) };
 }
 const closedRow = (c: ClosedTab): ClosedRow => ({ kind: 'closed', session: c.session, name: c.name, project: projectOf(c.cwd, c.role.workspace), workspace: c.role.workspace, why: c.why, at: c.at });
@@ -46,8 +46,8 @@ const closedRow = (c: ClosedTab): ClosedRow => ({ kind: 'closed', session: c.ses
 /** `live`: the sessions that are open now. One somebody reopened himself is no longer put away. */
 export function awayOf(dir: string, now: number, live: ReadonlySet<string> = new Set(), only?: string): Away {
 	const mine = (r: { workspace: string; session: string }) => !live.has(r.session) && (only === undefined || r.workspace === only);
-	const all = parkedRoles(dir).map(rowOf).filter(mine).sort((a, b) => a.until - b.until || a.name.localeCompare(b.name)), rows = all.filter(r => r.state === 'waits'), parked = new Set(all.map(r => r.session));
-	const next = rows.find(r => r.status === 'waiting')?.until;
+	const all = parkedRoles(dir).map(r => rowOf(r, now)).filter(mine).sort((a, b) => a.until - b.until || a.name.localeCompare(b.name)), rows = all.filter(r => r.state === 'waits'), parked = new Set(all.map(r => r.session));
+	const next = rows.find(r => r.status === 'waiting' && r.overdue === undefined)?.until;
 	return { rows, needs: all.filter(r => r.state !== 'waits'), closed: closedTabs(dir, now).map(closedRow).filter(r => mine(r) && !parked.has(r.session)), room: rows.filter(r => r.status === 'red').length, ...(next !== undefined && { next }) };
 }
 
@@ -114,7 +114,7 @@ export function lookAway(dir: string, who: string, now: number, workspace?: stri
 	const answer = lastAnswer(file)?.slice(0, 4000), more = { ...(folder && { folder }), file, ...(answer && { answer }), todos };
 	if ('closed' in hit) { const { at, ...row } = closedRow(hit.closed); return { ...row, since: at, waits: [], ...more }; }
 	const { park } = hit.parked;
-	return { ...rowOf(hit.parked), waits: named(dir, park.links, now), ...(park.wake && { wake: park.wake }), ...more };
+	return { ...rowOf(hit.parked, now), waits: named(dir, park.links, now), ...(park.wake && { wake: park.wake }), ...more };
 }
 
 /**
@@ -145,7 +145,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 	}
 	const red = redNow(dir, now), label = line(name);
 	return { session, name, status: red ? 'waiting for room' : already ? 'already asked' : 'asked',
-		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${red ? 'The device is red, so it waits for room.' : 'It reopens within about a minute.'} Its waits stay as they were.` };
+		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${red ? `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.` : 'It reopens within about a minute.'} Its waits stay as they were.` };
 }
 /** A tower's `boss_revive_main` on a put-away main of its workspace; undefined, at once, when `session` names none. A dead or quit main of that name there comes first: `rows` lists them. */
 export function wakeByTower(dir: string, session: string, reason: string, o: { by: string; workspace?: string }, now: number, rows: () => Promise<DeadRow[]>) {

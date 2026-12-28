@@ -169,7 +169,22 @@ test('pressed twice, and pressed as its timer fires: one reopening, every word k
 test('a red device: the wake is kept and says that it waits for room', () => {
 	const w = store(), { id } = w.park(1); w.red();
 	const woke = wakeAway(w.dir, id, { by: BOSS }, at)!;
-	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits for room/);
+	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
+});
+
+test('a time that has passed is overdue, never still "until": inside the fold at first, outside it after fifteen minutes', () => {
+	const w = store(), one = w.park(1), due = at + 2 * HOUR + 60_000; w.park(2, { until: at + 9 * HOUR });
+	const board = (now: number) => boardCommand({ dir: join(w.dir, 'board'), now, net: { sessions: [], ps: [] } });
+	assert.equal(awayOf(w.dir, due - 1).rows[0]?.overdue, undefined);
+	const soon = awayOf(w.dir, due + 60_000); assert.equal(soon.needs.length, 0); assert.equal(soon.rows[0]?.overdue, due); assert.equal(soon.next, at + 9 * HOUR, 'the next wake lies ahead');
+	assert.match(awayText(w.dir, due + 60_000, new Set()), new RegExp(`main 1 · wait 1 · overdue since ${shortTime(due, due + 60_000)}`));
+	const late = awayOf(w.dir, due + 15 * 60_000); assert.deepEqual(late.needs.map(r => [r.session, r.state, r.status]), [[one.id, 'overdue', 'waiting']]); assert.equal(late.rows.length, 1);
+	const row = board(due + 15 * 60_000).split('\n').find(l => l.includes('main 1'))!; assert.match(row, /Overdue: it should have reopened at/); assert.doesNotMatch(row, /; until/);
+});
+
+test('a wake he asked for that brings nothing back for fifteen minutes is overdue too', () => {
+	const w = store(), { id } = w.park(1), when = at + 60_000; wakeAway(w.dir, id, { by: BOSS }, when);
+	assert.deepEqual(awayOf(w.dir, when + 60_000).rows.map(r => [r.status, r.overdue]), [['wake', undefined]]); assert.deepEqual(awayOf(w.dir, when + 15 * 60_000).needs.map(r => [r.state, r.status, r.overdue]), [['overdue', 'wake', when]]);
 });
 
 test('a tab that closed by itself is opened again by the ordinary wake, once; it leaves the list then, or after 14 days', async () => {

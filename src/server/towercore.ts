@@ -17,6 +17,7 @@ import { monitorResults } from "./monitorwake.ts";
 import type { Revived, ReviveRequest } from "../opener.ts";
 import { sendWake } from './parkwatch.ts';
 import { redNow } from './loadstate.ts';
+import { memoryCritical } from './loadsampler.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import type { Runs } from "./runs.ts";
@@ -114,6 +115,7 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 		parking: {
 			present: () => !o.unattended?.() && !o.auto?.view().on,
 			red: () => redNow(slot.stateDir, now()),
+			critical: () => memoryCritical(),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			todoFate: ref => o.cars?.todoFate?.(ref),
 			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),

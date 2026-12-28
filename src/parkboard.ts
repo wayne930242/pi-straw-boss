@@ -17,6 +17,8 @@ export function shortTime(at: number, now: number) {
 }
 /** The one line the parked mains leave on the board; none when nothing is put away. */
 export const foldLine = (a: Away, now: number) => !a.rows.length && !a.closed.length ? undefined : [`Put away: ${a.rows.length}`, a.next !== undefined && `next ${shortTime(a.next, now)}`, a.room && `${a.room} waiting for room (device red)`, !a.rows.length && `${a.closed.length} closed by themselves`].filter(Boolean).join(' · ');
+/** Why a wake that is late has not come. */
+const lateText = (r: { overdue?: number; critical?: true; status?: string }) => `Overdue: it should have reopened at ${localTime(r.overdue!)}${r.critical ? '; memory is critically short, so nothing opens' : r.status === 'red' ? '; the device is red' : ''}.`;
 const HOW = 'One of them: /boss board show <name or id>. Reopen: /boss board wake <name or id> [-- what to do there].';
 const grouped = <T extends { project: string }>(rows: readonly T[]) => [...Map.groupBy(rows, r => r.project)];
 
@@ -25,14 +27,14 @@ export function awayText(dir: string, now: number, live: ReadonlySet<string>, wa
 	const all = awayOf(dir, now, live), q = want.trim().toLowerCase(), rows = all.rows.filter(r => !q || r.project.toLowerCase() === q);
 	if (q === 'closed') return all.closed.length ? [`Closed by themselves in the last 14 days: ${all.closed.length}`, ...grouped(all.closed).flatMap(([project, list]) => [`${project} (${list.length})`, ...list.map(r => `  ${r.name} · ${r.why} · ${shortTime(r.at, now)}`)]), HOW].join('\n') : 'No tab has closed by itself in the last 14 days.';
 	if (!rows.length && (q || !all.closed.length)) return q ? `Nothing is put away in project ${want.trim()}.` : 'Nothing is put away.';
-	const state = (r: AwayRow) => r.status === 'red' ? 'waiting for room (device red)' : r.status === 'wake' ? 'wake requested' : shortTime(r.until, now);
+	const state = (r: AwayRow) => r.overdue !== undefined ? `overdue since ${shortTime(r.overdue, now)}` : r.status === 'red' ? 'waiting for room (device red)' : r.status === 'wake' ? 'wake requested' : shortTime(r.until, now);
 	return [q ? `Put away in ${rows[0]!.project}: ${rows.length}` : foldLine(all, now), ...grouped(rows).flatMap(([project, list]) => [`${project} (${list.length})`, ...list.map(r => `  ${r.name} · ${r.why} · ${state(r)}`)]),
 		...(all.closed.length && !q ? [`Closed by themselves: ${all.closed.length} (/boss board away closed)`] : []), HOW].join('\n');
 }
 /** One put-away conversation in words: what it waits for, how its last wake went, its last answer and its todos. */
 export function lookText(l: AwayLook) {
 	const wake = l.status === 'failed' ? recovery(l.error!, l.command!) : l.status === 'red' ? `Wake requested, waiting for room (device red): ${l.wake}` : l.status === 'wake' ? `Wake requested: ${l.wake}` : undefined;
-	return [`${l.name} · ${l.project} · session ${l.session}`, l.kind === 'closed' ? `Closed by itself at ${localTime(l.since)}: ${l.why}.` : `Parked since ${localTime(l.since)} for: ${l.why}. It wakes at ${localTime(l.until!)} at the latest.`,
+	return [`${l.name} · ${l.project} · session ${l.session}`, l.kind === 'closed' ? `Closed by itself at ${localTime(l.since)}: ${l.why}.` : `Parked since ${localTime(l.since)} for: ${l.why}. ${l.overdue !== undefined ? lateText(l) : `It wakes at ${localTime(l.until!)} at the latest.`}`,
 		...(l.need ? [`It waits for you: ${l.need}`] : []), ...l.waits.map(w => `Waits for ${w}`), ...(wake ? [wake] : []), `File: ${l.file}`, ...(l.folder ? [`Folder: ${l.folder}`] : []),
 		...(l.todos.length ? ['Todos:', ...l.todos.map(t => `  #${t.id} ${t.status}: ${t.subject}${t.waitsOn ? ` (waits on ${t.waitsOn}${t.until ? ` until ${t.until}` : ''})` : t.until ? ` (until ${t.until})` : ''}`)] : []),
 		'Last answer:', l.answer ?? '(none found in its file)'].join('\n').replace(/[^\P{Cc}\n]/gu, ' ');
@@ -53,7 +55,7 @@ export const awayCounts = (a: Away) => a.rows.length || a.closed.length ? { coun
 export function awaySection(dir: string, now: number, live: ReadonlySet<string>, q: { name?: string; repo?: string }) {
 	const a = awayOf(dir, now, live), counts = awayCounts(a), asked = !!(q.name || q.repo);
 	const hit = (r: { name: string; session: string; project: string }) => (!q.name || r.name.toLowerCase().includes(q.name) || r.session.startsWith(q.name)) && (!q.repo || r.project.toLowerCase() === q.repo);
-	const row = ({ name, session, project, workspace, why, since, until, status, need, unmet, error }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), wakes: iso(until), status, ...(need && { need }), ...(unmet && { unmet }), ...(error && { error }) });
+	const row = ({ name, session, project, workspace, why, since, until, status, need, unmet, error, overdue }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), wakes: iso(until), status, ...(overdue !== undefined && { overdue: iso(overdue) }), ...(need && { need }), ...(unmet && { unmet }), ...(error && { error }) });
 	const needs = a.needs.filter(r => !asked || hit(r)).map(row);
 	return counts || needs.length ? { ...(asked ? {} : counts), ...(needs.length && { needSomebody: needs }), ...(asked && { list: a.rows.filter(hit).map(row), closedByThemselves: a.closed.filter(hit).map(({ name, at, why, ...r }) => ({ main: name, ...r, for: why, at: iso(at) })) }) } : undefined;
 }
@@ -64,8 +66,8 @@ export function showParked(dir: string, rows: LocalRow[], live: ReadonlySet<stri
 	const items = new Map(rows.map(r => [r.session, r.items]));
 	rows.splice(0, Infinity, ...rows.filter(r => !asleep.has(r.session)));
 	for (const { session, name, workspace, kind: _k, state: _s, agent: _a, ...parked } of shown) {
-		const status = parked.status === 'failed' ? recovery(parked.error!, parked.command!) : parked.status === 'red' ? 'Waiting for room: device red.' : parked.status === 'wake' ? 'Wake requested.' : '';
-		const text = [parked.need && `Waits for you: ${parked.need}`, parked.unmet && `Its wait can no longer be met: ${parked.unmet}.`, `${parked.why}; until ${localTime(parked.until)}.`, status, MAIL_LIMIT].filter(Boolean).join(' ');
+		const status = parked.status === 'failed' ? recovery(parked.error!, parked.command!) : parked.overdue !== undefined ? lateText(parked) : parked.status === 'red' ? 'Waiting for room: device red.' : parked.status === 'wake' ? 'Wake requested.' : '';
+		const text = [parked.need && `Waits for you: ${parked.need}`, parked.unmet && `Its wait can no longer be met: ${parked.unmet}.`, parked.overdue !== undefined ? `${parked.why}.` : `${parked.why}; until ${localTime(parked.until)}.`, status, MAIL_LIMIT].filter(Boolean).join(' ');
 		rows.push({ session, main: name, workspace, tab: '', state: 'parked', parked, now: text, items: items.get(session) ?? [] });
 	}
 	return away;

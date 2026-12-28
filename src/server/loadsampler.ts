@@ -65,7 +65,10 @@ export const dayOf = (at: number) => ((d) => `${d.getFullYear()}-${String(d.getM
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.jsonl$/;
 const realOs: SamplerOs = { loadavg, cores: availableParallelism, cpus, totalmem, availableMemory: () => process.availableMemory() };
 // Through exe.mjs like every program sb starts: resolved on PATH, never by a bare name, and bound by a `deadline` that ends it (todo #155). Not found or past 2 s, the swap is unknown.
-const sysctlSwap = () => new Promise<string>((resolve, reject) => void execFileExe("sysctl", ["-n", "vm.swapusage"], { encoding: "utf8", deadline: 2000 }, (error: Error | null, out: string) => (error ? reject(error) : resolve(String(out)))));
+const sysctl = (name: string) => new Promise<string>((resolve, reject) => void execFileExe("sysctl", ["-n", name], { encoding: "utf8", deadline: 2000 }, (error: Error | null, out: string) => (error ? reject(error) : resolve(String(out)))));
+const sysctlSwap = () => sysctl("vm.swapusage");
+/** The kernel's own word that memory is critically short: macOS level 4 (1 normal, 2 warning). Not known elsewhere, or when it cannot be read: false. */
+export const memoryCritical = (platform: string = process.platform, read = () => sysctl("kern.memorystatus_vm_pressure_level")): Promise<boolean> => platform === "darwin" ? read().then((out) => out.trim() === "4", () => false) : Promise.resolve(false);
 export function createLoadSampler(d: SamplerDeps): LoadSampler {
 	const platform = d.platform ?? process.platform, os = { ...realOs, ...d.os }, keep = d.keepDays ?? KEEP_DAYS, delay = d.self?.lag ? undefined : loopLag(); // its window of the server's one histogram (costmeter.ts, review F002): no timer of its own
 	const self: SamplerSelf = { cpu: () => process.cpuUsage(), rss: () => process.memoryUsage.rss(), lag: delay ? () => delay.window() : () => undefined, ...d.self };

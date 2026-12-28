@@ -1,13 +1,13 @@
 import { execFileExe, resolveExe } from '../exe.mjs';
 import { type DeadRow, readLedger, ReviveBusy, sessionHeader, takeLock } from '../revive.ts';
-import { changePark, loadRecord, recordPath } from '../roles.ts';
+import { changePark, loadRecord, parkedRoles, recordPath } from '../roles.ts';
 import type { ReviveRequest } from '../opener.ts';
 import { openCommand, recovery } from '../away.ts';
 import { deliverPark } from '../parkdelivery.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
-import { DAY, type Check, type Parked, putAway } from '../waitparking.ts';
+import { DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
 import { type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
@@ -21,6 +21,7 @@ export async function sendWake(client: IntercomLike, to: string, text: string, m
 export interface ParkingHost {
 	present?(): boolean;
 	red(): boolean;
+	/** Memory is critically short: nothing opens however late it is. */ critical?(): Promise<boolean>;
 	answered(workspace: string, session: string, since: number, card?: string): boolean | string;
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
 	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
@@ -94,8 +95,15 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 	};
 }
 
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. */
+export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>) {
+	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.joined && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	let critical: Promise<boolean> | undefined;
+	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
+}
 /** One pass per absolute time, never replaying the checks a sleeping machine missed. */
-export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true) {
+export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true, room = redRoom(d)) {
 	const host = d.parking, dir = d.stateDir;
 	if (!host || d.recovering()) return;
 	let resolve: ReturnType<typeof parkResolver> | undefined;
@@ -160,8 +168,9 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 					if (failed) announce(failed);
 					continue;
 				}
-				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, ...(unmet && { unmet: true }), red: host.red() }));
-				if (!waiting || waiting.red || d.recovering()) continue;
+				const red = host.red(), wakeAt = p.wakeAt ?? (now >= p.until ? p.until : now), late = red && now - wakeAt >= ROOM_MS, critical = late && await room.critical();
+				const waiting = edit(x => ({ ...x, wake: x.wake ?? wake, wakeAt: x.wakeAt ?? wakeAt, ...(unmet && { unmet: true }), red, critical: critical || undefined }));
+				if (!waiting || critical || red && !(late && room.next === session) || d.recovering()) continue;
 				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
 				edit(() => undefined);
 				continue;

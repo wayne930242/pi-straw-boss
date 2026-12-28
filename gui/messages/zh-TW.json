@@ -1695,6 +1695,8 @@
 	"board_parked": "已掛起",
 	"board_park_until": "{why}，等到 {time}。",
 	"board_park_red": "裝置亮紅燈，等有空位再重開。",
+	"board_park_overdue": "已逾時：原定 {time} 重開。",
+	"board_park_critical": "記憶體嚴重不足，暫時不重開。",
 	"board_park_waking": "已要求喚醒。",
 	"board_park_failed": "重開失敗：{error}。請先檢查對話檔，再執行 {command}",
 	"board_park_unserved": "這個工作區沒有塔台值守",
