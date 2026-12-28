@@ -99,7 +99,8 @@ const LATER = ["todo", "then", "handoff", "sent", "bumped"] as const;
 export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown; notDeployed?: unknown };
 /** A car file as 0.186.0 reads it, and what it does not know of it. */
 export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
-	const { todo, then, handoff, sent, bumped, ...plain } = file, { verified, notDeployed } = endOf(file) ?? {};
+	const { todo, then, handoff, sent, bumped, ...plain } = file, end = endOf(file);
+	const verified = end?.verified, notDeployed = end?.notDeployed;
 	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
 	return { file: verified === undefined && notDeployed === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, notDeployed: _n, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
 }
