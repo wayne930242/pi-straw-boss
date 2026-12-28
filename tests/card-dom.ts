@@ -21,6 +21,9 @@ export class El {
 		if (name === "class") this.classes = new Set(value.split(" "));
 		if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
 	}
+	hasAttribute(name: string) {
+		return this.getAttribute(name) !== null;
+	}
 	getAttribute(name: string) {
 		return this.attrs.get(name) ?? null;
 	}
