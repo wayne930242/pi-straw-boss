@@ -272,8 +272,9 @@ export function stragglers(d: StragglerDeps) {
 			const entry = rec(r.launcher).runs[r.id], told = entry?.state === "offered" || entry?.state === "adopting";
 			// A run offered but not rescued yet is still open for a close-out (SR-F004): classified as if never told.
 			const facts = await factsOf(r, told ? undefined : entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
-			if (!facts || !active()) return;
-			out.push({ run: r, verdict: classifyRun(facts), panes: facts.panes });
+			if (!active()) return;
+			if (!facts) out.push({ run: r, verdict: { state: "confirming", reason: "incomplete core list" }, panes: [] });
+			else out.push({ run: r, verdict: classifyRun(facts), panes: facts.panes });
 		}
 		return out;
 	}

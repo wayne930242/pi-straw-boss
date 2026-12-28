@@ -11,7 +11,7 @@ import { createWardRead } from "../src/server/ward.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
 import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
-import { adoption, closeoutKey, closeoutPath, writeCloseout } from "../src/closeout.ts";
+import { adoption, closeoutKey, closeoutPath, createCloseout, readCloseout, writeCloseout } from "../src/closeout.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
 import { scanReads } from "../src/stragglerscan.ts";
@@ -98,9 +98,24 @@ test("an incomplete list gives no verdict for a stopped core worker; a Herdr run
 	await look.start(); w.clock.advance(MIN); await look.poll();
 	assert.equal(readRecord(main).runs.r1, undefined); assert.equal(readRecord(main).runs.r2?.state, "offered");
 	assert.equal(w.sent.length, 1); assert.doesNotMatch(w.sent[0]!.text, /someone else/);
-	assert.equal(await w.make(main, { run }).survey(), undefined);
+	const surveyed = await w.make(main, { run }).survey();
+	assert.equal(surveyed?.find(r => r.run.id === "r1")?.verdict.state, "confirming");
 	coreRead = "ok"; await look.poll(); w.clock.advance(MIN); await look.poll();
 	assert.equal(readRecord(main).runs.r1?.state, "offered");
+});
+
+test("close-out with core away cancels a tracked peer and names the unconfirmed worker", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
+	w.run("aaaa0001", "r1", "worker", { surface: "core:worker" });
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead: "never" } });
+	const cancelled: string[] = [], children = () => [{ id: "r2", name: "peer", sessionFile: "peer.jsonl" }];
+	const close = createCloseout({ run, stateDir: w.state, sleep: w.clock.sleep, now: w.clock.now, active: () => true,
+		main: () => ({ file: main, session: "aaaa0001", name: "main", workspace: "wA" }), role: () => "main", roleRecord: () => undefined, successor: () => false,
+		survey: w.make(main, { run, children }).survey, children, todos: () => [], itemOf: () => undefined, git: async () => undefined,
+		mark() {}, cancel: async id => { cancelled.push(id); return { details: { status: "confirmed" } }; } });
+	assert.equal(await close.run(), "closed"); assert.deepEqual(cancelled, ["r2"]);
+	const record = readCloseout(closeoutPath(w.state, main))!;
+	assert.equal(record.runs.find(r => r.id === "r1")?.outcome, "not confirmed");
 });
 
 for (const parent of [true, false]) test(`no rescue offer while core recovers the ${parent ? "predecessor" : "worker"}`, async t => {
