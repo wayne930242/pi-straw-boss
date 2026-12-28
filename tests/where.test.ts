@@ -98,7 +98,7 @@ for (const stop of ["confirm", "shutdown", "switch", "worker"]) test(`core file 
 	t.mock.timers.reset();
 });
 
-for (const next of ["shutdown"]) test(`a label in flight during ${next} only blocks a new write`, async t => {
+for (const next of ["shutdown", "switch"]) test(`a label in flight during ${next} only blocks a new write`, async t => {
 	const f = await fixture(t, fakeCore), world = new World(), writes: unknown[] = [];
 	t.after(() => world.stopAll());
 	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"] });

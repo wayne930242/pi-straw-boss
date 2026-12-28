@@ -62,6 +62,7 @@ test("only running pi and labelled worker programs are agents; siblings keep the
 	for (const row of [{ ...s, state: "lost" }, { ...worker, state: "stuck" }, { ...worker, labels: {} }] as const) {
 		assert.equal(asPane(row).agent, undefined); assert.equal(asPane(row).agent_session, undefined);
 	}
+	assert.equal(asPane({ ...worker, state: "stuck" }).tokens?.piha_delegated_v1, undefined);
 	assert.deepEqual(asTabs([worker, s]), [{ tab_id: f.id, workspace_id: "wA", label: "work" }]);
 });
 test("an incompatible replacement cannot take a write", async t => {
