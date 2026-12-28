@@ -10,7 +10,7 @@ export interface Listing { sessions: Session[]; pid: number; adopting: number; d
 /** A row missing from such a list proves nothing: a holder is silent, or core runs without its records. */
 export const partial = (l: Listing) => l.adopting > 0 || l.database === false;
 interface Reply extends Partial<Listing> {
-	error?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
+	error?: string; version?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
 	session?: Session; event?: string;
 }
 type Once = Request & (

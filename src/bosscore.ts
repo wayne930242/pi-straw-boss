@@ -1,0 +1,72 @@
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
+import { editSettings, localeOf, type Locale } from "./locale.ts";
+import { coreClient, partial } from "./sbcore/client.ts";
+import { coreSettings, defaultBin } from "./sbcore/config.ts";
+import { paneId } from "./sbcore/ids.ts";
+import { attach, showCore } from "./sbcore/view.ts";
+import type { Kit } from "./state.ts";
+
+const WORDS = {
+	en: {
+		help: "Core trial: status, on, off, show, attach or install",
+		usage: "Usage: /boss core [status | on | off | show [id] | attach [id] | install]",
+		setting: (on: boolean) => `New mains open in ${on ? "core" : "Herdr"}. Existing agents stay where they are.`,
+		restart: "Restart the sb server and reload existing sessions to pick up the new core settings.",
+		status: (v: string, n: number) => `Core ${v} is running with ${n} agent${n === 1 ? "" : "s"}.`,
+		partial: "Core is still finding its agents. Try again shortly.", away: "Core did not answer.",
+		pick: "Choose one running main by its id from /boss core.", shown: "The view is open. Closing it leaves the agent running.",
+		install: "Install core?", confirm: "This installs a login service on this Mac.", installed: "Core installed.", cancelled: "Core was not installed.",
+		paths: "Use absolute paths for core.bin and core.home.", invalid: "The core setting must be a JSON object.",
+	},
+	"zh-TW": {
+		help: "試用核心：查狀態、開關、檢視、連線或安裝",
+		usage: "用法：/boss core [status | on | off | show [編號] | attach [編號] | install]",
+		setting: (on: boolean) => `新的主代理會在${on ? "核心" : " Herdr"}開啟。現有代理留在原處。`,
+		restart: "請重啟 sb 伺服器，並重新載入現有工作階段，讓核心設定生效。",
+		status: (v: string, n: number) => `核心 ${v} 執行中，共 ${n} 位代理。`,
+		partial: "核心還在確認有哪些代理，請稍後再試。", away: "核心沒有回應。",
+		pick: "請從 /boss core 選一位執行中的主代理，指定他的編號。", shown: "已開啟檢視。關掉分頁後，代理會繼續執行。",
+		install: "要安裝核心嗎？", confirm: "安裝後，登入這台 Mac 時會自動啟動核心。", installed: "已安裝核心。", cancelled: "未安裝核心。",
+		paths: "core.bin 和 core.home 請用絕對路徑。", invalid: "核心設定必須是 JSON 物件。",
+	},
+};
+export const coreArguments = (lang: Locale) => ["core", "core status", "core on", "core off", "core show", "core attach", "core install"].map(value => ({ value, label: value, description: WORDS[lang].help }));
+
+export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, confirm: (title: string, body: string) => Promise<boolean>) {
+	const [action = "status", id, more] = args.trim().split(/\s+/).filter(Boolean), w = WORDS[localeOf(cfg.env, guiDir)];
+	const settings = coreSettings({ env: cfg.env, stateDir: guiDir }), home = settings?.home ?? join(homedir(), ".sbcore"), bin = settings?.bin ?? defaultBin();
+	if (more || (id && action !== "show" && action !== "attach")) return tell(w.usage, "warning");
+	if (action === "on" || action === "off") {
+		editSettings(guiDir, config => {
+			const core = config.core ?? {};
+			if (typeof core !== "object" || Array.isArray(core)) throw new Error(w.invalid);
+			config.core = { ...core, newAgents: action === "on" ? "core" : "herdr" };
+		});
+		return tell([w.setting(action === "on"), !cfg.run.core && w.restart].filter(Boolean).join("\n"));
+	}
+	if (!isAbsolute(home) || !isAbsolute(bin)) return tell(w.paths, "warning");
+	if (action === "install") {
+		if (!(await confirm(w.install, `${w.confirm}\n${bin} install\nSBCORE_HOME=${home}`))) return tell(w.cancelled);
+		await promisify(execFile)(bin, ["install"], { env: { ...cfg.env, SBCORE_HOME: home }, timeout: 60_000 });
+		return tell(w.installed);
+	}
+	if (!["status", "show", "attach"].includes(action)) return tell(w.usage, "warning");
+	const core = coreClient(home), setting = w.setting(!!settings?.newMains);
+	const info = await Promise.all([core.request({ op: "hello" }, 1000), core.list(1000)]).catch(() => undefined);
+	if (!info) return tell(`${w.away}\n${setting}`, "warning");
+	const [hello, list] = info;
+	if (partial(list)) return tell(w.partial, "warning");
+	const live = list.sessions.filter(r => !r.ending && r.state === "running");
+	const mains = live.filter(r => r.on_loss === "restore" && r.labels.group);
+	const command = (key: string) => attach(bin, home, key);
+	if (action === "status") return tell([w.status(hello.version ?? `v${hello.generation}`, live.length), setting, ...mains.map(r => command(r.id))].join("\n"));
+	const matches = mains.filter(r => id ? r.id === id || paneId(r.id) === id : settings?.self ? r.id === settings.self : r.labels.group === s.at?.workspaceId);
+	const row = matches[0];
+	if (matches.length !== 1 || !row) return tell(w.pick, "warning");
+	if (action === "attach") return tell(command(row.id));
+	await showCore(cfg.run.herdr ?? cfg.run, bin, home, row, true);
+	tell(w.shown);
+}
