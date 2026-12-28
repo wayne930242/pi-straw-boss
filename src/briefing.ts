@@ -1,3 +1,4 @@
+import { activateNamed } from './deferred.ts';
 import { createHash } from "node:crypto";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { claimsLine, hasTeamWork } from "./teamwork.ts";
@@ -55,6 +56,7 @@ export function createBriefing({ pi, cfg, s, role, guiDir, tell }: Kit, mainDuty
 	// that failed to start past `before_agent_start`): pi stores it at once (`_appendCustomMessage`), with no `message_end`.
 	const steer = (text: string, base: Briefed | null, briefed: Briefed, sig?: string) => {
 		const details: Told = { briefed, base, ...(!section && briefed.name && !labelled(briefed.name, briefed.duty) ? { provisional: true } : {}), ...(sig ? { sig } : {}) };
+		activateNamed(pi, text);
 		pi.sendMessage({ customType: ENTRY, content: `<straw-boss>\n${text}\n</straw-boss>`, display: true, details }, quiet ? { triggerTurn: false } : { deliverAs: "steer" });
 		if (quiet || idle()) told = briefed;
 		else flight = details;

@@ -5479,6 +5479,10 @@ When a tool an agent needs seems gone (`subagent`, `intercom`, `todo`, `MonitorC
 
 Straw Boss gives agents a set of tools (`boss_*`, `tower_*`, `call_tower`, `board_*`) and gives the boss the `/boss` slash commands. Which session may call which tool depends on its role. The tables list who each tool is available to and what it does, then every `/boss` command.
 
+A main can call `tool_search {query:"boss_fork"}` to load `boss_fork` for its next turn. With pi’s built-in search, sb loads `boss_fork`, `boss_rotate`, `boss_duty`, `sb_ward`, `sb_doctor`, `link_request` and `link_job` on demand. Its own prompts, notices and tool results load the tools they name. Standing mains and linked unattended devices get `link_job` from the start. A role change can remove a tool from search. Without search, including in a tower run, the session keeps its usual tools.
+
+`call_tower {why:"help"}` and `pool {action:"help"}` return usage without sending a message or waking anyone. `pool {action:"help", topic:"done"}` gives just the instructions for `done`. A refused call includes the relevant instructions. On the command line, `-h` or `--help` before or after a subcommand prints usage and exits with code 0. Flags after `--` go to the program being run.
+
 <details>
 <summary>Details</summary>
 

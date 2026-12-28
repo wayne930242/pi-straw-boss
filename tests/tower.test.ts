@@ -376,7 +376,7 @@ test("D19: call_tower requires why (milestone, shared, blocked, or route) in pi'
 	const a = await main();
 	const schema = a.tools.get("call_tower")!.parameters as { required?: string[]; properties: Record<string, { anyOf?: { const: string }[] }> };
 	assert.ok(schema.required?.includes("why"), "why is required");
-	assert.deepEqual(schema.properties.why!.anyOf?.map((x) => x.const), ["milestone", "shared", "blocked", "route"]);
+	assert.deepEqual(schema.properties.why!.anyOf?.map((x) => x.const), ["milestone", "shared", "blocked", "route", "help"]);
 	for (const why of ["milestone", "shared", "blocked"]) await a.tool("call_tower", { message: `m ${why}`, why, reply: why !== "milestone" });
 	assert.deepEqual(world.broker.delivered.map((d) => /reply=(\w+) why=(\w+)\]$/.exec(headerOf(d.message))?.slice(1)), [["none", "milestone"], ["expected", "shared"], ["expected", "blocked"]]);
 	// A route call (docs/specs/2026-11-30-topic-mains.md) names the repository or app its work is in, after why.

@@ -1,3 +1,4 @@
+import { poolHelp, registerHelp } from '../toolhelp.ts';
 import { checkReceiver, passDispatch } from './pass.ts';
 import type { Reach } from '../reach.ts';
 import { poolList } from './list.ts';
@@ -39,9 +40,9 @@ import {giveOf} from './give.ts';
 import {importGives} from './giveimport.ts';
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-export const POOL_DESCRIPTION = "post what/move; claim item/ticket. {item,device}: claim pulls, post approves. post/wait: waitsOn, until ISO/2h. wait item/#todo. done item/release (item with an imported todo: why = commit or release, and why its gate cannot pass). return: release/decline. offer (held): item,for. list: all adds taken. promote item to ticket on notice/boss request. answer: sb's question on idle todos: keep, back.";
+export const POOL_DESCRIPTION = "post what/move; claim item; wait item/#todo. {item,device}: claim pulls, post approves. return: release/decline. list: all adds taken. promote only on notice/boss request. help: topic = action.";
 export const poolParameters = (linked=false) => Type.Object({
-	action: Type.String({ enum: [...(linked?['accept','rule','drain']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer"] }),
+	action: Type.String({ enum: [...(linked?['accept','rule','drain']:[]),"post", "wait", "claim", "done", "return", "offer", "drop", "unplaceable", "list", "promote", "answer", "help"] }), topic: Type.Optional(Type.String()),
 	what: Type.Optional(Type.String({ maxLength:120 })), check: Type.Optional(Type.String()), points: Type.Optional(Type.Number()), ticket: Type.Optional(Type.String()), all: Type.Optional(Type.Boolean()),
 	move: Type.Optional(Type.String()), project: Type.Optional(Type.String()), every: Type.Optional(Type.String()), for: Type.Optional(Type.String()),
 	until: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.String()), why: Type.Optional(Type.String()),
@@ -341,9 +342,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		addTool() {
 			if (registered) return;
 			registered = true;
+			const linked = d.linked?.();
+			registerHelp(pi, linked ? 'linked' : 'local');
 			pi.registerTool({
-				name: "pool", label: "pool", description: POOL_DESCRIPTION+(d.linked?.()?' Box duty: post device,to (report/new),brief or ticket (claims it); new+replaces+model switches. accept or return why. rule device text. drain device until (≤4h; now ends).':''), parameters: poolParameters(d.linked?.()), defaultActive: false,
+				name: "pool", label: "pool", description: POOL_DESCRIPTION + (linked ? ' Box duty: post device,to,ticket claims it.' : ''), parameters: poolParameters(linked), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
+					if (params.action === 'help') return { content: [{ type: 'text', text: poolHelp(linked ? 'linked' : 'local', params.topic) }], details: undefined };
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
 					return { content: [{ type: "text" as const, text }], details, ...(isError && { isError }) };

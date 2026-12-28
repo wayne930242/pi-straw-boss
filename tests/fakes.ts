@@ -503,7 +503,7 @@ export class FakeBroker {
 	}
 }
 
-export interface AgentOptions { id: string; name?: string; pane: string; env?: Record<string, string>; entries?: { customType: string; data: unknown; timestamp?: string }[]; outsideHerdr?: boolean; noIntercom?: boolean; ui?: boolean; deps?: Partial<Deps> }
+export interface AgentOptions { extensions?: (pi: ExtensionAPI) => void; id: string; name?: string; pane: string; env?: Record<string, string>; entries?: { customType: string; data: unknown; timestamp?: string }[]; outsideHerdr?: boolean; noIntercom?: boolean; ui?: boolean; deps?: Partial<Deps> }
 
 export interface FakeTui { renders: number; requestRender(): void }
 export interface Overlay { render(width: number): string[]; handleInput?(data: string): void }
@@ -650,13 +650,13 @@ export class Agent {
 			},
 			getSessionName: () => this.name,
 			getCommands: () => world.commands,
-			getAllTools: () => [...this.tools.values()].map((t) => ({ name: t.name, description: t.description, parameters: (t as { parameters?: unknown }).parameters })),
-			// pi's active set: every tool unless it says `defaultActive: false`, until the extension sets it.
-			getActiveTools: () => this.active ?? [...this.tools.values()].filter((t) => (t as { defaultActive?: boolean }).defaultActive !== false).map((t) => t.name),
+			getAllTools: () => [...this.tools.values()].map(({ name, description, parameters, exposure, reachesTools }) => ({ name, description, parameters, exposure: exposure ?? "direct", reachesTools })),
+			getActiveTools: () => this.active ?? [...this.tools.values()].filter(t => t.defaultActive !== false && (!t.exposure || t.exposure === 'direct' || t.exposure === 'model-only')).map(t => t.name),
 			setActiveTools: (names: string[]) => void (this.active = names.filter((name) => this.tools.has(name))),
 			sendUserMessage: (content: unknown, options?: { deliverAs?: string; expandPromptTemplates?: boolean }) => void this.userSent.push({ content, ...(options ? { options } : {}) }),
 			sendMessage: (message: { customType: string; content: string }, options?: { deliverAs?: string; triggerTurn?: boolean }) => void this.sent.push({ ...message, deliverAs: options?.deliverAs, triggerTurn: options?.triggerTurn, ...(this.idle && !options?.triggerTurn ? { stored: true } : {}) }), // an idle pi stores a message that triggers no turn at once (`_appendCustomMessage`): no queue, no `message_end`
 		} as unknown as ExtensionAPI;
+		options.extensions?.(pi);
 		// pi-intercom's side of the extension API.
 		if (!options.noIntercom) events.on("intercom:extension-register", (registration) => world.broker.register(this, registration as Registration));
 		if (!options.noIntercom) events.on("intercom:outbox-request", (request) => world.broker.outbox(this, request as { requestId: string; to: string; message: string }));
