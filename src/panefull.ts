@@ -118,7 +118,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		s.command?.forwardWith(reach.post);
 		lookAsk = look?.ask;
 		// The topic gate (docs/specs/2026-11-30-topic-mains.md): a tab's main only; a tower, a train, an integrator, a member, and a tower run keep their own rules.
-		registerReportWaits(kit, link.reportTo, cfg.ask ?? look?.ask);
+		registerReportWaits(kit, link.reportTo, cfg.ask ?? look?.ask, () => Boolean(s.openedBy?.startsWith("link:") || s.remoteOrigin || link.remoteScope() || runMode.active()));
 		registerOwed(kit, () => kit.role() === "main" && !runMode.active()); // owed replies (same spec): reminded at the next turn, shown on the board
 		registerTopicGate(kit, { topic: (cwd) => topics.current(cwd) }); // topics.current is none for whoever holds no topic
 		// boss_fork (docs/specs/2026-11-30-boss-fork.md): the ledger guard that keeps a todo whose child still runs, for every move; the tool, added at the join beside boss_topic; the new main's import.

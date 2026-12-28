@@ -89,7 +89,7 @@ test("a refusal says why and gives the button back; an answer that never came is
 test("a subagent that stopped: the sheet names it, the button is its own, and the agent's reason stands under it", async () => {
 	const kid = unit("kid", { role: "subagent", rest: stopped(22, { n: 2 }) }), s = sheet(unit("a", { mark: "commanding", rest: { why: "wait", who: "kid-name", key: "kid" }, subs: [kid] }));
 	assert.deepEqual([s.title(), s.texts("p")[0]], [m.ade_why_stopped(), m.ade_why_kid_more({ name: "kid-name", time: "13:57", n: "2" })]);
-	assert.deepEqual([s.texts("dt"), s.texts("dd")], [[m.ade_why_dt_self()], [m.ade_why_wait({ who: "kid-name" })]]);
+	assert.deepEqual([s.texts("dt"), s.texts("dd")], [[m.ade_why_dt_self()], [m.ade_why_kid_full({ who: "kid-name" })]]);
 	assert.deepEqual(s.buttons().map((b) => b.textContent), [m.ade_why_go_kid({ name: "kid-name" })]);
 	s.buttons()[0]!.click();
 	await settle();

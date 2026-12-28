@@ -24,6 +24,8 @@ import { opener } from "./opener.ts";
 import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts';
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import { closedOutLines } from "./closeout.ts";
+import { awayOf, wakeByTower } from "./away.ts";
+import { foldLine } from "./parkboard.ts";
 import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
@@ -76,7 +78,7 @@ export const towerSendParameters = () => Type.Object({
 /** Every tool sb registers, all of them after the child return (panefull.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
 export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "capacity_adjust", "ledger_sweep", "link_request", "pool_drop", "pool_unplaceable", "sb_doctor", "sb_ward", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car", "workspace_open"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
-export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for chatters, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
+export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for chatters, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive. It also wakes a main sb put away, or a tab that closed by itself (board_read only:\"waits\" lists them): reason then says what to do there, and its waits stay. The head tower wakes those of every workspace, and revives no dead one.";
 export const reviveParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("list"), Type.Literal("revive")], { description: "list (default) or revive." }),
 	session: Type.Optional(Type.String({ description: "With revive: the session's id, an id prefix of 8 or more characters, or its name, as list shows it." })),
@@ -343,11 +345,14 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			const open = towerOpener();
 			tool("boss_revive_main", REVIVE_DESCRIPTION, reviveParameters(), async ({ action, session, reason }) => {
 				if ((action ?? "list") === "list") {
-					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed");
-					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now())].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
+					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "parked"), fold = foldLine(awayOf(guiDir, cfg.now(), undefined, s.at.workspaceId), cfg.now());
+					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now()), ...(fold ? [`${fold} (board_read only:"waits")`] : [])].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
 				}
 				if (!session || !reason) throw new Error("revive needs session and reason");
 				try {
+					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by: `tower ${s.ownName || me()}`, workspace: s.at.workspaceId }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
+					const woke = waking && await waking; // no wait before the revive's queue when nothing put away is named (RVR-F005)
+					if (woke) return { text: woke.text, details: woke };
 					const done = await open.revive({ session, reason, ...(s.remoteOrigin ? { origin: s.remoteOrigin } : {}) });
 					return { text: revivedText(done), details: done };
 				} catch (error) {

@@ -22,7 +22,7 @@ import { itemWaits, poolMark } from "../pool/waits.ts";
 import { migratePools } from "../pool/migrate.ts";
 import { VERSION } from "./version.ts";
 import { readRecords } from "../roles.ts";
-import { holdsPark } from '../waitparking.ts';
+import { putAway } from "../waitparking.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { fromJournal } from "../todo/journal.ts";
 import { readTopic, type Topic, taskTargets, topicCovers, topicsDir } from "../topic.ts";
@@ -98,7 +98,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		if (live.has(head)) return { facts: { kind: head === claim.by ? "live" : "handed", claim } };
 		if (claim.opening !== undefined && now < claim.opening) return { facts: { kind: "handed", claim } }; // its main is still opening (review F007)
 		const rec = readRecords(d.stateDir).find((r) => idOfFile(r.record.file) === head)?.record, out = closeoutOf(d.stateDir, head)?.record, file = rec?.file ?? out?.main.file;
-		if (rec?.park?.session === head && holdsPark(rec.park, now)) return { facts: { kind: 'handed', claim }, parked: true };
+		if (putAway(rec, now)?.park.session === head) return { facts: { kind: 'handed', claim }, parked: true };
 		const copy = latestCopy(file, it.id, claim.n), completed = copy?.status === "completed", read = { ...(file ? { file } : {}), ...(copy ? { copy } : {}) };
 		if (out) return { facts: { kind: "closedout", claim, completed, closeout: { at: out.at, taken: Boolean(out.taken), expired: Boolean(out.expired) } }, ...read };
 		if (rec) return { facts: { kind: "dead", claim, completed, deadSince: claim.deadSince ?? now }, ...read };
@@ -309,7 +309,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			await d.auto?.(round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
-			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
+			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|unmet|circle|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
 			try { await journal.save(); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},
 	};

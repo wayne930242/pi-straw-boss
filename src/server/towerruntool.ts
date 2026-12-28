@@ -20,6 +20,7 @@ import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from
 import { gatherDead, idOfName, noteMissed, sessionsDir } from "../revive.ts";
 import { movingNow } from "../dead.ts";
 import { readRecords, wakeParked } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
@@ -121,14 +122,14 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 				closedOut: () => closedOutLines(slot.stateDir, ws, now()),
 				dead: async () => gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, ...((c) => (c ? { checkout: c } : {}))((await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path), recovering: now() < core.n.recoverUntil, allNotes: true }),
 				missed: async (to: string, text: string) => {
-					const rows = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).filter(r => ['dead', 'quit', 'restoring'].includes(r.verdict.state));
+					const rows = (await gatherDead({ stateDir: slot.stateDir, run, now: now(), sessions: () => l.client!.listSessions(), root: sessionsDir(core.o.env), workspace: ws, allNotes: true })).filter(r => ['dead', 'quit', 'parked', 'restoring'].includes(r.verdict.state));
 					const exact = rows.filter(r => r.session === to || r.name === to || r.record.park?.name === to);
-					const matches = exact.length || to.length < 8 ? exact : rows.filter(r => (r.record.park || movingNow(r.record, now())) && r.session.startsWith(to));
+					const matches = exact.length || to.length < 8 ? exact : rows.filter(r => (putAway(r.record) || movingNow(r.record, now())) && r.session.startsWith(to));
 					if (matches.length !== 1) return undefined;
 					const row = matches[0]!;
 					if (movingNow(row.record, now())) return retryMove;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
-					if (row.record.park) {
+					if (putAway(row.record)) {
 						wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
 						return `Message kept for ${row.session}; the server will wake this parked main.`;
 					}

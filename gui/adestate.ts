@@ -6,7 +6,8 @@ import type { Monitor } from "../src/monitors.ts";
 import type { Rest, Reason } from "../src/rest.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
-import { restWords, watchedBy } from "./aderest.ts";
+import type { Put } from "./adeaway.ts";
+import { restWords, watchedBy, whenOf } from "./aderest.ts";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
@@ -53,7 +54,7 @@ const SHAPES: Record<State, Shape[]> = {
 	busy: [ring("5.4", { class: "ade-ring" }), dot("2.4")],
 	watch: [stroke("M-6.6 0C-3.8-4.6 3.8-4.6 6.6 0C3.8 4.6-3.8 4.6-6.6 0Z"), dot("1.9")],
 	wake: [ring("5.8"), stroke("M0-3.1v3.1l2.2 1.5")],
-	line: hourglass,
+	line: [stroke("M-5.6-4.4h11.2M-5.6 0h7.6M-5.6 4.4h4")], // the places in a queue
 	wait: hourglass,
 	closing: hourglass,
 	done: [stroke("M-4.8.4l3.2 3.2 6.2-7")],
@@ -85,8 +86,9 @@ export const raiserOf = (wait: BossWait | undefined) => wait?.card?.from?.key ??
 /** The units that wait for him: a question, a dialog, or a card a tower holds, with what each asks. The card is its raiser's, in the session that stands for that agent, and the tower's only once the agent is gone. */
 export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	const rows = unitsOf(net), here = new Set(rows.map((r) => r.unit.key)), waits = new Map<string, Asking>();
-	/** The session that stands for the agent of `key`, where the net has it. */
-	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : undefined))(key && sessionOf(agentOf(key))?.key);
+	const asleep = net.away ? [...net.away.needs, ...net.away.rows] : [];
+	/** The session that stands for the agent of `key`, where the net has it, or sb put it away. */
+	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : asleep.find((r) => r.session === key || (key && r.agent === agentOf(key)))?.session))(key && sessionOf(agentOf(key))?.key);
 	const add = (key: string, { asked, since }: Asking) => {
 		const had = waits.get(key), from = [had?.since, since].filter((t): t is number => t !== undefined);
 		waits.set(key, { asked: had?.asked ?? asked, ...(from.length ? { since: Math.min(...from) } : {}) });
@@ -98,12 +100,14 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	}
 	// The server's record says that it waits, not since when: `unit.since` is when it began the work it goes on with, and one whose mark waits has its time from its alert.
 	for (const { unit } of rows) if ("rest" in unit && unit.rest?.why === "you") add((unit.rest.answer === "card" ? stands(unit.key) : undefined) ?? unit.key, {});
+	for (const r of asleep) if (r.need) add(r.session, { asked: r.need });
 	if (net.head && rankOf(net.head) === 0) add(net.head.key, {});
 	return waits;
 }
 
 /** What the rule reads of a unit. `tower`: no server gives a tower a reason to rest, so its mark says all there is. */
-export interface Facts { key: string; mark: Mark; ended?: boolean; endedAt?: number; since?: number; rest?: Rest; monitors?: Monitor[]; tower?: boolean }
+export interface Facts { key: string; mark: Mark; ended?: boolean; endedAt?: number; since?: number; rest?: Rest; monitors?: Monitor[]; todo?: { done?: number; total?: number; now?: string }; subs?: readonly { key: string }[]; tower?: boolean; /** sb put it away: no pi runs it. */ put?: Put }
+export const putFacts = (put: Put): Facts => ({ key: put.session, mark: "idle", put });
 /** When what is finished stops being shown; undefined for what is not, for a run that ended without finishing, and for one whose end nobody knows (a server of before). */
 export const over = (r: Pick<Facts, "mark" | "ended" | "endedAt" | "since">) => (r.ended ? r.endedAt && r.endedAt + GONE_MS : r.mark === "done" && r.since !== undefined ? r.since + DONE_MS : undefined);
 /** What he has made of the finishes, the same for the list and the header so that both say the same: `seen`, those he has left behind (a session's key with the time it took that state), and `held`, the one he is on, whose finish was news when he got there and stays so while he is there. */
@@ -124,29 +128,46 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 	if (mine?.mark !== "done") return void (f.held = undefined);
 	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
 }
-/** `say`: the word the row and the header show. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
-export interface Told { state: State; say: string; full?: string; told?: string; since?: number }
+/** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
+export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
 export const nextMinute = (since: number, at: number) => since + (Math.floor((at - since) / 60_000) + 1) * 60_000;
 const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped", watch: "watch", wake: "wake", line: "line", wait: "wait" };
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
+/** One that sb put away: when it is opened again, and why that takes somebody. */
+function putState(p: Put, at: number): Told {
+	if (p.kind === "closed") return { state: "done", say: m.ade_put_closed(), full: `${m.board_away_done()} · ${whenOf(p.at, at)}` };
+	const time = whenOf(p.until, at), same = (state: State, full: string, say = full): Told => ({ state, say, full });
+	if (p.state === "failed") return same("error", m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? "", command: p.command ?? "" }), STATES.error.word());
+	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(m.board_park_unmet({ why: p.unmet ?? p.why }));
+	if (p.overdue !== undefined) {
+		const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(" ");
+		return { ...same(p.state === "overdue" ? "stopped" : "wake", `${p.why} · ${late}`, m.ade_put_late()), ...(p.state === "overdue" ? { told: late } : { badge: m.ade_put_late() }) };
+	}
+	if (p.status === "red") return same("line", m.board_park_red(), m.ade_put_room());
+	return p.status === "wake" ? same("wake", m.board_park_waking(), m.board_waking()) : { ...same("wake", m.board_park_until({ why: p.why, time }), m.ade_why_until({ time })), badge: time };
+}
+
 export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {
 	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined || state === "need" ? {} : { since: r.since }), ...more }); // how long it waits is the question's to say
 	const wait = waits.get(r.key);
 	if (wait) return is("need", { ...(wait.since === undefined ? {} : { since: wait.since }), ...(wait.asked ? { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` } : {}) });
+	if (r.put) return putState(r.put, at);
 	if (r.ended) return is("done");
 	if (r.mark === "error") return is("error");
 	if (r.mark === "working") return is("busy");
-	const why = restWords(r.rest, watchedBy(r), at);
+	const why = restWords(r.rest, watchedBy(r), at, r.subs);
+	// Nobody knows why it rests (a tab that still runs an older sb never says): what is left on its list is known all the same.
+	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const state = RESTS[r.rest!.why]!;
-		return is(state, { say: why.say, full: why.full, ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
+		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
 	}
-	if (r.rest && UNTOLD.has(r.rest.why)) return is("unknown");
+	if (r.rest && UNTOLD.has(r.rest.why)) return untold();
 	if (r.rest?.why === "using") return is("line", { say: m.ade_why_using() });
 	if (r.mark === "done") return is((f.held?.key === r.key && f.held.since === r.since) || news(r, at, f) ? "done" : "idle");
 	if (r.mark === "commanding") return is(r.rest ? "idle" : "busy"); // a session of before says only that something of it runs
-	return is(r.mark === "idle" && (r.rest || r.tower) ? "idle" : "unknown");
+	return r.mark === "idle" && (r.rest || r.tower) ? is("idle") : untold();
 }

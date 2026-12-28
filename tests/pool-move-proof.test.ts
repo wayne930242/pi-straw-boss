@@ -45,16 +45,13 @@ async function moved(t: TestContext) {
 	};
 	const item = (id: string) => readItem(dir, key, id)!;
 	const claimNext = () => claimItem(dir, key, next.id, { by: waiter, now: Date.now() });
-	const blocked = () => {
-		assert.equal(item(next.id).reached?.[link]?.state, 'open');
+	const blocked = (state = 'open') => {
+		assert.equal(item(next.id).reached?.[link]?.state, state);
 		assert.ok('refusal' in claimNext());
 	};
 	const landed = async () => {
 		await tick(); await tick();
-		assert.deepEqual(told.filter(s => s.includes(link)), [
-			`sb: todo #9 waits on ${link}: landed (2 of 2 links reached): clear waitsOn and take #9.`,
-			`sb: ${next.id} waits on ${link}: landed (1 of 1 links reached).`,
-		]);
+		assert.deepEqual(told.filter(s => s.includes(link)), [`sb: 2 notices about waits, one line each:\n- todo #9 waits on ${link}: landed (2 of 2 links reached): clear waitsOn and take #9.\n- ${next.id} waits on ${link}: landed (1 of 1 links reached).`]);
 		assert.equal(item(next.id).reached?.[link]?.state, 'landed');
 	};
 	const move = (await call(source.a, 'todo', { action: 'move', ids: [1], to: 'pool' })).movePath as string;
@@ -105,10 +102,11 @@ test('deleting a returned same-UID claim, finishing its stale claim number and d
 	assert.equal(finishItem(w.dir, w.key, id, { n: 1, now: Date.now() }), undefined);
 	await w.tick(); w.blocked();
 	await call(w.source.a, 'pool', { action: 'drop', item: id });
-	await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
+	const dropped = () => { w.blocked('dropped'); assert.equal(w.told.length, 2); assert.equal(w.told[1]!.match(/dropped, not done/g)!.length, 2); assert.doesNotMatch(w.told[1]!, /landed|take #9/); };
+	await w.tick(); dropped();
 	purgeItems(w.dir, Date.now() + 8 * 86_400_000);
 	assert.equal(w.item(id), undefined);
-	await w.tick(); w.blocked(); assert.equal(w.told.length, 1);
+	await w.tick(); dropped();
 });
 
 test('a live reopen beats the old claim closure and saved observation, without a second wake on reclose', async t => {

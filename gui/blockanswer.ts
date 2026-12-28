@@ -1,6 +1,7 @@
 import type { Answer } from "pi-better-show";
 import { m } from "./sentences.ts";
 import type { Answer as Posted } from "./post.ts";
+import { operateWhy } from "./termwords.ts";
 import { towerWhy } from "./towerturns.ts";
 
 // How a block's answer leaves the page (docs/specs/2026-11-07-better-show-host.md): a chat block's text goes to the unit through the composer's input route and the guards behind it; a document block's Answer goes to the document's answer route
@@ -8,7 +9,7 @@ import { towerWhy } from "./towerturns.ts";
 
 export type Delivery = { ok: true } | { ok: false; reason: string; /** The block was answered already, from another device: the fields that went. */ answered?: Fields };
 type Fields = readonly (readonly [string, string])[];
-const refused = (r: Posted): Delivery => ({ ok: false, reason: r.status === 504 ? m.unsure() : (towerWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })), ...(r.status === 409 && r.body.error === "answered" && Array.isArray(r.body.fields) ? { answered: r.body.fields as Fields } : {}) });
+const refused = (r: Posted): Delivery => ({ ok: false, reason: r.status === 504 ? m.unsure() : (towerWhy(r) ?? operateWhy(r) ?? r.body.reason ?? m.refused({ status: r.status })), ...(r.status === 409 && r.body.error === "answered" && Array.isArray(r.body.fields) ? { answered: r.body.fields as Fields } : {}) });
 const sent = (r: Posted): Delivery => (r.ok ? { ok: true } : refused(r));
 
 /** A text that pi would run as a shell line (`!`) or a command (`/`): the label of a chip says nothing of it, so a block never sends one. */

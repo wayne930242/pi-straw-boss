@@ -12,7 +12,7 @@ import { linkTo } from "./tokens.ts";
 
 // Why an agent rests, in ADE's words (docs/specs/2026-12-24-ade.md §4): the server works the reason out (src/rest.ts), and here it is said, in short for its line in the list and in full for the sheet, which also offers to ask a stopped one to go on.
 
-type At = Pick<Unit, "key" | "name" | "mark"> & Partial<Pick<Unit, "rest" | "monitors" | "ended" | "background">>;
+type At = Pick<Unit, "key" | "name" | "mark"> & Partial<Pick<Unit, "rest" | "monitors" | "ended" | "background" | "subs">>;
 const DAY = 86_400_000;
 /** A time of day, with its day when that is not today's. */
 export function whenOf(at: number, now: number): string {
@@ -23,17 +23,17 @@ export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ 
 /** What its monitor watches. */
 export const watchedBy = (u: Pick<At, "monitors">): string | undefined => u.monitors?.find((x) => x.status === "running")?.what;
 
-/** What the list says of a unit at rest: a short word, and all of it for the row's title. Nothing for one that has just stopped, has nothing open, or whose reason is not known; the sheet tells these apart. */
-export function restWords(r: Rest | undefined, watching: string | undefined, now: number): { stopped?: true; say: string; full: string } | undefined {
+/** What is said of a unit at rest: a short word, all of it for the row's title, and `badge`, the time or the place that no icon can say, which is all its row in the list shows. Nothing for one that has just stopped, has nothing open, or whose reason is not known; the sheet tells these apart. */
+export function restWords(r: Rest | undefined, watching: string | undefined, now: number, subs?: readonly { key: string }[]): { stopped?: true; say: string; full: string; badge?: string } | undefined {
 	const why = restNow(r, now), same = (say: string) => ({ say, full: say });
 	if (!r) return undefined;
 	switch (why) {
 		case "you": return same(m.ade_word_need());
 		case "stopped": return { stopped: true, say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
 		case "watch": return ((what) => ({ say: m.ade_why_watch(), full: what ? m.ade_why_watch_full({ what }) : m.ade_why_watch() }))(watching ?? r.who);
-		case "wake": return ((time) => ({ say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
-		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
-		case "wait": return same(r.who ? m.ade_why_wait({ who: r.who }) : r.at !== undefined ? m.ade_why_until({ time: whenOf(r.at, now) }) : m.ade_why_wait_some());
+		case "wake": return ((time) => ({ badge: time, say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
+		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { badge: m.ade_badge_place({ n: String(r.n) }), say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
+		case "wait": return r.who && subs?.some((c) => c.key === r.key) ? { say: m.ade_why_kid(), full: m.ade_why_kid_full({ who: r.who }) } : r.who || r.at === undefined ? same(r.who ? m.ade_why_wait({ who: r.who }) : m.ade_why_wait_some()) : ((time) => ({ badge: time, ...same(m.ade_why_until({ time })) }))(whenOf(r.at, now));
 		default: return undefined;
 	}
 }
@@ -88,7 +88,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	}
 	/** The title and the lines of its own reason. */
 	function own(u: At, at: number): [string, Element[]] {
-		const r = u.rest, why = restNow(r, at), say = (title: string, more: string): [string, Element[]] => [title, [h("p", null, more)]], words = restWords(r, watchedBy(u), at), again = r?.at !== undefined && row(m.ade_why_dt_again(), whenOf(r.at, at));
+		const r = u.rest, why = restNow(r, at), say = (title: string, more: string): [string, Element[]] => [title, [h("p", null, more)]], words = restWords(r, watchedBy(u), at, u.subs), again = r?.at !== undefined && row(m.ade_why_dt_again(), whenOf(r.at, at));
 		const facts = (...rows: (Element | false)[]): [string, Element[]] => [words!.say, rows.some(Boolean) ? [h("dl", { class: "d-facts" }, ...rows)] : []];
 		switch (why) {
 			case "you": return say(m.ade_word_need(), r!.answer === "card" ? m.ade_answer_card() : r!.answer === "terminal" ? m.ade_answer_terminal() : m.ade_answer_conversation());
@@ -142,7 +142,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		const [title, lines] = rests ? own(u!, at) : ["", []];
 		// The one that stopped is what he can do something about, so it comes first, and what the agent itself does stands under it.
 		const parts: Element[] = kids.length && !self
-			? [h("h3", null, m.ade_why_stopped()), ...kids.flatMap((c) => stop(c, true, at)), ...(rests ? [h("dl", { class: "d-facts" }, row(m.ade_why_dt_self(), restWords(u!.rest, watchedBy(u!), at)?.full ?? title))] : [])]
+			? [h("h3", null, m.ade_why_stopped()), ...kids.flatMap((c) => stop(c, true, at)), ...(rests ? [h("dl", { class: "d-facts" }, row(m.ade_why_dt_self(), restWords(u!.rest, watchedBy(u!), at, u!.subs)?.full ?? title))] : [])]
 			: [h("h3", null, title), ...lines, ...kids.flatMap((c) => stop(c, true, at))];
 		parts.push(...(rests ? todos(u!, at) : []));
 		clock = setTimeout(draw, 60_000); // the minutes it has rested, and a press that nothing came of
@@ -160,7 +160,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	}
 	return {
 		el,
-		word: (u: Unit) => u.ended ? undefined : restWords(u.rest, watchedBy(u), now())?.say,
+		word: (u: Unit) => u.ended ? undefined : restWords(u.rest, watchedBy(u), now(), u.subs)?.say,
 		update(next: RestState | undefined) {
 			if (next?.u?.key !== state?.u?.key) notes.clear();
 			state = next;

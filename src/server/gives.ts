@@ -6,7 +6,6 @@ import {claimItem,devicePool,findItem,poolKey,updateItem} from '../pool/store.ts
 import type {Pane} from '../herdr.ts';
 import {subagentsOfAll} from '../netdata.ts';
 import {living} from './living.ts';
-import {holdsPark} from '../waitparking.ts';
 import {backWord,inFlight,type Where} from './carplace.ts';
 import {receivedRefusal,rosterSender,heldRefusal} from '../pool/target.ts';
 import {draining} from '../boxstart.ts';
@@ -21,7 +20,8 @@ import type {MainFacts} from '../capacity.ts';
 import {OPENING_MS} from '../pool/open.ts';
 import {handedOver,lineageHead} from '../pool/lineage.ts';
 import {closeoutOf} from '../closeout.ts';
-import {readRecords} from '../roles.ts';
+import { readRecords } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import {idOfFile} from '../stragglerscan.ts';
 import {finishOf,type GiveObservation,type Finish} from '../pool/give.ts';
 import {handItem} from '../pool/store.ts';
@@ -152,7 +152,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const missing=(session?:string):GiveFacts['main']=>{
   const since=it.claim?.at??f.at,out=session&&closeoutOf(dir,session)?.record;
   const rec=session?readRecords(dir).find(r=>idOfFile(r.record.file)===session)?.record:undefined;
-  if(rec?.park&&rec.park.session===session&&holdsPark(rec.park,now)){present();return 'parked';}
+  if(putAway(rec,now)?.park.session===session){present();return 'parked';}
   if((out&&out.at>=since&&out.step==='closed'&&out.taken?.how!=='reopen')||(rec?.wrapped!==undefined&&rec.wrapped>=since))return 'closed';
   const gap=draining(dir,now)?0:Math.max(0,now-(f.missingSince??now)),absentMs=(f.absentMs??0)+(gap<=180000?gap:0);
   if(absentMs>=OPENING_MS)return 'absent';

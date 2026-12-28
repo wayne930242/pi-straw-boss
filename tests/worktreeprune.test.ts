@@ -8,6 +8,7 @@ import { run } from "../src/server/cli.ts";
 import { formatWorktrees, scanWorktrees } from "../src/server/worktreeprune.ts";
 import { startPrunes, worktreeScope } from "../src/server/worktreeprunedaily.ts";
 import { slotOf } from "../src/server/record.ts";
+import { parkRole, recordPath } from "../src/roles.ts";
 
 const old = new Date(2020, 0, 1), now = new Date(2025, 0, 20, 6, 30).getTime();
 function git(cwd: string, ...args: string[]) {
@@ -31,6 +32,15 @@ test('F014: an otherwise removable branch stays until its car lands', async t =>
 	const scan = () => scanWorktrees({ ...w, now: train.w.now, slot: { dir: train.w.dir } });
 	assert.equal((await scan()).skipped.find(r => r.path === p)?.reason, 'car on train');
 	await train.set('landed', SHA_A); await train.tick(); assert.ok((await scan()).candidates.some(r => r.path === p));
+});
+
+test("the clean merged worktree of a parked main stays: its conversation cannot reopen without the folder", async t => {
+	const w = world(t), p = w.add("parked"), file = join(w.home, "s_1.jsonl"); w.age(p); mkdirSync(join(w.stateDir, "roles"));
+	const scan = () => scanWorktrees({ ...w, slot: { dir: w.stateDir } });
+	assert.deepEqual((await scan()).candidates.map(r => r.branch), ["parked"]);
+	writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ role: "main", workspace: "wA", tab: "t", pane: "p", file, at: now }));
+	parkRole(w.stateDir, file, "p", now, { session: "s1", name: "Build", why: "CI", cwd: join(p, "sub"), until: now + 7_200_000, links: [], tickets: [] });
+	assert.equal((await scan()).skipped.find(r => r.path === p)?.reason, "live");
 });
 
 test("CLI reports one clean idle merged worktree; each independent veto keeps a checkout", async (t) => {

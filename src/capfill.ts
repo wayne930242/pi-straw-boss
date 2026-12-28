@@ -1,7 +1,9 @@
 import { type Background, BACKGROUND_EVENT, backgroundOf } from "./background.ts";
 import { join } from "node:path";
 import { deriveBoard, moreOf } from "./boardauto.ts";
-import { waitIndexer } from './pool/waitindex.ts';
+import { readWaitIndex, waitIndexer } from './pool/waitindex.ts';
+import { parkedRoles } from './roles.ts';
+import { countNamed, nameWorld } from './pool/waitnames.ts';
 import { todosOf } from "./items.ts";
 import { capDir, capOfTodos, capTasksOf, type Line, type MainCap, type ModelMiss, openOf, PAUSE_EVENT, type Pause, pauseOf, readCaps, readSent, removeCap, snoozeSaid, writeCap } from "./capacity.ts";
 import type { Ask } from "./host.ts";
@@ -44,7 +46,7 @@ export interface CapFill {
 
 export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): CapFill {
 	const dir = capDir(join(guiDir, "board")), snapshotOf = snapshotScan(), ledger = ledgerScan();
-	let model: ModelMiss | null | undefined, background: Background | undefined, indexWaits = waitIndexer(), hadTurn = false;
+	let model: ModelMiss | null | undefined, background: Background | undefined, indexWaits = waitIndexer(), hadTurn = false, inWords = 0, counted: unknown;
 	let ctx: { cwd?: string; sessionManager?: { getBranch(): readonly unknown[] } } | undefined, line: Line | undefined, pause: Pause | undefined, snoozes: Snooze[] = [], tickets: TicketRow[] = [], claims: ClaimRow[] | undefined, last: string | undefined, told: string | undefined, wrote: string | undefined, restored = false, before: number | undefined;
 	const branch = (): readonly unknown[] => { try { return ctx?.sessionManager?.getBranch() ?? []; } catch { return []; } }; // a replaced session's context throws
 	// The whole ledger is projected again only when its snapshot changed (snapshotScan hands back the same one until a todo write): a refresh runs at every tool call (Performance in the stale-snooze spec).
@@ -65,13 +67,21 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 		if (restored) return;
 		restored = true;
 		const mine = readCaps(dir, cfg.now(), true).find((x) => x.session === id);
-		indexWaits = waitIndexer(mine?.closed,mine?.waits);
+		// Closed while it was parked, its file went; the park record kept when each wait was set.
+		const waits = mine?.waits ?? readWaitIndex({ waits: mine ? undefined : parkedRoles(guiDir).find((r) => r.park.session === id)?.park.waits }).waits;
+		indexWaits = waitIndexer(mine?.closed, waits);
 		[pause, before] = [pause ?? mine?.pause, mine?.updated];
 		if (!snoozes.length) snoozes = mine?.snoozes ?? [];
 		line ??= mine?.line; // a /reload keeps the line's own age
 		claims ??= mine?.claims;
 		if (model === undefined) model = mine?.model; // null: it runs on what was wanted
 		if (!tickets.length) tickets = ownTickets(dir, id); // and each ticket's first sight (docs/specs/2026-12-09-owner-lookup.md, S2)
+	};
+	/** The count of waits in words that name work, once for each change of the list: it reads other mains' files, so it follows the write. */
+	const count = (id: string, snapshot: unknown) => {
+		if (counted === snapshot) return;
+		counted = snapshot;
+		void countNamed(snapshot, nameWorld(guiDir, id, cfg.now())).then((n) => { if (counted === snapshot && n !== inWords) { inWords = n; if (hadTurn && me() === id) refresh(); } }, () => {});
 	};
 	/** Writes the file when its facts changed; a failed write is tried again at the next change, unless `strict` (boss_snooze, review F004), which throws it. */
 	const refresh = (strict = false) => {
@@ -95,9 +105,10 @@ export function createCapFill({ pi, cfg, s: state, guiDir, me, role }: Kit): Cap
 			const works = at.works && !readCarry(guiDir, id) ? at.works : undefined; // a predecessor's list that is still to come may name more
 			const worked = workedRows(snapshot, hostRows()); // a worker starts and ends without a change of the list
 			const runs = [...(hostRows()?.keys() ?? [])].slice(0, 64); // always written: a file without it is an older session's, and says nothing of its runs
-			const facts = at.facts, key = `${at.key}${JSON.stringify([worked, runs, model ?? null, works ?? null, chat, hadTurn, background, pause ?? null, snoozes, line ?? null, claims ?? null])}`;
+			const facts = at.facts, key = `${at.key}${JSON.stringify([worked, runs, model ?? null, works ?? null, chat, hadTurn, background, pause ?? null, snoozes, line ?? null, claims ?? null, inWords])}`;
+			count(id, snapshot);
 			if (key === last && wrote === id) return;
-			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, runs, ...(model && { model }), ...(worked.length && { worked }), ...(works && { works }), ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(claims && !state.saved.successor && { claims }), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
+			const cap: MainCap = { v: 1, session: id, updated: cfg.now(), ...facts, runs, ...(inWords && { named: inWords }), ...(model && { model }), ...(worked.length && { worked }), ...(works && { works }), ...(chat && { chat: true }), ...(hadTurn && { turnPid: process.pid }), ...(background && { background }), ...(pause ? { pause } : {}), ...(claims && !state.saved.successor && { claims }), ...(snoozes.length ? { snoozes } : {}), ...(line ? { line } : {}) };
 			writeCap(dir, cap);
 			[last, wrote] = [key, id];
 		} catch (error) {

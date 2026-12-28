@@ -245,8 +245,7 @@ test('PW-F007: with no poster, no lead and no tower of the project, the head tow
 	const w = rig(); w.live.delete(poster);
 	for (const until of [undefined, start + 1000]) postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until, now: start });
 	w.advance(1000); for (let i = 0; i < 4; i++) await w.tick();
-	assert.deepEqual(w.told.map(m => m.to), ['tower', 'tower']);
-	assert.ok(w.told.every(m => /the item stays blocked/.test(m.text)));
+	assert.deepEqual(w.told.map(m => m.to), ['tower']); assert.equal(w.told[0]!.text.match(/the item stays blocked/g)!.length, 2);
 });
 
 test('PW-F008: a clear by a session on an older sb, which leaves the text behind, opens the item', async () => {
@@ -271,7 +270,7 @@ test('a literal timer and a date alone open at the deadline, with no lead remind
 	w.live.add('lead'); const deliver = w.deps.waitDelivery!;
 	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => 'lead' });
 	w.advance(1000); await w.tick(); await w.tick();
-	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
+	assert.deepEqual(w.told.map(m => m.to), [poster]); assert.equal(w.told[0]!.text.match(/time reached/g)!.length, 2);
 	for (const it of items) assert.ok(!('refusal' in w.claim(it.id)));
 });
 
@@ -337,7 +336,7 @@ test('the minute look gates offers, pushes and claims by all links plus time; ea
 	w.store.transact(dep.id, 'sync', r => bindOp(r, { source: 'linear', target: 'EX', id: 'EX-4', cache: { type: 'started' } }, w.store.info()!, start) as WorkRecord);
 	w.wait(it.id, all, '1h'); w.end('landed');
 	const caps = [{ ...w.cap, closed: [{ id: 12, uid: 't_abcdefghij' }], waits: [{ id: 4, links: [TICKET] }] }];
-	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'none', reason: 'none', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
+	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
 	await recordRelease(w.dir, { link: 'release:api/prod@1.66', at: start, workspace: 'ws', from: { id: worker, name: 'api' } });
 	await w.tick(caps); await w.tick(caps);
 	assert.deepEqual(w.told.filter(m => m.text.includes(TICKET) && /progress/i.test(m.text)).map(m => m.to).sort(), [poster, worker].sort());
@@ -353,7 +352,8 @@ test('the minute look gates offers, pushes and claims by all links plus time; ea
 	await assert.rejects(pushItem({ stateDir: w.dir, key: w.key, id: it.id, target: { team: 't', device: 'd', label: 'box' }, now: start + 1000, send: async () => assert.fail('early push') }));
 	w.advance(3599000); await w.tick(); await w.tick();
 	assert.equal(w.offers.length, 1); assert.match(w.offers[0]!, new RegExp(it.id));
-	assert.equal(w.told.filter(m => m.to === poster).length, all.length + 2, 'one per link, progress and time');
+	const said = w.told.filter(m => m.to === poster).map(m => m.text).join('\n'); for (const l of all) assert.equal(said.split(`waits on ${l}`).length + said.split(`; ${l}`).length - 2, l === TICKET ? 2 : 1, `${l} once, the ticket's progress too`);
+	assert.equal(said.match(/ime reached/g)!.length, 1);
 	assert.equal(w.told.filter(m => m.to === worker).length, 2, 'progress, then ticket closed');
 	assert.deepEqual(poolList(w.dir, start + 3600000).items[0]!.waitsOn, all.map(l => `${l} landed`));
 	const rows = await readerWaits(join(w.dir, 'board'), poster, start + 3600000); assert.deepEqual(rows[0]!.links, all.map(l => `${l} landed`));
@@ -372,7 +372,7 @@ for (const state of ['dropped', 'returned'] as const) test(`${state} survives a 
 	w.wait(it.id, []); assert.ok(!('refusal' in w.claim(it.id)));
 });
 
-test('a moved todo does not unlock a pool claim; a genuine deletion at the destination does', async () => {
+test('a moved todo does not unlock a pool claim, nor does a deletion at the destination: the poster hears that it was not done', async () => {
 	const w = rig(), item = w.post('after transfer'), uid = 't_abcdefghij', link = `todo:${uid}`;
 	w.wait(item.id, [link]);
 	const moved = { moveId: 'm1', from: poster, to: worker, status: 'pending' };
@@ -383,8 +383,8 @@ test('a moved todo does not unlock a pool claim; a genuine deletion at the desti
 	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'open');
 	assert.equal(w.told.length, 0); assert.equal(w.offers.length, 0); assert.ok('refusal' in w.claim(item.id));
 	await w.tick([source, target('deleted')]); await w.tick([source]);
-	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'landed');
-	assert.equal(w.told.length, 1); assert.ok(!('refusal' in w.claim(item.id)));
+	assert.equal(w.store.get(item.id)!.local.reached?.[link]?.state, 'dropped');
+	assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, /deleted, not done/); assert.ok('refusal' in w.claim(item.id));
 });
 
 test('R-F002: neither a reserved claim nor its later todo replays earlier landings or the passed deadline', async () => {
@@ -472,7 +472,7 @@ for (const step of [0, 1000]) test(`R-F002: clearing then adding the same link s
 
 test('R-F002: an old proof outside the claim is not inherited; an inherited proof still counts after the book expires', async () => {
 	const w = rig(), it = w.post('wait'); w.wait(it.id, [CAR, TRAIN]); w.end('landed');
-	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'none', reason: 'none', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
+	writeEnd(w.dir, 'demo', TRAIN.slice(6), { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: new Date(start).toISOString(), by: worker });
 	await w.tick(); w.told.length = 0; w.wait(it.id, [CAR]); w.advance(1000);
 	const got = w.claim(it.id); assert.ok(!('refusal' in got));
 	w.cars.length = 0; w.advance(1000);
@@ -500,10 +500,9 @@ for (const [fields, detail] of [
 		at: new Date(w.advance(1000)).toISOString(), by: { role: 'train', name: 'train', session: 'train' },
 	});
 	await w.tick(); await w.tick(); // Rebuild the watch from disk on each look.
-	assert.deepEqual(w.told.map(m => m.to), [poster, poster]);
-	const [landing, progress] = w.told.map(m => m.text);
+	assert.deepEqual(w.told.map(m => m.to), [poster]); const landing = w.told[0]!.text;
 	assert.ok(landing!.includes(`landed ${detail} at aaaaaaaaaaaa (1 of 2 links reached)`), landing);
-	assert.equal(progress, `sb: ${item.id} waits on ${TICKET}: progress: car:817d7ebf1000 (api) landed ${detail}; the ticket is still open.`);
+	assert.ok(landing.startsWith(`sb: ${item.id} waits on ${TICKET}: progress: car:817d7ebf1000 (api) landed ${detail}; the ticket is still open. It waits on ${CAR}`), landing);
 	assert.equal(w.store.get(item.id)!.local.reached?.[TICKET]?.state, 'open');
 	assert.ok('refusal' in w.claim(item.id));
 });
