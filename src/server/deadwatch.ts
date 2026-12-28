@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
@@ -65,9 +66,9 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
 				await checkParked(d, found, pending);
-				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
+				last.set(workspace, found.filter((r) => !putAway(r.record) && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
-					if (r.record.park) continue;
+					if (putAway(r.record)) continue;
 					if (r.verdict.state === "restoring" && !d.recovering()) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);

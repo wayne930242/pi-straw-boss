@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parkedRoles } from './roles.ts';
-import { holdsPark } from './waitparking.ts';
 import { checkText, clean, safeSession } from "./board.ts";
 import { type MainPick, readMainPick } from "./host/main-launch.ts";
 import { locateRepo, namedRepo } from "./procs/repo-location.ts";
@@ -239,7 +238,7 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 }
 /** Deletes the topic files of sessions that are not live and that nobody wrote for a week: the one write to another main's file, and it only removes what ran out. */
 export function purgeTopics(dir: string, live: ReadonlySet<string>, now: number): void {
-	const parked = new Set(parkedRoles(dirname(dir)).flatMap(r => holdsPark(r.park, now) ? [r.park.session] : []));
+	const parked = new Set(parkedRoles(dirname(dir), now).map(r => r.park.session));
 	for (const t of readTopics(dir).values()) if (!live.has(t.session) && !parked.has(t.session) && now - Math.max(t.at, t.narrowed ?? 0) > 7 * 24 * 3600_000) rmSync(fileOf(dir, t.session), { force: true });
 }
 

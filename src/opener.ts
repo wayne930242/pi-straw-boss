@@ -21,7 +21,6 @@ import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { parkedRoles, wakeParked } from './roles.ts';
 import { tokenIn } from './owner.ts';
-import { holdsPark } from './waitparking.ts';
 import { ownWork, wantsResult } from "./moments.ts";
 import { claimNote } from "./samework.ts";
 import { type WorkerOpen, workerHandoff } from "./workerhandoff.ts";
@@ -216,7 +215,7 @@ export function opener(env: OpenerEnv) {
 		if (!workspace) throw new Error(`Workspace ${env.workspaceId} is not open any more`);
 		if (env.stateDir && !role && !peer && !within && !plan && !adopted && !dry && !pool && openDuty !== 'standing') {
 			const key = String(topic?.name ?? label ?? '').trim().toLowerCase(), topics = topicsDir(env.stateDir);
-			const owners = parkedRoles(env.stateDir).filter(r => r.workspace === env.workspaceId && holdsPark(r.park, Date.now()) && (
+			const owners = parkedRoles(env.stateDir, Date.now()).filter(r => r.workspace === env.workspaceId && (
 				key && (key === r.park.name.toLowerCase() || key === readTopic(topics, r.park.session)?.name.toLowerCase()) ||
 				r.park.tickets.some(t => tokenIn(request, t))));
 			if (owners.length > 1) throw new OpenLimitError('Several parked owners match. Check the board and send the work to one owner.');

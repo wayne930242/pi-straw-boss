@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Parked, validPark } from './waitparking.ts';
+import { type Parked, validPark, putAway } from './waitparking.ts';
 import { sideLock } from './pool/side.ts';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -114,7 +114,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 	const path = (file: string) => recordPath(guiDir, file);
 	const load = (record: string, quiet = false): RoleRecord | undefined => loadRecord(record, quiet ? undefined : (why) => tell(`Straw Boss: could not read this session's role record: ${why}`, "warning"));
 	// A record marked rotated (boss_rotate) is lineage only, for its wait cards (rotationmarks.ts): its session gave the pane to the one it rotated to, so it holds, claims, and restores nothing (rotate review F004).
-	const lineageOnly = (r: RoleRecord) => r.ended?.reason === 'handed-over-car' || r.park || r.handedOver?.rotated || r.handedOver?.closed;
+	const lineageOnly = (r: RoleRecord) => r.ended?.reason === 'handed-over-car' || putAway(r) || r.handedOver?.rotated || r.handedOver?.closed;
 	const within = (here: Here): RoleRecord | undefined => {
 		const record = s.file ? load(path(s.file)) : undefined;
 		return record && !lineageOnly(record) && here.paneId === record.pane && here.tabId === record.tab && here.workspaceId === record.workspace ? record : undefined;
@@ -181,7 +181,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		mainOf,
 		parked(session: string) {
 			const record = s.file && load(path(s.file), true);
-			return !!record && record.file === s.file && record.park?.session === session;
+			return !!record && record.file === s.file && putAway(record)?.park.session === session;
 		},
 		remember(role: RoleRecord["role"]) {
 			const openedBy = role === "main" || role === TRAIN ? s.openedBy ?? s.restoredOpener : undefined;
@@ -222,7 +222,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		markEnded(reason: Ended["reason"]) {
 			if (!s.file) return;
 			try {
-				if (!load(path(s.file), true)?.park) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason } });
+				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason } });
 			} catch { /* a mark that is not written leaves the session looking dead: the tower run that hears of it decides */ }
 		},
 	};
@@ -257,9 +257,7 @@ export function settleCarRole(dir: string, file: string, session: string, id: st
 		return true;
 	}, 500);
 }
-export function parkedRoles(dir: string) {
-	return readRecords(dir).flatMap(({ record: r }) => r.park && r.ended?.reason === 'parked' ? [{ ...r, park: r.park, ended: r.ended }] : []);
-}
+export const parkedRoles = (dir: string, now?: number) => readRecords(dir).flatMap(({ record }) => putAway(record, now) ?? []);
 export type Sleeping = ReturnType<typeof parkedRoles>[number];
 /** Always reread after an await. A cancellation or a newer park of the same conversation wins. */
 export function changePark(dir: string, file: string, at: number, change: (p: Parked) => Parked | undefined) {
@@ -270,6 +268,17 @@ export function changePark(dir: string, file: string, at: number, change: (p: Pa
 		const park = change(r.park);
 		if (park !== r.park) patchRecord(dir, file, { park, ended: park ? r.ended : undefined });
 		return park;
+	}, 500);
+}
+/** A finished tab opened again: its role comes back as a parked one that is due, so the ordinary wake reopens it. False when the session has a role again already. */
+export function reopenRole(dir: string, role: RoleRecord & { file: string }, at: number, park: Parked) {
+	mkdirSync(rolesDir(dir), { recursive: true, mode: 0o700 });
+	return sideLock(rolesDir(dir), keyOf(role.file), () => {
+		const path = recordPath(dir, role.file), temp = `${path}.${process.pid}.tmp`;
+		if (loadRecord(path)) return false;
+		writeFileSync(temp, JSON.stringify({ ...role, at, ended: { reason: 'parked', at }, park } satisfies RoleRecord), { mode: 0o600 });
+		renameSync(temp, path);
+		return true;
 	}, 500);
 }
 export function wakeParked(dir: string, target: string, reason: string, workspace?: string) {

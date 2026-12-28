@@ -10,6 +10,7 @@ import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTic
 import { lineageOf } from "./pool/lineage.ts";
 import { poolHits, type PoolHits } from "./pool/owner.ts";
 import { roleFiles } from "./roles.ts";
+import { putAway } from "./waitparking.ts";
 import { readTickets } from "./ticketindex.ts";
 import { bookHits, type CarRead, reconcile, resendHint } from "./owner/rides.ts";
 import { trainHits } from "./owner/trains.ts";
@@ -18,7 +19,6 @@ import { trainHits } from "./owner/trains.ts";
 export type Source = "capacity" | "owed" | "closeouts" | "pool" | "trainboard" | "jobs" | "cars";
 export const DEADLINE_MS = 2000, FILES = 64;
 export type { CarRead } from "./owner/rides.ts";
-import { holdsPark } from './waitparking.ts';
 export interface PoolScope {
 	/** A peer may only learn about pools inside its team's project. */
 	includePool?(project: string): Promise<boolean>;
@@ -117,8 +117,8 @@ export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerD
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const hits = reconcile(got.flatMap(([, h]) => h ?? []));
 	for (const { record } of memo?.records ?? []) {
-		const p = record.park;
-		if (!p || d.includePool || !holdsPark(p, d.now) || !p.tickets.some(ticket => ticket.toLowerCase() === q.key)) continue;
+		const p = putAway(record, d.now)?.park;
+		if (!p || d.includePool || !p.tickets.some(ticket => ticket.toLowerCase() === q.key)) continue;
 		hits.push({ kind: 'main', relation: 'waiting', match: 'ticket', state: 'parked', session: p.session, name: p.name, workspace: record.workspace, at: record.ended?.at, evidence: [{ source: 'parked' }] });
 	}
 	const resend = resendHint(q.ticket, hits, !d.cars || partial.includes("cars") || partial.includes("trainboard"));

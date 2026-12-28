@@ -1,6 +1,7 @@
 import { iso } from "./phrase.ts";
 import { carDuty } from './carduty.ts';
 import { roleFiles, wakeParked } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
@@ -137,13 +138,13 @@ export class CarNotices {
 		// Keep the notice due while the server waits for room to reopen its owner. The usual delivery resumes after it joins.
 		if (!live && !this.needsNobody(item) && this.d.stateDir) {
 			const records = await roleFiles(this.d.stateDir);
-			const owner = records.find(r => r.record.park?.session === file.coordinator)?.record;
-			if (owner?.park && !record.waivedAt && wakeParked(this.d.stateDir, file.coordinator, `Your car ${file.car.head.slice(0, 12)} ${state}. A notice is waiting.`)) {
+			const owner = records.map(r => putAway(r.record)).find(r => r?.park.session === file.coordinator);
+			if (owner && !record.waivedAt && wakeParked(this.d.stateDir, file.coordinator, `Your car ${file.car.head.slice(0, 12)} ${state}. A notice is waiting.`)) {
 				this.away.delete(key);
 				return this.record(item, false, true); // let the train go; keep delivery due
 			}
 			// One retry per notice, even across restart. A second failure takes the normal absent-owner path below.
-			if (owner?.park && !owner.park.failed) return;
+			if (owner && !owner.park.failed) return;
 		}
 		if (live) this.away.delete(key);
 		else { const wait = gone ? Math.min(gone.wait * 2, MAX_AWAY_MS) : AWAY_MS; this.away.set(key, { next: now + wait, wait }); }

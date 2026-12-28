@@ -4,6 +4,7 @@ import { ticketsOf } from './claims.ts';
 import { untilOf } from './todo/deadline.ts';
 import { fieldsOf } from './header.ts';
 import type { LoopWaits } from './parkloops.ts';
+import type { Ended, RoleRecord } from './roles.ts';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
 /** A pause ends this long before a loop's minute: the server looks once a minute and pi takes a while to start. */
@@ -15,11 +16,13 @@ export interface Parked {
 	boss?: BossWait;
 	/** sb closed the idle tab without the main asking. */ auto?: true;
 	/** The minute its next loop fires, which the session must be open for. */ loop?: number;
+	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
+	/** Its wake names a wait that can no longer be met. */ unmet?: true;
+	/** When this finished tab had wrapped by itself: it is opened again, not resumed from a wait. */ closed?: number;
 	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;
 	wake?: string; joined?: boolean; red?: boolean; failures?: number; failed?: string; told?: boolean; unservedAt?: number;
 }
-export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
 interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown; blockedBy?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Only facts about this conversation, never words from the todo or the reason for parking. */
@@ -111,15 +114,20 @@ export function owedInput(s: { branch(): readonly unknown[]; turnFrom?: number }
 	return { id, text: words.reverse().join('\n'), noText, waiting: waiting || s.turnFrom !== undefined };
 }
 /** A parking welcome or a later batch contains one escaped line per kept message. */
-export const WELCOME = 'sb: you parked this conversation at ';
-export const parkedAnswer = (text: string) => (text.startsWith(WELCOME) || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
+export const WELCOME = 'sb: you parked this conversation at ', REOPENED = 'sb: this finished conversation had wrapped by itself at ';
+/** Whose words a hand wake carries when he pressed it himself. */
+export const BOSS = 'the boss';
+const welcome = (text: string) => text.startsWith(WELCOME) || text.startsWith(REOPENED);
+export const parkedAnswer = (text: string) => (welcome(text) || text.startsWith('Message from ')) && /^Message from (?:wait card|the boss|command center \([^\n]+\)): /m.test(text);
+/** The text of a message intercom brought, else ''. */
+export function brought(e: unknown) {
+	if (!object(e) || e.type !== 'custom_message' || e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return '';
+	const c = e.details.message.content;
+	return object(c) && typeof c.text === 'string' ? c.text : '';
+}
 /** When this conversation last came back from a pause: its welcome is in the transcript, so a reload does not forget it. */
 export function returnedAt(branch: readonly unknown[]) {
-	const back = branch.findLast(e => {
-		if (!object(e) || e.type !== 'custom_message' || e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return false;
-		const c = e.details.message.content;
-		return object(c) && typeof c.text === 'string' && c.text.startsWith(WELCOME);
-	}) as { timestamp?: unknown } | undefined;
+	const back = branch.findLast(e => welcome(brought(e))) as { timestamp?: unknown } | undefined;
 	const at = Date.parse(String(back?.timestamp));
 	return Number.isFinite(at) ? at : undefined;
 }
@@ -224,4 +232,12 @@ export function validPark(p: unknown, at: number): p is Parked {
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;
 	if (p.check !== undefined) try { checkOf(p.check); } catch { return false; }
 	return (p.wake === undefined || typeof p.wake === 'string') && (p.output === undefined || typeof p.output === 'string');
+}
+
+/**
+ * Put away: the one status of a main sb closed until its wait ends (docs/specs/2026-12-26-wait-parking.md, "One status"), read from its role record. Every reader asks here: such a main is neither ended, dead nor unknown, and it runs nothing.
+ * `now`, for a reader that keeps its topic, tickets and claims for it: one that could not be reopened holds them until its deadline.
+ */
+export function putAway<R extends Pick<RoleRecord, 'ended' | 'park' | 'handedOver'>>(r: R | undefined, now?: number): (R & { park: Parked; ended: Ended }) | undefined {
+	return r?.park && r.ended?.reason === 'parked' && !r.handedOver && (now === undefined || !r.park.failed || now < r.park.until) ? { ...r, park: r.park, ended: r.ended } : undefined;
 }
