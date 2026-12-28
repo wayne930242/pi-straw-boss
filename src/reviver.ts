@@ -1,4 +1,5 @@
 import { newMainTab } from "./sbcore/newmain.ts";
+import { requestedRestore } from "./sbcore/recovery.ts";
 import { inCore } from "./sbcore/ids.ts";
 import { coreHolder } from "./sbcore/facts.ts";
 import { randomUUID } from "node:crypto";
@@ -135,6 +136,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			: await createTab(inCore(row.record.pane) ? run : run.herdr ?? run, workspace.workspace_id, cwd,
 				[`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row), inCore(row.record.pane) ? row.session : undefined);
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
+		const receipt = restore ? requestedRestore(env.stateDir, paneId) : undefined;
 		try {
 			if (restore) await run(["pane", "restore", paneId, row.session, row.file]).catch(error => {
 				if (error instanceof HerdrError && error.code === "not_sent") throw new ReviveRefused(error.message);
@@ -148,8 +150,9 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			}
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
-				const tokens = (await panes(run, workspace.workspace_id)).find((p) => p.pane_id === paneId)?.tokens;
-				if (tokens?.sb_role !== wanted) return undefined;
+				const pane = (await panes(run, workspace.workspace_id)).find(p => p.pane_id === paneId);
+				if (pane?.tokens?.sb_role !== wanted) return undefined;
+				receipt?.(pane.terminal_id);
 				const mine = (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId);
 				if (mine && mine.id !== row.session) throw new Error(`the pi in pane ${paneId} joined as session ${mine.id.slice(0, 8)}, not ${row.session.slice(0, 8)}: it is no revive of that session`);
 				return mine;
@@ -179,7 +182,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			if (!restore) await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab: a split the boss made there meanwhile stays (Herdr closes an emptied tab)
 			if (!parking && !(error instanceof ReviveRefused)) attempt("failed", { error: (error as Error).message.slice(0, 300) });
 			throw error;
-		}
+		} finally { receipt?.(); }
 	} finally {
 		unlock();
 	}

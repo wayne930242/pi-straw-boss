@@ -26,6 +26,7 @@ import { run as cli } from "../src/server/cli.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { FakeHerdr } from "./fakes.ts";
 import { routeCore } from "../src/sbcore/router.ts";
+import { tellOnce } from "../src/sbcore/recovery.ts";
 import { createLog } from "../src/server/log.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { createProcs, protectedSet } from "../src/server/procs.ts";
@@ -242,6 +243,19 @@ function restoring(f: Awaited<ReturnType<typeof fixture>>) {
 		}
 	};
 }
+test("a tower revive sends its handoff, not a second restore notice on either side", async t => {
+	const f = await fixture(t), messages: string[] = []; restoring(f);
+	const check = () => {
+		for (const to of ["tower", "pi"] as const) tellOnce(f.dir, f.server.rows.get(id)!, to, () => !!messages.push(to));
+	};
+	const join = f.env.sleep;
+	f.env.sleep = async () => { check(); await join(); };
+	f.env.send = async () => { messages.push("handoff"); return { status: "sent" }; };
+	await f.revive(); check(); assert.deepEqual(messages, ["handoff"]);
+	const row = f.server.rows.get(id)!; row.started++; row.life.losses = [1]; check(); check();
+	assert.deepEqual(messages, ["handoff", "tower", "pi"]);
+});
+
 for (const rotated of [false, true]) test(`stuck restores once by resume id, even after a missed label, rotated=${rotated}`, async t => {
 	const f = await fixture(t); restoring(f);
 	if (rotated) f.row.labels.file = f.herdr;
