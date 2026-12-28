@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { closedTabs } from '../src/selfwrap.ts';
+import { REOPENED } from '../src/waitparking.ts';
 import type { Agent } from './fakes.ts';
 import { confirm, Factory, MIN } from './factory-world.ts';
 
@@ -18,6 +19,7 @@ const list = (...tasks: object[]) => ({ type: 'custom', customType: 'todo/v1', d
 const say = (content = 'Noted.') => ({ type: 'message', message: { role: 'assistant', content, stopReason: 'stop' } });
 const boss = (at: number) => ({ type: 'message', message: { role: 'user', content: 'How is it going', timestamp: at } });
 const wake = { type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: 'The build is green.' } } } };
+const again = (at: number) => ({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text: `${REOPENED}yesterday: its waits had ended.` } } } });
 /** The usual story: it waits, a message wakes it, it closes its last todo. */
 const story = (...end: object[]) => [list(task(1, 'completed'), task(2, 'pending', wait)), say(), wake, list(task(1, 'completed'), task(2, 'completed')), say(), ...end];
 
@@ -57,6 +59,7 @@ const stays: Record<string, (now: number) => object[]> = {
 	'no todo that waited since he last wrote': now => [list(task(1, 'pending', wait)), say(), wake, list(task(1, 'completed'), task(2, 'pending')), say(), boss(now - 90 * MIN), say(), wake, list(task(1, 'completed'), task(2, 'completed')), say()],
 	'a todo deleted while it waited': () => [list(task(1, 'pending', wait), task(2, 'pending')), say(), wake, list(task(1, 'deleted'), task(2, 'pending')), say(), wake, list(task(1, 'deleted'), task(2, 'completed')), say()],
 	'an open todo deleted in the turn that closed the list': () => [list(task(1, 'pending', wait), task(2, 'pending')), say(), wake, list(task(1, 'completed'), task(2, 'deleted')), say()],
+	'a tab opened again by hand': now => story(again(now - 90 * MIN), say()),
 	'an open todo': () => story(list(task(1, 'completed'), task(2, 'completed'), task(3, 'pending'))),
 };
 for (const [what, branch] of Object.entries(stays)) test(`${what} keeps the tab`, async () => {
@@ -80,7 +83,7 @@ for (const how of ['draft', 'queued message', 'open question', 'loop', 'unmerged
 	const loops = join(homedir(), '.pi', 'loops', 'loops-main.json');
 	if (how === 'loop') { mkdirSync(dirname(loops), { recursive: true }); writeFileSync(loops, JSON.stringify({ loops: [{ id: '1', status: 'active', expiresAt: w.now + 864e5, trigger: { type: 'cron', schedule: '0 9 * * *' } }] })); t.after(() => rmSync(loops)); }
 	if (how === 'lead') await a.tool('boss_duty', { duty: 'standing', reason: 'watch' });
-	if (how === 'last-moment draft') { await w.look(10); assert.equal(wraps().length, 1); draft = 'wait'; await new Promise(r => setTimeout(r, 100)); assert.equal(a.stopped, false); assert.equal(closedTabs(w.stateDir, w.now).length, 0); return; }
+	if (how === 'last-moment draft') { await w.look(10); assert.equal(wraps().length, 1); draft = 'wait'; await new Promise(r => setTimeout(r, 100)); assert.equal(a.stopped, false); assert.equal(closedTabs(w.stateDir, w.now).length, 0); assert.equal(a.notices.at(-1)?.text, 'Not closed: Stay open: unsent draft', 'a close nobody asked for says that it was one, once'); return; }
 	await w.look(10); await w.look(11);
 	assert.equal(wraps().length, 0); assert.equal(a.stopped, false); assert.equal(asked(a), 0);
 });

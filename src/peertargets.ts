@@ -42,8 +42,8 @@ export function itemKey(of: string): { uid: string } | { session: string; id: nu
 }
 
 const CHUNK = 1 << 20, MAX = 64 << 20;
-/** The active branch's ledger, back to its checkpoint within the last 64 MB. A sibling in the window cannot supply a missing base. */
-export function todoSnapshot(file: string): { tasks: { id: number; uid?: string }[] } | undefined {
+/** What `read` finds in the whole lines at the end of a session file, looking further back (to 64 MB) while it finds nothing. */
+export function fromTail<T>(file: string, read: (text: string) => T | undefined): T | undefined {
 	let fd: number | undefined;
 	try {
 		fd = openSync(file, "r");
@@ -53,8 +53,8 @@ export function todoSnapshot(file: string): { tasks: { id: number; uid?: string 
 			if (readSync(fd, buf, 0, span, size - span) !== span) return undefined;
 			const offset = span === size ? 0 : buf.indexOf(10) + 1;
 			if (offset || span === size) {
-				const data = fromJournal(buf.toString("utf8", offset), s => s);
-				if (data) return data;
+				const data = read(buf.toString("utf8", offset));
+				if (data !== undefined) return data;
 			}
 			if (span >= size || span >= MAX) return undefined;
 		}
@@ -64,6 +64,9 @@ export function todoSnapshot(file: string): { tasks: { id: number; uid?: string 
 		if (fd !== undefined) closeSync(fd);
 	}
 }
+
+/** The active branch's ledger, back to its checkpoint. A sibling in the window cannot supply a missing base. */
+export const todoSnapshot = (file: string): { tasks: { id: number; uid?: string }[] } | undefined => fromTail(file, (text) => fromJournal(text, s => s));
 
 /** A live main as the selector sees it. */
 export interface MainSeen { id: string; name: string; tab: { id: string; label: string }; file?: string }

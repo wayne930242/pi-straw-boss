@@ -127,7 +127,7 @@ export const uploading = () => uploads.length > 0;
 export interface Activity { text: string; mark: Mark; kind: "thinking" | "tool" | "monitoring" }
 /** `live`: its channel is open (scene.ts `closed`). `answerable`: its question panel on the page answers it. */
 /** `wakes`: the tower of the sb server's service, which has no pi to type into while it stands by: Send posts a boss event that wakes it (the server's tower route). `held`: the service stopped waking after repeated crashes; a boss event still wakes it. `allyLive`: an ally run is working and no local run is (a message wakes a run of the boss's own). `ally`: the unit is an ally run's comms, which are read and never written to. */
-export interface Unit { commandHolder?: string; /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** When pi compacts, and whether it does now. */ compact?: Compact; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
+export interface Unit { /** sb put it away until its wait ends: it has not ended. */ parked?: boolean; commandHolder?: string; /** It has a pi of its own that takes commands: no tower. */ commands?: boolean; /** The tokens in use. */ ctx?: number; /** When pi compacts, and whether it does now. */ compact?: Compact; /** The head tower: its composer wakes it, and says so (it exists only from the first message). */ head?: boolean; /** Tower runs are headless: the head's composer reads `@<workspace>` (headline.ts). */ headless?: boolean; wakes?: boolean; /** The boss conversation is live (and not ending): a message continues it. */ conversation?: boolean; held?: boolean; allyLive?: boolean; /** The boss is in the live event run: a message goes to it. */ eventRun?: boolean; ally?: boolean; /** The unit is an event run's comms (read only; the boss writes to the tower). */ run?: boolean; name: string; control: boolean; live: boolean; mark: Mark; online: boolean; /** It has just left the net and may go on in a new session (agent.ts `soon`): the box stays open, and sending waits. */ soon?: boolean; /** The unit is a remote base's and its box cannot take typing now (greyed: not live): the notice says so, not that the stream is down. */ away?: boolean; answerable?: boolean; /** Zen's words-only item: it waits with no dialog open, so a reply in words is the answer and the waiting rule does not apply. */ unlocked?: boolean; activity?: Activity }
 
 /** What became of a message sent past the box: it went, it did not, or nobody can say. */
 export type Went = "went" | "refused" | "unsure";
@@ -203,7 +203,7 @@ export const typable = (u: Pick<Unit, "live" | "ally">) => u.live && !u.ally;
 export function blocked(u: Unit): string | undefined {
 	if (!u.online) return u.away ? m.box_blocked() : m.blocked_offline();
 	if (u.soon) return m.blocked_soon();
-	if (!u.live) return m.blocked_ended();
+	if (!u.live) return u.parked ? m.bar_parked() : m.blocked_ended();
 	if (!u.control) return u.run ? m.blocked_run() : u.ally ? m.blocked_ally() : m.blocked_no_pane();
 	if (u.mark === "waiting") return u.answerable ? (inAde() ? m.ade_answer_first() : m.blocked_answer_above()) : m.blocked_answer_terminal();
 }
@@ -211,7 +211,7 @@ export function blocked(u: Unit): string | undefined {
 /** The one line that replaces the whole composer when nothing can ever be typed here: the session has ended, or the unit is an event or ally run, read and never written to. Undefined keeps the composer. */
 export function barOf(u: Unit): string | undefined {
 	if (!u.online) return undefined; // a stream that is down comes back: the box keeps the draft
-	if (!u.live) return m.bar_ended();
+	if (!u.live) return u.parked ? m.bar_parked() : m.bar_ended();
 	if (!u.control && (u.run || u.ally)) return u.run ? m.blocked_run() : m.blocked_ally();
 }
 

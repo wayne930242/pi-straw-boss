@@ -39,12 +39,19 @@ The todos, topic and claims stay with the conversation. Parking posts nothing an
 Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
 The server watches the todos’ `waitsOn` links. `watch` can add links or specify a check, for example `{command: "test -f build.ready || exit 75", cwd: "/work/demo", minutes: 5}` in the session’s own folder.
 Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consecutive errors or seven days of checks wake the session.
-A deadline, a settled link or a message through sb also wakes it. To wake it yourself, select **Wake now** on the work board or run `/boss board wake <name or id>`.
+A deadline, a settled link or a message through sb also wakes it.
 The same conversation reopens. Time loops go on, and sb reopens the tab before the next one is due. Monitors and event loops do not restart, so sb never parks a tab that has one.
 A tab that came back stays open for at least an hour before sb parks it again.
 
+Parked tabs are one folded line at the end of the work board, with their count and the next wake.
+A tab stays in the ordinary list only if it needs somebody: it could not be reopened, what it waits for will not come, or it waits for you.
+Open the line to see them by project. Choose one to read its last answer and todos without waking it, or wake it with a line of what to do there.
+In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss board wake <name or id> [-- what to do]`.
+A wake by hand leaves the tab’s waits as they were.
+
 When a tab’s waits have ended and all its todos are closed, sb wraps it without asking you.
 If you wrote in that tab while it was closing its last todo, or later, it stays open and asks as usual.
+For 14 days you can find it on the second line inside the fold and open it again.
 
 A tab that needs something from you normally stays open.
 If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {need: "Please send the path to the sample file.", todo: 3}` in `park`.

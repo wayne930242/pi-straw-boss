@@ -79,6 +79,8 @@ export interface LiveMain { background?: Background; activity?: string; steers?:
 export interface ParkLine {
 	need?: string;
 	why: string; until: number; status: 'waiting' | 'red' | 'wake' | 'failed'; error?: string; command?: string; unserved?: boolean;
+	/** The wake's own words, when they say that its wait can no longer be met. */ unmet?: string;
+	project?: string; since?: number;
 }
 export interface LocalRow {
 	parked?: ParkLine;

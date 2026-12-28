@@ -7,6 +7,7 @@ import { checkoutOf, physical } from "../procs/worktree.ts";
 import { inspectIgnored } from "./worktreepruneignored.ts";
 import { carBranches } from './wrapprune.ts';
 import { parkedRoles } from '../roles.ts';
+import { closedTabs } from '../selfwrap.ts';
 
 // Same two levels as workeropen.ts's worktreeOf. Never follow a directory link or walk into a checkout to find other repos.
 export const worktreeRoot = (env: NodeJS.ProcessEnv) => join(env.HOME || homedir(), ".herdr", "worktrees");
@@ -44,8 +45,8 @@ async function livePaths(d: ScanDeps) {
 		add(p.cwd ?? fg); if (fg != null) add(fg);
 	}
 	for (const s of sessions) add("cwd" in s ? s.cwd : undefined);
-	// A parked main has neither pane nor session, and pi cannot reopen it without its folder.
-	if (d.slot) for (const { park } of parkedRoles(d.slot.dir)) if (park.cwd) add(park.cwd);
+	// A parked main, and a finished tab that may still be opened again, has neither pane nor session, and pi cannot reopen it without its folder.
+	if (d.slot) for (const { cwd } of [...parkedRoles(d.slot.dir).map(r => r.park), ...closedTabs(d.slot.dir, d.now())]) if (cwd) add(cwd);
 	return { paths: [...paths], cars: d.slot ? carBranches(d.slot.dir, d.now()) : new Set<string>() };
 }
 

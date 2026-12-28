@@ -8,7 +8,8 @@ import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts'
 import { noteMissed, parkWelcome, readLedger, takeLock, type DeadRow } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
-import { boardSeam, boardText } from '../src/boardview.ts';
+import { boardSeam } from '../src/boardview.ts';
+import { awayText } from '../src/parkboard.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
 import { DAY, HOUR, type Parked } from '../src/waitparking.ts';
@@ -74,9 +75,10 @@ test('the local board, owner lookup and topic purge still see the parked main af
 	const dir = topicsDir(w.dir); writeTopic(dir, { v: 1, name: 'Build', scope: 'CI', repos: ['demo'], session: id, at: w.at, by: 'tower' });
 	w.clock.now += 8 * DAY; purgeTopics(dir, new Set(), w.clock.now);
 	assert.equal(readTopic(dir, id)?.name, 'Build');
-	const b = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now }).rows({ bases: [] });
-	assert.equal(b?.[0]?.state, 'parked'); const text = boardText(b!, w.clock.now);
-	assert.match(text, /Build.*CI.*24h/); assert.doesNotMatch(text, /not-for-display/);
+	const seam = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now });
+	assert.deepEqual(seam.rows({ bases: [] })?.filter(r => r.state === 'parked') ?? [], [], 'behind the fold: it needs nobody'); assert.equal(seam.away()?.rows[0]?.session, id);
+	const text = awayText(w.dir, w.clock.now, new Set());
+	assert.match(text, /Build.*CI/); assert.doesNotMatch(text, /not-for-display/);
 	const got = await lookupOwners({ ticket: 'DEMO-23', key: 'demo-23' }, { stateDir: w.dir, live: new Map(), now: w.clock.now });
 	assert.ok(got.owners.some(o => o.session === id && o.state === 'parked' && o.relation === 'waiting'));
 });

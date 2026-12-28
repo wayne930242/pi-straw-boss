@@ -17,7 +17,7 @@ import { claimOp } from '@weihung1017/work-store/rules';
 import { parkRequest, waiting } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
-import { wakeByName } from '../src/parkboard.ts';
+import { awayCommand } from '../src/parkboard.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -74,7 +74,7 @@ test('a main whose todos all wait parks after ten idle minutes: no turn, no comp
 	assert.equal(park?.until, w.now + 4 * hour); assert.equal(park?.why, 'Build window'); assert.equal(park?.auto, true);
 	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []); assert.equal(compacted, 0);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
-	assert.match(wakeByName(w.dir, 'nobody'), /No parked/); assert.match(wakeByName(w.dir, 'Release watch'), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
+	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing put away/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
 });
 test('thirty minutes since the boss wrote, a question to him, his draft, a queued message and an open card each keep the idle tab', async () => {
 	const say = (message: object) => ({ type: 'message', message });

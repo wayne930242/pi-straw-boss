@@ -15,6 +15,7 @@ import type { Plan } from "./boardplan.ts";
 import { type ClaimSum, claimsText } from "./claims.ts";
 import { capDir, capLine, type DeviceCap, readDevice, rowCap, snoozeLine, underFor } from "./capacity.ts";
 import { showParked } from './parkboard.ts';
+import { type Away, awayRef } from './away.ts';
 import { isCoordinatorDuty } from "./duty.ts";
 import { displayJson, stamp } from "./displayfiles.ts";
 import { readHold, readHolding } from "./hold.ts";
@@ -23,6 +24,8 @@ import type { Snooze } from "./snooze.ts";
 import { holdsTopic, readTopic, topicsDir } from "./topic.ts";
 import type { MainPick } from "./host/main-launch.ts";
 
+/** The put-away list as a page draws it (away.ts); the work board shows its `needs` as ordinary rows. */
+export type AwayView = Away;
 type Keyed = { key: string; subs: Keyed[] };
 
 // The work board on the boss's own page and in `/boss board` (docs/specs/2026-11-09-board-view.md): the rows of THIS computer's board, built with the code a tower's `board_read` uses (`lineEntries` and `joinLocal`), unscrubbed (the boss's own
@@ -127,7 +130,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 	const entries = cachedEntries(o.entries), waits = cachedWaits(dirname(o.dir), (dir, now) => queueActivities(dir, now, o.lines?.()?.map((r) => r.look))), begin = displayJson(), pool = createPoolReader(dirname(o.dir));
 	// Non-mains have no capacity row. Launch files are replaced by rename: one directory stamp per reading.
 	const queue = queueDir(capDir(o.dir));
-	let sign: string | undefined, launches = new Map<string, Place>(), expires = Infinity;
+	let away: AwayView | undefined, sign: string | undefined, launches = new Map<string, Place>(), expires = Infinity;
 	return { begin, waits: () => waits(o.now()),
 		launches(): ReadonlyMap<string, Place> | null {
 			try {
@@ -147,12 +150,14 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 		},
 		/** `live`: the session ids the broker lists now; a session it lists is open even when Herdr's reading has no pane for it (BV2-F002, the rule `/boss board` uses). */
 		rows(net: Pick<Net, "bases">, live: readonly string[] = [], read = begin()): BoardViewRow[] | undefined {
+			away = undefined;
 			try {
 				const open = openSessions(net);
 				for (const id of live) open.add(id);
 				const mains = mainsOfNet(net), dir = topicsDir(dirname(o.dir));
 				const rows = boardRows(entries(o.dir), mains, o.now(), open, readDevice(capDir(o.dir), o.now(), undefined, read));
-				showParked(dirname(o.dir), rows, open);
+				const put = showParked(dirname(o.dir), rows, open, o.now());
+				if (put.rows.length || put.needs.length || put.closed.length) away = put;
 				const owners = new Set(mains.filter(m => holdsTopic({ role: m.role ?? "main", duty: m.duty })).map(m => m.session));
 				for (const row of rows) {
 					const p = owners.has(row.session) && readTopic(dir, row.session, undefined, read)?.pick;
@@ -163,6 +168,10 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 				return undefined;
 			}
 		},
+		/** The mains the last reading of the rows found put away, behind the board's one folded line. */
+		away: () => away,
+		/** A put-away session's file, by its id. */
+		asleep: (key: string) => { try { return awayRef(dirname(o.dir), key, o.now()); } catch { return undefined; } },
 		/** The work pool's open and claimed items (pool/view.ts) for the head page's Pool fold; none when it is empty. */
 		pool: (): PoolRow[] | undefined => { try { return ((r) => (r.length ? r : undefined))(poolRows(dirname(o.dir), pool)); } catch { return undefined; } },
 		/** The device row (capacity.ts) for the board's fold; none without a fresh one. */
@@ -172,7 +181,7 @@ export function boardSeam(o: { dir: string; now(): number; entries?: (dir: strin
 		},
 	};
 }
-export type BoardSeam = Omit<ReturnType<typeof boardSeam>, "launches"> & Partial<Pick<ReturnType<typeof boardSeam>, "launches">>;
+export type BoardSeam = Omit<ReturnType<typeof boardSeam>, "launches" | "away" | "asleep"> & Partial<Pick<ReturnType<typeof boardSeam>, "launches" | "away" | "asleep">>;
 
 const MIN = 60_000;
 /** `12 min ago`, `3 h ago`, `2 d ago`. */
@@ -190,7 +199,7 @@ export function doneCount(r: Pick<BoardViewRow, "items" | "count">): { done: num
 export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, holds: readonly string[] = []): string {
 	if (!rows.length) return ["The work board is empty: no main has joined and no line is left.", ...holds].join("\n");
 	const stale = rows.filter((r) => r.stale).length, ended = rows.filter((r) => r.state === "ended").length, bare = rows.filter((r) => r.now === undefined && r.state !== "ended").length, parked = rows.filter((r) => r.state === "parked").length;
-	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`, parked && `${parked} parked: /boss board wake <name or id> reopens one`].filter(Boolean);
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`, parked && `${parked} put away and in need of somebody: /boss board show <name or id>`].filter(Boolean);
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);

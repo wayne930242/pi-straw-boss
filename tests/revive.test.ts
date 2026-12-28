@@ -376,7 +376,7 @@ test("an ally run never gets the tool: it is not in its set, and a pi tower sess
 	const { RUN_TOWER_TOOLS, HEAD_TOWER_TOOLS } = await import("../src/runallow.ts");
 	assert.ok(PARENT_ONLY.includes("boss_revive_main"));
 	assert.ok((RUN_TOWER_TOOLS as readonly string[]).includes("boss_revive_main"));
-	assert.ok(!(HEAD_TOWER_TOOLS as readonly string[]).includes("boss_revive_main"), "the head opens no mains (HH1-F006)");
+	assert.ok((HEAD_TOWER_TOOLS as readonly string[]).includes("boss_revive_main"), "the head asks for the wake of a put-away main, and opens none itself (HH1-F006; tests/away.test.ts)");
 });
 
 test("the revived main picks up its own orphans at its claim: a finished run's result comes to it encoded, once (O1)", async () => {

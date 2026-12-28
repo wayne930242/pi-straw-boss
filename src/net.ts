@@ -169,7 +169,7 @@ export function netSource(env: { commandReceipts?: () => import("./contracts/sna
 		for (const u of seen.bases.flatMap((b) => [...b.tabs.flatMap((t) => t.units), ...b.outside])) Object.assign(u, env.agents?.of(u.key));
 		follow(seen, env.agents);
 		const files = env.board?.begin?.();
-		const board = env.board?.rows(seen, live.map((x) => x.id), files), cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board ? { ...seen, board, ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
+		const board = env.board?.rows(seen, live.map((x) => x.id), files), put = env.board?.away?.(), owned = <T extends { session: string }>(rows: T[]) => rows.map((r) => ({ ...r, agent: env.agents?.of(r.session).agent ?? r.session })), away = put && { ...put, rows: owned(put.rows), needs: owned(put.needs), closed: owned(put.closed) }, cap = board && env.board?.capacity?.(files), pool = board && env.board?.pool?.(), boarded = board || away ? { ...seen, ...(board && { board }), ...(away && { away }), ...(cap ? { capacity: cap } : {}), ...(pool ? { pool } : {}) } : seen, snap = env.auto?.(), lines = env.lines?.(), lined = lines ? { ...boarded, lines } : boarded, able = env.autoable?.() ? { ...lined, autoable: true as const } : lined, shown: Net = snap && (snap.on || snap.pending) ? { ...able, auto: snap } : able, yards = env.trainyard?.yards(joinOf(shown));
 		settleRests(shown, { agentOf: (id) => env.agents?.of(id).agent ?? id, before: env.agents?.before ?? ((id) => env.agents?.of(id).from), replyOf: relayed?.replyOf, said: (key) => relayed?.restOf?.(key), watches: env.watches?.(), waking: env.waking?.(), launches: env.board?.launches?.(), now: at }); // after the marks, the lines and the pool
 		if (!yards) return shown;
 		const load = env.trainyard!.load();
@@ -190,8 +190,9 @@ export function netSource(env: { commandReceipts?: () => import("./contracts/sna
 		lookup(key: string): Found | undefined {
 			const live = refs.get(key), old = gone.get(key)?.ref;
 			if (live) return { ...live, live: true, get file() { return live.file; } };
-			const next = old && env.agents?.heir(key);
-			return old && { ...old, live: false, get file() { return old.file; }, successor: next && refs.has(next) ? next : (old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined) };
+			if (!old) return ((asleep) => asleep && { ...asleep, live: false })(env.board?.asleep?.(key)); // put away: its history reads on while no pi runs
+			const next = env.agents?.heir(key);
+			return { ...old, live: false, get file() { return old.file; }, successor: next && refs.has(next) ? next : (old.pane ? [...refs.values()].find((r) => r.pane === old.pane)?.key : undefined) };
 		},
 		workspace: (id: string): Ref[] => [...refs.values()].filter((r) => r.base === id),
 		/** The pane behind a plain terminal's id (plainpanes.ts). */

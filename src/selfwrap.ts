@@ -3,15 +3,15 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { loadRecord, parseRecord, recordPath, type RoleRecord } from './roles.ts';
 import { ledgerSteps, type Snapshot } from './todo/replay.ts';
-import { bossInput, DAY } from './waitparking.ts';
+import { BOSS, bossInput, brought, DAY, REOPENED } from './waitparking.ts';
 
 // A tab whose waits have ended and whose todos are all closed wraps by itself (docs/specs/2026-12-26-wait-parking.md, "A tab that is done"): when it may, and the note it leaves so the conversation can be found and opened again.
 
 type Task = Snapshot['tasks'][number];
 const open = (t?: Task) => t?.status === 'pending' || t?.status === 'in_progress';
 const waits = (t: Task) => { const m = t.metadata as { waitsOn?: unknown; until?: unknown } | undefined; return open(t) && (m?.waitsOn != null || m?.until != null); };
-/** His own words in this tab. A card or a reply another tab carried here settles a wait; it is no talk. */
-const talk = (e: unknown) => bossInput(e) && !((e as { type?: string }).type === 'custom_message' && (e as { customType?: string }).customType === 'intercom_message');
+/** His own words in this tab, or a hand that opened the finished tab again. A card or a reply another tab carried here settles a wait; it is no talk. */
+const talk = (e: unknown) => brought(e).startsWith(REOPENED) || bossInput(e) && (!brought(e) || brought(e).includes(`\nMessage from ${BOSS}: `));
 
 /** The subjects of the closed todos when this list ended by itself, else undefined: a todo waited since the boss last wrote, his last words were answered before the turn that closed the last todo, and no open todo was deleted in that turn or while it waited. */
 export function finishedWaiting(branch: readonly unknown[]): string[] | undefined {

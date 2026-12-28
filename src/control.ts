@@ -9,7 +9,9 @@ import { defaultDequeue, keyLabel } from "./dequeuekey.ts";
 import { createKeys } from "./keys.ts";
 import { createRuns } from "./runs.ts";
 import { writeDraft } from "./topicpending.ts";
-import { wakeParked } from './roles.ts';
+import { lookAway, wakeAway } from './away.ts';
+import { ReviveRefused } from './revive.ts';
+import { BOSS } from './waitparking.ts';
 import type { Asked } from "./gui.ts";
 import type { Overlay } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
@@ -265,9 +267,17 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 		if (scope === "asks") return asks && action === "answer" && !operate ? asks.answer(key, json, remote === true) : no(asks ? 404 : 503, asks ? "not_found" : "unavailable", asks ? "No such action." : "This server keeps no questions.");
 		if (scope === "pool") return board?.drop && key === "drop" && !action ? board.drop(json) : no(board?.drop ? 404 : 503, board?.drop ? "not_found" : "unavailable", board?.drop ? "No such action." : "This server shows no work pool.");
 		if (scope === "line") return line && key && !action ? line(key, json) : no(line ? 404 : 503, line ? "not_found" : "unavailable", line ? "No such action." : "This server keeps no lines.");
-		if (scope === 'board' && key === 'wake' && !action && !operate && stateDir) {
-			if (typeof json.session !== 'string' || !wakeParked(stateDir, json.session, 'The boss requested a wake on the board.')) return no(409, 'refused', 'That session is not parked.');
-			return { status: 200, body: { accepted: true } };
+		if (scope === 'board' && (key === 'wake' || key === 'look') && !action && !operate && stateDir) {
+			// The put-away list (away.ts): a look reads its file and changes nothing; a wake is the boss's own, with a line of what to do there or without.
+			const { session, text } = json;
+			if (typeof session !== 'string' || !session || text !== undefined && (typeof text !== 'string' || text.length > 2000)) return no(400, 'bad_request', 'Name the session, and up to 2,000 characters of what to do there.');
+			try {
+				const done = key === 'look' ? lookAway(stateDir, session, Date.now()) : wakeAway(stateDir, session, { by: BOSS, ...(typeof text === 'string' && { words: text }) }, Date.now());
+				return !done ? no(409, 'refused', 'That session is not parked.') : 'text' in done ? { status: 200, body: { accepted: true, status: done.status } } : { status: 200, body: { look: done } };
+			} catch (error) {
+				if (error instanceof ReviveRefused) return no(409, 'refused', error.message);
+				throw error;
+			}
 		}
 		if (scope === "board") return no(404, "not_found", "No such action: a main's line is its todo list's, and Clear went with the hand-written line (todo pool B3)."); // the scope stays known, so an older page's Clear is answered
 		if (scope === "doc") return docs && action === "answer" ? docs.answer(key, json) : no(docs ? 404 : 503, docs ? "not_found" : "unavailable", docs ? "No such action." : "This server shows no documents.");

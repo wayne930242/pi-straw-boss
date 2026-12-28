@@ -43,8 +43,36 @@ Drafts, queued input, children, monitors, loops, owed replies, claims, unmerged 
 A main whose cars ride a train closes by its receipts instead.
 
 The milestone says when and why sb closed the tab and lists its completed todos.
-As pi quits, sb writes the name, folder, session file, time, reason and completed todos to `closed/` in the state folder, where they stay for 14 days.
+As pi quits, sb writes the name, folder, session file, time, reason and completed todos to `closed/` in the state folder, where they stay for 14 days, unless it is opened again first.
 The role record goes, as with any wrap, so nothing mistakes the main for one that is still working.
+
+## One status
+
+A main sb put away has one named status, read from its role record by `putAway` (`src/waitparking.ts`): `ended.reason: 'parked'` with the wait beside it.
+Every reader asks that function: the board and the page, the owner lookup, topics, message delivery, the pool's offers and claims, the dead, revive and close checks, the capacity sweep and the state cleanup. Such a main is not ended, dead or unknown, and it uses no capacity.
+A main that could not be reopened keeps its topic, tickets and claims until its deadline.
+Core has no such state: this is sb's own.
+
+## The list
+
+`src/away.ts` reads the list; every surface draws the same one.
+
+- **Folded.** Parked mains leave the ordinary list. One line at its end gives their count, how many wait for room and the next wake: `Put away: 23 · next 07:10`.
+- **Outside the fold.** A parked main stands among the ordinary rows only when somebody has to act: its reopening failed, a link it waits for was dropped or cannot be told apart, or it waits for the boss's answer.
+- **Opened.** Projects with their counts, the soonest wake first, one line for each main. Tabs that closed by themselves are a second folded line inside.
+- **`board_read`** gives counts and the rows that need somebody. `only: "waits"` with a name or `repo` lists the rest.
+
+A look reads the session file, the role record and the capacity files: the last answer, the todos, what each link stands for, the session id and the file. It starts no process and changes nothing.
+A workspace's tower looks into and wakes its own workspace's mains, the head tower and the boss any.
+
+A wake by hand takes an optional line of what to do. It goes through the ordinary wake: one mark on the role record, one reopening however often it is pressed or if the deadline falls at the same moment.
+The reopened session reads who woke it and the line. Its waits stay as they were, and sb does not park it again for an hour.
+On a red device the wake is kept and the answer says that it waits for room.
+
+A tab that closed by itself is opened again the same way, for 14 days: its role returns as a parked one that is due.
+sb then wraps it again only after a new wait has ended.
+
+The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, with each session's `agent`. `/api/history/<session>` reads the conversation of any of them while no pi runs.
 
 ## From the last turn to the next
 
@@ -59,7 +87,7 @@ The role record goes, as with any wrap, so nothing mistakes the main for one tha
    Recheck the blockers, atomically record `ended.reason: parked` and the wait in the existing role file, then close only this pane.
    A crash before the write is an ordinary interruption. After it the server can recover the wait; it never opens a second copy over a live session.
 2. The server reads parked roles on its minute sweep. The topic, tickets and pool claims still belong to this session.
-   An absolute deadline within 30 days always wins. An earlier todo deadline, a settled `waitsOn` link, a message, a card answer or **Wake now** can end the wait first.
+   An absolute deadline within 30 days always wins. An earlier todo deadline, a settled `waitsOn` link, a message, a card answer or a wake by hand can end the wait first.
    `watch` can add links or a check in the main's working directory. A check runs every 5 to 60 minutes, with a 60-second limit on its process group.
    Under the revive lock, record the next check before starting this one. If the server dies, a watchdog ends the group and the next server waits for that recorded time.
    Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.

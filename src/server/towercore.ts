@@ -16,7 +16,7 @@ import { createDeadWatch } from "./deadwatch.ts";
 import { monitorResults } from "./monitorwake.ts";
 import type { Revived, ReviveRequest } from "../opener.ts";
 import { sendWake } from './parkwatch.ts';
-import { redNow } from './reloadwire.ts';
+import { redNow } from './loadstate.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import type { Runs } from "./runs.ts";

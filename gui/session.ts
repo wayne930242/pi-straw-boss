@@ -16,7 +16,7 @@ import { aim, aimOpening, html, mark, text } from "./render.ts";
 import { roleWord } from "./unitwords.ts";
 import { channelOf, locate, type Scene, type Subject, towerBase, wsOf } from "./scene.ts";
 import { linkTo } from "./tokens.ts";
-import { composerUnit } from "./sessionfacts.ts";
+import { composerUnit, isParked } from "./sessionfacts.ts";
 import { fillAllies } from "./towerallies.ts";
 import { fillConversation } from "./towerconv.ts";
 import { fillMemory } from "./towermemory.ts";
@@ -297,7 +297,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			if (shown === "term" && (holdOf(u?.key ?? "") !== held || under !== ade())) setMode("term", under !== ade()); // the tower woke or went to stand by: the terminal or its sentence changes; or the page went to ADE or out of it
 			if (picker) (picker.button.hidden = !(isHead && u?.service?.headless), picker.button.hidden && ((target = undefined), picker.close(false)), picker.sync()); // headless runs only: with them off the server refuses `to`, and there is no button
 			const typing = adeNow && composer && !composer.box.disabled && document.activeElement === composer.box;
-			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead, ctx: adeNow && (!last?.answer || last.compacted) ? undefined : scene.ctx, soon }));
+			composer?.update(composerUnit(u, { name, mk, state, online: online() && can(hit?.base, "input"), away: !can(hit?.base, "input"), role: scene.info?.role, head: isHead, ctx: adeNow && (!last?.answer || last.compacted) ? undefined : scene.ctx, soon, parked: !u && isParked(scene) }));
 			if (typing && composer!.box.disabled) writing = cut = true;
 			else if (cut && !adeNow) writing = cut = false;
 			const fault = last?.answer?.stop === "error" && !last.compacted && !last.followed && !["working", "commanding", "waiting"].includes(mk) ? last.answer : undefined, ready = Boolean(composer?.ready());
