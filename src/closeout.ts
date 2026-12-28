@@ -135,6 +135,12 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 		});
 		close = mine;
 	});
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName === "todo" && !event.isError && event.input.action === "import") {
+			const sm = ctx.sessionManager;
+			adoption(guiDir, () => sm.getSessionFile(), () => sm.getBranch(), cfg.now).imported();
+		}
+	});
 	pi.on("session_shutdown", () => void (close = undefined));
 	return async () => close?.run() ?? "none";
 }
@@ -242,6 +248,13 @@ export function adoption(stateDir: string, file: () => string | undefined, entri
 	const adopted = () => listCloseouts(stateDir).filter((c) => c.record.taken?.how === "adopt" && c.record.taken.by === id());
 	let since: number | undefined;
 	return {
+		imported() {
+			for (const { path, record } of adopted()) if (record.taken?.failedOpen && importedFrom(entries(), record.main)) {
+				changeCloseout(path, r => {
+					if (r?.taken?.failedOpen && r.taken.by === id()) writeCloseout(path, { ...r, taken: { ...r.taken, failedOpen: undefined } });
+				});
+			}
+		},
 		heads: () => adopted().map((c) => c.record.main.file),
 		mine: (key: string) => ((r) => Boolean(r) && ((r!.main.file === file() && (!r!.taken || r!.taken.how === "reopen")) || (r!.taken?.how === "adopt" && r!.taken.by === id())))(readCloseout(join(closeoutsDir(stateDir), `${key}.json`))), // the closed main's own file only while no adopter took it (SR-F011)
 		hold: (runs: { session: string }[]): "hold" | string | undefined => {

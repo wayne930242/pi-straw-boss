@@ -21,6 +21,7 @@ description: 關掉 Herdr 分頁後，讓主 agent 繼續執行。
    這位主 agent 派出的 agent 也會在核心執行。
    要更改執行中的 agy 工作指示，請先用 `subagent_cancel` 取消，再用 `subagent_resume` 附上新指示接續工作。
    關掉檢視分頁，再執行 `/boss core show <編號>`，就能看到同一位主 agent。
+   Herdr 在線上更新後，請關掉舊的檢視分頁，再執行 `/boss core show <編號>`。
    要用別的終端機查看，請複製 `/boss core attach <編號>` 列出的指令。
 4. 執行 `/boss core off`，之後這個專案新開的主 agent 就會回到 Herdr。
    復原或喚醒時，主 agent 仍在原來的地方執行。

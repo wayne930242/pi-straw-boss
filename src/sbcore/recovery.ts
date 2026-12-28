@@ -29,7 +29,8 @@ export function tellOnce(dir: string, row: Session, to: "tower" | "pi", send: (t
 	const key = `${to}-${first ? "first" : "back"}-${hex(row.id)}-${row.pid}-${row.started}`;
 	const folder = join(dir, "core-notices"), path = join(folder, key);
 	const asked = statSync(pending(folder, paneId(row.id)), { throwIfNoEntry: false });
-	if (!first && ((asked && Date.now() - asked.mtimeMs < 300_000) || existsSync(receipt(folder, `${row.id}:${row.pid}:${row.started}`)))) return;
+	if (!first && asked && Date.now() - asked.mtimeMs < 300_000) return "pending";
+	if (!first && existsSync(receipt(folder, `${row.id}:${row.pid}:${row.started}`))) return;
 	mkdirSync(folder, { recursive: true, mode: 0o700 });
 	try { writeFileSync(path, "", { flag: "wx", mode: 0o600 }); }
 	catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return; throw e; }

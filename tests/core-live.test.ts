@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { afterExit } from "../src/closing.ts";
-import { adoptPlan, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
+import { adoption, adoptPlan, closeoutPath, readCloseout, reopenClosed, writeCloseout } from "../src/closeout.ts";
 import { heirStatus } from "../src/transfer/receipt.ts";
 import { createWardRead } from "../src/server/ward.ts";
 import { forkPresence } from "../src/forkproof.ts";
@@ -304,6 +304,11 @@ for (const outcome of ["closed", "unconfirmed", "handoff"]) test(`after an in-pl
 		}
 		return true;
 	});
+	if (outcome === "handoff") {
+		let sent = 0;
+		for (let i = 0; i < 2; i++) tellOnce(f.dir, f.server.rows.get(id)!, "pi", () => !!++sent);
+		assert.equal(sent, 1);
+	}
 	assert.equal(closes, outcome === "handoff" ? 0 : 1);
 	assert.equal(f.server.rows.get(id)?.state, outcome === "closed" ? "ended" : "running");
 });
@@ -448,22 +453,26 @@ for (const route of ["handover", "open"]) for (const missing of [false, true]) t
 	const env = { ...f.env, run, sleep: clock.sleep };
 	const text = route === "handover" ? await openSuccessor(env, { from: { id: "old", name: "Build" }, handoff: "/x", reason: "next" }).then(() => "opened", e => String(e.message))
 		: JSON.stringify((await createSpawn({ ...env, live: async () => true, home: f.dir })(["open", "main"], { workspace: "wA", dir: f.dir })).body);
-	assert.match(text, /outcome unknown/); assert.ok(target);
-	if (missing) { assert.ok(text.includes(`core:${target}`)); assert.match(text, route === "open" ? /請.*\/boss core/ : /Check .*\/boss core/); }
-	else assert.equal(f.server.rows.get(target)?.state, "ended");
+	assert.ok(target);
+	if (missing) { assert.match(text, /outcome unknown/); assert.ok(text.includes(`core:${target}`)); assert.match(text, route === "open" ? /請.*\/boss core/ : /Check .*\/boss core/); }
+	else {
+		assert.equal(f.server.rows.get(target)?.state, "ended");
+		assert.doesNotMatch(text, /outcome unknown/);
+		assert.match(text, route === "open" ? /可以重試/ : /try again/);
+	}
 });
 
-for (const failure of ["unknown", "close timeout"]) test(`adopt after ${failure} stays taken only until core confirms absence`, async t => {
+for (const failure of ["unknown", "close timeout", "imported"]) test(`adopt after ${failure} releases only an absent adopter without an import`, async t => {
 	const f = await fixture(t), { env, dir } = f, path = closeoutPath(dir, f.herdr), closed = "closed-session";
 	writeCloseout(path, { v: 1, at: Date.now(), step: "closed", main: { session: closed, file: f.herdr, name: "closed", workspace: "wA", cwd: dir }, role: { role: "main", pane: "old" }, lineage: [f.herdr], runs: [], told: Date.now() });
 	const run: HerdrRun = async args => {
 		if (args[1] === "create") return JSON.stringify({ result: { tab: { tab_id: pane }, root_pane: { pane_id: pane } } });
 		if (args[1] === "report-metadata") return "{}";
-		if (args[1] === "start") throw failure === "unknown" ? new HerdrError("open_unknown", "unknown") : new Error("failed launch");
+		if (args[1] === "start") throw failure !== "close timeout" ? new HerdrError("open_unknown", "unknown") : new Error("failed launch");
 		return env.run(args);
 	};
 	const open = opener({ ...env, run, terminal: { closePane: async () => { throw new HerdrError("timeout", "close timeout"); } } });
-	await assert.rejects(open({ sender: closed, adopt: closed, request: "take over" }), new RegExp(failure));
+	await assert.rejects(open({ sender: closed, adopt: closed, request: "take over" }), new RegExp(failure === "imported" ? "unknown" : failure));
 	const held = () => readCloseout(path)!.taken, by = held()?.by; assert.ok(by);
 	const sweep = () => createDeadWatch({ ...env, root: env.sessionsRoot, recovering: () => false, now: () => Date.now() + 60_000,
 		workspaces: async () => [{ workspace: "wA" }], notice: () => true, log() {} }).sweep();
@@ -471,6 +480,12 @@ for (const failure of ["unknown", "close timeout"]) test(`adopt after ${failure}
 	const back = await f.server.silence(f.row); await sweep(); assert.equal(held()?.by, by); await back();
 	await env.run.core!.request({ op: "end", id }); f.sessions.push({ id: by });
 	await sweep(); assert.equal(held()?.by, by); f.sessions.pop();
+	if (failure === "imported") {
+		const entries = [{ type: "custom", customType: "rpiv-todo-state", data: { nextId: 2, tasks: [{ id: 1, subject: "done", status: "completed", origin: { session: closed } }] } }];
+		const adopter = adoption(dir, () => f.file.replace(session, by), () => entries, Date.now);
+		adopter.imported();
+		await sweep(); await sweep(); assert.equal(held()?.by, by); return;
+	}
 	await sweep(); assert.equal(held(), undefined);
 	assert.ok(adoptPlan(dir, closed, closed, "wA", await panes(env.run), []).id);
 });

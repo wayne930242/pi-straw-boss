@@ -21,6 +21,7 @@ You still need Herdr for workspaces, towers and trains.
    Its workers run in core too.
    To change instructions for a running agy worker, cancel it with `subagent_cancel`, then use `subagent_resume` with the new instructions.
    Close the viewing tab, then use `/boss core show <id>` to see the same main again.
+   After a live update of Herdr, close the old viewing tab and run `/boss core show <id>`.
    For a separate terminal, copy the command from `/boss core attach <id>`.
 4. Run `/boss core off` to open future mains in this project in Herdr again.
    A revived or woken main stays on its original host.

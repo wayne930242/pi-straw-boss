@@ -148,11 +148,12 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 				const flags = train ? [] : restartFlags(env.stateDir, row.session, row.kind);
 				await startPi(run, sleep, `revive-${randomUUID().slice(0, 8)}`, paneId, [...flags, "--session", row.file]);
 			}
+			let launch: string | undefined;
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
 				const pane = (await panes(run, workspace.workspace_id)).find(p => p.pane_id === paneId);
 				if (pane?.tokens?.sb_role !== wanted) return undefined;
-				receipt?.(pane.terminal_id);
+				launch = pane.terminal_id;
 				const mine = (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId);
 				if (mine && mine.id !== row.session) throw new Error(`the pi in pane ${paneId} joined as session ${mine.id.slice(0, 8)}, not ${row.session.slice(0, 8)}: it is no revive of that session`);
 				return mine;
@@ -173,9 +174,11 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 				const missed = readLedger(env.stateDir, row.file, row.session).missed;
 				const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
 				if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
+				receipt?.(launch);
 				updateLedger(env.stateDir, row.file, Date.now(), l => { l.missed = l.missed.filter(m => !missed.some(old => m.at === old.at && m.from === old.from && m.text === old.text)); });
 				attempt("revived", { tab: tabId, pane: paneId });
 			}
+			if (parking) receipt?.(launch);
 			const closedOld = await closeOldTab(env, row, paneId).catch(() => undefined);
 			return { tab: tabId, pane: paneId, main: main.id, file: row.file, ...(row.name ? { name: row.name } : {}), ...(row.kind ? { kind: row.kind } : {}), ...(train ? { train } : {}), ...(row.openedBy ? { openedBy: row.openedBy } : {}), ...(closedOld ? { closedOld } : {}) };
 		} catch (error) {

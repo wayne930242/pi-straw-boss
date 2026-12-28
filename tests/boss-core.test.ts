@@ -16,6 +16,7 @@ test("both command references and guides cover the opt-in core trial", () => {
 		const reference = readFileSync(`${dir}reference/commands.md`, "utf8");
 		for (const action of ["on", "on all", "off", "off all", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
 		const guide = readFileSync(`${dir}guide/core.md`, "utf8");
+		assert.match(guide, /(?:updat.*Herdr|Herdr.*更新).*\/boss core show/);
 		assert.match(guide, /newAgents/); assert.match(guide, /subagent_cancel.*subagent_resume/);
 	}
 	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents/);

@@ -12,7 +12,11 @@ export async function newMainTab(run: HerdrRun, workspace: string, cwd: string, 
 			if (error instanceof HerdrError && error.code === "core_error") return; // possibly someone else's id
 			// A request can still commit for 15 s after its last lost reply. Close has its own 10 s budget.
 			if (error instanceof HerdrError && error.code === "open_unknown") await sleep(15_000);
-			await terminal.closePane(tab.paneId).catch(() => {
+			await terminal.closePane(tab.paneId).then(() => {
+				if (error instanceof HerdrError && error.code === "open_unknown") error.message = localeOf(process.env, stateDir) === "zh-TW"
+					? "這次開啟的主 agent 已不在執行，可以重試。"
+					: "No main is running from this attempt. You can try again.";
+			}, () => {
 				if (inCore(tab.paneId) && error instanceof Error) error.message += localeOf(process.env, stateDir) === "zh-TW"
 					? `。無法確認窗格是否已關閉。請用 /boss core 查看 ${tab.paneId}，不要重開。`
 					: `. Could not confirm the close. Check ${tab.paneId} with /boss core before opening another main.`;
