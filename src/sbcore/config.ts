@@ -21,5 +21,5 @@ export function coreSettings({ env = process.env, stateDir }: { env?: NodeJS.Pro
 	if (!self && !configured) return;
 	const home = configured && "home" in configured && typeof configured.home === "string" && configured.home;
 	const bin = configured && "bin" in configured && typeof configured.bin === "string" && configured.bin;
-	return { self, ...(bin && { bin }), ...coreScope(configured), home: (self && env.SBCORE_HOME) || home || join(homedir(), ".sbcore") };
+	return { self, ...(bin && { bin }), ...(configured && { scope: coreScope(configured) }), home: (self && env.SBCORE_HOME) || home || join(homedir(), ".sbcore") };
 }

@@ -65,7 +65,7 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 		return tell(w.installed);
 	}
 	if (!["status", "show", "attach"].includes(action)) return tell(w.usage, "warning");
-	const core = coreClient(home), scope = settings ?? coreScope();
+	const core = coreClient(home), scope = settings?.scope ?? coreScope();
 	const setting = scope.except.size ? `${w.setting(scope.usesCore(project), project)}\n${w.scope(scope.all, [...scope.except].join(", "))}` : w.setting(scope.all, "");
 	const info = await Promise.all([core.request({ op: "hello" }, 1000), core.list(1000)]).catch(() => undefined);
 	if (!info) return tell(`${w.away}\n${setting}`, "warning");
