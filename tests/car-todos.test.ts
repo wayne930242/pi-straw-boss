@@ -339,6 +339,17 @@ test("what a landing lets go on wakes the session once, without the car's own to
 	assert.deepEqual(quiet.sent, [], "its own todo is no reason to wake");
 });
 
+test("a landing before the wait's own date wakes the session, which clears the date; not while a prerequisite is open, another link is left, or the todo is a pool item's copy", async () => {
+	const until = "2099-01-01T00:00:00Z", wait = { waitsOn: `car:${A}`, until }, tasks = [
+		{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: wait }, { id: 6, subject: "after", status: "pending", blockedBy: [5], metadata: wait },
+		{ id: 7, subject: "two links", status: "pending", metadata: { ...wait, waitsOn: `car:${A} car:${B}` } }, { id: 8, subject: "claimed", status: "pending", metadata: { ...wait, pool: { key: "k", item: "p_abcdefghij", claim: 1 } } }];
+	const s = session(() => ({ ok: true, changed: true, cleared: [{ id: 5, uid: T2, until }, { id: 6, until }, { id: 7, waitsOn: `car:${B}`, until }, { id: 8, until }], released: [] }), tasks);
+	await s.todos.answered({ moves: [], landed: [{ link: `car:${A}`, line: "landed 1.68.0", at: at(60) }] });
+	assert.equal(s.sent.length, 1);
+	assert.match(String(s.sent[0]!.message.content), /#5 «use the fix» can go on: car:aaaaaaaaa landed 1\.68\.0, before its date \(2099-01-01T00:00:00Z\): clear its until first/);
+	assert.doesNotMatch(String(s.sent[0]!.message.content), /#[678]/);
+});
+
 test("a wait on a landed car is cleared on this list, and the todo that waited is told; one a move cleared is not asked again", async () => {
 	const tasks = [{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: { waitsOn: `car:${A.slice(0, 9)}` } }];
 	const s = session(() => ({ ok: true, changed: true, cleared: [{ id: 5 }], released: [{ id: 5, uid: T2 }] }), tasks);

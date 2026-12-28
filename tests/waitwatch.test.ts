@@ -26,11 +26,11 @@ function rig() {
 	const cap = { v: 1 as const, session: waiter, open: 1, updated: deps.now(), ready: [], doing: [], waits: [{ id: 38, uid: 't_abcdefghij', links: ['car:817d7ebf1', 'car:a2e6a6c1e'] }] };
 	return { dir, live, told, end, deps, cap };
 }
-test('a deadline wakes a timed todo and item once; landed links cannot clear a future deadline',async()=>{
+test('a deadline wakes a timed todo and item once; links that land before a todo\'s date free it, and never what a claim holds',async()=>{
  const w=rig(); let now=w.deps.now();w.deps.now=()=>now;const until=now+50;const it=postItem(w.dir,{project:w.dir,by:`session:${waiter}`,task:{subject:'timed'},now,until});
- const cap={...w.cap,waits:[{id:2,links:[],until},{id:3,links:['car:817d7ebf1'],until}]};w.end(0,'landed');
- const tick=()=>createPoolWatch(w.deps).tick([],[cap],undefined,[it]);await tick();assert.ok(!w.told.some(m=>/clear waitsOn|time reached/.test(m.text)));
- now=until;await tick();await tick();assert.equal(w.told.filter(m=>/time reached/.test(m.text)).length,3);
+ const cap={...w.cap,waits:[{id:2,links:[],until},{id:3,links:['car:817d7ebf1'],until},{id:4,links:['car:817d7ebf1','car:a2e6a6c1e'],until},{id:5,links:['car:817d7ebf1'],until,poolCopy:true as const}]};w.end(0,'landed');
+ const tick=()=>createPoolWatch(w.deps).tick([],[cap],undefined,[it]);await tick();assert.deepEqual(w.told.filter(m=>/clear waitsOn/.test(m.text)).map(m=>m.text.slice(0,12)),['sb: todo #3 ']);assert.match(w.told.find(m=>/#3/.test(m.text))!.text,/before its date; clear waitsOn and until/);assert.ok(!w.told.some(m=>/time reached/.test(m.text)));
+ now=until;await tick();await tick();assert.equal(w.told.filter(m=>/time reached/.test(m.text)).length,5);
 });
 test('only known candidates count in the denominator of a prose wait', async () => {
 	const w = rig(); w.end(0, 'landed');

@@ -136,6 +136,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 			};
 			const reached = w.links.filter(landed).length;
 			const label = w.item?.id ?? `todo #${w.id}`, all = reached === w.links.length;
+			// A todo's date beside its links is the latest time to look, not a second condition. A pool item, and the copy a claim made of one, keeps both: its date may be an approval's.
+			const early = !all && !w.item && !w.held && !w.poolCopy && w.links.some(l => !l.startsWith('time:')) && w.links.every(l => l.startsWith('time:') || landed(l));
 			// A store writer can also put prose directly in local.waits rather than in the moved todo.
 			const needsAnswer = (link: string) => !link.startsWith('time:') && !landed(link) && (link.startsWith('wait:') || !parseLinks(link));
 			const approval = w.item?.state === 'open' && w.links.some(needsAnswer);
@@ -199,7 +201,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				}
 				const text = l.startsWith('time:')
 					? `sb: ${label}: time reached (${new Date(w.until!).toISOString()}).${!w.item && w.links.length > 1 && all ? ` All links reached; clear the wait on #${w.id}.` : ''}`
-					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : '.'}`;
+					: `sb: ${label} waits on ${l}${f.detail ?? `: ${f.state}`} (${reached} of ${w.links.length} links reached)${!w.item && all ? `: clear waitsOn and take #${w.id}.` : early ? `: before its date; clear waitsOn and until, and take #${w.id}.` : '.'}`;
 				const posterOnly = w.item?.state === 'open' && f.state === 'landed' && !l.startsWith('time:');
 				if (!(await send(k, text, posterOnly))) return;
 			}

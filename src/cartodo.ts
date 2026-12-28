@@ -11,9 +11,9 @@ export const CAR_TODOS = "straw-boss-car-todos";
 /** Looks (15 s apart) without a ledger that can do this before the person at the session is told, and looks a move is asked for while the ledger cannot write. */
 export const ABSENT_LOOKS = 3, BLOCKED_LOOKS = 8;
 
-type Row = { id: number; uid?: string };
-interface Reply { ok: boolean; changed?: boolean; id?: number; status?: string; released?: Row[]; cleared?: Row[]; code?: string; refusal?: string; movedTo?: string }
-interface Task { id: number; uid?: string; subject: string; description?: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; train?: { project: string; code: string } }
+type Row = { id: number; uid?: string }; type Cleared = Row & { waitsOn?: string; until?: string };
+interface Reply { ok: boolean; changed?: boolean; id?: number; status?: string; released?: Row[]; cleared?: Cleared[]; code?: string; refusal?: string; movedTo?: string }
+interface Task { id: number; uid?: string; subject: string; description?: string; status: string; ticket?: string; waitsOn: string[]; /** The links it was handed over to that have not landed. */ rides: string[]; blockedBy: number[]; /** The copy of a pool item: its date may be an approval's, so it holds beside the links. */ claimed?: true; train?: { project: string; code: string } }
 interface Due { moves: Move[]; landed: { link: string; line: string; at: string }[] }
 
 export interface CarTodosDeps {
@@ -35,7 +35,7 @@ function tasksOf(snapshot: unknown): Task[] {
 	const tasks = isObject(snapshot) && Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
 	return tasks.flatMap((t): Task[] => (isObject(t) && Number.isSafeInteger(t.id) && typeof t.subject === "string" ? [{
 		id: t.id as number, subject: t.subject, status: String(t.status), ...(typeof t.uid === "string" ? { uid: t.uid } : {}),
-		...(typeof t.description === "string" ? { description: t.description } : {}), ...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [], rides: ridingLinks(t), ...trainOf(t.metadata),
+		...(typeof t.description === "string" ? { description: t.description } : {}), ...(isObject(t.metadata) && typeof t.metadata.ticket === "string" ? { ticket: t.metadata.ticket } : {}), waitsOn: isObject(t.metadata) ? linksIn(t.metadata.waitsOn) : [], rides: ridingLinks(t), blockedBy: Array.isArray(t.blockedBy) ? t.blockedBy.filter(Number.isSafeInteger) : [], ...(isObject(t.metadata) && isObject(t.metadata.pool) && { claimed: true as const }), ...trainOf(t.metadata),
 	}] : []));
 }
 /** The train an integrator's `train` todo departs. */
@@ -84,6 +84,11 @@ export function createCarTodos(d: CarTodosDeps) {
 	async function run({ moves, landed }: Due): Promise<void> {
 		const tasks = () => tasksOf(d.snapshot()), free = new Map<number, string>(), notes: string[] = [];
 		const released = (rows: readonly Row[] | undefined, line: string, own?: string) => { for (const r of rows ?? []) if (!own || r.uid !== own) free.set(r.id, line); };
+		/** What waited for this link or its date, whichever came first: the ledger keeps a todo with a date ahead waiting, so the session clears it. */
+		const early = (rows: readonly Cleared[] | undefined, line: string, own?: string) => {
+			const list = tasks(), open = new Set(list.filter((t) => isOpen(t) || t.rides.length).map((t) => t.id));
+			for (const r of rows ?? []) if (!r.waitsOn && r.until && (!own || r.uid !== own) && !free.has(r.id) && list.some((t) => t.id === r.id && !t.claimed && !t.blockedBy.some((id) => open.has(id)))) free.set(r.id, `${line}, before its date (${r.until}): clear its until first`);
+		};
 		for (const move of moves) {
 			const { find } = move, list = tasks(), found = !find ? undefined : "train" in find ? list.find((t) => (isOpen(t) || t.rides.includes(`train:${find.train}`)) && t.train?.project === find.project && t.train.code === find.train) : waitingOn(list, find.link, find.tickets), item = find ? found?.uid : move.item;
 			const tell = (said: MoveReport) => d.call({ cmd: "cars-moved", session: d.me(), move: move.id, said });
@@ -97,6 +102,7 @@ export function createCarTodos(d: CarTodosDeps) {
 			const line = String(move.fields.line ?? "");
 			if (reply.ok) {
 				released(reply.released, line, item);
+				early(reply.cleared, line, item);
 				if (move.late && reply.changed && reply.id !== undefined) notes.push(move.event === "todo:hand-over" ? `#${reply.id} is handed over (${line})` : move.event === "todo:reopen" ? ((stray) => `#${reply.id} is open again (${String(move.fields.reason).slice(0, 200)})${stray ? `, but ${stray}` : ""}`)(item && d.stray?.(item)) : "");
 				// A return older than the present hand-over opens nothing: the notice must not say so.
 				const id = move.event === "todo:reopen" && reply.status === "completed" ? undefined : reply.id;
@@ -110,7 +116,10 @@ export function createCarTodos(d: CarTodosDeps) {
 		for (const { link, line, at } of landed) {
 			if (!tasks().some((t) => linksOf(t).some((l) => sameLink(l, link)))) continue; // a move above has cleared it
 			const reply = await ask(`${link} ${at}`, "todo:settle", { link, line, at });
-			if (reply?.ok) released(reply.released, link.startsWith("car:") ? `${link.slice(0, 13)} ${line}` : line);
+			if (!reply?.ok) continue;
+			const said = link.startsWith("car:") ? `${link.slice(0, 13)} ${line}` : line;
+			released(reply.released, said);
+			early(reply.cleared, said);
 		}
 		say(free, notes.filter(Boolean), tasks());
 	}
