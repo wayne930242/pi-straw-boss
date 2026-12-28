@@ -1,7 +1,7 @@
 import type { ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { boundRuns, childLine } from "../fork.ts";
 import { liveFacts } from "../forkmain.ts";
-import type { Kit } from "../state.ts";
+import { ENTRY, type Kit } from "../state.ts";
 import { ledgerOfBranch, type Snapshot } from "../todo/replay.ts";
 import type { PendingMoves } from "./movejournal.ts";
 import { poolEnabled } from "./store.ts";
@@ -51,23 +51,25 @@ export async function timedMoves(kit: Kit, cwd: string, tasks: Task[], now: numb
 		for (const t of candidates) if (!selected.has(t.id)) reasons.set(t.id, "a dependency would cross the move; resolve it first");
 		const list = waiting(tasks, now);
 		const hint = !ids.length ? undefined : list.keep.length ? list.refusal : list.earliest <= now + 3600000 ? 'sb: A timer is due within one hour. Stay open.' : list.ready.length ? 'sb: Finish ready work first; keep the waits in this conversation.' : `sb: Only long waits remain (${ids.map(id => `#${id}`).join(', ')}). A coordinator can use boss_wrap {park:{until,why,watch?}}. Stay open for boss input, outside replies, unanswered questions in your last message or unclear waits.`;
-		return { reasons, hint, selected };
+		return { reasons, hint, selected, about: [...new Set([...ids, ...list.unclear])] };
 	} catch { return { reasons }; } // A failed eligibility read must not turn a successful todo into an error.
 }
 
-/** The advice last given, and when: every word of it is reread with each later request, so the same one is not repeated within the hour. */
-export interface Said { hint?: string; at: number }
-const SAY_AGAIN_MS = 3_600_000;
+/** Every word of the advice is reread with each later request, so a wait it was given for brings it back no sooner than this. */
+const SAY_AGAIN_MS = 24 * 3_600_000;
 
-/** Remember the transfer before looking up advice for waits still on the list. */
-export async function poolTodoResult(kit: Kit, cwd: string, event: ToolResultEvent, pending: PendingMoves, said: Said) {
+/** Remember the transfer before looking up advice for waits still on the list. The advice comes once for the same waits, and again when another joins them; a standing main (`standing`) keeps its waits, so it gets none. */
+export async function poolTodoResult(kit: Kit, cwd: string, event: ToolResultEvent, pending: PendingMoves, standing: boolean) {
 	const details = event.details as { movePath?: unknown; error?: unknown } | undefined;
 	if (event.input?.action === "move" && event.input.to === "pool" && typeof details?.movePath === "string") pending.add(details.movePath);
 	if (details?.error) return;
-	const now = kit.cfg.now();
+	if (standing) return;
+	const { cfg, pi, s } = kit, now = cfg.now();
 	// Read the ledger, not the display rows in details.partial.
-	const { hint } = await timedMoves(kit, cwd, ledgerOfBranch(kit.s.branch())?.tasks ?? [], now, "result");
-	if (hint && hint === said.hint && now - said.at < SAY_AGAIN_MS) return;
-	Object.assign(said, { hint, at: now });
-	if (hint) return { content: [...event.content, { type: "text" as const, text: hint }], structuredContent: event.structuredContent };
+	const { hint, about = [] } = await timedMoves(kit, cwd, ledgerOfBranch(s.branch())?.tasks ?? [], now, "result");
+	if (!hint) return;
+	const told = Object.fromEntries(Object.entries(s.saved.waitHint ?? {}).filter(([, at]) => now - at < SAY_AGAIN_MS));
+	if (about.every((id) => told[id] !== undefined)) return;
+	pi.appendEntry(ENTRY, { waitHint: (s.saved.waitHint = { ...told, ...Object.fromEntries(about.map((id) => [id, now])) }) }); // in the session file, so a reload keeps it
+	return { content: [...event.content, { type: "text" as const, text: hint }], structuredContent: event.structuredContent };
 }

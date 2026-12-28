@@ -129,18 +129,18 @@ function unanswered(branch: readonly unknown[], automatic: boolean) {
 /** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. */
 export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }) {
 	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted');
-	const links = new Set<string>(), keep: string[] = [], ready: number[] = [];
+	const links = new Set<string>(), keep: string[] = [], unclear: number[] = [], ready: number[] = [];
 	let earliest = Infinity;
 	for (const t of open) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = meta.waitsOn, until = untilOf(meta.until), parsed = parseLinks(on);
 		const timer = on === 'timer' && until !== undefined, delegated = t.id === boss?.todo && typeof on === 'string' && !!on.trim() && !parsed && on !== 'timer';
 		if (until !== undefined && until <= now || on == null && meta.until == null) ready.push(t.id);
-		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && !(checked && on == null)) keep.push(`#${t.id} ${t.subject.slice(0, 80)}`);
+		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && !(checked && on == null)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id));
 		else if (parsed) for (const link of parsed.links) links.add(link);
 		if (until !== undefined) earliest = Math.min(earliest, until);
 	}
 	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer (on a delegated box, within 24 h). A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
-	return { open, keep, ready, earliest, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
+	return { open, keep, unclear, ready, earliest, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
 export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();
 export function reminder(list: ReturnType<typeof waiting>, now: number): string | undefined {
