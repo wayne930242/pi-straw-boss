@@ -78,6 +78,8 @@ export interface CarFile {
 	retained?: Retained;
 	/** The train this car's last ride was on, when it is a retake that rides one tier higher for it. */
 	bumped?: string;
+	/** Earlier receipts of this life, for deployment checks only. */
+	priorTrains?: string[];
 	v: 1; project: string; app: string;
 	car: { tickets: string[]; branch: string; head: string };
 	/** The session id the slip named and the tower's forward confirmed: the one every notice goes to. */
@@ -101,13 +103,13 @@ export function emptyCar(car: { project: string; app: string; tickets: string[];
 }
 
 /** What sb 0.186.0 does not know of a car file: it refuses a file that has one of these, and so lost the car after a rollback. They are kept beside the file wherever that version reads one (the saved copy, carkeep.ts) and left out of the journal. */
-const LATER = ["todo", "then", "handoff", "sent", "bumped"] as const;
+const LATER = ["todo", "then", "handoff", "sent", "bumped", "priorTrains"] as const;
 export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown; notDeployed?: unknown };
 /** A car file as 0.186.0 reads it, and what it does not know of it. */
 export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
-	const { todo, then, handoff, sent, bumped, ...plain } = file, end = endOf(file);
+	const { todo, then, handoff, sent, bumped, priorTrains, ...plain } = file, end = endOf(file);
 	const verified = end?.verified, notDeployed = end?.notDeployed;
-	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
+	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, priorTrains, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
 	return { file: verified === undefined && notDeployed === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, notDeployed: _n, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
 }
 /** A car file with what was kept beside it, unchecked: `validateCarFile` reads the whole. */
@@ -150,11 +152,12 @@ export function addState(file: CarFile, set: { state: CarState; fields: Record<s
 /** What a car file is refused for: its shape, each state's fields, and the order of the states. */
 export function validateCarFile(value: unknown): string[] {
 	if (!isObject(value)) return ["sb: car file must be an object"];
-	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "bumped", "clash", "todo", "then", "handoff", "sent"].includes(k)).map((k) => `sb: car.${k} is not a field`);
+	const out = Object.keys(value).filter((k) => present(value[k]) && !["v", "project", "app", "car", "coordinator", "states", "retained", "effectiveTier", "clash", ...LATER].includes(k)).map((k) => `sb: car.${k} is not a field`);
 	if (value.clash !== undefined && !validClash(value.clash)) out.push('sb: car.clash is not a clash result');
 	if (value.effectiveTier !== undefined && (typeof value.effectiveTier !== "string" || !Object.hasOwn(points, value.effectiveTier))) out.push("sb: car.effectiveTier must be light, medium or heavy");
 	if (value.retained !== undefined && (!isObject(value.retained) || typeof value.retained.head !== "string" || !SHA_RE.test(value.retained.head) || typeof value.retained.tier !== "string" || !Object.hasOwn(points, value.retained.tier))) out.push("sb: car.retained needs the previous head and tier");
 	if (value.bumped !== undefined && !isCode(value.bumped)) out.push("sb: car.bumped must name a train code");
+	if (value.priorTrains !== undefined && !(Array.isArray(value.priorTrains) && value.priorTrains.every(isCode))) out.push("sb: car.priorTrains must list train codes");
 	if (value.todo !== undefined && !isCarTodo(value.todo)) out.push("sb: car.todo must be a todo's uid or none");
 	if (value.then !== undefined && !(Array.isArray(value.then) && value.then.length <= MAX_THEN && value.then.every((s) => text(s, MAX_THEN_CHARS)))) out.push(`sb: car.then must be a list of at most ${MAX_THEN} steps`);
 	if (value.handoff !== undefined && !text(value.handoff, 4096)) out.push('sb: car.handoff must name a saved file or none');

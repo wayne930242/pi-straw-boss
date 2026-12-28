@@ -1,7 +1,7 @@
 // Pool items, claims, idle mains, offers and leases (docs/specs/2026-12-02-todo-pool.md §2, §4, §6). Sessions, server and CLI share these rules without I/O (tests/pure-imports.test.ts).
 import { parkedUntil, queueAt } from './timeblock.ts';
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
-import { itemWaits, type ItemWaits } from './waits.ts';
+import { itemWaits, manualWait, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 import type { PromotionFacts } from './promotion-facts.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -75,7 +75,7 @@ export function claimBlock(it: Item, pool: readonly Item[], now: number, who: st
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return "other";
 	const states = new Map(pool.map((x) => [x.id, x.state]));
 	const reasons = blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) });
-	if (!reasons.length) return;
+	if (!reasons.length) return manualWait(it) ? 'waits' : undefined;
 	if (reasons.some(b => b.kind !== "time" && b.kind !== "after" && b.kind !== "link")) return "other";
 	return reasons.some(b => b.kind === "time") ? "time" : "waits";
 }

@@ -236,5 +236,5 @@ export function startCars(o: StartCars): Cars {
 		if (!read || now - read.at > ROWS_FRESH_MS || now < read.at) read = { at: now, cars: (yards.yards({ trains: [], mains: new Set(), integrators: new Set() })?.projects ?? []).flatMap((p) => p.cars ?? []) };
 		return read.cars.filter((c) => c.coordinator === session || c.integrator === session);
 	};
-	return { archiver, book, notices, todos, handovers: async () => handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), waitDelivery: () => waitDelivery(o.slot, o.client()), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
+	return { archiver, book, notices, todos, handovers: async () => handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), waitDelivery: () => waitDelivery(o.slot, o.client(), o.run), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
 }

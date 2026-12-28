@@ -2,8 +2,8 @@ import { StoreBusy, type WorkRecord } from '@weihung1017/work-store';
 import type { LinkState } from '@weihung1017/work-store/rules';
 import type { Item, Links, PoolTask } from './rule.ts';
 import { readSide, writeSide } from './side.ts';
-import { homeOf, poolDir, storeOf, updateItem } from './store.ts';
-import { copyWaits, itemWaits, waitStarts, waitStates } from './waits.ts';
+import { homeOf, PoolBusy, poolDir, poolKey, storeOf, updateItem } from './store.ts';
+import { APPROVAL, copyWaits, itemWaits, manualWait, sharedWaits, waitFields, waitStarts, waitStates } from './waits.ts';
 import { queueStamp, timeBlocked } from './timeblock.ts';
 
 /** One store snapshot per project per look. A ticket id may name different work in another checkout. */
@@ -17,7 +17,16 @@ export function projectLinks(snapshot?: (project: string) => Links | undefined) 
 }
 
 /** Dispatch checks the latest wait proofs before a holder releases its claim or the tower offers the item. */
-export const dispatchWaiting = (it: Item, now: number) => timeBlocked(it.until, now) || (itemWaits(it).length > 0 && waitStates(it, projectLinks()(it.project)).some(w => w.state !== 'landed'));
+export const dispatchWaiting = (it: Item, now: number) => timeBlocked(it.until, now) || manualWait(it) || (itemWaits(it).length > 0 && waitStates(it, projectLinks()(it.project)).some(w => w.state !== 'landed'));
+
+/** Older records keep the text but lack the shared blocker. Recheck the item under its lock before adding it. */
+export function shareApproval(dir: string, it: Item) {
+	if (it.state !== 'open' || !manualWait(it) || itemWaits(it).includes(APPROVAL)) return it;
+	try {
+		return updateItem(dir, poolKey(it.project).key, it.id, undefined, current =>
+			current.state === 'open' && manualWait(current) ? { ...current, ...waitFields(sharedWaits(current), current.reached) } : undefined);
+	} catch (e) { if (!(e instanceof PoolBusy)) throw e; }
+}
 
 /** Only the watch writer records proofs. Skip a busy or changed waiter rather than publishing a stale notice. */
 export function observeWaits(it: Item, states: ReadonlyMap<string, LinkState>, now: number): Item['reached'] {

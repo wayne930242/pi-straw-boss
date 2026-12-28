@@ -298,6 +298,26 @@ test("a confirmed handoff survives a failed final ledger write without another w
 	assert.deepEqual(f.queued, []);
 });
 
+for (const phase of ["call", "board", "history"] as const) test(`todo help leaves train preflight open: ${phase}`, async () => {
+	const r = rig({ manifest: text, todo: "ledger" }), input = { action: "help", topic: "create" };
+	if (phase === "call") assert.equal(await r.fire("tool_call", { toolName: "todo", input }), undefined);
+	if (phase === "board") await r.fire("tool_result", { toolName: "todo", input, isError: false });
+	if (phase === "history") r.entries.push(
+		{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "todo", id: "h", arguments: input }] } },
+		{ type: "message", message: { role: "toolResult", toolName: "todo", toolCallId: "h", isError: false } },
+	);
+	assert.equal(await r.fire("tool_call", { toolName: "call_tower", input: abort }), undefined);
+});
+
+test("a help call is no proof that another todo result was read-only", async () => {
+	const r = rig({ manifest: text });
+	r.entries.push(
+		{ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "todo", id: "h", arguments: { action: "help" } }] } },
+		{ type: "message", message: { role: "toolResult", toolName: "todo", toolCallId: "different", isError: false } },
+	);
+	assert.match((await r.fire("tool_call", { toolName: "call_tower", input: abort }))?.reason ?? "", /preflight/);
+});
+
 test("a train can declare preflight abort only before its steps and cannot start work once it has", async () => {
 	const r = rig({ manifest: text });
 	const declare = () => r.fire("tool_call", { toolName: "call_tower", input: { ...abort } });

@@ -2,7 +2,7 @@ import type { LinkState } from '@weihung1017/work-store/rules';
 import type { MainCap } from '../capacity.ts';
 import type { Item } from '../pool/rule.ts';
 import type { PoolRound } from '../pool/round.ts';
-import { observeWaits } from '../pool/waitstore.ts';
+import { observeWaits, shareApproval } from '../pool/waitstore.ts';
 import { timeBlocked } from '../pool/timeblock.ts';
 import { itemWaits } from '../pool/waits.ts';
 import type { CarFile } from '../train/cars.ts';
@@ -27,8 +27,9 @@ export async function resolveWaiters(dir: string, caps: readonly MainCap[], item
 	const resolve = waitResolver(dir, caps, items, cars, round, todoFate), lookups = new Map<string, Promise<Fact>>();
 	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map() })));
 	const copies = Map.groupBy(waiters, w => w.uid);
-	for (const item of items) {
-		if (item.state !== 'open' && !(item.state === 'claimed' && item.claim)) continue;
+	for (const row of items) {
+		const item = shareApproval(dir, row);
+		if (!item || (item.state !== 'open' && !(item.state === 'claimed' && item.claim))) continue;
 		const links = itemWaits(item);
 		if (!links.length && item.until === undefined) continue;
 		const session = item.claim?.by ?? (item.posted.by.startsWith('session:') ? item.posted.by.slice(8) : '');

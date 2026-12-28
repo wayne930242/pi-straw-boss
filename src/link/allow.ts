@@ -126,7 +126,8 @@ export function decide(tool: string, input: Record<string, unknown>, senders: Se
 	const bad = pathArgs(input, s).find((p) => pathDenied(p, s));
 	if (bad) return { kind: "refuse", reason: "that path is on the deny list of remote turns" };
 	if (tool === 'call_tower' && input.why === 'help' && Object.keys(input).every(k => k === 'why')) return { kind: 'allow' };
-	if (tool === 'pool' && input.action === 'help' && Object.keys(input).every(k => k === 'action' || (k === 'topic' && typeof input.topic === 'string'))) return { kind: 'allow' };
+	if ((tool === 'pool' || tool === 'team_work') && input.action === 'help' && Object.keys(input).every(k => k === 'action' || (k === 'topic' && typeof input.topic === 'string'))) return { kind: 'allow' };
+	if (['show_doc', 'robot_hand', 'secret_drop'].includes(tool) && input.help === true && Object.keys(input).every(k => k === 'help')) return { kind: 'allow' };
 	if (FREE.has(tool) || (tool === "todo" && input.action !== "import")) return { kind: "allow" };
 	if (tool === "read" || tool === "todo") {
 		if (typeof input.path !== "string") return { kind: "gate" };
