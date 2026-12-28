@@ -1,4 +1,7 @@
 import { join } from "node:path";
+import { listGate, partial } from "../sbcore/client.ts";
+import { paneId } from "../sbcore/ids.ts";
+import { tellOnce } from "../sbcore/recovery.ts";
 import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
@@ -41,7 +44,17 @@ export function createDeadWatch(d: DeadWatchDeps) {
 		busy = true;
 		try {
 			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
-			const served = await d.workspaces();
+			const served = await d.workspaces(), early = new Set<string>();
+			const core = d.run.core;
+			if (core) {
+				const list = await listGate(core.home).optional(() => core.list(1000));
+				if (list && !partial(list)) for (const row of list.sessions) {
+					const ws = row.labels.group;
+					if (!ws || !served.some(s => s.workspace === ws) || row.on_loss !== "restore") continue;
+					if (row.state === "stuck" && !row.resume) early.add(paneId(row.id));
+					tellOnce(d.stateDir, row, "tower", (text, key) => d.notice(ws, text, key));
+				}
+			}
 			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
 			const sessions = await d.sessions();
 			for (const { workspace, checkout } of served) {
@@ -61,7 +74,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				await checkParked(d, found, pending);
 				last.set(workspace, found.filter((r) => !r.record.park && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
-					if (r.record.park) continue;
+					if (r.record.park || early.has(r.record.pane)) continue;
 					if (r.verdict.state === "restoring" && !r.waitingCore && (r.stuck || !d.recovering())) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);

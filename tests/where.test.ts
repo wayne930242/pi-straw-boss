@@ -51,6 +51,16 @@ test("a core id loads the pane factory without exporting a Herdr id", async () =
 		assert.ok(commands.includes("boss")); assert.equal(process.env.HERDR_PANE_ID, undefined);
 	} finally { process.env = saved; process.chdir(cwd); }
 });
+for (const working of [true, false]) test(`core restart tells the main only once if interrupted, working=${working}`, async t => {
+	const f = await fixture(t, fakeCore), world = new World(); t.after(() => world.stopAll());
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"], on_loss: "restore" });
+	const row = f.server.rows.get("session")!; row.pid = process.pid; row.life.restored = working; row.life.losses = [1];
+	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd }, deps: { server: null } });
+	agent.terminalEditor(); agent.file = join(f.cwd, "first.jsonl");
+	for (const reason of ["startup", "reload", "startup"]) await agent.fire("session_start", { reason });
+	assert.equal(agent.sent.filter(m => m.customType === "sb_core_restored" && m.triggerTurn).length, Number(working));
+});
+
 test("only the main labels its file on each core session change", async t => {
 	const f = await fixture(t, fakeCore), world = new World();
 	t.after(() => world.stopAll());

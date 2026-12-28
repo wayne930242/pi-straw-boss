@@ -39,6 +39,9 @@ import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
 import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 
+import { partial } from "./sbcore/client.ts";
+import { tellOnce } from "./sbcore/recovery.ts";
+
 const NUDGE_MS = 15_000;
 const DETECT_MS = 1_000;
 const ADOPT_MS = 2_000;
@@ -70,10 +73,16 @@ export function registerPane(kit: Kit, parent?: Parent) {
 			let delay = 1000;
 			const label = async () => {
 				try {
-					const row = (await core.list(1000)).sessions.find(s => s.id === id);
+					const list = await core.list(1000);
+					if (partial(list)) throw new Error("incomplete core list");
+					const row = list.sessions.find(s => s.id === id);
 					if (mine !== generation || row?.ending || row?.state === "ended") return;
 					if (row?.state !== "running" || !row.pid) throw new Error("launch not yet visible");
 					if (row.pid !== process.pid || basename(row.argv[0]!) !== "pi") return;
+					tellOnce(guiDir, row, "pi", text => {
+						pi.sendMessage({ customType: "sb_core_restored", content: text, display: true }, { triggerTurn: true });
+						return true;
+					});
 					await core.request({ op: "label", id, set: { file } });
 				} catch (error) {
 					if (mine !== generation) return;

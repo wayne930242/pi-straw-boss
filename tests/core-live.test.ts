@@ -182,6 +182,16 @@ test("a broker listing still blocks resume after the program ends", async t => {
 	f.sessions.push({ id: session });
 	assert.equal((await f.rescue())?.block, true);
 });
+for (const first of [true, false]) test(`a core loss reaches the tower once across server restarts, before first message=${first}`, async t => {
+	const f = await fixture(t), notes: string[] = [];
+	if (first) { f.row.state = "stuck"; f.row.resume = null; delete f.row.labels.file; rmSync(f.file); }
+	else { f.row.life.restored = true; f.row.life.losses = [1]; }
+	const sweep = () => createDeadWatch({ ...f.env, root: f.env.sessionsRoot, recovering: () => false, now: Date.now,
+		workspaces: async () => [{ workspace: "wA" }], notice: (_, text) => !!notes.push(text), log: () => {} }).sweep();
+	const back = await f.server.silence(f.row); await sweep(); assert.deepEqual(notes, []); await back();
+	await sweep(); await sweep(); assert.equal(notes.length, 1); assert.match(notes[0]!, first ? /first message|第一則/ : /restored|復原/);
+});
+
 for (const recovering of [true, false]) test(`lost and partial looks never confirm a stuck death; Herdr recovering=${recovering}`, async t => {
 	const f = await fixture(t), notices: string[] = [];
 	let now = Date.now();
