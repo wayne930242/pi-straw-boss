@@ -1318,7 +1318,7 @@ Without one of those prefixes on the first word, `waitsOn` is free text, such as
 - A car, train or pool item that has not ended: its link.
 - A release of an app and environment that already has one on record: `release:<app>/<env>@<version>`.
 
-Only ids, exact names and known apps count, never a guess. What has ended, what sb does not know, a path, the main's own session and the todo's own ticket pass. If the words only mention the thing and something else ends the wait, end them with `only named: <why>`; the reason stays in the wait. The same words are refused twice at most in a session, then they pass and are counted.
+Only ids, exact names and known apps count, never a guess. A name that the words set aside (`不以 …`, `不擋 …`, `tell …`), or that stands in a later step (`; then …`, unless the name begins that step), does not count. A batch is told of all its words at once. What has ended, what sb does not know, a path, the main's own session and the todo's own ticket pass. If the words only mention the thing and something else ends the wait, end them with `only named: <why>`; the reason stays in the wait. The same words are refused twice at most in a session, then they pass and are counted.
 A teammate's session and a tower run get no such answer, and imports, moves and edits of other fields are never refused.
 
 `board_read {only: "capacity"}` counts the open waits in words that name such work as `wordWaits`, for each main and for the device, and the device line says `3 waits in words name work`. Once per wait, the notice about [todos to settle](#wrapping-up-an-idle-main) names an old one with its replacement.
@@ -1326,24 +1326,25 @@ A teammate's session and a tower run get no such answer, and imports, moves and 
 A malformed list on an old todo does not prevent imports, moves, edits to other fields, or completion.
 
 A `car:` link takes 7–40 hex digits. A `train:` link is reached at its first landing; a train that ended and landed nothing is told so and is not reached; `item:` when the pool item is done.
-A `todo:<session8>#<id>` or `todo:<uid>` link is reached when the capacity file records completion. A deleted todo is told as `deleted, not done` and is not reached, unless it had been completed first.
+A `todo:<session8>#<id>` or `todo:<uid>` link is reached when the capacity file records completion. A deleted todo is told as `deleted, not done` and is not reached, unless it had been completed first: a list is often cleared after the work. A pool copy that is given back waits for its item.
 Moving a todo satisfies only the link to its original `todo:<session8>#<id>`.
 If you move it to another session, `todo:<uid>` waits for that session to complete it.
 If sb matches the move to a local pool item, the original UID waits for that item to reach `done`.
 Completing the imported todo counts even if it got a new UID, as does `pool done`.
 When the work is finished but the todo's own gate can never pass, the holder ends an imported item with `pool done {item, why}`: `why` names the commit or `release:<app>/<env>@<version>` and says why the gate cannot pass. The commit has to exist in the item's project on this computer, and the release has to be on record (`pool done` with the `release:` link records it). While a car of that work is sent, waiting, or riding, the item is refused: it ends when the car lands. The item's history keeps the reason, and the todo is handed over to the finished item, so nothing returns to the pool. `tower_memory` refuses a card that tells the boss to drop a pool item.
 Returning the claim or deleting its copy does not count.
-Dropping an item does not satisfy its link. A car landing for a `ticket:` sends a progress notice; only a completed record bound to that ticket or its tomb satisfies the wait. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
+Dropping an item does not satisfy its link, nor that of the todo that was moved into it. A car landing for a `ticket:` sends a progress notice; only a completed record bound to that ticket or its tomb satisfies the wait. A main records `release:<app>/<env>@<version>` with `pool done`; the tower logbook names the reporter, and the release reaches waits on that version or earlier ones in that environment. In prose, a whole token counts only if it matches a known car head (at least seven hex digits) or a known train code. A ticket number alone does not count.
 
 If a car prefix matches two heads, a train code occurs in two projects, or two sessions share the first eight digits of their UUID, sb sends one `ambiguous` notice for the link instead of counting it as reached. Use a longer unique car SHA, the `car:<sha>` of the car you need on the train, or the task's `todo:<uid>` rather than its session prefix. If even the full car head is shared, use a unique train or todo link.
 
 The server checks once a minute and again when its car book changes.
 Each wake goes to the waiter's current successor, or to the tower if that session is offline.
-Moving a todo to a successor keeps its UID and does not repeat the notice.
+One look sends a main at most one message, with one line for each wait. A wait whose links ended together has one line.
+Moving a todo to a successor keeps its UID and does not repeat the notice. If the wait still stands a day after the predecessor heard that it was over, the successor is told once too.
 An older todo without a UID is keyed by its local `#id`; if the move renumbers it, it can receive the notice again.
 The server does not edit the todo.
 
-**A date beside a link** is the latest time to look: the main is told at whichever comes first. When every link lands before `until`, the notice asks it to clear both and take the todo. A pool item, and the todo a claim made of it, keeps waiting for both, since its date may belong to an approval.
+**A date beside a link** is the latest time to look: the main is told at whichever comes first. When every link lands before `until`, the notice asks it to clear both and take the todo. A link that sb only read out of prose ends no date: the words may name more. A pool item, and the todo a claim made of it, keeps waiting for both, since its date may belong to an approval.
 
 **The target's list can be gone.** If no live main has a `todo:` target, sb reads the todo lists of every main it has a record of (`src/server/todoseek.ts`): one that completed the todo and quit, a predecessor that finished it before a handover, a parked main, or a main with more than 64 newer closures. The answer is kept for ten minutes.
 
@@ -1358,12 +1359,11 @@ The reminder follows the owner's handovers and goes to the tower if the current 
 It names the link, not the waiting task, and sb checks only this computer.
 There is no reminder while `until` is in the future, for `release:`, or for an unknown, ambiguous or ended link.
 
-**After the third reminder** sb reminds the owner no more. 24 hours later the waiter is told once, and its project's lead, or the tower without one, is told once too. When no owner is known on this computer, those two notices come at the same age, three days after the first reminder was due. Several waits of one main on the same link share a line.
+**After the third reminder** sb reminds the owner no more. 24 hours later the waiter is told once, and a minute after it its project's lead, or the tower without one. When the todo lists, claims and pool of this computer name no holder, the two notices come at the same age, three days after the first reminder was due, and say what was looked at. Work whose holder has put it off to a date has a holder: nothing is said. Several waits of one main on the same link share a line.
 
-**A wait that nothing can end** is told once to the waiter, with the reason and what is possible: another link, taking the work, or deleting the todo. sb says it after an hour for a todo that no list has or that is open on the list of a closed main, and after a day for a car, train, ticket, item or release of which this computer has no record. A file that does not read is no such answer. The wait stays blocked, and nothing opens by itself. Every case is in the table of [the design](specs/2026-12-29-wait-links.md#5-when-a-wait-can-no-longer-be-met).
+**A wait that nothing can end** is told once to the waiter, with the reason and what is possible. sb says it after an hour for a todo that no list has or that is open on the list of a closed main. For a car, train, ticket, item or release of which this computer has no record it says after a day, also over a handover, that nothing here would tell of its end so far: it may still come, and then ends the wait. A file that does not read is no such answer. The wait stays blocked, and nothing opens by itself. Every case is in the table of [the design](specs/2026-12-29-wait-links.md#5-when-a-wait-can-no-longer-be-met).
 
-**Waits in a circle** never end. A main's call that closes one, by `waitsOn` or by `blockedBy`, is refused with the circle: `your #3 → #7 of main 01a29cc3 → your #3`. It is followed through other mains' todos, pool items, and cars that came back. Two calls at the same moment can still close one, so the look once a minute searches the whole graph (`src/pool/waitcircle.ts`). It tells each main in the circle once, and names to all the same one that cuts: the wait that was set last. A date beside a link in the circle loosens it at that time; the notice says when.
-
+**Waits in a circle** never end. A main's call that closes one, by `waitsOn` or by `blockedBy`, is refused with the circle: `your #3 → #7 of main 01a29cc3 → your #3`. It is followed through other mains' todos, those of parked mains too, pool items, and cars that came back. Taking a link away is never refused. Two calls at the same moment can still close one, so the look once a minute searches the whole graph (`src/pool/waitcircle.ts`). It tells each main in the circle once, and names to all the same one that cuts: of the mains that are awake, the one whose wait was set last. When all are parked, the tower is told. A date beside a link in the circle loosens it at that time; the notice says when.
 
 If several reminders for one owner and link are due in the same check, sb sends one line.
 Each wait gets at most three reminders, at least 24 hours apart from the last successful delivery.
