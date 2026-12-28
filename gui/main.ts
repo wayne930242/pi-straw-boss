@@ -98,7 +98,7 @@ function showAde() {
 		ade = mountAde({ toolsDemo, loadTools: __LIVE__ ? undefined : async () => {
 			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
-		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
+		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, online: core.online, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
 		if (inAde()) focus?.refreshDetails();
 	});

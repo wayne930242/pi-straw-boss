@@ -69,7 +69,7 @@ test("a subagent: conversation, facts, its name, and Dismiss once it has ended; 
 test("plain terminals, projects and the folds", () => {
 	const net = known({ bases: [base("harbor", [unit("billing")])], plain: plains("harbor", 4), away: { room: 1, rows: [put("asleep")], needs: [], closed: [closed("gone")] } });
 	assert.deepEqual(offered(net, "HARBOR"), ["add", "fold", "copy"]);
-	assert.deepEqual(offered(net, "HARBOR", { query: "harbor" }), [], "a project the search does not list has no row at all");
+	assert.deepEqual(offered(net, "HARBOR", { query: "billing" }), ["add", "copy"], "a search has no folds");
 	assert.deepEqual(offered(net, m.ade_terms({ n: "4" })), ["fold"]);
 	const flips = [`t:harbor`, "z:away", "z:closed"];
 	assert.deepEqual(offered(net, "shell 1", { flips }), ["open", "copy"]);

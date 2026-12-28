@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { putFacts, stateOf } from "./adestate.ts";
+import { post } from "./post.ts";
 import { draftOf, joinDraft, liftDraft } from "./composer.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
@@ -18,9 +19,20 @@ const asked = new Map<string, string>();
 const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
 let shown: { id: string; el: HTMLElement; say: HTMLElement; go: HTMLButtonElement } | undefined;
 
+const idOf = (p: Put) => `${p.session}/${p.kind === "closed" ? p.at : p.since}`;
+/** It is on its way: what he pressed has gone, or the server says so. */
+const waking = (p: Put, told = asked.get(idOf(p))) => (told === "" ? !(p.kind === "parked" && p.status === "failed") : p.kind === "parked" && p.status === "wake");
+/** The foot's button is on, and the list's menu offers it. */
+export const canWake = (p: Put, live: boolean) => live && !waking(p);
+/** `board/wake`, from the foot or the menu. A refusal is kept for the foot to say. */
+export function wake(p: Put, text: string, send: (path: string, body: Record<string, unknown>) => Promise<Answer> = post): Promise<Answer> {
+	const id = idOf(p);
+	asked.set(id, "");
+	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((r) => (r.ok || asked.set(id, refusalText(r)), r));
+}
 /** The same element for as long as he is on it, so a snapshot takes neither his words nor the focus. */
 export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: string, body: Record<string, unknown>): Promise<Answer> }): HTMLElement {
-	const id = `${p.session}/${p.kind === "closed" ? p.at : p.since}`;
+	const id = idOf(p);
 	if (shown?.id !== id) {
 		const box = h("textarea", { rows: "1", maxlength: "2000", placeholder: m.board_away_words(), "aria-label": m.board_away_words() }), go = h("button", { type: "button", class: "ask-send" }), say = h("span", null);
 		box.value = draftOf(p.session);
@@ -28,15 +40,15 @@ export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: stri
 		shown = { id, say, go, el: h("span", { class: "ade-wake" }, say, box, go) };
 		go.onclick = () => {
 			const text = box.value.trim(), draw = () => shown?.id === id && wakeFoot(p, d);
-			asked.set(id, "");
+			const sent = wake(p, text, d.post);
 			draw();
-			void d.post("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((r) => (r.ok ? (keep(p.session, ""), box.value = "") : asked.set(id, refusalText(r)), draw()));
+			void sent.then((r) => (r.ok && (keep(p.session, ""), (box.value = "")), draw()));
 		};
 	}
-	const { say, go, el } = shown!, told = asked.get(id), waking = told === "" ? !(p.kind === "parked" && p.status === "failed") : p.kind === "parked" && p.status === "wake";
+	const { say, go, el } = shown!, told = asked.get(id), going = waking(p, told);
 	const put = (on: HTMLElement, text: string) => void (on.textContent !== text && (on.textContent = text));
 	put(say, told || (stateOf(putFacts(p), new Map(), d.at).full ?? ""));
-	put(go, waking ? m.board_waking() : p.kind === "closed" ? m.board_away_again() : m.board_wake());
-	go.disabled = waking || !d.live;
+	put(go, going ? m.board_waking() : p.kind === "closed" ? m.board_away_again() : m.board_wake());
+	go.disabled = going || !d.live;
 	return el;
 }
