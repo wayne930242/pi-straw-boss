@@ -11,7 +11,7 @@ import { asPane, asTabs, marker, tokenLabels, visible } from "./rows.ts";
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
 	self?: string; // full core session id
-	newMains?: boolean; splits?: boolean; pi?: string; shell?: string; herdrSocket?: string;
+	newMains?: boolean; splits?: boolean; pi?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
 	clock?: { elapsed(): number; sleep(ms: number): Promise<void> };
 }
@@ -187,10 +187,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		if (method === "pane.run") {
 			if (!r) throw unsupported("pane.run outside a reservation");
 			// The worker provider has both paths before launch. Never quote or reparse the script as a shell command.
-			const { script, file, text } = p;
-			if (typeof script === "string" && isAbsolute(script) && typeof file === "string" && isAbsolute(file)) await launch(pane, r, { argv: ["/bin/bash", script], file });
-			else if (script === undefined && file === undefined && typeof text === "string") await launch(pane, r, { argv: [options.shell ?? "/bin/sh", "-c", text] });
-			else throw unsupported(method);
+			const { script, file } = p;
+			if (p.text !== undefined || typeof script !== "string" || !isAbsolute(script) || typeof file !== "string" || !isAbsolute(file)) throw unsupported(method);
+			await launch(pane, r, { argv: ["/bin/bash", script], file });
 			return {};
 		}
 		if (method === "pane.restore") {

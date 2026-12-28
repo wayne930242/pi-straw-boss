@@ -36,14 +36,12 @@ async function main(t: TestContext) {
 	await start(host.run, id);
 	return { ...f, ...host, id };
 }
-test("pane.run opens the command once, without typing into a shell or reusing a running pane", async t => {
+test("pane.run refuses text instead of hiding the program behind a shell", async t => {
 	const f = await main(t), writes: string[] = [];
 	const host = f.host(undefined, { ...f.core, request(q, ms) { writes.push(q.op); return f.core.request(q, ms); } });
 	const pane = await herdrOperations(host.run).splitPane(f.id, f.cwd);
-	await host.run(["pane", "run", pane, "echo hey"]);
-	await assert.rejects(host.run(["pane", "run", pane, "again"]), { code: "unsupported" });
-	assert.deepEqual(writes, ["open"]);
-	assert.deepEqual((await f.row(pane)).argv, ["/bin/sh", "-c", "echo hey"]);
+	await assert.rejects(host.run(["pane", "run", pane, "echo hey"]), { code: "unsupported" });
+	assert.deepEqual(writes, []);
 });
 test("a worker's script and file travel together on open, even across a lost reply", async t => {
 	const f = await main(t), pane_id = await herdrOperations(f.run).splitPane(f.id, f.cwd);
