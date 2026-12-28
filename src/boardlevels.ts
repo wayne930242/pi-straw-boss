@@ -74,8 +74,8 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 	const local = board.local?.filter(r => match(r));
 	const remote = board.remote?.map(({ entries, origin, team, device, online, boardSecondsAgo,poolList }) => ({ origin, team, device, online, boardSecondsAgo,...(!input.link.remoteScope() && {pool:poolList??'unknown'}), entries: entries.filter(e => match({ main: e.main, items: e.items }, e.id)) })).filter(p => level === "list" || p.entries.length);
 	if (level === "detail") {
-		// A put-away main, or a tab that closed by itself: what it last said, its todos and its file, for its own workspace and the head.
-		if (!remote?.length && !input.link.remoteScope() && !peer && (!local?.length || local.length === 1 && local[0]!.state === "parked")) {
+		// A put-away main, or a tab that closed by itself: what it last said, its todos and its file, for its own workspace's tower and the head. A plain main reads of it what it reads of a live one: the row.
+		if ((input.readerTower || input.head) && !remote?.length && !input.link.remoteScope() && !peer && (!local?.length || local.length === 1 && local[0]!.state === "parked")) {
 			const who = local?.[0]?.session ?? String(args.name);
 			try {
 				const look = lookAway(dir, who, input.now, input.head ? undefined : input.workspace ?? "");

@@ -128,6 +128,20 @@ test('board_read: counts by default, the list for a project or a name, a look fo
 	const other = await read({ level: 'detail', name: 'main 40' }); assert.match(other.refused!, /belongs to workspace wB/); assert.doesNotMatch(JSON.stringify(other), /the draft is ready/);
 });
 
+test('a plain main reads of a put-away main what it reads of a live one: its row, never its last answer, file or folder', async () => {
+	world = new World(); const w = store(world.stateDir); await world.tower('tower-a', 'wA:t9', 'wA:p9').start(); world.herdr.addTab('wA:t3', 'live');
+	const main = world.agent({ id: 'asking-main', name: 'asking', pane: 'wA:p1', tab: 'wA:t1', ui: true }), live = world.agent({ id: 'live-main', name: 'live one', pane: 'wA:p3', tab: 'wA:t3', ui: true });
+	for (const a of [main, live]) { await a.start(); await a.call('boss_promote'); }
+	live.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'the draft is ready' } } as never);
+	const { cwd } = w.park(1); w.park(2, {}, 'wB', 'web'); w.closed(3);
+	const read = async (name: string) => (await main.tool('board_read', { scope: 'local', level: 'detail', name })).details as { away?: unknown; local?: { main: string }[] };
+	for (const name of ['live one', 'main 1', 'main 2']) {
+		const got = await read(name), text = JSON.stringify(got);
+		assert.equal(got.away, undefined, name); assert.equal(got.local?.[0]?.main, name); assert.doesNotMatch(text, /the draft is ready|\.jsonl/, name); assert.ok(!text.includes(cwd), name);
+	}
+	await assert.rejects(read('main 3'), /No matching main/, 'a tab that ended is no row either');
+});
+
 test('a tower wakes a main of its own workspace with what to do, not one of another; the head wakes any', async () => {
 	world = new World(); const w = store(world.stateDir), tower = world.tower('tower-a', 'wA:t9', 'wA:p9'); await tower.start();
 	const mine = w.park(1), other = w.park(2, {}, 'wB'), wake = (session: string) => tower.tool('boss_revive_main', { action: 'revive', session, reason: 'answer the review' });
