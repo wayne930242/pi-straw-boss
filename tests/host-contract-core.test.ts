@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { normalize } from "node:path";
 import { test, type TestContext } from "node:test";
 import { report } from "../src/herdr.ts";
@@ -13,14 +12,10 @@ import { reachable } from "./value-imports.ts";
 
 coreContract(fakeCore);
 
-test("neither pi nor the server loads the core adapter", () => {
-	const { pi } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { pi: { extensions: string[] } };
-	const roots = ["src/index.ts", "src/server/main.ts", "src/server/cli.ts"].map(normalize);
-	for (const entry of new Set([...roots, ...pi.extensions.map(normalize)])) {
-		const files = reachable(entry);
-		if (roots.includes(entry)) assert.ok(files.size > 3, entry);
-		assert.deepEqual([...files].filter(x => /^src[\\/]sbcore[\\/]/.test(x)), []);
-	}
+test("the host picker owns the adapter, not the light pi entry", () => {
+	const router = normalize("src/sbcore/router.ts");
+	assert.ok(reachable(normalize("src/hostpick.ts")).has(router));
+	assert.ok(!reachable(normalize("src/index.ts"), false).has(router));
 });
 test("generated protocol types match the copied schema", () => {
 	execFileSync(process.execPath, ["scripts/sbcore-types.mjs", "--check"]);

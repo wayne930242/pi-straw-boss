@@ -11,7 +11,7 @@ import { asPane, asTabs, marker, tokenLabels, visible, workerLease, workerLimit 
 interface Base { run: HerdrRun; call: HerdrCall; events: HerdrEvents; api: HerdrApi }
 interface Options {
 	self?: string; // full core session id
-	newMains?: boolean; pi?: string; shell?: string; herdrSocket?: string;
+	newMains?: boolean; splits?: boolean; pi?: string; shell?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
 	clock?: { now(): number; elapsed(): number; sleep(ms: number): Promise<void> };
 }
@@ -207,6 +207,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			return core.request({ op: "restore", id });
 		}
 		if (method === "pane.current" || method === "pane.get") return { pane: row };
+		if (method === "pane.split" && options.splits === false) throw unsupported(method);
 		if (method === "pane.split") return reserve(p.args as string[], row.workspace_id!, row.tab_id);
 		if (method === "pane.layout") {
 			const [width, height] = s.size ?? [120, 40];
@@ -314,5 +315,5 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		});
 		return () => { stop(); unwatch(); };
 	};
-	return { run: Object.assign(run, { core }), call, api, events, get coreRead() { return coreRead; } };
+	return { run: Object.assign(run, { core }), call, api, events, merge, get coreRead() { return coreRead; } };
 }

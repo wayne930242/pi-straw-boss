@@ -1,3 +1,5 @@
+import { fakeCore } from "./fake-core.ts";
+import { coreClient } from "../src/sbcore/client.ts";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -89,6 +91,20 @@ test("loadIntercom with a counting loader: three modules once, the broker starte
 	await mod.connect();
 	assert.deepEqual([...loads].sort(), ["broker/client.ts", "broker/spawn.ts", "config.ts"], "each module loaded once");
 	assert.equal(started, 3);
+});
+
+test("a private server client fills a missing location without losing the client receiver or timeout", async t => {
+	const l = layout(), server = await fakeCore(base);
+	t.after(() => server.close());
+	put(join(base, "agent", "straw-boss", "config.json"), JSON.stringify({ core: { home: base } }));
+	await coreClient(base).request({ op: "open", id: "a", key: "a", cwd: base, argv: ["pi"], labels: { group: "wA" } });
+	class IntercomClient {
+		#pid = server.rows.get("a")!.pid;
+		async listSessions(options: { timeoutMs: number }) { assert.equal(options.timeoutMs, 4321); return [{ id: "s", pid: this.#pid }]; }
+	}
+	const mod = await loadIntercom({ ...l, startBroker: false, tsImport: async () => ({ IntercomClient }) });
+	const sessions = await (await mod.connect()).listSessions({ timeoutMs: 4321 });
+	assert.equal(sessions[0]?.herdrLocation?.paneId, "core:a");
 });
 
 test("a load that fails names the Node version in its one error line", async () => {

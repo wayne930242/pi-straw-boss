@@ -300,7 +300,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const loading = (async () => {
 		const began = now();
 		try {
-			return await (o.intercom ?? (() => loadIntercom({ env, root: o.root ?? packageRoot() })))();
+			return await (o.intercom ?? (() => loadIntercom({ env, stateDir: slot.stateDir, root: o.root ?? packageRoot() })))();
 		} finally {
 			trace("loader", began);
 		}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { hostFor } from "../src/hostpick.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +105,17 @@ export async function fixture<T extends Server>(t: TestContext, serve: (home: st
 export function coreContract(serve: (home: string, client: CoreClient) => Promise<Server>) {
 	const make = (t: TestContext) => fixture(t, serve);
 	contract(make);
+	test("configured host finds a running session, addresses it and keeps its holder out of Herdr", async t => {
+		const f = await make(t), { run } = f.client(), { paneId } = await reserve(run, f.cwd);
+		await start(run, paneId);
+		const row = await f.row(paneId);
+		writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+		const host = hostFor({ stateDir: f.cwd, run: f.h.runFor("") });
+		assert.equal((await panes(host.run)).find(p => p.pane_id === paneId)?.workspace_id, "wA");
+		await report(host.run, "pane", paneId, { xx: "visible" });
+		assert.equal((await f.row(paneId)).pid, row.pid);
+		assert.equal((await host.world()).panes.find(p => p.pane_id === paneId)?.tokens?.xx, "visible");
+	});
 	test("closing a reservation drops it without opening a program", async t => {
 		const f = await make(t), { run } = f.client(), { paneId } = await reserve(run, f.cwd);
 		await report(run, "pane", paneId, { x: "y" });

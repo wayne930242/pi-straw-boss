@@ -1,3 +1,4 @@
+import { localChannel } from "./sbcore/location.ts";
 import { where } from "./where.ts";
 import { isHead, isSub, panes, type Place, place, waitFor, type Workspace } from "./herdr.ts";
 import type { Location } from "./intercom/session.ts";
@@ -15,7 +16,7 @@ export function tabChannels({ pi, cfg, s }: Kit, onEvent: (channel: Channel, eve
 		let mine = channels.get(namespace);
 		if (mine) return mine;
 		if (!NAMESPACE.test(namespace)) throw fatal(`Tab id ${tab} is too long for an intercom namespace (limit 24 characters)`);
-		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = channel; channels.set(namespace, channel); }, onEvent: (event: TabEvent) => mine && onEvent(mine, event) });
+		pi.events.emit(REGISTER, { namespace, ownerEligible: eligible, onReady: (channel: Channel) => { mine = localChannel(channel, run.core); channels.set(namespace, mine); }, onEvent: (event: TabEvent) => mine && onEvent(mine, event) });
 		if (!mine) throw fatal("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 		return mine;
 	};

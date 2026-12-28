@@ -10,7 +10,7 @@ const unavailable = (what: string) => (() => { throw new Error(`${what} is not a
 
 /** The configuration of a pi session, with what only a screen (the clipboard, a browser) uses left unavailable. */
 export function headlessConfig(d: HeadlessDeps, env: NodeJS.ProcessEnv, socket?: string): Config {
-	const { run, world, api, call, watch, events } = hostFor({ ...d, socket });
+	const { run, world, api, call, watch, events } = hostFor({ ...d, env, socket });
 	return {
 		run, world, api, call, watch, events, env, stateDir: d.stateDir,
 		sleep: d.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))), now: d.now ?? Date.now,

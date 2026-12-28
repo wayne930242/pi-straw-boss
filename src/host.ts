@@ -1,3 +1,4 @@
+import { localChannel } from "./sbcore/location.ts";
 import { where } from "./where.ts";
 import { type GuiRecord, readRecord, urlOf } from "./handover.ts";
 import type { Membership } from "./membership.ts";
@@ -27,7 +28,7 @@ export function createHost({ pi, cfg, s, guiDir, tell }: Kit, { connected, ask }
 	const sessions = async () => {
 		if (!s.c && !s.viewer) {
 			const namespace = `straw-boss/view/${Buffer.from(where(cfg.env).paneId!).toString("hex")}`;
-			pi.events.emit(REGISTER, { namespace, ownerEligible: false, onReady: (channel: Channel) => (s.viewer = channel), onEvent: () => {} });
+			pi.events.emit(REGISTER, { namespace, ownerEligible: false, onReady: (channel: Channel) => (s.viewer = localChannel(channel, cfg.run.core)), onEvent: () => {} });
 			if (!s.viewer) throw new Error("pi-intercom is not loaded (Straw Boss needs pi-intercom >= 0.17.1)");
 			await connected(s.viewer);
 		}

@@ -11,6 +11,10 @@ import type { herdrMarkerWriter, herdrMarkerSessionReader } from "./host/marker-
 import type { OrcaProvider } from "./host/orca.ts";
 import { herdrEvents, herdrWatch } from "./server-watch.ts";
 import type { Deps } from "./state.ts";
+import { coreSettings } from "./sbcore/config.ts";
+import { coreClient } from "./sbcore/client.ts";
+import { routeCore } from "./sbcore/router.ts";
+import { paneRows } from "./sbcore/facts.ts";
 import { orcaContext } from "./where.ts";
 
 type Access = Pick<Deps, "run" | "world" | "api" | "call" | "watch" | "events">;
@@ -27,18 +31,27 @@ interface Workers {
 	herdrMarkerSessionReader: typeof herdrMarkerSessionReader;
 }
 
-/** The CLI-only paths stay CLI-only. A core id is recognised but does not yet supply a transport or provider. */
+type Options = Access & Pick<Deps, "env" | "stateDir"> & { socket?: string };
+/** Core is opt-in. The base transport stays intact when there is nothing to route. */
 export function hostFor(d: { workers: Workers }): ReturnType<typeof workerHost>;
 export function hostFor(d: "cli"): typeof herdrRun;
-export function hostFor(d?: Access & { socket?: string }): Required<Access>;
-export function hostFor(d: (Access & { socket?: string }) | { workers: Workers } | "cli" = {}) {
-	if (d === "cli") return herdrRun;
+export function hostFor(d?: Options): Required<Access>;
+export function hostFor(d: Options | { workers: Workers } | "cli" = {}): Required<Access> | ReturnType<typeof workerHost> | typeof herdrRun {
+	if (d === "cli") return coreSettings() ? hostFor({ run: herdrRun }).run : herdrRun;
 	if ("workers" in d) return workerHost(d.workers);
 	const call = d.call ?? herdrCall(d.socket);
-	return {
+	const base = {
 		call, run: d.run ?? socketRun(herdrRun, call), world: worldFor(d, call),
 		api: d.api ?? herdrApi(d.socket), watch: d.watch ?? herdrWatch(d.socket), events: d.events ?? herdrEvents(d.socket),
 	};
+	const settings = coreSettings(d);
+	if (!settings || d.run?.core) return base;
+	const router = routeCore(base, coreClient(settings.home), { self: settings.self, splits: false });
+	const world = d.world ? async (tabsOf?: string) => {
+		const merged = await router.merge(await base.world(tabsOf));
+		return { ...merged, panes: paneRows(merged), tabs: tabsOf ? merged.tabs.filter(t => t.workspace_id === tabsOf) : [] };
+	} : d.run ? worldOf(router.run) : herdrWorld(router.call);
+	return { ...router, watch: base.watch, world };
 }
 
 // Adapted from pi-herdr-agents f1590cb (MIT, Copyright (c) 2026 Giuseppe Rodriguez); see NOTICE.md.
