@@ -204,13 +204,20 @@ export function adoptPlan(stateDir: string | undefined, adopt: string, sender: s
 	return { path: hit!.path, record: hit!.record, id: randomUUID() };
 }
 /** Writes `taken` for the adopter under the record's lock, before its pi starts; the undo takes it back for an open that fails. */
-export function takeForAdopt(plan: { path: string; id: string }): () => void {
+export function takeForAdopt(plan: { path: string; id: string }): (unconfirmed?: string) => void {
 	const at = Date.now();
 	changeCloseout(plan.path, (r) => {
 		if (!r || r.taken) throw new OpenLimitError(`its work was taken already${r?.taken ? ` (${r.taken.how})` : ""}`);
 		writeCloseout(plan.path, { ...r, taken: { how: "adopt", by: plan.id, at } });
 	});
-	return () => { try { changeCloseout(plan.path, (r) => r?.taken?.by === plan.id && writeCloseout(plan.path, { ...r, taken: undefined })); } catch { /* left taken */ } };
+	return pane => {
+		try {
+			changeCloseout(plan.path, r => {
+				if (r?.taken?.by !== plan.id) return;
+				writeCloseout(plan.path, { ...r, taken: pane ? { ...r.taken, failedOpen: { pane, at: Date.now() } } : undefined });
+			});
+		} catch { /* leave taken rather than release a possibly live adopter */ }
+	};
 }
 
 /** Whether a branch holds a task imported from the closed main (`origin.session` its id or its file): an adopter's import is done then, runs with no todo included (SR-F003). */

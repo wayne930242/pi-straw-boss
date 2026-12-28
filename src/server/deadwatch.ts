@@ -46,9 +46,11 @@ export function createDeadWatch(d: DeadWatchDeps) {
 		try {
 			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
 			const served = await d.workspaces(), early = new Set<string>();
-			const core = d.run.core;
+			const core = d.run.core, beforeList = d.now();
+			let present: Set<string> | undefined;
 			if (core) {
 				const list = await listGate(core.home).optional(() => core.list(1000));
+				if (list && !partial(list)) present = new Set(list.sessions.filter(s => s.state !== "ended").map(s => paneId(s.id)));
 				if (list && !partial(list) && d.run.herdr) await keepViews(d.run.herdr, list.sessions).catch(e => d.log("core-view-failed", { why: e.message }));
 				if (list && !partial(list)) for (const row of list.sessions) {
 					const ws = row.labels.group;
@@ -104,7 +106,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			}
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
 			if (d.parking && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.present?.() ? d.parking.deliver : undefined);
-			await closeouts(served);
+			await closeouts(served, failed => !!present && failed.at < beforeList && !present.has(failed.pane) && !sessions.some(s => s.id === failed.by));
 			checks.start(pending);
 		} catch (cause) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
@@ -116,11 +118,19 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	 * A main closed for good (closeout.ts, docs/specs/2026-12-01-straggler-rescue.md §5): each close-out record that is closed (or cut off at `closing` for 2 minutes), not told, not taken and under 24 h old
 	 * becomes one `main_closed` notice on its workspace's queue, marked `told` once the queue took it; while no tower serves the workspace it is tried again each minute, and after 24 h it is `expired`.
 	 */
-	async function closeouts(served: { workspace: string; label?: string }[]): Promise<void> {
+	async function closeouts(served: { workspace: string; label?: string }[], goneAfterFailure: (failed: { pane: string; at: number; by: string }) => boolean): Promise<void> {
 		const records = listCloseouts(d.stateDir);
 		if (!records.length) return;
 		const exists = records.some((c) => !served.some((w) => w.workspace === c.record.main.workspace)) ? await d.existing?.().catch(() => undefined) : undefined;
 		for (const { path, record } of records) {
+			// Only failed launches return to the tower. A successful adopt stays taken even after exit.
+			const taken = record.taken;
+			if (taken?.failedOpen && goneAfterFailure({ ...taken.failedOpen, by: taken.by })) {
+				changeCloseout(path, r => {
+					if (r?.taken?.by === taken.by && r.taken.failedOpen) writeCloseout(path, { ...r, taken: undefined, told: undefined, toldHead: undefined });
+				});
+				continue;
+			}
 			const verdict = due(record, d.now()), home = record.main.workspace;
 			// Its own workspace's tower; else, when Herdr no longer has that workspace, a served one of its label, else the head tower (live-3).
 			const gone = !served.some((w) => w.workspace === home) && exists !== undefined && !exists.has(home);
