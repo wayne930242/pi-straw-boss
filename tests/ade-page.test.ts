@@ -342,7 +342,7 @@ test("on a phone the list comes up from the bottom as a sheet over the bar, the 
 	assert.match(phoned, /\.drawer \{[^}]*translateY\(calc\(\(1 - var\(--dk, 0\)\) \* 100%\)\)/);
 	assert.match(phoned, /\.ade-find \{[^}]*grid-area: 4 \/ 1/);
 	assert.match(phoned, /\.comms-in \{[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/);
-	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-veil, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
+	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });
 
 test("on a phone the queue, the todos and the monitors are one row that says what each holds and opens to them", async (t) => {

@@ -4,6 +4,7 @@ import { sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
+import { psheet, shutSheets } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
@@ -50,10 +51,11 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	menu.onclick = drawer;
 	shell.append(menu, start, plain);
 	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
-	shell.append(phone.veil, phone.sheet, phone.bar); // and on a phone the bar last, where it stands
+	shell.append(phone.sheet, phone.bar); // and on a phone the bar last, where it stands
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
-		const drawn = narrow() && document.querySelector(".drawer");
+		const drawn = narrow() && document.querySelector<HTMLElement>(".drawer");
+		if (drawn) psheet(drawn, { shut: drawer, tab: "list", open: () => drawn.classList.contains("on") });
 		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
 	};
 
@@ -72,6 +74,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
 		phone.close();
 		if (on && panel && !panel.inert) drawer();
+		if (on && !narrow()) shutSheets(); // a dialog opened as a phone's sheet shuts with the phone
 		phoned(list.el);
 		footed(on);
 		if (on && net) show();

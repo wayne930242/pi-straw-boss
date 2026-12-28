@@ -110,14 +110,14 @@ export function sync<T extends { id: string }>(parent: Element, items: T[], make
 			setTimeout(() => el!.classList.remove("enter"), 600);
 		}
 		live.delete(item.id);
-		while (cursor?.classList.contains("leaving")) cursor = cursor.nextElementSibling;
+		while (cursor?.classList.contains("leaving") || cursor?.classList.contains("psheet-veil")) cursor = cursor.nextElementSibling; // a sheet's veil stands beside it (psheet.ts)
 		if (el === cursor) cursor = cursor.nextElementSibling;
 		else parent.insertBefore(el, cursor);
 		fill(el, item);
 	}
 	for (const el of live.values()) {
 		el.classList.add("leaving");
-		setTimeout(() => el.remove(), 400);
+		setTimeout(() => (el.nextElementSibling?.classList.contains("psheet-veil") && el.nextElementSibling.remove(), el.remove()), 400);
 	}
 }
 

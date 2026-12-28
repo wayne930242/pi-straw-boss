@@ -14,7 +14,7 @@ import { m } from "./sentences.ts"; import { inAde } from "./adelimits.ts"; impo
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
-import { placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
+import { psheet } from "./psheet.ts"; import { placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
 import { mountStepSlot } from "./stepslot.ts";
 import { type TrustPost, trustPanel, whereOf } from "./trust.ts";
 import { enterWait, waitDialog } from "./waitcard.ts";
@@ -115,7 +115,7 @@ export function mountPanels(deps: PanelDeps) {
 		text(el, ".tag", a.gone ? m.tag_gone() : ({ waiting: m.tag_question, error: m.tag_error, done: m.tag_finished }[a.mark as "done"] ?? m.tag_update)());
 		text(el, ".queued", queue.length ? m.also_queued({ tally: tally(queue) }) : "");
 		el.querySelector<HTMLElement>(".later")!.hidden = rankOf(a) !== 0; // a finished one is read once opened: nothing to keep for later
-		if (a.trust) return fillTrust(el, a);
+		if (a.trust) return (fillTrust(el, a), psheet(el, { shut: () => {}, aside: () => {} })); // ADE's only dialog: on a phone it is a sheet, put aside and never closed by a swipe
 		if (a.wait) return waitDialog(el, a, deps.label(a.ws), () => el.isConnected && !el.classList.contains("leaving") && (stack.raise(el.dataset.key!), stack.close()), to(unitOf(a)), { away: !can(locate(deps.net?.(), unitOf(a))?.base, "input"), box: Boolean(locate(deps.net?.(), unitOf(a))?.base.box), where: (key) => locate(deps.net?.(), key)?.base.id, secretOpen: () => queue.some((x) => x.key === a.wait?.entry?.card?.from?.key && x.pending?.tool === "secret_drop") });
 		if (!intels.has(a.key)) learn(a);
 		tell(el, a);

@@ -256,8 +256,8 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
 }
 /* What is the phone's alone (adephone.ts): a wider screen has none of it. */
-html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-fold) { display: none; }
-/* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. The list is a sheet that comes up over the bar (drawer.ts), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */
+html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { display: none; }
+/* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. Every panel is a sheet that comes up from the bar (psheet.ts, the end of this block), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */
 @media (max-width: 640px) {
 	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); }
 	html[data-mode="ade"][data-kbd], html[data-mode="ade"]:has(> body[data-route="settings"]) { --ade-bar: 0px; }
@@ -281,19 +281,18 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-to-talk, html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-term { display: none; }
 	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk { display: grid; }
 	/* Lit: what is open. */
-	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden])) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden]), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	/* A pairing request or a turn in the roster waits in the sheet of 更多: a dot says so. */
 	html[data-mode="ade"] body:has(.ade-sheet #lan-wait:not([hidden])) .ade-bar > [data-act="more"]::after, html[data-mode="ade"] body:has(.ade-sheet .roster-need:not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
 	html[data-mode="ade"] body:has(#dossier[hidden]) .ade-bar > [data-act="info"], html[data-mode="ade"] body:has(.comms-head .modes[hidden]) .ade-bar > [data-act="term"] { color: var(--ade-off); }
 
-	/* The list's sheet: up from the bar, 要你處理 first, the search and ＋ under the thumb. Its foot is in 更多. */
+	/* The list: 要你處理 first, the search and ＋ under the thumb. Its foot is in 更多. It slides by the drawer's own measure (drawer.ts). */
 	html[data-mode="ade"] .shell > .ade-list { display: none; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { inset: auto 0; top: calc(var(--vvt, 0px) + var(--ade-h) + 8px); width: 100vw; height: calc(var(--vvh, 100dvh) - var(--ade-h) - 8px - var(--ade-bar)); border: 0; border-radius: 14px 14px 0 0; background: var(--sunken); box-shadow: none; transform: translateY(calc((1 - var(--dk, 0)) * 100%)); }
-	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list) { display: none; }
-	html[data-mode="ade"] .drawer > .ade-list { position: static; box-sizing: border-box; width: 100%; height: 100%; padding: 8px 0; border-radius: inherit; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
-	html[data-mode="ade"] .ade-list::after { display: none; }
-	html[data-mode="ade"] .ade-list::before { position: absolute; top: 6px; left: calc(50% - 22px); width: 44px; height: 4px; margin: 0; border-radius: 2px; background: var(--line); }
-	html[data-mode="ade"] .ade-needs { grid-area: 1 / 1; max-height: calc(var(--vvh, 100dvh) * 0.45); margin: 10px 12px 0; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .drawer { transform: translateY(calc((1 - var(--dk, 0)) * 100%)); }
+	html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list, .psheet-grab) { display: none; }
+	html[data-mode="ade"] .drawer > .ade-list { position: static; flex: 1; min-height: 0; width: 100%; padding: 0 0 8px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+	html[data-mode="ade"] .ade-list::after, html[data-mode="ade"] .ade-list::before { display: none; }
+	html[data-mode="ade"] .ade-needs { grid-area: 1 / 1; max-height: calc(var(--vvh, 100dvh) * 0.45); margin: 4px 12px 0; }
 	html[data-mode="ade"] .ade-rows { grid-area: 2 / 1; padding: 0 12px; }
 	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
 	html[data-mode="ade"] .ade-find { grid-area: 4 / 1; padding: 8px 12px 0; }
@@ -315,9 +314,8 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn { width: 44px; }
 
 	/* The sheet of 更多: the agent's commands, then what concerns all of ADE. */
-	html[data-mode="ade"] .ade-veil { display: block; position: fixed; z-index: 29; inset: 0; background: var(--scrim); }
-	html[data-mode="ade"] .ade-sheet { display: flex; flex-direction: column; box-sizing: border-box; position: fixed; z-index: 30; inset: auto 0 var(--ade-bar); max-height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); padding: 4px 8px 8px; overflow-y: auto; overscroll-behavior: contain; border-radius: 14px 14px 0 0; background: var(--sunken); }
-	html[data-mode="ade"] :is(.ade-sheet, .ade-veil)[hidden], html[data-mode="ade"] .ade-sheet [hidden] { display: none; }
+	html[data-mode="ade"] .ade-sheet { display: flex; flex-direction: column; padding: 0 8px 8px; }
+	html[data-mode="ade"] .ade-sheet[hidden], html[data-mode="ade"] .ade-sheet [hidden] { display: none; }
 	html[data-mode="ade"] .ade-sheet > * { flex: none; }
 	html[data-mode="ade"] .ade-sheet header { display: flex; align-items: center; justify-content: space-between; padding-left: 8px; }
 	html[data-mode="ade"] .ade-sheet h2 { margin: 0; color: var(--text); font: 600 17px var(--sans); text-shadow: none; }
@@ -364,9 +362,8 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
 	html[data-mode="ade"] .comms-in { height: calc(var(--vvh, 100dvh) - var(--ade-bar)); }
 	html[data-mode="ade"] :is(.ade-start, .ade-plain) { bottom: var(--ade-bar); }
-	html[data-mode="ade"] .dock { bottom: calc(var(--ade-bar) + 10px); }
-	html[data-mode="ade"] .tcard { margin-bottom: -10px; padding-bottom: 14px; } /* the bar keeps clear of the home indicator */
-	html[data-mode="ade"] .cmd-list { bottom: var(--ade-bar); }
+	html[data-mode="ade"] .dock { display: contents; } /* its cards are sheets of their own */
+	html[data-mode="ade"] .tcard { padding-bottom: 14px; }
 
 	/* The terminal: fitted to the width (mirror.ts), two rows of keys, the rest under 更多按鍵 (keypad.ts). */
 	html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root) { display: none; }
@@ -380,16 +377,39 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-veil, .ade-next, .ade-rows-
 	html[data-mode="ade"] .term-root .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
 	html[data-mode="ade"] .term-root .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
 
-	html[data-mode="ade"] .dossier.full { inset: 0; z-index: 32; width: auto; padding-top: max(16px, env(safe-area-inset-top)); }
+	html[data-mode="ade"] .dossier.full { display: flex; flex-direction: column; padding: 0 16px 16px; }
+	html[data-mode="ade"] .dossier.full > :is(.dossier-in, .loaded) { flex: 1 0 auto; min-height: 0; }
 	html[data-mode="ade"] .dossier-in .load-open { min-height: 44px; }
 	html[data-mode="ade"] .dossier.full .d-x { width: 44px; height: 44px; }
-	html[data-mode="ade"] .dossier.full[data-doc] { z-index: 32; inset: var(--vvt, 0px) 0 auto; width: auto; height: var(--vvh, 100dvh); padding-top: env(safe-area-inset-top); } /* what the keyboard leaves */
+	html[data-mode="ade"] .dossier.full[data-doc] { padding: 0; }
+	html[data-mode="ade"] .d-view { min-height: 0; }
 	html[data-mode="ade"] .ds-bar button { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
 	html[data-mode="ade"] .d-view > .doc-tile { padding: 0 16px max(16px, env(safe-area-inset-bottom)); }
 	html[data-mode="ade"] .ade-act, html[data-mode="ade"] .ade-first, html[data-mode="ade"] .connect-retry { min-height: 44px; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { z-index: 32; inset: 0; padding: 8px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { flex-direction: column; gap: 8px; padding: 0 8px 8px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .tiles > .tile { flex: 1 1 0; height: auto; min-height: 0; }
 	html[data-mode="ade"] .dossier .token { min-height: 44px; }
+
+	/* One phone sheet (psheet.ts): every panel comes up from the bar and never covers it, stands under the header at the highest, and wears one grabber over one veil. A panel keeps its content and header. */
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet { position: fixed; z-index: 30; inset: auto 0 var(--ade-bar); box-sizing: border-box; width: auto; min-width: 0; max-width: none; height: auto; min-height: 0; max-height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); margin: 0; padding-top: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 14px 14px 0 0; outline: 0; background: var(--sunken); box-shadow: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet:is(.drawer, .dossier, .tiles) { height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); }
+	html[data-mode="ade"] .drawer-veil { display: none; }
+	html[data-mode="ade"] .cmd-list { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+	/* The grabber: 44 px to press, over 28 px of room, and it stays where the sheet scrolls. */
+	html[data-mode="ade"] .psheet > .psheet-grab { display: block !important; flex: none; order: -1; position: sticky; z-index: 2; top: 0; box-sizing: border-box; justify-self: stretch; width: 100%; height: 44px; margin: 0 0 -16px; padding: 0; border: 0; background: linear-gradient(var(--dim) 0 0) 50% 10px / 44px 4px no-repeat, linear-gradient(var(--sunken) 0 0) top / 100% 24px no-repeat; cursor: pointer; touch-action: none; }
+	/* Put aside: one line under the header, the bar and the message box free of it. */
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: var(--ade-h) 0 auto; height: auto; padding-block: 0; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] > :not(.psheet-grab) { display: none; }
+	html[data-mode="ade"] .psheet[data-aside] > .psheet-grab { margin: 0; overflow: hidden; background: none; color: var(--text); font: 600 14px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+	/* A header's notices hang by their button (render.ts `hang`), which a sheet does not. */
+	html[data-mode="ade"] .psheet[popover] { top: auto !important; left: 0 !important; }
+	html[data-mode="ade"] .psheet-veil { position: fixed; z-index: 29; inset: 0 0 var(--ade-bar); background: var(--scrim); }
+	html[data-mode="ade"] :is(.drawer.on, :is(.ade-sheet, .cmd-list, .tcard, .dialog):not([hidden], [data-aside]), .dossier.full, dialog[open]:not([data-aside]), [popover]:popover-open) + .psheet-veil, html[data-mode="ade"] .tiles:has(.tile) + .psheet-veil, html[data-mode="ade"] .target-veil > .psheet-veil { display: block !important; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .tiles.psheet.psheet:not(:has(.tile)) { display: none; }
+	html[data-mode="ade"] .target-veil { inset: 0 0 var(--ade-bar); padding: 0; background: none; }
+	/* With the keyboard up the bar is gone, and a sheet ends at the keyboard. */
+	html[data-mode="ade"][data-kbd] body:not([data-route="settings"]) .psheet.psheet:not([data-aside]), html[data-mode="ade"][data-kbd] .psheet-veil { bottom: calc(100% - var(--vvt, 0px) - var(--vvh, 100dvh)); }
 }
 }
 }

@@ -3,10 +3,11 @@ import type { Line } from "./adelist.ts";
 import { drawIcon, STATES } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h } from "./dom.ts";
+import { psheet, shutSheets } from "./psheet.ts";
 import { aim, html } from "./render.ts";
 import { m } from "./sentences.ts";
 
-// ADE on a phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands within the thumb's reach. A bar at the bottom (清單, 終端機, 資訊, 更多), the sheet that 更多 brings up, and
+// ADE on a phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands within the thumb's reach. A bar at the bottom (清單, 終端機, 資訊, 更多), the sheet that 更多 brings up (a phone sheet, as every panel is: psheet.ts), and
 // 看下一位 over the message box. Each button presses what the page has already (the drawer, the header's two buttons, the composer's commands), so there is one behaviour and two places to press it. ade.css lays all of it out,
 // and hides it on a wider screen.
 
@@ -32,18 +33,16 @@ export function mountPhone(shell: HTMLElement) {
 
 	const title = h("h2", null), shutter = h("button", { type: "button", class: "x" }, "×"), own = h("h3", null), commands = h("div", { class: "ade-cmds" }), whole = h("h3", null);
 	const fresh = h("button", { type: "button", class: "ade-item ade-new" }), acts = h("div", { class: "ade-acts" }, fresh);
-	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), own, commands, whole, acts), veil = h("div", { class: "ade-veil" });
-	box.hidden = veil.hidden = true;
+	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), own, commands, whole, acts);
+	box.hidden = true;
 	const step = phoneSheet(() => close()); // Back shuts it
 	/** Shuts the sheet; false when it was shut. */
 	function close(): boolean {
 		if (box.hidden) return false;
-		box.hidden = veil.hidden = true;
+		box.hidden = true;
 		step(false);
 		return true;
 	}
-	/** The list's sheet (drawer.ts), shut where it is open. */
-	const shutList = () => void (document.querySelector(".drawer.on") && document.dispatchEvent(new Event("sb-drawer")));
 	/** The header's Terminal switch, where the agent on the page has a terminal. */
 	const terminal = () => shell.querySelector<HTMLElement>('.comms-head [data-mode="term"]');
 	const toTerminal = () => {
@@ -78,14 +77,15 @@ export function mountPhone(shell: HTMLElement) {
 		// 新增智慧體 opens what the list's ＋ opens (adelist.ts `opener`).
 		const add = shell.querySelector<HTMLElement>(".ade-add") ?? document.querySelector<HTMLElement>(".ade-add");
 		for (const name of ["open", "ws"] as const) add?.dataset[name] === undefined ? delete fresh.dataset[name] : (fresh.dataset[name] = add.dataset[name]);
-		box.hidden = veil.hidden = false;
+		box.hidden = false;
 		step(true);
 	}
-	list.onclick = () => (close(), document.dispatchEvent(new Event("sb-drawer")));
-	term.onclick = () => (close(), shutList(), toTerminal());
-	info.onclick = () => (close(), shutList(), shell.querySelector<HTMLElement>(".head-info")?.click());
-	more.onclick = () => (close() ? undefined : (shutList(), open()));
-	shutter.onclick = veil.onclick = () => void close();
+	// A press on the bar shuts what is open and does its own thing; the button of what was open only shuts it.
+	list.onclick = () => void (shutSheets().has("list") || document.dispatchEvent(new Event("sb-drawer")));
+	term.onclick = () => (shutSheets(), toTerminal());
+	info.onclick = () => void (shutSheets().has("info") || shell.querySelector<HTMLElement>(".head-info")?.click());
+	more.onclick = () => void (shutSheets().has("more") || open());
+	shutter.onclick = () => void close();
 	// What leads elsewhere shuts the sheet behind it; the header's notices open over it.
 	box.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], #roster-open, #lan-wait, #yard-loose") && close());
 	document.addEventListener("click", (e) => (e.target as Element | null)?.closest?.("#link-alerts-pop a[data-route]") && close());
@@ -102,12 +102,19 @@ export function mountPhone(shell: HTMLElement) {
 	for (const pop of shell.querySelectorAll<HTMLElement>("#done-pop, #link-alerts-pop")) {
 		const shown = phoneSheet(() => pop.hidePopover());
 		pop.addEventListener("toggle", (e) => shown((e as ToggleEvent).newState === "open"));
+		psheet(pop, { shut: () => pop.hidePopover(), tab: "more" });
 	}
+	// The facts of an agent with what it shows, and a form or a terminal: each shuts by its own ×.
+	const facts = shell.querySelector<HTMLElement>("#dossier"), tiles = shell.querySelector<HTMLElement>("#tiles");
+	if (facts) psheet(facts, { shut: () => facts.querySelector<HTMLElement>(".d-x")?.click(), tab: "info", open: () => facts.classList.contains("full") });
+	if (tiles) psheet(tiles, { shut: () => tiles.querySelector<HTMLElement>(".tile.active > header > .x")?.click(), tab: "more", open: () => Boolean(tiles.querySelector(".tile")) });
 	const view = shell.querySelector("#session-view");
 	if (view) new MutationObserver(place).observe(view, { childList: true });
 
+	psheet(box, { shut: close, tab: "more", open: () => !box.hidden });
+
 	return {
-		bar, sheet: box, veil, acts, more, close,
+		bar, sheet: box, acts, more, close,
 		/** The words, which the language and the theme can change while the page stands, and what has nothing to show: a plain terminal, or no agent. */
 		draw(on: boolean, over: boolean) {
 			bar.hidden = !on;
