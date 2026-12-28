@@ -157,7 +157,7 @@ No pi-herdr-agents change was made.
 |---|---|
 | Two towers revive one file | the record's workspace only; the opener queue; the cross-process lock; once per death |
 | A revive races a Herdr restore or a manual `pi --session` | `restoring`, two looks, the checks before and after the start; the other pi keeps the file |
-| The boss closed the tab on purpose | not acted on by code: a run decides, and its handoff note says why; a revived main can be closed again. The exception of §12 cannot tell this close from a crash either |
+| The boss closed the tab on purpose | not acted on by code: a run decides, and its handoff note says why; a revived main can be closed again. The exception of §12 leaves it alone too: the main's pane is gone |
 | Crash loop | §5 |
 | A forged role record (a same-user process can write `roles/`) | the record is a claim, checked against the file, its header, its sidecar, its cwd, the workspace, and the live panes; a same-user process can already run `pi --session` itself |
 | Remote turns | ally runs get neither the tool, the event, nor the brief section; link-opened mains are refused, for a revive and for a handover; `main_died` never leaves the computer; the handoff and the pickup carry code text and framed child text only. A pi tower's `boss_revive_main` in a teammate's turn passes its `remoteOrigin`, and the handoff frames the reason as that peer's words (`<<<…>>>`), not the tower's (RVR-F011) |
@@ -221,7 +221,7 @@ This is the one exception to D1. Every other death stays a tower run's decision.
 
 **The question.** For each main or train the sweep finds `dead`, `src/server/monitorwake.ts` asks `pendingMonitorWakes(sessionId)` of `pi-todo-monitor/api`, once a sweep at most. The answer lists the monitors that ended, timed out or lost their runner and whose `onDone` or `onSignal` wake has not reached the session. The function only reads. The server looks for the package beside sb and then in the agent folder, and it loads only a copy that has the function, so an update is picked up without a server restart.
 
-**The reopen.** The revive goes through the workspace's own opener, with its queue, its lock and every check of §4 and §5. The request names the death the sweep saw. The opener refuses it if the main is in any other state by then, before the new tab and again just before pi starts. The reopened main's handoff names the monitor, says that the result comes in a message of its own, and does not ask it to start its monitors and loops again, since pi-todo-monitor kept them. The tower gets one `main_reopened` notice: which main, which monitor, and that sb did it.
+**The reopen.** The revive goes through the workspace's own opener, with its queue, its lock and every check of §4 and §5. The request names the death the sweep saw. The opener refuses it if the main is in any other state by then, at its first look and again just before the new tab. The reopened main's handoff names the monitor, says that the result comes in a message of its own, and does not ask it to start its monitors and loops again, since pi-todo-monitor kept them. The tower gets one `main_reopened` notice: which main, which monitor, and that sb did it.
 
 | Case | What happens |
 |---|---|
@@ -230,15 +230,16 @@ This is the one exception to D1. Every other death stays a tower run's decision.
 | The monitor still runs, or has neither `onDone` nor `onSignal` | the plain `main_died`; a running one is asked about again at each sweep |
 | pi-todo-monitor is missing, has no such function, or answers `"unknown"` | the plain `main_died` |
 | Live anywhere, wrapped, closed for good (also when the close was cut off), parked, handed over, rotated, quit, or dead for over 24 h | never reopened, and pi-todo-monitor is not asked |
+| Its pane or tab was closed in Herdr, or its pane now has another terminal | the same: the plain `main_died`, and a run decides |
 | Herdr's recovery window, or only one look so far | waits |
 | Revived twice in 24 h, or refused by the opener for any other reason | `main_died` at the next look, with the waiting result and the reason, once; nothing if the main is back by then |
 | The reopen failed after its tab was made | the same notice at once; no second try for 24 h (RVR-F003) |
 | Died within 10 minutes of its last revive | not reopened; the same notice, once per result |
+| A second monitor ends after the tower was told of the first | the opener is asked again, and a refusal is told once more |
 | A tower run revives it at the same moment | one of the two opens it; the other is refused by the lock or finds it live, and the tower gets no notice of that |
 | A train | as a main, under the rules a train's revive has already (§4) |
-| Its pane or tab was closed in Herdr | reopened: the table of §2 cannot tell it from a crash (§1) |
 
-The last case is the known cost. Someone who closes a tab in Herdr to end a main gets it back once its monitor ends. `/boss close` and `/quit` say it properly: the first forgets the record, the second marks it, and both stop the monitors.
+**A closed pane.** The table of §2 reads a pane closed in Herdr and a crash as the same `dead`, but the pane tells them apart. pi runs in the pane's own shell, so a crash or a `kill -9` leaves the pane, and a close in Herdr takes it along. `gatherDead` compares the record's pane, tab and terminal with Herdr's list, and only a main whose pane still stands is reopened here. Subagents have the same rule (`src/childdead.ts`). A pane that is gone for any other reason is also left to a run.
 
 **Cost.** Nothing while no main is dead. One question per dead main and sweep, which waits 200 ms at most for a lock.
 

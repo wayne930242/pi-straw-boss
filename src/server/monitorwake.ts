@@ -95,10 +95,9 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 		async look(workspace: string, row: DeadRow, ledger: Ledger, loop: boolean): Promise<boolean> {
 			if (!d.results || !d.reopen) return false;
 			if (opening.has(row.file)) return true;
-			// Its work is done, or it was cut off while it closed for good: never reopened, so nothing is asked.
+			// Its work is done, its pane was closed (as childdead.ts: a crash leaves the pane), or it was cut off while it closed for good: never reopened, so nothing is asked.
 			const closed = readCloseout(closeoutPath(d.stateDir, row.file));
-			if (row.record.wrapped || (closed && closed.taken?.how !== "reopen")) return false;
-			if (ledger.detections.some((x) => x.key === row.key && x.results)) return true;
+			if (row.record.wrapped || !row.stands || (closed && closed.taken?.how !== "reopen")) return false;
 			const found = (await d.results(row.session).catch(() => undefined)) ?? [], now = d.now();
 			// pi-todo-monitor's own rule: just after the computer wakes, a live runner reads as lost until its next heartbeat.
 			const before = lost.get(row.file), missing = new Map(found.filter((r) => r.ended === "lost").map((r) => [r.waitId, before?.get(r.waitId) ?? now]));
@@ -107,7 +106,7 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 			if (!found.length) return false;
 			const results = found.filter((r) => r.ended !== "lost" || now - missing.get(r.waitId)! >= CONFIRM_MS);
 			if (!results.length) return true;
-			if (results.every((r) => ledger.detections.some((x) => x.results?.includes(r.waitId)))) return false; // told at an earlier death of this session
+			if (results.every((r) => ledger.detections.some((x) => x.results?.includes(r.waitId)))) return false; // told already, at this death or an earlier one
 			const no = refused.get(row.file), why = loop ? "it died within 10 minutes of its last revive" : no && no.key === row.key ? no.why : undefined;
 			refused.delete(row.file);
 			if (why) tell(workspace, row, results, why);

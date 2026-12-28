@@ -20,14 +20,15 @@ import { readQueue } from "../src/server/towerstore.ts";
 const DEAD = "d1ad0000-0000-4000-8000-000000000001", MIN = 61_000;
 const ended = (over: Partial<MonitorResult> = {}): MonitorResult => ({ waitId: "monitor:one", monitorId: "3", description: "unit tests", ended: "error", exitCode: 2, at: Date.parse("2026-12-28T13:00:00Z"), ...over });
 
-/** What a crash of a main leaves in `sessions`: its session file and its role record, with no pane and nobody listed. */
-function crashed(o: { stateDir: string; sessions: string; checkout: string; now: number; id?: string; name?: string; ageMs?: number; record?: Record<string, unknown> }) {
+/** What a crash of a main leaves: its session file, its role record, and its pane at the shell pi ran in. Nobody is listed. */
+function crashed(o: { herdr: FakeHerdr; stateDir: string; sessions: string; checkout: string; now: number; id?: string; name?: string; ageMs?: number; record?: Record<string, unknown> }) {
 	const id = o.id ?? DEAD, dir = join(o.sessions, "--alpha--"), file = join(dir, `2026-12-28T00-14-00-000Z_${id}.jsonl`), at = o.now - (o.ageMs ?? 600_000);
 	mkdirSync(dir, { recursive: true });
 	mkdirSync(join(o.stateDir, "roles"), { recursive: true });
 	writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id, cwd: o.checkout })}\n${JSON.stringify({ type: "session_info", name: o.name ?? "api main" })}\n`);
 	utimesSync(file, at / 1000, at / 1000);
-	writeFileSync(recordPath(o.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", file, at, ...o.record }));
+	const { terminal_id: terminal } = o.herdr.addPane("wA:p40", "wA:t40", "shell");
+	writeFileSync(recordPath(o.stateDir, file), JSON.stringify({ role: "main", pane: "wA:p40", tab: "wA:t40", workspace: "wA", terminal, file, at, ...o.record }));
 	return file;
 }
 
@@ -53,7 +54,7 @@ function sweeps() {
 	const sweep = async () => { await watch.sweep(); await watch.settled(); assert.ok(!logs.includes("dead-sweep-failed"), logs.join()); };
 	return Object.assign(w, {
 		stateDir, herdr, notices, asked, reopened, sweep, watch, logs,
-		crash: (o: Partial<Parameters<typeof crashed>[0]> = {}) => crashed({ stateDir, sessions, checkout, now: w.now, ...o }),
+		crash: (o: Partial<Parameters<typeof crashed>[0]> = {}) => crashed({ herdr, stateDir, sessions, checkout, now: w.now, ...o }),
 		/** The two looks a minute apart that confirm a death. */
 		confirm: async () => { await sweep(); w.now += MIN; await sweep(); },
 	});
@@ -93,6 +94,8 @@ test("a monitor that ends hours after the death: today's main_died first, the re
 	assert.deepEqual(w.notices.map((n) => n.text.split(":")[0]), ["main_died", "main_reopened"]);
 });
 
+/** Herdr closes the dead main's tab: no shutdown runs, and its pane is gone. */
+const closeTab = (herdr: FakeHerdr) => void (herdr.panes = herdr.panes.filter((p) => p.tab_id !== "wA:t40"));
 const NEVER: Record<string, (w: ReturnType<typeof sweeps>) => void> = {
 	"a pane runs it": (w) => void (w.herdr.addPane("wA:p50", "wA:t50", "pi").agent_session = { value: w.crash() }),
 	"the broker lists it, in whatever workspace": (w) => void (w.crash(), (w.listed = [{ id: DEAD }])),
@@ -106,6 +109,9 @@ const NEVER: Record<string, (w: ReturnType<typeof sweeps>) => void> = {
 	"it quit": (w) => void w.crash({ record: { ended: { at: w.now - 700_000, reason: "quit" } } }),
 	"it died a day ago": (w) => void w.crash({ ageMs: 25 * 3600_000 }),
 	"Herdr restores its panes": (w) => void (w.crash(), (w.recovering = true)),
+	"its tab was closed in Herdr": (w) => (w.crash(), closeTab(w.herdr)),
+	"a new terminal has its pane id": (w) => void w.crash({ record: { terminal: "term_before" } }),
+	"its pane is in another tab": (w) => void w.crash({ record: { tab: "wA:t41" } }),
 	"it is a subagent's file": (w) => writeFileSync(`${w.crash()}.pi-herdr-subagent-policy.json`, "{}"),
 };
 for (const [why, leave] of Object.entries(NEVER)) test(`never reopened, and not even asked about: ${why}`, async () => {
@@ -154,6 +160,19 @@ test("a refusal by the opener: the next look tells the tower once, with the wait
 		assert.equal(w.notices.length, 1);
 		assert.match(w.notices[0]!.text, /^main_died: main "api main" .*boss_revive_main .* A result waits for it: monitor #3 "unit tests" ended with an error \(exit 2\) at .*\. sb did not reopen it by itself: it was revived 2 times in the last 24 h \(the limit is 2\)\.$/);
 	}
+});
+
+test("a second monitor that ends after the tower was told of the first: asked of the opener again, and told once too", async () => {
+	const w = sweeps();
+	w.open = async () => { throw new ReviveRefused("its sender already has an opened main"); };
+	w.crash();
+	await w.confirm();
+	for (let i = 0; i < 3; i++) (w.now += MIN, await w.sweep());
+	assert.deepEqual([w.reopened.length, w.notices.length], [1, 1]);
+	w.results = async () => [ended(), ended({ waitId: "monitor:two", monitorId: "4", description: "the build" })];
+	for (let i = 0; i < 4; i++) (w.now += MIN, await w.sweep());
+	assert.deepEqual([w.reopened.length, w.notices.length], [2, 2]);
+	assert.match(w.notices[1]!.text, /monitor #4 "the build".* sb did not reopen it by itself: its sender already has an opened main\.$/);
 });
 
 test("a reopen that fails is told at once, and the death the closed pi leaves behind is not told again", async () => {
@@ -297,8 +316,9 @@ async function finders(o: { record?: Record<string, unknown> } = {}) {
 	world.herdr.addPane("wA:p7", "wA:t7");
 	const env = { PI_CODING_AGENT_DIR: agentDir }, run = world.agent({ id: "tower-wA", name: "tower · wA", pane: "wA:p7", tab: "wA:t7", env: { STRAW_BOSS_ROLE: "tower", ...env } });
 	await run.start();
-	const file = crashed({ stateDir: world.stateDir, sessions, checkout, now: Date.now(), ...o });
+	const file = crashed({ herdr: world.herdr, stateDir: world.stateDir, sessions, checkout, now: Date.now(), ...o });
 	const started: string[][] = [], sent: string[] = [], notices: string[] = [];
+	const requests: ReviveRequest[] = [], hold: { before?: () => void; between?: () => void } = {};
 	let skew = 0;
 	world.herdr.onAgentStart = (pane, args) => {
 		started.push(args);
@@ -309,8 +329,8 @@ async function finders(o: { record?: Record<string, unknown> } = {}) {
 	const open = opener({
 		run: world.herdr.runFor("wA:p7"), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 2))), workspaceId: "wA", cwd: checkout, sessions: () => world.broker.sessionList() as never,
 		send: async (_to, message) => (sent.push(message), { status: "sent" }), tower: () => ({ id: "sb-tower-wa", name: "tower · Alpha" }), stateDir: world.stateDir, sessionsRoot: sessions,
+		integrationOff: () => (hold.between?.(), false), // read after the opener's first look and before its second
 	} satisfies OpenerEnv);
-	const requests: ReviveRequest[] = [], hold: { before?: () => void } = {};
 	const watch = createDeadWatch({
 		stateDir: world.stateDir, run: world.herdr.runFor("none"), now: () => Date.now() + skew, sessions: () => world.broker.sessionList() as never, root: sessions, recovering: () => false,
 		workspaces: async () => [{ workspace: "wA", checkout }], notice: (_ws, text) => !!notices.push(text), log: (event, facts) => { if (event === "dead-sweep-failed") assert.fail(String(facts.why)); },
@@ -363,15 +383,18 @@ test("the opener refuses, and opens nothing, when the third reopen of a day is a
 		"twice revived in 24 h": [/revived 2 times in the last 24 h \(the limit is 2\)/, (file) => void updateLedger(world.stateDir, file, Date.now(), (l) => void l.attempts.push(...[1, 2].map((n) => ({ at: Date.now() - n * 3600_000, key: `k${n}`, by: "t", outcome: "revived" as const }))))],
 		"wrapped": [/changed since/, (file) => markWrapped(world.stateDir, file, Date.now())],
 		"quit": [/changed since/, (file) => writeFileSync(recordPath(world.stateDir, file), JSON.stringify({ ...loadRecord(recordPath(world.stateDir, file)), ended: { at: Date.now(), reason: "quit" } }))],
+		"its tab closed": [/changed since/, () => closeTab(world.herdr)],
 		"another death": [/changed since/, (file) => { const at = statSync(file).mtimeMs / 1000 + 5; utimesSync(file, at, at); }],
 		"closed for good": [/No main or train of this workspace/, (file) => {
 			writeCloseout(closeoutPath(world.stateDir, file), { v: 1, at: Date.now() - 1000, step: "closed", main: { session: DEAD, file, name: "api main", workspace: "wA" }, role: loadRecord(recordPath(world.stateDir, file)), lineage: [file], runs: [{ id: "r1", name: "x", session: "/s/x_r1.jsonl", state: "tracked", outcome: "cancelled" }] });
 			rmSync(recordPath(world.stateDir, file));
 		}],
 	};
-	for (const [what, [reason, change]] of Object.entries(changes)) {
+	const cases = Object.entries(changes).flatMap(([what, [reason, change]]) => (["before", "between"] as const).flatMap((when) => (when === "between" && !/changed/.test(reason.source) ? [] : [{ what: `${what}, ${when}`, reason, change, when }])));
+	assert.equal(cases.length, 10);
+	for (const { what, reason, change, when } of cases) {
 		const w = await finders();
-		w.hold.before = () => change(w.file);
+		w.hold[when] = () => change(w.file);
 		await w.look(); await w.look(); await w.watch.settled();
 		assert.equal(w.requests.length, 1, what);
 		assert.equal(w.tabs(), 0, what);
@@ -407,7 +430,7 @@ for (const [version, api] of [["new", NEW([ended()])], ["old", OLD]] as const) t
 	const checkout = realpathSync(w.root), agentDir = w.env.PI_CODING_AGENT_DIR!;
 	w.herdr.workspaces[0]!.worktree = { checkout_path: checkout };
 	installed(agentDir, api);
-	const file = crashed({ stateDir: w.stateDir, sessions: join(agentDir, "sessions"), checkout, now: Date.now() });
+	const file = crashed({ herdr: w.herdr, stateDir: w.stateDir, sessions: join(agentDir, "sessions"), checkout, now: Date.now() });
 	const inner = w.herdr.onAgentStart, reopened: string[] = [];
 	w.herdr.onAgentStart = (pane, args) => {
 		inner?.(pane, args);

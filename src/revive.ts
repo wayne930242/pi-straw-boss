@@ -223,6 +223,8 @@ export interface DeadRow {
 	verdict: DeadVerdict;
 	/** A parked role says where the old pane was, not where this id is now. */
 	originalPane?: boolean;
+	/** The pane it ran in is still there, in the same tab and terminal: a crash or a kill leaves it at its shell, a pane or tab closed in Herdr takes it along. */
+	stands?: true;
 	name?: string;
 	kind?: MainKind;
 	/** The record's opener as the main's caps and close read it (`sb_opened_by`): a sender's session id, `link:<device>`, an integrator's mark, or none (the boss opened it). */
@@ -270,9 +272,10 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const notes = !d.allNotes && record.park ? { name: record.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
 		try { board = (JSON.parse(readFileSync(join(d.stateDir, "capacity", `${session}.json`), "utf8")) as { line?: { now?: unknown } }).line?.now as string | undefined; } catch { /* none */ }
+		const stands = ps.some((p) => p.pane_id === record.pane && p.tab_id === record.tab && (!record.terminal || !p.terminal_id || p.terminal_id === record.terminal));
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
-			session, file, record, verdict, ...(record.park && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
+			session, file, record, verdict, ...(record.park && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
 		};

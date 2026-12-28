@@ -89,8 +89,9 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 	const samePark = (r: DeadRow) => parking ? r.record.park?.session === session && r.record.ended?.at === parkAt && !!r.record.park.wake : !r.record.park;
 	if (!samePark(row)) throw new ReviveRefused('A parked main resumes from its own wake on the board, not as a crash');
 	// No run decided this one, so it holds for the death the sweep saw and no other state (§12).
-	const sameDeath = (r: DeadRow) => !result || (r.verdict.state === "dead" && r.key === result.key && !r.record.wrapped);
-	if (!sameDeath(row)) throw new ReviveRefused("it changed since the sweep found it dead");
+	const sameDeath = (r: DeadRow) => !result || (r.verdict.state === "dead" && r.key === result.key && !r.record.wrapped && r.stands === true);
+	const changed = "it changed since the sweep found it dead";
+	if (!sameDeath(row)) throw new ReviveRefused(changed);
 	const rivals = livePanes(first.everywhere, first.sessions, row.record.pane);
 	if(box&&(row.key!==box.key||row.record.role!== 'main'||row.verdict.state!=='dead'&&row.verdict.state!=='restoring'))throw new ReviveRefused('The report changed before revive');
 	const refusal = roleRefusal(row, { reportDelegate:box?.delegate, integrationOff: env.integrationOff?.() ?? false, live: rivals, sessions: first.sessions });
@@ -128,7 +129,8 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		await assertSettingsSafe([cwd]);
 		// The second look, just before the start: a Herdr restore or a hand `pi --session` that came meanwhile wins.
 		const again = (await look()).rows.find((r) => r.file === row.file);
-		if (!again || !samePark(again) || !sameDeath(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
+		if (again && !sameDeath(again)) throw new ReviveRefused(changed);
+		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		const { tabId, paneId } = await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
