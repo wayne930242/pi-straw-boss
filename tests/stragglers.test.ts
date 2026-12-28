@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FakeHerdr } from "./fakes.ts";
+import { fixture } from "./core-contract.ts";
+import { fakeCore } from "./fake-core.ts";
+import { createRescue } from "../src/host/rescue.ts";
+import { createWardRead } from "../src/server/ward.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
 import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
@@ -49,6 +53,26 @@ function world() {
 	});
 	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+for (const listed of [true, false]) test(`a restarted main watches its quiet script until exit, broker lists it=${listed}`, async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), f = await fixture(t, fakeCore), { run } = f.host();
+	t.after(w.close);
+	const pane = "core:worker", worker = "kid-r1", { session: file, script } = w.run("aaaa0001", "r1", "worker", { surface: pane });
+	await f.core.request({ op: "open", key: "worker", id: "worker", argv: ["/bin/bash", script], cwd: w.dir, on_loss: "tell", labels: { file } });
+	await f.away(); await f.back();
+	if (listed) w.sessions.push({ id: worker });
+	const deps = { run, now: w.clock.now, stateDir: w.state, file: () => main, sessions: async () => w.sessions };
+	const rescue = createRescue({ ...deps, sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {} });
+	assert.equal((await rescue.call({ sessionPath: file }))?.block, true);
+	const look = w.make(main, { run }); await look.start();
+	assert.equal(readRecord(main).runs.r1?.why, "running"); assert.match(w.sent[0]!.text, /Still running in their panes/);
+	w.sessions.length = 0; await f.core.request({ op: "end", id: "worker" });
+	assert.equal(await rescue.call({ sessionPath: file }), undefined);
+	const ward = createWardRead({ ...deps, loopsDir: w.dir, monitorPanes: () => new Set() });
+	assert.equal((await ward.read({ ward: { pane, file, worker, offset: 0, main: { id: "m" } } })).state, "dead");
+	await look.poll(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered"); assert.match(w.sent[1]!.text, /subagent_resume/);
+});
 
 test("an incomplete list gives no verdict for a stopped core worker; a Herdr run still gets its offer", async t => {
 	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
