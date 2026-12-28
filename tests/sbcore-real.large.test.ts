@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import type { Session } from "../src/sbcore/protocol.ts";
+import { coreContract, until } from "./core-contract.ts";
+
+const bin = process.env.SBCORE_TEST_BIN;
+if (!bin) test("real sbcore contract", { skip: "set SBCORE_TEST_BIN to sbcore beside sbcore-holder" }, () => {});
+else coreContract(async (home, core) => {
+	// A PTY byte recorder, not pi. Its name exercises the same program-name
+	// mapping, including after a restore. No paths or profile from the caller.
+	writeFileSync(join(home, "pi"), `#!${process.execPath}
+process.stdin.setRawMode(true);
+process.stdin.on("data", bytes => process.stdout.write(bytes.toString("hex")));
+process.stdout.write("\\x1b[?2004hready " + [process.env.SBCORE_HOME, process.env.STRAW_BOSS_ROLE, process.env.HERDR_SOCKET_PATH].join(" ") + "\\r\\n");
+`, { mode: 0o700 });
+	mkdirSync(join(home, "user"), { mode: 0o700 });
+	const env = { HOME: join(home, "user"), TMPDIR: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh", SBCORE_HOME: home };
+	let child: ChildProcess;
+	async function away() {
+		if (!child.pid || child.exitCode !== null || child.signalCode) return;
+		const exited = once(child, "exit"); child.kill("SIGKILL"); await exited;
+	}
+	async function back() {
+		child = spawn(resolve(bin!), ["serve", home], { env, cwd: home, stdio: ["ignore", "ignore", "inherit"] });
+		await once(child, "spawn");
+		await until(async () => {
+			assert.equal(child.exitCode, null, "private core exited");
+			const l = await core.list().catch(() => undefined);
+			return l && l.pid === child.pid && !l.adopting ? l : undefined;
+		});
+	}
+	const alive = (pid: number) => { try { if (pid <= 1) return false; process.kill(pid, 0); return true; } catch { return false; } };
+	try { await back(); } catch (e) { await away(); throw e; }
+	return {
+		away, back,
+		async kill(s: Session) { assert.ok(s.pid > 1); process.kill(s.pid, "SIGKILL"); },
+		async close() {
+			try {
+				if (child.exitCode !== null || child.signalCode) await back();
+				const { sessions } = await core.list();
+				const owned = sessions.flatMap(s => [s.pid, s.holder]);
+				try {
+					for (const s of sessions) if (!s.ending && s.state !== "ended") await core.request({ op: "end", id: s.id });
+					await until(async () => owned.some(alive) ? undefined : true);
+				} finally {
+					// Never signal an exited session's historical pid.
+					if (owned.some(alive)) for (const s of (await core.list()).sessions) {
+						if (s.state !== "running" && s.state !== "starting") continue;
+						for (const pid of [s.pid, s.holder]) if (alive(pid)) process.kill(pid, "SIGKILL");
+					}
+				}
+			} finally { await away(); }
+		},
+	};
+});
