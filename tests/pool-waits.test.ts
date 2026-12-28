@@ -20,6 +20,7 @@ import { mirrorCopy } from '../src/pool/waitstore.ts';
 import { poolWait } from '../src/pool/waittool.ts';
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { createPoolWatch, type PoolWatchDeps } from '../src/server/poolwatch.ts';
+import { poolSent } from '../src/server/poolsent.ts';
 import { writeEnd } from '../src/train/board.ts';
 import { addState, emptyCar } from '../src/train/cars.ts';
 import { World } from './fakes.ts';
@@ -229,15 +230,39 @@ test('prose in the store keeps the item blocked; an absent lead can receive its 
 	assert.ok('refusal' in w.claim(it.id));
 });
 
-test('an approval reminder goes once to a lead who posted it and never to the tower', async () => {
+test('an approval reminder goes to the head tower, and once to a lead who posted it and comes back', async () => {
 	const w = rig(), deliver = w.deps.waitDelivery!;
 	w.deps.waitDelivery = async () => ({ ...(await deliver())!, lead: async () => poster });
 	const it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until: start + 1000, now: start });
 	w.live.delete(poster); w.advance(1000); await w.tick();
-	assert.equal(w.told.length, 0);
+	assert.deepEqual(w.told.map(m => m.to), ['tower']);
 	w.live.add(poster); await w.tick(); await w.tick();
-	assert.deepEqual(w.told.map(m => m.to), [poster]);
+	assert.deepEqual(w.told.map(m => m.to), ['tower', poster]);
 	assert.ok('refusal' in w.claim(it.id));
+});
+
+test('PW-F007: with no poster, no lead and no tower of the project, the head tower hears of an approval wait once', async () => {
+	const w = rig(); w.live.delete(poster);
+	for (const until of [undefined, start + 1000]) postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until, now: start });
+	w.advance(1000); for (let i = 0; i < 4; i++) await w.tick();
+	assert.deepEqual(w.told.map(m => m.to), ['tower', 'tower']);
+	assert.ok(w.told.every(m => /the item stays blocked/.test(m.text)));
+});
+
+test('PW-F008: a clear by a session on an older sb, which leaves the text behind, opens the item', async () => {
+	const w = rig(), it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, now: start });
+	await w.tick(); assert.ok('refusal' in w.claim(it.id));
+	w.store.transact(it.id, 'old', r => { r.local.waits = []; return r; });
+	await w.tick();
+	assert.ok(!('refusal' in w.claim(it.id)));
+});
+
+test('PW-F009: a "time reached" told by an older sb does not take the place of the approval reminder', async () => {
+	const w = rig(), until = start + 1000, it = postItem(w.dir, { project: w.project, by: `session:${poster}`, task: { subject: 'check', metadata: { waitsOn: 'approval' } }, until, now: start });
+	const sent = poolSent(w.dir); sent.marks[`wake:${poster}:${it.id}:time:${until}:landed`] = until; await sent.save();
+	w.advance(1000); await w.tick(); await w.tick();
+	assert.deepEqual(w.told.map(m => m.to), [poster]);
+	assert.match(w.told[0]!.text, /Still waiting for approval/);
 });
 
 test('a literal timer and a date alone open at the deadline, with no lead reminder', async () => {
