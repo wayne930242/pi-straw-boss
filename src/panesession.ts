@@ -65,15 +65,28 @@ type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
-	if (core && at.paneId && !env.PI_SUBAGENT_ID) pi.on("session_start", async (_, ctx) => {
-		const sm = ctx.sessionManager, file = sm.getSessionFile();
-		const pane = file && await runningInCore(guiDir, core, file, sm.getSessionId());
-		if (!pane) return;
-		s.displaced = true;
-		ctx.ui.notify(localeOf(env, guiDir) === "zh-TW" ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。`
-			: `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
-		ctx.shutdown();
-	});
+	if (core && at.paneId && !env.PI_SUBAGENT_ID) {
+		let again: NodeJS.Timeout | undefined, turn = 0;
+		pi.on("session_shutdown", () => { turn++; clearTimeout(again); });
+		pi.on("session_start", async (_, ctx) => {
+			const file = ctx.sessionManager.getSessionFile(), session = ctx.sessionManager.getSessionId(), mine = ++turn, until = cfg.now() + 60_000;
+			clearTimeout(again);
+			const look = async (): Promise<void> => {
+				const pane = file ? await runningInCore(guiDir, core, file, session) : false;
+				if (mine !== turn || pane === false) return;
+				if (pane === undefined) {
+					// After a login core can answer later than Herdr brings this pi back. After a minute someone may be at work here.
+					if (cfg.now() < until) again = setTimeout(() => void look(), 1000).unref();
+					return;
+				}
+				s.displaced = true;
+				ctx.ui.notify(localeOf(env, guiDir) === "zh-TW" ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。`
+					: `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
+				ctx.shutdown();
+			};
+			await look();
+		});
+	}
 	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
 		let retryNotice: NodeJS.Timeout | undefined;
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;

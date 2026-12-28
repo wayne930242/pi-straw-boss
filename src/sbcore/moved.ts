@@ -10,18 +10,21 @@ import type { Session } from "./protocol.ts";
 
 // Herdr may restore its last save from just before a move into core. Only a
 // complete list and the exact live row named by this role can displace it.
+// `undefined`: core has not said yet.
 export async function runningInCore(dir: string, core: CoreClient, file: string, session: string) {
 	const path = recordPath(dir, file), record = loadRecord(path);
-	if (record?.role !== "main" || record.file !== file || !inCore(record.pane)) return;
+	if (record?.role !== "main" || record.file !== file || !inCore(record.pane)) return false;
 	try {
 		const list = await core.list(1000);
 		if (partial(list)) return;
+		if (!list.sessions.some(row => row.id.startsWith(record.pane.slice(5)))) return false;
 		const row = resolvePane(list.sessions, record.pane), owner = identity(row);
 		// During rotation one of the two identities can still name the previous conversation.
-		if ((owner.file && owner.file !== file) || (owner.session && ![session, file].includes(owner.session))) return;
+		if ((owner.file && owner.file !== file) || (owner.session && ![session, file].includes(owner.session))) return false;
 		const latest = loadRecord(path);
 		if (!row.ending && row.state === "running" && sameSession(owner, file, session) && latest?.role === "main"
 			&& latest.file === file && latest.pane === record.pane && !displaced(dir, core.home, row)) return record.pane;
+		return false;
 	} catch { /* An unknown owner is no reason to quit. */ }
 }
 
