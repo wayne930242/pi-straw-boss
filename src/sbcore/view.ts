@@ -6,7 +6,8 @@ const quote = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.
 export const attach = (bin: string, home: string, id: string) => `env SBCORE_HOME=${quote(home)} ${quote(bin)} attach ${quote(id)}`;
 
 const opening = new Map<string, Promise<string>>();
-export const viewOf = (p: Pane, rows: Session[]) => p.tokens?.sb_view ?? rows.find(r => r.labels.group === p.workspace_id && r.labels.view === p.pane_id)?.id;
+// A restarted Herdr can give a pane id to another pane, or keep it with only a shell inside. Its terminal id is never used again.
+export const viewOf = (p: Pane, rows: Session[]) => p.tokens?.sb_view ?? (p.terminal_id && rows.find(r => r.labels.view === p.terminal_id)?.id);
 
 /** Use the bare Herdr transport. The viewer replaces its shell, so leaving
  * attach closes this pane, not the main. Never open from a periodic look. */
@@ -29,7 +30,8 @@ async function openView(run: HerdrRun, bin: string, core: CoreClient, row: Sessi
 		tab = made.tabId;
 		try {
 			await report(run, "pane", made.paneId, { sb_view: row.id });
-			await core.request({ op: "label", id: row.id, set: { view: made.paneId } });
+			const terminal = (await panes(run, group)).find(p => p.pane_id === made.paneId)?.terminal_id;
+			if (terminal) await core.request({ op: "label", id: row.id, set: { view: terminal } });
 			await run(["pane", "run", made.paneId, `exec ${attach(bin, core.home, row.id)}`]);
 		} catch (error) {
 			await run(["pane", "close", made.paneId]).catch(() => {});

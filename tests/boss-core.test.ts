@@ -53,8 +53,22 @@ test("a sweep and show both recover an expired view token without opening a seco
 	delete view.tokens.sb_view;
 	await f.a.command(`core show ${row.id}`);
 	assert.equal(f.h.typed.length, 1); assert.equal(view.tokens.sb_view, row.id);
-	assert.equal(row.labels.view, view.pane_id);
+	assert.equal(row.labels.view, view.terminal_id);
 	assert.ok(!(await panes(f.run)).some(p => p.pane_id === view.pane_id));
+});
+
+test("a pane that only took over a view's id after a Herdr restart is nobody's view", async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5), bare = f.run.herdr!;
+	const stranger = f.h.panes.find(p => p.tokens.sb_view === id)!;
+	f.h.restart(false); delete stranger.tokens.sb_view; stranger.agent = "pi";
+	assert.ok((await panes(f.run)).some(p => p.pane_id === stranger.pane_id));
+	await keepViews(bare, [await f.row(pane)]); assert.equal(stranger.tokens.sb_view, undefined);
+	await f.a.command(`core show ${id}`);
+	assert.equal(f.h.typed.length, 2); assert.equal(f.h.panes.filter(p => p.tokens.sb_view === id).length, 1);
+	const row = await f.row(pane);
+	await f.run(["pane", "close", pane]);
+	await keepViews(bare, [{ ...row, state: "ended", labels: { ...row.labels, view: stranger.pane_id } }]);
+	assert.deepEqual(f.h.panes.filter(p => p.tokens.sb_view), []); assert.ok(f.h.panes.includes(stranger));
 });
 
 test("one view per new core main; closing only the view lasts across looks", async t => {
