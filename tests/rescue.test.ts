@@ -48,19 +48,20 @@ test("a restored pane an offer names is closed after its proof, and the resume g
 	w.close();
 });
 
-for (const pane of ["core:worker", "wA:p4"]) test(`after closing ${pane}, a partial core list proves absence only in Herdr`, async t => {
+for (const [pane, state] of [["core:worker", "partial"], ["wA:p4", "partial"], ["core:worker", "ending"], ["core:worker", "ended"]] as const) test(`after closing ${pane}, verify the file is free: ${state}`, async t => {
 	const w = world(), id = "abcddcba", file = w.run(id, 0);
 	t.after(w.close); w.offer(id, file, pane);
 	const holder = { ...w.restoredPane(file), pane_id: pane };
 	const script = join(w.dir, "artifacts", "aaaa0001", "subagent-scripts", `w-${id}.sh`);
 	let closed = false;
 	const guard = w.make({ sessions: async () => [], terminal: { closePane: async () => { closed = true; } }, run: async args => {
-		if (args[1] === "list") return JSON.stringify({ result: { coreRead: closed ? "partial" : "ok", panes: closed ? [] : [holder] } });
+		if (args[1] === "list") return JSON.stringify({ result: { coreRead: closed && state === "partial" ? "partial" : "ok", panes: closed ? [] : [holder],
+			coreRows: pane.startsWith("core:") && (!closed || state === "ending") ? [{ pane, file, state: closed ? "ending" : "running" }] : [] } });
 		assert.equal(args[1], "process-info");
 		return JSON.stringify({ result: { process_info: { foreground_processes: [{ pid: 9, argv: ["bash", script] }] } } });
 	} });
 	const answer = await guard.call({ sessionPath: file });
-	assert.ok(closed); assert.equal(!!answer, pane.startsWith("core:"));
+	assert.ok(closed); assert.equal(!!answer, pane.startsWith("core:") && state !== "ended");
 });
 
 test("a foreign pane still blocks; a pane whose proof failed, a failed close and a pane that stays open block too", async () => {

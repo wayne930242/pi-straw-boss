@@ -5,6 +5,7 @@ import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, 
 import { OpenLimitError } from "./openlimits.ts";
 import { execFileExe } from "./exe.mjs";
 import type { Pane, Session } from "./herdr.ts";
+import { coreHolder } from "./sbcore/facts.ts";
 import { ReviveRefused, takeLock } from "./revive.ts";
 import { type HostChild, markClosedOut } from "./host/park.ts";
 import { type StopDeps, stopRun } from "./host/run-stop.ts";
@@ -146,7 +147,7 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 export function reopenClosed(stateDir: string, session: string, workspace: string, ps: Pane[], ss: Session[], by: string, here: { label?: string; existing?: Set<string> } = {}): { key: string; undo(): void } | undefined {
 	const q = session.trim(), hit = listCloseouts(stateDir).find((c) => c.record.main.session === q || (q.length >= 8 && c.record.main.session.startsWith(q)) || c.record.main.name === q);
 	if (!hit) return undefined;
-	const { file } = hit.record.main, now = Date.now(), live = ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit.record.main.session);
+	const { file } = hit.record.main, now = Date.now(), live = stillHeld(hit.record, ps, ss);
 	const refusal = reopenRefusal(hit.record, { now, workspace, live, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: here.existing !== undefined && !here.existing.has(hit.record.main.workspace) });
 	if (refusal) throw new ReviveRefused(`it is closed-out, and ${refusal}`);
 	const role = hit.record.role as RoleRecord | null;
@@ -190,10 +191,15 @@ export const closedOutLines = (stateDir: string, workspace: string, now: number)
 export const adoptText = (r: CloseoutRecord, request: string) =>
 	`You adopt the work of main «${r.main.name.replace(/\n/g, " ")}», which was closed with unfinished subagent runs. First, before any other todo call, copy its todos: todo ${JSON.stringify({ action: "import", session: r.main.file })}. Straw Boss then tells you its stopped runs, each with the one call that rescues it; make each call exactly as given, its message included. The closed main's tower notice follows, verbatim.\nRequest, verbatim:\n${request}`;
 
+function stillHeld(r: CloseoutRecord, ps: Pane[], ss: Session[]) {
+	const { file, session } = r.main;
+	return ps.some(p => p.agent_session?.value === file) || ss.some(s => s.id === session) || !!coreHolder(ps, file, session, (r.role as { pane?: string } | null)?.pane);
+}
+
 /** An adopt the opener may run: the closed main's record admitted (closeoutrule.ts `adoptRefusal`), and the session id the new main is reserved under. A refusal throws. */
 export function adoptPlan(stateDir: string | undefined, adopt: string, sender: string, workspace: string, ps: Pane[], ss: Session[], here: { label?: string; existing?: Set<string> } = {}): { path: string; record: CloseoutRecord; id: string } {
-	const hit = stateDir ? closeoutOf(stateDir, adopt.trim()) : undefined, file = hit?.record.main.file;
-	const refusal = adoptRefusal(hit?.record, { now: Date.now(), workspace, live: Boolean(file) && (ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit!.record.main.session)), sender, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: Boolean(hit) && here.existing !== undefined && !here.existing.has(hit!.record.main.workspace) });
+	const hit = stateDir ? closeoutOf(stateDir, adopt.trim()) : undefined;
+	const refusal = adoptRefusal(hit?.record, { now: Date.now(), workspace, live: !!hit && stillHeld(hit.record, ps, ss), sender, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: Boolean(hit) && here.existing !== undefined && !here.existing.has(hit!.record.main.workspace) });
 	if (refusal) throw new OpenLimitError(`No main adopts ${adopt.slice(0, 40)}: ${refusal}`);
 	return { path: hit!.path, record: hit!.record, id: randomUUID() };
 }

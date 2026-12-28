@@ -50,6 +50,16 @@ function world() {
 	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+for (const parent of [true, false]) test(`no rescue offer while core recovers the ${parent ? "predecessor" : "worker"}`, async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), pred = w.mainFile("aaaa0002");
+	t.after(w.close); w.record(pred, "aaaa0001");
+	const { session } = w.run(parent ? "aaaa0002" : "aaaa0001", "r1", "worker");
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead: "ok", coreRows: [{ pane: "core:x", state: "lost", file: parent ? pred : session }] } });
+	const look = w.make(main, { run }); await look.start(); w.clock.advance(MIN); await look.poll();
+	if (parent) assert.deepEqual(w.sent, []);
+	else assert.equal(readRecord(main).runs.r1?.state, "watching");
+});
+
 test("a main restarted with a gone run is told once, after two looks a minute apart; a /reload tells nothing new", async () => {
 	const w = world(), main = w.mainFile("aaaa0001"), r = w.run("aaaa0001", "0accb6d1", "api-worker"), look = w.make(main);
 	await look.start();

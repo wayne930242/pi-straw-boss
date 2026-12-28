@@ -22,6 +22,7 @@ import { plain } from "./operatesanitize.ts";
 import { heldLocks, holderAlive, lockDirOf } from "./trainlock.ts";
 import { hostFor } from "../hostpick.ts";
 import type { Pane } from "../herdrmodel.ts";
+import { coreHolder, paneRows } from "../sbcore/facts.ts";
 import type { Opened } from "../opener.ts";
 import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
 import { slotOf } from "./record.ts";
@@ -447,7 +448,7 @@ async function clearUnwritten(io: Pick<TrainIo, "stateDir" | "env" | "now" | "st
 	const slot = () => slotOf(io.stateDir, io.env);
 	let list: Pane[];
 	try {
-		list = await (io.panes ?? (async () => ((await hostFor({ socket: slot().herdr }).call("pane.list", {})) as { panes: Pane[] }).panes))();
+		list = await (io.panes ?? (async () => paneRows(await hostFor({ socket: slot().herdr }).call("pane.list", {}) as { panes: Pane[] })))();
 	} catch (error) {
 		return refuse(`cannot tell whether train ${c.code}'s session is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}); try again`);
 	}
@@ -475,7 +476,7 @@ async function clearUnwritten(io: Pick<TrainIo, "stateDir" | "env" | "now" | "st
  * open names while it carries a train's role, or a pane whose agent session is the session its open names (Herdr reports the session's file, `…_<id>.jsonl`; netdata.ts `ownFile`). Undefined when none is.
  */
 export function unwrittenLive(list: readonly Pane[], train: TrainId, open: Pick<Opened, "pane" | "main"> | undefined): string | undefined {
-	return list.find((p) => ((t) => t?.project === train.project && t.code === train.code)(trainFromToken(p.tokens?.sb_train))
+	return (open && coreHolder(list, undefined, open.main, open.pane)) ?? list.find((p) => ((t) => t?.project === train.project && t.code === train.code)(trainFromToken(p.tokens?.sb_train))
 		|| (open !== undefined && ((p.pane_id === open.pane && p.tokens?.sb_role === TRAIN) || (p.agent_session?.value === open.main || ownFile(p.agent_session?.value, open.main)))))?.pane_id;
 }
 

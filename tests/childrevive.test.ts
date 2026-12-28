@@ -54,10 +54,10 @@ function world(o: { boot?: boolean } = {}) {
 			if (session && pane && !pane.agent) Object.assign(pane, { agent: "pi", agent_status: "working", agent_session: { value: session } });
 		}
 	};
-	const make = (startMs = 5000, note: (t: string) => void = (t) => void notes.push(t), onSplit?: () => void) => childRevive({
+	const make = (startMs = 5000, note: (t: string) => void = (t) => void notes.push(t), onSplit?: () => void, over: Partial<Parameters<typeof childRevive>[0]> = {}) => childRevive({
 		run: ((run) => async (args: string[]) => { const out = await run(args); if (args[0] === "pane" && args[1] === "split") onSplit?.(); return out; })(herdr.runFor("wA:p1")), sleep: async (ms) => void ((clock += ms), started()), now: () => clock, file: () => launcher, entries: () => entries, pane: () => "wA:p1",
 		sessions: async () => sessions, active: () => true, type: "straw-boss", remember: (data) => void entries.push({ type: "custom", customType: "straw-boss", data }),
-		deliver: (type, text, details, wake) => void sent.push({ type, text, details, wake }), tell: (t) => void told.push(t), note, startMs,
+		deliver: (type, text, details, wake) => void sent.push({ type, text, details, wake }), tell: (t) => void told.push(t), note, startMs, ...over,
 	});
 	const steps = () => entries.flatMap((e) => (e.type === "custom" ? [((e.data as { workerRevive?: { step: string } }).workerRevive?.step)] : []));
 	return { dir, art, folder, launcher, herdr, entries, sent, told, notes, sessions, child, result, make, steps, now: () => clock, tick: (ms = MINUTE) => void (clock += ms), noBoot: () => void (boot = false), track: (run: string) => (globalThis as Record<symbol, { runningSubagents: Map<string, unknown> }>)[REGISTRY]!.runningSubagents.set(run, {}) };
@@ -81,6 +81,29 @@ test("the death table: a pi that exited non-zero with no report is a death; a ca
 	assert.equal(classify({ ...base, held: true, seen: { first: 100_000, looks: 1 } }).state, "live");
 	assert.equal(classify({ ...base, mtimeMs: 180_000, seen: { first: 100_000, looks: 1 } }).state, "live");
 	assert.equal(classify({ ...base, refusal: "no", held: true }).state, "refused");
+});
+
+for (const late of [false, true]) test(`a core holder without a visible pane blocks worker revival, after split=${late}`, async t => {
+	const w = world(), file = w.child("r1", "worker"), base = w.herdr.runFor("wA:p1");
+	t.after(() => rmSync(w.dir, { recursive: true, force: true }));
+	w.result(file, "worker");
+	let held = !late;
+	const p = w.make(5000, undefined, undefined, { run: async args => {
+		const out = await base(args);
+		if (args[1] === "split") held = true;
+		if (args[1] !== "list" || !held) return out;
+		return JSON.stringify({ result: { ...JSON.parse(out).result, coreRead: "ok", coreRows: [{ pane: "core:x", state: "starting", session: "kid-r1" }] } });
+	} });
+	await p.poll(); w.tick(); await p.poll();
+	assert.equal(w.herdr.typed.length, 0); assert.equal(w.herdr.commands("pane", "split").length, Number(late));
+});
+
+test("a reload during worker revival waits for core instead of closing the hidden pane", async t => {
+	const w = world(), file = w.child("r1", "worker"), pane = "core:worker";
+	t.after(() => rmSync(w.dir, { recursive: true, force: true }));
+	w.entries.push({ type: "custom", customType: "straw-boss", data: { workerRevive: { step: "reviving", at: w.now() - MINUTE, pane, file, death: "d", name: "worker" } } });
+	const p = w.make(5000, undefined, undefined, { run: async () => JSON.stringify({ result: { coreRead: "stale", panes: [] } }) });
+	await p.poll(); assert.deepEqual(w.steps(), ["reviving"]);
 });
 
 test("a death confirmed in two looks a minute apart is revived with its own launch command beside the launcher, and told once as a line", async () => {

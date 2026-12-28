@@ -1,4 +1,4 @@
-import { incomplete, sameSession } from "../sbcore/facts.ts";
+import { coreClaims, coreHolder, incomplete, sameSession } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import { idOfName, sessionHeader } from "../revive.ts";
 import type { Session } from "../intercom/session.ts";
@@ -71,13 +71,13 @@ export function createRescue(d: RescueDeps) {
 	};
 
 	// A dead run has no adoptable pane. Its launch note or script can still name its host.
-	function herdrRun(path: string) {
+	function mayBeCore(path: string, never: boolean) {
 		const places = lineage().flatMap(file => {
 			const { runs, notes } = readRecord(file);
-			return [...Object.entries(runs).filter(([, r]) => r.file === path).map(([id, r]) => r.pane ?? notes[id]?.pane),
+			return [...Object.entries(runs).filter(([, r]) => r.file === path).flatMap(([id, r]) => [r.pane, notes[id]?.pane]),
 				...runsOf(file, d.now()).filter(r => r.session === path).map(r => r.surface)].filter(Boolean);
 		});
-		return places.length > 0 && places.every(p => /^(?:w[\w-]+:)?p[\w-]+$/.test(p!));
+		return never ? !places.length || places.some(p => !/^(?:w[\w-]+:)?p[\w-]+$/.test(p!)) : places.some(inCore);
 	}
 
 	/** Whether the pane `p` still is the run's adoptable pane: its own restored pane (plain pi alone, a new terminal), or its own script, idle or done. */
@@ -103,10 +103,11 @@ export function createRescue(d: RescueDeps) {
 		const unknown = { block: true, reason: "sb: cannot confirm this file is free in core and the broker; do not resume it yet." } as const;
 		if (!all) return unknown;
 		const holders = all.filter((p) => p.agent_session?.value === path);
+		const id = "coreRead" in all ? sessionHeader(path)?.id ?? idOfName(path) : undefined;
 		if ("coreRead" in all) {
-			const sessions = await d.sessions?.().catch(() => undefined), id = sessionHeader(path)?.id ?? idOfName(path);
-			if (all.coreRead === "never" && !herdrRun(path)) return unknown;
-			if (id && incomplete(all) && all.coreRows?.some(r => sameSession(r, path, id))) return unknown;
+			const sessions = await d.sessions?.().catch(() => undefined);
+			if (incomplete(all) && mayBeCore(path, all.coreRead === "never")) return unknown;
+			if (coreClaims(all)?.some(r => sameSession(r, path, id) && (incomplete(all) || !holders.some(p => p.pane_id === r.pane)))) return unknown;
 			if (!sessions || !id || sessions.some(s => s.id === id && !holders.some(p => p.pane_id === s.herdrLocation?.paneId))) return unknown;
 		}
 		if (!d.active()) return NO_CONTROL;
@@ -121,7 +122,7 @@ export function createRescue(d: RescueDeps) {
 			if (!d.active()) return NO_CONTROL;
 			const gone = await waitFor(d.sleep, async () => {
 				const next = await panes(d.run).catch(() => all);
-				return !(inCore(holder.pane_id) && incomplete(next)) && !next.some(p => p.pane_id === holder.pane_id);
+				return !coreHolder(next, path, id, holder.pane_id) && !next.some(p => p.pane_id === holder.pane_id);
 			}, CLOSE_MS, 250);
 			if (!d.active()) return NO_CONTROL;
 			if (!gone) return { block: true, reason: `sb: pane ${holder.pane_id} was asked to close and is still open after 5 s; two pis on one file corrupt it, so do not resume it yet.` };

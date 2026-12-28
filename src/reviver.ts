@@ -1,4 +1,5 @@
 import { inCore } from "./sbcore/ids.ts";
+import { coreHolder } from "./sbcore/facts.ts";
 import { randomUUID } from "node:crypto";
 import { deliverPark } from './parkdelivery.ts';
 import { alive } from "./remote.ts";
@@ -153,9 +154,11 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			}, MAIN_WAIT_MS, 500, env.trustDir ? { dir: env.trustDir, pane: paneId } : undefined);
 			if (!main) throw new Error(`The pi in pane ${paneId} did not come back as the ${wanted} of session ${row.session.slice(0, 8)} within ${MAIN_WAIT_MS / 1000} s`);
 			// Two pis on one session file: a restore or a hand start raced this one, and the other pi wins.
-			const twins = (await panes(run)).filter((p) => p.pane_id !== paneId && p.agent_session?.value === row.file);
+			const ps = await panes(run), twins = ps.filter(p => p.pane_id !== paneId && p.agent_session?.value === row.file).map(p => p.pane_id);
+			const held = coreHolder(ps, row.file, row.session, undefined, paneId);
+			if (held && !twins.includes(held)) twins.push(held);
 			if (twins.length) {
-				const other = twins.map(p => p.pane_id).join(", ");
+				const other = twins.join(", ");
 				if (restore) try { await terminal.closePane(paneId); }
 				catch { throw new ReviveRefused(`Could not confirm the close of ${paneId}; both may run this session file in ${paneId} and ${other}. Check both panes now.`); }
 				throw new ReviveRefused(`another pane (${other}) runs this session file now; the revived pi was closed, and that one keeps it`);

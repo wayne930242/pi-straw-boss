@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { coreHolder, type CoreFacts } from "./sbcore/facts.ts";
 import { join } from "node:path";
 import { describe, cutOf } from "./cut.ts";
 import type { HostChild } from "./host/park.ts";
@@ -70,7 +71,7 @@ export function stragglers(d: StragglerDeps) {
 	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, busy = false, stopped = false, failed = false, heldLine = "";
 
 	const active = () => !stopped && d.active();
-	const live = (f: string, ps: Pane[], ss: Session[]) => ps.some((p) => p.agent_session?.value === f) || ss.some((s) => s.id === idOfFile(f));
+	const live = (f: string, ps: Pane[] & CoreFacts, ss: Session[]) => ps.some(p => p.agent_session?.value === f) || ss.some(s => s.id === idOfFile(f)) || (ps.coreRead !== undefined && !!coreHolder(ps, f, idOfFile(f)));
 	const addFiles = (more: string[]) => {
 		const now = d.now();
 		for (const f of more) {
@@ -202,6 +203,8 @@ export function stragglers(d: StragglerDeps) {
 		const s = sessionFacts(r.session);
 		const onFile = c.ps.filter((p) => p.agent_session?.value === r.session);
 		const paneFacts: PaneFact[] = [];
+		const held = coreHolder(c.ps, r.session, s.headerId, r.surface);
+		if (held && !onFile.some(p => p.pane_id === held)) paneFacts.push({ pane: held, shape: "unknown" });
 		for (const p of onFile) paneFacts.push({ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), ...(p.agent_status ? { status: p.agent_status } : {}), shape: await shapeOf(d.run, p.pane_id, r.script, d.windows) });
 		const later = all.some((x) => x.id !== r.id && x.session === r.session && (x.generated ?? x.activityMs) > (r.generated ?? r.activityMs));
 		const rescues: Rescue[] = (c.rec(r.launcher).rescues[r.session] ?? []).flatMap((x) => {

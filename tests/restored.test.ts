@@ -49,7 +49,7 @@ function rig(options: { tower?: boolean; platform?: string } = {}) {
 		closeFails: false,
 		closeKeeps: false,
 		onClose: undefined as (() => void) | undefined,
-		resumeFails: false,
+		resumeFails: false, recovering: false,
 		tower: Boolean(options.tower),
 		// The launcher's way to a restored child over intercom: the broker's sessions, and every message sent.
 		sessions: [] as Session[],
@@ -66,7 +66,7 @@ function rig(options: { tower?: boolean; platform?: string } = {}) {
 				if (!state.closeKeeps) state.panes = state.panes.filter((p) => p.pane_id !== args[2]);
 				return "{}";
 			}
-			return state.lists++, JSON.stringify({ result: { panes: state.panes } });
+			return state.lists++, JSON.stringify({ result: { panes: state.panes, ...(state.recovering && { coreRead: "ok", coreRows: [{ state: "starting", file: files.kidFile, pane: "core:kid" }] }) } });
 		},
 		sleep: async () => {},
 		file: () => files.launcher,
@@ -131,6 +131,14 @@ test("the run is written to the session before the pane is closed, so a failing 
 	await polls(5, watch()); // a reload or restart reads the record back
 	assert.equal(state.commands.filter((c) => c[1] === "close").length, 1);
 	assert.equal(state.resumed.length, 0);
+});
+
+for (const reload of [true, false]) test(`a recovering worker gets no resume request after a close, reload=${reload}`, async () => {
+	registry();
+	const { state, polls, watch } = rig();
+	if (reload) { state.transcript.push({ type: "custom", customType: "straw-boss", data: { closing: KID } }); state.panes = []; state.recovering = true; }
+	else state.onClose = () => { state.recovering = true; };
+	await polls(2, watch()); assert.equal(state.resumed.length, 0);
 });
 
 test("a pane that stays open after the close is not resumed", async () => {

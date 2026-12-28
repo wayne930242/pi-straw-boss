@@ -4,6 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { afterExit } from "../src/closing.ts";
+import { adoptPlan, closeoutPath, reopenClosed, writeCloseout } from "../src/closeout.ts";
+import { heirStatus } from "../src/transfer/receipt.ts";
+import { createTowerRef } from "../src/server/towerref.ts";
+import { createWardRead } from "../src/server/ward.ts";
+import { forkPresence } from "../src/forkproof.ts";
+import { childLine } from "../src/fork.ts";
+import { unwrittenLive } from "../src/server/traincmds.ts";
 import { balanceAfterClose, balanceTab, herdr } from "../src/balance.mjs";
 import { HerdrError, panes, worldOf, type HerdrRun, type Session } from "../src/herdr.ts";
 import { herdrExec, herdrExecAsync } from "../src/host/herdr/herdr-cli.ts";
@@ -63,6 +70,62 @@ for (const state of ["lost", "starting", "running", "unknown"] as const) test(`$
 	await assert.rejects(f.revive(), /live|restoring/);
 	assert.ok(f.calls.every(c => c[1] === "list"));
 });
+for (const state of ["lost", "starting", "unknown", "ending", "running"] as const) test(`resume holds even without a visible file: ${state}`, async t => {
+	const f = await fixture(t);
+	if (state === "ending") f.row.ending = true;
+	else f.row.state = state;
+	if (state === "running") { f.row.argv = ["/bin/sh"]; f.row.resume = null; }
+	else delete f.row.labels.file;
+	assert.equal((await f.rescue())?.block, true);
+	f.row.ending = false; f.row.state = "stuck";
+	assert.equal(await f.rescue(), undefined);
+	await f.server.away(); assert.equal((await f.rescue())?.block, true);
+});
+for (const by of ["label", "reserved id", "pane"]) test(`a fork cannot reopen while core holds its ${by}`, async t => {
+	const f = await fixture(t); f.row.ending = true; f.row.resume = null;
+	if (by === "reserved id") { delete f.row.labels.file; f.row.argv = ["pi", "--session-id", session]; }
+	if (by === "pane") await f.server.away();
+	const fork = { id: session, step: "opened", opened: { pane: by === "pane" ? pane : "old" } } as Parameters<typeof forkPresence>[1];
+	assert.match(forkPresence(f.dir, fork, [], await panes(f.env.run)).conflict ?? "", /core:abc123/);
+});
+test("a recovering child still holds its bound task", async t => {
+	const f = await fixture(t); f.row.ending = true;
+	assert.match(childLine({ metadata: { herdr: { pane, session: f.file } } }, { panes: await panes(f.env.run) }) ?? "", /core:abc123/);
+});
+test("a recovering train still holds its unwritten lane", async t => {
+	const f = await fixture(t); f.row.ending = true;
+	assert.equal(unwrittenLive(await panes(f.env.run), { project: "project", code: "T1" }, { pane, main: session }), pane);
+});
+test("the tower cannot resume or expire a session in recovery", async t => {
+	const f = await fixture(t); f.row.state = "lost";
+	const { refOf } = createTowerRef({ run: f.env.run, o: {} } as Parameters<typeof createTowerRef>[0]);
+	const ref = refOf({ record: { workspace: "wA" }, client: { isConnected: () => true, listSessions: f.env.sessions } } as unknown as Parameters<typeof refOf>[0]);
+	assert.ok((await ref.liveSessions!()).includes(f.file)); assert.ok((await ref.sessionHolders!()).includes(session));
+});
+test("a ward does not announce death during recovery", async t => {
+	const f = await fixture(t); f.row.state = "lost";
+	const watch = createWardRead({ run: f.env.run, now: Date.now, loopsDir: f.dir, monitorPanes: () => new Set() });
+	assert.equal((await watch.read({ ward: { pane, file: f.file, worker: session, offset: 0, main: { id: "m" } } })).state, "unchanged");
+});
+test("a moved session in recovery keeps its role record", async t => {
+	const f = await fixture(t); f.row.ending = true; f.record(f.file, "wA:p9");
+	const result = await pruneState({ slot: slotOf(f.dir, {}), env: {}, now: () => Date.now() + 21 * 86_400_000, panes: () => panes(f.env.run), workspaces: async () => [], sessions: f.env.sessions });
+	assert.equal(result.roles.sighted, 0);
+});
+for (const mode of ["adopt", "reopen"]) test(`${mode} cannot take a recovering main`, async t => {
+	const f = await fixture(t); f.row.state = "starting";
+	writeCloseout(closeoutPath(f.dir, f.file), { v: 1, at: Date.now(), step: "closed", main: { session, file: f.file, name: "x", workspace: "wA" }, role: { role: "main", pane }, lineage: [f.file], runs: [] });
+	const ps = await panes(f.env.run);
+	assert.throws(() => mode === "adopt" ? adoptPlan(f.dir, session, session, "wA", ps, []) : reopenClosed(f.dir, session, "wA", ps, [], "tower"), /runs in a pane/);
+});
+for (const missing of [true, false]) test(`a successor hidden from panes is not gone, core away=${missing}`, async t => {
+	const f = await fixture(t); f.row.ending = true;
+	if (missing) await f.server.away();
+	const at = { workspaceId: "wA", paneId: "p1" }; Object.assign(f.herdrPanes[0]!, { workspace_id: "wA" });
+	const c = { listSessions: async () => [{ id: "mine", herdrLocation: at }], snapshot: () => ({ connected: true, supported: true }) };
+	const k = { s: { c, at, joined: true }, cfg: f.env, me: () => "mine" } as unknown as Parameters<typeof heirStatus>[0];
+	assert.equal(await heirStatus(k, { main: session, pane: missing ? pane : "old", tab: pane }), "unknown");
+});
 for (const reading of ["partial", "stale", "never"]) test(`${reading}: only core waits; Herdr still sees deaths, prunes, prompts and resumes`, async t => {
 	const f = await fixture(t), { env, dir } = f;
 	f.row.state = "stuck";
@@ -79,7 +142,7 @@ for (const reading of ["partial", "stale", "never"]) test(`${reading}: only core
 	updateRecord(f.file, r => { r.runs.worker = { file: f.herdr, pane: "wA:p2", name: "worker", state: "offered", at: "t" }; });
 	assert.equal(await f.rescue(f.herdr), undefined);
 	updateRecord(f.file, r => { r.runs.worker!.pane = pane; });
-	if (reading === "never") assert.equal((await f.rescue(f.herdr))?.block, true);
+	assert.equal((await f.rescue(f.herdr))?.block, true);
 	const prune = (days: number) => pruneState({ slot: slotOf(dir, {}), env: {}, now: () => now + days * 86_400_000, panes: () => panes(env.run), workspaces: async () => [], sessions: env.sessions });
 	assert.equal((await prune(20)).roles.sighted, 1);
 	assert.equal((await prune(21)).roles.remove, 1);
@@ -176,6 +239,13 @@ test("stuck restores once on the same pane, never creating a tab", async t => {
 	const f = await fixture(t); restoring(f);
 	assert.equal((await f.revive()).pane, pane);
 	assert.equal(f.server.opened.length, 1); assert.ok(f.calls.every(c => c[1] === "list"));
+});
+test("a second pane starting the same file during restore counts as a twin", async t => {
+	const f = await fixture(t); restoring(f);
+	const join = f.env.sleep;
+	f.env.sleep = async () => { await join(); f.server.rows.set("other", { ...f.row, id: "other", state: "starting" }); };
+	await assert.rejects(f.revive(), /core:other.*was closed/);
+	assert.equal(f.server.rows.get(id)?.state, "ended");
 });
 for (const outcome of ["closed", "unconfirmed", "handoff"]) test(`after an in-place restore: ${outcome}`, async t => {
 	const f = await fixture(t); restoring(f);

@@ -6,6 +6,7 @@ import { artifacts, ownFile, readJson } from "./netdata.ts";
 import { type Entry, FINAL, tracked } from "./orphan.ts";
 import { plain } from "./safetext.ts";
 import { encoded } from "./straggler.ts";
+import { coreHolder, incomplete } from "./sbcore/facts.ts";
 
 // A revived main picks up the subagents it launched before it died (docs/specs/2026-11-23-tower-revive.md §6, O1). It runs the same session file, so its artifacts folder is the dead main's own and nothing is re-parented:
 // pi-herdr-agents' records (`subagent-activity/`, `subagent-scripts/`, `worktree-runs/`) name every run, and a finished child left its `.exit` sidecar, which only the parent's watcher (gone with the dead process) would have read.
@@ -101,6 +102,8 @@ export function sortRuns(file: string, ps: Pane[], skip: (id: string) => boolean
 			out.push({ id, name, session, kind: ["working", "blocked"].includes(pane.agent_status ?? "") || queued(id) ? "running" : "idle", pane: pane.pane_id });
 			continue;
 		}
+		const held = coreHolder(ps, session, id, incomplete(ps) ? field(/^# Surface: (.+)$/m) : undefined);
+		if (held) { out.push({ id, name, session, kind: "running", pane: held }); continue; }
 		const cut = cutOf(session);
 		out.push({ id, name, session, kind: "cut", ...(cut ? { cut } : {}) });
 	}

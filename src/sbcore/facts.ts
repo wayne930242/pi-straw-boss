@@ -1,17 +1,30 @@
 import type { Pane } from "../herdrmodel.ts";
 import type { Session } from "./protocol.ts";
-import { paneId } from "./ids.ts";
+import { inCore, paneId } from "./ids.ts";
 
 export interface CoreFacts {
 	coreRead?: "ok" | "partial" | "stale" | "never";
 	coreRows?: ReturnType<typeof identity>[];
 }
 export function identity(s: Session) {
-	const argv = s.resume?.argv ?? (s.ending ? s.life.reopen?.argv : undefined) ?? s.argv, i = argv.indexOf("--session");
+	const argv = s.resume?.argv ?? (s.ending ? s.life.reopen?.argv : undefined) ?? s.argv, i = argv.findIndex(arg => arg === "--session" || (!s.resume && arg === "--session-id"));
 	return { pane: paneId(s.id), state: s.ending ? "ending" as const : s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
 }
 
-export const sameSession = (r: ReturnType<typeof identity>, file: string, id: string) => r.file === file || r.session === id || r.session === file;
+export const sameSession = (r: ReturnType<typeof identity>, file: string, id?: string) => r.file === file || (id !== undefined && r.session === id) || r.session === file;
+
+// A holder need not have a visible pane or a worker lease. Only a fresh stuck row cannot restart itself.
+type Snapshot = readonly unknown[] & CoreFacts;
+export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(r => r.state !== "stuck") : ps.coreRows;
+export function coreHolder(ps: Snapshot, file: string | undefined, id?: string, recorded?: string, except?: string) {
+	if (incomplete(ps) && inCore(recorded)) return recorded;
+	return coreClaims(ps)?.find(r => {
+		if (r.pane === except) return false;
+		if (file) return sameSession(r, file, id);
+		if (!id) return r.pane === recorded;
+		return sameSession(r, id, id) || r.file?.endsWith(`_${id}.jsonl`) || r.session?.endsWith(`_${id}.jsonl`);
+	})?.pane;
+}
 
 // Keep the verdict with this exact read, including an empty list. A later,
 // concurrent read through the same router may have a different verdict.
