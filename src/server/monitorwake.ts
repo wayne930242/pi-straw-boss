@@ -77,18 +77,20 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 
 	async function reopen(workspace: string, row: DeadRow, results: MonitorResult[]): Promise<void> {
 		const text = listed(results);
+		let done: Revived;
 		try {
-			const done = await d.reopen!(workspace, { session: row.session, reason: line(`sb itself: ${text}`).slice(0, 300), result: { key: row.key!, text } });
-			d.log("main-reopened", { workspace, session: row.session });
-			const queued = d.notice(workspace, `main_reopened: ${rowName(row)} died, and sb itself reopened the same session in tab ${done.tab}, because a result waited for it: ${text}. It gets the result there. Nothing to decide: do not revive or replace it.`, `main_reopened:${row.key}`);
-			if (!queued) d.log("main-reopened-untold", { workspace, session: row.session }); // its queue is full or holds the notice
+			done = await d.reopen!(workspace, { session: row.session, reason: line(`sb itself: ${text}`).slice(0, 300), result: { key: row.key!, text } });
 		} catch (cause) {
 			if (cause instanceof ReviveBusy) return; // another tower is at it: the next look sees what became of it
 			const why = (cause as Error).message;
 			d.log("main-not-reopened", { workspace, session: row.session, why: line(why).slice(0, 200) });
 			if (cause instanceof ReviveRefused) refused.set(row.file, { key: row.key!, why });
 			else tell(workspace, row, results, why); // now: the pi that failed changed the file, so the next look finds another death
+			return;
 		}
+		d.log("main-reopened", { workspace, session: row.session });
+		const queued = d.notice(workspace, `main_reopened: ${rowName(row)} died, and sb itself reopened the same session in tab ${done.tab}, because a result waited for it: ${text}. It gets the result there. Nothing to decide: do not revive or replace it.`, `main_reopened:${row.key}`);
+		if (!queued) d.log("main-reopened-untold", { workspace, session: row.session }); // its queue is full or holds the notice
 	}
 
 	return {
@@ -111,7 +113,9 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 			const no = refused.get(row.file), why = loop ? "it died within 10 minutes of its last revive" : no && no.key === row.key ? no.why : undefined;
 			refused.delete(row.file);
 			if (why) tell(workspace, row, results, why);
-			else opening.set(row.file, reopen(workspace, row, results).finally(() => opening.delete(row.file)));
+			else opening.set(row.file, reopen(workspace, row, results)
+				.catch((cause) => d.log("main-wake-failed", { workspace, session: row.session, why: line((cause as Error).message).slice(0, 200) })) // a notice the disk refused: nobody awaits this, and a rejection nobody takes ends the server
+				.finally(() => opening.delete(row.file)));
 			return true;
 		},
 		/** Resolves once the reopens under way have ended. */
