@@ -22,7 +22,7 @@ export interface DeadFacts {
 	now: number;
 	core?: "running" | "waiting" | "stuck" | "ended";
 	/** The session's role record, or undefined when there is none. */
-	record?: Pick<RoleRecord, "role" | "ended" | "handedOver">;
+	record?: Pick<RoleRecord, "role" | "ended" | "handedOver" | "moving">;
 	/** Why the record or its file proves nothing (revive.ts `fileRefusal`). */
 	invalid?: string;
 	/** The session file's mtime; undefined when the file is gone. */
@@ -42,6 +42,8 @@ export function classify(f: DeadFacts): DeadVerdict {
 	if (!f.record) return { state: "closed", reason: "no role record: it was closed on purpose, or never was a main" };
 	if (f.invalid) return { state: "invalid", reason: f.invalid };
 	if (f.mtimeMs === undefined) return { state: "invalid", reason: "its session file is gone" };
+	const moving = f.record.moving;
+	if (moving && f.now >= moving.at && f.now - moving.at < 300_000) return { state: "restoring", reason: "moving this main between hosts" };
 	if (f.core === "waiting") return { state: "restoring", reason: "waiting for core to finish recovery and return a complete list" };
 	if (f.core === "running") return { state: "live", reason: "core runs this session" };
 	if (f.held) return { state: "live", reason: "a pane runs its session file" };

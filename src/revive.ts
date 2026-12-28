@@ -168,7 +168,7 @@ export function noteMissed(stateDir: string, file: string, now: number, from: st
 }
 
 /** The lock that keeps a pi tower and the server's tower from reviving one file at once: created with `wx`, and taken over only when it is older than 5 minutes (a revive waits 60 s at most for its pi). */
-export function takeLock(stateDir: string, file: string, now: number): () => void {
+export function takeLock(stateDir: string, file: string, now: number, recoveringMove?: (pid: number) => boolean): () => void {
 	mkdirSync(reviveDir(stateDir), { recursive: true, mode: 0o700 });
 	const path = `${ledgerPath(stateDir, file)}.lock`;
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -179,7 +179,12 @@ export function takeLock(stateDir: string, file: string, now: number): () => voi
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			let age = 0;
 			try { age = now - statSync(path).mtimeMs; } catch { continue; }
-			if (age < 5 * 60_000) break;
+			if (age < 5 * 60_000) {
+				if (!recoveringMove) break;
+				let owner: number;
+				try { owner = Number(readFileSync(path, "utf8")); } catch { continue; }
+				if (!Number.isSafeInteger(owner) || owner <= 1 || owner === process.pid || recoveringMove(owner)) break;
+			}
 			rmSync(path, { force: true });
 		}
 	}

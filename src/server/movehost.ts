@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { createTab, panes, startPi, waitFor, workspaces, type HerdrRun, type Session, type Sleep } from "../herdr.ts";
+import { createTab, HerdrError, panes, startPi, waitFor, workspaces, type HerdrRun, type Session, type Sleep } from "../herdr.ts";
 import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, takeLock } from "../revive.ts";
-import { loadRecord, recordPath, type Moving, type RoleRecord } from "../roles.ts";
+import { loadRecord, recordPath, roleFiles, type Moving, type RoleRecord } from "../roles.ts";
 import { sameSession } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import { tabLabel } from "../tablabel.ts";
@@ -10,7 +10,7 @@ import { assertSettingsSafe } from "../trust/settings.ts";
 import { writeJson } from "./record.ts";
 
 export interface MoveDeps {
-	run: HerdrRun; stateDir: string; root: string; sleep: Sleep; now(): number;
+	run: HerdrRun; stateDir: string; root: string; slot?: string; sleep: Sleep; now(): number;
 	sessions(): Promise<Session[]>; alive(pid: number): boolean; signal(pid: number): void;
 	check(id: string, pid: number): Promise<{ accepted: boolean; reason?: string } | undefined>;
 }
@@ -60,16 +60,36 @@ export async function moveHost(d: MoveDeps, target: string) {
 		const info = await processReader(d)(source);
 		if (!info?.foreground_processes?.some(f => f.pid === pid) || info.shell_pid === pid) refuse("changed");
 		if (inCore(source) && !now.ps.coreRows?.some(row => row.pane === source && row.on_loss === "restore" && (row.session === id || row.session === file))) refuse("file");
-		const moving: Moving = { from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: r.terminal, tab: r.tab };
+		const moving: Moving = { slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: r.terminal, tab: r.tab };
 		writeJson(path, { ...r, moving });
-		if (inCore(source)) await run(["pane", "close", source]);
-		else d.signal(pid);
+		// A lost answer to end is not proof the old pi is still running.
+		try {
+			if (inCore(source)) await run(["pane", "close", source]);
+			else d.signal(pid);
+		} catch { /* settle by the process and the broker below */ }
 		return await resume(d, file, moving, cwd);
 	} finally { unlock(); }
 }
-function lock(d: MoveDeps, file: string) {
-	try { return takeLock(d.stateDir, file, d.now()); }
+function lock(d: MoveDeps, file: string, recovery = false) {
+	try { return takeLock(d.stateDir, file, d.now(), recovery ? d.alive : undefined); }
 	catch (e) { if (e instanceof ReviveBusy) refuse("locked"); throw e; }
+}
+
+// A restart never repeats the destructive step. If it was not sent, the original wins.
+export async function recoverMoves(d: MoveDeps) {
+	for (const { path, record } of await roleFiles(d.stateDir)) {
+		const { moving: m, file } = record;
+		if (!m || m.slot !== d.slot) continue;
+		let unlock;
+		try {
+			unlock = lock(d, file, true);
+			const r = loadRecord(path);
+			if (r?.moving?.at !== m.at || r.file !== file) continue;
+			if (d.now() - m.at >= 300_000 || d.now() < m.at) { writeJson(path, { ...r, moving: undefined }); continue; }
+			await resume(d, file, m, await checkedCwd(d, file, r.workspace));
+		} catch { /* Busy or incomplete: the next look retries while the move is fresh. */ }
+		finally { unlock?.(); }
+	}
 }
 
 async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
@@ -80,28 +100,73 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		writeJson(path, { ...r, ...patch });
 	};
 	const gone = await waitFor(sleep, async () => !d.alive(m.pid) && !(await d.sessions()).some(s => s.id === id && s.pid === m.pid), 15_000, 250);
-	if (!gone) refuse("waiting");
-	if (rival(await look(d), file, id)) { save({ moving: undefined }); refuse("twin"); }
+	if (!gone) {
+		const now = await look(d);
+		if (now.peers.some(s => s.id === id && s.pid === m.pid && s.herdrLocation?.paneId === m.from)
+			&& now.ps.some(p => p.pane_id === m.from && p.terminal_id === m.terminal && p.agent_session?.value === file)) {
+			save({ moving: undefined }); return { pane: m.from, back: true };
+		}
+		refuse("waiting");
+	}
 	const r = loadRecord(path)!, name = sessionNotes(file).name;
-	const tab = await createTab(m.to === "core" ? run : run.herdr!, r.workspace, cwd, ["STRAW_BOSS_ROLE=main"], name && tabLabel(name), m.to === "core" ? id : undefined);
-	const pane = tab.paneId;
-	// Keep the previous terminal as the restart proof until the new main publishes its own.
-	save({ pane, tab: tab.tabId, ended: undefined });
-	await startPi(run, sleep, `move-${randomUUID().slice(0, 8)}`, pane, ["--session", file]);
-	const joined = await waitFor(sleep, async () => {
-		const now = await look(d), p = now.ps.find(p => p.pane_id === pane);
-		if (rival(now, file, id, pane)) refuse("twin");
-		return p?.tokens?.sb_role === "main" && p.agent_session?.value === file && now.peers.some(s => s.id === id && s.herdrLocation?.paneId === pane) && p.terminal_id;
-	}, 60_000, 500);
-	if (!joined) refuse("waiting");
-	save({ terminal: joined, moving: undefined, at: d.now() });
-	if (!inCore(m.from)) await closeShell(run, m).catch(() => {});
-	return { pane };
+	const alone = async (pane?: string) => {
+		const now = await look(d);
+		if (rival(now, file, id, pane)) { save({ moving: undefined }); refuse("twin"); }
+		return now;
+	};
+	for (;;) {
+		let pane = loadRecord(path)!.pane;
+		if (!m.sent) {
+			await alone();
+			const core = m.back ? inCore(m.from) : m.to === "core";
+			try {
+				const tab = await createTab(core ? run : run.herdr!, r.workspace, cwd, ["STRAW_BOSS_ROLE=main"], name && tabLabel(name), core ? id : undefined);
+				pane = tab.paneId;
+				const before = await alone(), shell = before.ps.find(p => p.pane_id === pane);
+				if (!core && (!shell?.terminal_id || shell.agent_session)) refuse("changed");
+				// Preserve the previous terminal for roles.held. Record the target before any start can reach it.
+				m = { ...m, sent: d.now(), shell: shell?.terminal_id };
+				save({ pane, tab: tab.tabId, moving: m, ended: undefined });
+				await startPi(run, sleep, `move-${randomUUID().slice(0, 8)}`, pane, ["--session", file], async () => {
+					const retry = await alone();
+					return !core && retry.ps.some(p => p.pane_id === pane && p.terminal_id === m.shell && !p.agent_session);
+				});
+			} catch (e) {
+				if (e instanceof MoveRefused) throw e;
+				if (e instanceof HerdrError && e.code === "open_unknown") await sleep(15_000);
+				else if (e instanceof HerdrError && ["not_sent", "core_error", "open_withdrawn"].includes(e.code)) m.sent = undefined;
+			}
+		} else {
+			// The server died before learning whether start was sent. Allow the last possible request to settle.
+			const left = Math.min(35_000, m.sent + 35_000 - d.now());
+			if (left > 0 && !rival(await look(d), file, id)) await sleep(left);
+		}
+		const joined = m.sent && await waitFor(sleep, async () => {
+			const now = await alone(pane), p = now.ps.find(p => p.pane_id === pane);
+			return p?.tokens?.sb_role === "main" && p.agent_session?.value === file && now.peers.some(s => s.id === id && s.herdrLocation?.paneId === pane) && p.terminal_id;
+		}, 60_000, 500);
+		if (joined) {
+			save({ terminal: joined, moving: undefined, at: d.now() });
+			if (!inCore(m.from)) await closeShell(run, m).catch(() => {});
+			return { pane, back: !!m.back };
+		}
+		// No fallback while any pi may still have the file or a foreground launch is unaccounted for.
+		const now = await look(d);
+		if (rival(now, file, id)) refuse("waiting");
+		if (m.shell && now.ps.some(p => p.pane_id === pane && p.terminal_id === m.shell)) {
+			if (!await closeShell(run, { ...m, from: pane, terminal: m.shell, tab: loadRecord(path)!.tab })) refuse("waiting");
+		}
+		if (m.back) { save({ moving: undefined, ended: undefined }); refuse("failed"); }
+		m = { ...m, sent: undefined, shell: undefined, back: true };
+		save({ moving: m });
+	}
 }
 
 async function closeShell(run: HerdrRun, m: Moving) {
 	const tab = (await panes(run)).filter(p => p.tab_id === m.tab);
 	if (tab.length !== 1 || tab[0]?.pane_id !== m.from || tab[0].terminal_id !== m.terminal || tab[0].agent_session) return;
 	const info = await processReader({ run })(m.from), fg = info?.foreground_processes;
-	if (info?.shell_pid && fg?.length === 1 && fg[0]?.pid === info.shell_pid) await run(["pane", "close", m.from]);
+	if (info?.shell_pid && fg?.length === 1 && fg[0]?.pid === info.shell_pid) {
+		await run(["pane", "close", m.from]); return true;
+	}
 }

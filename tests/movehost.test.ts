@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { panes, report, type Session } from "../src/herdr.ts";
+import { createTab, HerdrError, panes, report, startPi, type Session } from "../src/herdr.ts";
 import { ledgerPath, takeLock } from "../src/revive.ts";
 import { loadRecord, recordPath } from "../src/roles.ts";
+import * as moves from "../src/server/movehost.ts";
 import { moveHost, type MoveDeps } from "../src/server/movehost.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
@@ -61,6 +62,56 @@ test("one idle main there and back, without a revive or any change to the conver
 	}
 	assert.deepEqual(f.signals, [1000]); assert.deepEqual(f.h.closed, [source]);
 	assert.equal([...f.server.rows.values()][0]?.state, "ended");
+});
+
+for (const cut of ["before end", "after end", "reserved", "started", "joined"]) test(`restart: ${cut}`, async t => {
+	const f = await world(t), { d, file, path, here } = f;
+	const moving = { from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id };
+	writeFileSync(path, JSON.stringify({ ...f.read(), moving }));
+	takeLock(f.cwd, file, d.now()); writeFileSync(`${ledgerPath(f.cwd, file)}.lock`, "98765432");
+	if (cut !== "before end") d.signal(1000);
+	if (["reserved", "started", "joined"].includes(cut)) {
+		const tab = await createTab(d.run, "wA", f.cwd, ["STRAW_BOSS_ROLE=main"], "Build", id);
+		writeFileSync(path, JSON.stringify({ ...f.read(), pane: tab.paneId, tab: tab.tabId, moving: { ...moving, sent: d.now() } }));
+		if (cut !== "reserved") await startPi(d.run, d.sleep, "move", tab.paneId, ["--session", file]);
+		if (cut === "joined") await d.sleep(1);
+	}
+	for (let i = 0; i < 2; i++) await moves.recoverMoves({ ...d, run: f.host().run });
+	assert.equal(f.read().moving, undefined); assert.equal(f.peers.length, 1);
+	assert.equal(f.read().pane, f.peers[0]!.herdrLocation!.paneId);
+	assert.equal(f.server.opened.length + f.h.calls.filter(c => c[1] === "start").length, cut === "before end" ? 0 : 1);
+});
+
+test("a second pi taking the file between exit and broker disconnect wins", async t => {
+	const f = await world(t), signal = f.d.signal;
+	f.d.signal = pid => { signal(pid); f.peers.push({ id, pid: 2000 }); };
+	await assert.rejects(moveHost(f.d, id), /twin/);
+	assert.equal(f.read().moving, undefined); assert.equal(f.server.opened.length, 0);
+});
+
+for (const result of ["late", "absent", "refused", "both failed"]) test(`move to core: ${result}`, async t => {
+	const f = await world(t), { d } = f, run = d.run, sleep = d.sleep;
+	let late: (() => Promise<string>) | undefined, waited = 0;
+	d.run = Object.assign(async (args: string[]) => {
+		if (args[1] !== "start") return run(args);
+		if (!args.includes("--pane") || !args[args.indexOf("--pane") + 1]?.startsWith("core:")) {
+			if (result === "both failed") throw new HerdrError("not_sent", "failed again");
+			return run(args);
+		}
+		if (result === "refused" || result === "both failed") throw new HerdrError("core_error", "disk full");
+		if (result === "late") late = () => run(args);
+		throw new HerdrError("open_unknown", "lost reply");
+	}, { core: run.core, herdr: run.herdr });
+	d.sleep = async ms => { waited += ms; if (late && waited >= 15_000) { await late(); late = undefined; } await sleep(ms); };
+	if (result === "both failed") await assert.rejects(moveHost(d, id), /failed/);
+	else {
+		const moved = await moveHost(d, id);
+		assert.match(moved.pane, result === "late" ? /^core:/ : /^wA:/);
+		assert.equal(f.peers.length, 1); assert.equal(f.read().pane, moved.pane);
+		assert.equal(!!moved.back, result !== "late");
+	}
+	assert.equal(f.read().moving, undefined);
+	if (result === "absent") assert.ok(waited >= 15_000);
 });
 
 for (const reason of ["busy", "question", "monitor", "loop", "subagents", "editor", "train", "tower", "worker", "parked", "locked", "offline", "twin", "changed"]) test(`no end or open for ${reason}`, async t => {

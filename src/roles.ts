@@ -32,7 +32,11 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
 export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[] }
-export interface Moving { from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string }
+export interface Moving {
+	from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string;
+	/** A start may have reached the host. The containing record names its pane. */
+	sent?: number; back?: true; shell?: string; slot?: string;
+}
 export interface RoleRecord { moving?: Moving; role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; park?: Parked; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
 export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true; closed?: true }
@@ -60,7 +64,7 @@ export function parseRecord(raw: string): RoleRecord | undefined {
 	try {
 		const r = JSON.parse(raw) as Partial<RoleRecord>;
 		const m = r.moving;
-		if (m && !(r.role === "main" && typeof m.from === "string" && (m.to === "core" || m.to === "herdr") && Number.isFinite(m.at) && Number.isSafeInteger(m.pid) && m.pid > 1 && typeof m.terminal === "string" && typeof m.tab === "string")) delete r.moving;
+		if (m !== undefined && !(m && (m.sent === undefined || Number.isFinite(m.sent)) && (m.back === undefined || m.back === true) && (m.shell === undefined || typeof m.shell === "string") && r.role === "main" && typeof m.from === "string" && (m.to === "core" || m.to === "herdr") && Number.isFinite(m.at) && Number.isSafeInteger(m.pid) && m.pid > 1 && typeof m.terminal === "string" && typeof m.tab === "string")) delete r.moving;
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands
 		if (r.ended !== undefined && !(typeof r.ended === "object" && r.ended !== null && typeof r.ended.at === "number" && ENDED.has(r.ended.reason))) delete r.ended; // a mark that cannot be read says the session did not end cleanly
 		if (r.ended?.reason === 'handed-over-car' && (!Array.isArray(r.ended.cars) || !r.ended.cars.length || !r.ended.cars.every(c => typeof c === 'string' && c.length <= 512))) delete r.ended;
