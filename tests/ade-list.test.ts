@@ -53,6 +53,20 @@ test("folding: a flipped agent shows its subagents, a flipped project only its n
 	assert.deepEqual(at("p:harbor"), [`# HARBOR (${above(1)}) shut`]);
 });
 
+test("a shut agent says how many subagents its fold holds; an open one, a search and one with none say nothing", () => {
+	const sub = (key: string, o: Partial<Unit> = {}) => unit(key, "working", { role: "subagent", ...o });
+	const net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [sub("api"), sub("ui"), sub("tests", { mark: "waiting" }), sub("old", { ended: true, endedAt: 1 })] }), unit("solo", "working")])] });
+	const kids = (o: Partial<Parameters<typeof linesOf>[1]> = {}) => linesOf(net, { flips: new Set(), query: "", at: 200_000, ...o }).rows.filter((l) => l.kind === "agent" && !l.sub).map((l) => [l.name, l.kids]);
+	assert.deepEqual(kids(), [["billing", 2], ["solo", undefined]], "the one that waits stands above, the old one has left");
+	assert.deepEqual(kids({ flips: new Set(["a:billing"]) }), [["billing", undefined], ["solo", undefined]]);
+	assert.deepEqual(kids({ query: "billing" }), [["billing", undefined]]);
+	const w = drawn(net, { at: 200_000 }), row = w.rows().find((r) => r.querySelector(".ade-go")!.textContent === "billing")!, note = () => row.querySelector(".ade-kids")!;
+	assert.deepEqual([note().textContent, note().title], ["+2", m.ade_kids({ n: "2" })]);
+	assert.ok(row.querySelector(".ade-turn")!.getAttribute("aria-label")!.endsWith(m.ade_kids({ n: "2" })), "told with the button that shows them");
+	row.querySelector(".ade-turn")!.click();
+	assert.equal(note().textContent, "");
+});
+
 test("a finished subagent leaves the list two minutes after its end, but not while he is on it, while it waits for him, or when it ended without finishing; a search still finds it", () => {
 	const over = (key: string, o: Partial<Unit> = {}) => unit(key, "done", { role: "subagent", ended: true, endedAt: 1000, ...o }), at = (ms: number, o: Partial<Parameters<typeof linesOf>[1]> = {}) => every(net, { flips: new Set(["a:billing"]), at: 1000 + ms, ...o }).map(say).filter((l) => !l.startsWith("#"));
 	const net = known({ bases: [base("harbor", [unit("billing", "idle", { ...free, subs: [over("review"), over("killed", { endedAt: undefined, since: 1000 }), over("asks", { mark: "waiting" }), over("later", { endedAt: 1000 + 2 ** 40 })] })])] });

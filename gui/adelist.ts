@@ -12,7 +12,7 @@ import { unitsOf } from "./units.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frames 02 and 08): on top, the group of those he has to act on (需要他的 first, then errors, then stopped ones, the longest wait first); under it the agents by project, in the drawer's grouping, one line each, with an icon and a word for the state (adestate.ts).
 // A row stands in one of the two places. Subagents are folded under the agent that launched them, more than three plain terminals under one line. What is over does not stay: a finished subagent leaves the list, and "done" is news that goes once he has seen it (adelimits.ts).
-export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains"; name: string; state?: State; /** The word it says, or a project's note. */ say?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; route?: Route; /** The plain terminal it opens. */ plain?: string }
+export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains"; name: string; state?: State; /** The word it says, or a project's note. */ say?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; /** How many subagents its shut fold holds. */ kids?: number; route?: Route; /** The plain terminal it opens. */ plain?: string }
 /** `top`: 要你處理; `need` of them, `more` not shown. `rows`: the projects. `known`: every line there is, shown or not. */
 export interface Listing { top: Line[]; need: number; more: number; rows: Line[]; known: Line[] }
 /** This many plain terminals of a project show by themselves. */
@@ -41,7 +41,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 			// Those he has to act on leave the fold and the project; what stays behind goes wherever the agent goes.
 			for (const l of [...handed, ...kids].filter(lifted)) entries.push({ ws: s.id, block: [{ ...l, sub: undefined }] });
 			const stay = kids.filter((l) => !lifted(l));
-			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(stay.length && !words.length ? { fold: open ? "open" : "shut" } : {}), ...mine(a.key) };
+			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(stay.length && !words.length ? (open ? { fold: "open" as const } : { fold: "shut" as const, kids: stay.length }) : {}), ...mine(a.key) };
 			const block = [own, ...handed.filter((l) => !lifted(l)), ...(open ? stay : [])];
 			return lifted(own) && found(own) ? (entries.push({ ws: s.id, block }), []) : block; // one the search does not find leaves its subagents in the project
 		});
@@ -95,13 +95,13 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		const flip = () => (flips.flip(l.id), redraw(true));
 		fold.onclick = flip;
 		if (!l.route) go.onclick = () => (l.plain ? plain(l.plain) : flip());
-		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, h("b", { class: "ade-word" }), h("span", { class: "ade-told" }));
+		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, h("b", { class: "ade-word" }), h("span", { class: "ade-told" }), h("span", { class: "ade-kids" }));
 		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, h("span", { class: "ade-ico", "aria-hidden": "true" }), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
 	};
 	/** Only what differs is written: a snapshot that changes one state touches one row. */
 	const fill = (row: HTMLElement, l: Line) => {
 		const [fold, ico, go, line, time] = row.children as unknown as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-		const [word, told] = line.children as unknown as [HTMLElement, HTMLElement], say = l.say ?? "", all = l.full ?? say, title = l.full ? `${l.name} · ${l.full}` : l.name;
+		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, title = l.full ? `${l.name} · ${l.full}` : l.name;
 		const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
 		const write = (on: HTMLElement, value: string) => void (on.textContent !== value && (on.textContent = value));
 		write(go, l.name);
@@ -109,6 +109,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		write(word, say);
 		if (word.title !== (l.full ?? "")) word.title = l.full ?? "";
 		write(told, l.told ?? "");
+		write(kids, l.kids ? `+${l.kids}` : "");
+		if (kids.title !== within) kids.title = within;
 		write(time, l.since === undefined ? "" : shortSpan(now() - l.since));
 		put(go, "aria-label", all ? `${l.name}, ${all}` : undefined); // the word is told with the link
 		if (row.getAttribute("data-word") !== (l.state ?? null) && l.state) (drawIcon(ico, l.state), row.style.setProperty("--ade-state", `var(${STATES[l.state].token})`));
@@ -116,7 +118,7 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		put(row, "data-sub", l.sub && "");
 		put(row, "data-fold", l.fold);
 		put(fold, "aria-expanded", l.fold && String(l.fold === "open"));
-		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name: l.name }) : m.ade_unfold({ name: l.name })));
+		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name: l.name }) : [m.ade_unfold({ name: l.name }), within].filter(Boolean).join(", ")));
 		if (l.kind === "project" || l.kind === "plains") (put(go, "aria-expanded", l.fold && String(l.fold === "open")), put(fold, "tabindex", "-1"));
 		put(go, "aria-current", l.here && "page");
 		if (l.route) aim(go, l.route);
