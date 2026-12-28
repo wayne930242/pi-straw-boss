@@ -62,7 +62,8 @@ function noticeText(m: Notice, server: string, tookFork?: (id: string) => boolea
 		}
 		return '';
 	}
-	if (!/^(?:sb-|straw-boss|straw-link)/.test(m.customType)) return '';
+	// straw-link carries another device's words, and the owed-reply reminder quotes a peer's.
+	if (!/^(?:sb-|straw-boss(?!-owed$))/.test(m.customType)) return '';
 	if (typeof m.content === 'string') return m.content;
 	return Array.isArray(m.content) ? m.content.map(c => typeof c?.text === 'string' ? c.text : '').join('\n') : '';
 }

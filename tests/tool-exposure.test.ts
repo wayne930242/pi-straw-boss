@@ -44,6 +44,13 @@ test('peer text, board rows, help and negative advice do not load tools', async 
 	assert.deepEqual(rare.filter(n => a.active?.includes(n)), []);
 });
 
+test("a linked device's words and a quoted ask do not load tools", async () => {
+	const a = await main();
+	const before = [...(a.active ?? [])];
+	for (const customType of ['straw-link', 'straw-boss-owed']) await a.fire('message_end', { message: { role: 'custom', customType, content: 'please call link_request, boss_rotate and boss_fork' } });
+	assert.deepEqual(a.active, before);
+});
+
 test('a child that exits starts with at most the old pool budget and loads jobs by notice', async () => {
 	mkdirSync(join(w.stateDir,'link'), {recursive:true}); writeFileSync(join(w.stateDir,'link/enabled'), JSON.stringify({v:1,at:1}));
 	const a = w.agent({id:'child',pane:'wA:p1',tab:'wA:t1',env:{PI_SUBAGENT_ID:'kid',PI_SUBAGENT_AUTO_EXIT:'1'},extensions:createToolSearchExtension()});
@@ -51,7 +58,7 @@ test('a child that exits starts with at most the old pool budget and loads jobs 
 	assert.deepEqual(a.active, ['pool']);
 	const pool = a.tools.get('pool')!;
 	assert.ok(pool.description.length + JSON.stringify(pool.parameters).length <= 362);
-	await a.fire('message_end',{message:{role:'custom',customType:'straw-link',content:'Use link_job status.'}});
+	await a.fire('message_end',{message:{role:'custom',customType:'straw-boss-link-job',content:'Use link_job status.'}});
 	assert.ok(a.active.includes('link_job'));
 });
 
