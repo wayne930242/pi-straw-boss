@@ -251,6 +251,7 @@ for (const failure of ["expired", "file", "gone", "offline"]) test(`a restart te
 	await recoverMoves(d); clock.advance(310_000); await recoverMoves(d);
 	assert.equal(f.read().moving, undefined); assert.equal(f.notices.length, 1);
 	assert.equal(f.notices[0]!.workspace, "wA"); assert.ok(f.notices[0]!.text.includes(id.slice(0, 8)));
+	if (failure === "offline") assert.match(f.notices[0]!.text, /stopped.*timed out|已停止.*逾時/);
 	assert.doesNotMatch(f.logs.join("") + f.notices[0]!.text, /private text|--session|\.jsonl/);
 	assert.ok(f.logs.some(x => /down|unconfirmed/.test(x)));
 	writeFileSync(path, record); await recoverMoves({ ...d }); assert.equal(f.notices.length, 1);
@@ -302,6 +303,7 @@ test("core disappearing before any start goes straight back to Herdr", async t =
 	const result = await moveHost(f.d, id);
 	assert.ok(result.back); assert.match(result.pane, /^wA:/);
 	assert.equal(f.server.opened.length, 0); assert.equal(f.peers.length, 1); assert.equal(f.read().moving, undefined);
+	assert.ok(f.logs.some(x => /back/.test(x) && /offline/.test(x)));
 });
 
 test("a lost open answer still requires a complete core list before fallback", async t => {

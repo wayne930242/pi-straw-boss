@@ -178,7 +178,10 @@ async function settle(d: MoveDeps, file: string, m: Moving, workspace: string, c
 			writeJson(path, { ...r, terminal: joined.terminal_id, moving: undefined });
 			return { pane: r.pane, back: !!m.back || r.pane === m.from };
 		}
-		if (reason === "down_expired" && (!now || rival(now, file, id) || d.alive(m.pid))) reason = "unconfirmed";
+		if (reason === "down_expired") {
+			if (d.alive(m.pid)) reason = "unconfirmed";
+			else if (!now || rival(now, file, id)) reason = "down_unknown";
+		}
 	}
 	const key = `move-${id}-${m.at}`, folder = join(d.stateDir, "core-notices"), receipt = join(folder, key);
 	try {
@@ -244,6 +247,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		if (!m.sent) {
 			const first = await alone();
 			if (!m.back && first.ps.coreRead !== "ok") {
+				d.log?.("core-move-back", { session: id, reason: "offline" });
 				m = { ...m, back: true }; save({ moving: m });
 			}
 			const core = m.back ? inCore(m.from) : m.to === "core";
@@ -292,6 +296,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 			if (!await closeShell(run, { ...m, from: pane, terminal: m.shell, tab: loadRecord(path)!.tab })) refuse("waiting");
 		}
 		if (m.back) refuse("failed");
+		d.log?.("core-move-back", { session: id, reason: m.sent ? "no_join" : "open_failed" });
 		m = { ...m, sent: undefined, shell: undefined, back: true };
 		save({ moving: m });
 	}

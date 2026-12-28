@@ -21,6 +21,7 @@ const reasons: Record<string, [string, string]> = {
 	unconfirmed: ["The move is not confirmed. Check Herdr and /boss core before opening this conversation again.", "尚未確認移動結果。請先查看 Herdr 和 /boss core，不要重開對話。"],
 	down_failed: ["The main was stopped and is not running on either host. Neither host could reopen it. Check the tower’s recovery list.", "主 agent 已停止，兩邊都沒有執行。兩邊都無法重開對話，請查看塔台的復原清單。"],
 	down_expired: ["The main was stopped and is not running on either host. The move timed out. Check the tower’s recovery list.", "主 agent 已停止，兩邊都沒有執行。移動逾時，請查看塔台的復原清單。"],
+	down_unknown: ["The main was stopped. The move timed out before sb could confirm a restart. Check Herdr and /boss core before reopening the conversation.", "主 agent 已停止。移動逾時，sb 無法確認是否已重啟。請先查看 Herdr 和 /boss core 再重開對話。"],
 	down_twin: ["The main was stopped. Another pi has this conversation. Check the open panes before trying again.", "主 agent 已停止。另一個 pi 已開啟這段對話，請先查看已開啟的窗格再試。"],
 	down_changed: ["The main was stopped. Its pane or role changed. Check Herdr and /boss core before reopening it.", "主 agent 已停止。窗格或角色已變更，請先查看 Herdr 和 /boss core 再重開對話。"],
 	down_file: ["The main was stopped. The sb server could not verify its conversation or folder. Check the saved file and project.", "主 agent 已停止。sb 伺服器無法確認對話檔或工作目錄，請檢查存檔和專案。"],

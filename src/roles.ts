@@ -69,7 +69,7 @@ export function parseRecord(raw: string): RoleRecord | undefined {
 		const m = r.moving;
 		if (m !== undefined && !(m && r.role === "main" && typeof m.from === "string" && (m.to === "core" || m.to === "herdr")
 			&& Number.isFinite(m.at) && Number.isSafeInteger(m.pid) && m.pid > 1 && typeof m.terminal === "string" && typeof m.tab === "string"
-			&& (m.failure === undefined || ["down_twin", "down_failed", "down_file", "down_changed", "down_expired", "unconfirmed"].includes(m.failure))
+			&& (m.failure === undefined || ["down_twin", "down_failed", "down_file", "down_changed", "down_expired", "down_unknown", "unconfirmed"].includes(m.failure))
 			&& (m.bytes === undefined || Number.isSafeInteger(m.bytes)) && (m.sent === undefined || Number.isFinite(m.sent))
 			&& [m.cut, m.stopping, m.back].every(v => v === undefined || v === true) && (m.shell === undefined || typeof m.shell === "string"))) delete r.moving;
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands
