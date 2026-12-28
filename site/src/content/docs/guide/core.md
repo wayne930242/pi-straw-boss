@@ -41,10 +41,17 @@ A parked main must wake before it can move.
 Workers, trains and towers stay put.
 
 The sb server stops the old process and opens the same conversation in a new pane with its role, topic, todos and waits intact.
+The old tab’s command-line flags and environment variables do not carry over.
 A main moving into core gets a viewing tab; moving out closes that view.
-If the destination fails, sb tries the original host once it knows no copy is running.
-If the result is uncertain, check Herdr and `/boss core` before reopening the conversation.
-After a server restart, sb checks both hosts before it continues a move.
+If the move interrupts a turn, the main gets a reminder to check what finished.
+
+If the destination fails, sb checks for another copy before trying the original host.
+If core goes offline before sb sends the start request, sb can reopen the main in Herdr right away.
+After a server restart, sb checks whether a previous start took effect before trying again.
+While sb is still trying, do not reopen the conversation.
+After about 4 minutes, sb stops trying to start a new copy.
+If the move ends without a confirmed main, sb notifies the workspace’s tower.
+Check Herdr and `/boss core` before reopening the conversation yourself.
 After 5 minutes the move no longer delays the tower's usual check for a missing main.
 
 ## If a main does not appear

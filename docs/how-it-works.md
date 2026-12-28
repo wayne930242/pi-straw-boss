@@ -2350,15 +2350,18 @@ Closing the tab does not end the main, and only `/boss core show` brings the vie
 `/boss core move [id]` moves a running main between Herdr and core without changing the project setting.
 The sb server checks the main's own editor, queue, open questions, child agents, monitors and loops, including those that survive a reload.
 Under the conversation's revive lock it verifies the file and process against the broker and both hosts, then records `moving` in the role record.
-It sends SIGTERM to a Herdr pi or `end` to core, waits up to 15 seconds for the process and broker entry to disappear, then checks both hosts again.
+It sends SIGTERM to a Herdr pi or `end` to core, then waits for the process, broker entry and old pane’s claim on the file to disappear.
+If the first 15-second check does not confirm shutdown, the server keeps `moving` and checks again later.
 It records the new pane before launching pi on the original file and checks that the same conversation joined as main.
 A successful move does not count as a revive.
 Only the old Herdr terminal with a lone shell in an unsplit tab is closed.
 
 After a restart the server checks for a pending launch before trying the original host again.
 An uncertain launch never authorizes a second copy.
-After 5 minutes the move stops suppressing the usual death check.
+The server starts no new copy after 4 minutes and the usual death check resumes after 5 minutes.
+It logs each attempt and queues one notice for the workspace’s tower if the move ends without a confirmed main.
 A receipt in `core-notices/` identifies a core row that must be ended again if power loss undoes `end` after the move to Herdr.
+In the other direction, a pi restored in Herdr quits before joining if its role record names a running copy of the same conversation on a complete core list.
 
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
 
