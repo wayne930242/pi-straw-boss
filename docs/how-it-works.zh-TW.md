@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 69c101c85 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 28743b6cb -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -5478,6 +5478,10 @@ server 只接受這個 run收下的、由為它自己的裝置開啟的主智慧
 ## 工具
 
 Straw Boss 給智慧體一組工具（`boss_*`、`tower_*`、`call_tower`、`board_*`），也給老闆 `/boss` 斜線指令。哪個 session 可以呼叫哪個工具，取決於它的角色。表格列出每個工具適用於誰、做什麼，再列出每個 `/boss` 指令。
+
+主控可以呼叫 `tool_search {query:"boss_fork"}`，下一輪就能用 `boss_fork`。有 pi 內建的搜尋工具時，sb 會按需載入 `boss_fork`、`boss_rotate`、`boss_duty`、`sb_ward`、`sb_doctor`、`link_request` 和 `link_job`。sb 在提示詞、通知或工具結果裡要求使用哪個工具，就會載入那個工具。如果通知在一輪進行中送達並載入工具，通知會註明下次呼叫模型時就能用。常駐主控和已連線的無人值守裝置一開始就有 `link_job`。子代理若會自動結束，sb 啟動時不會替它加上 `tool_search` 或 `link_job`，但通知仍可載入 `link_job`。角色改變後，有些工具可能就搜不到了。沒有搜尋工具時（例如塔台執行任務時），session 保留原有的工具。
+
+`call_tower {why:"help"}` 和 `pool {action:"help"}` 只會傳回用法，不會送出訊息或喚醒任何人。`pool {action:"help", topic:"done"}` 只列出 `done` 的用法。工具拒絕呼叫時也會附上相關說明。在命令列上，子指令前後都可以加 `-h` 或 `--help`，程式會印出用法並以結束碼 0 離開。`--` 後面的旗標則交給要執行的程式。
 
 <details>
 <summary>細節</summary>
