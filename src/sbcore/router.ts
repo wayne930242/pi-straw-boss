@@ -12,9 +12,13 @@ interface Options {
 	self?: string; // full core session id
 	newMains?: boolean; pi?: string; shell?: string; herdrSocket?: string;
 	sessionId?(file: string): string | undefined;
-	clock?: { now(): number; sleep(ms: number): Promise<void> };
+	clock?: { now(): number; elapsed(): number; sleep(ms: number): Promise<void> };
 }
-interface Reservation { id: string; cwd: string; labels: Record<string, string>; vars: Record<string, string>; opening?: Promise<void> }
+interface Reservation {
+	id: string; cwd: string; labels: Record<string, string>; vars: Record<string, string>;
+	opening?: Promise<void>; // absent until launch; retained on open_unknown to prevent a second launch
+	absentAfter?: number; // only a complete list begun after this can rule out a late commit
+}
 interface Rows { panes: Pane[]; tabs: HerdrTab[] }
 const out = (result: unknown) => JSON.stringify({ result });
 const flag = (args: string[], key: string) => args.includes(key) ? args[args.indexOf(key) + 1] : undefined;
@@ -34,12 +38,16 @@ const interrupted = (e: unknown) => e instanceof HerdrError && ["timeout", "clos
  * The caller chooses this router and whether a new main belongs in core. */
 export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	const pending = new Map<string, Reservation>();
-	const clock = options.clock ?? { now: Date.now, sleep: (ms: number) => pause(ms) };
+	const clock = options.clock ?? { now: Date.now, elapsed: () => performance.now(), sleep: (ms: number) => pause(ms) };
+	const now = clock.elapsed;
 	const project = (s: Session) => asPane(s, clock.now());
 	const find = (list: Listing, pane: string) => resolvePane(list.sessions, pane, list.adopting);
 	let last: Session[] | undefined, coreRead: "ok" | "stale" | "never" = "never";
 	async function fresh(ms?: number) {
-		const list = await core.list(ms);
+		const began = now(), list = await core.list(ms);
+		if (list.adopting === 0) for (const [key, r] of pending) {
+			if (r.absentAfter !== undefined && began >= r.absentAfter && !list.sessions.some(s => s.id === r.id)) pending.delete(key);
+		}
 		last = list.sessions;
 		return list;
 	}
@@ -59,6 +67,15 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		pending.set(pane, { id, cwd, vars, labels: { group, ...(title && { title }), ...(tab && { tab }) } });
 		return tab ? { pane: { pane_id: pane } } : { tab: { tab_id: pane }, root_pane: { pane_id: pane } };
 	}
+	// Core can refuse exec after saving the resume command. If withdrawal is
+	// uncertain, don't retry open: it could undo the cleanup on a replacement core.
+	async function refused(id: string, e: HerdrError, deadline: number) {
+		if (e.code === "not_sent" || (e.code === "core_error" && e.message.endsWith("invalid or existing id"))) return e;
+		const list = await fresh(Math.min(1000, deadline - now()));
+		if (!list.sessions.some(s => s.id === id)) return list.adopting === 0 ? e : undefined;
+		await core.request({ op: "end", id }, Math.min(5000, deadline - now()));
+		return new HerdrError("open_withdrawn", `${e.message}; withdrawn`);
+	}
 	async function launch(pane: string, r: Reservation, args?: string[]) {
 		const pi = options.pi ?? "pi", target = args && flag(args, "--session");
 		const session = target && (isAbsolute(target) ? options.sessionId?.(target) : target);
@@ -69,23 +86,26 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const { id, cwd, labels, vars } = r;
 		const request = { op: "open", id, cwd, labels, vars, key: `sb:${id}`, argv, on_loss: args ? "restore" : "tell", resume } as const;
 		r.opening = (async () => {
-			const deadline = clock.now() + 15_000;
+			const deadline = now() + 15_000;
 			let uncertain = false;
-			for (let left = 15_000; left > 0; left = deadline - clock.now()) {
+			for (let left = 15_000; left > 0; left = deadline - now()) {
 				try {
 					const result = await core.request(request, Math.min(left, 12_000));
 					if (result.id !== id) throw new HerdrError("bad_frame", "sbcore open: unexpected session id");
 					pending.delete(pane); return;
 				} catch (e) {
 					// A refusal from a replacement core cannot settle a previously lost reply.
-					if (!uncertain && !interrupted(e) && !(e instanceof Error && e.message.includes("still starting"))) {
-						pending.delete(pane); throw e;
+					if (!uncertain && e instanceof HerdrError && (e.code === "not_sent" || (e.code === "core_error" && !e.message.includes("still starting")))) {
+						const failure = await refused(id, e, deadline).catch(() => undefined);
+						if (!failure) break;
+						pending.delete(pane); throw failure;
 					}
 					uncertain = true;
-					if (clock.now() < deadline) await clock.sleep(Math.min(250, deadline - clock.now()));
+					if (now() < deadline) await clock.sleep(Math.min(250, deadline - now()));
 				}
 			}
-			// Keep the reservation for close. No new key, no fallback to another host.
+			// Core bounds each request at 15 s. Count from the last lost answer, not the first send.
+			r.absentAfter = now() + 15_000;
 			throw new HerdrError("open_unknown", `sbcore open ${pane}: outcome unknown; do not dispatch again`);
 		})();
 		await r.opening;
@@ -100,24 +120,29 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			if (pending.has(key)) uncertain.push(key);
 		}
 		// end acknowledges withdrawal, not process exit. The holder may take 5 s to kill it.
-		const deadline = clock.now() + 10_000;
-		let waiting = false;
-		while (clock.now() < deadline) {
+		const deadline = now() + 10_000;
+		let missing = uncertain;
+		while (now() < deadline) {
 			try {
-				const list = await fresh(Math.min(1000, deadline - clock.now())), root = find(list, pane);
-				for (const key of uncertain) find(list, key);
-				const targets = (tab ? list.sessions.filter(s => project(s).tab_id === pane) : [root]).filter(s => s.state !== "ended");
-				if (!targets.length) { for (const key of uncertain) pending.delete(key); return; }
-				waiting = true;
-				for (const s of targets) if (!s.ending) await core.request({ op: "end", id: s.id });
+				const list = await fresh(Math.min(1000, deadline - now()));
+				missing = uncertain.filter(key => pending.has(key) && !list.sessions.some(s => paneId(s.id) === key));
+				const root = list.sessions.some(s => paneId(s.id) === pane) ? find(list, pane) : undefined;
+				const targets = (tab ? list.sessions.filter(s => project(s).tab_id === pane) : root ? [root] : []).filter(s => s.state !== "ended");
+				if (!targets.length && !missing.length) {
+					if (!root && !uncertain.includes(pane)) find(list, pane);
+					for (const key of uncertain) pending.delete(key);
+					return;
+				}
+				// A missing split or one broken link must not spare its siblings.
+				const ends = await Promise.allSettled(targets.filter(s => !s.ending).map(s =>
+					core.request({ op: "end", id: s.id }, Math.min(1000, deadline - now()))));
+				for (const end of ends) if (end.status === "rejected" && !interrupted(end.reason) && end.reason?.code !== "detached") throw end.reason;
 			} catch (e) {
-				const reconnecting = (waiting || uncertain.length) && interrupted(e);
-				const undiscovered = uncertain.length && e instanceof HerdrError && ["adopting", "pane_not_found"].includes(e.code);
-				if (!reconnecting && !undiscovered) throw e;
+				if (!interrupted(e) && !(e instanceof HerdrError && e.code === "adopting")) throw e;
 			}
-			await clock.sleep(50);
+			if (now() < deadline) await clock.sleep(Math.min(50, deadline - now()));
 		}
-		throw new HerdrError("timeout", `waiting for sbcore to end ${pane}`);
+		throw new HerdrError("timeout", `waiting for sbcore to end ${[pane, ...missing].join(", ")}`);
 	}
 	async function dispatch(method: string, pane: string, p: Record<string, unknown>, ms?: number): Promise<unknown> {
 		if (method === "agent.focus" || method === "tab.focus" || method === "tab.move") throw unsupported(method);

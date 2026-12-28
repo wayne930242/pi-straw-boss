@@ -30,7 +30,8 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 		const stop = () => { done = true; clearTimeout(timer); s.destroy(); };
 		const fail = (code: string, why: string) => {
 			if (done) return;
-			stop(); failed(new HerdrError(code, `sbcore ${q.op}: ${code} ${why}`));
+			// The open line is written only after a compatible hello, on this connection.
+			stop(); failed(new HerdrError(q.op === "open" && !hello ? "not_sent" : code, `sbcore ${q.op}: ${code} ${why}`));
 		};
 		const timer = setTimeout(() => fail("timeout", `no answer within ${ms} ms`), ms);
 		if (q.op === "watch") { s.unref(); timer.unref(); }
