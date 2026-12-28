@@ -12,7 +12,7 @@ import { opener } from "../src/opener.ts";
 import { postItem, findItem } from "../src/pool/store.ts";
 import { gatherDead } from "../src/revive.ts";
 import { reviveMain } from "../src/reviver.ts";
-import { recordPath } from "../src/roles.ts";
+import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient } from "../src/sbcore/client.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { createLog } from "../src/server/log.ts";
@@ -39,10 +39,11 @@ async function fixture(t: TestContext) {
 	await client.request({ op: "open", id, key: id, argv: ["pi"], cwd: dir, labels: { group: "wA", file }, on_loss: "restore",
 		resume: { argv: ["pi", "--agent-dir", dir, "--session", session], cwd: dir } });
 	const row = server.rows.get(id)!, sessions: Session[] = [], calls: string[][] = [];
+	const herdrPanes: { pane_id: string; tab_id: string; tokens?: { sb_role: string }; agent_session?: { value: string } }[] = [{ pane_id: "p1", tab_id: "t1" }];
 	const base: HerdrRun = async args => {
 		calls.push(args);
 		if (args[1] !== "list") throw new Error(`unexpected Herdr ${args[1]}`);
-		return JSON.stringify({ result: { workspaces: [{ workspace_id: "wA", label: "A" }], tabs: [], panes: [{ pane_id: "p1", tab_id: "t1" }] } });
+		return JSON.stringify({ result: { workspaces: [{ workspace_id: "wA", label: "A" }], tabs: [], panes: herdrPanes } });
 	};
 	const router = routeCore({ run: base, call: fail, api: fail, events: () => () => {} }, client);
 	const env = { run: router.run as HerdrRun, stateDir: dir, sessionsRoot: root, sessions: async () => sessions, sleep: async () => {},
@@ -52,7 +53,7 @@ async function fixture(t: TestContext) {
 	const rescue = (path = file) => createRescue({ ...env, file: () => file, now: Date.now, active: () => true, tracked: () => new Set(), tell: () => {} }).call({ sessionPath: path });
 	const herdr = file.replace(session, session.replace(/d1ad$/, "beef"));
 	const record = (path: string, pane: string) => writeFileSync(recordPath(dir, path), JSON.stringify({ role: "main", pane, tab: pane, workspace: "wA", file: path, at }));
-	return { dir, env, row, file, calls, sessions, server, look, revive, rescue, herdr, record };
+	return { dir, env, row, file, calls, sessions, server, look, revive, rescue, herdr, record, herdrPanes, base, at };
 }
 
 for (const state of ["lost", "starting", "running", "unknown"] as const) test(`${state}: old file never opens another pi`, async t => {
@@ -133,6 +134,32 @@ test("lost and partial looks never confirm a stuck death; Herdr recovery does no
 	await watch.sweep(); now += 61_000; await back(); await watch.sweep();
 	assert.equal(notices.length, 0); now += 61_000; await watch.sweep(); await watch.sweep();
 	assert.equal(notices.length, 1); assert.match(notices[0]!, /in place/); assert.doesNotMatch(notices[0]!, /new tab/);
+});
+for (const how of ["crash", "park", "missing"]) test(`${how}: a complete list with no surviving row permits an ordinary open`, async t => {
+	const f = await fixture(t), { env, file, at } = f, run = env.run;
+	if (how === "missing") f.server.rows.clear(); else f.row.state = "ended";
+	if (how === "park") parkRole(f.dir, file, pane, at, { session, name: "parked", why: "later", until: at + 1000, tickets: [], links: [], wake: "due" });
+	let starts = 0;
+	env.run = async args => {
+		if (args[1] === "create") return JSON.stringify({ result: { tab: { tab_id: "t2" }, root_pane: { pane_id: "p2" } } });
+		if (args[1] === "report-metadata") return "{}";
+		if (args[1] === "start") {
+			assert.deepEqual(args.slice(-2), ["--session", file]); starts++;
+			f.herdrPanes.push({ pane_id: "p2", tab_id: "t2", tokens: { sb_role: "main" } });
+			f.sessions.push({ id: session, herdrLocation: { status: "current", paneId: "p2" } });
+			return "{}";
+		}
+		return run(args);
+	};
+	const result = await reviveMain(env, { session, reason: "back", ...(how === "park" && { parkAt: at }) });
+	assert.deepEqual([result.pane, result.main, starts], ["p2", session, 1]);
+});
+for (const how of ["ending", "no list"]) test(`${how}: core's own main waits even when there is no visible pane`, async t => {
+	const f = await fixture(t);
+	if (how === "ending") f.row.ending = true; else f.env.run = f.base;
+	assert.equal(await f.look(), "restoring");
+	await assert.rejects(f.revive(), /restoring/);
+	assert.ok(f.calls.every(c => c[1] === "list"));
 });
 test("stuck restores once on the same pane, never creating a tab", async t => {
 	const f = await fixture(t); f.row.state = "stuck";

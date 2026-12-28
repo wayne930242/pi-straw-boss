@@ -271,8 +271,8 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file), own = inCore(record.pane);
 		const here = ps.coreRows?.find(r => r.pane === record.pane);
-		const twin = ps.coreRows?.some(r => r !== here && sameSession(r, file, session));
-		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) ? "waiting"
+		const twin = ps.coreRows?.find(r => r !== here && sameSession(r, file, session));
+		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) || twin?.state === "ending" ? "waiting"
 			: twin ? "running" : !own ? undefined : !here ? "ended"
 			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";
 		const verdict = classify({ now: d.now, record, core, invalid, mtimeMs, held: !!held, listed: !!listed, recovering: !own && Boolean(d.recovering), seen });

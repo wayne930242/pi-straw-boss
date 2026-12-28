@@ -128,8 +128,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		const again = (await look()).rows.find((r) => r.file === row.file);
 		if (!again || !samePark(again) || !REVIVABLE.includes(again.verdict.state)) throw new ReviveRefused(`it is ${again?.verdict.state ?? "gone"} now${again ? `: ${again.verdict.reason}` : ""}`);
 		if (again.record.pane !== row.record.pane) throw new ReviveRefused("the recorded pane changed");
-		const restore = inCore(again.record.pane);
-		if (restore && !again.stuck) throw new ReviveRefused("this core session is not stuck; never reopen it in Herdr");
+		const restore = inCore(again.record.pane) && again.stuck;
 		const { tabId, paneId } = restore ? { tabId: row.record.tab, paneId: row.record.pane }
 			: await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));

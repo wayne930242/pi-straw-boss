@@ -349,7 +349,7 @@ export function opener(env: OpenerEnv) {
 				await sleep(15_000);
 				const list = await panes(run);
 				if (!list.some(p => p.pane_id === paneId)) {
-					absent = list.coreRead === "ok";
+					absent = list.coreRead === "ok" && !list.coreRows?.some(r => r.pane === paneId);
 					throw error;
 				}
 			});

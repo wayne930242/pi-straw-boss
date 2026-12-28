@@ -7,8 +7,8 @@ export interface CoreFacts {
 	coreRows?: ReturnType<typeof identity>[];
 }
 export function identity(s: Session) {
-	const argv = s.resume?.argv ?? s.argv, i = argv.indexOf("--session");
-	return { pane: paneId(s.id), state: s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
+	const argv = s.resume?.argv ?? (s.ending ? s.life.reopen?.argv : undefined) ?? s.argv, i = argv.indexOf("--session");
+	return { pane: paneId(s.id), state: s.ending ? "ending" as const : s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
 }
 
 export const sameSession = (r: ReturnType<typeof identity>, file: string, id: string) => r.file === file || r.session === id || r.session === file;

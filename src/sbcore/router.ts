@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { HerdrError, type HerdrApi, type HerdrCall, type HerdrRun, type HerdrTab, type Pane } from "../herdrmodel.ts";
 import type { HerdrEvents } from "../server-watch.ts";
 import { partial, type CoreClient, type Listing } from "./client.ts";
-import { identity } from "./facts.ts";
+import { identity, sameSession } from "./facts.ts";
 import { inCore, missing, newId, paneId, resolvePane } from "./ids.ts";
 import type { Session } from "./protocol.ts";
 import { asPane, asTabs, marker, tokenLabels, visible, workerLease, workerLimit } from "./rows.ts";
@@ -63,8 +63,9 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		});
 		coreRead = list ? (partial(list) ? "partial" : "ok") : last ? "stale" : "never";
 		const known = list ? list.sessions : last?.sessions.map(s => ({ ...s, status: null })) ?? [];
-		const live = known.filter(s => visible(s) && (!workspace || workspace === s.labels.group));
-		return { ...rows, coreRead, coreRows: live.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
+		// A withdrawn command hides its pane, but its process can still own the file until exit.
+		const present = known.filter(s => s.state !== "ended" && (!workspace || workspace === s.labels.group)), live = present.filter(visible);
+		return { ...rows, coreRead, coreRows: present.map(identity), ...(rows.panes && { panes: rows.panes.concat(live.map(s => asPane(s, last?.at))) }),
 			...(rows.tabs && { tabs: rows.tabs.concat(asTabs(live)) }) };
 	}
 	function reserve(args: string[], group: string, tab?: string) {
@@ -199,10 +200,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4];
 			const mine = identity(s);
 			if (!session || !file || (mine.session !== session && mine.session !== file) || (mine.file && mine.file !== file)
-				|| list.sessions.some(other => {
-					const row = identity(other);
-					return other !== s && visible(other) && (row.file === file || row.session === session || row.session === file);
-				})) throw unsupported("restore with a different or duplicate session");
+				|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session))) throw unsupported("restore with a different or duplicate session");
 			return core.request({ op: "restore", id });
 		}
 		if (method === "pane.current" || method === "pane.get") return { pane: row };
