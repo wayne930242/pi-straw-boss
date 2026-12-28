@@ -95,10 +95,10 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 	};
 }
 
-/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. */
-export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>) {
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
+export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>, live: ReadonlySet<string> = new Set()) {
 	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
-	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.joined && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
 	let critical: Promise<boolean> | undefined;
 	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
 }

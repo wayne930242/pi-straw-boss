@@ -137,8 +137,22 @@ test('red: a due wake waits ten minutes for room, then opens, one tab a look, th
 	critical = false; await look(13); assert.deepEqual(opened(), [more[0]]); await look(14); assert.deepEqual(opened(), more); await look(15); assert.deepEqual(opened(), [...more, id]);
 });
 test('red: a tab that has joined and only waits for its first message does not hold the turn of the next one', () => {
-	const w = rig(); w.edit({ wake: 'x', wakeAt: w.at, joined: true }); w.clock.now += HOUR; assert.equal(redRoom(w.d).next, undefined);
-	w.edit({ joined: undefined }); assert.equal(redRoom(w.d).next, id); w.edit({ failed: 'gone' }); assert.equal(redRoom(w.d).next, undefined);
+	const w = rig(); w.edit({ wake: 'x', wakeAt: w.at, joined: true }); w.clock.now += HOUR; assert.equal(redRoom(w.d, new Set([id])).next, undefined);
+	assert.equal(redRoom(w.d, new Set()).next, id, 'it joined and closed again'); w.edit({ failed: 'gone' }); assert.equal(redRoom(w.d, new Set()).next, undefined);
+});
+test('red: a reopening that joined and then failed takes its turn again', async () => {
+	const w = rig(), due = w.at + HOUR; w.edit({ until: due }); w.data.red = true; let tries = 0; w.d.parking!.critical = async () => false;
+	w.d.parking!.revive = async () => { tries++; w.edit({ joined: true }); if (tries === 1) throw new Error('It did not take its message'); w.data.live = true; };
+	const s = w.restart(); for (let m = 0; m <= 12; m++) { w.clock.now = due + m * 60_000; await s.sweep(); }
+	assert.equal(tries, 2);
+});
+test('red: one whose old pi still hangs in its pane does not hold the turn of the others', async () => {
+	const w = rig(), due = w.at + HOUR; w.edit({ until: due - 60_000 }); w.data.red = true; w.d.parking!.critical = async () => false; const next = 'b'.repeat(36), live = [{ id, herdrLocation: { paneId: 'p' } }] as object[], opened: string[] = [];
+	const file = w.file.replace(id, next); writeFileSync(file, JSON.stringify({ type: 'session', id: next, cwd: w.dir }) + '\n');
+	writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't2', pane: 'p2', file, at: w.at })); parkRole(w.dir, file, 'p2', w.at, { session: next, name: 'next', why: 'x', until: due, links: [], tickets: [] });
+	w.d.sessions = async () => live as never; w.d.parking!.revive = async (_ws, r) => { opened.push(r.session); live.push({ id: r.session }); };
+	const s = w.restart(); for (let m = 0; m <= 12; m++) { w.clock.now = due + m * 60_000; await s.sweep(); }
+	assert.deepEqual(opened, [next]);
 });
 test('red: the memory is asked about only for a wake that has waited ten minutes', async () => {
 	const w = rig(); let asked = 0; w.data.red = true; w.d.parking!.critical = async () => { asked++; return false; };

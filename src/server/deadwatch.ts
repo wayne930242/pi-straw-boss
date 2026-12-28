@@ -50,7 +50,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
 			const served = await d.workspaces();
 			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
-			const sessions = await d.sessions(), room = redRoom(d);
+			const sessions = await d.sessions(), room = redRoom(d, new Set(sessions.map(s => s.id)));
 			for (const { workspace, checkout } of served) {
 				const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace, ...(checkout ? { checkout } : {}), recovering: d.recovering(), seen: (file) => seen.get(file) ?? { first: d.now(), looks: 0 } });
 				rows.set(workspace, found);
