@@ -244,6 +244,7 @@
 	"ade_terms": "{n} 個終端機",
 	"ade_fold": "收起 {name}",
 	"ade_unfold": "展開 {name}",
+	"ade_kids": "{n} 個子智慧體",
 	"ade_time_tomorrow": "明天 {time}",
 	"ade_time_yesterday": "昨天 {time}",
 	"ade_span": "{h} 小時 {n} 分鐘",
