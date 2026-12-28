@@ -7,6 +7,8 @@ import { scriptText } from "../host/herdr/terminal.ts";
 import { LaunchPolicy, type LaunchScript } from "../host/launch-policy.ts";
 import { partial, type CoreClient } from "./client.ts";
 import { paneId } from "./ids.ts";
+import { localeOf } from "../locale.ts";
+import { stateDirOf } from "../server/paths.ts";
 
 /** A reservation and its launch must use the same router. Only the launcher
  * can operate its workers; a stale list never proves that one has exited. */
@@ -98,7 +100,11 @@ export class CoreProvider extends LaunchPolicy implements SurfaceProvider {
 	attachSurface(id: string): SurfaceHandle {
 		return { id, runCommand: () => this.runCommand(), readScreen: n => this.readScreen(id, n), close: () => this.closeSurface(id) };
 	}
-	runCommand(): never { throw new Error("Core workers run scripts only"); }
+	runCommand(): never {
+		throw new Error(localeOf(process.env, stateDirOf()) === "zh-TW"
+			? "無法在核心裡直接輸入新指示。請先用 subagent_cancel 取消，再用 subagent_resume 附上新指示接續工作。"
+			: "Core cannot type into a running worker. Cancel it with subagent_cancel, then use subagent_resume with the new instructions.");
+	}
 	createWorktreeSurface(): never { throw new Error("Core workers need an existing checkout"); }
 	removeWorktreeSurface(): never { throw new Error("Core workers do not manage worktrees"); }
 	async listWorktreeSurfaces() { return []; }

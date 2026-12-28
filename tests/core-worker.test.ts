@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CoreProvider } from "../src/sbcore/surface.ts";
@@ -7,6 +7,15 @@ import { HerdrError } from "../src/herdrmodel.ts";
 import { hostSurfaceBinding } from "../src/host/host-surface.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
+
+for (const locale of ["en", "zh-TW"]) test(`core steer refuses typing and offers cancel and resume (${locale})`, async t => {
+	const f = await fixture(t, fakeCore);
+	const saved = process.env; process.env = { ...saved, PI_CODING_AGENT_DIR: f.cwd }; t.after(() => { process.env = saved; });
+	mkdirSync(join(f.cwd, "straw-boss"));
+	writeFileSync(join(f.cwd, "straw-boss", "config.json"), JSON.stringify({ locale }));
+	const worker = new CoreProvider("core:main", f.core, f.host().call);
+	assert.throws(() => worker.runCommand(), locale === "en" ? /cancel.*resume/i : /取消.*接續/);
+});
 
 test("cleanup of a refused worker cannot end the existing id", async t => {
 	const f = await fixture(t, fakeCore);

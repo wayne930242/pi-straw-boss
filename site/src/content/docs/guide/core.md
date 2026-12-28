@@ -18,6 +18,7 @@ You still need Herdr for workspaces, towers and trains.
    If this creates the `core` section, restart the sb server and reload existing sessions.
 3. In a workspace with a tower, run `/boss open main <dir>`.
    Its workers run in core too.
+   To change instructions for a running agy worker, cancel it with `subagent_cancel`, then use `subagent_resume` with the new instructions.
    Close the viewing tab, then use `/boss core show <id>` to see the same main again.
    For a separate terminal, copy the command from `/boss core attach <id>`.
 4. Run `/boss core off` to open future mains in Herdr again.

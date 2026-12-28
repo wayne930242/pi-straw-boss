@@ -17,7 +17,8 @@ description: 關掉 Herdr 分頁後，讓主代理繼續執行。
    這項設定對整台電腦生效，不限於目前的專案。
    初次加入 `core` 設定時，請重啟 sb 伺服器，並重新載入現有工作階段。
 3. 在有塔台的工作區執行 `/boss open main <dir>`。
-   這位主代理派出的工作代理也會在核心執行。
+   這位主 agent 派出的 agent 也會在核心執行。
+   要更改執行中的 agy 工作指示，請先用 `subagent_cancel` 取消，再用 `subagent_resume` 附上新指示接續工作。
    關掉檢視分頁，再執行 `/boss core show <編號>`，就能看到同一位主代理。
    要用別的終端機查看，請複製 `/boss core attach <編號>` 列出的指令。
 4. 執行 `/boss core off`，之後新開的主代理就會回到 Herdr。
