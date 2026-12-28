@@ -30,7 +30,7 @@ after(async () => {
 });
 
 const FILE = "/s/2026_sess-1.jsonl";
-interface Pane { pane_id: string; agent?: string; agent_status?: string; agent_session?: { value: string } }
+interface Pane { pane_id: string; agent?: string; agent_status?: string; agent_session?: { value: string }; tokens?: Record<string, string> }
 /** A server with one live session (sess-1 in pane wA:p1) and a fake Herdr socket that records every call. */
 async function setup({ pane = {}, found = {}, fail, link, plain }: { plain?: (id: string) => { pane: string; terminal: string } | undefined; pane?: Partial<Pane>; found?: Partial<Found>; fail?: (method: string) => Error | undefined; link?: import("../src/control.ts").LinkPort } = {}) {
 	const calls: [string, Record<string, unknown>][] = [];
@@ -97,9 +97,10 @@ test("send types the text with agent.prompt on the session's pane; a follow-up w
 });
 
 test("a session waiting on a dialog, a pane that left pi, and a pane reused by another session get nothing typed", async () => {
-	for (const [pane, error] of [[{ agent_status: "blocked" }, "blocked"], [{ agent: "shell" }, "not_pi"], [{ agent_session: { value: "/s/2026_other.jsonl" } }, "moved"]] as const) {
+	for (const [pane, error] of [[{ agent_status: "blocked" }, "blocked"], [{ agent: "shell" }, "not_pi"], [{ agent_session: { value: "/s/2026_other.jsonl" } }, "moved"], [{ tokens: { sb_closing: "1" } }, "closing"]] as const) {
 		const { gui, typed } = await setup({ pane });
 		const r = await input(gui, "hi");
+		if (error === "closing") assert.equal(r.body.reason, "This tab is closing, so nothing was sent.");
 		assert.deepEqual([r.status, r.body.error], [409, error]);
 		assert.deepEqual(typed(), [], `${error}: nothing typed`);
 	}

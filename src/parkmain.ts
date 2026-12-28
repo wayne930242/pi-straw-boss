@@ -14,7 +14,7 @@ import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
-import { type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting, waitName } from './waitparking.ts';
+import { BOSS, type BossWait, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting, waitName } from './waitparking.ts';
 import { loopWaits } from './parkloops.ts';
 import { existsSync } from 'node:fs';
 
@@ -104,6 +104,12 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (strict && d.questions && !questions) return 'cannot check for open boss questions';
 		return mustStayForBoss({ questions: questions ?? [], branch: s.branch(), explicit: !automatic, draft: strict && s.hasUI ? s.ui?.getEditorText?.() : undefined }, boss);
 	};
+	/** What the server says against leaving: a link that cannot wake this session, or a wait with a teammate's device that would be dropped without it. */
+	const vouched = async (links: readonly string[], boss?: BossWait) => {
+		const facts = await d.ask?.({ cmd: 'park-links', sessions: [me()], links }, { start: 'never' });
+		if (boss && facts?.bossWait !== true) throw new Error('Stay open: the server cannot monitor a boss wait');
+		if (!facts?.ok || facts.refusal) throw new Error(`Stay open: ${facts?.refusal ?? facts?.error ?? 'the server cannot verify the open links and waits'}`);
+	};
 	const checkBoss = async (options?: Parameters<typeof bossReason>[0]) => {
 		const reason = await bossReason(options);
 		if (reason) throw new Error(`Stay open: ${reason}`);
@@ -147,6 +153,12 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (pending?.file && s.closing.parking) {
 				if (late) noteMissed(guiDir, pending.file, cfg.now(), 'input during shutdown', late);
 				wakeParked(guiDir, pending.session, 'A message arrived while this pane was closing.');
+				return true;
+			}
+			// A tab that wraps by itself had nobody agree to lose a word: it is opened again (session.ts `session_shutdown`). A message pi has started is in its transcript already.
+			if (s.closing.own && s.file) {
+				if (late) noteMissed(guiDir, s.file, cfg.now(), BOSS, late, undefined, true);
+				s.closing.late = true;
 				return true;
 			}
 			return;
@@ -199,11 +211,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
 		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
 		const park = parkRequest(input, list(input), cfg.now(), cwd, session, name());
-		if (park.links.length || boss) {
-			const facts = await d.ask?.({ cmd: 'park-links', sessions: [session], links: park.links }, { start: 'never' });
-			if (boss && facts?.bossWait !== true) throw new Error('Stay open: the server cannot monitor a boss wait');
-			if (!facts?.ok || facts.refusal) throw new Error(`Stay open: ${facts?.refusal ?? facts?.error ?? 'cannot verify open links'}`);
-		}
+		await vouched(park.links, boss);
 		requireSeat();
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
 		return { file, session, park: automatic ? { ...park, auto: true as const } : park };
@@ -339,7 +347,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { eligible, hint, holdsHint, request, checkBoss, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
+	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

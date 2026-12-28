@@ -3,24 +3,25 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { loadRecord, parseRecord, recordPath, type RoleRecord } from './roles.ts';
 import { ledgerSteps, type Snapshot } from './todo/replay.ts';
-import { BOSS, bossInput, brought, DAY, REOPENED } from './waitparking.ts';
+import { BOSS, bossInput, brought, byHisHand, DAY, REOPENED, returnedAt } from './waitparking.ts';
 
 // A tab whose waits have ended and whose todos are all closed wraps by itself (docs/specs/2026-12-26-wait-parking.md, "A tab that is done"): when it may, and the note it leaves so the conversation can be found and opened again.
 
 type Task = Snapshot['tasks'][number];
 const open = (t?: Task) => t?.status === 'pending' || t?.status === 'in_progress';
 const waits = (t: Task) => { const m = t.metadata as { waitsOn?: unknown; until?: unknown } | undefined; return open(t) && (m?.waitsOn != null || m?.until != null); };
-/** His own words in this tab, or a hand that opened the finished tab again. A card or a reply another tab carried here settles a wait; it is no talk. */
-const talk = (e: unknown) => brought(e).startsWith(REOPENED) || bossInput(e) && (!brought(e) || brought(e).includes(`\nMessage from ${BOSS}: `));
+/** His own words in this tab, his hand that opened it, or the reopening of a finished one. A card or a reply another tab carried here settles a wait; it is no talk. */
+const talk = (e: unknown) => brought(e).startsWith(REOPENED) || byHisHand(e) || bossInput(e) && (!brought(e) || brought(e).includes(`\nMessage from ${BOSS}: `));
 
-/** The subjects of the closed todos when this list ended by itself, else undefined: a todo waited since the boss last wrote, his last words were answered before the turn that closed the last todo, and no open todo was deleted in that turn or while it waited. */
+/** The subjects of the closed todos when this list ended by itself, else undefined: a todo waited since the boss last wrote, his last words were answered before the turn that closed the last todo, and no open todo was deleted in that turn or while it waited. A tab he opened by hand is his to end: not until it has parked again, or he has written in it once more. */
 export function finishedWaiting(branch: readonly unknown[]): string[] | undefined {
 	const step = ledgerSteps();
-	let list: Task[] = [], waited = false, dropped = false, ended = -1, wrote = -1, closed = -1, deleted = -1; // indexes: the last turn that ended; his last words; the turn end before the list closed, and before an open todo was last deleted
+	let list: Task[] = [], waited = false, dropped = false, his = false, ended = -1, wrote = -1, closed = -1, deleted = -1; // indexes: the last turn that ended; his last words; the turn end before the list closed, and before an open todo was last deleted
 	for (const [i, e] of branch.entries()) {
 		const m = (e as { message?: { role?: string; stopReason?: string } } | null)?.message;
 		if (m?.role === 'assistant' && m.stopReason === 'stop') ended = i;
-		if (talk(e)) { wrote = i; waited = list.some(waits); }
+		if (talk(e)) { wrote = i; waited = list.some(waits); his = byHisHand(e); }
+		else if (returnedAt([e]) !== undefined) his = false;
 		const next = step(e)?.tasks;
 		if (!next) continue;
 		const before = new Map(list.map(t => [t.id, t])), was = list.some(open);
@@ -33,7 +34,7 @@ export function finishedWaiting(branch: readonly unknown[]): string[] | undefine
 		waited ||= list.some(waits);
 		if (was && !list.some(open)) closed = ended;
 	}
-	if (!waited || dropped || list.some(open) || closed < 0 || wrote > closed || deleted >= closed) return;
+	if (!waited || his || dropped || list.some(open) || closed < 0 || wrote > closed || deleted >= closed) return;
 	const done = list.filter(t => t.status === 'completed').map(t => t.subject.replace(/\s+/g, ' ').trim().slice(0, 120));
 	return done.length ? done : undefined;
 }

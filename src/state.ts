@@ -118,7 +118,7 @@ export interface State {
 	remoteOrigin: string | undefined;
 	// Closing: `quit` is pi's shutdown for this session, `closing` says it was asked for (and whether the pane stays).
 	quit: (() => void) | undefined;
-	closing: { keepPane: boolean; quitRequested?: boolean; wrapSession?: string; handedCars?: string[]; parking?: boolean; /** sb wrapped it by itself: what the waiting list keeps of it (selfwrap.ts). */ own?: { at: number; why: string; done: string[] }; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
+	closing: { keepPane: boolean; quitRequested?: boolean; wrapSession?: string; handedCars?: string[]; parking?: boolean; /** sb wrapped it by itself: what the waiting list keeps of it (selfwrap.ts). */ own?: { at: number; why: string; done: string[] }; /** Something reached pi after its quit was asked: the tab is opened again for it (parkmain.ts `cancel`). */ late?: true; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
 	/** Whether auto mode is on as this session last read it (auto.ts); the Straw Link gate asks it. */
 	autoOn: () => boolean;
 }

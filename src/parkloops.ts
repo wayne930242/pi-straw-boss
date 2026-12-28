@@ -4,23 +4,29 @@ import { join } from 'node:path';
 import { safeSession } from './board.ts';
 import { delayOf, nextCron } from './loopnext.ts';
 
-// What a pause does to the session's own loops. pi-todo-monitor (0.2.0 to 0.5.0) leaves the loop file alone when pi quits. When the session opens again it arms cron and dated dynamic loops from that moment and retires
-// event and hybrid loops. It keeps no fire time over a clean quit: a minute that passed while the session was closed is lost, and so is the delay that was running after one. So the session must be open before the minute
-// itself, not before the delayed fire. tests/park-loops.test.ts holds all of it to the installed package.
+// What a pause does to the session's own loops. pi-todo-monitor (0.5.0) leaves the loop file alone when pi quits. When the session opens again it arms cron and dated dynamic loops from that moment and retires
+// event and hybrid loops. It keeps no fire time of a cron loop over a clean quit: a minute that passed while the session was closed is lost, and so is the delay that was running after one. So the session must be open before
+// the minute itself, not before the delayed fire. When it opens later all the same, the welcome hands each lost round over (revive.ts `loopLines`). tests/park-loops.test.ts holds all of it to the installed package.
 
 export interface LoopWaits {
 	/** Why these loops need the program that runs now; none when a reopened session keeps them all. */ stays?: string;
 	/** The minute each loop fires next, by the `loop:<uuid>` a todo names in `waitsOn`. */ at: ReadonlyMap<string, number>;
 	/** The first of those minutes. */ next?: number;
+	/** Every loop with a time, for the welcome of a tab that opens after it. */ dated: DatedLoop[];
 }
-interface Loop { id?: unknown; waitId?: unknown; status?: unknown; recurring?: unknown; createdAt?: unknown; expiresAt?: unknown; trigger?: { type?: unknown; schedule?: unknown }; dynamic?: { nextWakeAt?: unknown; awaitingUpdate?: unknown } }
+/**
+ * What becomes of a loop whose minute passes while the tab is closed. `once`: it never fires, and stays listed until it expires. `cron`: that round is lost and the next one fires. `dynamic`: the package fires it late, by itself.
+ * None fires once the loop has expired (`ends`). `what`: the start of its prompt, since an expired loop is listed no more.
+ */
+export interface DatedLoop { id: string; at: number; kind: 'once' | 'cron' | 'dynamic'; what: string; ends: number }
+interface Loop { id?: unknown; prompt?: unknown; waitId?: unknown; status?: unknown; recurring?: unknown; createdAt?: unknown; expiresAt?: unknown; trigger?: { type?: unknown; schedule?: unknown }; dynamic?: { nextWakeAt?: unknown; awaitingUpdate?: unknown } }
 
 export function loopWaits(dir: string | undefined, session: string, now: number): LoopWaits {
-	const at = new Map<string, number>(), unread = { stays: 'its loops could not be read', at };
+	const at = new Map<string, number>(), dated: DatedLoop[] = [], unread = { stays: 'its loops could not be read', at, dated };
 	if (!safeSession(session)) return unread;
 	let loops: (Loop | null)[];
 	try { loops = JSON.parse(readFileSync(join(dir ?? join(homedir(), '.pi', 'loops'), `loops-${session}.json`), 'utf8')).loops; }
-	catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { at } : unread; }
+	catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { at, dated } : unread; }
 	if (!Array.isArray(loops)) return unread;
 	let next = Infinity;
 	for (const l of loops) {
@@ -35,10 +41,11 @@ export function loopWaits(dir: string | undefined, session: string, now: number)
 		} else if (l.trigger?.type === 'dynamic' && l.dynamic?.awaitingUpdate !== true && typeof l.dynamic?.nextWakeAt === 'number') {
 			minute = l.dynamic.nextWakeAt;
 			if (minute >= l.expiresAt) continue;
-		} else return { stays: 'a loop waits on an event of this running program', at };
-		if (minute === undefined) return { stays: 'a loop has no time that can be told', at };
+		} else return { stays: 'a loop waits on an event of this running program', at, dated };
+		if (minute === undefined) return { stays: 'a loop has no time that can be told', at, dated };
 		if (typeof l.waitId === 'string') at.set(l.waitId, minute);
+		dated.push({ id: String(l.id), at: minute, kind: l.trigger.type === 'dynamic' ? 'dynamic' : l.recurring === true ? 'cron' : 'once', what: String(l.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), ends: l.expiresAt });
 		next = Math.min(next, minute);
 	}
-	return { at, ...(next < Infinity && { next }) };
+	return { at, dated, ...(next < Infinity && { next }) };
 }

@@ -512,6 +512,7 @@ export function createControl({ stateDir, loaded, toolbox, auto, asks, board, li
 		const { pane } = (await call!("pane.get", { pane_id: found.pane })) as { pane: Pane };
 		if (pane.agent !== "pi") throw no(409, "not_pi", "The pane no longer runs pi.");
 		if (canonical(pane.agent_session?.value) !== found.file) throw no(409, "moved", "The pane moved to another session.");
+		if (pane.tokens?.sb_closing) throw no(409, "closing", "This tab is closing, so nothing was sent."); // pi has been asked to quit: a line typed now goes with the pane
 		return pane;
 	}
 }

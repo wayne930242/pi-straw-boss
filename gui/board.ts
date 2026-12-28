@@ -32,10 +32,10 @@ const asked = new Map<string, number>(), sending = new Set<string>(), latest = n
 type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
 function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
-	const time = new Date(p.until).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
+	const timeOf = (at: number) => new Date(at).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
 	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
-		: p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
-	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), m.board_park_until({ why: p.why, time }), status, m.board_park_mail()].filter(Boolean).join(' ');
+		: p.overdue !== undefined ? [m.board_park_overdue({ time: timeOf(p.overdue) }), p.critical && m.board_park_critical()].filter(Boolean).join(' ') : p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
+	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.overdue !== undefined ? p.why : m.board_park_until({ why: p.why, time: timeOf(p.until) }), status, m.board_park_mail()].filter(Boolean).join(' ');
 }
 const live = (r: BoardViewRow) => r.state !== "ended";
 

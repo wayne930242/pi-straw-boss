@@ -1920,6 +1920,8 @@
 	"board_parked": "Parked",
 	"board_park_until": "{why}; until {time}.",
 	"board_park_red": "Waiting for room: device red.",
+	"board_park_overdue": "Overdue: it should have reopened at {time}.",
+	"board_park_critical": "Memory is critically short, so nothing opens now.",
 	"board_park_waking": "Wake requested.",
 	"board_park_failed": "Reopen failed: {error}. Check the file before running {command}",
 	"board_park_unserved": "No tower serves this workspace",

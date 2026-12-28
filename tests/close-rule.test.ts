@@ -33,7 +33,7 @@ test('CH2-F006: keyboard, page, phone, form and card need a successful answer, i
 		assert.equal(conversation([input, answer('stop'), input]).answered, false);
 	}
 });
-test('CH4-F001: automatic suggestions consider the last normal answer and pages since the boss spoke', () => {
+test('CH4-F001: automatic suggestions consider every normal answer and page since the boss spoke', () => {
 	const why = (...branch: object[]) => mustStayForBoss({ questions: [], branch });
 	const thought = msg({ role: 'assistant', stopReason: 'toolUse', content: 'What broke? Let me look.' });
 	const page = msg({ role: 'toolResult', toolName: 'show_doc' });
@@ -41,7 +41,7 @@ test('CH4-F001: automatic suggestions consider the last normal answer and pages 
 	for (const content of ['Proceed?', '要上線嗎？', 'https://example.test/?q=1']) {
 		const question = msg({ role: 'assistant', stopReason: 'stop', content });
 		assert.match(why(question, thought, answer('error'))!, /question/);
-		assert.equal(why(question, answer('stop')), undefined);
+		assert.match(why(question, answer('stop'))!, /question/); assert.equal(why(question, msg({ role: 'user' }), answer('stop')), undefined);
 	}
 	assert.match(why(page, answer('stop'))!, /page/);
 	assert.equal(why(page, msg({ role: 'user' }), answer('stop')), undefined);
