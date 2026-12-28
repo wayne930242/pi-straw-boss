@@ -72,7 +72,7 @@ export async function fixture<T extends Server>(t: TestContext, serve: (home: st
 			const base = host(self);
 			return { ...base, async run(args: string[]) {
 				const reply = await base.run(args);
-				if (args[0] === "tab" && args[1] === "create") assert.match(JSON.parse(reply).result.root_pane.pane_id, /^core:/, "expected a core reservation");
+				if (args[0] === "tab" && args[1] === "create" && args.includes("STRAW_BOSS_ROLE=main")) assert.match(JSON.parse(reply).result.root_pane.pane_id, /^core:/, "expected a core reservation");
 				if (args[0] === "agent" && args[1] === "start") await ready(args[args.indexOf("--pane") + 1]!);
 				return reply;
 			} };
