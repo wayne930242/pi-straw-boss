@@ -11,7 +11,7 @@ export type Net = Awaited<ReturnType<WaitsDeps['net']>>;
 export interface BoxRow { ws: string; w: LinkWait }
 export interface BoxMarks { boxOrigin?: true; boxReminder?: boolean; boxWarned?: boolean; vacancyWarned?: boolean; vacantSince?: number; dutyId?: string }
 export const boxId = (ws: string, n: number, home: string) => `L${n}${ws === home ? '' : `@${ws}`}`;
-export const boxMatter = (d: WaitsDeps, w: LinkWait) => w.dir === 'in' && !w.owner && (w.re === undefined || w.boxNote === true) && !w.reportFor && !w.recipient && !w.noteOn && !w.noteSlot && !w.delegated && !w.card && (d.box?.(w.team, w.device) ?? w.boxOrigin) === true;
+export const boxMatter = (d: WaitsDeps, w: LinkWait) => w.dir === 'in' && !w.owner && ((w.re === undefined && !w.noteSlot) || w.boxNote === true) && !w.reportFor && !w.recipient && !w.noteOn && !w.delegated && !w.card && (d.box?.(w.team, w.device) ?? w.boxOrigin) === true;
 /** Active head aliases and HEAD_KEY can address the same ledger. Prefer the live address. */
 export function waitFolders(slot: Slot, live: string[] = []) {
 	const paths = new Set<string>();

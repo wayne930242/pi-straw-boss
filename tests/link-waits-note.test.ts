@@ -26,9 +26,9 @@ const BOX = "n2knna6dkfud5sura2vst4gsee", MAC = "ibzkd5ijmtravej475kmrykvye", OU
 const NOTE_CAPS = ["tower.wait", "tower-reply", "tower.awaitsReply", "tower.standing", "tower.note"];
 type Main = { id: string; name: string; standing?: boolean };
 function world(mains: Main[], caps = NOTE_CAPS) {
-	const w = { posts: [] as { to: string[]; text: string; kind: string; wait?: string }[], sends: [] as Parameters<WaitsDeps["send"]>[1][], mains, caps, router: undefined as unknown as ReturnType<typeof createLinkWaits> };
+	const w = { logs: [] as string[], towers: [] as string[], posts: [] as { to: string[]; text: string; kind: string; wait?: string }[], sends: [] as Parameters<WaitsDeps["send"]>[1][], mains, caps, router: undefined as unknown as ReturnType<typeof createLinkWaits> };
 	w.router = createLinkWaits({
-		slot, now: () => Date.parse("2026-11-26T02:00:00Z"), log: () => {}, locale: () => "en",
+		slot, now: () => Date.parse("2026-11-26T02:00:00Z"), log: event => w.logs.push(event), locale: () => "en", notify: (_, text) => (w.towers.push(text), true),
 		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		post: async (_ws, to, text, kind, extra) => (w.posts.push({ to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), true),
 		send: async (_ws, req) => (w.sends.push(req), { ok: true }),
@@ -103,6 +103,26 @@ test("only the raiser can add a note to its own taken wait; older peers must get
 	w.caps = NOTE_CAPS;
 	await assert.rejects(w.router.act("sender", "L1", "note", "new line"), /older sb.*new wait/);
 	assert.equal(w.sends.length, 1);
+});
+
+for (const state of ["held", "carded"] as const) test(`a sender cannot add a note while the order is ${state}`, async () => {
+	const w = world([{ id: "sender", name: "main" }], [...NOTE_CAPS, "tower.note-holder"]);
+	w.router.sent("w15X", { wait: OUT, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "sender", name: "main" }, owner: "", what: "build", plain: false });
+	await w.router.take(notice({ id: OUT, state, kind: undefined, owner: state === "held" ? "" : "W17" }), "w15X");
+	assert.equal(ledger()[0]!.state, state);
+	await assert.rejects(w.router.act("sender", "L1", "note", "one more"), new RegExp(`${state}.*waitsOn`));
+	assert.equal(w.sends.length, 0);
+});
+
+test("a sender note with no holder reaches the tower; an unknown order is dropped with a log", async () => {
+	const w = world([]);
+	await w.router.take(notice({ id: OUT, kind: undefined }), "w15X");
+	await w.router.take(notice({ re: OUT, toHolder: true }, "the new line"), "w15X");
+	assert.match(w.towers[0] ?? "", /L2.*L1.*the new line/);
+	assert.deepEqual(ledger().map(e => e.state), ["open", "done"]);
+	await w.router.take(notice({ re: ASK, toHolder: true }), "w15X");
+	assert.equal(w.towers.length, 1);
+	assert.ok(w.logs.includes("link-note-dropped"));
 });
 
 test("a sender note reaches the taker, not the standing main, without closing or answering the order", async () => {

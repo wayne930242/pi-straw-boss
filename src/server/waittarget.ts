@@ -76,6 +76,11 @@ export async function waitTargets(d: WaitsDeps) {
 		}
 		return id;
 	}
-	return { resolve, moved, handle, trusted, terminal };
+	function raisedBy(ws: string, w: LinkWait, from: string, net?: Net) {
+		const id = w.raiser?.id;
+		if (!id || !moved(id)) return id === from;
+		return !!net && resolve(ws, w, id, waitMains(ws, net))?.id === from;
+	}
+	return { resolve, moved, handle, trusted, terminal, raisedBy };
 }
 export type WaitTargets = Awaited<ReturnType<typeof waitTargets>>;
