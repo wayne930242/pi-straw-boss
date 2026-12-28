@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { herdrRun, type HerdrCall } from "../src/herdr.ts";
 import { hostSurfaceBinding } from "../src/host/host-surface.ts";
 import { hostFor } from "../src/hostpick.ts";
+import { stripComments } from "./value-imports.ts";
 
 const empty = { panes: [], workspaces: [], tabs: [] };
 
@@ -59,8 +60,9 @@ test("hostpick alone assembles terminal access and worker providers", () => {
 	const src = fileURLToPath(new URL("../src/", import.meta.url)), hits: string[] = [];
 	for (const file of readdirSync(src, { recursive: true, encoding: "utf8" })) {
 		if (["hostpick.ts", "herdr.ts", "server-watch.ts"].includes(file) || !/\.[cm]?[jt]s$/.test(file)) continue;
-		const code = readFileSync(join(src, file), "utf8");
-		if (/\b(?:herdrRun|herdrCall|herdrApi|herdrWatch|herdrEvents|herdrWorld|socketRun)\b[^;]*?\bfrom\s*["'][^"']*\/(?:herdr|server-watch)\.ts["']|\bnew\s+(?:HerdrSurfaceProvider|OrcaProvider)\b/.test(code)) hits.push(file);
+		const code = stripComments(readFileSync(join(src, file), "utf8"));
+		const transport = /(?:\b(?:herdrRun|herdrCall|herdrApi|herdrWatch|herdrEvents|herdrWorld|socketRun)\b[^;]*?\bfrom|\*\s+as\s+\w+\s+from|\bimport\s*\()\s*["'][^"']*\/(?:herdr|server-watch)\.ts["']/;
+		if (transport.test(code) || /\bnew\s+(?:HerdrSurfaceProvider|OrcaProvider)\b/.test(code)) hits.push(file);
 	}
 	assert.deepEqual(hits, []);
 });

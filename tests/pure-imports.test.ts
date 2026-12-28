@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { reachable, stripComments, valueImports } from "./value-imports.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const BANNED = ["@earendil-works/pi-tui", "typebox", "@earendil-works/pi-coding-agent"];
@@ -10,47 +11,6 @@ const BANNED = ["@earendil-works/pi-tui", "typebox", "@earendil-works/pi-coding-
 // The server bundle marks pi-tui, typebox, and pi-coding-agent external and fails when it still imports them, and pi's peer dependencies
 // are not on disk where the server runs. What the server loads is walked from its data modules: a value import of the three anywhere in
 // the graph fails here; a type import is erased, so it stays fine.
-
-/** `source` without its comments; string and template literals are kept whole, so a `/*` or `//` inside one stays code. */
-function stripComments(source: string): string {
-	let out = "", quote = "";
-	for (let i = 0; i < source.length; i++) {
-		const c = source[i]!, next = source[i + 1];
-		if (quote) {
-			out += c;
-			if (c === "\\") out += source[++i] ?? "";
-			else if (c === quote) quote = "";
-		} else if (c === "/" && next === "/") {
-			while (i < source.length && source[i] !== "\n") i++;
-			out += "\n";
-		} else if (c === "/" && next === "*") {
-			const end = source.indexOf("*/", i + 2);
-			i = end < 0 ? source.length : end + 1;
-			out += " ";
-		} else {
-			if (c === '"' || c === "'" || c === "`") quote = c;
-			out += c;
-		}
-	}
-	return out;
-}
-
-/**
- * The module specifiers a file loads at run time: every import and re-export whose clause does not begin with `type`, and every dynamic
- * `import("…")`. `import { type A } from "x"` still loads "x": tsconfig's `verbatimModuleSyntax` keeps it as `import {} from "x"`, and
- * Node's type stripping keeps it too. A statement starts a line, and a clause holds no `=`, so `export type X = {…}` is never read as one.
- */
-function valueImports(source: string): string[] {
-	const code = stripComments(source);
-	const found: string[] = [];
-	for (const [, clause = "", specifier = ""] of code.matchAll(/^[ \t]*(?:import|export)\b([^"'`;=]*?)\bfrom\s*["']([^"']+)["']/gm)) {
-		if (/^\s*type\b/.test(clause)) continue;
-		found.push(specifier);
-	}
-	for (const [, specifier = ""] of code.matchAll(/^[ \t]*import\s*["']([^"']+)["']/gm)) found.push(specifier);
-	for (const [, specifier = ""] of code.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) found.push(specifier);
-	return found;
-}
 
 /** Every banned package a value import reaches from `entry`, with the chain of files that leads to it. */
 function bannedFrom(entry: string, read: (path: string) => string = (path) => readFileSync(join(root, path), "utf8"), seen = new Set<string>()): string[] {
@@ -117,16 +77,6 @@ for (const entry of ["src/netdata.ts", "src/net.ts", "src/ask.ts", "src/reach.ts
 
 // Not only the three packages: the modules that import them (the tools and the pairing overlay are the session's, and trust/ask.ts registers pi's trust question) stay out of the server's graph.
 const PI_SIDE = ["src/tools.ts", "src/pairing.ts", "src/trust/ask.ts"];
-/** Every file reachable from `entry` by relative value imports. */
-function reachable(entry: string): Set<string> {
-	const seen = new Set<string>(), visit = (path: string) => {
-		if (seen.has(path)) return;
-		seen.add(path);
-		for (const specifier of valueImports(readFileSync(join(root, path), "utf8"))) if (specifier.startsWith(".")) visit(relative(root, join(root, dirname(path), specifier)));
-	};
-	visit(entry);
-	return seen;
-}
 test("a pi session loads no GUI or server watches; a child also skips the parent and run factories", () => {
 	const session = reachable("src/panefull.ts"), child = reachable("src/panesession.ts");
 	for (const file of ["src/gui.ts", "src/server/capops.ts", "src/server/towergate.ts"]) assert.ok(!session.has(file), file);
