@@ -57,18 +57,34 @@ type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
-	if (core && id && at.host.kind === "core") pi.on("session_start", async (_, ctx) => {
-		if (ctx.mode !== "tui") return;
-		try {
-			const row = (await core.list(1000)).sessions.find(s => s.id === id), file = ctx.sessionManager.getSessionFile();
-			if (row?.state !== "running" || row.ending) return;
-			// Core starts a main directly, but owns only the shell of a worker. A nested pi inherits the launch file, not the right to replace it.
-			if (basename(row.argv[0]!) === "pi") {
-				if (row.pid !== process.pid) return;
-			} else if (!env.PI_SUBAGENT_ID || !file || row.labels.file || (env.PI_SUBAGENT_SESSION && env.PI_SUBAGENT_SESSION !== file)) return;
-			await core.request({ op: "label", id, set: { file: file ?? null } });
-		} catch (error) { kit.tell(`Cannot label the session file in core: ${(error as Error).message}`, "warning"); }
-	});
+	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
+		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;
+		// Drain a write already sent before the next session can label this same row.
+		const stop = () => { generation++; clearTimeout(timer); return writing; };
+		pi.on("session_shutdown", stop);
+		pi.on("session_start", async (_, ctx) => {
+			const previous = stop(), mine = generation;
+			await previous;
+			if (ctx.mode !== "tui" || mine !== generation) return;
+			const file = ctx.sessionManager.getSessionFile() ?? null;
+			let delay = 1000;
+			const label = async () => {
+				try {
+					const row = (await core.list(1000)).sessions.find(s => s.id === id);
+					if (mine !== generation || row?.ending || row?.state === "ended") return;
+					if (row?.state !== "running" || !row.pid) throw new Error("launch not yet visible");
+					if (row.pid !== process.pid || basename(row.argv[0]!) !== "pi") return;
+					await core.request({ op: "label", id, set: { file } });
+				} catch (error) {
+					if (mine !== generation) return;
+					if (delay === 1000) kit.tell(`Retrying the session file label in core: ${(error as Error).message}`, "warning");
+					timer = setTimeout(() => { writing = label(); }, delay).unref();
+					delay = Math.min(30_000, delay * 2);
+				}
+			};
+			return writing = label();
+		});
+	}
 	const retry = retryTurns();
 	const bridge = startBridge(pi, {
 		rest: { loopsDir: join(homedir(), ".pi", "loops"), gone: () => Boolean(s.saved.successor), moving: () => Boolean(s.rotating || s.fence || s.saved.pendingTransfer || s.saved.pendingRotation || parent?.rotating() || parent?.reload?.pending?.()) }, todoChanged: () => progress.changed(), verifyRetry: retry.take, env, dir: slotOf(guiDir, env).dir, local: () => undefined,

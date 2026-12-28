@@ -236,8 +236,9 @@ function restoring(f: Awaited<ReturnType<typeof fixture>>) {
 		}
 	};
 }
-test("stuck restores once on the same pane, never creating a tab", async t => {
+for (const rotated of [false, true]) test(`stuck restores once by resume id, even after a missed label, rotated=${rotated}`, async t => {
 	const f = await fixture(t); restoring(f);
+	if (rotated) f.row.labels.file = f.herdr;
 	assert.equal((await f.revive()).pane, pane);
 	assert.equal(f.server.opened.length, 1); assert.ok(f.calls.every(c => c[1] === "list"));
 });
@@ -306,13 +307,12 @@ test("a failed connection cannot have sent restore", async t => {
 	const f = await fixture(t); await f.server.away();
 	await assert.rejects(f.env.run.core!.request({ op: "restore", id }), { code: "not_sent" });
 });
-for (const changed of ["partial", "running", "no resume", "id", "file", "duplicate", "starting", "ending", "missing", "away"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
+for (const changed of ["partial", "running", "no resume", "id", "duplicate", "starting", "ending", "missing", "away"]) test(`restore rechecks the actual row before sending: ${changed}`, async t => {
 	const f = await fixture(t); f.row.state = "stuck";
 	if (changed === "partial") await f.server.silence(f.row);
 	if (changed === "running") f.row.state = "running";
 	if (changed === "no resume") f.row.resume = null;
 	if (changed === "id") f.row.resume!.argv = ["pi", "--session", "elsewhere"];
-	if (changed === "file") f.row.labels.file = f.herdr;
 	if (changed === "duplicate") f.server.rows.set("other", { ...f.row, id: "other", state: "starting" });
 	if (changed === "starting") f.row.state = "starting";
 	if (changed === "ending") f.row.ending = true;

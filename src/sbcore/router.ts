@@ -201,7 +201,8 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 				if (s.state === "running") throw new Error(`sbcore: ${pane} is already running`);
 				if (partial(list) || s.state !== "stuck" || !s.resume) throw unsupported("restore without a complete list and a stuck session with a resume command");
 				const args = p.args as string[] | undefined, session = args?.[3], file = args?.[4], mine = identity(s);
-				if (!session || !file || (mine.session !== session && mine.session !== file) || (mine.file && mine.file !== file)
+				// Rotation can update the resume command before the display label catches up.
+				if (!session || !file || (mine.session !== session && mine.session !== file)
 					|| list.sessions.some(other => other !== s && other.state !== "ended" && sameSession(identity(other), file, session))) throw unsupported("restore with a different or duplicate session");
 				id = s.id;
 			} catch (error) { throw new HerdrError("not_sent", (error as Error).message); }

@@ -51,11 +51,11 @@ test("a core id loads the pane factory without exporting a Herdr id", async () =
 		assert.ok(commands.includes("boss")); assert.equal(process.env.HERDR_PANE_ID, undefined);
 	} finally { process.env = saved; process.chdir(cwd); }
 });
-for (const child of [false, true]) test(`core session start labels its file, child=${child}`, async t => {
+test("only the main labels its file on each core session change", async t => {
 	const f = await fixture(t, fakeCore), world = new World();
 	t.after(() => world.stopAll());
 	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"], labels: { group: "wA" } });
-	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd, ...(child ? { PI_SUBAGENT_ID: "sub" } : {}) }, deps: { server: null } });
+	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd }, deps: { server: null } });
 	const row = f.server.rows.get("session")!;
 	row.pid = process.pid; agent.terminalEditor();
 	for (const reason of ["startup", "new", "switch"]) {
@@ -64,24 +64,38 @@ for (const child of [false, true]) test(`core session start labels its file, chi
 	}
 });
 
-test("a shell worker keeps its file through nested pi and a restored launch", async t => {
-	const f = await fixture(t, fakeCore), world = new World(), file = join(f.cwd, "worker.jsonl");
+for (const stop of ["confirm", "shutdown", "switch", "worker"]) test(`core file label retries stop on ${stop}`, async t => {
+	const f = await fixture(t, fakeCore), world = new World(), writes: (string | null)[] = [];
 	t.after(() => world.stopAll());
-	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["/bin/sh", "-l"], labels: { group: "wA" } });
-	const row = f.server.rows.get("session")!, env = { ...core, SBCORE_HOME: f.cwd, PI_SUBAGENT_ID: "sub", PI_SUBAGENT_SESSION: file };
-	row.pid = process.ppid;
-	const fire = async (id: string, path: string | undefined, mode = "tui") => {
-		const agent = world.agent({ id, pane: "nowhere", outsideHerdr: true, env, deps: { server: null } });
-		Object.assign((agent as unknown as { ctx: object }).ctx, { mode });
-		agent.file = path; await agent.fire("session_start", { reason: "startup" });
-	};
-	await fire("worker", file); assert.equal(row.labels.file, file);
-	for (const mode of ["print", "tui"]) {
-		await fire(`nested-${mode}`, join(f.cwd, "nested.jsonl"), mode);
-		await fire(`clear-${mode}`, undefined, mode); assert.equal(row.labels.file, file);
-	}
-	row.pid++; row.started++; row.life.restored = true;
-	await fire("restored", file); assert.equal(row.labels.file, file);
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"] });
+	const row = f.server.rows.get("session")!; row.pid = process.pid;
+	let lists = 0;
+	const run = Object.assign(world.herdr.runFor("nowhere"), { core: { ...f.core,
+		async list() {
+			if (++lists === 1) throw new Error("core restarting");
+			return { sessions: [row], pid: 1, adopting: 0 };
+		},
+		async request(q: Parameters<typeof f.core.request>[0]) {
+			if (q.op !== "label") throw new Error("not a label");
+			writes.push(q.set.file!);
+			if (writes.length === 1) throw new Error("lost reply");
+			return { ok: true };
+		},
+	} });
+	const env = { ...core, SBCORE_HOME: f.cwd, ...(stop === "worker" && { PI_SUBAGENT_ID: "sub" }) };
+	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env, deps: { run, server: null } });
+	agent.terminalEditor(); agent.file = "first.jsonl";
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const tick = async (ms: number) => { t.mock.timers.tick(ms); await new Promise<void>(resolve => setImmediate(resolve)); };
+	await agent.fire("session_start", { reason: "startup" });
+	if (stop === "worker") { t.mock.timers.reset(); assert.equal(lists, 0); return; }
+	await tick(999); assert.equal(lists, 1); await tick(1); assert.deepEqual(writes, ["first.jsonl"]);
+	if (stop === "shutdown") await agent.stop();
+	if (stop === "switch") { agent.file = "second.jsonl"; await agent.fire("session_start", { reason: "switch" }); }
+	await tick(1999); assert.equal(lists, stop === "switch" ? 3 : 2);
+	await tick(1); await tick(60_000);
+	assert.deepEqual(writes, stop === "shutdown" ? ["first.jsonl"] : ["first.jsonl", stop === "switch" ? "second.jsonl" : "first.jsonl"]);
+	t.mock.timers.reset();
 });
 
 for (const mode of ["print", "tui"]) test(`a nested ${mode} pi cannot replace or clear the core owner's file`, async t => {
