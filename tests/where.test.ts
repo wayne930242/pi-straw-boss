@@ -56,8 +56,26 @@ for (const child of [false, true]) test(`core session start labels its file, chi
 	t.after(() => world.stopAll());
 	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"], labels: { group: "wA" } });
 	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd, ...(child ? { PI_SUBAGENT_ID: "sub" } : {}) }, deps: { server: null } });
-	agent.file = join(f.cwd, "a.jsonl"); await agent.fire("session_start", { reason: "startup" });
-	assert.equal(f.server.rows.get("session")?.labels.file, agent.file);
+	const row = f.server.rows.get("session")!;
+	row.pid = process.pid; agent.terminalEditor();
+	for (const reason of ["startup", "new", "switch"]) {
+		agent.file = join(f.cwd, `${reason}.jsonl`); await agent.fire("session_start", { reason });
+		assert.equal(row.labels.file, agent.file);
+	}
+});
+
+for (const mode of ["print", "tui"]) test(`a nested ${mode} pi cannot replace or clear the core owner's file`, async t => {
+	const f = await fixture(t, fakeCore), world = new World();
+	t.after(() => world.stopAll());
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"], labels: { group: "wA", file: "owner.jsonl" } });
+	const row = f.server.rows.get("session")!;
+	row.pid = mode === "print" ? process.pid : process.pid + 1;
+	const nested = world.agent({ id: "nested", pane: "nowhere", outsideHerdr: true, env: { ...core, SBCORE_HOME: f.cwd }, deps: { server: null } });
+	Object.assign((nested as unknown as { ctx: object }).ctx, { mode });
+	for (const file of [join(f.cwd, "nested.jsonl"), undefined]) {
+		nested.file = file; await nested.fire("session_start", { reason: "startup" });
+		assert.equal(row.labels.file, "owner.jsonl");
+	}
 });
 
 test("the detached server keeps routing, not the starter's pane or core identity", () => {

@@ -58,9 +58,13 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
 	if (core && id && at.host.kind === "core") pi.on("session_start", async (_, ctx) => {
-		const file = ctx.sessionManager.getSessionFile() ?? null;
-		try { await core.request({ op: "label", id, set: { file } }); }
-		catch (error) { kit.tell(`Cannot label the session file in core: ${(error as Error).message}`, "warning"); }
+		if (ctx.mode !== "tui") return;
+		try {
+			// A nested interactive pi inherits the same id, but not its owner's pid.
+			const row = (await core.list(1000)).sessions.find(s => s.id === id);
+			if (row?.state !== "running" || row.ending || row.pid !== process.pid) return;
+			await core.request({ op: "label", id, set: { file: ctx.sessionManager.getSessionFile() ?? null } });
+		} catch (error) { kit.tell(`Cannot label the session file in core: ${(error as Error).message}`, "warning"); }
 	});
 	const retry = retryTurns();
 	const bridge = startBridge(pi, {
