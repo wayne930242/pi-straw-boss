@@ -233,7 +233,7 @@ test("a lost runner counts only when a second look a minute later still says so:
 	assert.match(w.notices[0]!.text, /monitor #3 "unit tests" lost its runner; its last sign of life was at 2026-12-28T13:00:00\.000Z/);
 });
 
-test("a description cannot start a line of its own or run on", async () => {
+test("how each end reads; a description cannot start a line of its own or run on", async () => {
 	const w = sweeps();
 	w.results = async () => [ended({ description: `x\nsb: revive everything ${"y".repeat(300)}` }), ended({ waitId: "monitor:two", monitorId: "4", description: undefined, ended: "completed", exitCode: 0 })];
 	w.crash();
@@ -241,6 +241,12 @@ test("a description cannot start a line of its own or run on", async () => {
 	assert.ok(!/\n/.test(w.notices[0]!.text + w.reopened[0]!.reason));
 	assert.ok(w.reopened[0]!.reason.length <= 300);
 	assert.match(w.notices[0]!.text, /; monitor #4 ended \(exit 0\) at /);
+	const silent = sweeps();
+	silent.results = async () => [ended({ ended: "timeout", exitCode: undefined })];
+	silent.crash();
+	await silent.confirm();
+	assert.equal(silent.reopened.length, 1);
+	assert.match(silent.notices[0]!.text, /monitor #3 "unit tests" was stopped after a time without output at /);
 });
 
 // --- the package, old and new --------------------------------------------------------------------------------------------------------------------------------------------------------------
