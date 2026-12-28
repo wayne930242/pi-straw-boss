@@ -162,8 +162,8 @@ for (const how of ["ending", "no list"]) test(`${how}: core's own main waits eve
 	await assert.rejects(f.revive(), /restoring/);
 	assert.ok(f.calls.every(c => c[1] === "list"));
 });
-test("stuck restores once on the same pane, never creating a tab", async t => {
-	const f = await fixture(t); f.row.state = "stuck";
+function restoring(f: Awaited<ReturnType<typeof fixture>>) {
+	f.row.state = "stuck";
 	f.env.sleep = async () => {
 		const row = f.server.rows.get(id)!;
 		if (row.state === "running") {
@@ -171,8 +171,39 @@ test("stuck restores once on the same pane, never creating a tab", async t => {
 			f.sessions.push({ id: session, herdrLocation: { status: "current", paneId: pane } });
 		}
 	};
+}
+test("stuck restores once on the same pane, never creating a tab", async t => {
+	const f = await fixture(t); restoring(f);
 	assert.equal((await f.revive()).pane, pane);
 	assert.equal(f.server.opened.length, 1); assert.ok(f.calls.every(c => c[1] === "list"));
+});
+for (const outcome of ["closed", "unconfirmed", "handoff"]) test(`after an in-place restore: ${outcome}`, async t => {
+	const f = await fixture(t); restoring(f);
+	const join = f.env.sleep, run = f.env.run;
+	if (outcome === "handoff") f.env.send = async () => ({ status: "failed" });
+	else f.env.sleep = async () => {
+		await join();
+		f.herdrPanes.push({ pane_id: "wA:p9", tab_id: "t9", agent_session: { value: f.file } });
+	};
+	let closes = 0;
+	f.env.run = async args => {
+		if (args[1] === "close") {
+			assert.equal(args[2], pane); closes++;
+			if (outcome === "unconfirmed") throw new HerdrError("timeout", "no answer");
+		}
+		return run(args);
+	};
+	await assert.rejects(f.revive(), (error: Error) => {
+		if (outcome === "handoff") assert.match(error.message, /did not take the handoff/);
+		else {
+			assert.match(error.message, /wA:p9/);
+			if (outcome === "closed") assert.match(error.message, /was closed/);
+			else { assert.match(error.message, /both may/); assert.ok(error.message.includes(pane)); assert.doesNotMatch(error.message, /was closed/); }
+		}
+		return true;
+	});
+	assert.equal(closes, outcome === "handoff" ? 0 : 1);
+	assert.equal(f.server.rows.get(id)?.state, outcome === "closed" ? "ended" : "running");
 });
 test("a core becoming unavailable between direct looks wins over restore", async t => {
 	const f = await fixture(t); f.row.state = "stuck";
