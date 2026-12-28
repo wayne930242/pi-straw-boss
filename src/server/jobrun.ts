@@ -14,6 +14,7 @@ import { createProcs, type Look, type Procs } from "../jobs/proc.ts";
 import type { Ref } from "../procs/proc.ts";
 import { readRun, readRuns, type RunRecord, type RunState, runWork, transition } from "../jobs/ledger.ts";
 import type { JobWire } from "../link/jobwire.ts";
+import { TURN_REMOTE } from "../turnmark.ts";
 import { mapProject } from "../pool/away.ts";
 import { endClaim, endStrayClaims } from "../jobs/claim.ts";
 import { newUid, postItem, scriptClaim } from "../pool/store.ts";
@@ -48,11 +49,11 @@ export interface RunnerDeps {
 export const jobOwner = (rec: Pick<RunRecord, "id">) => `job-${rec.id.slice(0, 8)}`;
 /** Who holds a job's pool claim: a script, so the pool counts it as a unit with no main. */
 const scriptBy = (rec: Pick<RunRecord, "id">) => `script:${jobOwner(rec)}`;
-/** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier. */
+/** The environment a job runs in: the server's, without the pi session, intercom and Herdr variables, with the requester's tier, and marked as a teammate's: its shell is of no session, and would else pass for the boss's own terminal. */
 export function jobEnv(env: NodeJS.ProcessEnv, rec: RunRecord): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [k, v] of Object.entries(env)) if (!/^(PI_SUBAGENT_ID|PI_INTERCOM_SESSION_ID|HERDR_|STRAW_BOSS_RUN_|STRAW_BOSS_ROLE|SB_SESSION_)/.test(k)) out[k] = v;
-	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: jobOwner(rec) };
+	return { ...out, SB_TIER: rec.request.tier, STRAW_BOSS_OWNER: jobOwner(rec), [TURN_REMOTE]: "1" };
 }
 /** The result line: the last line the job's `summary` matches in the tail of its output, else its last line that is not empty. */
 export function summaryOf(text: string, summary?: string): string {

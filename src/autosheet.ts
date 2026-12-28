@@ -63,6 +63,7 @@ interface Screen {
 	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	blocked(active: boolean, label: string): void;
 	showDraft(name: string, text: string): void;
+	/** The cards this sheet may show; `first` and `refresh` hold no others. Marks and drafts of the rest stay as they are and are not sent. */ only?: ReadonlySet<string>;
 	signal: AbortSignal; stopped(): string | undefined; now(): number;
 	every(fn: () => void, ms: number): () => void; refresh(): Promise<Snapshot>;
 }
@@ -114,7 +115,9 @@ function reviewOf(list: Row[], batch: Marks, zh: boolean, unfinished: Draft[]) {
 
 export async function drawSheet(d: Screen): Promise<End> {
 	const { memory, lang, signal } = d, { marks, drafts } = memory, zh = lang === "zh-TW", left = zh ? "已離開" : "Closed";
-	const changed: string[] = [], seen = new Map<string, string>();
+	const changed: string[] = [], seen = new Map<string, string>(), mine = (key: string) => d.only?.has(key) ?? true;
+	const aside = memory.draft;
+	if (aside && !mine(aside.key)) (drafts.set(aside.field === "text" ? `text:${aside.key}` : `note:${aside.index}:${aside.key}`, aside), memory.draft = undefined);
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, hint = "", index = 0;
 	let locked = d.tool || !!memory.draft, unlocking = false, collapsed = false, drawn = false;
 	let confirm: Marks | undefined, confirmAt: number | undefined, pendingSend: Marks | undefined, previous = 0;
@@ -132,7 +135,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const visit = (to: number) => {
 		if (!confirm) previous = at;
 		at = to; pendingSend = undefined; confirmAt = undefined; drawn = false;
-		confirm = list.length && at === list.length ? new Map(marks) : undefined;
+		confirm = list.length && at === list.length ? new Map([...marks].filter(([key]) => mine(key))) : undefined;
 		const r = list[at]; index = r ? Math.max(0, optionsOf(r).findIndex(o => selected(r, o))) : 0;
 		page = new AskPage(); shown = new Set(); unseen = 0; // Arrows can reach the editor before the first card paint.
 	};
@@ -144,7 +147,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 	};
 	// A note belongs to a displayed option of one digest, never to whichever row is chosen next.
 	const draftId = (r: Row, field: Draft["field"], i = index) => field === "text" ? `text:${r.key}` : `note:${i}:${r.key}`;
-	const unfinished = () => [...drafts.values()].filter(d => d.text.trim());
+	const unfinished = () => [...drafts.values()].filter(d => mine(d.key) && d.text.trim());
 	const mark = (r: Row, label: string, answer: Mark["answer"], edited?: Draft["field"]) => {
 		const old = reply(marks.get(r.key)), next = "replies" in answer ? answer.replies[0] : undefined;
 		if ((old?.text && edited !== "text" && old.text !== next?.text) || (old?.note && edited !== "note" && old.note !== next?.note)) lose(r.key);
@@ -172,8 +175,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const lock = () => { locked = true; unlocking = false; };
 	const update = (s: Snapshot) => {
 		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid: string[] = [];
-		for (const [key, m] of marks) if (!next.some(r => r.key === key && r.digest === m.digest)) { lose(key); marks.delete(key); invalid.push(m.name); }
-		for (const [id, draft] of drafts) if (!next.some(r => r.key === draft.key && r.digest === draft.digest)) removeDraft(id, true);
+		for (const [key, m] of marks) if (mine(key) && !next.some(r => r.key === key && r.digest === m.digest)) { lose(key); marks.delete(key); invalid.push(m.name); }
+		for (const [id, draft] of drafts) if (mine(draft.key) && !next.some(r => r.key === draft.key && r.digest === draft.digest)) removeDraft(id, true);
 		const displaced = !confirm && (before ? before.digest !== next[same]?.digest : next.length > 0);
 		if (displaced && before && !edit?.closed && !invalid.includes(before.name)) invalid.push(before.name);
 		const wasReview = !!confirm;

@@ -50,7 +50,7 @@ const found = (cls: HeavyClass, program: string): Heavy => ({ class: cls, progra
 const scriptOf = (tool: string, script: string, via: string): Heavy | undefined =>
 	SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
 /** The package script a package manager's words run (`npm run build`, `npm start`, `pnpm dev`, `yarn test:unit`) and how they name it; none for a command of the manager's own (`npm install`). */
-function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
+export function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
 	const own = prog === "npm" ? ["--prefix", "-C", "-w", "--workspace"] : ["--filter", "-F", "--dir", "-C", "--cwd", ...(prog === "pnpm" ? [] : ["-w", "--workspace"])], w = dropFlags([...rest], own);
 	if (w[0] === "run" || (prog === "npm" && w[0] === "run-script")) {
 		const [script] = dropFlags(w.slice(1), own); // `npm run -s test`

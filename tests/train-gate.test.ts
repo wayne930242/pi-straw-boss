@@ -15,6 +15,7 @@ import { trainStatus } from "../src/server/traincmds.ts";
 import { cleanTail, fit, gateDeps, GRACE_MS, KILL_WAIT_MS, lastBytes, lastLine, type GateDeps, readGate, readSpec, runGate, startMs, writerAlive } from "../src/server/traingate.ts";
 import { heldLocks, holderAlive, holderOf, lockDirOf, takeLock } from "../src/server/trainlock.ts";
 import { CAP_VARS } from "../src/heavycaps.ts";
+import type { HeavyHold } from "../src/heavyhold.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from "../src/train/board.ts";
@@ -571,6 +572,58 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	const next = start(w, step(w, 5, { run: ": heavy" }, { lock: "gate" }), { heavy: () => h.table() });
 	assert.equal(await next.done, 0, "a free slot is taken at once");
 	assert.equal(next.lines.some((l) => /heavy slot/.test(l.progress.message)), false);
+});
+
+test("a heavy step waits while a hold on heavy work stands, says whose it is, and runs after it", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran"), hold: HeavyHold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk nearly full", scope: "all", from: 0, until: Date.UTC(2100, 0), except: [] };
+	let holds = [hold], asked: unknown;
+	const table = () => openTable({ dir: h.heavyDir, slots: () => ({ total: 1, inForce: 1, level: "green" }), holds: { standing: () => holds, over: (who) => ((asked = who), holds) } });
+	const g = start(w, step(w, 4, { run: `: heavy; echo ran > '${ran}'` }), { heavy: table });
+	await until(() => g.lines.some((l) => /held/.test(l.progress.message)), "the hold");
+	assert.match(g.lines.at(-1)!.progress.message, /^waiting: heavy work held \(all\) by lead, ab12cd34, .*: disk nearly full$/);
+	assert.deepEqual([existsSync(ran), h.slotFiles(), (asked as { command: string }).command], [false, [], `: heavy; echo ran > '${ran}'`]);
+	holds = [];
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.ok(existsSync(ran));
+});
+
+test("a heavy step that a hold stops gives its named lock back, so a step the hold does not stop can have it, and takes it again before it runs", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran"), hold: HeavyHold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk nearly full", scope: "all", from: 0, until: Date.UTC(2100, 0), except: [] };
+	let holds: HeavyHold[] = [];
+	const table = () => openTable({ dir: h.heavyDir, now: () => w.clock.t, slots: () => ({ total: 1, inForce: 1, level: "green" }), holds: { standing: () => holds, over: () => holds } }), box = () => holderOf(w.lockDir, "box")?.step, lock = { lock: "box" };
+	const other = h.other(), had: unknown[] = [], lines: Record<string, any>[] = [], out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.sb.state === "running") had.push(box()); };
+	const g = start(w, step(w, 4, { run: `: heavy; echo ran > '${ran}'` }, lock), { heavy: table, out });
+	await until(() => lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
+	assert.equal(box(), 4, "a wait for a slot alone keeps it");
+	holds = [hold];
+	await w.clock.advance(2_500);
+	await until(() => box() === undefined, "the lock is given back", 5_000);
+	other.release();
+	assert.equal(await start(w, step(w, 5, { run: "true" }, lock)).done, 0, "a light step has it meanwhile");
+	assert.deepEqual([table().look().waiters.map((x) => x.name), existsSync(ran)], [["train web #4"], false], "its place at the slots stays");
+	const { queuedAt } = table().look().waiters[0]!;
+	const late = start(w, step(w, 6, { run: ": heavy" }, lock), { heavy: table });
+	await until(() => late.lines.some((l) => /heavy work held/.test(l.progress.message)), "one that starts under the hold");
+	assert.equal(box(), undefined, "does not take it");
+	late.leave("SIGTERM");
+	await late.done;
+	const third = start(w, step(w, 7, { run: waitFor(w.flag) }, lock));
+	await until(() => box() === 7, "the lock is in use");
+	holds = [];
+	await w.clock.advance(2_500);
+	await until(() => /^waiting: lock box/.test(lines.at(-1)!.progress.message), "it waits for the lock again");
+	assert.deepEqual([h.slotFiles(), existsSync(ran)], [[], false], "with no slot");
+	const busy = h.other();
+	touch(w.flag);
+	assert.equal(await third.done, 0);
+	await w.clock.advance(30_000);
+	await until(() => table().look().waiters.length === 1, "it waits for a slot again");
+	assert.deepEqual([table().look().waiters[0]!.queuedAt, box()], [queuedAt, 4], "from its old place, with the lock");
+	busy.release();
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.deepEqual([had, existsSync(ran), box()], [[4], true, undefined]);
 });
 
 test("heavy slots: a run that is not heavy takes no slot, and runs while every slot is held (review F001)", async () => {

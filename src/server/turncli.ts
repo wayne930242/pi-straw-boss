@@ -2,8 +2,9 @@ import { basename, resolve } from "node:path";
 import { clock } from "../capacity.ts";
 import { resolveExe } from "../exe.mjs";
 import { heavyOf } from "../heavy.ts";
+import { type HeavyHold, holdReader, holdText, idsOf, waitsText } from "../heavyhold.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
-import { JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
+import { heavyLog, JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
 import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, Refused, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { barredText, forecast, forecastText, heldText, holderText, lineText, leftText, missedText, missText, overrunText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
 import { carriesText, withCli } from "../lineops.ts";
@@ -18,7 +19,7 @@ import { UnconfirmedStop } from "../skylink/client.ts";
 import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
-import { answered, type HeavyIo, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { answered, heldFor, type HeavyIo, quoted, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { JOINED, runJoined } from "./joincli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { cliCommand } from "./version.ts";
@@ -41,8 +42,16 @@ const KILLED = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"
 export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number }
 
 const usage = (io: TurnIo, why: string) => (io.err(`${why}\n${TURN_USAGE}`), 2);
-/** The program as a shell command, for the heavy detector. Plain words stay bare: the rules of `capacity.heavy` see no quoted ones. */
-const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`)).join(" ");
+/** The heavy work a program of a turn is, if any; none inside a heavy slot, which it runs on. */
+function heavyIn(program: readonly string[], io: TurnIo) {
+	if (io.env.SB_HEAVY_HELD) return undefined;
+	try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules); } catch { return undefined; }
+}
+/** The holds that stop the program now, read anew at each call (heavyhold.ts); none where the heavy slots are off. */
+function holdsOn({ program, typed, req }: Asked, io: TurnIo): () => HeavyHold[] {
+	const found = heavyIn(program, io), reader = found && readHeavyConfig(io.stateDir).slots > 0 ? holdReader(io.stateDir, io.now ?? Date.now, heavyLog(io.stateDir, io.env)) : undefined;
+	return () => reader?.over({ class: found!.class, ...heldFor(program, io.env, req.session, typed), boss: Boolean(req.boss) }) ?? [];
+}
 const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
@@ -52,17 +61,17 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order or list" : `unknown command turn ${sub}`);
 	const asked = parseTurn("run", rest, io.env, now(), io.cwd ?? process.cwd());
 	if (typeof asked === "string") return usage(io, asked);
-	const { program, req } = asked, original = [...program];
+	const { program, req, typed: original } = asked;
 	// A program nobody can start waits for no turn. A path may be made by a turn ahead of this one, so it is looked for at its own; a relative one is meant from here.
 	if (/[\\/]/.test(program[0]!)) program[0] = resolve(io.cwd ?? process.cwd(), program[0]!);
 	else try { resolveExe(program[0]!, { env: io.env }); } catch (error) { return (io.err(`${(error as Error).message}\n`), 127); }
-	const stop = stopOf(io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
+	const stop = stopOf(io), holds = holdsOn(asked, io), outer = heldTurns(io.env).find((t) => t.startsWith(`${asked.line}:`))?.slice(asked.line.length + 1);
 	let ticket: Ticket, line: Line;
 	try {
 		line = open(asked.line);
 		const look = line.look(), owns = ownsIn(io.stateDir), inside = look.holders.find(({ entry: e }) => e && (e.id === outer || (e.kind === "join" && e.state === "held" && owns(e.session, req.session))))?.entry;
 		// What passed already on the same inputs need not wait. Not so when others count on this run, as they may on an entry this session has for it already, or when it is for later (`at` is an `after` too): what it waits for may change the inputs.
-		const waits = () => (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
+		const waits = () => (!inside && (look.pause !== undefined || look.holders.length >= look.width || look.waiters.some(able))) || holds().length > 0 || slotsFull(io), known = [...look.holders, ...look.waiters].some(({ entry: e }) => e?.key === req.key && owns(e.session, req.session));
 		if (!known && !req.after && !req.carries && await answered(program, io, stop, waits)) return 0;
 		if (stop.came()) return STOPPED;
 		if (inside) {
@@ -73,10 +82,10 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 			}
 			if (asked.anywhere) local(io, "already inside a local turn");
 			io.err(`sb: this already runs inside a turn on ${asked.line}, so it starts at once\n`);
-			return await inTurn(undefined, asked, io, stop) as number;
+			return await inTurn(undefined, asked, io, stop, holds) as number;
 		}
 		if (req.after && "entry" in req.after && !line.stands(req.after.entry)) io.err(`sb: no entry ${req.after.entry} waits or runs, so nothing is waited for\n`);
-		const entered = await settle(() => line.enter(req), Infinity, stop);
+		const entered = await settle(() => line.enter(req, holds), Infinity, stop);
 		if (!entered) return STOPPED;
 		ticket = entered;
 	} catch (error) {
@@ -89,7 +98,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	if (carries) io.err(`sb: ${withCli(carries, cliCommand())}\n`);
 	let remote: Result | undefined;
 	if (asked.anywhere && !req.after && !req.carries && !stop.came()) {
-		try { remote = await borrow(line, ticket, { ...asked, program: original }, io, stop); }
+		try { remote = await borrow(line, ticket, { ...asked, program: [...original] }, io, stop); }
 		catch (e) {
 			if (e instanceof UnconfirmedStop) return (ticket.leave(), io.err(`skylink: ${e.message}\n`), STOPPED);
 			return broken(io, asked.line, e);
@@ -99,7 +108,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	} else if (asked.anywhere) local(io, "booking, prerequisite, attached work or stop");
 	const said = new Set<string>();
 	for (;;) {
-		const turn = await waitTurn(ticket, asked, io, stop, said);
+		const turn = await waitTurn(ticket, asked, io, stop, said, holds);
 		if (turn && "state" in turn) { // no turn comes to this process: the entry was attached to another run, started again by another process, or dropped
 			const look = line.look(), by = [...look.holders, ...look.waiters].find((x) => x.entry?.id === turn.with)?.entry;
 			io.err(`sb: ${turn.with === undefined ? !turn.end ? `the program did not run: another turn run of yours has the place of «${turn.what}» (${turn.id}) now` : turn.news && withCli(turn.news, cliCommand()) || `the entry left the line ${asked.line}` : `the program did not run: «${turn.what}» (${turn.id}) now counts on ${by ? `«${by.what}» of ${by.name ?? by.session}` : "the run of"} (${turn.with}), and sb tells this session how that ended`}\n`);
@@ -111,7 +120,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 			return STOPPED;
 		}
 		let ownExit = false;
-		const code = await inTurn(turn, asked, io, stop, () => { ownExit = true; });
+		const code = await inTurn(turn, asked, io, stop, holds, () => { ownExit = true; });
 		if (code === "back") {
 			io.err(`sb: stopped before the program started; the place on ${asked.line} stands 15 minutes for the same session and key\n`);
 			return STOPPED;
@@ -186,8 +195,8 @@ async function settle<T>(change: () => T | undefined, ms: number, stop?: Stop): 
 	}
 }
 
-/** Looks every 2 s until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute, and once why it waits for a booking (`said`). */
-async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop, said: Set<string>): Promise<Turn | Entry | undefined> {
+/** Looks every 2 s until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute, and once why it waits for a booking or a hold (`said`). */
+async function waitTurn(ticket: Ticket, { line, req }: Asked, io: TurnIo, stop: Stop, said: Set<string>, holds: () => HeavyHold[]): Promise<Turn | Entry | undefined> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep;
 	for (let told = -Infinity, was = ""; ;) {
 		let a: Attempt | undefined, text: string, is: string;
@@ -199,7 +208,8 @@ async function waitTurn(ticket: Ticket, { line }: Asked, io: TurnIo, stop: Stop,
 				`waiting for ${line}: ${ordinal(a.place)} of ${a.waiting}`, pauseText(look, now()), me && heldText(me, look, now()), wake ? "the computer just woke, so no turn passes for a minute" : undefined,
 				...look.holders.map((h) => `now: ${holderText(h, ran)}`), !look.holders.length && front && front !== me ? `next: «${front.entry.what}»` : undefined, forecastText(forecast(look, now(), ran).get(ticket.entry.id)),
 			].filter(Boolean).join(" · ");
-			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), me?.barred, Boolean(wake)].join();
+			is = [a.place, Boolean(look.pause), Boolean(me?.unmet), me?.barred, me?.held, Boolean(wake)].join();
+			if (me?.held !== undefined && !said.has(me.held)) { const by = holds(); if (by.length) (said.add(me.held), io.err(`sb: ${waitsText(by, idsOf(io.env, req.session), cliCommand(), now())}\n`)); }
 			const why = me?.barred === undefined || said.has(me.barred) ? undefined : barredText(me, look, now());
 			if (why) (said.add(me!.barred!), io.err(`sb: ${why}\n`));
 		} catch (error) {
@@ -241,16 +251,16 @@ function either(stop: Stop, other: () => boolean): Stop & { done(): void } {
 
 /** Runs the program inside its turn: its heavy slot when it needs one, its cap, the end of all it started, and the turn passed on. `lost`: the turn went on while this process stood still, and nothing ran; `barred`: the program would run into a booking by now, and waits again; `back`: this process was
  * told to end before the program started, and the place is kept. No `turn`: the program runs inside an outer one. */
-async function inTurn(turn: Turn | undefined, { line, program, req }: Asked, io: TurnIo, stop: Stop, ownExit?: () => void): Promise<number | "lost" | "back" | "barred"> {
+async function inTurn(turn: Turn | undefined, { line, program, typed, req }: Asked, io: TurnIo, stop: Stop, holds: () => HeavyHold[], ownExit?: () => void): Promise<number | "lost" | "back" | "barred"> {
 	const now = io.now ?? Date.now;
 	const quit = turn ? either(stop, () => turn.stopped()) : { ...stop, done() {} }, bossed = () => Boolean(turn?.stopped()); // the boss's stop, from the roster, is one as a signal is
 	const change = async (what: () => unknown) => { try { return await settle(what, PASS_MS) !== undefined; } catch { return false; } };
 	const pass = async (how: End, ms?: number, behind?: readonly Left[]) => { if (turn && !(await change(() => turn.end(how, ms, behind)))) await change(() => turn.leave(how, ms)); }; // a turn that cannot be passed on is freed as a dead one's is
 	const back = async () => { if (bossed()) return (await pass("stopped"), bossSaid(), STOPPED); if (turn) await change(() => turn.back()); return "back" as const; };
 	const bossSaid = () => io.err(`sb: the boss stopped «${req.what}» on ${line}; ask him before you run it again\n`);
-	/** A booking came too near while the turn waited for its heavy slot: the line is the others' again, and nothing ran. */
+	/** A booking came too near, or a hold began, while the turn waited for its heavy slot: the line is the others' again, and nothing ran. */
 	const aside = async () => { try { return (await settle(() => turn!.aside(), Infinity, quit)) ? "barred" as const : await back(); } catch { return await back(); } };
-	const wait = turn ? either(quit, () => turn.barred()) : quit, slot = await slotFor(program, line, req, io, wait);
+	const wait = turn ? either(quit, () => turn.barred() || holds().length > 0) : quit, slot = await slotFor({ program, typed, line, req }, io, wait);
 	wait.done();
 	if (slot === "stopped") return (quit.came() ? back() : aside()).finally(quit.done);
 	const { held, lent, caps } = slot, k = held ?? lent;
@@ -360,12 +370,11 @@ const endOf = (code: number): End => (code === 0 ? "done" : "failed");
 
 /** The heavy slot of a program that needs one, waited for inside its turn. A command that waits for this same line may hold a slot it does not use (`npm run build && … turn run`): when none is free the program runs on that one, since the
  * two would wait for each other for good. Its holder starts nothing before this turn ends. */
-async function slotFor(program: readonly string[], line: string, req: TurnRequest, io: TurnIo, stop: Stop) {
-	if (io.env.SB_HEAVY_HELD) return {};
-	const found = (() => { try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules); } catch { return undefined; } })();
+async function slotFor({ program, typed, line, req }: Asked, io: TurnIo, stop: Stop) {
+	const found = heavyIn(program, io);
 	if (!found) return {};
 	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).find((s) => s && holders.some((h) => h.k === s.k && h.id === s.id)); } catch { return undefined; } };
-	return takeSlot(program, { class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
+	return takeSlot(program, { typed, class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
 }
 
 function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line, now: number): number {
@@ -375,10 +384,10 @@ function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line,
 		else if (argv[i] === "--line" && LOCK_NAME.test(argv[i + 1] ?? "")) only = argv[++i];
 		else return usage(io, argv[i] === "--line" ? "--line needs a line's name" : `unknown option ${argv[i]}`);
 	}
-	const ran = ranOf(now), rows = (only !== undefined ? [only] : lineNames(io.stateDir)).map((name) => { const line = open(name); return { look: line.look(), past: line.past() }; });
+	const ran = ranOf(now), rows = (only !== undefined ? [only] : lineNames(io.stateDir)).map((name) => { const line = open(name); return { look: line.look(), past: line.past() }; }), standing = holdReader(io.stateDir, () => now).standing();
 	if (json) {
-		const out = rows.map(({ look, past }) => { const times = forecast(look, now, ran); return { ...look, waiters: look.waiters.map((w) => ({ ...w, forecast: times.get(w.entry.id) ?? null })), past }; });
-		io.out(`${JSON.stringify({ at: now, lines: out })}\n`);
-	} else io.out(rows.map(({ look, past }) => lineText(look, past, now, ran)).join("") || "no lines yet: cli.mjs turn run makes one\n");
+		const out = rows.map(({ look: { holds: _h, ...look }, past }) => { const times = forecast(look, now, ran); return { ...look, waiters: look.waiters.map((w) => ({ ...w, forecast: times.get(w.entry.id) ?? null })), past }; });
+		io.out(`${JSON.stringify({ at: now, lines: out, ...(standing.length ? { holds: standing } : {}) })}\n`);
+	} else io.out(`${standing.map((h) => `${holdText(h, now)}\n`).join("")}${rows.map(({ look, past }) => lineText(look, past, now, ran)).join("") || "no lines yet: cli.mjs turn run makes one\n"}`);
 	return 0;
 }

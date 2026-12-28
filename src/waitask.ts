@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { asBoss } from "./autoscope.ts";
-import type { AutoCollect } from "./autocollect.ts";
+import type { AutoCollect, Shown } from "./autocollect.ts";
 import { type AgentKind, cancelledText, refusedText } from "./autotext.ts";
 import type { Here } from "./heremark.ts";
 import { terminalOnlyOpts } from "./intercept.ts";
@@ -10,6 +10,7 @@ import { every } from "./lanface.ts";
 import { type Locale as Lang, localeOf } from "./locale.ts";
 import { syncWaitAnswers } from "./waitledger.ts";
 import { rotatedFrom } from "./rotationmarks.ts";
+import type { AskRecord } from "./server/askstore.ts";
 import type { Kit } from "./state.ts";
 import { card, type CardEnd, keyOf, read, tabsOf, waitDrafts, waitUi, type WaitUi } from "./waitcmd.ts";
 import { type Listed, pending, pressedWord } from "./waitview.ts";
@@ -18,11 +19,12 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // card as the tower recorded it, drawn by `card` of waitcmd.ts (the dialog of `/boss wait`) terminal-only, under the boss's mark and the here mark, so only the keys of this computer choose. The press is a session's request
 // (`tower-memory` with `via: "ask"`, the hello secret), never a run's token. This amends decision 2 of docs/specs/2026-11-10-wait-cards-tui.md ("a run's model gets no press"): a model now decides when a card is shown, and still
 // neither words it nor presses it. The first answer wins everywhere: while a dialog is open the list is read again every 2 s, and a card pressed or resolved elsewhere, or auto mode starting, aborts the dialog through its signal.
+// The need cards of the round (`Q<n>`, server/askstore.ts) are questions to the same person: a main is shown those it raised after its wait cards, in the sheet of `/boss auto ask` (autocollect.ts), whose keys and answer path they keep.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Show wait cards here, never ask_user_question. ids: W<n>, 1–4; omit for all in scope (main: own; tower: its own; head/command: all). No ids in the auto alert collector opens the whole sheet. Only the boss presses; first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your card and where he answered; command needs verbatim input this turn for another main's.";
+export const WAIT_ASK_DESCRIPTION = "Show wait cards and open need cards (Q) here, never ask_user_question. ids: W<n> or Q<n>, 1–4; omit for all in scope, W first (main: own; tower: its own; head/command: all). No ids in the auto alert collector opens the whole sheet. Only the boss presses; first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your card and where he answered; command needs verbatim input this turn for another main's.";
 export const waitAskParameters = () => Type.Object({
-	ids: Type.Optional(Type.Array(Type.String({ pattern: "^W[0-9]+$" }), { minItems: 1, maxItems: 4 })),
+	ids: Type.Optional(Type.Array(Type.String({ pattern: "^[WQ][0-9]+$" }), { minItems: 1, maxItems: 4 })),
 	quote: Type.Optional(Type.String()), where: Type.Optional(Type.String()),
 });
 
@@ -64,6 +66,9 @@ export function watchDialog(schedule: WaitAskDeps['every'], look: () => void) {
 const STAYS = "it stays open for the GUI and /boss wait; do not ask it again for 10 minutes.";
 const NOT_OPEN: Record<Scope["kind"], string> = { raised: "not an open wait card you raised.", tower: "not an open wait card of your tower.", all: "not an open wait card of any tower." };
 const none = async () => [];
+/** The need cards a call may show: a main's own, by the sheet (autocollect.ts). A tower's run has none, since the server takes their answer only from a pane where the boss types to a main. */
+export interface NeedSheet { cards(): Promise<AskRecord[]>; show(ids: readonly string[], signal?: AbortSignal): Promise<Shown> }
+const NEED_STAYS = "it stays open in /boss auto ask; do not ask it again for 10 minutes.", needKey = (c: AskRecord) => `need/${c.id}`;
 
 export function createWaitAsk(d: WaitAskDeps) {
 	/** The cards the boss left unanswered here, and when: not drawn again for `LEFT_MS`. */
@@ -84,6 +89,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 		let settled = 0;
 		const lines: string[] = [];
 		for (const id of ids) {
+			if (id.startsWith("Q")) { lines.push(`${id}: his words end no need card. Show it to him with ids alone, or take it back with \`cli.mjs auto withdraw ${id}\`.`); continue; }
 			const found = mine.filter((r) => r.wait.id === id);
 			if (found.length !== 1) { lines.push(found.length ? `${id}: two towers keep a card of yours under this id; show them to him with ids alone.` : `${id}: ${NOT_OPEN.raised}`); continue; }
 			const row = found[0]!;
@@ -105,11 +111,43 @@ export function createWaitAsk(d: WaitAskDeps) {
 		return { text: lines.join("\n"), details: { settled } };
 	};
 
-	return async (params: { ids?: unknown; quote?: unknown; where?: unknown }, signal: AbortSignal | undefined, ctx: { hasUI: boolean; ui: WaitUi }): Promise<{ text: string; details: unknown }> => {
+	/** The open need cards a call is about, in the order they were asked; `lines` hears of the others. `named`: the `Q<n>` of the call, none for all in scope. */
+	const needCards = async (named: string[] | undefined, scope: Scope, sheet: NeedSheet | undefined, lines: string[]): Promise<AskRecord[]> => {
+		if (named && !named.length) return [];
+		if (!sheet) return (named?.forEach((id) => lines.push(`${id}: a need card is answered in a main's pane or with /boss auto ask, not here.`)), []);
+		let open: AskRecord[];
+		try { open = (await sheet.cards()).filter((c) => scope.kind !== "raised" || c.asker.session === scope.by || (scope.from ?? []).includes(c.asker.session)); }
+		catch (error) { return (lines.push(`Need cards (Q) could not be read: ${(error as Error).message}`), []); }
+		for (const id of named ?? []) if (!open.some((c) => `Q${c.n}` === id)) lines.push(`${id}: not an open need card${scope.kind === "raised" ? " you raised" : ""}.`);
+		return open.filter((c) => {
+			if (named && !named.includes(`Q${c.n}`)) return false;
+			const ago = d.now() - (left.get(needKey(c)) ?? Number.NEGATIVE_INFINITY);
+			if (ago < LEFT_MS) lines.push(`Q${c.n}: the boss left it unanswered ${Math.floor(ago / 60_000)} min ago; ${NEED_STAYS}`);
+			return ago >= LEFT_MS;
+		});
+	};
+	/** Shows them in one sheet, unless the wait cards before them ended the round (`ended`); a line for each, and how many he answered. */
+	const showNeeds = async (needs: AskRecord[], sheet: NeedSheet, ended: string | undefined, signal: AbortSignal | undefined, lines: string[], own: boolean): Promise<number> => {
+		const leave = (c: AskRecord, why: string) => (left.set(needKey(c), d.now()), lines.push(`Q${c.n}: ${why}; ${NEED_STAYS}`));
+		if (ended === "auto mode started") return (needs.forEach((c) => lines.push(`Q${c.n}: not shown (${ended}); it stays open for the boss.`)), 0);
+		if (ended) return (needs.forEach((c) => leave(c, `not shown (${ended})`)), 0);
+		let out: Shown;
+		try { out = await sheet.show(needs.map((c) => c.id), signal); }
+		catch (error) { return (needs.forEach((c) => lines.push(`Q${c.n}: not shown: ${(error as Error).message}`)), 0); }
+		const open = out.sent.size < needs.length ? await sheet.cards().then((all) => new Set(all.map((c) => c.id)), () => undefined) : undefined;
+		for (const c of needs) {
+			if (out.sent.has(c.id)) lines.push(`Q${c.n}: answered by the boss; the server sends ${own ? "you" : c.asker.name} his words in a message.`);
+			else if (open && !open.has(c.id)) lines.push(`Q${c.n}: answered elsewhere first, or taken back.`);
+			else leave(c, out.failed.has(c.id) ? `his answer was not taken (${out.failed.get(c.id)})` : "no answer");
+		}
+		return out.sent.size;
+	};
+
+	return async (params: { ids?: unknown; quote?: unknown; where?: unknown }, signal: AbortSignal | undefined, ctx: { hasUI: boolean; ui: WaitUi; needs?: NeedSheet }): Promise<{ text: string; details: unknown }> => {
 		const no = d.refusal();
 		if (no) throw new Error(no);
-		const ids = params.ids === undefined ? undefined : Array.isArray(params.ids) && params.ids.length >= 1 && params.ids.length <= 4 && params.ids.every((id) => typeof id === "string" && /^W[0-9]+$/.test(id)) ? [...new Set(params.ids as string[])] : null;
-		if (ids === null) throw new Error("ids names 1 to 4 wait cards (W and its number), or is left out for every open card in your scope");
+		const ids = params.ids === undefined ? undefined : Array.isArray(params.ids) && params.ids.length >= 1 && params.ids.length <= 4 && params.ids.every((id) => typeof id === "string" && /^[WQ][0-9]+$/.test(id)) ? [...new Set(params.ids as string[])] : null;
+		if (ids === null) throw new Error("ids names 1 to 4 wait cards (W and its number) or need cards (Q and its number), or is left out for every open card in your scope");
 		if (params.quote !== undefined || params.where !== undefined) return settleCards(ids, params.quote, params.where);
 		if (d.auto.on()) throw new Error(refusedText(d.auto.since?.(), WAIT_ASK, kind()));
 		if (!ctx.hasUI) throw new Error("This session has no screen (nobody is at a keyboard here), so no card can be shown; the cards stay open for the GUI and /boss wait.");
@@ -131,12 +169,13 @@ export function createWaitAsk(d: WaitAskDeps) {
 		};
 		// An id names the card of every tower in the scope that has it (the head's scope holds several memories, each with a W1).
 		if (!ids) mine.filter((r) => pending(r.wait)).forEach(sort);
-		else for (const id of ids) {
+		else for (const id of ids.filter((x) => x.startsWith("W"))) {
 			const found = mine.filter((r) => r.wait.id === id);
 			if (!found.length) lines.push(`${id}: ${NOT_OPEN[scope.kind]}`);
 			found.forEach(sort);
 		}
-		if (!queue.length) return { text: lines.join("\n") || "No open wait card in your scope.", details: { asked: 0 } };
+		const needs = await needCards(ids?.filter((x) => x.startsWith("Q")), scope, ctx.needs, lines);
+		if (!queue.length && !needs.length) return { text: lines.join("\n") || `No open wait card${ctx.needs ? " or need card" : ""} in your scope.`, details: { asked: 0 } };
 
 		const memory = async (workspace: string, json: Record<string, unknown>) => {
 			const r = await d.ask({ cmd: "tower-memory", workspace, json: { ...json, ...(asker ? { asker } : {}) }, via: "ask" });
@@ -218,7 +257,8 @@ export function createWaitAsk(d: WaitAskDeps) {
 			}
 		};
 		// The boss's mark outside, the here mark inside it, as `/boss wait`: a pane that cannot be marked draws nothing.
-		await asBoss(() => d.here(async () => {
+		let ended: string | undefined;
+		if (queue.length) await asBoss(() => d.here(async () => {
 			const remaining = [...queue]; let at = 0;
 			while (remaining.length) {
 				const out = await show(remaining[at]!, remaining, at);
@@ -226,19 +266,21 @@ export function createWaitAsk(d: WaitAskDeps) {
 				remaining.splice(at, 1); if (at >= remaining.length) at = 0;
 				lines.push(out.line);
 				if (!out.stop) continue;
+				ended = out.stop;
 				const auto = out.stop === "auto mode started";
 				for (const r of remaining) (auto || left.set(keyOf(r), d.now()), lines.push(`${name(r)}: ${firstShown.has(keyOf(r)) ? "left unanswered" : "not shown"} (${out.stop}); ${auto ? "it stays parked for the boss." : STAYS}`));
 				break;
 			}
 		})).finally(drafts.close);
+		const answered = needs.length ? await showNeeds(needs, ctx.needs!, ended, signal, lines, scope.kind === "raised") : 0;
 		// The raiser that asked is told by this result alone: the server sends it no `wait_card` for its own ask. A turn stopped after the press never gets the result: sb sends the notice then, and drops what it held once the result does come.
 		if (asker) {
 			for (const p of pressedAt) await settle(p.workspace, p.id);
 			// A stop landing during any settle: each card already cleared this round gets its held notice recovered, once.
 			if (signal?.aborted) for (const c of cleared) (await memory(c.workspace, { op: "wait-notice", id: c.id, recover: true }).catch(() => undefined))?.ok === true && (late = true);
 		}
-		const heard = pressedAt.length > 0 && !late;
-		return { text: [...lines, ...(heard ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length, ...(heard ? { answered: true } : {}) } };
+		const heard = pressedAt.length > 0 && !late, answers = pressedAt.length || answered ? { answered: true } : {};
+		return { text: [...lines, ...(heard ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length + needs.length, ...(late ? {} : answers) } };
 	};
 }
 
@@ -276,7 +318,8 @@ export function registerWaitAsk(pi: Pick<ExtensionAPI, "registerTool" | "getAllT
 				const text = await d.collect.open(ctx, true, signal);
 				if (text !== undefined) return { content: [{ type: "text", text }], details: { sheet: true } };
 			}
-			const { text, details } = await run(params, signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx) });
+			const { collect } = d, needs = collect && { cards: collect.cards, show: (ids: readonly string[], stop?: AbortSignal) => collect.needs(ctx, ids, stop) };
+			const { text, details } = await run(params, signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx), ...(needs ? { needs } : {}) });
 			await d.writeBack?.(ctx);
 			return { content: [{ type: "text", text }], details };
 		},

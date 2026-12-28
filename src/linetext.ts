@@ -1,4 +1,5 @@
 import { clock } from "./capacity.ts";
+import { heldBy } from "./heavyhold.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
 import { able, bookedAt, forecast, heldAt, listed } from "./lineforecast.ts";
 import type { Left } from "./procs/family.ts";
@@ -117,8 +118,10 @@ export function barredText({ entry: e, barred }: Waiter, l: LineLook, now: numbe
 	const fits = Math.floor((at - now) / 60_000);
 	return `«${e.what}» (${e.id}) waits until ${owned(b)} is done, which has booked ${l.line} for ${clock(at, now)} and has a cap of ${spanText(b.cap)}, so until about ${clock(Math.max(at, now) + b.cap, now)}: with its own cap of ${spanText(e.cap)} it could run into that. Shorter ones pass meanwhile${fits > 0 && l.width === 1 && !l.pause && !l.holders.some((h) => !h.lapsed) ? `; a cap of ${spanText(fits * 60_000)} would still fit now` : ""}.`;
 }
-/** What an entry waits for besides its turn: its own time, another entry, a booking it would run into. */
-export function heldText({ entry: e, unmet, barred }: Waiter, l: LineLook, now: number): string | undefined {
+/** What an entry waits for besides its turn: a hold on heavy work, its own time, another entry, a booking it would run into. */
+export function heldText({ entry: e, unmet, barred, held }: Waiter, l: LineLook, now: number): string | undefined {
+	const hold = held === undefined ? undefined : l.holds?.find((h) => h.id === held);
+	if (hold) return heldBy(hold, now);
 	const at = bookedAt(e), b = l.waiters.find((w) => w.entry.id === barred)?.entry;
 	return at !== undefined ? `booked for ${clock(at, now)}` : b ? `could run into «${b.what}», booked for ${clock(bookedAt(b)!, now)}` : unmet && e.after ? afterText(e.after, l, now) : undefined;
 }
@@ -156,7 +159,7 @@ export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (
 	return [
 		`${l.line}${l.width > 1 ? ` (${l.width} at once)` : ""}: ${[...(l.holders.length ? [] : ["free"]), ...(l.pause ? [pauseText(l, now)] : []), ...(l.waiters.length ? [`${l.waiters.length} in line`] : [])].join(", ") || "in use"}`,
 		...l.holders.map((h) => `  now: ${holderText(h, ran)}${h.entry ? ` (${whose(h.entry)})` : ""}`),
-		...listed(l.waiters).map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried || w.barred !== undefined ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried ? [] : [forecastText(times.get(e.id))])].join(" · ")}${((x) => (x ? `; «${x.entry.what}» is forecast to go first` : ""))(sooner(w))} (${whose(e)})`)(w.entry)),
+		...listed(l.waiters).map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried || w.barred !== undefined || w.held !== undefined ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried || w.held !== undefined ? [] : [forecastText(times.get(e.id))])].join(" · ")}${((x) => (x ? `; «${x.entry.what}» is forecast to go first` : ""))(sooner(w))} (${whose(e)})`)(w.entry)),
 		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}${Array.isArray(r.behind) && r.behind.length ? `; left running then: ${leftText(r.behind)}` : ""}`),
 	].join("\n") + "\n";
 }
