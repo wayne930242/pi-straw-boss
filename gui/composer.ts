@@ -210,8 +210,9 @@ export function blocked(u: Unit): string | undefined {
 
 /** The one line that replaces the whole composer when nothing can ever be typed here: the session has ended, or the unit is an event or ally run, read and never written to. Undefined keeps the composer. */
 export function barOf(u: Unit): string | undefined {
+	if (u.foot) return ""; // whatever the stream last said of the session: one put away while he reads it still reads as live
 	if (!u.online) return undefined; // a stream that is down comes back: the box keeps the draft
-	if (!u.live) return u.foot ? "" : u.parked ? m.bar_parked() : m.bar_ended();
+	if (!u.live) return u.parked ? m.bar_parked() : m.bar_ended();
 	if (!u.control && (u.run || u.ally)) return u.run ? m.blocked_run() : m.blocked_ally();
 }
 

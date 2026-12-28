@@ -9,6 +9,7 @@ import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
 import { putAway, wakeFoot } from "../gui/adeaway.ts";
 import { putFacts, stateOf, waitsOf } from "../gui/adestate.ts";
+import { barOf } from "../gui/composer.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
 import { m } from "../gui/sentences.ts";
@@ -651,5 +652,6 @@ test("the foot of one put away says what it waits for and wakes it once, with th
 	await new Promise((r) => setTimeout(r));
 	assert.deepEqual([sent, go.disabled, go.textContent], [[["board/wake", { session: "report", text: "go on" }], ["board/wake", { session: "report", text: "go on" }]], true, m.board_waking()]);
 	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
+	assert.deepEqual([true, false].map((live) => barOf({ name: "copy", live, online: live, control: false, mark: "idle", foot: other as never })), ["", ""], "it stands where the box did, also while the stream still says live");
 	assert.deepEqual([other.children.at(-1)!.textContent, (other.children.at(-1) as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
 });
