@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createTab, HerdrError, panes, report, startPi, type Session } from "../src/herdr.ts";
@@ -87,6 +87,23 @@ test("one idle main there and back, without a revive or any change to the conver
 	}
 	assert.deepEqual(f.signals, [1000]); assert.deepEqual(f.h.closed, [source]);
 	assert.equal([...f.server.rows.values()][0]?.state, "ended");
+});
+
+for (const cut of [true, false]) test(`only a turn cut after the idle check wakes the moved main: ${cut}`, async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	await moveHost(f.d, id);
+	const { run } = f.d; let launch: ReturnType<typeof f.read> | undefined;
+	f.d.run = Object.assign(async (args: string[]) => {
+		if (cut && args[1] === "process-info") appendFileSync(f.file, '{"type":"message","message":{"role":"user","content":"private text"}}\n');
+		if (args[1] === "start") launch = f.read();
+		return run(args);
+	}, { core: run.core, herdr: run.herdr });
+	await moveHost(f.d, id); assert.ok(launch);
+	writeFileSync(f.path, JSON.stringify(launch));
+	const a = w.agent({ id, pane: launch.pane, tab: launch.tab, ui: true, deps: { stateDir: f.cwd, server: null } });
+	a.file = f.file; a.terminalEditor(); await a.start();
+	assert.equal(a.tokens.sb_role, "main");
+	assert.equal(a.sent.filter(m => m.triggerTurn && /Check what finished|確認中斷前/.test(m.content)).length, Number(cut));
 });
 
 for (const state of ["running", "different", "partial", "ended", "offline", "disabled"]) test(`Herdr startup against a core role: ${state}`, async t => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { createTab, HerdrError, panes, startPi, waitFor, workspaces, type HerdrRun, type Session, type Sleep } from "../herdr.ts";
 import { sendSignal } from "../procs/kill.ts";
 import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, sessionsDir, takeLock } from "../revive.ts";
@@ -53,6 +54,7 @@ export async function moveHost(d: MoveDeps, target: string) {
 		if (!r || r.file !== file || r.role !== "main" || r.duty === "worker" || r.park || r.ended || r.handedOver || r.pane !== source || !r.terminal) refuse("main");
 		if (r.moving) refuse("locked");
 		const cwd = await checkedCwd(d, file, r.workspace);
+		const bytes = statSync(file).size;
 		const check = await d.check(id, pid);
 		if (!check?.accepted) refuse(!check?.reason || check.reason === "note" ? "bridge" : check.reason);
 		const now = await look(d), p = now.ps.find(p => p.pane_id === source);
@@ -65,7 +67,7 @@ export async function moveHost(d: MoveDeps, target: string) {
 		if (!info?.foreground_processes?.some(f => f.pid === pid) || info.shell_pid === pid) refuse("changed");
 		if (inCore(source) && !now.ps.coreRows?.some(row => row.pane === source && row.on_loss === "restore" && (row.session === id || row.session === file))) refuse("file");
 		if (JSON.stringify(loadRecord(path)) !== JSON.stringify(r)) refuse("changed");
-		const moving: Moving = { stopping: true, slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: p.terminal_id, tab: r.tab };
+		const moving: Moving = { stopping: true, bytes, slot: d.slot, from: source, to: inCore(source) ? "herdr" : "core", at: d.now(), pid, terminal: p.terminal_id, tab: r.tab };
 		writeJson(path, { ...r, moving });
 		// A lost answer to end is not proof the old pi is still running.
 		try {
@@ -143,6 +145,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		}
 		refuse("waiting");
 	}
+	if (!m.sent && m.bytes !== undefined && statSync(file).size > m.bytes) m.cut = true;
 	const r = loadRecord(path)!, name = sessionNotes(file).name;
 	const inspect = () => look(d, !inCore(m.from) && (!m.sent || !!m.back));
 	const alone = async (pane?: string) => {

@@ -4,6 +4,7 @@ import { localeOf } from "../locale.ts";
 import type { Session } from "./protocol.ts";
 import { paneId } from "./ids.ts";
 
+export const checkTurn = (zh: boolean) => zh ? "請先確認中斷前的操作結果，再繼續。" : "Check what finished before continuing.";
 const hex = (s: string) => Buffer.from(s).toString("hex");
 const pending = (folder: string, pane: string) => join(folder, `reviving-${hex(pane)}`);
 const receipt = (folder: string, terminal: string) => join(folder, `both-${hex(terminal)}`);
@@ -35,7 +36,7 @@ export function tellOnce(dir: string, row: Session, to: "tower" | "pi", send: (t
 	try { writeFileSync(path, "", { flag: "wx", mode: 0o600 }); }
 	catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return; throw e; }
 	const zh = localeOf(process.env, dir) === "zh-TW", pane = paneId(row.id);
-	const text = to === "pi" ? (zh ? "核心已復原這次工作。請先確認中斷前的操作結果，再繼續。" : "Core restored this session mid-turn. Check what finished before continuing.")
+	const text = to === "pi" ? (zh ? `核心已復原這次工作。${checkTurn(zh)}` : `Core restored this session mid-turn. ${checkTurn(zh)}`)
 		: first ? (zh ? `${pane} 在第一則訊息前中斷，沒有可復原的對話。` : `${pane} stopped before its first message. There is no conversation to restore.`)
 		: zh ? `核心已復原 ${pane}，不必再開。` : `Core restored ${pane}. Do not open it again.`;
 	const message = rearm ? (row.life.restored ? `${text}\n${rearm}` : rearm) : text;

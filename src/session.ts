@@ -28,6 +28,7 @@ import { keyOf, REARM_TEXT, REVIVE_TOKEN } from "./revive.ts";
 import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
 import { moveText } from "./sbcore/move-text.ts";
+import { checkTurn } from "./sbcore/recovery.ts";
 import { localeOf as moveLocale } from "./locale.ts";
 import { rotationOf } from "./rotatestart.ts";
 import { recovery, rotationDelivery } from './transfer/rotation.ts';
@@ -308,7 +309,11 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				mainDuty.migrate(pi.getSessionName());
 				if (rotated && live()) finishRotation(rotated, taken.promoted ? undefined : taken.text);
 				if (!taken.promoted || !live()) return;
-				if (move && move.from !== s.at.paneId) tell(moveText(moveLocale(env, guiDir), { pane: s.at.paneId, back: move.back }));
+				if (move && move.from !== s.at.paneId) {
+					const lang = moveLocale(env, guiDir);
+					tell(moveText(lang, { pane: s.at.paneId, back: move.back }));
+					if (move.cut) pi.sendMessage({ customType: "sb_core_restored", content: checkTurn(lang === "zh-TW"), display: true }, { triggerTurn: true });
+				}
 				const rearm = !move && resumed && event.reason === "startup" && isLongLived(mainDuty.now());
 				if (s.coreMainReady) s.coreMainReady(rearm ? REARM_TEXT : "");
 				else if (rearm) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
