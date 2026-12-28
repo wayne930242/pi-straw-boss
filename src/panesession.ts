@@ -105,5 +105,5 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	registerHeavy(kit, priorityProof);
 	registerLineEnd(pi, { run: id, stateDir: guiDir, env });
 	registerHelp(pi, 'child');
-	registerDeferred(pi, () => readPolicy({ agentDir: env.PI_CODING_AGENT_DIR, ...cfg.link?.policy }).mode === 'unattended');
+	registerDeferred(pi, () => readPolicy({ agentDir: env.PI_CODING_AGENT_DIR, ...cfg.link?.policy }).mode === 'unattended', env);
 }

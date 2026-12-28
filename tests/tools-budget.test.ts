@@ -57,7 +57,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Todo pool B2 (docs/specs/2026-12-02-todo-pool.md §8, 2026-12-02; measured, -553): board_set goes, its snooze is boss_snooze ({why, for?, watch?, todo?} and one line): trimmed 7,770 to 7,217, all 13,665 to 13,112.
 	// The owner lookup (docs/specs/2026-12-09-owner-lookup.md, 2026-12-09; measured, +72): board_read's `ticket`, who owns a ticket id now (section owners alone), its description cut to one clause: trimmed 7,217 to 7,289, all 13,671 to 13,744 (+73).
 	// On demand: includes pi 1.3.0's search tool (558), not tools it has yet to load.
-	assert.ok(trimmed <= 5_964, `the trimmed tools hold ${trimmed} characters`);
+	assert.ok(trimmed <= 6_124, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
@@ -70,9 +70,9 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// link_job (Straw Link A4 and A3, docs/specs/2026-12-06-straw-link-later.md §0, 2026-12-06; measured 1,162 characters): registered only where Straw Link is set up, so this unlinked main is unchanged; a linked main and a subagent carry it.
 	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
 	// The owner lookup (2026-12-09; measured, +73): board_read's `ticket`, as above: all 13,671 to 13,744.
-	// 2026-12-28: 12,611 to 9,991 including boss_server. call_tower 3,168 to 2,210; unlinked pool 1,343 to 1,171.
-	assert.ok(all <= 9_991, `all of sb's tools hold ${all} characters`);
-	assert.ok(size(a.tools.get('call_tower')!) <= 2_210);
+	// 2026-12-28: 12,611 to 10,151 including boss_server. call_tower 3,168 to 2,370 (+160 for routing and ownership); unlinked pool 1,343 to 1,171.
+	assert.ok(all <= 10_151, `all of sb's tools hold ${all} characters`);
+	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
 	assert.ok(size(a.tools.get('pool')!) <= 1_171);
 });
 
@@ -86,9 +86,9 @@ test("the short link tools keep their actions, arguments and approval rules", as
 	const request = a.tools.get("link_request")!, job = a.tools.get("link_job")!;
 	const schema = (tool: typeof job) => tool.parameters as { properties: { action: { enum: string[] }; args: { properties: object } }; required: string[] };
 	assert.ok(a.active?.includes('tool_search') && !a.active.includes('link_request') && !a.active.includes('link_job'));
-	// Same linked coordinator as the role measurements: 15,213 to 9,930, including tool_search, without boss_server.
+	// Same linked coordinator as the role measurements: 15,213 to 10,090, including tool_search, without boss_server.
 	const opening = [...a.tools.values()].filter(t => a.active?.includes(t.name) && t.name !== 'ask_user_question').reduce((sum, t) => sum + size(t), 0);
-	assert.ok(opening <= 9_930, `linked opening: ${opening} characters`);
+	assert.ok(opening <= 10_090, `linked opening: ${opening} characters`);
 	assert.ok(size(a.tools.get('pool')!) <= 1_715);
 	assert.deepEqual(schema(request).properties.action.enum, ACTIONS);
 	assert.deepEqual(schema(request).required, ["action", "reason"]);

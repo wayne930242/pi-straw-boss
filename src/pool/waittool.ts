@@ -95,8 +95,8 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 
 export function registerChildPool(kit: Kit) {
 	const { pi, guiDir, cfg } = kit;
-	pi.registerTool({ name: 'pool', label: 'pool', description: 'Post short work or set a wait on your item or #todo. Only a tab main claims. help: topic = action.',
-		parameters: Type.Object({ action: Type.Union([Type.Literal('post'), Type.Literal('wait'), Type.Literal('help')]), topic: Type.Optional(Type.String()), until: Type.Optional(Type.String()), what: Type.Optional(Type.String({maxLength:120})), item: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())) }),
+	pi.registerTool({ name: 'pool', label: 'pool', description: 'Post work or wait on your item or #todo. Only a tab main claims.',
+		parameters: Type.Object({ action: Type.String({ enum: ['post', 'wait', 'help'] }), topic: Type.Optional(Type.String()), until: Type.Optional(Type.String()), what: Type.Optional(Type.String({maxLength:120})), item: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())) }),
 		execute: async (_id, p, _signal, _progress, ctx) => {
 			if (p.action === 'help') return { content: [{ type: 'text', text: poolHelp('child', p.topic) }], details: undefined };
 			if (!poolEnabled(guiDir) || cfg.env.STRAW_BOSS_RUN_NONCE) throw new Error('pool unavailable in this session');

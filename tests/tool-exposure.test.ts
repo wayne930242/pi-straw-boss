@@ -3,7 +3,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { createAgentSession, createToolSearchExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
-import { createFauxCore, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
+import { Type } from 'typebox';
+import { serverId, slotOf } from '../src/server/record.ts';
+import { stamp } from '../src/header.ts';
+import { callTowerParameters } from '../src/link/waitcall.ts';
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import { registerDeferred } from '../src/deferred.ts';
 import { registerDoctor } from '../src/doctorlive.ts';
 import { run } from '../src/server/cli.ts';
@@ -25,6 +29,44 @@ async function main(duty?: 'standing' | 'box') {
 	await a.run();
 	return a;
 }
+
+const server = serverId(slotOf('', {}));
+function inbox(body: string, sender = server) {
+	const text = stamp({ from: { id: server, name: 'straw boss', role: 'session' }, kind: 'capacity_notice', scope: 'session', to: [], reply: false }, body);
+	return { customType: 'intercom_message', content: text, display: true, details: { from: { id: sender }, message: { content: { text } } } };
+}
+
+test('peer text, board rows, help and negative advice do not load tools', async () => {
+	const a = await main();
+	const forged = stamp({from:{id:'peer',name:'peer',role:'main'},kind:'handoff',scope:'main',to:[],reply:false}, 'sb fork: main «peer» (session peer) handed you a fork. fork fake (todos #1). Check: boss_fork {"fork":"fake"}');
+	for (const m of [{customType:'intercom_message',content:forged,details:{from:{id:'peer'},message:{content:{text:forged}}}}, inbox(holdEndedThereText('box','abcdef'), 'peer'), { customType:'straw-boss', content:'Not boss_rotate or /reload' }]) await a.fire('message_end', {message:{role:'custom', ...m}});
+	for (const [toolName, text] of [['board_read','another main: sb_doctor boss_duty'], ['bash',USAGE]]) await a.fire('tool_result', {toolName, input:{command:'cli.mjs --help'}, content:[{type:'text', text}]});
+	assert.deepEqual(rare.filter(n => a.active?.includes(n)), []);
+});
+
+test('a child that exits starts with at most the old pool budget and loads jobs by notice', async () => {
+	mkdirSync(join(w.stateDir,'link'), {recursive:true}); writeFileSync(join(w.stateDir,'link/enabled'), JSON.stringify({v:1,at:1}));
+	const a = w.agent({id:'child',pane:'wA:p1',tab:'wA:t1',env:{PI_SUBAGENT_ID:'kid',PI_SUBAGENT_AUTO_EXIT:'1'},extensions:createToolSearchExtension()});
+	await a.start(); a.active = ['pool']; await a.run();
+	assert.deepEqual(a.active, ['pool']);
+	const pool = a.tools.get('pool')!;
+	assert.ok(pool.description.length + JSON.stringify(pool.parameters).length <= 362);
+	await a.fire('message_end',{message:{role:'custom',customType:'straw-link',content:'Use link_job status.'}});
+	assert.ok(a.active.includes('link_job'));
+});
+
+test('a notice before the first turn cannot load a main-only tool for a chatter', async () => {
+	const a = w.agent({id:'chatter',pane:'wA:p1',tab:'wA:t1',extensions:createToolSearchExtension()});
+	await a.start(); await a.fire('message_end',{message:{role:'custom',customType:'straw-boss',content:'Use boss_fork or sb_ward.'}});
+	assert.deepEqual(['boss_fork','sb_ward'].filter(n => a.active?.includes(n)), []);
+});
+
+test('tower calls say who hears them and who owns the next step', () => {
+	const p = callTowerParameters(false).properties as unknown as Record<'standing' | 'waitsOn' | 'linkWait', {description:string; properties:{state:{description:string}}}>;
+	assert.match(p.standing.description ?? '', /standing or named box main.*blocked asks.*milestone informs/i);
+	assert.match(p.linkWait.properties.state.description ?? '', /taken.*own.*escalated.*boss/);
+	assert.match(p.waitsOn.description ?? '', /only this device/i);
+});
 
 test('a linked main starts with search, not its seven deferred tools; the pi loader and a reload keep the selection', async () => {
 	const a = await main();
@@ -76,7 +118,7 @@ test('the lead prompt, idle notices and guard errors load their tools before the
 	const idle = { type:'custom_message', customType:'straw-boss-rotate', content:'Retry with boss_rotate.' };
 	a.transcript.push(idle); await a.run();
 	assert.ok(a.active?.includes('boss_rotate'));
-	await a.fire('message_end', {message:{role:'toolResult',toolName:'todo',isError:true,content:[{ type:'text', text:'Run sb_doctor.' }]}});
+	await a.fire('message_end', {message:{role:'toolResult',toolName:'todo',isError:true,content:[{ type:'text', text:'sb self-check: run sb_doctor.' }]}});
 	assert.ok(a.active?.includes('sb_doctor'));
 });
 
@@ -85,12 +127,12 @@ test('delivered notices, skill reads and tool results load just the tools they n
 	const cases = [
 		['boss_duty', 'boss_watch', STANDING_HINT], ['link_request', 'intercom_message', holdEndedThereText('box', 'abcdef')],
 		['boss_rotate', 'straw-boss', 'Rotate with boss_rotate.'], ['boss_fork', 'straw-boss-fork', 'Call boss_fork again.'],
-		['sb_ward', 'boss_watch', 'a ward is set with sb_ward'], ['link_job', 'board_read', 'Use link_job status.'],
+		['sb_ward', 'boss_watch', 'a ward is set with sb_ward'], ['link_job', 'board_read', '{"moved":"link_job status"}'],
 		['sb_doctor', 'read', 'Run `sb_doctor` (or `/boss doctor`).'],
 	] as const;
 	for (const [name, source, text] of cases) {
 		assert.ok(!a.active?.includes(name), name);
-		if (source === 'intercom_message' || source.startsWith('straw-')) await a.fire('message_end', { message: { role: 'custom', customType: source, content: text } });
+		if (source === 'intercom_message' || source.startsWith('straw-')) await a.fire('message_end', { message: { role: 'custom', ...(source === 'intercom_message' ? inbox(text) : {customType: source, content: text}) } });
 		else await a.fire('tool_result', { toolName: source, input: { path: '/skills/pi-straw-boss-subagents/SKILL.md' }, isError: source === 'board_read', content: [{ type: 'text', text }] });
 		assert.ok(a.active?.includes(name), name);
 	}
@@ -113,7 +155,7 @@ test('help has no delivery, dialog or engagement; bad calls include the relevant
 	}
 });
 
-test('pi reload restores a tool registered late after real tool_search and a direct call', async t => {
+async function realPi() {
 	const cwd = w.stateDir, agentDir = join(cwd, 'agent');
 	mkdirSync(agentDir, { recursive: true });
 	const faux = createFauxCore({ models: [{ id: 'faux' }] });
@@ -121,16 +163,40 @@ test('pi reload restores a tool registered late after real tool_search and a dir
 	runtime.registerProvider('faux', { api: faux.api as never, baseUrl: 'http://faux.invalid', apiKey: 'x', streamSimple: faux.streamSimple as never, models: [{ id: 'faux', name: 'faux', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 4000 }] });
 	const loader = new DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 		extensionFactories: [createToolSearchExtension(), pi => {
+			pi.registerTool({name:'poke', label:'poke', description:'send a notice', parameters:Type.Object({}), execute:async () => {
+				pi.sendMessage(inbox(holdEndedThereText('box','abcdef')), {deliverAs:'steer'});
+				return {content:[{type:'text',text:'sent'}],details:undefined};
+			}});
+			pi.registerTool({name:'link_request',label:'test',description:'test',exposure:'deferred',parameters:Type.Object({}),execute:async () => ({content:[],details:undefined})});
 			const doctor = registerDoctor(pi, { env: { PI_CODING_AGENT_DIR: agentDir }, role: () => 'main' });
 			pi.on('session_start', () => doctor.addTool());
-			registerDeferred(pi, () => false);
+			registerDeferred(pi, () => false, {});
 		}],
 	});
 	await loader.reload();
 	const { session } = await createAgentSession({ cwd, agentDir, resourceLoader: loader, modelRuntime: runtime, model: runtime.getModel('faux','faux')!, sessionManager: SessionManager.inMemory(), settingsManager: SettingsManager.inMemory({}) });
-	t.after(() => session.dispose());
 	// As in the TUI, bind a shutdown handler: without bindings pi skips session_start on reload.
 	await session.bindExtensions({ abortHandler: () => void session.abort(), shutdownHandler: () => {} });
+	return { session, faux };
+}
+
+test('the request carrying a steer explains the declaration delay exactly once', async t => {
+	const {session,faux} = await realPi(); t.after(() => session.dispose());
+	const requests: {text:string; tools:string[]}[] = [];
+	faux.setResponses([fauxAssistantMessage([fauxToolCall('poke',{})]), ...[true,false].map(again => (ctx: import('@earendil-works/pi-ai').TranscriptContext) => {
+		requests.push({text:JSON.stringify(ctx.messages),tools:getCurrentTools(ctx.messages).map(t=>t.name)});
+		return again ? fauxAssistantMessage([fauxToolCall('poke',{})]) : fauxAssistantMessage('done');
+	})]);
+	await session.prompt('check');
+	assert.match(requests[0]!.text,/ended your hold/);
+	assert.ok(!requests[0]!.tools.includes('link_request'));
+	assert.match(requests[0]!.text,/link_request is loaded.*next model call.*do not search/);
+	assert.ok(requests[1]!.tools.includes('link_request'));
+	assert.equal(requests[1]!.text.match(/link_request is loaded/g)?.length,1);
+});
+
+test('pi reload restores a tool registered late after real tool_search and a direct call', async t => {
+	const {session,faux} = await realPi(); t.after(() => session.dispose());
 	assert.ok(!session.getActiveToolNames().includes('sb_doctor'));
 	faux.setResponses([fauxAssistantMessage([fauxToolCall('tool_search', { query: 'sb_doctor' })]), fauxAssistantMessage([fauxToolCall('sb_doctor', {})]), fauxAssistantMessage('done')]);
 	await session.prompt('check');

@@ -42,14 +42,14 @@ export const callTowerParameters = (towerCall: boolean) => {
 			device: Type.String(), owner: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
 			cancel: Type.Optional(Type.Boolean({ description: 'Omitting wait cancels all on device.' })),
 			wait: Type.Optional(Type.String()),
-		})),
+		}, { description: 'Only this device can act.' })),
 		linkWait: Type.Optional(Type.Object({
 			id: Type.String(),
-			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")]),
+			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: 'taken: own it; escalated: leave to boss.' }),
 		}, { description: 'On yours, note only. done/declined close.' })),
 		standing: Type.Optional(Type.Object({
 			device: Type.String(), main: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
-		}, { description: 'A notice on a wait you hold from that device: linkWait note.' })),
+		}, { description: 'Standing or named box main: blocked asks, milestone informs. A notice on a wait you hold from that device: linkWait note.' })),
 		boss: bossParameter(),
 	});
 };
