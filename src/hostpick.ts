@@ -46,7 +46,10 @@ export function hostFor(d: Options | { workers: Workers } | "cli" = {}): Require
 	};
 	const settings = coreSettings(d);
 	if (!settings || d.run?.core) return base;
-	const router = routeCore(base, coreClient(settings.home), { self: settings.self, splits: false });
+	const router = routeCore(base, coreClient(settings.home), {
+		self: settings.self, splits: false, herdrSocket: d.socket ?? (d.env ?? process.env).HERDR_SOCKET_PATH,
+		get newMains() { return !!coreSettings(d)?.newMains; },
+	});
 	const world = d.world ? async (tabsOf?: string) => {
 		const merged = await router.merge(await base.world(tabsOf));
 		return { ...merged, panes: paneRows(merged), tabs: tabsOf ? merged.tabs.filter(t => t.workspace_id === tabsOf) : [] };

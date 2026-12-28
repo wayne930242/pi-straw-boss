@@ -196,8 +196,9 @@ export async function waitFor<T>(sleep: Sleep, check: () => T | Promise<T>, ms: 
 }
 
 /** A new tab in `dir` that does not take focus, with `env` (NAME=value) in its panes. */
-export async function createTab(run: HerdrRun, workspace: string, dir: string, env: string[], label?: string) {
-	const created = await result(run, ["tab", "create", "--workspace", workspace, ...(label ? ["--label", label] : []), "--cwd", dir, "--no-focus", ...env.flatMap((e) => ["--env", e])]);
+export async function createTab(run: HerdrRun, workspace: string, dir: string, env: string[], label?: string, coreResumeId?: string) {
+	if (coreResumeId && !run.core) throw new HerdrError("not_sent", "Core is not configured for this session");
+	const created = await result(run, ["tab", "create", ...(coreResumeId ? ["--sb-resume-id", coreResumeId] : []), "--workspace", workspace, ...(label ? ["--label", label] : []), "--cwd", dir, "--no-focus", ...env.flatMap((e) => ["--env", e])]);
 	return { tabId: created.tab.tab_id as string, paneId: created.root_pane.pane_id as string };
 }
 

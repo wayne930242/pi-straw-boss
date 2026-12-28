@@ -21,6 +21,8 @@ import { reviveMain } from "../src/reviver.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
 import { coreClient, listGate } from "../src/sbcore/client.ts";
 import { run as cli } from "../src/server/cli.ts";
+import { hostFor } from "../src/hostpick.ts";
+import { FakeHerdr } from "./fakes.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { createLog } from "../src/server/log.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
@@ -207,6 +209,7 @@ for (const how of ["crash", "park", "missing"]) test(`${how}: a complete list wi
 		}
 		return run(args);
 	};
+	Object.assign(env.run, { core: run.core });
 	const result = await reviveMain(env, { session, reason: "back", ...(how === "park" && { parkAt: at }) });
 	assert.deepEqual([result.pane, result.main, starts], ["p2", session, 1]);
 });
@@ -352,6 +355,42 @@ for (const kind of ["exit", "balance", "cli", "async", "resize"]) test(`core id 
 		if (kind === "async") await assert.rejects(herdrExecAsync(args), /core:/);
 		if (kind === "resize") await assert.rejects(herdr(args), /core:/);
 	} finally { process.env = saved; }
+});
+
+for (const how of ["core", "not_sent", "refusal", "off"]) test(`new main by setting: ${how}`, async t => {
+	const f = await fixture(t), h = new FakeHerdr(); h.addPane("wA:p1", "wA:t1");
+	h.workspace("wA").worktree = { checkout_path: f.dir }; f.env.sessions = async () => [{ id: "tower" }, ...f.sessions];
+	writeFileSync(join(f.dir, "config.json"), JSON.stringify({ core: { home: f.dir, newAgents: how === "off" ? "herdr" : "core" } }));
+	const { run } = hostFor({ run: h.runFor("wA:p1"), stateDir: f.dir });
+	if (how === "not_sent") await f.server.away();
+	if (how === "refusal") f.server.breakExec();
+	const joinMain = (paneId: string) => f.sessions.push({ id: "joined", herdrLocation: { status: "current", paneId } });
+	h.onAgentStart = p => { p.tokens.sb_role = "main"; joinMain(p.pane_id); };
+	const open = opener({ ...f.env, run, sleep: async () => {
+		const r = [...f.server.rows.values()].find(r => r.id !== id);
+		if (r && !f.sessions.length) { r.labels["token:sb_role"] = "first\nmain"; joinMain(`core:${r.id}`); }
+	} });
+	const result = open({ sender: "tower", request: "do" });
+	if (how === "refusal") { await assert.rejects(result, /exec:/); assert.equal(f.sessions.length, 0); return; }
+	const made = await result;
+	assert.equal(made.pane.startsWith("core:"), how === "core"); assert.equal(f.sessions.length, 1);
+	if (how === "not_sent") assert.match(made.modelLine ?? "", /Herdr/);
+	if (how === "core") {
+		const q = f.server.opened.at(-1)!; assert.equal(q.on_loss, "restore"); assert.equal(q.labels?.group, "wA");
+		assert.equal(q.vars?.STRAW_BOSS_ROLE, "main"); assert.equal(q.labels?.["token:sb_open_main"], "first\n1");
+	}
+});
+
+test("a quit core main reopens on its original host even when new mains go to Herdr", async t => {
+	const f = await fixture(t); await f.env.run.core!.request({ op: "end", id });
+	writeFileSync(join(f.dir, "config.json"), JSON.stringify({ core: { home: f.dir, newAgents: "herdr" } }));
+	const h = new FakeHerdr(); h.addPane("wA:p1", "wA:t1"); h.workspace("wA").worktree = { checkout_path: f.dir };
+	const { run } = hostFor({ stateDir: f.dir, run: h.runFor("wA:p1") });
+	const result = await reviveMain({ ...f.env, run, sleep: async () => {
+		const r = [...f.server.rows.values()].find(r => r.id !== id);
+		if (r && !f.sessions.length) { r.labels["token:sb_role"] = "first\nmain"; f.sessions.push({ id: session, herdrLocation: { status: "current", paneId: `core:${r.id}` } }); }
+	} }, { session, reason: "resume" });
+	assert.match(result.pane, /^core:/); assert.deepEqual(f.server.opened.at(-1)?.resume?.argv, ["pi", "--session", session]);
 });
 
 for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening claim: ${outcome}`, async t => {

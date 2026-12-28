@@ -1,3 +1,4 @@
+import { newMainTab } from "./sbcore/newmain.ts";
 import { inCore } from "./sbcore/ids.ts";
 import { coreHolder } from "./sbcore/facts.ts";
 import { randomUUID } from "node:crypto";
@@ -131,7 +132,8 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 		if (again.record.pane !== row.record.pane) throw new ReviveRefused("the recorded pane changed");
 		const restore = inCore(again.record.pane) && again.stuck;
 		const { tabId, paneId } = restore ? { tabId: row.record.tab, paneId: row.record.pane }
-			: await createTab(run, workspace.workspace_id, cwd, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row));
+			: await createTab(inCore(row.record.pane) ? run : run.herdr ?? run, workspace.workspace_id, cwd,
+				[`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], reviveLabel(row), inCore(row.record.pane) ? row.session : undefined);
 		const attempt = (outcome: "revived" | "failed", more: { error?: string; tab?: string; pane?: string } = {}) => updateLedger(env.stateDir!, row.file, Date.now(), (l) => void l.attempts.push({ at: Date.now(), key: key!, by: env.tower().id, outcome, reason: why, ...more }));
 		try {
 			if (restore) await run(["pane", "restore", paneId, row.session, row.file]).catch(error => {
@@ -231,11 +233,11 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 	const { run, sleep, terminal = herdrOperations(run) } = env;
 	if (isRoleLabel(tabLabel(r.from.name).trim())) throw new OpenLimitError("this main's name is the label of a tower's or a train's tab; rename it first");
 	await assertSettingsSafe([env.cwd]);
-	const { tabId, paneId } = await createTab(run, env.workspaceId, env.cwd, ["STRAW_BOSS_ROLE=main"], tabLabel(r.from.name));
+	const tab = await newMainTab(run, env.workspaceId, env.cwd, tabLabel(r.from.name), env.stateDir);
 	try {
-		await report(run, "pane", paneId, { sb_open_main: "1", sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.bossWrote ? { sb_boss_wrote: "1" } : {}), ...(r.duty ? { sb_open_duty: r.duty === "releaser" ? "coordinator" : r.duty } : {}) });
-		r.checkSwitch?.();
-		await startPi(run, sleep, `next-${randomUUID().slice(0, 8)}`, paneId, ["--name", r.from.name, ...(r.switchModel ? mainFlags({model:r.switchModel}) : restartFlags(env.stateDir, r.from.id, r.duty))]);
+		const tokens = { sb_handover_from: r.from.id, ...(r.openedBy ? { sb_opened_by: r.openedBy } : {}), ...(r.bossWrote ? { sb_boss_wrote: "1" } : {}), ...(r.duty ? { sb_open_duty: r.duty === "releaser" ? "coordinator" : r.duty } : {}) };
+		await tab.start(sleep, `next-${randomUUID().slice(0, 8)}`, ["--name", r.from.name, ...(r.switchModel ? mainFlags({model:r.switchModel}) : restartFlags(env.stateDir, r.from.id, r.duty))], tokens, () => r.checkSwitch?.());
+		const { tabId, paneId } = tab;
 		const main = await waitPastTrust(sleep, async () => {
 			const tokens = (await panes(run, env.workspaceId)).find((p) => p.pane_id === paneId)?.tokens;
 			return tokens?.sb_role === "main" ? (await env.sessions()).find((s) => s.herdrLocation?.paneId === paneId && s.id !== r.from.id) : undefined;
@@ -245,11 +247,11 @@ export async function openSuccessor(env: SuccessorEnv, r: SuccessorRequest): Pro
 		env.heir?.(main.id, tabId, paneId);
 		// A topic that cannot be written for the successor stops the handover (review F002): a successor without the tower's record would guess its own.
 		try { env.inherit?.(main.id); } catch (error) { throw new Error(`Your topic could not be handed to the successor (${(error as Error).message}), so the handover stopped and its pane was closed; nothing was handed over. Try again, or tell the tower.`); }
-		const sent = await env.send(main.id, successorPrompt(r));
+		const sent = await env.send(main.id, [successorPrompt(r), tab.notice].filter(Boolean).join("\n"));
 		if (sent.status !== "sent") throw new Error(`The successor ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 		return { tab: tabId, pane: paneId, main: main.id, name: r.from.name };
 	} catch (error) {
-		await terminal.closePane(paneId).catch(() => {}); // the pane it made, never the tab (Herdr closes an emptied tab)
+		if (!(error instanceof HerdrError && ["open_unknown", "core_error"].includes(error.code))) await terminal.closePane(tab.paneId).catch(() => {});
 		throw error;
 	}
 }

@@ -11,5 +11,5 @@ export function coreSettings({ env = process.env, stateDir }: { env?: NodeJS.Pro
 	const configured = core && typeof core === "object" && !Array.isArray(core) ? core : undefined;
 	if (!self && !configured) return;
 	const home = configured && "home" in configured && typeof configured.home === "string" && configured.home;
-	return { self, home: (self && env.SBCORE_HOME) || home || join(homedir(), ".sbcore") };
+	return { self, ...(configured && "newAgents" in configured && configured.newAgents === "core" && { newMains: true }), home: (self && env.SBCORE_HOME) || home || join(homedir(), ".sbcore") };
 }

@@ -16,7 +16,7 @@ interface Options {
 	clock?: { elapsed(): number; sleep(ms: number): Promise<void> };
 }
 interface Reservation {
-	id: string; cwd: string; labels: Record<string, string>; vars: Record<string, string>;
+	id: string; cwd: string; resumeId?: string; labels: Record<string, string>; vars: Record<string, string>;
 	opening?: Promise<void>; // absent until launch; retained on open_unknown to prevent a second launch
 	absentAfter?: number; // only a complete list begun after this can rule out a late commit
 }
@@ -67,7 +67,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 		const id = newId(), pane = paneId(id), cwd = flag(args, "--cwd"), title = flag(args, "--label");
 		if (!cwd || !group) throw unsupported("missing cwd or workspace");
 		const vars = { ...pairs(args, "--env"), SBCORE_HOME: core.home, ...(options.herdrSocket && { HERDR_SOCKET_PATH: options.herdrSocket }) };
-		pending.set(pane, { id, cwd, vars, labels: { group, ...(title && { title }), ...(tab && { tab }) } });
+		pending.set(pane, { id, cwd, vars, resumeId: flag(args, "--sb-resume-id"), labels: { group, ...(title && { title }), ...(tab && { tab }) } });
 		return tab ? { pane: { pane_id: pane } } : { tab: { tab_id: pane }, root_pane: { pane_id: pane } };
 	}
 	// Core can refuse exec after saving the resume command. If withdrawal is
@@ -91,7 +91,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 	}
 	async function launch(pane: string, r: Reservation, program: { args: string[] } | { argv: string[]; file?: string }) {
 		const target = "args" in program && flag(program.args, "--session");
-		const session = target && (isAbsolute(target) ? options.sessionId?.(target) : target);
+		const session = target && (isAbsolute(target) ? r.resumeId ?? options.sessionId?.(target) : target);
 		if (target && !session) throw unsupported("missing resume session id");
 		const argv = "args" in program ? [options.pi ?? "pi", ...program.args] : program.argv;
 		const resume = session ? { argv: ["pi", "--session", session], cwd: r.cwd } : undefined;
@@ -279,7 +279,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			const reply = JSON.parse(await base.run(args, ms));
 			return out(await merge(reply.result, ws, ms));
 		}
-		if (group === "tab" && cmd === "create" && options.newMains && pairs(args, "--env").STRAW_BOSS_ROLE === "main") return out(reserve(args, ws!));
+		if (group === "tab" && cmd === "create" && (flag(args, "--sb-resume-id") || options.newMains) && pairs(args, "--env").STRAW_BOSS_ROLE === "main") return out(reserve(args, ws!));
 		const method = `${group}.${cmd?.replaceAll("-", "_")}`;
 		const id = method === "pane.current" ? options.self && paneId(options.self) : method === "agent.start" || method === "pane.process_info" ? flag(args, "--pane") : arg;
 		if ((group !== "pane" && group !== "tab" && group !== "agent") || !inCore(id)) return base.run(args, ms);
