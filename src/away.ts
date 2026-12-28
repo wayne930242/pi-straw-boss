@@ -10,7 +10,7 @@ import { changePark, parkedRoles, reopenRole, type Sleeping } from './roles.ts';
 import { closedTabs, type ClosedTab, forgetClosed } from './selfwrap.ts';
 import { redNow } from './server/loadstate.ts';
 import { repoAt } from './topic.ts';
-import { BOSS, DAY, putAway } from './waitparking.ts';
+import { BOSS, BY_HAND, DAY, OVERDUE_MS, putAway, ROOM_MS } from './waitparking.ts';
 
 // The mains sb put away (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, the list behind it, a look into one without opening it, and the wake by hand. The terminal, the page, `board_read` and the towers' tools all read it here.
 
@@ -121,10 +121,10 @@ export function lookAway(dir: string, who: string, now: number, workspace?: stri
  * The wake by hand, by the boss or a tower: the server's next look reopens the same session in its folder. It settles no wait. `words` say what to do there and reach it as a message. A second press, and a press while its timer fires, find the
  * wake already asked for: there is one reopening. Undefined when nothing put away goes by that name; a refusal throws.
  */
-export function wakeAway(dir: string, who: string, o: { by: string; words?: string; workspace?: string }, now: number): { session: string; name: string; status: 'asked' | 'waiting for room' | 'already asked'; text: string } | undefined {
+export function wakeAway(dir: string, who: string, o: { by: string; words?: string; workspace?: string; /** Said instead of whose hand it was. */ why?: string }, now: number): { session: string; name: string; status: 'asked' | 'waiting for room' | 'already asked'; text: string } | undefined {
 	const hit = find(dir, who, now, o.workspace);
 	if (!hit) return;
-	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, reason = `${o.by === BOSS ? 'The boss' : line(o.by)} opened it by hand.`;
+	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, reason = o.why ?? (o.by === BOSS ? BY_HAND : `${line(o.by)} opened it by hand.`);
 	const note = (file: string) => { if (words && !readLedger(dir, file, session).missed.some(m => m.from === o.by.slice(0, 80) && m.text === words)) noteMissed(dir, file, now, o.by, words); };
 	let already = false;
 	if ('parked' in hit) {
@@ -132,14 +132,14 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		const kept = changePark(dir, file, ended.at, p => {
 			already = !!p.wake && !p.failed;
 			note(file);
-			return already ? p : { ...p, wake: reason, hand: true, unmet: undefined, failed: undefined, told: undefined, failures: 0 };
+			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, unmet: undefined, failed: undefined, told: undefined, failures: 0 };
 		});
 		if (!kept) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
 	} else {
 		const { role, cwd, at } = hit.closed;
 		if (!existsSync(role.file)) throw new ReviveRefused(`The conversation file of ${line(name)} is gone: ${role.file}`);
 		if (cwd && !existsSync(cwd)) throw new ReviveRefused(`The folder of ${line(name)} is gone, and pi cannot reopen it without one: ${cwd}. Its conversation is still in ${role.file}`);
-		if (!reopenRole(dir, role, now, { session, name, ...(cwd && { cwd }), why: 'It is opened again.', until: now + DAY, links: [], tickets: [], wake: reason, hand: true, closed: at })) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
+		if (!reopenRole(dir, role, now, { session, name, ...(cwd && { cwd }), why: 'It is opened again.', until: now + DAY, links: [], tickets: [], wake: reason, wakeAt: now, hand: true, closed: at })) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
 		note(role.file);
 		forgetClosed(dir, session);
 	}

@@ -208,6 +208,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			const verify = async () => {
 				await parking.checkBoss({ strict: true, automatic: true });
 				if (held() || drafting() || waitsInQueue(guiDir, session, s.file, cfg.now())) throw new Error('A draft, a hold or a queue place came up');
+				await parking.vouched([]);
 				await approval(); parking.requireReply(true);
 			};
 			const summary = `Done: ${done.join('; ')}`.slice(0, SUMMARY_MAX);

@@ -48,7 +48,7 @@ const textOf = (content: unknown) => typeof content === 'string' ? content : Arr
 export function bossInput(e: unknown): boolean {
 	if (!object(e)) return false;
 	if (e.type === 'custom_message') {
-		if (e.customType === 'better-show') return true;
+		if (e.customType === 'better-show' || byHisHand(e)) return true;
 		if (e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return false;
 		const c = e.details.message.content;
 		return object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text));
@@ -132,42 +132,51 @@ export function brought(e: unknown) {
 	const c = e.details.message.content;
 	return object(c) && typeof c.text === 'string' ? c.text : '';
 }
+/** He opened the put-away tab himself, with words or without: that counts as his input, but by itself it answers nothing. */
+export function byHisHand(e: unknown) {
+	const first = brought(e).split('\n')[0]!;
+	return welcome(first) && (first.endsWith(BY_HAND) || first.endsWith(OPENED));
+}
 /** When this conversation last came back from a pause: its welcome is in the transcript, so a reload does not forget it. */
 export function returnedAt(branch: readonly unknown[]) {
 	const back = branch.findLast(e => welcome(brought(e))) as { timestamp?: unknown } | undefined;
 	const at = Date.parse(String(back?.timestamp));
 	return Number.isFinite(at) ? at : undefined;
 }
+/** Whether something put to him since his last words still stands: a form with a part left out and, unless the main itself asks to park, a page, a command to run or a question mark in any answer since. */
 function unanswered(branch: readonly unknown[], automatic: boolean) {
-	let lastAnswer = automatic;
+	const wrote = (e: unknown) => bossInput(e) && (!byHisHand(e) || parkedAnswer(brought(e)));
+	let back = 0; // results of handed commands met so far, each for one hand-over before it
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
-		if (e.type !== 'message' || !object(e.message)) { if (bossInput(e)) return false; continue; }
+		if (e.type !== 'message' || !object(e.message)) { if (wrote(e)) return false; if (e.customType === 'robot-hand-herdr') back++; continue; }
 		const { role, toolName, details, isError } = e.message;
 		if (role === 'toolResult' && !isError) {
 			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && object(details) && Array.isArray(details.unanswered) && details.unanswered.length) return true;
 			if (automatic && toolName === 'show_doc') return true;
+			// pi-robot-hand forgets the pane it watches when pi quits, so the result would reach nobody. A copied command has no result but his word; one in the prompt is a draft or a run. `run`: that turn waited for it.
+			if (automatic && toolName === 'robot_hand' && object(details) && details.run === undefined && (details.status === 'clipboard' || String(details.status).startsWith('herdr-') && --back < 0)) return true;
 		}
-		if (bossInput(e)) return false;
-		if (lastAnswer && role === 'assistant' && e.message.stopReason === 'stop') {
-			if (/[?？]/.test(textOf(e.message.content))) return true;
-			lastAnswer = false;
-		}
+		if (wrote(e)) return false;
+		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(textOf(e.message.content))) return true;
 	}
 	return false;
 }
-/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does. */
+/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does; todos that only block each other wait for nothing. */
 export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits) {
 	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted'), ids = new Set(open.map(t => t.id));
 	const links = new Set<string>(), keep: string[] = [], unclear: number[] = [], ready: number[] = [];
+	const blockers = (t: Row) => (object(t.metadata) ? t.metadata.waitsOn ?? t.metadata.until : undefined) == null && Array.isArray(t.blockedBy) ? t.blockedBy.filter(id => ids.has(id)) : [];
+	const led = new Set(open.filter(t => !blockers(t).length).map(t => t.id)); // those whose blockers lead to a todo that is not blocked
+	for (let n = -1; n !== led.size;) { n = led.size; for (const t of open) if (blockers(t).some(id => led.has(id))) led.add(t.id); }
 	let earliest = Infinity, first = open[0];
 	const ends = (at: number, t?: Row) => { if (at < earliest) { earliest = at; if (t) first = t; } };
 	for (const t of open) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = meta.waitsOn, until = untilOf(meta.until), parsed = parseLinks(on);
 		const timer = on === 'timer' && until !== undefined, delegated = t.id === boss?.todo && typeof on === 'string' && !!on.trim() && !parsed && on !== 'timer';
 		const loop = typeof on === 'string' ? loops?.at.get(on.trim()) : undefined;
-		if (on == null && meta.until == null && Array.isArray(t.blockedBy) && t.blockedBy.some(id => ids.has(id))) continue;
+		if (blockers(t).length) { if (!led.has(t.id)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id)); continue; }
 		if (until !== undefined && until <= now || on == null && meta.until == null) ready.push(t.id);
 		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && loop === undefined && !(checked && on == null)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id));
 		else if (parsed) for (const link of parsed.links) links.add(link);

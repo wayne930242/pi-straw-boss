@@ -4,7 +4,10 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { closedTabs } from '../src/selfwrap.ts';
-import { REOPENED } from '../src/waitparking.ts';
+import { readLedger } from '../src/revive.ts';
+import { parkedRoles } from '../src/roles.ts';
+import { noteSignal } from '../src/signalseen.ts';
+import { BY_HAND, OPENED, REOPENED, WELCOME } from '../src/waitparking.ts';
 import type { Agent } from './fakes.ts';
 import { confirm, Factory, MIN } from './factory-world.ts';
 
@@ -20,6 +23,7 @@ const say = (content = 'Noted.') => ({ type: 'message', message: { role: 'assist
 const boss = (at: number) => ({ type: 'message', message: { role: 'user', content: 'How is it going', timestamp: at } });
 const wake = { type: 'custom_message', customType: 'intercom_message', details: { message: { content: { text: 'The build is green.' } } } };
 const again = (at: number) => ({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text: `${REOPENED}yesterday: its waits had ended.` } } } });
+const back = (at: number, how: string, words = '') => ({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text: `${WELCOME}noon for CI. ${how}\nRecheck the wait.${words}` } } } });
 /** The usual story: it waits, a message wakes it, it closes its last todo. */
 const story = (...end: object[]) => [list(task(1, 'completed'), task(2, 'pending', wait)), say(), wake, list(task(1, 'completed'), task(2, 'completed')), say(), ...end];
 
@@ -60,6 +64,10 @@ const stays: Record<string, (now: number) => object[]> = {
 	'a todo deleted while it waited': () => [list(task(1, 'pending', wait), task(2, 'pending')), say(), wake, list(task(1, 'deleted'), task(2, 'pending')), say(), wake, list(task(1, 'deleted'), task(2, 'completed')), say()],
 	'an open todo deleted in the turn that closed the list': () => [list(task(1, 'pending', wait), task(2, 'pending')), say(), wake, list(task(1, 'completed'), task(2, 'deleted')), say()],
 	'a tab opened again by hand': now => story(again(now - 90 * MIN), say()),
+	'a parked tab he opened by hand': now => [list(task(1, 'pending', wait)), say(), back(now - 90 * MIN, BY_HAND), list(task(1, 'completed')), say()],
+	'a parked tab he opened by hand with words': now => [list(task(1, 'pending', wait)), say(), back(now - 90 * MIN, BY_HAND, '\nMessage from the boss: Check the log'), list(task(1, 'completed')), say()],
+	'a parked tab he opened in a terminal': now => [list(task(1, 'pending', wait)), say(), back(now - 90 * MIN, OPENED), list(task(1, 'completed')), say()],
+	'a tab he opened by hand, though a new wait ended since': now => [list(task(1, 'pending', wait)), say(), back(now - 90 * MIN, BY_HAND), say(), list(task(1, 'completed'), task(2, 'pending', wait)), say(), wake, list(task(1, 'completed'), task(2, 'completed')), say()],
 	'an open todo': () => story(list(task(1, 'completed'), task(2, 'completed'), task(3, 'pending'))),
 };
 for (const [what, branch] of Object.entries(stays)) test(`${what} keeps the tab`, async () => {
@@ -86,4 +94,36 @@ for (const how of ['draft', 'queued message', 'open question', 'loop', 'unmerged
 	if (how === 'last-moment draft') { await w.look(10); assert.equal(wraps().length, 1); draft = 'wait'; await new Promise(r => setTimeout(r, 100)); assert.equal(a.stopped, false); assert.equal(closedTabs(w.stateDir, w.now).length, 0); assert.equal(a.notices.at(-1)?.text, 'Not closed: Stay open: unsent draft', 'a close nobody asked for says that it was one, once'); return; }
 	await w.look(10); await w.look(11);
 	assert.equal(wraps().length, 0); assert.equal(a.stopped, false); assert.equal(asked(a), 0);
+});
+test('a tab he opened by hand wraps again once it has parked, or once he has written in it and a wait has ended', async () => {
+	const hand = (now: number) => [list(task(1, 'pending', wait)), say(), back(now - 300 * MIN, BY_HAND), say()], done = [list(task(1, 'completed')), say()];
+	await rig(now => [...hand(now), back(now - 90 * MIN, 'The wake deadline arrived.'), ...done]); await w.look(10); assert.equal(wraps().length, 1);
+	await w.stopAll(); w = new Factory(); await rig(now => [...hand(now), boss(now - 200 * MIN), say(), wake, ...done]); await w.look(10); assert.equal(wraps().length, 1);
+});
+for (const how of ['typed', 'mail', 'a turn', 'editor', 'typed, and the pane is closed under it'] as const) test(`what reaches pi after a self-wrap asked it to quit is kept whole and opens the tab again: ${how}`, async t => {
+	t.after(() => noteSignal(undefined));
+	const a = await rig(() => story()), ctx = a['ctx'] as { shutdown(): void }, quit = ctx.shutdown, words = `One more thing, please. ${'x'.repeat(3000)}`;
+	let handled: unknown; writeFileSync(a.file!, '');
+	ctx.shutdown = () => void (async () => {
+		if (how.startsWith('typed')) for (const h of a['handlers'].get('input') ?? []) handled ??= await h({ type: 'input', text: words, source: 'interactive' }, a['ctx']);
+		if (how === 'mail') await a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'mail', details: {} } });
+		if (how === 'a turn') await a.fire('agent_start');
+		if (how === 'editor') Object.assign(a.ui, { getEditorText: () => words });
+		if (how.endsWith('under it')) noteSignal('SIGHUP');
+		quit();
+	})();
+	await w.look(10); assert.equal(wraps().length, 1); for (let i = 0; i < 400 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
+	assert.equal(a.stopped, true); await a.stop('quit'); const [again] = parkedRoles(w.stateDir);
+	assert.equal(again?.park.session, 'main'); assert.match(again?.park.wake ?? '', /while it closed/); assert.equal(closedTabs(w.stateDir, w.now).length, 0, 'it is on its way back, not closed');
+	assert.deepEqual(readLedger(w.stateDir, a.file!).missed.map(m => m.text), how.startsWith('typed') || how === 'editor' ? [words] : []);
+	if (how.startsWith('typed')) assert.match(JSON.stringify(handled), /handled/);
+});
+test('an ordinary quit of a self-wrap opens nothing again', async () => {
+	const a = await rig(() => story()); await w.look(10); for (let i = 0; i < 400 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
+	await a.stop('quit'); assert.equal(closedTabs(w.stateDir, w.now).length, 1); assert.deepEqual(parkedRoles(w.stateDir), []);
+});
+test("a request of its own that a teammate's device still holds keeps the finished tab: closing would withdraw it", async () => {
+	const a = await rig(() => story()), reply = w.carReply!;
+	w.carReply = async r => r.cmd === 'park-links' ? { ok: true, bossWait: true, refusal: "wait L1 with a teammate's device" } : reply(r);
+	await w.look(10); assert.equal(wraps().length, 0); assert.equal(a.stopped, false);
 });
