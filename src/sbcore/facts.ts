@@ -8,14 +8,14 @@ export interface CoreFacts {
 }
 export function identity(s: Session) {
 	const argv = s.resume?.argv ?? (s.ending ? s.life.reopen?.argv : undefined) ?? s.argv, i = argv.findIndex(arg => arg === "--session" || (!s.resume && arg === "--session-id"));
-	return { pane: paneId(s.id), state: s.ending ? "ending" as const : s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
+	return { pane: paneId(s.id), on_loss: s.on_loss, state: s.ending ? "ending" as const : s.state, file: s.labels.file, session: i < 0 ? undefined : argv[i + 1] };
 }
 
 export const sameSession = (r: ReturnType<typeof identity>, file: string, id?: string) => r.file === file || (id !== undefined && r.session === id) || r.session === file;
 
-// A holder need not have a visible pane or a worker lease. Only a fresh stuck row cannot restart itself.
+// A lost worker cannot restart itself. A lost main can, even without a visible pane.
 type Snapshot = readonly unknown[] & CoreFacts;
-export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(r => r.state !== "stuck") : ps.coreRows;
+export const coreClaims = (ps: Snapshot) => ps.coreRead === "ok" ? ps.coreRows?.filter(r => r.state !== "stuck" && !(r.state === "lost" && r.on_loss === "tell")) : ps.coreRows;
 export function coreHolder(ps: Snapshot, file: string | undefined, id?: string, recorded?: string, except?: string) {
 	if (recorded !== except && incomplete(ps) && inCore(recorded)) return recorded;
 	return coreClaims(ps)?.find(r => {

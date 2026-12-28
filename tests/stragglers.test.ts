@@ -74,6 +74,21 @@ for (const listed of [true, false]) test(`a restarted main watches its quiet scr
 	assert.equal(readRecord(main).runs.r1?.state, "offered"); assert.match(w.sent[1]!.text, /subagent_resume/);
 });
 
+test("a lost worker releases the file only on a complete list, a lost main still holds it", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), f = await fixture(t, fakeCore), { run } = f.host(); t.after(w.close);
+	const { session: file } = w.run("aaaa0001", "r1", "worker", { surface: "core:worker" });
+	await f.core.request({ op: "open", id: "worker", key: "worker", argv: ["pi"], cwd: w.dir, on_loss: "restore", labels: { file } });
+	const row = f.server.rows.get("worker")!; row.state = "lost";
+	const rescue = createRescue({ run, now: w.clock.now, stateDir: w.state, file: () => main, sessions: async () => [], sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {} });
+	const check = () => rescue.call({ sessionPath: file });
+	assert.equal((await check())?.block, true);
+	row.on_loss = "tell";
+	const back = await f.server.silence(row); assert.equal((await check())?.block, true); await back();
+	assert.equal(await check(), undefined);
+	const look = w.make(main, { run }); await look.start(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+});
+
 test("an incomplete list gives no verdict for a stopped core worker; a Herdr run still gets its offer", async t => {
 	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
 	w.run("aaaa0001", "r1", "worker", { surface: "core:worker" }); w.run("aaaa0001", "r2", "peer");
