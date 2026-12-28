@@ -98,6 +98,32 @@ for (const stop of ["confirm", "shutdown", "switch", "worker"]) test(`core file 
 	t.mock.timers.reset();
 });
 
+for (const next of ["shutdown"]) test(`a label in flight during ${next} only blocks a new write`, async t => {
+	const f = await fixture(t, fakeCore), world = new World(), writes: unknown[] = [];
+	t.after(() => world.stopAll());
+	await f.core.request({ op: "open", id: "session", key: "s", cwd: f.cwd, argv: ["pi"] });
+	const row = f.server.rows.get("session")!; row.pid = process.pid;
+	const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+	const run = Object.assign(world.herdr.runFor("nowhere"), { core: { ...f.core,
+		async list() { return { sessions: [row], pid: 1, adopting: 0 }; },
+		async request(q: Parameters<typeof f.core.request>[0]) {
+			if (q.op !== "label") throw new Error("not a label");
+			if (q.set.file === "first") { sent.resolve(); await release.promise; }
+			writes.push(q.set.file); return { ok: true };
+		},
+	} });
+	const agent = world.agent({ id: "example", pane: "nowhere", outsideHerdr: true, env: core, deps: { run, server: null } });
+	agent.terminalEditor(); agent.file = "first";
+	const first = agent.fire("session_start", { reason: "startup" }); await sent.promise;
+	agent.file = "second";
+	let done = false;
+	const second = (next === "shutdown" ? agent.stop() : agent.fire("session_start", { reason: "switch" })).then(() => { done = true; });
+	await new Promise<void>(resolve => setImmediate(resolve));
+	const early = done; release.resolve(); await Promise.all([first, second]);
+	assert.equal(early, next === "shutdown");
+	assert.deepEqual(writes, next === "shutdown" ? ["first"] : ["first", "second"]);
+});
+
 for (const mode of ["print", "tui"]) test(`a nested ${mode} pi cannot replace or clear the core owner's file`, async t => {
 	const f = await fixture(t, fakeCore), world = new World();
 	t.after(() => world.stopAll());

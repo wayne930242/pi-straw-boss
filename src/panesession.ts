@@ -61,7 +61,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;
 		// Drain a write already sent before the next session can label this same row.
 		const stop = () => { generation++; clearTimeout(timer); return writing; };
-		pi.on("session_shutdown", stop);
+		pi.on("session_shutdown", () => { stop(); });
 		pi.on("session_start", async (_, ctx) => {
 			const previous = stop(), mine = generation;
 			await previous;
