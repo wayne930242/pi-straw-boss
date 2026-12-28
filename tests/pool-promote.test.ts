@@ -217,7 +217,7 @@ test("T5 binds as sync outside the lock. Same item, claim, ledger UID, wait link
 	assert.equal((await promote(a.m, id)).isError, true); assert.equal(a.calls.length, 1);
 	a.store.transactSteps(id, "sync", [r => releaseOp(r, { now: a.clock.now(), outcome: "done", why: "closed at source" })]);
 	await a.tick(caps); await a.tick(caps);
-	assert.equal(wakes().length, 2); assert.match(wakes().join(" "), /item:p_.*clear waitsOn/); assert.match(wakes().join(" "), /ticket:APP-1.*clear waitsOn/);
+	assert.equal(wakes().length, 1, "one message, a line for each wait"); assert.match(wakes().join(" "), /item:p_.*clear waitsOn/); assert.match(wakes().join(" "), /ticket:APP-1.*clear waitsOn/);
 	assert.deepEqual(a.get(waiting).waitsOn, [`item:${id}`, "ticket:APP-1"]);
 });
 

@@ -61,7 +61,7 @@ export function blockerOwners(dir: string, caps: readonly MainCap[], items: read
 			const it = matches.length === 1 ? matches[0] : undefined;
 			return it?.state === 'claimed' && it.claim && safeSession(it.claim.by) && !timeBlocked(it.until, now) ? it.claim.by : undefined;
 		}
-		if (link.startsWith('todo:')) return todo(ref);
+		if (link.startsWith('todo:')) return todo(ref) ?? unique(w.facts.get(link)?.owners ?? []);
 		if (link.startsWith('ticket:')) {
 			const key = `${project ?? ''}\0${ref.toLowerCase()}`;
 			if (!tickets.has(key)) tickets.set(key, ticket(ref, project, live));

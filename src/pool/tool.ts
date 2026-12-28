@@ -29,6 +29,7 @@ import { dropBackNotes, noteBack } from "./backnote.ts";
 import { poolMark } from "./waits.ts";
 import { ledgerOfBranch } from "../todo/replay.ts";
 import { poolTodoResult } from './timehint.ts';
+import { waitedBy } from './waitedby.ts';
 import { branchProblem } from "../workerslip.ts";
 import type { CarRowV1 } from "../carline.ts";
 
@@ -308,8 +309,13 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined;
 		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
-		if (event.toolName === "todo" && !event.isError && !refusePoster()) return poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending, d.duty() === "standing");
+		if (event.toolName === "todo" && !event.isError && !refusePoster()) return withWaiters(event, poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending, d.duty() === "standing"));
 	});
+	/** The todo result with who waits for this list, beside the advice on its own waits. */
+	const withWaiters = async (event: { content: unknown[]; structuredContent?: unknown }, advice: ReturnType<typeof poolTodoResult>) => {
+		const said = await advice, who = role() === "main" && !d.remote() ? waitedBy(kit) : undefined;
+		return who ? { content: [...(said?.content ?? event.content), { type: "text" as const, text: who }] as NonNullable<typeof said>["content"], structuredContent: event.structuredContent as NonNullable<typeof said>["structuredContent"] } : said;
+	};
 	const flushMoves = (cwd: string, wrapping = false) => {
 		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }
 		return pending.flush(wrapping, file => postMove(guiDir, file, {

@@ -294,7 +294,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 			}
 			await d.auto?.(round).catch((error: Error) => d.log("pool-error", { text: error.message.slice(0, 200) }));
 			// An offer is kept while its item is open in that round, so a main is never offered it twice; a `waits:` mark for 4 hours.
-			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
+			for (const [k, at] of Object.entries(sent)) if (!/^(wake|nudge|unmet|circle|promote|unbound):/.test(k) && !(k.startsWith('waits:') ? now - at < 2 * WAITS_EVERY_MS : rounds.has(k.slice(0, k.indexOf(':') + 1)))) delete sent[k];
 			try { await journal.save(); } catch (error) { d.log("pool-error", { text: (error as Error).message.slice(0, 200) }); }
 		},
 	};

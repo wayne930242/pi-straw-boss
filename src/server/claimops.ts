@@ -67,7 +67,8 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 			const fact = await resolve(link);
 			if (strict && link.startsWith('release:') && fact.state === 'open' && !await tracksRelease(o.slot.stateDir,link)) return `${link} has no tracked app and environment`;
 			if (strict && link.startsWith('todo:') && fact.state === 'open' && !fact.knownOpen) return `${link} has no live todo`;
-			if (fact.unknown || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
+			// A todo nothing here knows is told to its waiter; it keeps no main from being parked.
+			if ((fact.unknown && !link.startsWith('todo:')) || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
 			// The store says nothing of a ticket that is still open: its record does.
 			if (/^(ticket|item):/.test(link) && known(link) === undefined && !items.some(it => `ticket:${it.source?.id}` === link)) return `${link} has no record on this computer, so its end cannot wake you`;
 			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;

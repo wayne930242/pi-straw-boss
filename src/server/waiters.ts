@@ -7,6 +7,7 @@ import { timeBlocked } from '../pool/timeblock.ts';
 import { itemWaits } from '../pool/waits.ts';
 import type { CarFile } from '../train/cars.ts';
 import { type Fact, type TodoFate, waitResolver } from './waitresolve.ts';
+import type { Seek } from './todoseek.ts';
 
 export interface Waiter {
 	session: string; id: number; uid?: string; item?: Item; until?: number; inferred?: true;
@@ -23,8 +24,8 @@ function observation(link: string, fact: Fact): LinkState | undefined {
 }
 
 /** Resolve once per source and token. An item uses its own store's ticket binding and its own last observations. */
-export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>, round?: PoolRound, todoFate?: TodoFate) {
-	const resolve = waitResolver(dir, caps, items, cars, round, todoFate), lookups = new Map<string, Promise<Fact>>();
+export async function resolveWaiters(dir: string, caps: readonly MainCap[], items: readonly Item[], cars: readonly CarFile[], now: number, sameLineage: (a: string, b: string) => Promise<boolean>, round?: PoolRound, todoFate?: TodoFate, seek?: Seek) {
+	const resolve = waitResolver(dir, caps, items, cars, round, todoFate, seek), lookups = new Map<string, Promise<Fact>>();
 	const waiters: Waiter[] = caps.flatMap(c => (c.waits ?? []).map(w => ({ ...w, session: c.session, indexedAt: c.updated, facts: new Map() })));
 	const copies = Map.groupBy(waiters, w => w.uid);
 	for (const row of items) {
