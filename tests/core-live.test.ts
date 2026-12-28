@@ -21,7 +21,7 @@ import { postItem, findItem, updateItem } from "../src/pool/store.ts";
 import { gatherDead, readLedger } from "../src/revive.ts";
 import { reviveMain } from "../src/reviver.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
-import { coreClient } from "../src/sbcore/client.ts";
+import { coreClient, listGate } from "../src/sbcore/client.ts";
 import { routeCore } from "../src/sbcore/router.ts";
 import { createLog } from "../src/server/log.ts";
 import { createPoolWatch } from "../src/server/poolwatch.ts";
@@ -394,7 +394,11 @@ for (const outcome of ["partial", "present", "absent", "timeout"]) test(`opening
 	const args = ["return", "--item", item.id, "--claim", String(n)], confirm = "--nothing-running-in";
 	assert.ok(notices[0]!.includes(`pool ${args.join(" ")} ${confirm} ${pane}`));
 	if (outcome === "partial") {
-		f.server.rows.clear(); await restart().tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "open"); return;
+		f.server.rows.clear();
+		const gate = listGate(dir);
+		await gate.optional(async () => { throw new HerdrError("timeout", "hung"); }, () => Number.MAX_SAFE_INTEGER);
+		await tick(); gate.responsive();
+		await restart().tick([], []); assert.equal(findItem(dir, item.id)?.item.state, "open"); return;
 	}
 	const giveBack = (...flags: string[]) => runPool([...args, ...flags], { stateDir: dir, now: () => now, out() {}, err() {} });
 	assert.notEqual(giveBack(), 0); assert.notEqual(giveBack(confirm, "core:other"), 0);
