@@ -4,7 +4,8 @@ import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
 import { evidencePath, unreadEvidence } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
-import { startMs, writerAlive } from "./server/traingate.ts";
+import { dirname, join } from "node:path";
+import { readGate, startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
 import { beganOf } from "./startof.ts";
 import { legacyDetails, snapshotScan } from "./todo.ts";
@@ -352,15 +353,24 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		return sb.spec.check.type === "notice" || (sb.kind === "assemble" && removedTickets(sb).length > 0);
 	};
 
+	function gated(me: TrainId, id: number, kind?: unknown): string | undefined {
+		const path = join(dirname(boardPath(env.stateDir, me.project, me.code)), `gate-${id}.json`);
+		try {
+			if (!lstatSync(path, { throwIfNoEntry: false })) return;
+			if (kind && readGate(path)?.kind === kind) return;
+		} catch { /* An unreadable gate proves neither absence nor a matching kind. */ }
+		return `sb: step #${id} has a gate: keep its kind; never reset to pending or delete it`;
+	}
+
 	async function trainTodo(input: Json, ctx: Ctx, me: TrainId, state: TodoState): Promise<string[]> {
 		const { rows, nextId } = state();
 		if (input.action === "clear") {
-			const started = rows.find((r) => isStep(r) && r.status !== "pending");
+			const started = rows.find((r) => isStep(r) && (r.status !== "pending" || gated(me, r.id)));
 			return started ? [startedWord(started.id, started.status)] : [];
 		}
 		if (input.action === "delete") {
 			const row = typeof input.id === "number" ? rows.find((r) => r.id === input.id) : undefined;
-			return row && isStep(row) && row.status !== "pending" ? [startedWord(row.id, row.status)] : [];
+			return row && isStep(row) && (row.status !== "pending" || gated(me, row.id)) ? [startedWord(row.id, row.status)] : [];
 		}
 		if (input.action !== "create" && input.action !== "update") return [];
 		const effects = todoEffects(input, rows, nextId), batch = input.action === "create" && Array.isArray(input.tasks);
@@ -399,6 +409,11 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	/** The refusals of one todo a call creates or changes, against the list as the call's earlier todos left it. */
 	function step(effect: Effect, shadow: Map<number, Row>, me: TrainId, info: Manifest | undefined, ctx: Ctx, views: CarView[] | undefined, onBase?: OnBase): string[] {
 		const before = shadow.get(effect.id);
+		const proposed = effect.metadata?.sb;
+		if (before && (effect.status === "pending" || effect.status === "deleted" || !isObject(proposed) || proposed.kind !== sbOf(before)?.kind)) {
+			const blocked = gated(me, effect.id);
+			if (blocked) return [blocked];
+		}
 		if (effect.status === "deleted") return before && isStep(before) && before.status !== "pending" ? [startedWord(effect.id, before.status)] : [];
 		const sb = effect.metadata?.sb;
 		if (sb === undefined) return [STEP_REQUIRED];
@@ -584,6 +599,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		if (!found || (found[1] !== shortCode(me.code) && found[1] !== me.code) || typeof input.command !== "string") return generic;
 		const id = Number(found[2]), { rows } = rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())), row = rows.find((r) => r.id === id), sb = sbOf(row);
 		if (!row || !sb || sb.kind !== found[3]) return generic;
+		const blocked = gated(me, row.id, sb.kind);
+		if (blocked) return blocked;
 		if (row.status !== "in_progress") return `sb: step #${id} is ${row.status}; a monitor starts only for an in_progress step`;
 		const round = rows.flatMap((r) => { const s = sbOf(r); return s && Number.isInteger(s.round) ? [s.round as number] : []; }).reduce((top, r) => Math.max(top, r), 1);
 		const app = typeof sb.app === "string" ? sb.app : "unknown";
