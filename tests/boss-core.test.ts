@@ -18,6 +18,7 @@ test("both command references and guides cover the opt-in core trial", () => {
 		const guide = readFileSync(`${dir}guide/core.md`, "utf8");
 		assert.match(guide, /(?:updat.*Herdr|Herdr.*更新).*\/boss core show/);
 		assert.match(guide, /\/boss core move/); assert.match(guide, /(?:5 minutes|5 分鐘)/);
+		assert.match(guide, /(?:command-line flags.*variables|命令列參數.*環境變數)/);
 		assert.match(guide, /newAgents/); assert.match(guide, /subagent_cancel.*subagent_resume/);
 	}
 	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents[\s\S]*\/boss core move/);
@@ -46,6 +47,15 @@ for (const locale of ["en", "zh-TW"]) test(`move asks the server about this pane
 	assert.match(a.notices.at(-1)!.text, /core:next/);
 	await a.command("core move 12345678");
 	assert.deepEqual(requests, [{ cmd: "core-move", target: "wA:p1" }, { cmd: "core-move", target: "12345678" }]);
+	for (const [errors, expected] of [
+		[["no server", "unknown command core-move", "restarting"], /Nothing was moved|沒有移動/],
+		[["waiting"], /stopped.*still trying|已停止.*繼續嘗試/],
+		[["down_failed", "down_expired"], /stopped.*not running|已停止.*沒有執行/],
+		[["down_twin", "down_changed"], /main was stopped|主 agent 已停止/],
+		[["unconfirmed"], /not confirmed|尚未確認/],
+	] as const) for (reason of errors) {
+		await a.command("core move"); assert.match(a.notices.at(-1)!.text, expected);
+	}
 	for (reason of ["busy", "editor", "question", "monitor", "loop", "subagents", "main", "file", "changed", "offline", "locked", "twin", "waiting", "failed", "bridge"]) {
 		await a.command("core move"); const text = a.notices.at(-1)!.text;
 		assert.doesNotMatch(text, /[Uu]sage|用法/);

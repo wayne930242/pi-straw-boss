@@ -5,7 +5,9 @@ import { test, type TestContext } from "node:test";
 import { createTab, HerdrError, panes, report, startPi, type Session } from "../src/herdr.ts";
 import { ledgerPath, takeLock } from "../src/revive.ts";
 import { loadRecord, recordPath } from "../src/roles.ts";
-import { moveHost, recoverMoves, type MoveDeps } from "../src/server/movehost.ts";
+import { slotOf } from "../src/server/record.ts";
+import { readQueue } from "../src/server/towerstore.ts";
+import { moveHost, moveNotice, recoverMoves, type MoveDeps } from "../src/server/movehost.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
 import { World } from "./fakes.ts";
@@ -32,7 +34,10 @@ async function world(t: TestContext) {
 	writeFileSync(path, JSON.stringify({ role: "main", pane: source, tab: here.tab_id, terminal: here.terminal_id, workspace: "wA", file, openedBy: "tower", duty: "coordinator", at: Date.now() }));
 	h.onAgentStart = (p, args) => { assert.equal(args.at(-1), file); joinHerdr(p); };
 	const clock = fakeClock(), lag = { ms: 300 };
+	const logs: string[] = [], notices: { workspace: string; text: string; key: string }[] = [];
 	const d: MoveDeps = { run, stateDir: dir, root: dir, sessions: async () => peers.slice(), now: clock.now,
+		log: (event, facts) => logs.push(JSON.stringify({ event, ...facts })),
+		notice: (workspace, text, key) => { notices.push({ workspace, text, key }); },
 		check: async () => ({ accepted: true }), alive: pid => peers.some(p => p.pid === pid),
 		signal(pid) {
 			const p = h.panes.find(p => p.processes?.[0]?.pid === pid)!;
@@ -52,7 +57,7 @@ async function world(t: TestContext) {
 			}
 		},
 	};
-	return { ...f, d, peers, path, file, contents, here, signals, clock, lag, read: () => loadRecord(path)! };
+	return { ...f, d, peers, path, file, contents, here, signals, clock, lag, logs, notices, read: () => loadRecord(path)! };
 }
 
 test("Herdr's 300 ms look vs the move's 250 ms poll: 150 exits at each broker speed", async t => {
@@ -60,7 +65,7 @@ test("Herdr's 300 ms look vs the move's 250 ms poll: 150 exits at each broker sp
 	const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
 	const failures = [];
 	for (const net of [20, 60, 150]) for (let i = 0; i < 150; i++) {
-		const { d, clock, lag, peers } = await world(t), { signal, sessions, alive } = d;
+		const { d, clock, lag, peers, away } = await world(t), { signal, sessions, alive } = d;
 		let exit = 0; const phase = rnd() * 300;
 		d.signal = pid => {
 			exit = clock.elapsed() + 100 + rnd() * 1000;
@@ -71,6 +76,7 @@ test("Herdr's 300 ms look vs the move's 250 ms poll: 150 exits at each broker sp
 		d.sessions = async () => { clock.advance(net); return sessions(); };
 		const result = await moveHost(d, id).catch(() => undefined);
 		if (!result?.pane.startsWith("core:") || peers.length !== 1) failures.push({ net, i });
+		await away();
 	}
 	assert.deepEqual(failures, []);
 });
@@ -174,9 +180,27 @@ test("a new terminal after a live Herdr update still holds the same foreground m
 
 test("a second pi taking the file between exit and broker disconnect wins", async t => {
 	const f = await world(t), signal = f.d.signal;
-	f.d.signal = pid => { signal(pid); f.peers.push({ id, pid: 2000 }); };
+	f.d.signal = pid => { signal(pid); f.peers.push({ id, pid: 2000, herdrLocation: { status: "current", paneId: "wB:p1" } }); };
 	await assert.rejects(moveHost(f.d, id), /twin/);
 	assert.equal(f.read().moving, undefined); assert.equal(f.server.opened.length, 0);
+});
+
+test("a lost worker on a complete list no longer holds the file during recovery", async t => {
+	const f = await world(t), { d, path, here } = f;
+	writeFileSync(path, JSON.stringify({ ...f.read(), moving: { from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id } }));
+	d.signal(1000);
+	await f.core.request({ op: "open", key: "worker", id: "worker", argv: ["script"], cwd: f.cwd, labels: { file: f.file }, on_loss: "tell" });
+	f.server.rows.get("worker")!.state = "lost";
+	await recoverMoves(d); assert.equal(f.peers.length, 1); assert.match(f.read().pane, /^core:/); assert.deepEqual(f.notices, []);
+});
+
+test("a peer without a place before launch holds the move without proving a rival", async t => {
+	const f = await world(t), { signal } = f.d;
+	f.d.signal = pid => { signal(pid); f.peers.push({ id, pid: 2000 }); };
+	await assert.rejects(moveHost(f.d, id), /waiting/);
+	assert.ok(f.read().moving); assert.equal(f.server.opened.length, 0); assert.deepEqual(f.notices, []);
+	f.peers.pop(); await recoverMoves(f.d);
+	assert.equal(f.server.opened.length, 1); assert.equal(f.peers.length, 1);
 });
 
 test("a new owner arriving just after launch keeps the file and the move withdraws only its own pi", async t => {
@@ -198,6 +222,66 @@ test("losing the role during the idle probe cancels before sending a signal", as
 	f.d.check = async () => { writeFileSync(f.path, JSON.stringify({ ...f.read(), role: "tower" })); return { accepted: true }; };
 	await assert.rejects(moveHost(f.d, id), /changed/);
 	assert.deepEqual(f.signals, []); assert.equal(f.read().role, "tower");
+});
+
+test("the move log pairs each start with a safe outcome and reason, even before stop", async t => {
+	const f = await world(t);
+	await assert.rejects(moveHost(f.d, "private text --session"), /main/);
+	await moveHost(f.d, id);
+	assert.equal(f.logs.filter(x => x.includes("move-start")).length, 2);
+	assert.ok(f.logs.some(x => /refused/.test(x) && /main/.test(x)));
+	assert.ok(f.logs.some(x => /moved/.test(x) && /joined/.test(x)));
+	assert.doesNotMatch(f.logs.join(""), /private text|--session|\.jsonl/);
+	assert.deepEqual(f.notices, []);
+});
+
+for (const failure of ["expired", "file", "gone", "offline"]) test(`a restart tells the tower once when recovery ends without the main: ${failure}`, async t => {
+	const f = await world(t), { d, path, here, clock } = f;
+	const moving = { from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id,
+		...(failure === "offline" ? { sent: d.now() } : {}) };
+	const record = JSON.stringify({ ...f.read(), moving });
+	writeFileSync(path, record); d.signal(1000); clock.advance(300);
+	if (failure === "expired") clock.advance(300_000);
+	if (failure === "file") writeFileSync(f.file, "private text");
+	if (failure === "offline") await f.away();
+	if (failure === "gone") {
+		const { sessions } = d;
+		d.sessions = async () => { writeFileSync(path, JSON.stringify({ ...f.read(), moving: undefined })); return sessions(); };
+	}
+	await recoverMoves(d); clock.advance(310_000); await recoverMoves(d);
+	assert.equal(f.read().moving, undefined); assert.equal(f.notices.length, 1);
+	assert.equal(f.notices[0]!.workspace, "wA"); assert.ok(f.notices[0]!.text.includes(id.slice(0, 8)));
+	assert.doesNotMatch(f.logs.join("") + f.notices[0]!.text, /private text|--session|\.jsonl/);
+	assert.ok(f.logs.some(x => /down|unconfirmed/.test(x)));
+	writeFileSync(path, record); await recoverMoves({ ...d }); assert.equal(f.notices.length, 1);
+});
+
+test("a workspace without a serving tower keeps one move notice for its next run", async t => {
+	const f = await world(t), slot = slotOf(f.cwd, {}), { signal } = f.d;
+	f.d.notice = moveNotice(slot, f.clock.now, () => false);
+	f.d.signal = pid => { signal(pid); f.h.addPane("wB:p2", "wB:t2").agent_session = { value: f.file }; };
+	await assert.rejects(moveHost(f.d, id), /down_twin/); await recoverMoves(f.d);
+	const queue = readQueue(slot, "wA"); assert.equal(queue.length, 1);
+	assert.equal(queue[0]!.quiet, true); assert.match(queue[0]!.text, /Another pi|另一個 pi/);
+	assert.deepEqual(readQueue(slot, "wB"), []);
+});
+
+test("failed notice delivery retries just the notice, never the start", async t => {
+	const f = await world(t), { d, path, here } = f;
+	writeFileSync(path, JSON.stringify({ ...f.read(), moving: { from: source, to: "core", at: d.now(), pid: 1000, terminal: here.terminal_id, tab: here.tab_id } }));
+	d.signal(1000); f.h.addPane("wB:p2", "wB:t2").agent_session = { value: f.file };
+	assert.equal(await recoverMoves({ ...d, notice: () => { throw new Error("queue full"); } }), true);
+	delete f.h.pane("wB:p2").agent_session;
+	await recoverMoves(d); assert.equal(f.server.opened.length, 0); assert.equal(f.notices.length, 1); assert.equal(f.read().moving, undefined);
+});
+
+test("an expired recovery with a joined main does not report it down", async t => {
+	const f = await world(t), old = f.read();
+	await moveHost(f.d, id);
+	const moving = { from: source, to: "core", at: f.clock.now(), pid: 1000, terminal: old.terminal, tab: old.tab, sent: f.clock.now() };
+	writeFileSync(f.path, JSON.stringify({ ...f.read(), moving })); f.clock.advance(301_000);
+	await recoverMoves(f.d); assert.deepEqual(f.notices, []); assert.equal(f.read().moving, undefined);
+	assert.ok(f.logs.some(x => /recover/.test(x) && /joined/.test(x)));
 });
 
 test("a slow shutdown stays pending across a restart, even with the old peer still listed", async t => {
@@ -261,7 +345,11 @@ for (const result of ["late", "absent", "refused", "both failed"]) test(`move to
 		throw new HerdrError("open_unknown", "lost reply");
 	}, { core: run.core, herdr: run.herdr });
 	d.sleep = async ms => { waited += ms; if (late && waited >= 15_000) { await late(); late = undefined; } await sleep(ms); };
-	if (result === "both failed") await assert.rejects(moveHost(d, id), /failed/);
+	if (result === "both failed") {
+		await assert.rejects(moveHost(d, id), /failed/); await recoverMoves(d);
+		assert.equal(f.notices.length, 1); assert.match(f.notices[0]!.text, /stopped|停止/);
+		assert.doesNotMatch(f.logs.join(""), /disk full|failed again/);
+	}
 	else {
 		const moved = await moveHost(d, id);
 		assert.match(moved.pane, result === "late" ? /^core:/ : /^wA:/);

@@ -49,7 +49,7 @@ export async function bossCore({ cfg, guiDir, tell, s }: Kit, args: string, conf
 	if (action === "move") {
 		const request = { cmd: "core-move", target: id ?? where(cfg.env).sbPane };
 		const result = await (server ? server.ask(request, { start: "never", timeoutMs: 240_000 }) : cfg.ask?.(request, { start: "never" }));
-		return tell(moveText(localeOf(cfg.env, guiDir), result ?? { error: "offline" }), result?.ok ? "info" : "warning");
+		return tell(moveText(localeOf(cfg.env, guiDir), result ?? { error: "untouched" }), result?.ok ? "info" : "warning");
 	}
 	const project = repoRoot(cfg.cwd());
 	if (toggle) {

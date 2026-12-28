@@ -55,7 +55,7 @@ import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
 import { socketProcessReader } from "../terminal/herdr-processes.ts";
-import { createMover } from "./movehost.ts";
+import { createMover, moveNotice } from "./movehost.ts";
 import { reloadReply, startReloads } from "./reloadwire.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 import { type StartWatches, startWatches, type WatchRoutes, watchReply } from "./watchesops.ts";
@@ -962,6 +962,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	if (phase === "starting") {
 		phase = "ready";
 		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
+			log: (event, facts) => log.line(event, facts),
+			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),
 			check: (session, movePid) => guiHost!.dialogs().hub.reload(session, { pass: "move", noteOnly: true, armed: false, movePid }) });
 		stops.push(mover.stop);
 		mover.start();

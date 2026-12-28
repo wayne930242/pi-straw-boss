@@ -14,12 +14,23 @@ const reasons: Record<string, [string, string]> = {
 	locked: ["A move or recovery is in progress. Wait for it to finish.", "對話正在移動或復原。請等它完成。"],
 	changed: ["The original pane or process changed. Check where the main is running before trying again.", "原本的窗格或程序已變更。請先確認主 agent 在哪裡執行再試。"],
 	twin: ["Another pi has this conversation. Check the open panes before trying again.", "另一個 pi 已開啟這段對話。請先查看已開啟的窗格再試。"],
-	waiting: ["The move is not confirmed. Check Herdr and /boss core before opening this conversation again.", "尚未確認移動結果。請先查看 Herdr 和 /boss core，不要重開對話。"],
-	failed: ["Neither host could reopen the conversation. Check the tower’s recovery list.", "兩邊都無法重開對話。請查看塔台的復原清單。"],
+	untouched: ["Nothing was moved. Restart the sb server and try again.", "沒有移動任何主 agent。請重啟 sb 伺服器再試。"],
+	waiting_stop: ["The main has not finished stopping. The sb server will check again. Do not reopen the conversation.", "主 agent 還沒完全停止。sb 伺服器會再檢查，請勿重開對話。"],
+	waiting: ["The main was stopped. The sb server is still trying to reopen it. Do not open another copy.", "主 agent 已停止。sb 伺服器會繼續嘗試重開，請勿另開同一段對話。"],
+	waiting_limit: ["The move timed out. The sb server will check where the main is running. Do not open another copy.", "移動逾時。sb 伺服器會確認主 agent 在哪裡執行，請勿另開同一段對話。"],
+	unconfirmed: ["The move is not confirmed. Check Herdr and /boss core before opening this conversation again.", "尚未確認移動結果。請先查看 Herdr 和 /boss core，不要重開對話。"],
+	down_failed: ["The main was stopped and is not running on either host. Neither host could reopen it. Check the tower’s recovery list.", "主 agent 已停止，兩邊都沒有執行。兩邊都無法重開對話，請查看塔台的復原清單。"],
+	down_expired: ["The main was stopped and is not running on either host. The move timed out. Check the tower’s recovery list.", "主 agent 已停止，兩邊都沒有執行。移動逾時，請查看塔台的復原清單。"],
+	down_twin: ["The main was stopped. Another pi has this conversation. Check the open panes before trying again.", "主 agent 已停止。另一個 pi 已開啟這段對話，請先查看已開啟的窗格再試。"],
+	down_changed: ["The main was stopped. Its pane or role changed. Check Herdr and /boss core before reopening it.", "主 agent 已停止。窗格或角色已變更，請先查看 Herdr 和 /boss core 再重開對話。"],
+	down_file: ["The main was stopped. The sb server could not verify its conversation or folder. Check the saved file and project.", "主 agent 已停止。sb 伺服器無法確認對話檔或工作目錄，請檢查存檔和專案。"],
 };
 export function moveText(lang: Locale, result: { pane?: unknown; back?: unknown; error?: string }) {
 	const zh = lang === "zh-TW", pane = result.pane;
-	if (typeof pane !== "string") return (reasons[result.error ?? ""] ?? reasons.waiting!)[zh ? 1 : 0];
+	if (typeof pane !== "string") {
+		const why = result.error === "failed" ? "down_failed" : result.error ?? "";
+		return reasons[Object.hasOwn(reasons, why) ? why : "untouched"]![zh ? 1 : 0];
+	}
 	if (result.back) return zh ? `移動未完成。主 agent 仍在原來那一邊，窗格是 ${pane}。` : `The move failed. The main is on its original host in ${pane}.`;
 	return zh ? `主 agent 已移到 ${pane}，繼續原來的對話。` : `The main moved to ${pane} with the same conversation.`;
 }

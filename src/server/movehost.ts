@@ -1,21 +1,33 @@
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { localeOf } from "../locale.ts";
+import { movingNow } from "../dead.ts";
+import { moveText } from "../sbcore/move-text.ts";
 import { createTab, HerdrError, panes, startPi, waitFor, workspaces, type HerdrRun, type Session, type Sleep } from "../herdr.ts";
 import { sendSignal } from "../procs/kill.ts";
 import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, sessionsDir, takeLock } from "../revive.ts";
 import { loadRecord, recordPath, roleFiles, type Moving, type RoleRecord } from "../roles.ts";
-import { sameSession } from "../sbcore/facts.ts";
+import { coreHolder, sameSession } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
 import { leftCore } from "../sbcore/moved.ts";
 import { tabLabel } from "../tablabel.ts";
 import { processReader } from "../terminal/herdr-processes.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
-import { writeJson } from "./record.ts";
+import { writeJson, type Slot } from "./record.ts";
+import { appendQuiet } from "./towerstore.ts";
 
 export interface MoveDeps {
 	run: HerdrRun; stateDir: string; root: string; slot?: string; sleep: Sleep; now(): number;
 	sessions(): Promise<Session[]>; alive(pid: number): boolean; signal(pid: number): void;
 	check(id: string, pid: number): Promise<{ accepted: boolean; reason?: string } | undefined>;
+	log?(event: string, facts: Record<string, string>): void;
+	notice?(workspace: string, text: string, key: string): void;
+}
+export function moveNotice(slot: Slot, now: () => number, send: (ws: string, text: string, key: string) => boolean) {
+	return (ws: string, text: string, key: string) => {
+		if (!send(ws, text, key)) appendQuiet(slot, ws, { kind: "notice", text, at: new Date(now()).toISOString(), messageId: key });
+	};
 }
 export class MoveRefused extends Error {}
 function refuse(why: string): never { throw new MoveRefused(why); }
@@ -28,7 +40,7 @@ async function look(d: MoveDeps, canReturn = false): Promise<{ ps: Awaited<Retur
 }
 function rival({ ps, peers }: Awaited<ReturnType<typeof look>>, file: string, id: string, except?: string) {
 	return ps.some(p => p.pane_id !== except && [file, id].includes(p.agent_session?.value ?? ""))
-		|| ps.coreRows?.some(r => r.pane !== except && sameSession(r, file, id))
+		|| coreHolder(ps, file, id, undefined, except)
 		|| peers.some(s => s.id === id && (!except || (s.herdrLocation?.paneId && s.herdrLocation.paneId !== except)));
 }
 async function checkedCwd(d: MoveDeps, file: string, workspace: string) {
@@ -39,7 +51,24 @@ async function checkedCwd(d: MoveDeps, file: string, workspace: string) {
 	return cwd;
 }
 
-export async function moveHost(d: MoveDeps, target: string) {
+async function observed(d: MoveDeps, operation: "move" | "recover", attempt: () => Promise<{ pane: string; back: boolean }>) {
+	const facts = { operation, move: randomUUID().slice(0, 8) };
+	d.log?.("core-move-start", facts);
+	try {
+		const result = await attempt();
+		d.log?.("core-move", { ...facts, outcome: result.back ? "back" : "moved", reason: "joined" });
+		return result;
+	} catch (e) {
+		const reason = e instanceof MoveRefused ? e.message : "untouched";
+		const outcome = reason.startsWith("waiting") ? "pending" : reason.startsWith("down_") ? "down" : reason === "unconfirmed" ? reason : "refused";
+		d.log?.("core-move", { ...facts, outcome, reason });
+		refuse(reason);
+	}
+}
+export function moveHost(d: MoveDeps, target: string) {
+	return observed(d, "move", () => begin(d, target));
+}
+async function begin(d: MoveDeps, target: string) {
 	const { run, stateDir } = d;
 	if (!run.core || !run.herdr) refuse("offline");
 	const { peers, ps } = await look(d);
@@ -56,7 +85,7 @@ export async function moveHost(d: MoveDeps, target: string) {
 		const cwd = await checkedCwd(d, file, r.workspace);
 		const bytes = statSync(file).size;
 		const check = await d.check(id, pid);
-		if (!check?.accepted) refuse(!check?.reason || check.reason === "note" ? "bridge" : check.reason);
+		if (!check?.accepted) refuse(check?.reason && ["main", "busy", "editor", "question", "subagents", "monitor", "loop"].includes(check.reason) ? check.reason : "bridge");
 		const now = await look(d), p = now.ps.find(p => p.pane_id === source);
 		if (rival(now, file, id, source) || now.peers.some(s => s.id === id && s.pid !== pid)) refuse("twin");
 		if (!p?.terminal_id || (inCore(source) && p.terminal_id !== r.terminal) || p.workspace_id !== r.workspace || p.tab_id !== r.tab || p.agent_session?.value !== file) refuse("changed");
@@ -74,7 +103,7 @@ export async function moveHost(d: MoveDeps, target: string) {
 			if (inCore(source)) await run(["pane", "close", source]);
 			else d.signal(pid);
 		} catch { /* settle by the process and the broker below */ }
-		return await resume(d, file, moving, cwd);
+		return await settle(d, file, moving, r.workspace, cwd);
 	} finally { unlock(); }
 }
 function lock(d: MoveDeps, file: string, recovery = false) {
@@ -96,7 +125,7 @@ export function createMover(o: Omit<MoveDeps, "root" | "signal"> & { env: NodeJS
 		if (typeof target !== "string" || !target) return { ok: false, error: "main" };
 		try { return { ok: true, ...await moveHost(d, target) }; }
 		catch (e) {
-			if (!(e instanceof MoveRefused) || e.message === "waiting" || e.message === "offline") retry();
+			if (!(e instanceof MoveRefused) || e.message.startsWith("waiting") || e.message === "unconfirmed") retry();
 			return { ok: false, error: e instanceof MoveRefused ? e.message : "waiting" };
 		}
 	} };
@@ -113,12 +142,57 @@ export async function recoverMoves(d: MoveDeps) {
 			unlock = lock(d, file, true);
 			const r = loadRecord(path);
 			if (r?.moving?.at !== m.at || r.file !== file) continue;
-			if (d.now() - m.at >= 300_000 || d.now() < m.at) { writeJson(path, { ...r, moving: undefined }); continue; }
-			await resume(d, file, m, await checkedCwd(d, file, r.workspace));
-		} catch { pending = true; }
+			const current = r.moving;
+			await observed(d, "recover", () => settle(d, file, current, r.workspace));
+		} catch { if (loadRecord(path)?.moving) pending = true; }
 		finally { unlock?.(); }
 	}
 	return pending;
+}
+
+// A final failure belongs to the workspace, not just to the socket whose caller may have stopped.
+async function settle(d: MoveDeps, file: string, m: Moving, workspace: string, cwd?: string) {
+	const path = recordPath(d.stateDir, file), id = idOfName(file)!;
+	const current = () => {
+		const r = loadRecord(path);
+		return r?.moving?.at === m.at && r.file === file ? r : undefined;
+	};
+	let reason = m.failure;
+	if (!reason) try {
+		if (!movingNow({ moving: m }, d.now())) refuse("expired");
+		return await resume(d, file, m, cwd ?? await checkedCwd(d, file, workspace));
+	} catch (e) {
+		const why = e instanceof MoveRefused ? e.message : "waiting";
+		if (!current()) reason = "down_changed";
+		else if (why === "twin" || why === "failed" || why === "file") reason = `down_${why}`;
+		else if (movingNow({ moving: m }, d.now())) {
+			if (why === "expired") refuse("waiting_limit");
+			refuse(d.alive(m.pid) ? "waiting_stop" : "waiting");
+		} else reason = "down_expired";
+	}
+	if (!m.failure && reason !== "down_failed") {
+		const now = await look(d).catch(() => undefined), r = current();
+		const joined = now?.ps.find(p => p.tokens?.sb_role === "main" && p.agent_session?.value === file
+			&& now.peers.some(s => s.id === id && s.herdrLocation?.paneId === p.pane_id));
+		if (now && joined && r && joined.pane_id === r.pane && !rival(now, file, id, r.pane)) {
+			writeJson(path, { ...r, terminal: joined.terminal_id, moving: undefined });
+			return { pane: r.pane, back: !!m.back || r.pane === m.from };
+		}
+		if (reason === "down_expired" && (!now || rival(now, file, id) || d.alive(m.pid))) reason = "unconfirmed";
+	}
+	const key = `move-${id}-${m.at}`, folder = join(d.stateDir, "core-notices"), receipt = join(folder, key);
+	try {
+		const last = current();
+		if (last && !m.failure) writeJson(path, { ...last, moving: { ...last.moving!, failure: reason } });
+		if (d.notice && !existsSync(receipt)) {
+			mkdirSync(folder, { recursive: true, mode: 0o700 });
+			d.notice(workspace, `${id}: ${moveText(localeOf(process.env, d.stateDir), { error: reason })}`, key);
+			writeFileSync(receipt, "", { mode: 0o600 });
+		}
+		const done = current();
+		if (done) writeJson(path, { ...done, moving: undefined });
+	} catch { refuse("unconfirmed"); }
+	refuse(reason);
 }
 
 async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
@@ -151,6 +225,8 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 	const alone = async (pane?: string) => {
 		const now = await inspect();
 		inTime();
+		// A peer with no place rules out starting, but not our own launch joining.
+		if (!pane && now.peers.some(s => s.id === id && !s.herdrLocation?.paneId)) refuse("waiting");
 		if (rival(now, file, id, pane)) {
 			// Another launch won after our last look. Withdraw only a proven copy of our own start.
 			if (pane) {
@@ -159,7 +235,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 				if (own) await run(["pane", "close", pane]);
 				else if (now.ps.some(p => p.pane_id === pane && !p.agent_session)) refuse("waiting");
 			}
-			save({ moving: undefined }); refuse("twin");
+			refuse("twin");
 		}
 		return now;
 	};
@@ -215,7 +291,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 		if (m.shell && now.ps.some(p => p.pane_id === pane && p.terminal_id === m.shell)) {
 			if (!await closeShell(run, { ...m, from: pane, terminal: m.shell, tab: loadRecord(path)!.tab })) refuse("waiting");
 		}
-		if (m.back) { save({ moving: undefined, ended: undefined }); refuse("failed"); }
+		if (m.back) refuse("failed");
 		m = { ...m, sent: undefined, shell: undefined, back: true };
 		save({ moving: m });
 	}
