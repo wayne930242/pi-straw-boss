@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { panes } from "./herdr.ts";
 import type { Kit } from "./state.ts";
 
@@ -12,7 +13,7 @@ export function createIntegrationWatch({ cfg, tell }: Kit) {
 	const stop = () => (generation++, clearTimeout(timer), (timer = undefined));
 	const check = async () => {
 		timer = undefined;
-		const mark = generation, pane = cfg.env.HERDR_PANE_ID;
+		const mark = generation, pane = where(cfg.env).paneId;
 		if (!pane) return;
 		const mine = (await panes(cfg.run).catch(() => [])).find((p) => p.pane_id === pane);
 		if (mark === generation && mine?.agent && !mine.agent_session?.value && !warned) {

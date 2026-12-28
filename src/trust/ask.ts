@@ -1,3 +1,4 @@
+import { where } from "../where.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync, watch as fsWatch } from "node:fs";
 import { join } from "node:path";
@@ -107,7 +108,7 @@ export function createAsk(d: AskDeps) {
 		sweep(d.dir, d.now());
 		const cwd = canonical(from), id = d.uuid();
 		const role = d.env.PI_SUBAGENT_ID ? "subagent" : ["member", "main", "tower"].find((r) => r === d.env.STRAW_BOSS_ROLE) ?? "none";
-		const head = { version: 1, id, pid: d.proc.pid, ...beganOf(d.proc.pid, d), herdr: herdrSocket(d.env), pane: d.env.HERDR_PANE_ID!, role, cwd, at: d.now() } as const;
+		const head = { version: 1, id, pid: d.proc.pid, ...beganOf(d.proc.pid, d), herdr: herdrSocket(d.env), pane: where(d.env).paneId!, role, cwd, at: d.now() } as const;
 		// What is found is capped against the whole request, so the file stays within what a reader accepts.
 		const read = (): TrustRequest => { const found = foundIn(cwd, undefined, { from, max: MAX_FILE - Buffer.byteLength(JSON.stringify({ ...head, found: [], digest: "0".repeat(64) })) - 64 }); return { ...head, found, digest: digestOf(cwd, found) }; };
 		let request = read();

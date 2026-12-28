@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { isLocationKey } from "../where.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -103,8 +104,8 @@ export const spawnDetached = (spec: SpawnSpec): Launched => {
 };
 
 /** What a session's own environment sets and the server must not inherit: its intercom identity and subagent role, its process and project for the resource lines (src/turnmark.ts), the tower role, its process-owner marker (src/procs/marker.ts), and the pane it runs in. */
-export const isIdentity = (key: string) => IDENTITY.test(key);
-const IDENTITY = /^(PI_INTERCOM_SESSION_ID|PI_INTERCOM_STABLE_ID|PI_SUBAGENT_.*|STRAW_BOSS_ROLE|STRAW_BOSS_OWNER|SB_SESSION_PID|SB_SESSION_PROJECT|HERDR_PANE_ID|HERDR_TAB_ID|HERDR_WORKSPACE_ID)$/;
+export const isIdentity = (key: string) => IDENTITY.test(key) || isLocationKey(key);
+const IDENTITY = /^(PI_INTERCOM_SESSION_ID|PI_INTERCOM_STABLE_ID|PI_SUBAGENT_.*|STRAW_BOSS_ROLE|STRAW_BOSS_OWNER|SB_SESSION_PID|SB_SESSION_PROJECT)$/;
 /**
  * The environment the detached server gets: the starter's own minus its identity. `PI_INTERCOM_SCOPE_ID`, `PI_INTERCOM_TRANSPORT`, and `PI_INTERCOM_TCP` stay, so the
  * server registers in the same broker scope as the sessions (it records them in server.json).

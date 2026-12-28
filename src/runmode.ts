@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -192,7 +193,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + underLoad(claimWaitMs, loadPerCore()), cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), began = beganOf(process.pid, { startOf });
 		let reason = "the sb server did not settle the claim in time";
 		while (cfg.now() < end) {
-			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...began, ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
+			const answer = await ask({ cmd: "claim", runId, pane: where(env).paneId ?? "", pid: process.pid, liveBrief: true, ...began, ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
 			if (!answer.ok) {
 				reason = String(answer.error ?? "the claim was refused");
 				if (!answer.retryHello) throw new Error(reason);
@@ -211,7 +212,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		try { return context.sessionManager.getBranch().some((e) => e.type === "custom" && e.customType === ALLY_ENTRY); } catch { return false; }
 	}
 	async function paneRole(context: ExtensionContext): Promise<Found> {
-		const pane = env.HERDR_PANE_ID, workspace = env.HERDR_WORKSPACE_ID;
+		const { paneId: pane, workspaceId: workspace } = where(env);
 		// Without the flag file no sb server runs towers, so no pane is one (and a session asks Herdr nothing at its start for this).
 		if (!pane || !workspace || !towerRunsEnabled(guiDir)) return { role: "none" };
 		const file = (() => { try { return context.sessionManager.getSessionFile() || undefined; } catch { return undefined; } })();
@@ -249,9 +250,9 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	};
 	// `/boss wait` in the run's own pane (waitcmd.ts): the one /boss command a run takes, typed by the boss. It makes the requests a session makes (the hello secret, never this run's token: `tower-memory` and `boss-waits` stay refused to a run
 	// token) and draws its dialogs terminal-only, under the here mark. The run's model is given no tool that presses, and an event reaches it as a message, never as typed input, so nothing a model or a peer writes can run the command.
-	const bossHere = createHereMark({ ask: (request) => ask(request), pane: env.HERDR_PANE_ID ?? null, every: cfg.face?.every ?? every });
+	const bossHere = createHereMark({ ask: (request) => ask(request), pane: where(env).paneId ?? null, every: cfg.face?.every ?? every });
 	// A session's request from this pane's dialogs: the boss's reply to a card names this pane as its sender, and one to this run's own tower (the head's, for the head's run) says it was written here (`door`), as the pane's prompt says of its posts.
-	const paneAsk = (request: Record<string, unknown>) => ask(request.cmd === "boss-waits" && request.ask === true ? { ...request, history: true } : request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, session: env.PI_INTERCOM_SESSION_ID, pane: env.HERDR_PANE_ID, pid: process.pid, ...((request.cmd === "tower-event" ? request.workspace === claim?.workspace : claim?.kind === "head") ? { door: "pane" } : {}) } : request);
+	const paneAsk = (request: Record<string, unknown>) => ask(request.cmd === "boss-waits" && request.ask === true ? { ...request, history: true } : request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, session: env.PI_INTERCOM_SESSION_ID, pane: where(env).paneId, pid: process.pid, ...((request.cmd === "tower-event" ? request.workspace === claim?.workspace : claim?.kind === "head") ? { door: "pane" } : {}) } : request);
 	async function waits(args: string, context: ExtensionContext): Promise<void> {
 		if (mode !== "run" || !claim || claim.kind === "ally") return tell("An ally run takes no /boss command: the boss is not its sender, and it ends with its message.", "warning");
 		await runWaitCommand(args, {
@@ -315,7 +316,8 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		});
 		const unused = () => { throw new Error("not available in a tower run"); };
 		// SAFETY: only the registrations of createTools run here (their bodies are replaced above); `s.at` is what addOpenMain builds from.
-		s.at = { workspaceId: claim!.workspace, paneId: env.HERDR_PANE_ID ?? "", tabId: env.HERDR_TAB_ID ?? "" } as Place;
+		const { paneId, tabId } = where(env);
+		s.at = { workspaceId: claim!.workspace, paneId: paneId ?? "", tabId: tabId ?? "" } as Place;
 		const tools = createTools({ ...kit, pi: proxy }, { rides: async () => undefined, post: unused, callTower: unused, status: unused, broadcast: unused, towerList: unused, towerSend: unused, read: unused, promote: unused, digest: undefined as never, closeMain: unused, link: undefined as never, server: claim!.kind !== "ally" ? ({} as never) : undefined, towerCall: true } as never);
 		tools.addNetTools();
 		tools.addOpenMain();

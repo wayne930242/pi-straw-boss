@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -22,7 +23,7 @@ const STARTED = Symbol.for("pi-straw-boss.pane-balance.started");
 
 /** Equalises a Herdr tab only when a pi starts in it or quits out of it. */
 export default function paneBalance(pi: ExtensionAPI, helper = runHelper, env = process.env, argv: readonly string[] = process.argv): void {
-	const paneId = env.HERDR_PANE_ID;
+	const { paneId } = where(env);
 	if (!paneId) return;
 	// Balance on load: session_start waits for every other extension's handler, about ten seconds later.
 	const host = globalThis as { [STARTED]?: boolean };
@@ -32,6 +33,6 @@ export default function paneBalance(pi: ExtensionAPI, helper = runHelper, env = 
 	}
 	pi.on("session_shutdown", (event) => {
 		// A local tower run's pane is a standing pane that never closes: the helper would only wait out its 30 s, and on Windows `Start-Process -Wait` for pi.cmd waits for it too, so the next `herdr agent start` in the pane finds no prompt. An ally pane is closed by the server as soon as pi is gone, so it keeps the helper and the tower tab is rebalanced.
-		if (event.reason === "quit" && !inStandingRun(argv)) helper(["after-close", paneId, env.HERDR_TAB_ID ?? ""]);
+		if (event.reason === "quit" && !inStandingRun(argv)) helper(["after-close", paneId, where(env).tabId ?? ""]);
 	});
 }

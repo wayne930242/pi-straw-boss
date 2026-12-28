@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -124,7 +125,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const closed = final ? [] : [...recs.values()].filter((r) => r.state === "closed" && !r.d.secret).map((r) => ({ id: r.d.id, by: r.by!, ...(r.by === "remote" && (r.won ?? r.answerId) ? { answerId: r.won ?? r.answerId } : {}), ...(r.allow ? { allow: true as const } : {}) }));
 		const queue = final ? [] : queued.slice(0, MAX_QUEUED).map((q) => ({ ...q, text: clipQueued(q.text) }));
 		const mons = final ? [] : (monitors?.list() ?? []);
-		let msg: Dialogs = { version: 1, type: "dialogs", loaded: reading?.session, bridgeId, pane: env.HERDR_PANE_ID!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: {...reload.facts(),pi:PI_VERSION} } : {}) };
+		let msg: Dialogs = { version: 1, type: "dialogs", loaded: reading?.session, bridgeId, pane: where(env).paneId!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: {...reload.facts(),pi:PI_VERSION} } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
 		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
 		if (big() && msg.rest) { // then why it rests: not known. The two times stay: without them the server would go on with the last ones it heard, and a successor could count as stopped while a reply is due
@@ -204,7 +205,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 	/** One step of taking the queue back (pull.ts). The editor's text is read and set through ctx.ui, which a session without a UI (print mode) lacks. */
 	const text = (): string | undefined => { try { const t = ui?.hasUI ? ui.ui.getEditorText() : undefined; return typeof t === "string" ? t : undefined; } catch { return undefined; } };
 	const setDraft = async (next: string) => {
-		const pane = env.HERDR_PANE_ID && `pane:${env.HERDR_PANE_ID}`, target = file() ?? pane;
+		const { paneId } = where(env), pane = paneId && `pane:${paneId}`, target = file() ?? pane;
 		const write = () => ui!.ui.setEditorText(next);
 		if (target) await writeDraft(dir, target, write); else write();
 		const cleared = !next && draftReader(dir, [file(), pane])();

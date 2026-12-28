@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,7 +68,7 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	s.autoOn = auto.on;
 	registerTrust(pi, kit, undefined, auto.trust);
 	interceptUi(pi, auto);
-	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, env.HERDR_PANE_ID, "turn-only").takeSubmit : undefined;
+	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, where(env).paneId, "turn-only").takeSubmit : undefined;
 	const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 	return { retry, bridge, auto, priorityProof };
 }
@@ -77,7 +78,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const { env } = cfg, id = env.PI_SUBAGENT_ID;
 	if (!id) throw new Error("A child needs PI_SUBAGENT_ID");
 	const kit = createKit(pi, cfg), { guiDir } = kit;
-	if (env.HERDR_PANE_ID || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
+	if (where(env).paneId || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
 	if (!env.STRAW_BOSS_RUN_NONCE) {
 		registerChildPool(kit);registerTicketClaims(kit);
@@ -87,7 +88,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 			return (reply?.answer as {text?:string}|undefined)?.text;
 		});
 	}
-	if (!env.HERDR_PANE_ID) return;
+	if (!where(env).paneId) return;
 	const { auto, priorityProof } = registerPane(kit);
 	if (linkSetUp(cfg.stateDir ?? guiDir, env)) registerJobTool({ pi, env, remote: () => false, ask: viaServer(serverAsk(kit), kit.me) });
 	registerDoctor(pi, { env, role: () => "child", tell: kit.tell });

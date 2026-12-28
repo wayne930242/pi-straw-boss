@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import { execFileExe } from "./exe.mjs";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -127,7 +128,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 		if (/[$`*?[]/.test(word)) throw new Error(`the target ${JSON.stringify(word)} is not a literal checkout; name the checkout literally (or use worktree_remove)`);
 		if (via === "herdr" && !target) {
 			// `herdr worktree remove` without `--workspace` takes the workspace of the caller.
-			target = env.HERDR_WORKSPACE_ID?.trim() ?? "";
+			target = where(env).workspaceId?.trim() ?? "";
 			if (!target) throw new Error("herdr worktree remove without --workspace takes the caller's workspace, which this pi does not know: name it with --workspace");
 		}
 		if (via !== "herdr") {
@@ -241,7 +242,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 				if (env[OWNER_KEY] === id) delete env[OWNER_KEY];
 				return;
 			}
-			const pane = env.HERDR_PANE_ID, self: Self = { cwd: ctx.cwd, notify };
+			const pane = where(env).paneId, self: Self = { cwd: ctx.cwd, notify };
 			try { self.file = ctx.sessionManager?.getSessionFile?.(); } catch { /* no session file */ }
 			current = { self, pane };
 			if (subagentId || isTrain) enlist();

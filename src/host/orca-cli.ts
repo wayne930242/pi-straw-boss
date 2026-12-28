@@ -1,18 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Deadline } from "@weihung1017/maestro/core/deadline";
 import { execFileExe, execFileSyncExe } from "../exe.mjs";
-
-interface PaneContext {
-	handle: string;
-	worktreeId: string;
-}
-
-interface ChatContext {
-	sessionId: string | undefined;
-	cwd: string;
-}
-
-export type OrcaContext = PaneContext | ChatContext;
+import { where } from "../where.ts";
+import { handle, text, type ChatContext, type OrcaContext, type PaneContext } from "./orca-context.ts";
+export type { OrcaContext } from "./orca-context.ts";
 
 export interface OrcaChat {
 	paneKey: string;
@@ -34,20 +25,12 @@ function fields(value: unknown): Fields {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Incomplete Orca response");
 	return value as Fields;
 }
-const text = (v: unknown): v is string => typeof v === "string" && !!v.trim() && !/[\x00-\x1f\x7f]/.test(v);
-const handle = (v: unknown): v is string => text(v) && /^term_[\w-]+$/.test(v);
 
 const uuid = (v: unknown): v is string => text(v) && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(v);
 
 export function orcaContext(env = process.env): OrcaContext | undefined {
-	if (process.platform === "win32" || env.HERDR_ENV === "1" || env.HERDR_PANE_ID) return;
-	const { ORCA_TERMINAL_HANDLE: id, ORCA_WORKTREE_ID: worktreeId, TERM_PROGRAM } = env;
-	if (TERM_PROGRAM === "Orca" && handle(id) && text(worktreeId)) return { handle: id, worktreeId };
-	// A malformed or conflicting chat still belongs to Orca. It cannot launch through either host.
-	if (env.ORCA_STRUCTURED_SESSION === "1") {
-		const chatOnly = TERM_PROGRAM === undefined && id === undefined && worktreeId === undefined;
-		return { sessionId: chatOnly ? env.ORCA_AGENT_SESSION_ID : undefined, cwd: process.cwd() };
-	}
+	const { host } = where(env);
+	return host.kind === "orca" ? host.context : undefined;
 }
 
 const listArgs = ["terminal", "list", "--limit", "1000"];
