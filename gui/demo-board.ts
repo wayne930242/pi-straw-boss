@@ -62,6 +62,9 @@ export function boardFromUrl(net: Net, now: number, _update: (change: (n: Net) =
 		{ id: "p_yeabcd3z4x", project: "Lighthouse Web", state: "open", kind: "once", subject: said("補齊退款測試案例", "Add refund test cases"), points: 1, after: 2 },
 		{ id: "p_nwy4r56zuq", project: "Orchard Data", state: "claimed", kind: "standing", subject: said("核對每日匯入的訂單筆數", "Check daily order counts"), points: 2, holder: "01c9a2b3", due: now + 27 * 60 * MIN },
 	];
+	const HOUR = 60 * MIN, asleep = (n: number, name: string, project: string, why: string, status: "waiting" | "red" = "waiting") => ({ kind: "parked" as const, state: "waits" as const, session: `bd-away-${n}`, name, project, workspace: "wA", since: now - 5 * HOUR, why, until: now + n * HOUR, status });
+	if (mode === "away") net.away = { needs: [], room: 1, next: now + 2 * HOUR, rows: [asleep(1, "refund-tests", "Harbor API", said("等 CI 跑完", "CI to finish"), "red"), asleep(2, "month-end", "Harbor API", said("等週一的匯出檔", "Monday's export")), asleep(30, "order-import", "Orchard Data", said("等資料商補件", "the supplier's file"))],
+		closed: [{ kind: "closed", session: "bd-away-9", name: "login-copy", project: "Lighthouse Web", workspace: "wA", why: "", at: now - 20 * HOUR }] };
 	net.capacity = { points: 6, ...(mode === "unset" ? {} : { budget: 20, underMinutes: 12 }), load1: 0.24, cores: 8, ready: 5, paused: 1 };
 	net.link?.allies.push({ id: "t/box01", team: "t", teamName: "Harbor", device: "box01", short: "b01", label: "Box 01", online: false, workspace: null, tower: "unknown", tabs: [] });
 	net.board = rows;
@@ -69,6 +72,7 @@ export function boardFromUrl(net: Net, now: number, _update: (change: (n: Net) =
 	globalThis.fetch = async (input, init) => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 		if (/api\/sessions\/bd-[^/]+\/input$/.test(url)) return json({ accepted: true, woke: true });
+		if (/api\/board\/(look|wake)$/.test(url)) return json({ accepted: true, look: { kind: "parked", session: "bd-away-2", name: "month-end", project: "Harbor API", workspace: "wA", why: "", since: now, file: "~/.pi/agent/sessions/demo.jsonl", waits: ["ticket:HB-12"], todos: [{ id: 1, subject: said("比對上月總額", "Compare last month's totals"), status: "completed" }, { id: 2, subject: said("核對新的匯出檔", "Check the new export"), status: "pending" }], answer: said("上月總額已對完，差額是 0。剩下的要等週一的匯出檔。", "Last month's totals match. The rest needs Monday's export.") } });
 		return real(input, init);
 	};
 }

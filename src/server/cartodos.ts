@@ -190,7 +190,7 @@ export class CarTodos {
 	private present(holder: string): boolean { return this.early() || this.settles(holder) || this.settles(this.heirs.get(holder)?.id ?? ""); }
 
 	/** The moves of one session, and which of the cars and trains its todos wait on have landed. `links` are those of its todos. */
-	async ask(session: string, links: unknown): Promise<{ moves: Move[]; landed: { link: string; line: string; at: string }[] }> {
+	async ask(session: string, links: unknown): Promise<{ moves: Move[]; landed: ({ link: string } & LinkEnd)[] }> {
 		const now = this.d.now();
 		this.asked.set(session, now);
 		for (const [id, at] of this.asked) if (now - at > ASKED_MS) this.asked.delete(id);
@@ -200,7 +200,7 @@ export class CarTodos {
 		for (const { move, train } of this.departures()) if (train.integrator === session || (await this.heir(train.integrator)) === session) moves.push(train.integrator === session ? { ...move, own: true } : move);
 		const wanted = (Array.isArray(links) ? links : []).filter((l): l is string => typeof l === "string" && /^(?:car:[a-f\d]{7,40}|train:\d{4}-\d\d-\d\d-[a-z]{1,2})$/.test(l)).slice(0, 200);
 		const { lives, forwards } = this.d.book.todoRead(), slips = slipsOf(lives, forwards);
-		const landed: { link: string; line: string; at: string }[] = [];
+		const landed: ({ link: string } & LinkEnd)[] = [];
 		for (const link of wanted) {
 			const [head, ...more] = link.startsWith("car:") ? new Set(lives.map((l) => l.file.car.head).filter((h) => h.startsWith(link.slice(4)))) : [], last = head && !more.length ? headLanded(head, slips) : undefined;
 			if (last) landed.push({ link, line: landedLine(last.end), at: iso(last.at) });

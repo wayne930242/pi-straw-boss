@@ -2,16 +2,19 @@ import type { Ask } from '../host.ts';
 import type { Kit } from '../state.ts';
 import { registerLinkGuard } from './linkguard.ts';
 import { parseLinks } from './links.ts';
+import { ownsBoard } from '../trainrole.ts';
+import { nameWorld } from './waitnames.ts';
 
 /** Use the same proof as parking. A missing server cannot vouch for an unbounded link. */
-export function registerReportWaits({pi, cfg, me}: Kit, reportTo: () => string | undefined, ask?: Ask) {
+/** `apart`: a session that sees no other main's work here, a teammate's or a run. Its words pass as they always did. */
+export function registerReportWaits({pi, cfg, me, guiDir, role}: Kit, reportTo: () => string | undefined, ask?: Ask, apart: () => boolean = () => false) {
 	registerLinkGuard(pi.events, {
 		active: () => !!reportTo(), now: cfg.now,
 		known: async links => {
 			const result = await ask?.({cmd:'park-links', sessions:[me()], links, box:true}, {start:'never'});
 			return result?.ok === true && result.box === true && !result.refusal;
 		},
-	});
+	}, () => me() && ownsBoard(role()) && !apart() ? nameWorld(guiDir, me(), cfg.now()) : undefined);
 	// The wait router or parking wakes us. Settle only links the server actually saw end,
 	// through the ledger's own serialized writer. A mixed-version ledger refuses the new
 	// spelling; the wake still tells the main to clear it manually.

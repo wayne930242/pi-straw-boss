@@ -13,8 +13,11 @@ import type { SeatVerdict } from "./typegate.ts";
 import type { workerEndsOf } from "./workerwire.ts";
 import type { createRevoker } from "./revoke.ts";
 import { createDeadWatch } from "./deadwatch.ts";
+import { monitorResults } from "./monitorwake.ts";
+import type { Revived, ReviveRequest } from "../opener.ts";
 import { sendWake } from './parkwatch.ts';
-import { redNow } from './reloadwire.ts';
+import { redNow } from './loadstate.ts';
+import { memoryCritical } from './loadsampler.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import type { Runs } from "./runs.ts";
@@ -99,13 +102,20 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const n = { activation: undefined as Promise<void> | undefined, loadedAll: false, stopped: false, recoverUntil: 0, events: undefined as (() => void) | undefined, republishTimer: undefined as ReturnType<typeof setTimeout> | undefined, republishSoon: () => {}, looking: Promise.resolve() };
 	const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
 	const digest = createDigest(run, now);
+	/** The revive of the workspace's own opener, for what the sweep reopens by itself. */
+	const revive = async (ws: string, request: ReviveRequest): Promise<Revived> => {
+		const live = services.get(ws);
+		if (!live?.revive || live.stopped || n.stopped) throw new Error('The workspace opener is not running');
+		return live.revive(request);
+	};
 	/** The dead mains of the workspaces served (docs/specs/2026-11-23-tower-revive.md §3): swept once a minute, each death raised once as a `main_died` notice. */
 	const deadWatch = createDeadWatch({
 		stateDir: slot.stateDir, run, now, root: sessionsDir(o.env), recovering: () => now() < n.recoverUntil,
-		sessions: () => o.sessions(),
+		sessions: () => o.sessions(), results: monitorResults(o.env), reopen: revive,
 		parking: {
 			present: () => !o.unattended?.() && !o.auto?.view().on,
 			red: () => redNow(slot.stateDir, now()),
+			critical: () => memoryCritical(),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			todoFate: ref => o.cars?.todoFate?.(ref),
 			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),
@@ -114,11 +124,7 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 				if (!live?.client || live.stopped || n.stopped) throw new Error('The delivery tower is not running');
 				return sendWake(live.client, to, text, id);
 			},
-			revive: async (ws, request) => {
-				const live = services.get(ws);
-				if (!live?.revive || live.stopped || n.stopped) throw new Error('The workspace opener is not running');
-				await live.revive(request);
-			},
+			revive,
 		},
 		workspaces: async () => {
 			const all = await workspaces(run);

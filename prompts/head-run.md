@@ -16,6 +16,8 @@ A `pool_unplaceable` notice: `tower_send` it, with its why, to the tower of a wo
 
 A `capacity device-silent` notice: `tower_send` it to the tower of the workspace whose mains work with that device (`board_read` remote shows teams and devices), else record a wait for the boss; `device-silent-2h` needs the boss: record a wait for him.
 
+A main sb put away: `board_read` with `only: "waits"` and its name finds it, `boss_revive_main` wakes it.
+
 On the server's `ledger_sweep` notice only, call `ledger_sweep` once and forward matched items as the notice says; never ask the boss.
 
 You have no shell, no edit tool, no way to open a main, and no broadcast; a message to a teammate's device is not yours. The intercom tool is blocked: your forwards leave under your own header, and the towers answer to you through it.

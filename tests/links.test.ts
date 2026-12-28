@@ -32,7 +32,7 @@ test('a fresh snapshot repairs old move proofs without evicting the most recent 
 	const reload = waitIndexer(saved.closed);
 	assert.deepEqual(reload({ tasks }), refreshed);
 	const next = reload({ tasks: [...tasks, { id: 72, status: 'deleted', uid: 't_zyxwvutsrq' }] });
-	assert.deepEqual(next.closed, [{ id: 72, uid: 't_zyxwvutsrq' }, { id: 1 }, ...recent.slice(0, 62)]);
+	assert.deepEqual(next.closed, [{ id: 72, uid: 't_zyxwvutsrq', gone: true }, { id: 1 }, ...recent.slice(0, 62)]);
 });
 test('deleting a pool copy preserves a witnessed completion, but a return closes only the local number', () => {
 	const key = { id: 3, uid: 't_abcdefghij' }, pool = { key: '0123456789abcdef', item: 'p_abcdefghij', claim: 1 };

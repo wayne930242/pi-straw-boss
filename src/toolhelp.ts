@@ -13,7 +13,7 @@ const tower = {
 export const towerHelp = () => Object.values(tower).join('\n');
 
 const post = 'post: give what (≤120 characters) for new work. post/wait: waitsOn is a list of links; until takes an ISO time or duration such as 2h.';
-const wait = 'wait: item is your pool item or #todo. Give waitsOn or until (ISO time or 2h).';
+const wait = 'wait: item is your pool item or #todo. Give waitsOn or until (ISO time or 2h). A live project lead or coordinator can also change an open item. A written wait or pending wait: reply stays blocked at the deadline; [] clears links and written waits.';
 const promote = 'promote: give item and project to create a ticket only on a promotion notice or the boss’s request.';
 const local = {
 	post: `${post} Add check, points and ticket as needed, or use move alone with the movePath from todo move to "pool". for names a session. device names a teammate’s box or auto; worker {branch, base?, model?} goes with device. post with just item and device approves a pull.`,

@@ -4,7 +4,9 @@ import { tracksRelease } from '../pool/releases.ts';
 import { parseLinks } from "../pool/links.ts";
 import { devicePool, poolLinks } from "../pool/store.ts";
 import { type CarFile, endOf } from "../train/cars.ts";
-import { type LinkWait, readWaits } from "./linkwaits.ts";
+import { waitFolders } from "./boxwaits.ts";
+import { isOpen, type LinkWait, readWaits } from "./linkwaits.ts";
+import { parkedRoles } from "../roles.ts";
 import { inFlight, type Slip, todoPlace, whereOf } from "./carplace.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -53,7 +55,18 @@ export const flyingWork = (slips: readonly Slip[], sessions: ReadonlySet<string>
 	return (where === undefined || inFlight(where)) && (todos.length || tickets.length) ? [{ todos, tickets }] : [];
 });
 
-/** `claim-facts {sessions, links}`: undefined for another command. */
+/**
+ * The first open wait with a teammate's device that needs one of `sessions` open: one it raised, took, or was told with no other open main. The sweep (linkwaits.ts) withdraws the first and hands on the others once that main is gone,
+ * and a main put away is gone to it. A report waits by its own link and outlives its raiser's pause; a notice this computer sent asks for nothing.
+ */
+function sharedWait(slot: Slot, sessions: ReadonlySet<string>) {
+	let away: Set<string> | undefined;
+	const asleep = (id: string) => (away ??= new Set(parkedRoles(slot.stateDir).map((r) => r.park.session))).has(id);
+	return waitFolders(slot).flatMap((ws) => readWaits(slot, ws).entries).find((w) => isOpen(w) && !w.report && (w.dir === "out" ? w.kind !== "notice" && !!w.raiser && sessions.has(w.raiser.id)
+		: w.claimedBy ? sessions.has(w.claimedBy.id) : !!w.toldTo?.some((t) => sessions.has(t.id)) && w.toldTo.every((t) => sessions.has(t.id) || asleep(t.id))));
+}
+
+/** `claim-facts {sessions, links}` and `park-links`, which also refuses a pause that would drop a wait with a teammate's device: undefined for another command. */
 export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | undefined {
 	if (request.cmd !== 'claim-facts' && request.cmd !== 'park-links') return undefined;
 	const { sessions, links } = request as { sessions?: unknown; links?: unknown };
@@ -61,13 +74,15 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
 	if (request.cmd === 'park-links') {
-		const strict = (request as { box?: boolean }).box === true;
+		const strict = (request as { box?: boolean }).box === true, shared = strict ? undefined : sharedWait(o.slot, mine); // `box`: a report's links alone are asked about, nothing closes
+		if (shared) return Promise.resolve({ ok: true, bossWait: true, refusal: `the open wait L${shared.n} with a teammate's device needs this session open: finish, answer or withdraw it first` });
 		const slips = o.slips?.() ?? [], known = poolLinks(o.slot.stateDir), items = devicePool(o.slot.stateDir) ?? [], resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
 		return Promise.all(links.map(async link => {
 			const fact = await resolve(link);
 			if (strict && link.startsWith('release:') && fact.state === 'open' && !await tracksRelease(o.slot.stateDir,link)) return `${link} has no tracked app and environment`;
 			if (strict && link.startsWith('todo:') && fact.state === 'open' && !fact.knownOpen) return `${link} has no live todo`;
-			if (fact.unknown || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
+			// A todo nothing here knows is told to its waiter; it keeps no main from being parked.
+			if ((fact.unknown && !link.startsWith('todo:')) || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
 			// The store says nothing of a ticket that is still open: its record does.
 			if (/^(ticket|item):/.test(link) && known(link) === undefined && !items.some(it => `ticket:${it.source?.id}` === link)) return `${link} has no record on this computer, so its end cannot wake you`;
 			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;

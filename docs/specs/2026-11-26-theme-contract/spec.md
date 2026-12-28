@@ -283,7 +283,7 @@ Bytes at `674e9537`. Gzip is the sum of the separately compressed CSS and JavaSc
 | Storybook | 321,868 | 24,163 | 512,000 | Its illustrated scenes share Raven's picture allowance (Q4). |
 | Zen | 143,878 | 43,778 | 180,000 | A quarter of headroom for the mode's controls, words and music player. |
 | Eager page JS | 140,200 | 50,757 | 180,000 | Allows about 40 KB more on first load; optional views belong in lazy chunks. |
-| Chat and other lazy JS | 531,911 | 198,762 | 700,000 | The allowance covers all deferred views together, not just the chat entry. |
+| Chat and other lazy JS | 531,911 | 198,762 | 710,000 | The allowance covers all deferred views together, not just the chat entry. 700,000 until 2026-12-29: 698,199 were in use, and the work board's fold of parked mains needs 4,635. |
 | Page stylesheets | 151,838 | 30,852 | 200,000 | Leaves about 48 KB for the shared styles without counting theme CSS twice. |
 
 ## 9. Paint rules

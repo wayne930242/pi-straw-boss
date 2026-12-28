@@ -302,10 +302,10 @@ test("a train waits an hour only for a todo that a session can move now", async 
 // ---- the session: its own ledger, asked first
 
 type Answer = Record<string, unknown> | undefined;
-function session(answer: (event: string, request: Record<string, unknown>) => Answer, tasks: Record<string, unknown>[] = [{ id: 3, uid: T, subject: "the fix", status: "in_progress" }, { id: 5, uid: T2, subject: "use the fix", status: "pending" }]) {
+function session(answer: (event: string, request: Record<string, unknown>) => Answer, tasks: Record<string, unknown>[] = [{ id: 3, uid: T, subject: "the fix", status: "in_progress" }, { id: 5, uid: T2, subject: "use the fix", status: "pending" }], woke?: (links: readonly string[]) => boolean) {
 	const asked: [string, Record<string, unknown>][] = [], told: Record<string, unknown>[] = [], sent: { message: Record<string, unknown>; options: unknown }[] = [], said: string[] = [], order: string[] = [];
 	const todos = createCarTodos({
-		me: () => ME, importing: () => false, snapshot: () => ({ v: 1, tasks }), say: (t) => void said.push(t),
+		me: () => ME, importing: () => false, ...(woke && { woke }), snapshot: () => ({ v: 1, tasks }), say: (t) => void said.push(t),
 		call: async (request) => (told.push(request), order.push("told"), { ok: true }),
 		pi: {
 			events: { on: () => () => {}, emit: (event: string, request: unknown) => { const r = request as Record<string, unknown>, a = answer(event, r); if (r.link === undefined && r.to === undefined) return void (a && (r.out = Promise.resolve({ ok: false, code: "invalid" }))); asked.push([event, { ...r }]); order.push("ledger"); if (a) r.out = Promise.resolve(a); } },
@@ -339,6 +339,27 @@ test("what a landing lets go on wakes the session once, without the car's own to
 	assert.deepEqual(quiet.sent, [], "its own todo is no reason to wake");
 });
 
+test("a train that ended and landed nothing settles the todo that went with it, and clears no wait for what it carried", async () => {
+	const link = "train:2026-12-24-ha", end = { link, line: "train 1224ha ended and landed nothing", at: at(60), none: true as const }, reply = () => ({ ok: true, changed: true, cleared: [], released: [] });
+	const waiting = session(reply, [{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: { waitsOn: link } }]);
+	await waiting.todos.answered({ moves: [], landed: [end] });
+	assert.deepEqual([waiting.asked, waiting.sent], [[], []]);
+	const rode = session(reply, [{ id: 3, uid: T, subject: "the train", status: "completed", handedOver: { to: link, receipt: "r", line: "x", at: at(1) } }]);
+	await rode.todos.answered({ moves: [], landed: [end] });
+	assert.equal(rode.asked[0]![0], "todo:settle");
+});
+
+test("a landing before the wait's own date wakes the session, which clears the date; not while a prerequisite is open, another link is left, or the todo is a pool item's copy", async () => {
+	const until = "2099-01-01T00:00:00Z", wait = { waitsOn: `car:${A}`, until }, tasks = [
+		{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: wait }, { id: 6, subject: "after", status: "pending", blockedBy: [5], metadata: wait },
+		{ id: 7, subject: "two links", status: "pending", metadata: { ...wait, waitsOn: `car:${A} car:${B}` } }, { id: 8, subject: "claimed", status: "pending", metadata: { ...wait, pool: { key: "k", item: "p_abcdefghij", claim: 1 } } }];
+	const s = session(() => ({ ok: true, changed: true, cleared: [{ id: 5, uid: T2, until }, { id: 6, until }, { id: 7, waitsOn: `car:${B}`, until }, { id: 8, until }], released: [] }), tasks);
+	await s.todos.answered({ moves: [], landed: [{ link: `car:${A}`, line: "landed 1.68.0", at: at(60) }] });
+	assert.equal(s.sent.length, 1);
+	assert.match(String(s.sent[0]!.message.content), /#5 «use the fix» can go on: car:aaaaaaaaa landed 1\.68\.0, before its date \(2099-01-01T00:00:00Z\): clear its until first/);
+	assert.doesNotMatch(String(s.sent[0]!.message.content), /#[678]/);
+});
+
 test("a wait on a landed car is cleared on this list, and the todo that waited is told; one a move cleared is not asked again", async () => {
 	const tasks = [{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: { waitsOn: `car:${A.slice(0, 9)}` } }];
 	const s = session(() => ({ ok: true, changed: true, cleared: [{ id: 5 }], released: [{ id: 5, uid: T2 }] }), tasks);
@@ -351,6 +372,15 @@ test("a wait on a landed car is cleared on this list, and the todo that waited i
 	await s.todos.answered({ moves: [], landed });
 	assert.equal(s.asked.length, 1);
 	assert.deepEqual(s.todos.question(), { todos: true, links: [] }, "a wait in words is no link");
+});
+
+test("a landing that the wake of a parked main has just named clears the wait as a note; one it did not name still wakes", async () => {
+	const link = `car:${A.slice(0, 9)}`, other = `car:${B.slice(0, 9)}`, tasks = [{ id: 5, uid: T2, subject: "use the fix", status: "pending", metadata: { waitsOn: link } }, { id: 6, uid: T, subject: "use the other", status: "pending", metadata: { waitsOn: other } }];
+	for (const [ended, id, wakes] of [[link, 5, false], [other, 6, true]] as const) {
+		const s = session(() => ({ ok: true, changed: true, cleared: [], released: [{ id }] }), tasks, (links) => links.every((l) => l === link));
+		await s.todos.answered({ moves: [], landed: [{ link: ended, line: "landed 1.68.0", at: at(60) }] });
+		assert.deepEqual([s.asked.length, s.sent.length, s.sent[0]!.options], [1, 1, wakes ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false, deliverAs: "nextTurn" }]);
+	}
 });
 
 test("a landing whose todo is on another list, or on none, is asked here once more without it", async () => {

@@ -29,6 +29,7 @@ import { dropBackNotes, noteBack } from "./backnote.ts";
 import { poolMark } from "./waits.ts";
 import { ledgerOfBranch } from "../todo/replay.ts";
 import { poolTodoResult } from './timehint.ts';
+import { waitedBy } from './waitedby.ts';
 import { branchProblem } from "../workerslip.ts";
 import type { CarRowV1 } from "../carline.ts";
 
@@ -223,9 +224,12 @@ export function createPool(kit: Kit, d: PoolDeps) {
 		const across = named && named.item.dispatch && (dispatchMine(named.item, me(), lineage) || (p.action === "drop" && (named.item.dispatch.requester.id === me() || lineage(named.item.dispatch.requester.id).includes(me())))) ? named : undefined;
 		const { key, project } = across ? { key: across.key, project: across.item.project } : projectOf(cwd, who() === "tower" ? (p.project as string | undefined) : undefined);
 		if (p.action === 'wait') {
-			const reply = poolWait(guiDir, key, me(), ledger(), p, now);
+			const session = me(), file = s.file, item = readItem(guiDir, key, String(p.item));
+			const net = item?.state === 'open' && item.posted.by !== `session:${session}` && who() === 'main' && file && d.read ? await d.read().catch(() => undefined) : undefined;
+			if (session !== me() || file !== s.file || d.remote()) throw new Error('the waiting session changed');
+			const reply = poolWait(guiDir, key, session, ledger(), p, now, net && file ? { ...net, file } : undefined);
 			const it = p.until !== undefined && 'links' in reply.details && !reply.details.item.startsWith('#') && readItem(guiDir, key, reply.details.item);
-			return it ? promoteParks(kit, caller(key, project), [it], reply) : reply;
+			return it && it.posted.by === `session:${session}` ? promoteParks(kit, caller(key, project), [it], reply) : reply;
 		}
 		if (p.action === 'list') { const {items:rows} = poolList(guiDir,now,p.all===true,Infinity,{ id: me(), tower: who() === 'tower' }); return {text:rows.map(r=>JSON.stringify(r)).join('\n') || 'No open pool items.',details:{items:rows}}; }
 		const id = typeof p.item === "string" ? p.item : undefined, why = typeof p.why === "string" && p.why.trim() ? p.why.trim() : undefined;
@@ -305,8 +309,13 @@ export function createPool(kit: Kit, d: PoolDeps) {
 	pi.on("tool_result", (event, ctx) => {
 		const input = event.input as Json | undefined;
 		if (event.toolName === "call_tower" && !event.isError && input?.why === "shared" && typeof input.message === "string" && who() === "main" && !d.remote() && poolEnabled(guiDir)) recordPoolSlips(guiDir, ctx.cwd, me(), input.message);
-		if (event.toolName === "todo" && !event.isError && !refusePoster()) return poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending, d.duty() === "standing");
+		if (event.toolName === "todo" && !event.isError && !refusePoster()) return withWaiters(event, poolTodoResult(kit, ctx.cwd ?? cfg.cwd(), event, pending, d.duty() === "standing"));
 	});
+	/** The todo result with who waits for this list, beside the advice on its own waits. */
+	const withWaiters = async (event: { content: unknown[]; structuredContent?: unknown }, advice: ReturnType<typeof poolTodoResult>) => {
+		const said = await advice, who = role() === "main" && !d.remote() ? waitedBy(kit) : undefined;
+		return who ? { content: [...(said?.content ?? event.content), { type: "text" as const, text: who }] as NonNullable<typeof said>["content"], structuredContent: event.structuredContent as NonNullable<typeof said>["structuredContent"] } : said;
+	};
 	const flushMoves = (cwd: string, wrapping = false) => {
 		if (!poolEnabled(guiDir)) { pending.clear(); return ""; }
 		return pending.flush(wrapping, file => postMove(guiDir, file, {

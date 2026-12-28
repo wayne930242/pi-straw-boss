@@ -8,7 +8,9 @@ import { poolEnabled } from "./store.ts";
 import { untilOf } from "./timeblock.ts";
 import { moveWaitRefusal } from "./waitguard.ts";
 import { poolMark } from "./waits.ts";
+import { unclearRefusal } from './waitnames.ts';
 import { waiting } from '../waitparking.ts';
+import { loopWaits } from '../parkloops.ts';
 
 type Task = Snapshot["tasks"][number];
 const metadata = (t: Task) => t.metadata as Record<string, unknown> | undefined;
@@ -49,8 +51,8 @@ export async function timedMoves(kit: Kit, cwd: string, tasks: Task[], now: numb
 		}) : free;
 		const ids = wholeGroups(tasks, candidates), selected = new Set(ids);
 		for (const t of candidates) if (!selected.has(t.id)) reasons.set(t.id, "a dependency would cross the move; resolve it first");
-		const list = waiting(tasks, now);
-		const hint = !ids.length ? undefined : list.keep.length ? list.refusal : list.earliest <= now + 3600000 ? 'sb: A timer is due within one hour. Stay open.' : list.ready.length ? 'sb: Finish ready work first; keep the waits in this conversation.' : `sb: Only long waits remain (${ids.map(id => `#${id}`).join(', ')}). A coordinator can use boss_wrap {park:{until,why,watch?}}. Stay open for boss input, outside replies, unanswered questions in your last message or unclear waits.`;
+		const list = waiting(tasks, now, false, undefined, loopWaits(undefined, kit.me(), now));
+		const hint = !ids.length ? undefined : list.keep.length ? await unclearRefusal(list, guiDir, kit.me(), now) : list.earliest <= now + 3600000 ? 'sb: A timer is due within one hour. Stay open.' : list.ready.length ? 'sb: Finish ready work first; keep the waits in this conversation.' : `sb: Only long waits remain (${ids.map(id => `#${id}`).join(', ')}). sb closes an idle coordinator’s tab by itself and reopens it when a wait ends. To stay reachable for an outside reply, name that wait in waitsOn in words.`;
 		return { reasons, hint, selected, about: [...new Set([...ids, ...list.unclear])] };
 	} catch { return { reasons }; } // A failed eligibility read must not turn a successful todo into an error.
 }

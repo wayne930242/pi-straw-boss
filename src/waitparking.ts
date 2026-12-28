@@ -3,19 +3,36 @@ import { parseLinks } from './pool/links.ts';
 import { ticketsOf } from './claims.ts';
 import { untilOf } from './todo/deadline.ts';
 import { fieldsOf } from './header.ts';
+import type { DatedLoop, LoopWaits } from './parkloops.ts';
+import type { WaitIndex } from './pool/waitindex.ts';
+import type { Ended, RoleRecord } from './roles.ts';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
+/** On a red device a due wake waits this long for room; a wake this late stands among those that need somebody. */
+export const ROOM_MS = 10 * 60_000, OVERDUE_MS = 15 * 60_000;
+/** A pause ends this long before a loop's minute: the server looks once a minute and pi takes a while to start. */
+const LOOP_EARLY = 5 * 60_000;
 export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
 export interface Check { command: string; cwd: string; minutes: number }
 export interface BossWait { need: string; next: number; card?: string; round?: string; owner?: string; sent?: number }
 export interface Parked {
 	boss?: BossWait;
+	/** sb closed the idle tab without the main asking. */ auto?: true;
+	/** Its time loops as they stood when it closed. */ loops?: DatedLoop[];
+	/** When its wake was asked for, or fell due. */ wakeAt?: number;
+	/** A due wake is held back because memory is critically short. */ critical?: true;
+	/** When the pi that has it open now started: from then on its loops fire by themselves. */ joinedAt?: number;
+	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
+	/** Its wake names a wait that can no longer be met. */ unmet?: true;
+	/** What to do about the end its wake names, a line of the welcome. */ advice?: string;
+	/** The ends its wake names (`<link> <state>`, with a pool item it posted before it, and `time` for its deadline): the look at waits does not say them again (server/waitwatch.ts). */ ends?: string[];
+	/** Its waits as its capacity file had them, with when each was set: that file goes as the tab closes. */ waits?: WaitIndex['waits'];
+	/** When this finished tab had wrapped by itself: it is opened again, not resumed from a wait. */ closed?: number;
 	session: string; name: string; cwd?: string; until: number; why: string; links: string[]; tickets: string[];
 	check?: Check; next?: number; errors?: number; output?: string;
 	wake?: string; joined?: boolean; red?: boolean; failures?: number; failed?: string; told?: boolean; unservedAt?: number;
 }
-export const holdsPark = (p: Parked, now: number) => !p.failed || now < p.until;
-interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown }
+interface Row { id: number; subject: string; status: string; metadata?: unknown; description?: unknown; blockedBy?: unknown }
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 /** Only facts about this conversation, never words from the todo or the reason for parking. */
 export function mustStayForBoss(facts: { questions: readonly string[]; branch?: readonly unknown[]; draft?: string; explicit?: boolean }, boss?: BossWait): string | undefined {
@@ -35,7 +52,7 @@ const textOf = (content: unknown) => typeof content === 'string' ? content : Arr
 export function bossInput(e: unknown): boolean {
 	if (!object(e)) return false;
 	if (e.type === 'custom_message') {
-		if (e.customType === 'better-show') return true;
+		if (e.customType === 'better-show' || byHisHand(e)) return true;
 		if (e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return false;
 		const c = e.details.message.content;
 		return object(c) && typeof c.text === 'string' && (fieldsOf(c.text)?.kind === 'wait_card' || parkedAnswer(c.text));
@@ -106,42 +123,80 @@ export function owedInput(s: { branch(): readonly unknown[]; turnFrom?: number }
 	return { id, text: words.reverse().join('\n'), noText, waiting: waiting || s.turnFrom !== undefined };
 }
 /** A parking welcome or a later batch contains one escaped line per kept message. */
-export const parkedAnswer = (text: string) => (text.startsWith('sb: you parked this conversation at ') || text.startsWith('Message from ')) && /^Message from (?:wait card|command center \([^\n]+\)): /m.test(text);
+export const WELCOME = 'sb: you parked this conversation at ', REOPENED = 'sb: this finished conversation had wrapped by itself at ';
+/** Whose words a hand wake carries when he pressed it himself. */
+export const BOSS = 'the boss';
+/** How the welcome's first line ends when he opened the tab himself: with the board's button or command, or by starting pi on its file. */
+export const BY_HAND = 'The boss opened it by hand.', OPENED = 'This conversation was reopened.';
+const welcome = (text: string) => text.startsWith(WELCOME) || text.startsWith(REOPENED);
+export const parkedAnswer = (text: string) => (welcome(text) || text.startsWith('Message from ')) && /^Message from (?:wait card|the boss|command center \([^\n]+\)): /m.test(text);
+/** The text of a message intercom brought, else ''. */
+export function brought(e: unknown) {
+	if (!object(e) || e.type !== 'custom_message' || e.customType !== 'intercom_message' || !object(e.details) || !object(e.details.message)) return '';
+	const c = e.details.message.content;
+	return object(c) && typeof c.text === 'string' ? c.text : '';
+}
+/** He opened the put-away tab himself, with words or without: that counts as his input, but by itself it answers nothing. */
+export function byHisHand(e: unknown) {
+	const first = brought(e).split('\n')[0]!;
+	return welcome(first) && (first.endsWith(BY_HAND) || first.endsWith(OPENED));
+}
+/** When this conversation last came back from a pause: its welcome is in the transcript, so a reload does not forget it. */
+export function returnedAt(branch: readonly unknown[]) {
+	const back = branch.findLast(e => welcome(brought(e))) as { timestamp?: unknown } | undefined;
+	const at = Date.parse(String(back?.timestamp));
+	return Number.isFinite(at) ? at : undefined;
+}
+/** An answer without what is certainly no question of its own: closed code blocks, code spans, and a `?` inside a URL. A quotation stays in: whether it asks him cannot be told. */
+const spoken = (text: string) => text.replace(/^[ \t]*(`{3,}|~{3,})[^\n`]*\n(?:[^]*?\n)??[ \t]*\1[`~]*[ \t]*$/gm, ' ')
+	.replace(/(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[^])*?(?<!`)\1(?!`)/g, ' ')
+	.replace(/https?:\/\/[^\s"'`<>()[\]\u0080-\uffff]+/gi, url => /[?]\W*$/.test(url) ? '?' : ' ');
+/** Whether something put to him since his last words still stands: a form with a part left out and, unless the main itself asks to park, a page, a command to run or a question mark in any answer since. */
 function unanswered(branch: readonly unknown[], automatic: boolean) {
-	let lastAnswer = automatic;
+	const wrote = (e: unknown) => bossInput(e) && (!byHisHand(e) || parkedAnswer(brought(e)));
+	let back = 0; // results of handed commands met so far, each for one hand-over before it
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const e = branch[i];
 		if (!object(e)) continue;
-		if (e.type !== 'message' || !object(e.message)) { if (bossInput(e)) return false; continue; }
+		if (e.type !== 'message' || !object(e.message)) { if (wrote(e)) return false; if (e.customType === 'robot-hand-herdr') back++; continue; }
 		const { role, toolName, details, isError } = e.message;
 		if (role === 'toolResult' && !isError) {
 			if ((toolName === 'ask_user_question' || toolName === 'ask_user') && object(details) && Array.isArray(details.unanswered) && details.unanswered.length) return true;
 			if (automatic && toolName === 'show_doc') return true;
+			// pi-robot-hand forgets the pane it watches when pi quits, so the result would reach nobody. A copied command has no result but his word; one in the prompt is a draft or a run. `run`: that turn waited for it.
+			if (automatic && toolName === 'robot_hand' && object(details) && details.run === undefined && (details.status === 'clipboard' || String(details.status).startsWith('herdr-') && --back < 0)) return true;
 		}
-		if (bossInput(e)) return false;
-		if (lastAnswer && role === 'assistant' && e.message.stopReason === 'stop') {
-			if (/[?？]/.test(textOf(e.message.content))) return true;
-			lastAnswer = false;
-		}
+		if (wrote(e)) return false;
+		if (automatic && role === 'assistant' && e.message.stopReason === 'stop' && /[?？]/.test(spoken(textOf(e.message.content)))) return true;
 	}
 	return false;
 }
-/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. */
-export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }) {
-	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted');
+/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does; todos that only block each other wait for nothing. */
+export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits) {
+	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted'), ids = new Set(open.map(t => t.id));
 	const links = new Set<string>(), keep: string[] = [], unclear: number[] = [], ready: number[] = [];
-	let earliest = Infinity;
+	const blockers = (t: Row) => (object(t.metadata) ? t.metadata.waitsOn ?? t.metadata.until : undefined) == null && Array.isArray(t.blockedBy) ? t.blockedBy.filter(id => ids.has(id)) : [];
+	const led = new Set(open.filter(t => !blockers(t).length).map(t => t.id)); // those whose blockers lead to a todo that is not blocked
+	for (let n = -1; n !== led.size;) { n = led.size; for (const t of open) if (blockers(t).some(id => led.has(id))) led.add(t.id); }
+	let earliest = Infinity, first = open[0];
+	const ends = (at: number, t?: Row) => { if (at < earliest) { earliest = at; if (t) first = t; } };
 	for (const t of open) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = meta.waitsOn, until = untilOf(meta.until), parsed = parseLinks(on);
 		const timer = on === 'timer' && until !== undefined, delegated = t.id === boss?.todo && typeof on === 'string' && !!on.trim() && !parsed && on !== 'timer';
+		const loop = typeof on === 'string' ? loops?.at.get(on.trim()) : undefined;
+		if (blockers(t).length) { if (!led.has(t.id)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id)); continue; }
 		if (until !== undefined && until <= now || on == null && meta.until == null) ready.push(t.id);
-		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && !(checked && on == null)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id));
+		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && loop === undefined && !(checked && on == null)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id));
 		else if (parsed) for (const link of parsed.links) links.add(link);
-		if (until !== undefined) earliest = Math.min(earliest, until);
+		if (until !== undefined) ends(until, t);
+		if (loop !== undefined) ends(loop - LOOP_EARLY, t);
 	}
-	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, or to timer with until only for a date that needs nobody’s answer (on a delegated box, within 24 h). A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait ends within one hour.' : undefined;
-	return { open, keep, unclear, ready, earliest, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
+	if (loops?.next !== undefined) ends(loops.next - LOOP_EARLY); // a loop no todo names still has to fire
+	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, to your own time loop (loop:<uuid> in LoopList), or to timer with until only for a date that needs nobody’s answer (on a delegated box, within 24 h). A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait or a loop ends within one hour.' : undefined;
+	return { open, first, keep, unclear, ready, earliest, loops: loops?.dated ?? [], refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
+/** The board's words for a pause nobody worded: the todo that ends it first, and how many more wait. */
+export const waitName = ({ open, first }: ReturnType<typeof waiting>) => `${first?.subject.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Waiting'}${open.length > 1 ? ` (+${open.length - 1})` : ''}`;
 export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();
 export function reminder(list: ReturnType<typeof waiting>, now: number): string | undefined {
 	if (!list.open.length || list.ready.length) return;
@@ -192,7 +247,7 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 	}
 	const b = delegation(input, now), end = Math.min(until, list.earliest);
 	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
-	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(check && { check, next: now }) };
+	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(list.loops.length && { loops: list.loops }), ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;
@@ -201,4 +256,12 @@ export function validPark(p: unknown, at: number): p is Parked {
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;
 	if (p.check !== undefined) try { checkOf(p.check); } catch { return false; }
 	return (p.wake === undefined || typeof p.wake === 'string') && (p.output === undefined || typeof p.output === 'string');
+}
+
+/**
+ * Put away: the one status of a main sb closed until its wait ends (docs/specs/2026-12-26-wait-parking.md, "One status"), read from its role record. Every reader asks here: such a main is neither ended, dead nor unknown, and it runs nothing.
+ * `now`, for a reader that keeps its topic, tickets and claims for it: one that could not be reopened holds them until its deadline.
+ */
+export function putAway<R extends Pick<RoleRecord, 'ended' | 'park' | 'handedOver'>>(r: R | undefined, now?: number): (R & { park: Parked; ended: Ended }) | undefined {
+	return r?.park && r.ended?.reason === 'parked' && !r.handedOver && (now === undefined || !r.park.failed || now < r.park.until) ? { ...r, park: r.park, ended: r.ended } : undefined;
 }

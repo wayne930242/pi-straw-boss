@@ -27,6 +27,8 @@ import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { checkRepos, topicsDir, type TopicInput } from "../topic.ts";
 import { readLines } from "../lineboard.ts";
+import { awayOf, wakeAway, wakeByTower } from "../away.ts";
+import { awayCounts, foldLine } from "../parkboard.ts";
 import { lineNames, lineOf } from "../lines.ts";
 import { type TowerLineArgs, towerLine } from "../linetool.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
@@ -620,7 +622,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 					return answer.boards as AllyBoard[];
 				},
 			};
-			return boardResult({ dir: host.boardDir, now: host.now(), lines: () => readLines(dirname(host.boardDir), process.env, host.now), /* fresh: the server's own look can be 5 s old, and a tower reads this right after its `tower_line` */ net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
+			return boardResult({ dir: host.boardDir, now: host.now(), lines: () => readLines(dirname(host.boardDir), process.env, host.now), /* fresh: the server's own look can be 5 s old, and a tower reads this right after its `tower_line` */ net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, head: host.who.kind === "head", ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
 		}
 		case "call_tower": {
 			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
@@ -831,22 +833,40 @@ async function openDispatched(host: ToolHost, args: Record<string, unknown>, ext
  * sets), so a peer's text cannot revive a session of this computer.
  */
 async function reviveTool(host: ToolHost, args: Record<string, unknown>): Promise<ToolResult> {
+	const dir = dirname(host.boardDir), ws = host.who.workspace;
 	if (!host.dead || !host.revive) throw new Error("This tower revives no mains (the head tower opens none)");
 	const action = args.action ?? "list";
 	if (action === "list") {
 		const rows = await host.dead(), now = host.now();
-		const shown = rows.filter((r) => r.verdict.state !== "closed"), closed = host.closedOut?.() ?? [];
-		return { text: [shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", ...(closed.length ? ["Closed with unfinished subagent runs (closed-out):", ...closed] : [])].join("\n"), details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
+		const shown = rows.filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "parked"), fold = foldLine(awayOf(dir, now, undefined, ws), now), closed = host.closedOut?.() ?? [];
+		return { text: [shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", ...(closed.length ? ["Closed with unfinished subagent runs (closed-out):", ...closed] : []), ...(fold ? [`${fold} (board_read only:"waits")`] : [])].join("\n"), details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
 	}
 	if (action !== "revive") throw new Error("action is list or revive");
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);
 	try {
+		const waking = wakeByTower(dir, session, reason, { by: `tower ${host.label}`, workspace: ws }, host.now(), host.dead), woke = waking && await waking;
+		if (woke) return { text: woke.text, details: woke };
 		const done = await host.revive({ session, reason });
 		return { text: revivedText(done), details: done };
 	} catch (error) {
 		if (error instanceof ReviveRefused) throw new Error(`Not revived: ${error.message}`);
 		throw error;
 	}
+}
+
+/** The head's `boss_revive_main`: it opens no main itself. It asks for the wake of a put-away one, of any workspace, and that workspace's own opener reopens it. */
+export function headWake(host: ToolHost, args: Record<string, unknown>): ToolResult {
+	const dir = dirname(host.boardDir);
+	if ((args.action ?? "list") === "list") return { text: foldLine(awayOf(dir, host.now()), host.now()) ?? "Nothing is put away.", details: awayCounts(awayOf(dir, host.now())) };
+	if (args.action !== "revive") throw new Error("action is list or revive");
+	const session = str(args, "session", 200), reason = str(args, "reason", 300);
+	try {
+		const woke = wakeAway(dir, session, { by: "the head tower", words: reason }, host.now());
+		if (woke) return { text: woke.text, details: woke };
+	} catch (error) {
+		throw error instanceof ReviveRefused ? new Error(`Not revived: ${error.message}`) : error;
+	}
+	throw new Error(`Nothing put away goes by ${JSON.stringify(session.slice(0, 40))}. The head tower revives no dead main: forward that to its workspace's tower with tower_send.`);
 }
 
 /**

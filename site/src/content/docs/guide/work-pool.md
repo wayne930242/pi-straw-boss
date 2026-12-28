@@ -25,13 +25,13 @@ You post as yourself with `/boss pool post <subject> [--points N] [--project DIR
 ## Wrapping up before a wait ends
 
 If a build finishes in 45 minutes, leave the conversation open.
-After 30 idle minutes, sb suggests parking if it can verify every wait and none ends within an hour.
-Give each open todo a `waitsOn` link to work that is still open.
+After 10 idle minutes, and 30 minutes after you last wrote, sb parks a local coordinator by itself if it can verify every wait and none ends within an hour.
+Give each open todo a `waitsOn` link to work that is still open, or the `loop:<uuid>` of the session’s own time loop.
 If only time must pass, set `waitsOn: "timer"` and `until` on that todo.
 Never use `timer` for a reply, even if you know when to expect it.
 A check command can cover a dated todo with no `waitsOn`.
 
-The local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
+To park sooner, the local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
 New input or `boss_wrap {park: false}` cancels the pause until pi commits to quitting.
 Later input wakes the conversation.
 The todos, topic and claims stay with the conversation. Parking posts nothing and opens no ticket.
@@ -39,10 +39,24 @@ The todos, topic and claims stay with the conversation. Parking posts nothing an
 Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
 The server watches the todos’ `waitsOn` links. `watch` can add links or specify a check, for example `{command: "test -f build.ready || exit 75", cwd: "/work/demo", minutes: 5}` in the session’s own folder.
 Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consecutive errors or seven days of checks wake the session.
-A deadline, a settled link or a message through sb also wakes it. To wake it yourself, select **Wake now** on the work board.
-The same conversation reopens. Monitors and loops do not restart.
+A deadline, a settled link or a message through sb also wakes it.
+The same conversation reopens. Time loops go on, and sb reopens the tab before the next one is due. Monitors and event loops do not restart, so sb never parks a tab that has one.
+If a tab opens late, for example after the computer slept, its first message says which loops it missed, and it does each of those once.
+A tab that came back stays open for at least an hour before sb parks it again.
 
-A tab that needs something from you normally stays open.
+Parked tabs are one folded line at the end of the work board, with their count and the next wake.
+A tab stays in the ordinary list only if it needs somebody: it could not be reopened, what it waits for will not come, it waits for you, or it is 15 minutes overdue.
+While the device is red, a due tab waits up to 10 minutes. Then sb opens such tabs one a minute, unless memory is critically short.
+Open the line to see them by project. Choose one to read its last answer and todos without waking it, or wake it with a line of what to do there.
+In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss board wake <name or id> [-- what to do]`.
+A wake by hand leaves the tab’s waits as they were.
+
+When a tab’s waits have ended and all its todos are closed, sb wraps it without asking you.
+If you wrote in that tab while it was closing its last todo, or later, it stays open and asks as usual.
+The same goes for a tab you opened by hand, until it has parked again or you have written in it.
+For 14 days you can find it on the second line inside the fold and open it again.
+
+A tab that needs something from you normally stays open: a question in any answer since you last wrote, a page it showed you, or a command it handed you.
 If a main holds the command center and the server supports reminders, the waiting tab can include `boss: {need: "Please send the path to the sample file.", todo: 3}` in `park`.
 The reply goes back to that tab. `need` says what to give it in your language, and `todo` names the waiting task, if any.
 Include `card: "W7"` for an open card and `askAt` for a known first reminder time.
@@ -195,7 +209,13 @@ pool {"action":"post","what":"Check the release","waitsOn":["release:api/prod@1.
 ```
 
 Nobody can claim or push the item until both links are reached and two hours have passed.
-Use `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` to clear just the links, or supply a new array to replace them.
+The poster, the project's live lead or a live coordinator in that project can change the waits on an open item.
+If a moved todo says `waitsOn: "waiting for approval"`, the date only reminds the poster and lead once each.
+The same applies to a pending `wait:` reply. With no date, sb reminds them on its first check. If neither is online, sb notifies the project's tower, or else the head tower.
+When work returns to the pool, a written wait carries over only if the item already had one before the claim.
+For a timer, use `until` alone or set the todo's `waitsOn` to `timer`.
+After approval, `pool {"action":"wait","item":"p_k3f9qa2bcd","waitsOn":[]}` clears both the written wait and any links.
+To replace only the links, supply a nonempty array.
 Once you claim the item, import it first, then use the `todo update` call that `pool wait` gives you.
 
 ## Creating a ticket for an item
@@ -203,7 +223,8 @@ Once you claim the item, import it first, then use the `todo update` call that `
 You can ask for a ticket with `/boss pool promote p_k3f9qa2bcd`.
 If your project has a tracker binding, try `pool {"action":"post","what":"Review the release","until":"25h"}`.
 With at least 24 hours to wait, the posting main or tower asks pi-team-work for a ticket in that same call.
-This also applies to `pool wait` on an open item and to each eligible todo in a move.
+This also applies to `pool wait` on your own open item and to each eligible todo in a move.
+Changing someone else's deadline does not request a ticket in that call.
 The reply names the ticket once it is bound to the original item. You still have to wait for the deadline and all the links.
 If the post succeeded but ticket creation failed, keep the item id and follow the promotion notice. Do not post again.
 
