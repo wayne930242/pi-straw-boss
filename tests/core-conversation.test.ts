@@ -59,7 +59,7 @@ for (const [duty, working] of [["coordinator", true], ["standing", true], ["stan
 			assert.ok(!session.messages.some(m => m.role === "custom" && String(m.content).includes("Herdr restart")));
 			if (file && duty === "standing") {
 				const text = session.messages.filter(m => m.role === "custom").map(m => String(m.content)).join("\n");
-				assert.match(text, /Re-arm your watches/); assert.equal(text.includes("mid-turn"), working);
+				assert.match(text, /Re-arm your watches/); assert.equal(/mid-turn|核心已復原這次工作/.test(text), working);
 			}
 			return manager.getSessionFile()!;
 		} finally { broker.disconnect(pair); session.dispose(); }
