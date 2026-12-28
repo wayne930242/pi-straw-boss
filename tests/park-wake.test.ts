@@ -53,11 +53,11 @@ test('each parked record ends with the same conversation open and every kept mes
 });
 
 test('the welcome says which time loop is still to come and which was missed', () => {
-	const at = Date.parse('2026-01-02T03:00:00Z'), due = at + 3 * HOUR, park: Parked = { session: id, name: 'Build', why: 'CI', auto: true, loop: due, until: due - 300_000, tickets: [], links: [] };
+	const at = Date.parse('2026-01-02T03:00:00Z'), due = at + 3 * HOUR, park: Parked = { session: id, name: 'Build', why: 'CI', auto: true, loops: [{ id: '1', at: due, kind: 'once', what: 'look', ends: due + DAY }], until: due - 300_000, tickets: [], links: [] };
 	const row = { record: { park, ended: { at, reason: 'parked' } } } as unknown as DeadRow;
-	assert.match(parkWelcome(row, [], due - 300_000), /by itself.*\n.*is due at 2026-01-02T06:00:00.000Z and will wake you/);
+	assert.match(parkWelcome(row, [], due - 300_000), /by itself.*\n.*will wake you.*1 \(2026-01-02T06:00:00.000Z: "look"\)/);
 	assert.match(parkWelcome(row, [], due + 1), /passed while this tab was closed/);
-	delete park.loop; delete park.auto; assert.doesNotMatch(parkWelcome(row, [], due), /by itself|Your .*time loop/);
+	delete park.loops; delete park.auto; assert.doesNotMatch(parkWelcome(row, [], due), /by itself|will wake you|One-shot/);
 });
 
 test('an unserved wait tells the next head just once and retries when its own tower returns', async () => {

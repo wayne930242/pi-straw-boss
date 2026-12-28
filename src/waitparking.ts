@@ -3,10 +3,12 @@ import { parseLinks } from './pool/links.ts';
 import { ticketsOf } from './claims.ts';
 import { untilOf } from './todo/deadline.ts';
 import { fieldsOf } from './header.ts';
-import type { LoopWaits } from './parkloops.ts';
+import type { DatedLoop, LoopWaits } from './parkloops.ts';
 import type { Ended, RoleRecord } from './roles.ts';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
+/** On a red device a due wake waits this long for room; a wake this late stands among those that need somebody. */
+export const ROOM_MS = 10 * 60_000, OVERDUE_MS = 15 * 60_000;
 /** A pause ends this long before a loop's minute: the server looks once a minute and pi takes a while to start. */
 const LOOP_EARLY = 5 * 60_000;
 export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
@@ -15,7 +17,10 @@ export interface BossWait { need: string; next: number; card?: string; round?: s
 export interface Parked {
 	boss?: BossWait;
 	/** sb closed the idle tab without the main asking. */ auto?: true;
-	/** The minute its next loop fires, which the session must be open for. */ loop?: number;
+	/** Its time loops as they stood when it closed. */ loops?: DatedLoop[];
+	/** When its wake was asked for, or fell due. */ wakeAt?: number;
+	/** A due wake is held back because memory is critically short. */ critical?: true;
+	/** When the reopened session joined: from then on its loops fire by themselves. */ joinedAt?: number;
 	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
 	/** Its wake names a wait that can no longer be met. */ unmet?: true;
 	/** When this finished tab had wrapped by itself: it is opened again, not resumed from a wait. */ closed?: number;
@@ -117,6 +122,8 @@ export function owedInput(s: { branch(): readonly unknown[]; turnFrom?: number }
 export const WELCOME = 'sb: you parked this conversation at ', REOPENED = 'sb: this finished conversation had wrapped by itself at ';
 /** Whose words a hand wake carries when he pressed it himself. */
 export const BOSS = 'the boss';
+/** How the welcome's first line ends when he opened the tab himself: with the board's button or command, or by starting pi on its file. */
+export const BY_HAND = 'The boss opened it by hand.', OPENED = 'This conversation was reopened.';
 const welcome = (text: string) => text.startsWith(WELCOME) || text.startsWith(REOPENED);
 export const parkedAnswer = (text: string) => (welcome(text) || text.startsWith('Message from ')) && /^Message from (?:wait card|the boss|command center \([^\n]+\)): /m.test(text);
 /** The text of a message intercom brought, else ''. */
@@ -169,7 +176,7 @@ export function waiting(tasks: readonly Row[], now: number, checked = false, bos
 	}
 	if (loops?.next !== undefined) ends(loops.next - LOOP_EARLY); // a loop no todo names still has to fire
 	const refusal = keep.length ? `Stay open: unclear wait: ${keep.join('; ')}. Set waitsOn to an open link, to your own time loop (loop:<uuid> in LoopList), or to timer with until only for a date that needs nobody’s answer (on a delegated box, within 24 h). A direct CLI or broker reply cannot wake you.` : !open.length && !boss || ready.length ? 'No waiting-only list: work is ready or due, or the list is empty.' : earliest <= now + HOUR ? 'Stay open: a wait or a loop ends within one hour.' : undefined;
-	return { open, first, keep, unclear, ready, earliest, loop: loops?.next, refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
+	return { open, first, keep, unclear, ready, earliest, loops: loops?.dated ?? [], refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
 /** The board's words for a pause nobody worded: the todo that ends it first, and how many more wait. */
 export const waitName = ({ open, first }: ReturnType<typeof waiting>) => `${first?.subject.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Waiting'}${open.length > 1 ? ` (+${open.length - 1})` : ''}`;
@@ -223,7 +230,7 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 	}
 	const b = delegation(input, now), end = Math.min(until, list.earliest);
 	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
-	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(list.loop !== undefined && { loop: list.loop }), ...(check && { check, next: now }) };
+	return { session, name, cwd, why: input.why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(list.loops.length && { loops: list.loops }), ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;

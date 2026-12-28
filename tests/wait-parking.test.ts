@@ -104,7 +104,7 @@ test('a time loop comes back with the session: the pause ends before its minute,
 	for (const [wait, hours] of [[link, 0], [link, 4], ['timer', 6]] as const) {
 		const w = await rig(wait, hours); loopFile([loop(at)]);
 		assert.equal(await w.parks(10), true, `${wait} ${hours}`); await w.a.stop('quit');
-		assert.equal(loadRecord(w.role)?.park?.until, at - 5 * 60_000); assert.equal(loadRecord(w.role)?.park?.loop, at);
+		assert.equal(loadRecord(w.role)?.park?.until, at - 5 * 60_000); assert.deepEqual(loadRecord(w.role)?.park?.loops?.map(({ ends: _, ...l }) => l), [{ id: '1', at, kind: 'once', what: 'look again' }]);
 		await world.stopAll(); world = new World();
 	}
 });
