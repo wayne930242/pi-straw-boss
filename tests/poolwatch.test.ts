@@ -394,6 +394,17 @@ test('a drain does not spend a dead local holder’s lease before it can revive'
  for(let i=0;i<60;i++){await watch.tick(w.facts,w.caps);w.step(MIN);}
  w.main('local');await watch.tick(w.facts,w.caps);assert.equal(readItem(w.dir,w.key,it.id)?.claim?.by,'local');
 });
+test("a dead holder's private wait does not block the next offer", async () => {
+	const w = world(), watch = createPoolWatch(w.deps); w.main("next");
+	const it = postItem(w.dir, { project: w.r.sb, task: w.at("review"), by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone", now: w.now() });
+	journal(w, "gone", { id: 1, ...w.at("review"), status: "pending", metadata: { cwd: w.r.sb, pool: { key: w.key, item: it.id, claim: 1 }, waitsOn: "CI" } });
+	await watch.tick(w.facts, w.caps); w.step(31 * MIN); await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)?.state, "open");
+	assert.deepEqual(w.told.map(t => t.to), ["next"]);
+	assert.ok(!("refusal" in claimItem(w.dir, w.key, it.id, { by: "next", now: w.now() })));
+});
+
 test("F006: a revived holder's dead mark clears, so a second death gets its own 30 minutes", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	const it = postItem(w.dir, { project: w.r.sb, task: { subject: "w" }, by: "boss", now: w.now() });

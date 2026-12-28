@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { capDir, readCaps, readSent } from '../capacity.ts';
 import { devicePool } from './store.ts';
 import { projectLinks } from './waitstore.ts';
-import { itemWaits, waitStates } from './waits.ts';
+import { itemWaits, manualWait, waitStates } from './waits.ts';
 import { waitResolver } from '../server/waitresolve.ts';
 
 export async function readerWaits(boardDir: string, reader: string, now: number) {
@@ -14,9 +14,9 @@ export async function readerWaits(boardDir: string, reader: string, now: number)
 		if (w.inferred && state.unknown && !last) return []; return [`${link} ${state.state==='open' && !state.knownOpen && last ? last : state.state}`];
 	}))).flat()})));
 	const links = projectLinks();
-	const mine = items.filter(i => (i.state === 'open' || i.state === 'claimed') && (i.posted.by === `session:${reader}` || i.claim?.by === reader) && (itemWaits(i).length || timeBlocked(i.until, now)));
+	const mine = items.filter(i => (i.state === 'open' || i.state === 'claimed') && (i.posted.by === `session:${reader}` || i.claim?.by === reader) && (itemWaits(i).length || manualWait(i) || timeBlocked(i.until, now)));
 	return [...todos.filter(w => w.links.length || w.blocked), ...mine.map(i => ({ item: i.id,
 		...(timeBlocked(i.until, now) && { until: new Date(i.until!).toISOString(), blocked: true }),
-		links: itemWaits(i).length ? waitStates(i, links(i.project)).map(({link, state}) => `${link} ${state}`) : [],
+		links: waitStates(i, links(i.project)).map(({link, state}) => `${link} ${state}`),
 	}))];
 }

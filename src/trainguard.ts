@@ -819,7 +819,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	}
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName === "MonitorCreate" && event.isError === true && typeof event.toolCallId === "string") book.failedToStart(event.toolCallId);
-		if (event.toolName !== "todo" || event.isError === true || (!env.train() && !env.isMain())) return;
+		if (event.toolName !== "todo" || event.isError === true || (isObject(event.input) && event.input.action === "help") || (!env.train() && !env.isMain())) return;
 		publish(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()) ?? (!ledger ? legacyDetails(event.details) : undefined)).rows, ctx);
 	});
 	pi.on("turn_end", (_event, ctx) => {

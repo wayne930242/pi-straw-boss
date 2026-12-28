@@ -576,7 +576,8 @@ export class CarBook {
 		if (state === "landed") {
 			const received = String(file.states.find(s => s.state === "received")?.train);
 			const code = setter.role === "train" ? train!.code : String(fields.carrier ?? received);
-			if (setter.role === "train" && received !== code && fields.reason !== undefined) keepLive(project, received);
+			const earlier = fields.reason === undefined ? [] : [...new Set([received, ...file.priorTrains ?? []])].filter(train => train !== code);
+			keepLive(project, ...earlier.filter(train => setter.role === "train" || train !== received));
 			// A receipt that landed inside a newer head of another train is on no plan by its own head: that train's whole plan is the proof.
 			const listed = this.trainOf(project, code)?.heads ?? openHeads(this.d.openOf?.(project, code)?.kept ?? { heads: [] });
 			const plan = this.deploymentFor(project, code, file.app, setter.role === "main" && fields.carrier !== undefined && !listed.includes(file.car.head) ? undefined : file.car.head);
@@ -585,8 +586,7 @@ export class CarBook {
 			const proof = isNotDeployed(fields.notDeployed) ? fields.notDeployed : undefined;
 			if (proof && (!isAbsolute(proof.evidence) || !lstatSync(proof.evidence, { throwIfNoEntry: false })?.isFile()))
 				throw refusal("sb: notDeployed.evidence must be the absolute path of an existing file");
-			checkDeployment(this.d.stateDir, project, code, file.app, session(code), plan.targets, fields.version, proof?.steps,
-				fields.reason !== undefined && code !== received ? { code: received, session: session(received) } : undefined);
+			checkDeployment(this.d.stateDir, project, code, file.app, session(code), plan.targets, fields.version, proof?.steps, earlier);
 			fields.verified = [...plan.targets];
 		}
 		let next: CarFile;
@@ -608,7 +608,10 @@ export class CarBook {
 			const code = fields.carrier ?? next.states.find(s => s.state === "received")?.train;
 			if (isCode(code)) this.leaveDeployment(project, code, head);
 		}
-		if (rebook) Object.assign(rebook, fields);
+		if (rebook) {
+			next.priorTrains = [...new Set([...(next.priorTrains ?? []), String(rebook.train)])];
+			Object.assign(rebook, fields);
+		}
 		// A new life starts with a notice record of its own, written at once so the journal never shows the new file beside the old life's record.
 		const entry = next.states.at(-1)!, kept = held?.slip ?? slipText, stored: Held = { file: next, ...(held?.handover ? { handover: held.handover } : {}), ...(held?.notice ? { notice: held.notice } : before ? { notice: { v: 1, states: {} } } : {}), ...(kept ? { slip: kept } : {}) };
 		this.keep(project, name, stored, before, label);

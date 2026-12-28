@@ -2,7 +2,7 @@ import { queueAt, timeBlocked } from './timeblock.ts';
 import { tierOf } from '../priority.ts';
 import { devicePool } from './store.ts';
 import { projectLinks } from './waitstore.ts';
-import { itemWaits, waitStates } from './waits.ts';
+import { itemWaits, manualWait, waitStates } from './waits.ts';
 import { urgentProven } from './rule.ts';
 import { mayRead } from './dispatch.ts';
 import { lineageOf } from './lineage.ts';
@@ -21,7 +21,7 @@ export function poolList(dir: string, now: number, all = false, limit = Infinity
 			what: i.task.subject.slice(0, 120), by: i.posted.name ?? i.posted.by, points: i.task.points ?? 1,
 			priority: tierOf(i.task.metadata?.priority ?? ['normal','urgent','high','normal','low'][i.source?.priority ?? 0]), age: `${Math.max(0, Math.floor((now - at) / 60_000))}m`,
 			...(i.claim && { holder: i.claim.by }), ...(typeof i.task.metadata?.ticket === 'string' && { ticket: i.task.metadata.ticket }),
-			...(itemWaits(i).length && { waitsOn: waitStates(i, links(i.project)).map(({ link, state }) => `${link} ${state}`) }),
+			...((itemWaits(i).length || manualWait(i)) && { waitsOn: waitStates(i, links(i.project)).map(({ link, state }) => `${link} ${state}`) }),
 		}));
 	return {items:rows,counts:{pool:open.length,claimed:claimed.length}};
 }

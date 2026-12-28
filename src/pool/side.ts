@@ -7,7 +7,7 @@ import type { Claim, Item, ItemState, PoolTask } from "./rule.ts";
 import { type Dispatch, describe } from "./dispatch.ts";
 import { sourceOf } from "./bound.ts";
 import { promotionFields, promotionView } from "./promotion-facts.ts";
-import { itemWaits, waitFields, waitStarts } from './waits.ts';
+import { itemWaits, sharedWaits, waitFields, waitStarts } from './waits.ts';
 // The pool item as sb reads it: a record of the work store (docs/specs/2026-12-11-work-store.md §4) and this computer's sidecar (§6, "What stays in sb's sidecar"), `<pool>/side/<uid>.json`. `itemOf` builds the
 // `Item` view the pool's modules read, and `splitItem` takes an `Item` they wrote apart again: what the record holds goes to the record, the rest of sb's process facts to the sidecar. The same fact is never kept
 // twice: the task's subject, description, anchor, points, priority, cwd and ticket live in `local` and `remote`, the rest of the task in `ext.sb.task`.
@@ -159,7 +159,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	}
 	put(local, "holder", holder);
 	// Missing means unchanged on an unrelated write. Only an explicit [] clears the record's waits.
-	const waits = it.waitsOn ?? l0?.waits ?? itemWaits(it);
+	const waits = sharedWaits(it, it.waitsOn ?? l0?.waits ?? itemWaits(it));
 	put(local, "waits", waits.length || l0?.waits?.length === 0 ? waits : undefined);
 	put(local, "until", keepIso(l0?.until, it.until));
 	const f0 = l0?.for as { session?: string; until?: string } | undefined;
