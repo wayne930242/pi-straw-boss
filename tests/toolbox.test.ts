@@ -531,6 +531,23 @@ test("the optional full starter skips configured entries, can omit workflow and 
 	assert.deepEqual(read(w.settings).packages.slice(0, 3), original.packages);
 	await w.ok("undo", { undo: r.undo }, true); assert.deepEqual(read(w.settings), original);
 });
+test("Switch now joins a running pass, respecting its exclusions and retaining unmatched names", async () => {
+	const seen: Seen[] = ["busy", "except", "settings"].map(session => ({ session, name: session, role: "main", status: "working", remote: false, focused: false, loops: false, subagents: 0, monitors: 0, bridge: { id: "old", reload: true } }));
+	const w = world(seen), r = await w.ok("read");
+	const { pass } = await w.passes.start({ starter: { kind: "boss" }, sessions: ["busy", "except", "missing"], except: ["except"], why: "install" });
+	await w.passes.step();
+	await w.ok("switch", { id: r.packages[0].id, on: false });
+	assert.equal((await w.ok("reload")).question.pass, pass.id);
+	assert.deepEqual(pass.targets.map(t => t.session), ["busy", "settings"]);
+	assert.deepEqual(pass.excluded?.map(t => t.session), ["except"]);
+	assert.deepEqual(pass.unmatched, ["missing"]);
+	assert.equal(pass.why, "install");
+	seen.push({ ...seen[0], name: "except", session: "lookalike" });
+	const refused = await w.send("reload");
+	assert.equal(refused.status, 409);
+	assert.match(JSON.stringify(refused.body), /reload r1.*more than one/);
+	w.passes.stop();
+});
 test("the same reload pass takes only old local sessions, the busy one after its turn", async () => {
 	const seen: Seen[] = ["idle", "busy", "away", "child"].map(session => ({ session, name: session, role: session === "child" ? "subagent" : "main", status: session === "busy" ? "working" : "idle", remote: session === "away", focused: false, loops: false, subagents: 0, monitors: 0, bridge: { id: "old", reload: true } }));
 	const w = world(seen), r = await w.ok("read"), id = r.packages[0].id;

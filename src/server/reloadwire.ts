@@ -31,7 +31,7 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 		const pane = d.lookup(u.key)?.pane, b = d.bridgeOf(u.key);
 		return {
 			session: u.key, name: u.name, role: u.role, ...(d.accepting?.has(u.key) ? { acceptance: true } : {}), ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
-			monitors: b ? (b.sb?.keeps ? 0 : b.running) : undefined, loops: d.loops?.(u.key, !!b?.sb?.keeps, b?.running ?? 0) ?? false, ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
+			monitors: b ? (b.sb?.keeps ? 0 : b.running) : undefined, loops: !b?.sb?.keeps && (d.loops?.(u.key, false, b?.running ?? 0) ?? false), ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
 		};
 	};
 	const out: Seen[] = [];

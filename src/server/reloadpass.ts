@@ -159,14 +159,20 @@ export function createReloadPasses(d: PassDeps) {
 		const seen = await d.look(), now = d.now(), no = (d.may ?? starterGate)(ask.starter, seen);
 		if (no) throw new Error(no);
 		if (active) {
-			if (!sameOptions(active, ask)) {
+			const settings = ask.settingsSessions;
+			if (!settings && !sameOptions(active, ask)) {
 				const id = active.id;
 				throw new Error(d.zh?.() ? `重載 ${id} 正在執行，選項不同，無法加入。查看：reload status ${id}；取消：reload cancel ${id}` : `Reload ${id} is running with different options. Check: reload status ${id}; cancel: reload cancel ${id}`);
 			}
-			const { targets, unmatched, excluded } = pick(ask, seen, active.targets);
+			// Switch now adds exact pending sessions. Keep both the pass's original exclusions and its selectors for later joins.
+			const blocked = new Set(active.excluded?.map(e => e.session));
+			const join = settings ? { ...ask, settingsSessions: settings.filter(id => !blocked.has(id)), except: active.selection?.except } : ask;
+			const { targets, unmatched, excluded } = pick(join, seen, active.targets);
 			active.targets.push(...targets);
-			active.unmatched = unmatched;
-			active.excluded = excluded;
+			if (!settings) {
+				active.unmatched = unmatched;
+				active.excluded = excluded;
+			}
 			targets.forEach((t) => d.log("reload-target", { pass: active!.id, session: t.session.slice(0, 8), name: t.name }));
 			save(active);
 			return { pass: active, added: targets.length, joined: true };
@@ -212,8 +218,8 @@ export function createReloadPasses(d: PassDeps) {
 			const s = by.get(t.session);
 			if (!s) { end(t, inFlight(t.state) ? "failed" : "skipped", "gone"); continue; }
 			const disk = t.pendingVersion;
-			if (t.state === "waiting") {
-				const gate = targetGate(s, !!p.selection?.sessions?.length);
+			if (t.state === "waiting" && p.selection) {
+				const gate = targetGate(s, !!p.selection.sessions?.length);
 				if (!gate.in) { end(t, "skipped", gate.why); continue; }
 			}
 			if (t.state === "waiting" && disk && s.bridge?.version && current(s.bridge.version, disk)) {

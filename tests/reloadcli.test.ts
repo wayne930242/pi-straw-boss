@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { armedLoop } from "../src/armedloop.ts";
 import { runBossReload } from "../src/bossreload.ts";
 import type { Dialogs } from "../src/bridge.ts";
 import { REGISTER } from "../src/bridgewire.ts";
@@ -188,7 +189,7 @@ test("seenOf: every unit with its role, its pane's focus, its live subagents, an
 	assert.deepEqual(out.map((s) => [s.session, s.role, s.remote, s.focused, s.subagents, s.monitors, s.loops]), [["M", "main", false, true, 1, 1, false], ["K", "subagent", false, false, 0, undefined, false], ["E", "subagent", false, false, 0, undefined, false], ["C", "member", false, false, 0, 0, true], ["X", "outside", false, false, 0, undefined, false], ["T", "tower", false, false, 0, undefined, false], ["R", "main", true, false, 0, undefined, false], ["H", "head", false, false, 0, undefined, false]]);
 	assert.deepEqual(out[0], { session: "M", name: "M", role: "main", duty: "integrator", pane: "pM", remote: false, status: "idle", focused: true, subagents: 1, monitors: 1, loops: false, bridge: { id: "bM", reload: true, version: "1.0.0", start: "reload", reloaded: { pass: "r1", from: "0.9.0" } } });
 	assert.equal(out[3]!.status, "working");
-	const [kept] = seenOf(net, { lookup: (key) => ({ pane: `p${key}` }), loops: (_, keeps) => !keeps, bridgeOf: () => ({ id: "bM", reload: true, running: 3, sb: { version: "1.0.0", start: "startup", keeps: true } }) });
+	const [kept] = seenOf(net, { lookup: (key) => ({ pane: `p${key}` }), loops: () => true, bridgeOf: () => ({ id: "bM", reload: true, running: 3, sb: { version: "1.0.0", start: "startup", keeps: true } }) });
 	assert.deepEqual([kept!.monitors, kept!.loops], [0, false], "a session whose monitors go on over a reload has none that hold it");
 });
 
@@ -227,6 +228,17 @@ test("a typed reload whose Enter failed says `/reload` was left in the editor; o
 	const { pass } = await p.start({ starter: { kind: "boss" } });
 	await p.step();
 	assert.deepEqual(p.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "typing failed: Enter was not pressed, so `/reload` is left in its editor: herdr timed out"]]);
+});
+
+test("a pending delayed wake survives only on a monitor that keeps its clocks", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-reload-")), now = new Date(2026, 11, 28, 9, 1).getTime();
+	const loop = { id: "wake", status: "active", trigger: { type: "cron", schedule: "0 9 * * *" }, recurring: true, expiresAt: now + 86_400_000 };
+	writeFileSync(join(dir, "loops-main.json"), JSON.stringify({ loops: [loop] }));
+	// The 09:00 wake fires at 09:02:38.760. Re-arming at 09:01 would miss it even though the pass ends at 09:02.
+	const pass = { deadline: now + 60_000, keeps: false, monitors: 0 };
+	assert.equal(armedLoop(dir, "main", now, pass), true);
+	assert.equal(armedLoop(dir, "main", now - 120_000, pass), true, "protect the next minute too");
+	assert.equal(armedLoop(dir, "main", now, { ...pass, keeps: true, deadline: Infinity }), false);
 });
 
 test("the net's train and integrator and all current acceptance holders stay out unless named; a distant cron can reload", async t => {

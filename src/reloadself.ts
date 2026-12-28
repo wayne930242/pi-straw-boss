@@ -82,7 +82,7 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		if (!a.armed) {
 			const kept = keeps();
 			if (f.monitors > 0 && !kept) return { accepted: false, reason: "monitor" };
-			if (loops(a.deadline, kept, f.monitors)) return { accepted: false, reason: "loop" };
+			if (!kept && loops(a.deadline, kept, f.monitors)) return { accepted: false, reason: "loop" };
 		}
 		if ((await kids().catch(() => 1)) > 0 || blocked()) return { accepted: false, reason: blocked() ?? 'subagents' };
 		try {

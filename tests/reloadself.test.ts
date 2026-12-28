@@ -30,7 +30,7 @@ function world({ kids = 0, loops = false, refusal = undefined as string | undefi
 	const kit = { pi, cfg: { version: "1.0.0", now: () => w.t }, s: { isTower }, guiDir, me: () => "sess-1", tell: (text: string) => notices.push(text) } as unknown as Kit;
 	const make = (version = "1.0.0") => {
 		(kit.cfg as { version: string }).version = version;
-		const self = createReloadSelf(kit, { subagents: async () => kids, loops: (_, kept) => loops && !kept, refusal: () => refusal, changed: () => void w.changed++ });
+		const self = createReloadSelf(kit, { subagents: async () => kids, loops: () => loops, refusal: () => refusal, changed: () => void w.changed++ });
 		self.register();
 		return self;
 	};

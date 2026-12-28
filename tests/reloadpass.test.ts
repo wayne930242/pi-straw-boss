@@ -79,7 +79,7 @@ test("a restarted pass refuses different options without changing targets; ident
 	await settle(passes);
 	passes.stop();
 	const again = make();
-	for (const change of [{ stale: true }, { armed: true }, { why: "install" }, { deadlineMs: MIN }, { sessions: ["api"] }, { except: ["api"] }, { settingsSessions: ["busy"] }]) {
+	for (const change of [{ stale: true }, { armed: true }, { why: "install" }, { deadlineMs: MIN }, { sessions: ["api"] }, { except: ["api"] }]) {
 		await assert.rejects(again.start({ ...ask, ...change }), /r1.*reload status r1.*reload cancel r1/);
 	}
 	const joined = await again.start({ ...ask, sessions: ["missing", "busy"] });
@@ -106,6 +106,14 @@ test("only an explicit join reloads completed sessions still on the old version,
 	assert.equal((await again.start({ starter: boss })).added, 0);
 	assert.deepEqual(asked().sort(), ["api", "web"]);
 	assert.equal(again.status()?.deadline, pass.deadline);
+});
+
+test("a manual pass saved before selectors were persisted keeps its named integrator", async () => {
+	const { w, make, asked } = world([unit("driver", { duty: "integrator" })]);
+	writeFileSync(join(w.dir, "r1.json"), JSON.stringify({ id: "r1", starter: boss, started: w.t, deadline: w.t + MIN, armed: false, stale: false,
+		targets: [{ session: "driver", name: "driver", state: "waiting" }] }));
+	await settle(make());
+	assert.deepEqual(asked(), ["driver"]);
 });
 
 test("a legacy automatic pass remains readable but cannot reload a session or discover another one", async () => {

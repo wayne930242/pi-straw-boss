@@ -16,7 +16,7 @@ import { createWords, piWords, type RunWords } from "./words.ts";
 
 interface Options {
 	env: NodeJS.ProcessEnv; stateDir: string; sessions(): Promise<Session[]>;
-	reloads(): Pick<ReloadPasses, "look" | "start"> | undefined;
+	reloads(): Pick<ReloadPasses, "look" | "start" | "status"> | undefined;
 	registry?: Registry; runWords?: RunWords; notes?: typeof releaseNotes;
 }
 const fields: Record<ToolboxRequest["op"], string[]> = {
@@ -65,7 +65,15 @@ export function createToolbox(o: Options) {
 		const pending = seen.filter(s => old.has(s.session));
 		const agents = pending.map(s => ({ name: s.name, busy: !["idle", "done"].includes(s.status) || !!s.subagents || !!s.monitors || s.loops }));
 		if (changed || !pending.length) pass = undefined;
-		if (reload && pending.length) pass = (await passes.start({ starter: { kind: "boss" }, settingsSessions: pending.map(s => s.session), why: "Toolbox settings" })).pass.id;
+		if (reload && pending.length) {
+			try {
+				pass = (await passes.start({ starter: { kind: "boss" }, settingsSessions: pending.map(s => s.session), why: "Toolbox settings" })).pass.id;
+			} catch (error) {
+				const current = passes.status();
+				if (!current || current.ended) throw error;
+				throw new ToolboxFailure(409, "refused", `reload ${current.id}: ${(error as Error).message}`);
+			}
+		}
 		const busy = agents.filter(a => a.busy).length;
 		lastQuestion = { agents, idle: agents.length - busy, busy, pass };
 		return lastQuestion;
