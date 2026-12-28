@@ -43,7 +43,7 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 	const dir = dirname(input.dir);
 	if (args.only === "waits" || typeof args.wait === "string") {
 		const board = await readBoard({ ...input, only: "waits", ...(typeof args.wait === "string" && { wait: args.wait }) }), ours = typeof args.wait !== "string" && input.device === undefined && input.scope !== "remote" && !input.link.remoteScope();
-		const away = ours && awaySection(dir, input.now, new Set(input.net.sessions.map(s => s.id)), { name: term(args, "name"), repo: term(args, "repo") });
+		const away = ours && awaySection(dir, input.now, new Set(input.net.sessions.map(s => s.id)), { name: term(args, "name"), repo: term(args, "repo") }, !!(input.readerTower || input.head));
 		return json(away ? { ...board, away } : board);
 	}
 	const only = args.only, peer = input.device !== undefined || input.scope === "remote";

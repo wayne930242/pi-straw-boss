@@ -172,6 +172,16 @@ test('a red device: the wake is kept and says that it waits for room', () => {
 	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
 });
 
+test('a plain main learns that a reopening failed, never the path of its file or folder, at any level; its tower learns why', async () => {
+	world = new World(); const w = store(world.stateDir), tower = world.tower('tower-a', 'wA:t9', 'wA:p9'); await tower.start();
+	const main = world.agent({ id: 'asking-main', name: 'asking', pane: 'wA:p1', tab: 'wA:t1', ui: true }); await main.start(); await main.call('boss_promote');
+	const { file } = w.park(1, { failed: 'session file: its working folder (/x/secret) is outside the checkout' }); w.park(2, { failed: 'No tower serves workspace wA' });
+	const read = async (from: typeof main, args: object) => JSON.stringify((await from.tool('board_read', { scope: 'local', ...args })).details);
+	for (const args of [{}, { level: 'query', name: 'main' }, { level: 'detail', name: 'main 1' }, { only: 'waits' }, { only: 'waits', name: 'main' }]) {
+		const text = await read(main, args); assert.match(text, /main 1/); assert.match(text, /its tower or the boss can say why/); assert.ok(!text.includes(file) && !text.includes('/x/secret'), JSON.stringify(args));
+	}
+	assert.match(await read(main, { only: 'waits' }), /No tower serves workspace wA/); assert.match(await read(tower, { only: 'waits' }), /\/x\/secret/); assert.ok((await read(tower, { level: 'query', name: 'main' })).includes(file));
+});
 test('a time that has passed is overdue, never still "until": inside the fold at first, outside it after fifteen minutes', () => {
 	const w = store(), one = w.park(1), due = at + 2 * HOUR + 60_000; w.park(2, { until: at + 9 * HOUR });
 	const board = (now: number) => boardCommand({ dir: join(w.dir, 'board'), now, net: { sessions: [], ps: [] } });
