@@ -99,6 +99,7 @@ const only = <T>(list: readonly T[]) => (list.length === 1 ? list[0] : undefined
 /** What a wait names, in words: the agent, the pool item, the ticket or the train behind its first link, or its own text. A link nobody here can name gives nothing, never its code. */
 export function named(text: string, { units, items = [] }: Names): Named {
 	const [, kind, ref] = /^(todo|item|ticket|train|release|car|monitor|loop):(\S+)/.exec(text.trim()) ?? [], unit = (u?: Names["units"][number]): Named => (u ? { who: u.name, key: u.key } : {});
+	if (text.trim() === "timer") return {}; // a wait for its `until` alone
 	if (!kind || !ref) return { who: text.trim(), ...((u) => (u ? { key: u.key } : {}))(only(units.filter((u) => u.name === text.trim()))) };
 	if (kind === "todo") return unit(only(units.filter((u) => (ref.includes("#") ? u.key.startsWith(ref.split("#")[0]!) : u.doing === ref))));
 	if (kind === "item") return ((i) => (i ? { who: i.subject } : {}))(items.find((i) => i.id === ref));

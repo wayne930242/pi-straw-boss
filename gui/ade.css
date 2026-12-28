@@ -41,6 +41,7 @@ html[data-mode="ade"] .ade-go::after { content: ""; position: absolute; inset: 0
 html[data-mode="ade"] .ade-row:is([data-word="idle"], [data-word="done"], [data-word="term"], [data-word="unknown"]) > .ade-go { color: var(--dim); }
 html[data-mode="ade"] .ade-line { grid-area: 1 / 4; display: flex; min-width: 0; max-width: 140px; margin-left: 10px; color: var(--dim); font: 12px var(--sans); white-space: nowrap; }
 html[data-mode="ade"] .ade-word { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
+html[data-mode="ade"] :is(.ade-rows .ade-row:not([data-kind="project"]), .ade-top .ade-row[data-sub]) .ade-word:not(:empty) { padding: 0 7px; border-radius: 9px; background: color-mix(in srgb, var(--ade-state) 16%, transparent); color: var(--text); line-height: 18px; font-variant-numeric: tabular-nums; }
 html[data-mode="ade"] .ade-kids { flex: none; order: -1; font-variant-numeric: tabular-nums; }
 html[data-mode="ade"] .ade-kids:not(:empty) { margin-right: 8px; }
 html[data-mode="ade"] .ade-time { display: none; }
