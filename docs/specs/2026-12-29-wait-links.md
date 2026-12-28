@@ -31,3 +31,53 @@ The case that showed it: a todo its predecessor had completed kept a successor w
 ## 4. The number
 
 `named` in a main's capacity file, `wordWaits` in `board_read`. Zero means the rule holds.
+
+## 5. When a wait can no longer be met
+
+The rule: the holder is told once, with the reason and what is possible (another link, take the work, delete the todo).
+Such a wait never counts as reached and never opens work by itself.
+"Not known now" (a busy store, a file that does not read, a link two things share) is not "cannot be met": nothing is said, or that the link is ambiguous.
+
+| Link | How it ends without success | What sb concludes | Told, and when |
+|---|---|---|---|
+| `todo:` | deleted, never completed | `dropped`: deleted, not done | the waiter, at the next look (one minute) |
+| `todo:` | completed, then deleted to clear the list | reached | as any landing |
+| `todo:` | completed in the list of a main that quit, handed over or is parked | reached, from the list itself | as any landing |
+| `todo:` | handed over to a car that came back, its main gone | `returned` | the waiter, at the next look |
+| `todo:` | open on the list of a closed main | cannot end | the waiter, after 1 hour |
+| `todo:` | on no list, and every list was read | cannot end | the waiter, after 1 hour |
+| `todo:` | on no list, and one list did not read | not known now | nobody |
+| `car:` | returned or dropped | `returned`, `dropped` | the waiter, at the next look |
+| `car:` | never sent here, and every folder was read | cannot end | the waiter, after 24 hours |
+| `train:` | ended and landed nothing | `dropped` | the waiter, at the next look |
+| `train:` | ended without the one car the waiter needs | reached: a train link stands for the train | the waiter; `car:` is the link for one car |
+| `train:` | no such code here | cannot end | the waiter, after 24 hours |
+| `ticket:` | canceled, or closed as a duplicate | `dropped`: not done | the waiter, at the next look |
+| `ticket:` | no record on this computer | cannot be seen here | the waiter, after 24 hours |
+| `release:` | skipped, a later version went out | reached: a later release of the same app and environment carries it | as any landing |
+| `release:` | app and environment never recorded | cannot end | the waiter, after 24 hours |
+| `item:` | dropped | `dropped`: not done | the waiter, at the next look |
+| `item:` | in no pool here | cannot end | the waiter, after 24 hours |
+| `wait:` | withdrawn or expired | as before (`linkwaits.ts`) | the waiter |
+| `monitor:` | timed out, stopped or lost | pi-todo-monitor's own notice | its session, at once |
+| `loop:` | expired or deleted | over | its session, in the notice about todos to settle |
+| any | the owner handed over | the reminder follows to the successor | the successor |
+| any | the owner is parked, closed or gone | the reminder goes to the tower | the tower, from 15 minutes on |
+
+The delays leave time for what is only on its way: a slip not yet sent, a list between two sessions.
+The clock starts at the first look that finds nothing and starts anew when the target turns up.
+
+**After the third reminder** (15 minutes, then daily): 24 hours later one notice to the waiter and one to its project's lead, or to the tower when there is none.
+Without a known owner nobody can be reminded, so both come when the wait is three days and 15 minutes old.
+
+## 6. Circles
+
+A todo needs everything it waits for, so one link in a circle holds it, whatever its other links do.
+The graph (`src/pool/waitcircle.ts`) has the open todos of every main's capacity file and the open pool items. Its edges are `waitsOn` links and `blockedBy`; a claimed item leads to its holder's todo.
+
+- **At the write** the ledger guard refuses what closes a circle and names it. Only what the call wrote is judged.
+- **At the look**, once a minute, the server finds circles from two writes at once, or from before this rule. Each main in one is told once.
+- **Who cuts**: the main whose wait was set last, since that wait closed the circle; of two set together, the later key. All are told the same name, so neither do both wait for the other nor both cut.
+- **A date** beside a link in the circle loosens it then. The notice says so and is sent all the same.
+- **Cars.** A car on its way lands whether or not its todo is open, so it is no edge. A car that came back needs its todo again and is one.
+- **Resource lines are outside the graph.** The holder of a turn taken with `turn start` can wait on a todo whose main waits in the same line, and sb does not see that as a circle. It does not stay silent: the holder is asked at its cap, and the tower is told five minutes later (`src/server/linewatch.ts`). `turn run` ends with its command.
