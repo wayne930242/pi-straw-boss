@@ -14,12 +14,13 @@ test("both command references and guides cover the opt-in core trial", () => {
 	for (const language of ["", "zh-tw/"]) {
 		const dir = `site/src/content/docs/${language}`;
 		const reference = readFileSync(`${dir}reference/commands.md`, "utf8");
-		for (const action of ["on", "on all", "off", "off all", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
+		for (const action of ["on", "on all", "off", "off all", "move", "show", "attach", "install"]) assert.ok(reference.includes(`/boss core ${action}`), action);
 		const guide = readFileSync(`${dir}guide/core.md`, "utf8");
 		assert.match(guide, /(?:updat.*Herdr|Herdr.*更新).*\/boss core show/);
+		assert.match(guide, /\/boss core move/); assert.match(guide, /(?:5 minutes|5 分鐘)/);
 		assert.match(guide, /newAgents/); assert.match(guide, /subagent_cancel.*subagent_resume/);
 	}
-	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents/);
+	assert.match(readFileSync("docs/how-it-works.md", "utf8"), /newAgents[\s\S]*\/boss core move/);
 });
 
 async function setup(t: TestContext, locale = "en") {

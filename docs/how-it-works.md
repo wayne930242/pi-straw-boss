@@ -2337,14 +2337,28 @@ Only a request known not to have left sb can fall back to Herdr, and only for a 
 A main keeps its host across a park or revive.
 Core restores a crashed main from its resume command; if core stops retrying, `boss_revive_main` requests `restore` in place.
 After an automatic restart the tower hears once, and a main interrupted mid-turn gets one reminder after it takes its role back.
-When the tower requested the restore, the handoff takes the place of that reminder.
+When the tower requested the restore, a delivered handoff takes the place of that reminder.
+If delivery fails, the main gets its own reminder.
 A main that stopped before its first message has no conversation to resume.
 
 The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
-The core row keeps the viewing pane id so a sweep or a request to show it can renew a lost mark.
+The core row keeps the viewing terminal id so a sweep or a request to show it can renew a lost mark without mistaking a reused pane id for the old view.
 Closing the tab does not end the main, and only `/boss core show` brings the view back.
 `/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.
 `/boss core off` leaves existing agents alone.
+
+`/boss core move [id]` moves a running main between Herdr and core without changing the project setting.
+The sb server checks the main's own editor, queue, open questions, child agents, monitors and loops, including those that survive a reload.
+Under the conversation's revive lock it verifies the file and process against the broker and both hosts, then records `moving` in the role record.
+It sends SIGTERM to a Herdr pi or `end` to core, waits up to 15 seconds for the process and broker entry to disappear, then checks both hosts again.
+It records the new pane before launching pi on the original file and checks that the same conversation joined as main.
+A successful move does not count as a revive.
+Only the old Herdr terminal with a lone shell in an unsplit tab is closed.
+
+After a restart the server checks for a pending launch before trying the original host again.
+An uncertain launch never authorizes a second copy.
+After 5 minutes the move stops suppressing the usual death check.
+A receipt in `core-notices/` identifies a core row that must be ended again if power loss undoes `end` after the move to Herdr.
 
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
 

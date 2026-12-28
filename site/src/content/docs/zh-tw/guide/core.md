@@ -25,11 +25,27 @@ description: 關掉 Herdr 分頁後，讓主 agent 繼續執行。
    要用別的終端機查看，請複製 `/boss core attach <編號>` 列出的指令。
 4. 執行 `/boss core off`，之後這個專案新開的主 agent 就會回到 Herdr。
    復原或喚醒時，主 agent 仍在原來的地方執行。
-   試用版還不能把現有 agent 移到另一邊。
 
 要一次切換所有專案，請執行 `/boss core on all` 或 `/boss core off all`。
 這兩個指令會把 `config.json` 的 `core.newAgents` 分別設為 `"core"` 或 `"herdr"`，並清空例外清單 `core.exceptProjects`。
 之後仍可單獨切換個別專案。
+
+## 把主 agent 搬回 Herdr 或移到核心
+
+在閒置的主 agent 裡執行 `/boss core move`，就能把他移到另一邊。
+從別的分頁操作時，請用 `/boss core move <編號>`，填入對話編號、窗格編號或 `/boss core` 列出的核心編號。
+移動一位主 agent 不會改變新主 agent 的預設位置。
+兩邊都要在執行，對話也要已經存檔。
+請先清空輸入欄、回答還沒答的問題、等排隊的訊息和派出的 agent 處理完，再停止監看與循環工作。
+已停放的主 agent 要先喚醒才能移動。
+工作 agent、合併火車和塔台不能移動。
+
+sb 伺服器會結束原本的程序，在新窗格開啟同一段對話，保留角色、主題、待辦和等待事項。
+移到核心時會自動開啟檢視分頁，搬回 Herdr 時會關掉這個分頁。
+如果在另一邊開啟失敗，sb 會先確認沒有其他程序在執行這段對話，才回原處重開。
+如果結果還不確定，請先查看 Herdr 和 `/boss core`，不要重開對話。
+伺服器重啟後會先檢查兩邊的狀態，再繼續移動。
+超過 5 分鐘後，塔台會照常檢查主 agent 是否中斷。
 
 ## 看不到主 agent 時
 

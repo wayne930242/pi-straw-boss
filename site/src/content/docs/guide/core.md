@@ -25,11 +25,27 @@ You still need Herdr for workspaces, towers and trains.
    For a separate terminal, copy the command from `/boss core attach <id>`.
 4. Run `/boss core off` to open future mains in this project in Herdr again.
    A revived or woken main stays on its original host.
-   This trial cannot move an existing agent between hosts.
 
 To switch all projects at once, use `/boss core on all` or `/boss core off all`.
 These commands set `core.newAgents` in `config.json` to `"core"` or `"herdr"` and clear the list of exceptions (`core.exceptProjects`).
 You can still switch individual projects afterward.
+
+## Move a main back to Herdr or into core
+
+Run `/boss core move` in an idle main to switch hosts.
+From another tab, use `/boss core move <id>` with the conversation id, pane id or core id shown by `/boss core`.
+Moving one main does not change the default for new mains.
+Both hosts must be running, and the conversation must already be saved.
+Clear the editor, answer any open question, wait for queued messages and child agents to finish, and stop active monitors and loops first.
+A parked main must wake before it can move.
+Workers, trains and towers stay put.
+
+The sb server stops the old process and opens the same conversation in a new pane with its role, topic, todos and waits intact.
+A main moving into core gets a viewing tab; moving out closes that view.
+If the destination fails, sb tries the original host once it knows no copy is running.
+If the result is uncertain, check Herdr and `/boss core` before reopening the conversation.
+After a server restart, sb checks both hosts before it continues a move.
+After 5 minutes the move no longer delays the tower's usual check for a missing main.
 
 ## If a main does not appear
 

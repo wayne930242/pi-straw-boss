@@ -156,6 +156,7 @@ The GUI's Memory panel does the same as `/boss memory`. See [Tower memory](/pi-s
 | `/boss core` · `/boss core status` | Check the [core trial](/pi-straw-boss/docs/guide/core/) (off by default), version, running agents and attach commands. |
 | `/boss core on` · `/boss core off` | Open new mains in core or Herdr for this project, including its worktrees. Existing agents stay put. |
 | `/boss core on all` · `/boss core off all` | Set the host for all projects and clear project exceptions. |
+| `/boss core move [id]` | Move this idle main, or the one named by conversation, pane or core id, between Herdr and core. The same conversation reopens in a new pane. |
 | `/boss core show [id]` | Open or focus a Herdr view of a core main. Closing the view leaves the main running. |
 | `/boss core attach [id]` | Print the command for viewing the main from a terminal. |
 | `/boss core install` | Ask before running `sbcore install` on this Mac. |

@@ -158,6 +158,7 @@ GUI 的記憶面板做的和 `/boss memory` 一樣。見[塔台記憶](/pi-straw
 | `/boss core` · `/boss core status` | 查看[核心試用](/pi-straw-boss/docs/zh-tw/guide/core/)（預設關閉）的適用範圍、版本、執行中的 agent 數和連線指令。 |
 | `/boss core on` · `/boss core off` | 讓這個專案（含工作樹）的新主 agent 在核心或 Herdr 開啟。現有 agent 留在原處。 |
 | `/boss core on all` · `/boss core off all` | 一次設定所有專案，清除個別專案的例外設定。 |
+| `/boss core move [編號]` | 在 Herdr 和核心之間移動閒置的主 agent，在新窗格繼續原對話。省略編號就移動目前的主 agent，也可以指定對話、窗格或核心編號。 |
 | `/boss core show [編號]` | 開啟或切換到 Herdr 的檢視分頁。關掉分頁後，主 agent 會繼續執行。 |
 | `/boss core attach [編號]` | 列出從終端機查看主 agent 的完整指令。 |
 | `/boss core install` | 確認後在這台 Mac 執行 `sbcore install`。 |
