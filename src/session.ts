@@ -354,7 +354,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	};
 	pi.on("session_start", async (event, ctx) => {
 		// pi awaits runmode's session_start before this handler.
-		if (runMode.mode !== "normal") return;
+		if (runMode.mode !== "normal" || s.displaced) return;
 		await begin(event, ctx);
 	});
 
@@ -433,7 +433,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	registerCarOff(pi, () => role() === "main" && !runMode.active() && !mainDuty.integrationOn()); // a car slip that reaches a main with integration off: how to answer it (carslip.ts)
 	pi.on("session_shutdown", async (event, ctx) => {
 		// Runs and unjoined panes belong to the server, including at shutdown (RV7-F002).
-		if (runMode.mode !== "normal") return;
+		if (runMode.mode !== "normal" || s.displaced) return;
 		started = undefined; // invalidate the old start before the first await, even on a same-file reload
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		const self = (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(); // pi-intercom has taken its id back by now

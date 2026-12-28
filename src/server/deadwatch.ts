@@ -3,6 +3,7 @@ import { listGate, partial } from "../sbcore/client.ts";
 import { paneId } from "../sbcore/ids.ts";
 import { keepViews } from "../sbcore/view.ts";
 import { tellOnce } from "../sbcore/recovery.ts";
+import { displaced } from "../sbcore/moved.ts";
 import { checkParked, parkChecks, type ParkingHost } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
@@ -53,6 +54,10 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				if (list && !partial(list)) present = new Set(list.sessions.filter(s => s.state !== "ended").map(s => paneId(s.id)));
 				if (list && !partial(list) && d.run.herdr) await keepViews(d.run.herdr, list.sessions).catch(e => d.log("core-view-failed", { why: e.message }));
 				if (list && !partial(list)) for (const row of list.sessions) {
+					if (displaced(d.stateDir, core.home, row)) {
+						await core.request({ op: "end", id: row.id }).catch(e => d.log("move-end-failed", { why: e.message }));
+						continue;
+					}
 					const ws = row.labels.group;
 					if (!ws || !served.some(s => s.workspace === ws) || row.on_loss !== "restore") continue;
 					if (row.state === "stuck" && !row.resume) early.add(paneId(row.id));

@@ -4,6 +4,7 @@ import { fileRefusal, idOfName, ReviveBusy, sessionHeader, sessionNotes, takeLoc
 import { loadRecord, recordPath, roleFiles, type Moving, type RoleRecord } from "../roles.ts";
 import { sameSession } from "../sbcore/facts.ts";
 import { inCore } from "../sbcore/ids.ts";
+import { leftCore } from "../sbcore/moved.ts";
 import { tabLabel } from "../tablabel.ts";
 import { processReader } from "../terminal/herdr-processes.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
@@ -120,6 +121,7 @@ async function resume(d: MoveDeps, file: string, m: Moving, cwd: string) {
 			await alone();
 			const core = m.back ? inCore(m.from) : m.to === "core";
 			try {
+				if (!core && inCore(m.from)) leftCore(d.stateDir, run.core!.home, m.terminal, id, file, m.at);
 				const tab = await createTab(core ? run : run.herdr!, r.workspace, cwd, ["STRAW_BOSS_ROLE=main"], name && tabLabel(name), core ? id : undefined);
 				pane = tab.paneId;
 				const before = await alone(), shell = before.ps.find(p => p.pane_id === pane);

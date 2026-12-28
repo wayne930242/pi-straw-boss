@@ -43,6 +43,7 @@ import { readPolicy } from './link/policy.ts';
 import { linkSetUp, registerJobTool, viaServer } from "./link/jobtool.ts";
 
 import { partial } from "./sbcore/client.ts";
+import { displaced, moveReceipt } from "./sbcore/moved.ts";
 import { tellOnce } from "./sbcore/recovery.ts";
 
 const NUDGE_MS = 15_000;
@@ -73,11 +74,13 @@ export function registerPane(kit: Kit, parent?: Parent) {
 			const previous = stop(), mine = generation;
 			await previous;
 			if (ctx.mode !== "tui" || mine !== generation) return;
+			// Do not label, join, or deliver a turn to a restored copy while its owner is being verified.
+			s.displaced = moveReceipt(guiDir, core.home, id);
 			const file = ctx.sessionManager.getSessionFile() ?? null;
 			// The role and the launch can arrive in either order if the first list failed.
 			let delay = 1000, rearm: string | undefined, notify: (() => void) | undefined;
 			s.coreMainReady = extra => { rearm = extra; notify?.(); };
-			const label = async () => {
+			const label = async (): Promise<void> => {
 				try {
 					const list = await core.list(1000);
 					if (partial(list)) throw new Error("incomplete core list");
@@ -85,6 +88,10 @@ export function registerPane(kit: Kit, parent?: Parent) {
 					if (mine !== generation || row?.ending || row?.state === "ended") return;
 					if (row?.state !== "running" || !row.pid) throw new Error("launch not yet visible");
 					if (row.pid !== process.pid || basename(row.argv[0]!) !== "pi") return;
+					if (s.displaced && displaced(guiDir, core.home, row)) {
+						await core.request({ op: "end", id }); return;
+					}
+					s.displaced = false;
 					notify = () => {
 						clearTimeout(retryNotice);
 						if (mine !== generation) return;
@@ -98,6 +105,12 @@ export function registerPane(kit: Kit, parent?: Parent) {
 					await core.request({ op: "label", id, set: { file } });
 				} catch (error) {
 					if (mine !== generation) return;
+					if (s.displaced) {
+						await cfg.sleep(delay);
+						delay = Math.min(30_000, delay * 2);
+						if (mine === generation) return label();
+						return;
+					}
 					if (delay === 1000) kit.tell(`Retrying the session file label in core: ${(error as Error).message}`, "warning");
 					timer = setTimeout(() => { writing = label(); }, delay).unref();
 					delay = Math.min(30_000, delay * 2);

@@ -9,6 +9,7 @@ import * as moves from "../src/server/movehost.ts";
 import { moveHost, type MoveDeps } from "../src/server/movehost.ts";
 import { fixture } from "./core-contract.ts";
 import { fakeCore } from "./fake-core.ts";
+import { World } from "./fakes.ts";
 
 const id = "a1b2c3d4-0000-4000-8000-00000000d1ad", source = "wA:p1";
 async function world(t: TestContext) {
@@ -62,6 +63,19 @@ test("one idle main there and back, without a revive or any change to the conver
 	}
 	assert.deepEqual(f.signals, [1000]); assert.deepEqual(f.h.closed, [source]);
 	assert.equal([...f.server.rows.values()][0]?.state, "ended");
+});
+
+test("a power loss that undoes end cannot let the old core main join or replace its Herdr successor", async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	const { pane } = await moveHost(f.d, id), original = await f.row(pane);
+	const old = structuredClone(original), result = await moveHost(f.d, id);
+	old.pid = process.pid; old.started++; old.life.restored = true; old.life.losses.push(1);
+	f.server.rows.set(old.id, old);
+	const agent = w.agent({ id, pane: "nowhere", outsideHerdr: true, env: { SBCORE_HOME: f.cwd, SBCORE_ID: old.id }, deps: { stateDir: f.cwd, server: null } });
+	agent.file = f.file; agent.terminalEditor(); await agent.fire("session_start", { reason: "startup" });
+	assert.equal(f.server.rows.get(old.id)?.state, "ended");
+	assert.equal(agent.sent.length, 0); assert.equal(f.read().pane, result.pane);
+	assert.equal(f.peers.length, 1); assert.equal(f.peers[0]?.herdrLocation?.paneId, result.pane);
 });
 
 for (const cut of ["before end", "after end", "reserved", "started", "joined"]) test(`restart: ${cut}`, async t => {

@@ -109,6 +109,7 @@ export interface State {
 	file: string | undefined;
 	restored: boolean;
 	coreMainReady?(rearm: string): void;
+	displaced?: boolean;
 	/** Claims, refreshes, and guard checks run one at a time through this chain. */
 	queue: Promise<void>;
 	/** Set while this session holds the tower role. */
