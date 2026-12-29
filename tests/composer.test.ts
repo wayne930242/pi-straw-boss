@@ -183,6 +183,15 @@ test("a tower's empty box: held, ally, a live conversation (not ending), else th
 	assert.equal(placeholderOf({ ...unit, conversation: true, allyLive: true }), m.placeholder_ally());
 	assert.equal(placeholderOf({ ...unit, eventRun: true }), m.placeholder_event_run());
 	assert.equal(placeholderOf({ ...unit, wakes: false }), m.placeholder({ name: "tower" }));
+	const named = { ...unit, wakes: false, name: "main · billing" }, g = globalThis as { document?: unknown }, was = g.document;
+	try {
+		g.document = { documentElement: { dataset: { mode: "ade" } } };
+		assert.equal(placeholderOf(named), m.placeholder({ name: "billing" }), "ADE names it as its header does");
+		g.document = { documentElement: { dataset: {} } };
+		assert.equal(placeholderOf(named), m.placeholder({ name: "main · billing" }));
+	} finally {
+		g.document = was;
+	}
 	const svc = { state: "running", run: {}, allyRuns: [] as unknown[] };
 	assert.equal(wakeOf({ ...svc, conversation: {} }).conversation, true);
 	assert.equal(wakeOf({ ...svc, conversation: { closing: true } }).conversation, false, "a closing conversation is not continued");
