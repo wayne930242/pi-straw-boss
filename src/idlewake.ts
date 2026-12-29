@@ -13,7 +13,7 @@ export const ARM_MESSAGE = "straw-boss-arm", ARM_IDLE_MS = 2 * 3600_000;
 
 /** The idle clock of one main: when its last turn settled, and whether this idle period had its wake (or the boss's no). */
 export function idleClock(now: () => number, idleMs: number) {
-	let since: number | undefined = now(), busy = false, nudged: boolean | "early" = false, nudgeTurn = false, settled = false;
+	let since: number | undefined = now(), ended: number | undefined, busy = false, nudged: boolean | "early" = false, nudgeTurn = false;
 	return {
 		/** A turn starts: one the wake did not start is new work, and opens a new idle period. */
 		start() {
@@ -22,9 +22,11 @@ export function idleClock(now: () => number, idleMs: number) {
 			else nudged = false;
 		},
 		/** The turn and its follow-ups ended: idle from now. */
-		settle() { busy = false; since = now(); settled = true; },
+		settle() { busy = false; ended = since = now(); },
+		/** A queue resets ordinary idle time, not the end of the turn ADE will judge once the queue clears. */
+		queued() { since = now(); },
 		/** On a resume the server knows the last turn end. Once we have seen a turn, check our clock too. */
-		early(ms: number) { return !busy && !nudged && (!settled || now() - (since ?? now()) >= ms); },
+		early(ms: number) { return !busy && !nudged && (ended === undefined || now() - ended >= ms); },
 		/** Whether a wake is due. `away` (auto mode) stops the clock; it starts again when the boss is back. */
 		due(away: boolean): boolean {
 			if (away) return (since = undefined), false;
@@ -79,7 +81,7 @@ export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], 
 			if (!w || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			const due = () => w.clock.due(!w.underAuto && s.autoOn()), early = () => w.early && !s.autoOn() && w.clock.early(w.early.after);
 			if (!due() && !early()) return;
-			if (waitsInQueue(guiDir, me(), s.file, cfg.now())) { if (due()) w.clock.settle(); return; }
+			if (waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.queued();
 			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
 			const c = ctx, message = early() ? await w.early!.check() : undefined;
 			if (message === false || (!message && (!due() || !(await w.ready(c))))) return;
