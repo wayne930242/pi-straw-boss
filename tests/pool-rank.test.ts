@@ -1,3 +1,4 @@
+import { changeRules } from "../src/server/ruleops.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -358,4 +359,12 @@ for (const failure of ["reject", "wrong ticket", "uncertain", "write", "import"]
 		assert.equal(a.store.get(uid)?.local.holder?.kind, "user");
 	} else assert.equal(a.m.emitted.some(([name]) => name === "todo:import"), false);
 	if (failure !== "write" && existsSync(moves)) assert.ok(readdirSync(moves).length <= 1);
+});
+
+test("a rule of the boss against starting work refuses the claim of a ticket record before its tracker is asked", async t => {
+	const a = await rig(t), uid = a.ticket();
+	a.start();
+	changeRules(a.dir, f => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不派工", means: "先不派工", acts: ["work.start"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	assert.match(text(await a.claim(uid)), /R1 「先不派工」/);
+	assert.deepEqual([a.events, a.taken()], [[], false]);
 });

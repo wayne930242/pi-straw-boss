@@ -20,6 +20,7 @@ import { backWord, slipsOfFiles } from "../src/server/carplace.ts";
 import { whereAt } from "./where.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { topicsDir } from "../src/topic.ts";
+import { changeRules } from "../src/server/ruleops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): an item is offered once to one idle main whose topic covers its own targets, then after 30 minutes or a decline to the next; an item with no
@@ -787,4 +788,16 @@ test("RV-F008: a pool whose migration is busy is logged once, not every minute",
 	await watch.tick(w.facts, w.caps);
 	assert.equal(logs.filter((e) => e === "pool-migrate-busy").length, 1, logs.join(","));
 	rmSync(lock, { recursive: true });
+});
+
+test("a rule of the boss against starting work holds the pool's offers until its end", async () => {
+	const w = world(); w.main("idle");
+	postItem(w.dir, { project: w.r.sb, task: w.at("Review"), by: "session:old", now: w.now() });
+	changeRules(w.dir, (f) => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不派工", means: "先不派工", acts: ["work.start"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	const tick = () => createPoolWatch(w.deps).tick(w.facts, w.caps);
+	await tick();
+	assert.equal(w.told.length, 0);
+	changeRules(w.dir, (f) => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	await tick();
+	assert.deepEqual(w.told.map((t) => t.to), ["idle"]);
 });

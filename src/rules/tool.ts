@@ -40,10 +40,10 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 				if (s.remoteOrigin || d.remote()) throw new Error("A teammate's turn does not touch the boss's rules");
 				const { action, ...args } = params, now = cfg.now();
 				if (action === "list") {
-					const { file, problem } = readRules(guiDir), cwd = ctx?.cwd ?? cfg.cwd(), at = { projects: [projectOf(cwd), ...(d.repos?.(cwd) ?? []).map(projectOf)], role: role(), sessions: [me()] };
+					const { file, odd, problem } = readRules(guiDir), cwd = ctx?.cwd ?? cfg.cwd(), at = { projects: [projectOf(cwd), ...(d.repos?.(cwd) ?? []).map(projectOf)], role: role(), sessions: [me()] };
 					const state = (r: Rule) => (r.ended ? `${r.ended.why} ${stamp(r.ended.at)}${r.ended.by ? ` by ${r.ended.by}` : ""}` : expired(r, now) ? `expired ${stamp(r.end.at!)}` : "in force");
 					const rows = file.rules.filter((r) => params.all || (inForce(r, now) && fits(guiDir, r.scope, at, true)));
-					return reply([...(problem ? [`Not readable now, the last good reading: ${problem}`] : []), ...(rows.length ? rows.map((r) => `${ruleLine(r)} (${state(r)}; ${r.about ? `asked 「${r.about}」, ` : ""}he said 「${r.quote}」 ${stamp(r.said.at)}; noted by ${r.by.name})`) : ["No rule in force for you."])].join("\n"), { ids: rows.map((r) => r.id) });
+					return reply([...(problem ? [`Not readable now, the last good reading: ${problem}`] : []), ...(rows.length ? rows.map((r) => `${ruleLine(r)} (${state(r)}; ${r.about ? `asked 「${r.about}」, ` : ""}he said 「${r.quote}」 ${stamp(r.said.at)}; noted by ${r.by.name})`) : ["No rule in force for you."]), ...(odd.length ? [`Not understood by this sb, so they stop nothing here: ${odd.join(", ")}.`] : [])].join("\n"), { ids: rows.map((r) => r.id) });
 				}
 				if (!d.ask) throw new Error("No sb server answers this session: nothing was recorded");
 				const got = await d.ask({ cmd: "rule", op: action, session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), args }, { start: "auto" });

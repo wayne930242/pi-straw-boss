@@ -1,7 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { secretShaped } from "../server/waitcard.ts";
 
 // The witness of the boss's words (docs/specs/2026-12-29-rules.md, His words): `<state dir>/said/<session>.jsonl`, one row for what he typed in the pane, answered in a dialog, or sent from a shown page, with what he
 // was answering. It is written when it happens, by the hooks below and never by a tool call's words: the server takes a rule only on a row of it. A page an agent wrote runs its own script, so its sends are no row.
@@ -15,14 +16,25 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
+/** A text without its lines that look like a secret: no rule may quote those. */
+const unsecret = (text: string) => { const kept = secretShaped(text) ? text.split("\n").filter((line) => !secretShaped(line)).join("\n") : text; return secretShaped(kept) ? "" : kept; };
+/** Takes the rows past their time out of a session's file, whose oldest row is its first. */
+function prune(file: string, now: number): void {
+	const lines = readFileSync(file, "utf8").split("\n").filter(Boolean), old = (line: string | undefined) => { try { return now - (JSON.parse(line ?? "{}") as SaidRow).at > SAID_KEEP_MS; } catch { return true; } };
+	if (!lines.length || !old(lines[0])) return;
+	try { writeFileSync(`${file}.tmp`, lines.filter((l) => !old(l)).map((l) => `${l}\n`).join(""), { mode: 0o600 });
+	renameSync(`${file}.tmp`, file); } catch { /* the next row tries again */ }
+}
 /** A row that cannot be written is no witness; it never stops what he did. */
 export function noteSaid(stateDir: string, session: string, row: Omit<SaidRow, "id">): void {
-	if (!ID.test(session) || !row.text.trim()) return;
-	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about, ...rest } = row;
+	if (!ID.test(session)) return;
+	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about: asked, ...rest } = row, text = unsecret(row.text), about = asked && unsecret(asked);
+	if (!text.trim() || (asked && !about?.trim() && secretShaped(asked))) return;
 	try {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		if (!existsSync(file)) for (const name of readdirSync(dir)) try { const f = join(dir, name); if (row.at - statSync(f).mtimeMs > SAID_KEEP_MS) unlinkSync(f); } catch { /* another session took it */ }
-		appendFileSync(file, `${JSON.stringify({ id: randomBytes(8).toString("hex"), ...rest, text: row.text.slice(0, TEXT_MAX), ...(about?.trim() ? { about: tail(about.trim()) } : {}) })}\n`, { mode: 0o600 });
+		else prune(file, row.at);
+		appendFileSync(file, `${JSON.stringify({ id: randomBytes(8).toString("hex"), ...rest, text: text.slice(0, TEXT_MAX), ...(about?.trim() ? { about: tail(about.trim()) } : {}) })}\n`, { mode: 0o600 });
 	} catch { /* no row, no rule on these words */ }
 }
 /** The end of a long paragraph is where its question stands. */

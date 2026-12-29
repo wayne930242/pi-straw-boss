@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { dialogAnswers, formAnswers, lastParagraph } from "../src/rules/said.ts";
+import { dialogAnswers, formAnswers, lastParagraph, noteSaid, readSaid, saidDir } from "../src/rules/said.ts";
 import { changeRules, ruleReply } from "../src/server/ruleops.ts";
 import { slotOf } from "../src/server/record.ts";
 import { ASKED, RuleWorld, YES } from "./rules-world.ts";
@@ -55,6 +55,8 @@ test("a child, a chatter, a teammate's turn and a card the night rule decided re
 	const asks = join(w.stateDir, "asks"), card = (extra: object) => writeFileSync(join(asks, `${"a".repeat(32)}.json`), JSON.stringify({ v: 1, id: "a".repeat(32), n: 1, kind: "need", asker: { session: "main-1", name: "x" }, subject: "s", questions: [{ question: "先不開新票？", options: ["先停開"] }], since: 1, ...extra }));
 	mkdirSync(asks, { recursive: true });
 	card({ state: "closed", ruled: { option: 0, at: w.now }, closed: { at: w.now, why: "rule" } });
+	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/);
+	card({ state: "answered", ruled: { option: 0, at: w.now, undone: w.now }, answer: { by: "phone", at: w.now, answerId: "x", replies: [{ choices: [0] }] } });
 	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/);
 	card({ state: "answered", answer: { by: "phone", at: w.now, answerId: "x", replies: [{ choices: [0] }] } });
 	assert.match(await m.rule({ ...BAN, quote: "先停開" }), /Recorded R1/, "his own answer on that card counts");
@@ -131,4 +133,38 @@ test("what he answered: dialogs, forms, picks and comments, never the passage he
 	assert.deepEqual(formAnswers('User feedback on the page "P":\n\n> 全部停掉\n不要\n\nOverall: 先這樣'), [{ text: "不要", about: "全部停掉" }, { text: "先這樣", about: "P" }]);
 	assert.deepEqual(formAnswers("Agent page x.html sent:\nUser submitted a form in the HTML review pane:\n- go: yes"), []);
 	assert.equal(lastParagraph([{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "一\n\n二？" }] } }, { type: "message", message: { role: "user", content: "x" } }]), "二？");
+});
+
+test("the witness keeps no line that looks like a secret, and drops rows past 90 days in a session that goes on", () => {
+	const day = 86_400_000, at = 200 * day, say = (text: string, when: number, about?: string) => noteSaid(w.stateDir, "s1", { at: when, via: "typed", text, ...(about ? { about } : {}) });
+	say("舊的一句話", at - 95 * day);
+	say("先不開新票\nghp_abcdefghijklmnop0123456789", at - day);
+	say("sk-abcdefghijklmnop", at - day);
+	say("可以", at, "用 sk-abcdefghijklmnop 嗎？");
+	assert.deepEqual(readSaid(w.stateDir, "s1").map((r) => r.text), ["先不開新票"]);
+	assert.doesNotMatch(readdirSync(saidDir(w.stateDir)).map((f) => readFileSync(join(saidDir(w.stateDir), f), "utf8")).join(""), /ghp_|sk-abc|舊的/);
+});
+
+test("a record this sb does not understand blocks nobody, stays in the file, and is named once in the list", async () => {
+	const m = await told();
+	await m.rule(BAN);
+	const file = w.file()!, base = file.rules[0]!, odd = [{ ...base, id: "R7", scope: { devices: ["x"] } }, { ...base, id: "R8", acts: "ticket.create" }, { ...base, id: "R9", except: [null] }, { id: "R10" }];
+	writeFileSync(join(w.stateDir, "rules.json"), JSON.stringify({ ...file, next: 11, rules: odd }));
+	assert.equal(await m.block("team_work", { action: "create", title: "x" }), undefined);
+	assert.equal(await m.block("bash", { command: "ttt create -t x" }), undefined);
+	const text = await m.rule({ action: "list" });
+	for (const id of ["R7", "R8", "R9", "R10"]) assert.equal(text.split(id).length - 1, 1, text);
+	await m.a.command("rule");
+	assert.match(m.a.notices.at(-1)!.text, /R7.*R8.*R9.*R10/);
+	w.now += 60_000;
+	await m.says("測試只跑單一檔案");
+	await m.rule({ action: "add", kind: "preference", quote: "測試只跑單一檔案", means: "測試只跑單一檔案" });
+	assert.deepEqual(w.file()!.rules.map((r) => r.id), ["R7", "R8", "R9", "R10", "R11"]);
+});
+
+test("/boss rule names an unknown id in his language, not the tool's", async () => {
+	const m = await told();
+	await m.a.command("rule lift R5");
+	assert.match(m.a.notices.at(-1)!.text, /R5/);
+	assert.doesNotMatch(m.a.notices.at(-1)!.text, /boss_rule/);
 });

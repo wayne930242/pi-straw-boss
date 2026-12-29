@@ -132,6 +132,11 @@ test("what a command line makes or starts", () => {
 	assert.deepEqual(acts("(cd a; ls); npx ttt create -t x -p 1"), ["ticket.create /w urgent"]);
 	assert.deepEqual(acts("bash -lc 'ttt claim MP-1 mp-2'"), ["work.start MP-1 /w", "work.start MP-2 /w"]);
 	assert.deepEqual(acts("gh issue create -t x; glab issue create -t y; gh issue list; ttt create --help"), ["ticket.create /w", "ticket.create /w"]);
+	for (const c of ["for t in a b; do ttt create -t $t; done", "if ttt create -t x; then echo ok; fi", "if ! ttt create -t x; then :; fi", "{ ttt create -t x; }", "c(){ ttt create -t x; }; c", "function c { ttt create -t x; }", 'X="$(ttt create -t x)"', 'echo "a $(ttt create -t x) b"', 'echo "a `ttt create -t x` b"', "while read -r t; do ttt create -t \"$t\"; done < f", "gh -R o/r issue create -t x", "gh --repo=o/r issue create -t x", "case a in a) ttt create -t x;; esac", "time ttt create -t x &"]) assert.deepEqual(acts(c), ["ticket.create /w"], c);
+	assert.deepEqual(acts("ttt --dir /p/.ttt create -t x; ttt -d sub claim MP-1"), ["ticket.create /p", "work.start MP-1 /w/sub"]);
+	assert.deepEqual(acts('ttt create -t "$(cat x)" -p 1; cd a && ttt create -d "$(cd b && ttt claim MP-2)"'), ["ticket.create /w urgent", "work.start MP-2 /w/a/b", "ticket.create /w/a"]);
+	assert.deepEqual(acts("for t in 1; do ttt claim $t; done"), ["work.start /w"]);
+	for (const c of ["echo '$(ttt create -t x)'", "git commit -m \"$(cat <<'EOF'\nit's (a note): ttt create\nttt create -t x\nEOF\n)\"", "cat <<EOF > f\nttt create -t x\n\"$(ttt create)\"\nEOF\necho done", 'echo "run \\$(ttt create) now"', "for f in ttt create; do echo $f; done", "echo $((1 << 2)); ls # ttt create", "rg \"if ttt create\" src", "echo do ttt create"]) assert.deepEqual(acts(c), [], c);
 	assert.deepEqual(acts("grep 'ttt create' x; echo ttt create; git commit -m 'ttt create'"), []);
 });
 
@@ -147,4 +152,48 @@ test("the text stays under its limit, stops first, and says how many it left out
 	const stop = (o: object) => Boolean(ruleStop(scoped, "work.start", { now: 5, ...o }));
 	assert.deepEqual([stop({ role: "main", ticket: "mp-7" }), stop({ role: "main", ticket: "MP-8" }), stop({ role: "main" }), stop({ role: "child", ticket: "MP-7" })], [true, false, false, false]);
 	assert.match(ruleStop(dir, "work.start", { now: 5 })!, /only an urgent priority passes here/, "nobody to declare an exception: no such way out");
+});
+
+const parent = (id: string) => `/x/agent/sessions/--p--/2026-12-23T04-26-00-150Z_${id}.jsonl`;
+test("F003: a rule for one main reaches its children, launched with an item or without, in the gate and in the text; another main's child is free", async () => {
+	w.board("main-2", "main-2 main");
+	const { b } = await banned({ scope: { mains: ["main-2"] } });
+	assert.ok(await b.block("team_work", CREATE));
+	const kid = (id: string, env: Record<string, string>) => w.main(id, { pane: `wA:${id}`, env: { PI_SUBAGENT_ID: id, ...env } });
+	for (const [id, env] of [["kid-1", { PI_SUBAGENT_PARENT_SESSION: parent("main-2") }], ["kid-2", { PI_SUBAGENT_ACTIVITY_FILE: "/x/agent/sessions/--p--/artifacts/main-2/subagent-activity/5ff80251.json" }]] as const) {
+		const child = await kid(id, env);
+		assert.ok(await child.block("team_work", CREATE), id);
+		assert.match((await child.begins())!.content, /R1 /, id);
+	}
+	const free = await kid("kid-3", { PI_SUBAGENT_PARENT_SESSION: parent("main-1") });
+	assert.equal(await free.block("team_work", CREATE), undefined);
+});
+
+test("one declared use and two creates in one command: refused without spending it", async () => {
+	const { b } = await banned();
+	await b.rule({ action: "except", id: "R1", exception: 2, for: "登入壞了", why: "客戶來信" });
+	assert.ok(await b.block("bash", { command: "ttt create -t a; ttt create -t b" }));
+	assert.equal(await b.block("bash", { command: "ttt create -t a" }), undefined, "the use is still there");
+});
+
+test("who cannot use boss_rule is not told to: a chatter's refusal and text send it to its main, a tower run's too", async () => {
+	await banned();
+	const chatter = await w.main("mem-1", { pane: "wA:p2" });
+	const why = (await chatter.block("team_work", CREATE))!;
+	assert.match(why, /main/);
+	assert.doesNotMatch(why, /boss_rule/);
+	assert.doesNotMatch((await chatter.begins())!.content, /boss_rule/);
+	assert.doesNotMatch(rulesText(w.stateDir, {}, w.now), /boss_rule/, "a tower run has no role and no such tool");
+	assert.match(rulesText(w.stateDir, { role: "main" }, w.now), /boss_rule lift/);
+});
+
+test("a start that comes from no tool call is refused at pi-team-work's claim event, unless the session holds the ticket", async () => {
+	const { b } = await banned();
+	const start = (ticket: string) => { const out: { refuse?: string } = {}; b.a.emit("teamwork:claiming", { v: 1, sessionId: b.a.id, cwd: w.r.ttt, ticket, out }); return out.refuse; };
+	assert.match(start("MP-1") ?? "", /R1 /);
+	changeRules(w.stateDir, (f) => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	assert.equal(start("MP-1"), undefined);
+	changeRules(w.stateDir, (f) => void delete f.rules[0]!.ended);
+	assert.equal(start("MP-1"), undefined, "its own ticket");
+	assert.ok(start("MP-2"));
 });

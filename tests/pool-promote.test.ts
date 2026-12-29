@@ -9,6 +9,7 @@ import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { pushItem } from "../src/pool/away.ts";
 import { bossPool } from "../src/pool/boss.ts";
+import { reservePromotion } from "../src/pool/promote.ts";
 import { claimItem, poolKey, postItem, readItem, returnItem, updateItem, type PostInput } from "../src/pool/store.ts";
 import { promotionWorkspace } from "../src/server/promotewatch.ts";
 import { changeRules } from "../src/server/ruleops.ts";
@@ -342,4 +343,9 @@ test("a rule of the boss against new tickets holds the promotion and its notice 
 	assert.equal(a.notices(id).length, 1);
 	changeRules(a.dir, f => void delete f.rules[0]!.ended);
 	assert.match(text(await promote(a.m, id)), /Not promoted: sb: the boss's rule R1 .*stays in the pool/);
+	changeRules(a.dir, f => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	const loose = a.post({ by: "boss", now: a.now });
+	await a.tick();
+	changeRules(a.dir, f => { delete f.rules[0]!.ended; f.rules[0]!.except = [{ text: "客戶回報" }]; });
+	assert.throws(() => reservePromotion(a.dir, { key: a.key, project: a.r.sb, id: loose, cwd: a.r.sb }, a.live, a.clock.now(), "tower-run"), (e: Error) => /R1/.test(e.message) && !/boss_rule/.test(e.message), "a tower run has no such tool");
 });

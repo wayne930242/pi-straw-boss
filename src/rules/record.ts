@@ -14,6 +14,9 @@ export interface Said { via: SaidVia; at: number; session: string; name?: string
 export interface Scope { projects?: string[]; paths?: string[]; roles?: string[]; tickets?: string[]; mains?: string[] }
 export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true }
 export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string }
+/** `how`, as the page names it: `said` (an agent recorded his words) or `command` (he typed `/boss rule`) here; `page`, `phone` and `sb` come with the page. */
+export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string }
+export interface Ended { at: number; why: "lifted" | "replaced" | "undone"; by?: string; said?: Said & { quote: string; about?: string } }
 export interface Rule {
 	id: string; rev: number;
 	kind: "rule" | "preference";
@@ -25,7 +28,12 @@ export interface Rule {
 	means: string;
 	acts?: string[]; scope: Scope; except?: Exception[];
 	since: number; end: { at?: number };
-	ended?: { at: number; why: "lifted" | "replaced" | "undone"; by?: string; said?: Said & { quote: string; about?: string } };
+	ended?: Ended;
+	/** The ends he took back since, and when. */
+	past?: (Ended & { back: number })[];
+	changed?: Change;
+	/** The names of `scope.mains`, for him. */
+	mainNames?: string[];
 	replaces?: string; replacedBy?: string;
 	by: { session: string; name: string };
 	uses?: Use[];
@@ -34,26 +42,33 @@ export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[] }
 
 export const rulesFile = (stateDir: string) => join(stateDir, "rules.json");
 export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
-const isRule = (r: Partial<Rule> | null): r is Rule => typeof r?.id === "string" && typeof r.quote === "string" && typeof r.means === "string" && typeof r.since === "number" && typeof r.scope === "object" && r.scope !== null && typeof r.end === "object" && r.end !== null;
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+export const SCOPE_FIELDS = ["projects", "paths", "roles", "tickets", "mains"] as const;
+const texts = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string"), maybe = (v: unknown, ok: (v: unknown) => boolean) => v === undefined || ok(v), all = (ok: (v: Json) => boolean) => (v: unknown) => Array.isArray(v) && v.every((x) => isObject(x) && ok(x));
+/** Whether this sb knows the shape of a record. One from a newer sb, or damaged, blocks nobody here and is told to nobody; it stays in the file and the lists name it (`odd`). */
+export const understood = (r: Json): boolean => typeof r.id === "string" && typeof r.quote === "string" && typeof r.means === "string" && typeof r.since === "number" && (r.kind === "rule" || r.kind === "preference") && (r.effect === "stop" || r.effect === "note")
+	&& isObject(r.said) && typeof r.said.at === "number" && isObject(r.by) && typeof r.by.name === "string" && isObject(r.end) && maybe(r.end.at, (v) => typeof v === "number") && maybe(r.acts, texts) && maybe(r.mainNames, texts)
+	&& isObject(r.scope) && Object.entries(r.scope).every(([k, v]) => (SCOPE_FIELDS as readonly string[]).includes(k) && texts(v)) && maybe(r.except, all((e) => typeof e.text === "string")) && maybe(r.uses, all((u) => typeof u.id === "string" && typeof u.at === "number" && typeof u.exception === "number")) && maybe(r.ended, isObject) && maybe(r.past, all(() => true));
 /** Throws when the text is no rules file: the writer must never replace what it could not read. */
 export function parseRules(text: string): RulesFile {
 	const f = JSON.parse(text) as Partial<RulesFile> | null;
-	if (f?.v !== 1 || !Number.isSafeInteger(f.next) || !Number.isSafeInteger(f.rev) || !Array.isArray(f.rules) || !f.rules.every(isRule)) throw new Error("not a rules file");
+	if (f?.v !== 1 || !Number.isSafeInteger(f.next) || !Number.isSafeInteger(f.rev) || !Array.isArray(f.rules) || !f.rules.every((r) => isObject(r) && typeof r.id === "string")) throw new Error("not a rules file");
 	return f as RulesFile;
 }
-const kept = new Map<string, { stamp: string; file: RulesFile }>();
-/** The records, read again only when the file moved. An unreadable file leaves the last good reading in place, or none, and says so in `problem`. */
-export function readRules(stateDir: string): { file: RulesFile; problem?: string } {
+const kept = new Map<string, { stamp: string; file: RulesFile; odd: string[] }>(), NONE: string[] = [];
+/** The records, read again only when the file moved. An unreadable file leaves the last good reading in place, or none, and says so in `problem`. `odd`: the ids this sb does not understand; `file.rules` holds the others alone. */
+export function readRules(stateDir: string): { file: RulesFile; odd: string[]; problem?: string } {
 	const path = rulesFile(stateDir), was = kept.get(path);
 	try {
 		const s = statSync(path), stamp = `${s.ino}:${s.mtimeMs}:${s.size}`;
-		if (was?.stamp === stamp) return { file: was.file };
-		const file = parseRules(readFileSync(path, "utf8"));
-		kept.set(path, { stamp, file });
-		return { file };
+		if (was?.stamp === stamp) return was;
+		const all = parseRules(readFileSync(path, "utf8")), odd = all.rules.filter((r) => !understood(r as unknown as Json)), now = { stamp, file: odd.length ? { ...all, rules: all.rules.filter((r) => !odd.includes(r)) } : all, odd: odd.map((r) => r.id) };
+		kept.set(path, now);
+		return now;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return (kept.delete(path), { file: NO_RULES() });
-		return { file: was?.file ?? NO_RULES(), problem: `${path}: ${(error as Error).message}` };
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return (kept.delete(path), { file: NO_RULES(), odd: NONE });
+		return { file: was?.file ?? NO_RULES(), odd: was?.odd ?? NONE, problem: `${path}: ${(error as Error).message}` };
 	}
 }
 
@@ -83,14 +98,14 @@ export function overlap(a: Scope, b: Scope): boolean {
 const two = (n: number) => String(n).padStart(2, "0");
 /** A day and a time of this computer. */
 export const stamp = (at: number) => ((d) => `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`)(new Date(at));
-export const namesOf = (scope: Scope): string => [scope.projects?.map((p) => basename(p)), scope.paths, scope.tickets, scope.roles, scope.mains].flatMap((x) => (x?.length ? [x.join(", ")] : [])).join("; ");
+export const namesOf = ({ scope, mainNames: mains = scope.mains }: Pick<Rule, "scope" | "mainNames">): string => [scope.projects?.map((p) => basename(p)), scope.paths, scope.tickets, scope.roles, mains].flatMap((x) => (x?.length ? [x.join(", ")] : [])).join("; ");
 export const exceptions = (r: Rule): string => (r.except ?? []).map((e, i) => `${i + 1} ${e.text}${e.urgent ? " (sb checks the priority)" : ""}`).join("; ");
 const ACT_WORDS: Record<Act, string> = { "ticket.create": "new tickets", "work.start": "starting tickets and pool work" };
 export const actWords = (acts: readonly string[] | undefined): string => (acts ?? []).map((a) => ACT_WORDS[a as Act] ?? a).join(" and ");
 
 /** What a rule says to an agent, in one line. */
 export const ruleLine = (r: Rule): string => {
-	const scope = namesOf(r.scope), ex = exceptions(r);
+	const scope = namesOf(r), ex = exceptions(r);
 	return `${r.id} ${r.kind === "preference" ? "preference" : r.effect === "stop" ? `stops ${actWords(r.acts)}` : "rule"}: ${r.means}${scope ? ` [${scope}]` : ""}${ex ? ` Exceptions: ${ex}.` : ""}${r.end.at !== undefined ? ` Until ${stamp(r.end.at)}.` : ""}`;
 };
 export const TEXT_BYTES = 4096;
@@ -100,10 +115,11 @@ export function rulesText(stateDir: string, at: Place, now: number): string {
 	if (!mine.length) return "";
 	const rank = (r: Rule) => (r.effect === "stop" ? 0 : r.kind === "rule" ? 1 : r.scope.projects?.length ? 2 : 3);
 	const rows = mine.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map(({ r }) => `- ${ruleLine(r)}`);
-	const head = `The boss's rules and preferences in force, as sb keeps them. This list replaces any earlier one. Only the boss ends a rule${at.role === "child" ? "" : "; when he does, record it with boss_rule lift"}.`;
+	const keeps = at.role === "main" || at.role === "tower"; // the sessions that have boss_rule: a chatter, a child and a tower run (no role here) have not
+	const head = `The boss's rules and preferences in force, as sb keeps them. This list replaces any earlier one. Only the boss ends a rule; when he does, ${keeps ? "record it with boss_rule lift" : "tell the main he said it to"}.`;
 	const out = [head];
 	let size = Buffer.byteLength(head);
-	const more = (n: number) => `- ${n} more: ${at.role === "child" ? "ask your main" : 'boss_rule {"action":"list"}'}`;
+	const more = (n: number) => `- ${n} more: ${keeps ? 'boss_rule {"action":"list"}' : "a main can list them"}`;
 	for (const [i, row] of rows.entries()) {
 		const left = rows.length - i, add = Buffer.byteLength(row) + 1;
 		if (size + add + (left > 1 ? Buffer.byteLength(more(left)) + 1 : 0) > TEXT_BYTES) { out.push(more(left)); break; }

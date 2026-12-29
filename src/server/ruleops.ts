@@ -1,11 +1,15 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { clean } from "../boardtext.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { sideLock } from "../pool/side.ts";
+import { readPools } from "../pool/store.ts";
+import { fileId, handovers, successorOf } from "../peertargets.ts";
 import { quoted } from "../quoted.ts";
+import { readRecords } from "../roles.ts";
 import { rotatedFrom } from "../rotationmarks.ts";
-import { ACTS, type Exception, expired, inForce, NO_RULES, overlap, parseRules, projectOf, type Rule, ruleLine, type RulesFile, rulesFile, type Said, type Scope, stamp } from "../rules/record.ts";
+import { concerns, liftOf, shares } from "../rules/lift.ts";
+import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, stamp, understood } from "../rules/record.ts";
 import { readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
 import type { Slot } from "./record.ts";
@@ -72,28 +76,10 @@ function wordsOf(slot: Pick<Slot, "stateDir" | "dir">, session: string, now: num
 }
 
 const WAY = "Quote a whole sentence of his, or ask him with ask_user_question and quote that answer.";
-/** The witnessed row a quote stands on. `after`: only words said later than that count. */
-function witness(rows: readonly Row[], quote: string, way: string, after = 0): Row {
-	const row = rows.find((r) => r.at > after && quoted(r.text, quote));
-	if (!row) return no(`No message or answer of his to you from the last 24 hours${after ? `, after ${stamp(after)},` : ""} has these words as a whole sentence. ${way}`);
-	if ((len(quote) <= SHORT || row.via !== "typed") && !row.about) return no(`「${quote}」 says nothing without the question it answered, and sb saw none before it. ${way}`);
-	return row;
-}
-
-// Pairs that stand in any answer of his say nothing about which rule he meant.
-const COMMON = new Set("可以 就這 這麼 麼做 這樣 樣做 好的 不要 要不 現在 我們 你們 他們 這個 那個 這條 那條 一下 一個 什麼 怎麼 是否 是不 不是 還是 或是 如果 因為 所以 沒有 已經 還要 要繼 繼續 解除 規定 取消 直到 到時 時候 今天 明天 目前 需要 建議 同意 確認 決定 先不 不用 全部 其他 this that with rule rules lift stop until from have will should what when your".split(" "));
-function pairs(text: string): Set<string> {
-	const out = new Set<string>();
-	for (const [run] of text.matchAll(/\p{Script=Han}{2,}/gu)) { const c = Array.from(run); for (let i = 1; i < c.length; i++) if (!COMMON.has(c[i - 1]! + c[i]!)) out.add(c[i - 1]! + c[i]!); }
-	for (const [word] of text.toLowerCase().matchAll(/[a-z][a-z0-9_-]{3,}/g)) if (!COMMON.has(word)) out.add(word);
-	return out;
-}
-/** Whether his words, with what they answered, are about this rule: they name it, or share words with it. */
-function names(r: Rule, row: Row, quote: string): boolean {
-	const said = `${quote}\n${row.about ?? ""}`;
-	if (new RegExp(`(?<![A-Za-z0-9])${r.id}(?![0-9])`, "i").test(said)) return true;
-	const his = pairs(said);
-	return [...pairs(`${r.quote}\n${r.about ?? ""}\n${r.means}`)].some((p) => his.has(p));
+/** The rows a quote stands on, newest first. `after`: only words said later than that count. */
+function witnesses(rows: readonly Row[], quote: string, way: string, after = 0): [Row, ...Row[]] {
+	const [first, ...rest] = rows.filter((r) => r.at > after && quoted(r.text, quote));
+	return first ? [first, ...rest] : no(`No message or answer of his to you from the last 24 hours${after ? `, after ${stamp(after)},` : ""} has these words as a whole sentence. ${way}`);
 }
 
 const text = (v: unknown, name: string, max: number): string => {
@@ -105,16 +91,40 @@ const list = (v: unknown, name: string): string[] | undefined => {
 	if (v === undefined || (Array.isArray(v) && !v.length)) return undefined;
 	return Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === "string" && x.trim()) ? (v as string[]).map((x) => x.trim()) : no(`scope.${name} is a list of up to 20 texts`);
 };
-const DIR = (name: string) => (p: string) => (isAbsolute(p) ? resolve(p) : no(`scope.${name} takes absolute folders: ${clean(p, 80)}`));
-function scopeOf(v: unknown): Scope {
-	if (v === undefined) return {};
+/** An existing folder; `fit`: those worth naming when it is none. */
+const folder = (name: string, fit: () => string[]) => (p: string) => {
+	const at = isAbsolute(p) ? resolve(p) : undefined;
+	if (at && existsSync(at)) return at;
+	const known = fit();
+	return no(`scope.${name} takes absolute folders that exist, and ${clean(p, 200)} is none.${known.length ? ` Projects sb knows: ${known.join(", ")}` : ""}`);
+};
+/** The mains this computer knows, by session id, the later board line first, with their names there; one that handed over counts as its successor. */
+function mainsOf(stateDir: string, by: Rule["by"]): Map<string, string | undefined> {
+	const out = new Map<string, string | undefined>([[by.session, by.name]]), heads = handovers(stateDir), dir = join(stateDir, "board");
+	let files: string[] = [];
+	try { files = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* no board */ }
+	const lines = files.flatMap((n) => { try { const e = JSON.parse(readFileSync(join(dir, n), "utf8")) as { session?: unknown; who?: unknown; updated?: unknown }; return typeof e.session === "string" ? [{ id: e.session, name: clean(e.who, 80) || undefined, at: Number(e.updated) || 0 }] : []; } catch { return []; } });
+	for (const { id, name } of lines.sort((a, b) => b.at - a.at)) if (!out.has(id) && successorOf(id, heads, "") === id) out.set(id, name);
+	for (const { record } of readRecords(stateDir)) if (record.role === "main" && !out.has(fileId(record.file))) out.set(fileId(record.file), undefined);
+	return out;
+}
+function mainOf(known: ReadonlyMap<string, string | undefined>, asked: string): string {
+	if (known.has(asked)) return asked;
+	const same = [...known].filter(([, name]) => name?.toLowerCase() === asked.toLowerCase());
+	if (same.length === 1) return same[0]![0];
+	const named = (same.length ? same : [...known].filter(([, name]) => name)).slice(0, 12).map(([id, name]) => `${name} (${id})`);
+	return no(`scope.mains: ${same.length ? `${same.length} mains are named` : "sb knows no main"} ${clean(asked, 80)}. Give a session id${named.length ? `: ${named.join(", ")}` : ""}`);
+}
+function scopeOf(v: unknown, stateDir: string, by: Rule["by"]): Pick<Rule, "scope" | "mainNames"> {
+	if (v === undefined) return { scope: {} };
 	if (!isObject(v)) return no("scope is an object");
-	const known = ["projects", "paths", "roles", "tickets", "mains"], extra = Object.keys(v).find((k) => !known.includes(k));
-	if (extra) return no(`scope has no field ${clean(extra, 40)}: ${known.join(", ")}`);
-	const projects = list(v.projects, "projects")?.map(DIR("projects")).map(projectOf), paths = list(v.paths, "paths")?.map(DIR("paths")), roles = list(v.roles, "roles"), tickets = list(v.tickets, "tickets")?.map((t) => t.toUpperCase()), mains = list(v.mains, "mains");
+	const extra = Object.keys(v).find((k) => !(SCOPE_FIELDS as readonly string[]).includes(k));
+	if (extra) return no(`scope has no field ${clean(extra, 40)}: ${SCOPE_FIELDS.join(", ")}`);
+	const fit = () => readPools(stateDir).map((p) => p.project).filter((p) => existsSync(p)).slice(0, 20), known = v.mains === undefined ? undefined : mainsOf(stateDir, by);
+	const projects = list(v.projects, "projects")?.map(folder("projects", fit)).map(projectOf), paths = list(v.paths, "paths")?.map(folder("paths", fit)), roles = list(v.roles, "roles"), tickets = list(v.tickets, "tickets")?.map((t) => t.toUpperCase()), mains = list(v.mains, "mains")?.map((m) => mainOf(known!, m));
 	const role = roles?.find((r) => !ROLES.includes(r));
 	if (role) return no(`scope.roles takes ${ROLES.join(", ")}`);
-	return { ...(projects ? { projects: [...new Set(projects)] } : {}), ...(paths ? { paths } : {}), ...(roles ? { roles } : {}), ...(tickets ? { tickets } : {}), ...(mains ? { mains } : {}) };
+	return { scope: { ...(projects ? { projects: [...new Set(projects)] } : {}), ...(paths ? { paths } : {}), ...(roles ? { roles } : {}), ...(tickets ? { tickets } : {}), ...(mains ? { mains } : {}) }, ...(mains ? { mainNames: mains.map((m) => known!.get(m) ?? m.slice(0, 8)) } : {}) };
 }
 function exceptOf(v: unknown): Exception[] | undefined {
 	if (v === undefined || (Array.isArray(v) && !v.length)) return undefined;
@@ -128,9 +138,15 @@ function endOf(v: unknown, now: number): Rule["end"] {
 }
 
 export interface RuleOps { slot: Pick<Slot, "stateDir" | "dir">; now(): number }
-type Done = { rule: Rule; was?: true; already?: true };
+type Done = { rule: Rule; was?: true; already?: true; restored?: true; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
+/** The records this sb understands; the others stay as they are in the file. */
+const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
+/** Another stop in force on one of these acts whose scope can meet this one. */
+const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule) => known(f).find((x) => x !== but && x.effect === "stop" && inForce(x, now) && meets(x, r));
+const meets = (a: Pick<Rule, "acts" | "scope">, b: Pick<Rule, "acts" | "scope">) => Boolean(a.acts?.some((x) => b.acts?.includes(x))) && overlap(a.scope, b.scope);
+const endOfRule = (r: Rule, now: number) => r.ended?.at ?? (expired(r, now) ? r.end.at : undefined);
 
-const find = (f: RulesFile, id: unknown): Rule => f.rules.find((r) => typeof id === "string" && r.id === id.trim().toUpperCase()) ?? no(`No rule ${clean(id, 12)}. boss_rule {"action":"list","all":true} shows them.`);
+const find = (f: RulesFile, id: unknown): Rule => known(f).find((r) => typeof id === "string" && r.id === id.trim().toUpperCase()) ?? no(`No rule ${clean(id, 12)}. boss_rule {"action":"list","all":true} shows them.`);
 const saidOf = ({ via, at, session, row }: Row, name: string): Said => ({ via, at, session, name, row });
 
 function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
@@ -138,22 +154,25 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const kind = q.kind === undefined || q.kind === "rule" ? "rule" : q.kind === "preference" ? "preference" : no("kind is rule or preference");
 	const acts = Array.isArray(q.acts) && q.acts.length ? [...new Set(q.acts as unknown[])].map((a) => ((ACTS as readonly unknown[]).includes(a) ? (a as string) : no(`acts takes ${ACTS.join(", ")}; anything else is a rule without acts, which sb only tells the sessions`))).sort() : undefined;
 	if (acts && kind === "preference") no("a preference stops nothing: leave acts out");
-	const scope = scopeOf(q.scope), except = exceptOf(q.exceptions), end = endOf(q.until, now);
-	const row = witness(wordsOf(o.slot, by.session, now), quote, WAY);
+	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), except = exceptOf(q.exceptions), end = endOf(q.until, now);
+	const [row] = witnesses(wordsOf(o.slot, by.session, now), quote, WAY);
+	if ((len(quote) <= SHORT || row.via !== "typed") && !row.about && !shares(quote, means)) no(`「${quote}」 says nothing without the question it answered, and sb saw none before it. ${WAY}`);
 	if ([quote, row.about ?? "", means, ...(except ?? []).map((e) => e.text)].some((t) => secretShaped(t))) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
 	return changeRules(o.slot.stateDir, (f) => {
-		const same = f.rules.find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
+		const same = known(f).find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
 		if (same) return inForce(same, now) ? { rule: same, was: true } : no(`These words made ${same.id}, which ended${same.ended ? ` at ${stamp(same.ended.at)} (${same.ended.why})` : ""}. A new rule needs new words of his.`);
 		const old = q.replaces === undefined ? undefined : find(f, q.replaces);
 		if (old && !inForce(old, now)) no(`${old.id} is not in force: leave replaces out`);
-		if (old && (row.at <= old.said.at || !names(old, row, quote))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
-		const clash = acts && f.rules.find((r) => r !== old && inForce(r, now) && r.effect === "stop" && r.acts?.some((a) => acts.includes(a)) && overlap(r.scope, scope));
+		if (old && (row.at <= old.said.at || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
+		const over = acts && known(f).find((r) => r.effect === "stop" && meets(r, { acts, scope }) && (endOfRule(r, now) ?? 0) >= row.at);
+		if (over) no(`${over.id} 「${over.means}」 ended at ${stamp(endOfRule(over, now)!)}, after he said this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
+		const clash = acts && clashOf(f, now, { acts, scope }, old);
 		if (clash) no(`${clash.id} already stops this there: ${ruleLine(clash)} Replace it (replaces: "${clash.id}"), or leave it.`);
 		const rule: Rule = {
-			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(except ? { except } : {}),
-			since: now, end, ...(old ? { replaces: old.id } : {}), by,
+			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(mainNames ? { mainNames } : {}), ...(except ? { except } : {}),
+			since: now, changed: { at: now, how: "said", words: quote }, end, ...(old ? { replaces: old.id } : {}), by,
 		};
-		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
+		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, changed: { at: now, how: "said", words: quote } satisfies Change, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
 		f.rules.push(rule);
 		return { rule };
 	});
@@ -165,9 +184,10 @@ function lift(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	return changeRules(o.slot.stateDir, (f) => {
 		const r = find(f, q.id), was = ended(r, now);
 		if (was) return was;
-		const way = `Ask him with ask_user_question naming ${r.id}, then lift with that answer.`, row = witness(rows, quote, way, r.said.at);
-		if (!names(r, row, quote)) no(`His words do not say that ${r.id} 「${r.means}」 ends. ${way}`);
-		return { rule: Object.assign(r, { rev: r.rev + 1, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] }) };
+		const way = `Ask him with ask_user_question naming ${r.id}, then lift with that answer.`, others = known(f).filter((x) => x !== r && inForce(x, now));
+		const judged = witnesses(rows, quote, way, Math.max(r.said.at, r.past?.at(-1)?.back ?? 0)).map((row) => ({ row, ...liftOf(r, others, quote, row.about) })), row = judged.find((j) => j.ok)?.row, fits = judged.find((j) => j.fits)?.fits;
+		if (!row) return no(fits ? `His words fit ${[r, ...fits].map((x) => `${x.id} 「${x.means}」${namesOf(x) ? ` in ${namesOf(x)}` : ""}`).join(" and ")}. Ask him once with ask_user_question which of them end, by id.` : `His words do not say that ${r.id} 「${r.means}」 ends. ${way}`);
+		return { rule: Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: "said", words: quote } satisfies Change, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] }) };
 	});
 }
 function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
@@ -184,14 +204,21 @@ function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		return { rule: r };
 	});
 }
-/** `/boss rule lift` and `undo`: the act itself is his. An undone rule was never his, so no use of it counts. */
-function own(o: RuleOps, q: Json, by: Rule["by"], why: "lifted" | "undone"): Done {
-	const now = o.now();
+/** `/boss rule lift` and `undo`: the act itself is his. Undo takes back the last thing an agent recorded: a rule he never stated, whose uses then count for nothing, or a lift, after which the rule stands as before. */
+function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
+	const now = o.now(), changed: Change = { at: now, how: "command" };
 	return changeRules(o.slot.stateDir, (f) => {
 		const r = find(f, q.id);
-		if (r.ended || (why === "lifted" && expired(r, now))) return { rule: r, already: true };
-		if (why === "undone") delete r.uses;
-		return { rule: Object.assign(r, { rev: r.rev + 1, ended: { at: now, why, by: by.name, said: { via: "own", at: now, session: by.session, name: by.name, quote: `/boss rule ${why === "undone" ? "undo" : "lift"} ${r.id}` } } satisfies Rule["ended"] }) };
+		if (act === "undo" && r.ended?.why === "lifted" && !expired(r, now)) {
+			const clash = r.effect === "stop" ? clashOf(f, now, r) : undefined;
+			if (clash) return { rule: r, clash: clash.id };
+			r.past = [...(r.past ?? []), { ...r.ended, back: now }];
+			delete r.ended;
+			return { rule: Object.assign(r, { rev: r.rev + 1, changed }), restored: true };
+		}
+		if (r.ended || (act === "lift" && expired(r, now))) return { rule: r, already: true };
+		if (act === "undo") delete r.uses;
+		return { rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: act === "undo" ? "undone" : "lifted", by: by.name, said: { via: "own", at: now, session: by.session, name: by.name, quote: `/boss rule ${act} ${r.id}` } } satisfies Rule["ended"] }) };
 	});
 }
 
@@ -206,8 +233,8 @@ export function ruleReply(o: RuleOps, request: Request): Reply | undefined {
 			case "add": return { ok: true, ...add(o, q, by) };
 			case "lift": return { ok: true, ...lift(o, q, by) };
 			case "except": return { ok: true, ...except(o, q, by) };
-			case "own-lift": return { ok: true, ...own(o, q, by, "lifted") };
-			case "own-undo": return { ok: true, ...own(o, q, by, "undone") };
+			case "own-lift": return { ok: true, ...own(o, q, by, "lift") };
+			case "own-undo": return { ok: true, ...own(o, q, by, "undo") };
 			default: return { ok: false, error: "op is add, lift, except, own-lift or own-undo" };
 		}
 	} catch (error) {

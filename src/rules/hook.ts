@@ -4,7 +4,8 @@ import { poolKey } from "../pool/store.ts";
 import { ticketHolder } from "../pool/tickets.ts";
 import type { Kit } from "../state.ts";
 import { commandActs, type Doing } from "./acts.ts";
-import { ruleStop, ticketKey } from "./gate.ts";
+import { rulesStop, ticketKey } from "./gate.ts";
+import { fileId } from "../peertargets.ts";
 import { type Place, projectOf, readRules, rulesText } from "./record.ts";
 import { registerSaid } from "./said.ts";
 
@@ -21,9 +22,15 @@ function toldIn(branch: readonly unknown[]): string | undefined {
 	return last < 0 || last < (keep < 0 ? cut : keep) ? undefined : (entries[last]!.details as { sig?: string } | undefined)?.sig;
 }
 
+/** The main a child works for: its session file, set for a launch with an item (host/parentlink.ts), else the artifacts folder its activity file is in. */
+function parentOf(env: NodeJS.ProcessEnv): string | undefined {
+	const { PI_SUBAGENT_PARENT_SESSION: file, PI_SUBAGENT_ACTIVITY_FILE: activity } = env;
+	return file ? fileId(file) : /[\\/]artifacts[\\/]([^\\/]+)[\\/]/.exec(activity ?? "")?.[1];
+}
+
 export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?: true; repos?(cwd: string): readonly string[]; /** A run for a teammate hears none of the boss's words. */ silent?(): boolean } = {}): void {
 	registerSaid(pi, guiDir, cfg.now);
-	const who = (ctx: ExtensionContext) => [ctx.sessionManager.getSessionId(), ...(d.child && cfg.env.PI_SUBAGENT_PARENT_SESSION ? [cfg.env.PI_SUBAGENT_PARENT_SESSION] : [])];
+	const parent = d.child ? parentOf(cfg.env) : undefined, who = (ctx: ExtensionContext) => [ctx.sessionManager.getSessionId(), ...(parent ? [parent] : [])];
 	const roleNow = () => (d.child ? "child" : role());
 	let warned = false;
 	const readable = () => {
@@ -38,13 +45,13 @@ export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?:
 		const doing: Doing[] = name === "team_work"
 			? p.action === "create" ? [{ act: "ticket.create", cwd, ...(p.priority === 1 ? { urgent: true as const } : {}) }] : p.action === "start" ? [{ act: "work.start", cwd, ...(typeof p.ticket === "string" ? { ticket: p.ticket } : {}) }] : []
 			: typeof p.command === "string" ? commandActs(p.command, cwd) : [];
-		const sessions = who(ctx);
+		const sessions = who(ctx), acts: Parameters<typeof rulesStop>[1][number][] = [];
 		for (const [i, { act, cwd: at, ticket, urgent }] of doing.entries()) {
 			if (act === "work.start" && ticket && ticketHolder(guiDir, poolKey(at).key, ticket) === sessions[0]) continue; // its own ticket already: nothing starts
-			const stop = ruleStop(guiDir, act, { projects: [projectOf(at)], path: at, role: roleNow(), ...(ticket ? { ticket } : {}), sessions, now: cfg.now(), ...(urgent ? { urgent } : {}), key: act === "work.start" && ticket ? ticketKey(ticket) : `${event.toolCallId}#${i}` });
-			if (stop) return { block: true, reason: stop };
+			acts.push({ act, at: { projects: [projectOf(at)], path: at, role: roleNow(), ...(ticket ? { ticket } : {}), sessions, now: cfg.now(), ...(urgent ? { urgent } : {}), key: act === "work.start" && ticket ? ticketKey(ticket) : `${event.toolCallId}#${i}` } });
 		}
-		return undefined;
+		const stop = acts.length ? rulesStop(guiDir, acts) : undefined;
+		return stop === undefined ? undefined : { block: true, reason: stop };
 	});
 	// The present list, when it is not the one this session holds. The transcript says what it holds, so a reload tells it nothing twice and a compaction tells it again; it is read once a run, not at every tool result.
 	let told: string | undefined;

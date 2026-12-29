@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Rule, RulesFile } from "../src/rules/record.ts";
 import { ruleReply } from "../src/server/ruleops.ts";
@@ -26,6 +26,8 @@ export class RuleWorld extends World {
 		await a.start();
 		return talker(a, submit);
 	}
+	/** A main's line on the board, as its session writes it. */
+	board(id: string, who: string, updated = this.now) { mkdirSync(join(this.stateDir, "board"), { recursive: true }); writeFileSync(join(this.stateDir, "board", `${id}.json`), JSON.stringify({ v: 1, session: id, who, updated, src: "todo", now: "", items: [] })); }
 	file = (): RulesFile | undefined => (existsSync(join(this.stateDir, "rules.json")) ? (JSON.parse(readFileSync(join(this.stateDir, "rules.json"), "utf8")) as RulesFile) : undefined);
 	rule = (id: string): Rule => this.file()!.rules.find((r) => r.id === id)!;
 }
