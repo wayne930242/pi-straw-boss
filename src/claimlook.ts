@@ -123,7 +123,7 @@ export function registerClaims(kit: Kit, d: ClaimDeps) {
 
 	/** What the resource lines say of this main's work (lines.ts); its predecessor's place is its own. */
 	const lines = (h: History, now: number) => {
-		const owns = ownsIn(guiDir), own = new Map<string, boolean>();
+		const owns = ownsIn(guiDir, {}), own = new Map<string, boolean>();
 		const mine = (session: string) => own.get(session) ?? (own.set(session, owns(session, me())), own.get(session)!);
 		const places = readLines(guiDir, cfg.env, () => now).flatMap(({ look: l, past }) => [
 			...[...l.holders.flatMap((x) => x.entry ?? []), ...l.waiters.flatMap((x) => (x.parted ? [] : [x.entry]))].map((e) => ({ session: e.session, todo: e.todo, since: e.takenAt ?? e.queuedAt })),
