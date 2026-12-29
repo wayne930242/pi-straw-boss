@@ -22,7 +22,8 @@ import { latestReceipt } from "../commandmail.ts";
 import { commandOwner } from "../seat.ts";
 import { leadSessions } from "../lead.ts";
 import { type Found, type Net, netSource, type Ref, type TowerView } from "../net.ts";
-import { createPlainPanes } from "../plainpanes.ts";
+import { createPlainClose } from "../plainclose.ts";
+import { createPlainPanes, type PlainPanes } from "../plainpanes.ts";
 import type { TowerPanel } from "../control.ts";
 import type { HeadSeam } from "../nethead.ts";
 import type { TowerEnd } from "./towerpanel.ts";
@@ -271,12 +272,13 @@ export function createGuiHost(o: GuiHostOptions) {
 		return false;
 	};
 	const boardDir = join(slot.stateDir, "board");
+	const plain: PlainPanes = createPlainPanes(undefined, (ref) => plainClose.idle(ref)), plainClose = createPlainClose({ call: cfg.call, get: (id) => plain.get(id), now: () => cfg.now(), note: (event, facts) => log.line(event, facts) });
 	/** One source (and read queue) for the GUI and watchdog, even if the watchdog reads before the GUI starts. */
 	const sharedNet = () => {
 		if (current) return current;
 		const board = boardSeam({ dir: boardDir, now: () => cfg.now(), ...(o.lines ? { lines: () => o.lines!()?.reading() } : {}) });
 		const trainyard = trainyardSeam({ env: cfg.env, stateDir: slot.stateDir, ...(o.trainCars ? { book: o.trainCars } : {}), ...o.trainyard });
-		return current = netSource({ plain: createPlainPanes(), ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), command: () => commandOwner(slot.stateDir, cfg.now()), commandReceipts: () => (["in", "out"] as const).flatMap(key => latestReceipt(slot.stateDir, key) ?? []), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
+		return current = netSource({ plain, ...(o.auto ? { auto: () => o.auto!.snap(), autoable: () => o.auto!.available() } : {}), ...(o.watches ? { watches: o.watches } : {}), ...(o.waking ? { waking: o.waking } : {}), ...(o.lines ? { lines: () => ((rows) => rows && linesView(rows, () => heavyLook(slot.stateDir, cfg.now())))(o.lines!()?.reading()) } : {}), ...(o.tower ? { services: (workspace: string) => o.tower!.view(workspace) } : {}), ...(o.head ? { head: o.head } : {}), run: cfg.run, world: cfg.world, sessions, trust, leads: () => leadSessions(slot.stateDir), command: () => commandOwner(slot.stateDir, cfg.now()), commandReceipts: () => (["in", "out"] as const).flatMap(key => latestReceipt(slot.stateDir, key) ?? []), hub: theHub(), agents: createAgents({ stateDir: slot.stateDir, primary: slot.primary, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }),
 			board: { ...board, pool: metered(o.meter, "gui-pool", board.pool) },
 			trainyard: { ...trainyard, yards: metered(o.meter, "gui-trains", trainyard.yards), load: metered(o.meter, "gui-load", trainyard.load) },
 		});
@@ -298,8 +300,10 @@ export function createGuiHost(o: GuiHostOptions) {
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
 			meter: o.meter, toolbox,
-			read: async (): Promise<Net> => {
-				const read = told(await net.read()), link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
+			read: async (pages): Promise<Net> => {
+				const read = told(await net.read());
+				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
+				const link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
 				return { ...read, ...(asks?.length ? { asks } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
@@ -321,6 +325,7 @@ export function createGuiHost(o: GuiHostOptions) {
 				// The tower the server runs has no pi to ask: the unit the net shows for it (a service, not a waiting one) is closed by ending the service.
 				...(o.tower?.close ? { tower: { of: (key: string) => { const unit = net.lookup(key); return unit?.role === "tower" && o.tower!.has(unit.base) ? unit.base : undefined; }, owns: (sessionId: string) => o.tower!.owns?.(sessionId) ?? false, has: (workspace: string) => o.tower!.has(workspace), end: o.tower.close } } : {}),
 				...(o.tower?.forget ? { forget: o.tower.forget } : {}),
+				plain: plainClose.close,
 				note: (event, facts) => log.line(event, facts),
 			}),
 		});

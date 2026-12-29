@@ -19,7 +19,7 @@ export function whenOf(at: number, now: number): string {
 	const date = new Date(at), time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / DAY);
 	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
 }
-export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ n: String(n) }) : m.ade_span({ h: String(Math.floor(n / 60)), n: String(n % 60) })))(Math.max(0, Math.floor(ms / 60_000)));
+export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ n }) : m.ade_span({ h: Math.floor(n / 60), n: n % 60 })))(Math.max(0, Math.floor(ms / 60_000)));
 /** What its monitor watches. */
 export const watchedBy = (u: Pick<At, "monitors">): string | undefined => u.monitors?.find((x) => x.status === "running")?.what;
 
@@ -29,10 +29,10 @@ export function restWords(r: Rest | undefined, watching: string | undefined, now
 	if (!r) return undefined;
 	switch (why) {
 		case "you": return same(m.ade_word_need());
-		case "stopped": return { say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
+		case "stopped": return { say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: r.n ?? 0 }) };
 		case "watch": return ((what) => ({ say: m.ade_why_watch(), full: what ? m.ade_why_watch_full({ what }) : m.ade_why_watch() }))(watching ?? r.who);
 		case "wake": return ((time) => ({ badge: time, say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
-		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { badge: m.ade_badge_place({ n: String(r.n) }), say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
+		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { badge: m.ade_badge_place({ n: r.n }), say: m.ade_why_line({ n: r.n }), full: m.ade_why_line_full({ n: r.n, line: r.who ?? "" }) };
 		case "wait": return r.who && subs?.some((c) => c.key === r.key) ? { say: m.ade_why_kid(), full: m.ade_why_kid_full({ who: r.who }) } : r.who || r.at === undefined ? same(r.who ? m.ade_why_wait({ who: r.who }) : m.ade_why_wait_some()) : ((time) => ({ badge: time, ...same(m.ade_why_until({ time })) }))(whenOf(r.at, now));
 		default: return undefined;
 	}
@@ -92,7 +92,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		return h("span", null, before, tick(spanOf(ms)), after);
 	};
 	const row = (name: string, value: Kid, more?: Kid) => h("div", null, h("dt", null, name), h("dd", null, value, more && h("small", null, more)));
-	const list = (title: string, items: Element[]): Element[] => (items.length ? [h("h4", null, title), h("ul", null, ...items.slice(0, TODOS), items.length > TODOS && h("li", null, m.ade_why_more({ n: String(items.length - TODOS) })))] : []);
+	const list = (title: string, items: Element[]): Element[] => (items.length ? [h("h4", null, title), h("ul", null, ...items.slice(0, TODOS), items.length > TODOS && h("li", null, m.ade_why_more({ n: items.length - TODOS })))] : []);
 
 	/** One that stopped: since when, and the button that asks this very one to go on. `kid`: it is under the agent of the sheet. */
 	function stop(u: At, kid: boolean, at: number): Element[] {
@@ -125,7 +125,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 			case "line": {
 				const line = r!.entry ? state?.net?.lines?.lines.find((l) => l.line === r!.who) : undefined;
 				const job = line?.waiters.find((w) => w.entry.id === r!.entry), estimate = line && job && forecasts(line, at)(job);
-				return facts(row(m.ade_why_dt_line(), r!.who ?? "", r!.n === undefined ? undefined : m.ade_why_place({ n: String(r!.n) })),
+				return facts(row(m.ade_why_dt_line(), r!.who ?? "", r!.n === undefined ? undefined : m.ade_why_place({ n: r!.n })),
 					!!estimate && row(m.ade_why_estimate(), tick(estimate)),
 					...(u.monitors ?? []).filter((x) => x.status === "running").map((x) => row(m.ade_why_dt_watch(), x.what)));
 			}
@@ -144,8 +144,8 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 			return h("small", null, before, link(to.who, to.key), after);
 		};
 		return [
-			...list(m.ade_why_can({ n: String(can.length) }), can.map((t) => h("li", null, h("span", null, t.subject)))),
-			...list(m.ade_why_cannot({ n: String(cannot.length) }), cannot.map((x) => hc("li", "off", h("span", null, x.task.subject), wait(x)))),
+			...list(m.ade_why_can({ n: can.length }), can.map((t) => h("li", null, h("span", null, t.subject)))),
+			...list(m.ade_why_cannot({ n: cannot.length }), cannot.map((x) => hc("li", "off", h("span", null, x.task.subject), wait(x)))),
 		];
 	}
 	function draw() {

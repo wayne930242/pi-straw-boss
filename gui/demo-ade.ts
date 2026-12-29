@@ -5,6 +5,7 @@ import type { Rest } from "../src/rest.ts";
 
 // `?ade` in the demo (docs/specs/2026-12-24-ade.md): one more project whose agents stand still in what the other views never show at rest: one that an error stopped, one near the point where pi compacts, whose log has an edit's diff,
 // one that finished just now, with a question behind it and three subagents that ended (an hour ago, a minute ago, now), and one that goes on in a new session every 30 seconds (`?ade=<seconds>` sets another time), two seconds after the one before has left, as a rotation does.
+// Its five plain terminals: three with nothing running, which close by the page's own button (one is told that vim has started meanwhile), and two with something running, which have none.
 // `?ade&rest` adds two projects whose agents each rest for another reason, and two that ask him something, so that more stand in 要你處理 than it shows.
 const NEAR = { ctx: 170_000, at: 183_616 }, GAP_MS = 2000, HAND = "ade/hand";
 export const isAde = (key: string) => key.startsWith("ade/");
@@ -18,6 +19,15 @@ export function adeFromUrl(net: Net, change: (edit: (net: Net) => void) => void,
 	net.bases.push({ id: "wade", label: "Canal Site", mark: "error", tower: null, outposts: [], outside: [], tabs: [{ id: "wade:t1", label: "canal", units: [
 		main("ade/error", "stopped-main", "error", { since: Date.now() - 3 * MIN }), main("ade/near", "full-main", "idle", { compact: { at: NEAR.at } }), main(HAND, "handover-main", "idle"),
 	] }] });
+	(net.plain ??= []).push(...["canal", "notes", "scratch", "dev server", "database"].map((name, i) => ({ id: `wade-${name}`, ws: "wade", name, dir: "~/work/canal", ...(i < 3 ? { idle: true as const } : {}) })));
+	const real = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		if (!String(input).endsWith("api/close/plain")) return real(input, init);
+		await new Promise((done) => setTimeout(done, 700));
+		const { ids } = JSON.parse(String(init!.body)) as { ids: string[] }, stayed = ids.filter((id) => id === "wade-scratch").map((id) => ({ id, error: "running", program: "vim" })), closed = ids.filter((id) => id !== "wade-scratch");
+		change((n) => void (n.plain = n.plain?.filter((p) => !closed.includes(p.id)).map((p) => (ids.includes(p.id) ? { ...p, idle: undefined } : p))));
+		return new Response(JSON.stringify({ closed, stayed }), { status: closed.length ? 200 : 409, headers: { "content-type": "application/json" } });
+	};
 	if (new URLSearchParams(search).has("rest")) net.bases.push(...rests(Date.now()));
 	if (new URLSearchParams(search).has("away")) net.away = putAside(Date.now());
 	const now = Date.now(), over = (key: string, name: string, ago: number): Unit => ({ ...main(`ade/done/${key}`, name, "done"), role: "subagent", ended: true, endedAt: now - ago });
