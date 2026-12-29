@@ -15,7 +15,7 @@ import { type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs } from "./ca
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
-import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endOf, isNotDeployed, landedWord, type NoticeRecord, plainCar, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
+import { addState, type CarFile, carFileName, type CarState, type CarTodo, type CarView, coordinatorWord, emptyCar, endedWord, endOf, isNotDeployed, landedWord, type NoticeRecord, plainCar, type RestartSection, type Setter, type SlipFacts, slipFacts, slipsInText, type StateEntry, stateLine, type StateNotice, validateStateFields } from "../train/cars.ts";
 import { isCode, isName, isObject, SHA_RE } from "../train/spec.ts";
 import { slipBlocks, slipLines, withoutSenderKeys } from "../train/accept.ts";
 import { openHeads } from "../train/takeback.ts";
@@ -490,6 +490,8 @@ export class CarBook {
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
 			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project, car.app);
+			const over = sent ? undefined : this.endedHere(project, head, car.app, setter.session);
+			if (over) throw refusal(over);
 			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${restartWord(this.kept, this.since, this.d.now())}`);
 			const slip = sent.slip;
 			if (slip.over) throw refusal(slip.over);
@@ -699,6 +701,15 @@ export class CarBook {
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
 		queueMicrotask(() => { this.d.onChange?.(); for (const fn of this.listeners) fn(); });
+	}
+	/** For a head no forward carries any more: that this session's car of it ended, so nothing is left to set (a call whose answer was lost comes a second time). */
+	private endedHere(project: string, head: string, app: unknown, session: string): string | undefined {
+		const lives = [...(this.cars.get(project)?.values() ?? [])].filter(({ file }) => file.car.head === head && (app === undefined || file.app === app));
+		if (lives.some(life => !endOf(life.file))) return undefined; // another integrator has it now
+		const ends = lives.flatMap(life => { const end = endOf(life.file); return end && (holderOf(life) === session || end.by.session === session) ? [{ end, label: life.file.car.tickets[0] ?? head.slice(0, 12) }] : []; });
+		const last = ends.sort((a, b) => Date.parse(b.end.at) - Date.parse(a.end.at))[0];
+		if (!last) return undefined;
+		return endedWord(last.label, last.end) + (last.end.state === "landed" ? "" : ", and no forward by a tower carries it to this session since: only a new one starts it again");
 	}
 	/** The identity this integrator already received in this project. It grants nothing on another head, app, project, or later life. */
 	private receivedSlip(project: string, head: string, app: unknown, session: string): (Pick<ForwardRecord, "at" | "from" | "blocks"> & { slip: SlipFacts }) | undefined {

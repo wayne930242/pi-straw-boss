@@ -10,6 +10,7 @@ import { towerRunsEnabled } from './server/towerruns.ts';
 import { panes, report } from './herdr.ts';
 import { holdsOpen } from './sbcore/view.ts';
 import { poolAtWrap } from './pool/wrap.ts';
+import { cleanLabel } from './eventmarks.ts';
 import { ENTRY, type Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
 import type { WrapDeps } from './wrapup.ts';
@@ -25,6 +26,15 @@ import { unclearRefusal } from './pool/waitnames.ts';
 
 /** After a refusal sb asks Herdr, the broker and the server again this much later, not at each look. */
 export const RETRY_MS = 10 * 60_000;
+
+const OWN_WAKE = 'pi-loop-monitor'; // the custom type of what this session's own monitors and loops send
+/** Who a message is from, in the reason for a cancelled request. */
+function senderOf(message: { role: string; customType?: string; details?: unknown }) {
+	if (bossInput(message.role === 'custom' ? { ...message, type: 'custom_message' } : { type: 'message', message })) return 'a message from the boss';
+	if (message.customType !== 'intercom_message') return `a ${cleanLabel(message.customType ?? message.role, 60)} message`;
+	const from = (message.details as { from?: { name?: unknown; id?: unknown } } | undefined)?.from;
+	return `a message from ${cleanLabel(String(from?.name ?? from?.id ?? '')) || 'another session'}`;
+}
 
 /** Manual compaction aborts a running turn. Start it only after settle, outside the event callback. */
 function small(c: ExtensionContext) {
@@ -85,7 +95,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		pending = undefined; generation++;
 	});
 	// Pi writes an entry when a command ends, and none when its folder is gone: that one never started.
-	pi.on('user_bash', e => { wrote(); if (!e.cwd || existsSync(e.cwd)) bash = { command: e.command, from: s.branch().length }; cancel(); });
+	pi.on('user_bash', e => { wrote(); if (!e.cwd || existsSync(e.cwd)) bash = { command: e.command, from: s.branch().length }; cancel(undefined, cancelledBy('a command the boss ran')); });
 	const barrier = (automatic: boolean) => {
 		if (bash) {
 			const done = (s.branch().slice(bash.from) as { message?: { role?: string; command?: string; timestamp?: number } }[]).find(e => e.message?.role === 'bashExecution' && e.message.command === bash?.command);
@@ -132,7 +142,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		catch (e) { return stay((e as Error).message); }
 	};
 	interface Request {
-		state: 'asked' | 'settled' | 'closing'; file?: string; session: string; from?: number; automatic: boolean;
+		state: 'asked' | 'settled' | 'closing'; /** Moves on when a turn settles or another starts: a try to close from before then stops. */ round: number; file?: string; session: string; from?: number; automatic: boolean;
 		input?: unknown; closingAt?: number; wrap?: Parameters<AfterAnswer['accept']>[0];
 	}
 	let pending: Request | undefined;
@@ -142,8 +152,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		s.saved.pendingClose = value;
 		pi.appendEntry(ENTRY, { pendingClose: value });
 	};
-	const accept = (p: Request) => {
-		pending = p;
+	/** A turn that nobody new asked for started: the request stands and is tried again when it settles, on that turn's answer. */
+	const stand = (p: Request) => { p.state = 'asked'; p.round++; p.from = s.branch().length; };
+	const cancelledBy = (who: string) => `${who} cancelled the request. This session stays open.`;
+	const accept = (request: Omit<Request, 'state' | 'round'>) => {
+		const p: Request = pending = { ...request, state: 'asked', round: 0 };
 		mark({ session: p.session, kind: kind() });
 	};
 	const notify = (what: 'wrap' | 'pause', reason: string, automatic = false) => {
@@ -152,7 +165,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		else kit.tell(content, 'warning');
 		pi.sendMessage({ customType: 'straw-boss-close-refused', content, display: false }, { triggerTurn: false });
 	};
-	const cancel = (late?: string, reason: string | false = 'New input cancelled the request. This session stays open.', from = 'input during shutdown') => {
+	const cancel = (late: string | undefined, reason: string | false, from = 'input during shutdown') => {
 		// pi drains input between shutdown() and session_shutdown. Once asked to quit it cannot stay open.
 		if (s.closing?.quitRequested) {
 			if (pending?.file && s.closing.parking) {
@@ -234,36 +247,41 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		};
 		return { check, async accept(wrap) {
 			check();
-			accept({ state: 'asked', file, session, automatic: false, from: s.branch().length, wrap });
-			return { content: [{ type: 'text', text: 'Wrap accepted. This pane closes after your normal final answer. New input or a failed turn cancels it.' }], details: { pending: true } };
+			accept({ file, session, automatic: false, from: s.branch().length, wrap });
+			return { content: [{ type: 'text', text: 'Wrap accepted. This pane closes after your normal final answer. New input or a failed turn cancels it; a wake of your own monitors or loops does not.' }], details: { pending: true } };
 		} };
 	}
+	/** The answer to a second call while the same request is pending: the first one holds, with its terms. */
+	const standing = () => `This ${kind()} is already accepted and stands as first requested. The pane closes after your normal final answer: do not call again. Only to withdraw it or change its terms: boss_wrap {park:false}.`;
 	async function request(c: ExtensionContext, input: unknown, automatic = false) {
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');
 			if (!pending && !s.closing?.wrapSession) throw new Error('No parking or wrap to cancel');
 			cancel(undefined, false); return 'Cancelled. This session stays open.';
 		}
+		if (pending && !pending.wrap && !pending.automatic) return standing();
 		if (pending) throw new Error(`Cancel the pending ${kind()} with park:false before parking`);
 		// A tool call in the current turn can only queue a request: its final answer is not written yet.
 		// No park record or close can start until that turn settles and the answer passes the gate.
 		if (automatic || c.isIdle()) requireReply(automatic);
 		const { file, session } = await check(c, input, automatic);
 		if (automatic || c.isIdle()) requireReply(automatic);
-		accept({ state: 'asked', input, file, session, automatic, from: c.isIdle() ? undefined : s.branch().length });
+		accept({ input, file, session, automatic, from: c.isIdle() ? undefined : s.branch().length });
 		return 'Parking accepted. This pane closes after your normal final answer. New input, a failed turn or boss_wrap {park:false} cancels before close. No pool post or ticket.';
 	}
 	pi.on('input', e => {
 		if (e.source === 'interactive' || e.source === 'rpc') spoke();
 		// Only what was typed here carries his name: not an extension's or a program's line, nor one another agent stamped.
-		if (cancel(e.text, undefined, e.source === 'interactive' && !fieldsOf(e.text) ? BOSS : undefined)) return { action: 'handled' };
+		const who = e.source === 'extension' ? 'a line from an extension' : fieldsOf(e.text) ? `a message from ${cleanLabel(fieldsOf(e.text)?.from) || 'another session'}` : 'a message from the boss';
+		if (cancel(e.text, cancelledBy(who), e.source === 'interactive' && !fieldsOf(e.text) ? BOSS : undefined)) return { action: 'handled' };
 	});
 	pi.on('message_start', ({ message }) => {
 		if (bossInput(message.role === 'custom' ? { ...message, type: 'custom_message' } : { type: 'message', message })) spoke();
-		if ((pending || s.closing?.wrapSession) && (message.role === 'user' || message.role === 'custom')) {
-			// Unlike input intercepted above, pi stores a started message in this very transcript. Wake without a second copy.
-			cancel();
-		}
+		if (!pending && !s.closing?.wrapSession || message.role !== 'user' && message.role !== 'custom') return;
+		// Its own monitors' wakes, often hours old, and the role update that can follow one ask for nothing new; what their turn starts is checked at the close. A pause nobody asked for tries again by itself.
+		if (pending && pending.state !== 'closing' && !pending.automatic && message.role === 'custom' && (message.customType === OWN_WAKE || message.customType === ENTRY)) return stand(pending);
+		// Unlike input intercepted above, pi stores a started message in this very transcript. Wake without a second copy.
+		cancel(undefined, cancelledBy(senderOf(message)));
 	});
 	pi.on('agent_start', () => {
 		// pi also emits agent_start on a retry. Only input cancels an approval still waiting for the answer.
@@ -271,10 +289,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (s.turnFrom === undefined) {
 			s.turnFrom = s.branch().length; s.interrupt = undefined;
 		}
-		if (pending?.state !== 'asked' && (pending || s.closing?.wrapSession)) cancel();
+		if (pending?.state === 'settled') stand(pending); // the message that follows says who started this turn
+		else if (pending?.state !== 'asked' && (pending || s.closing?.wrapSession)) cancel(undefined, cancelledBy('a new turn'));
 	});
 	pi.on('tool_result', e => {
-		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); cancel(); }
+		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); cancel(undefined, cancelledBy("the boss's answer")); }
 		if (e.toolName !== 'intercom') return;
 		const details = e.details as { delivery?: string; reason?: string; recipientLabel?: string } | undefined;
 		const input = e.input as { to?: unknown; action?: string; noWake?: boolean; message?: unknown; attachments?: unknown[] };
@@ -292,15 +311,24 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const settle = (c: ExtensionContext, aborted = false) => {
 		const p = pending; if (p?.state !== 'asked') return;
 		p.state = 'settled';
+		const round = ++p.round, gone = () => p !== pending || round !== p.round;
+		/** pi says that something is queued or runs, not what: the request waits, and the message that starts decides (message_start). */
+		const waits = () => {
+			if (p.automatic || p.state !== 'settled' || c.isIdle() && !c.hasPendingMessages()) return false;
+			p.state = 'asked';
+			return true;
+		};
 		setImmediate(async () => {
+			if (gone()) return;
+			if (aborted || (p.from !== undefined && !normalStop(s.branch().slice(p.from)))) return void cancel(undefined, 'The turn ended without a normal answer. The request was cancelled.');
 			try {
-				if (p !== pending) return;
-				if (aborted || (p.from !== undefined && !normalStop(s.branch().slice(p.from)))) throw new Error('The turn ended without a normal answer. The request was cancelled.');
-				if (p.file !== s.file || p.session !== me() || !c.isIdle() || c.hasPendingMessages()) throw new Error('New work or a queued message');
+				if (p.file !== s.file || p.session !== me()) throw new Error('The session changed');
+				if (waits()) return;
+				if (!c.isIdle() || c.hasPendingMessages()) throw new Error('New work or a queued message');
 				requireReply(p.automatic);
 				if (p.wrap) {
 					await checkBoss();
-					if (p !== pending) return;
+					if (gone() || waits()) return;
 					if (s.ui?.getEditorText?.()?.trim()) throw new Error('Stay open: unsent draft');
 					p.state = 'closing';
 					const result = await p.wrap();
@@ -308,15 +336,16 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 					return;
 				}
 				if (!p.automatic) await small(c); // a pause nobody asked for spends no model call
-				if (p !== pending) return;
+				if (gone()) return;
 				const { file, session, park } = await check(c, p.input, p.automatic);
-				if (p !== pending || file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
+				if (gone() || waits()) return;
+				if (file !== p.file || session !== p.session || !c.isIdle() || !s.at.paneId) throw new Error('The session is no longer idle');
 				requireReply(p.automatic);
 				p.state = 'closing';
 				parkRole(guiDir, file, s.at.paneId, p.closingAt = cfg.now(), park);
 				const refused = d.closeSelf(false, 'park', beforeQuit(p.automatic)); if (refused) throw new Error(refused);
 			} catch (e) {
-				if (p !== pending) return;
+				if (gone() || waits()) return;
 				cancel(undefined, (e as Error).message);
 			}
 		});
@@ -337,6 +366,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const justBack = () => cfg.now() - (returnedAt(s.branch()) ?? -Infinity) < HOUR;
 	/** Every open todo waits on something sb can check: pause without a turn of the model. A refusal says nothing here; the idle reminder names what holds the tab. */
 	async function byItself(c: ExtensionContext) {
+		if (pending?.state === 'asked' && c.isIdle() && !c.hasPendingMessages()) { settle(c); return true; } // what held an accepted request ended without a turn
 		if (cfg.now() < retryAt || pending || !eligible() || barrier(true)) return false;
 		const waits = list();
 		if (!waits.open.length || waits.refusal || justBack()) return false;
@@ -356,7 +386,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), generation: () => generation };
+	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, requested: () => pending && kind(), standing, generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

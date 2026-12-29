@@ -155,6 +155,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		wrapping = true;
 		try {
 			const pending = parking.requested();
+			if (pending === 'wrap') return reply(parking.standing(), { pending: true });
 			if (pending) throw new Error(`Cancel the pending ${pending} with park:false before wrapping`);
 			await parking.checkBoss();
 			const later = parking.afterAnswer(c);

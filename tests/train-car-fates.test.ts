@@ -186,6 +186,25 @@ test("a received car cannot be rebooked away from a live train awaiting take-bac
 	assert.equal(w.book.read("acme")[0]?.file.states[0]?.train, CODE);
 });
 
+// 2026-12-29: the first call had gone through but its answer timed out; after a restart no forward was left either, and the second call was told to ask for a new forward.
+for (const state of ["landed", "dropped"] as const) test(`a car this integrator already set ${state} is refused with that state and its time, though its forward is gone`, async () => {
+	const { w, evidence, ctx } = await rode(), { pushed } = repo(w), deps = integratorDeps(w);
+	w.gone(TRAIN); w.merged(pushed);
+	const end = { car: "T-15", state, project: "acme", ...(state === "landed" ? { version: "1.2.0", commit: pushed } : { round: 1, reason: "unit red", evidence }) } satisfies CarParams;
+	await trainCar(deps, end, ctx);
+	const at = new Date(w.now()).toISOString(), word = `sb: car T-15 is already ${state} (${state === "landed" ? "version 1.2.0, " : ""}set ${at} by integ acme)`;
+	await refused(trainCar(deps, end, ctx), word);
+	w.tick(60_000);
+	for (let i = 0; i < 512; i++) w.forwarded(COORD, SHA_B);
+	assert.equal(w.book.forwardOf(SHA_A, INTEG), undefined, "the forward is gone");
+	await refused(trainCar(deps, end, ctx), word);
+	await refused(trainCar(deps, { ...end, project: "other" }, ctx), "sb: no forward by a tower");
+	const OTHER = "sess-integ-2";
+	w.looks.set(OTHER, { id: OTHER, name: "integ acme 2", role: "main", pane: "wA:p4", workspace: "wA", cwd: w.work, foreground: [444] });
+	await refused(trainCar({ ...deps, client: w.client(OTHER, 444, "wA:p4") }, end, ctx), "sb: no forward by a tower");
+	assert.deepEqual(w.book.read("acme")[0]!.file.states.map((s) => s.state), ["received", state], "nothing was added");
+});
+
 test("evicting a loose forward does not evict a receipt, and does not grant its identity to another project", async () => {
 	const { w, ctx } = await rode();
 	w.gone(TRAIN);
