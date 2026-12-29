@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Mark } from "../src/netdata.ts";
@@ -215,4 +216,9 @@ test("an overdue one's late line joins its two sentences by the page's language"
 		const told = stateOf(putFacts(late), new Map(), 60 * MIN);
 		assert.ok(told.told!.includes(`${gap}${m.board_park_critical()}`) && !(gap === "" && told.told!.includes(` ${m.board_park_critical()}`)), told.told!);
 	}
+});
+
+test("a row's menu on a phone is the list's: it does not light 更多 in the bar", () => {
+	const css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), lights = css.split("\n").find((l) => l.includes(".roster-sheet[open]") && l.includes(`[data-act="more"]`))!;
+	assert.match(lights, /\.ade-sheet:not\(\[hidden\], \.ade-pop\)/);
 });
