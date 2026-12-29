@@ -1,3 +1,4 @@
+import { noteSaid } from "./rules/said.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { asBoss } from "./autoscope.ts";
@@ -51,6 +52,8 @@ export interface WaitAskDeps {
 	shown?(wait: { workspace: string; id: string } | undefined): Promise<void>;
 	/** Where the cards he left unanswered are kept (owncards.ts); the tool's own when absent. */
 	left?: Map<string, number>;
+	/** The boss answered a card here, in his own words: the witness of a rule (rules/said.ts). */
+	said?(text: string, question: string): void;
 	/** A card was settled (owncards.ts): the session's rows of open questions are read again. */
 	settled?(): Promise<void>;
 }
@@ -238,10 +241,13 @@ export function createWaitAsk(d: WaitAskDeps) {
 				for (;;) {
 					const done: CardEnd = await card({ drafts, lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
 					if (done.kind === "pressed") {
+						const c = row.wait.card, words = done.json.act === "choose" ? c?.options?.[Number(done.json.option)]?.label : done.json.act === "decline" ? done.json.reason : undefined;
+						if (typeof words === "string") d.said?.(words, c?.do ?? row.wait.text);
 						const mine = !!own && raisedBy(own, row);
 						if (mine) pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id });
 						return { line: `${id}: ${pressedLine(row, done.json, mine)}` };
 					}
+					if (done.kind === "replied") d.said?.(done.text, row.wait.card?.do ?? row.wait.text);
 					if (done.kind === "replied") return { line: `${id}: the boss replied to the tower: "${done.text}"${done.marked ? "" : " (the wait was not marked answered: the memory no longer has it as a wait for him)"}` };
 					if (done.kind === "refused") return { line: `${id}: ${/already|no longer|not a wait/.test(done.why) ? "answered elsewhere first" : "the press was refused"}: ${done.why}` };
 					if (cut) return cut;
@@ -302,6 +308,7 @@ export function mainWaitAsk(kit: Kit, o: { collect?: AutoCollect; ask?: Ask; her
 	registerWaitAsk(pi, {
 		command: () => s.command?.held() ? { by: me(), from: rotatedFrom(guiDir, me()), verify: text => { s.command!.quote(text, true); } } : undefined,
 		writeBack: ctx => syncWaitAnswers(kit, o.ask, ctx),
+		said: (text, about) => noteSaid(guiDir, me(), { at: cfg.now(), via: "answer", text, about }),
 		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => s.command?.held() ? { kind: "all" } : ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
 		ask: async (request) => (o.ask ? o.ask(request.cmd === "boss-waits" ? { ...request, history: true } : request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),

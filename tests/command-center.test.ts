@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { boxRecord, commandOwner, commandRecord } from "../src/seat.ts";
-import { quoted } from '../src/commandseat.ts';
+import { quoted } from '../src/quoted.ts';
 import { boardCommand } from "../src/boardcmd.ts";
 import { AUTO_FILE, seal } from "../src/autostate.ts";
 import { type Agent, until, World } from "./fakes.ts";
