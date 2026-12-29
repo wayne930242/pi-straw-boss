@@ -499,7 +499,7 @@ test("turn run --at inside a turn of its own does not start at once: it is refus
 	assert.equal(await call("start"), 0);
 	const { id } = w.line().look().holders[0]!.entry!, release = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], env, io });
 	assert.equal(await release.code, 1);
-	assert.match(release.said.join(""), new RegExp(`^sb: this runs inside the turn of «UAT» \\(${id}\\) on box2, so it cannot wait for ${c.hm} there\\. End that turn first with \`[^\`]+ turn end ${id}\`, or leave --at out to start now, inside it; the program did not run\n$`));
+	assert.match(release.said.join(""), new RegExp(`^sb: this runs inside the turn of «UAT» \\(${id}\\) on box2, so it cannot wait for ${c.said} there\\. End that turn first with \`[^\`]+ turn end ${id}\`, or leave --at out to start now, inside it; the program did not run\n$`));
 	assert.equal(await call("end"), 0);
 	const outer = w.turn("outer", 'echo "$SB_TURN_HELD" > held; while [ ! -e go ]; do sleep 0.05; done', { io });
 	await until(() => w.has("held") && w.text("held"), "the outer program");
@@ -519,13 +519,13 @@ test("turn run --at says when it books that the running turn may still hold the 
 		await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
 		const release = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
 		await until(() => release.progress().length > 0, "its place");
-		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.hm};`, "m"));
+		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.said};`, "m"));
 		release.stop();
 		assert.equal(await release.code, 143);
 		ahead = 6 * 60_000;
 		const again = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
 		await until(() => again.progress().length > 0, "its place again");
-		assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.hm} is over, so it is an ordinary entry now, and no other day is booked`));
+		assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.said} is over, so it is an ordinary entry now, and no other day is booked`));
 		writeFileSync(join(w.base, "go"), "");
 		assert.deepEqual([await run.code, await again.code, w.has("release.ran")], [0, 0, true]);
 	} finally {
@@ -564,26 +564,28 @@ test("the boss stops a running program from the roster: all of it ends, the turn
 /** A clock `ahead` ms before the next minute, and the time of day of that minute: what `--at` takes. */
 const beforeMinute = (ahead: number) => {
 	const real = Date.now(), at = Math.ceil((real + ahead) / 60_000) * 60_000, by = at - ahead - real, d = new Date(at);
-	return { now: () => Date.now() + by, at, hm: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` };
+	return { now: () => Date.now() + by, at, hm: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+		/** That time as the texts say it, for a pattern: with its date while the clock is still on the day before. */
+		get said() { return `(?:\\d\\d/\\d\\d )?${this.hm}`; } };
 };
 
 test("turn run --at starts at its time and not before; a long run that would reach into it says once why it waits and until when, goes after it, and an overlapping booking runs nothing", { skip: SKIP }, async (t) => {
 	const w = world(t), c = beforeMinute(3000), io = { now: c.now };
 	const release = w.turn("release", "echo > release.began; sleep 0.3", { args: ["--at", c.hm], io });
 	await until(() => release.progress().length > 0, "its place");
-	assert.match(release.progress()[0]!, new RegExp(`^waiting for box2: 1st of 1 · booked for ${c.hm} · `));
+	assert.match(release.progress()[0]!, new RegExp(`^waiting for box2: 1st of 1 · booked for ${c.said} · `));
 	const long = w.turn("long", "echo > long.began", { args: ["--cap", "20m"], io });
 	const second = w.turn("drill", "echo > drill.ran", { args: ["--at", c.hm], io });
 	assert.equal(await second.code, 1);
-	assert.match(second.said.join(""), new RegExp(`^sb: «release» of s-release \\([0-9a-f]{8}\\) has booked box2 for ${c.hm}, until .* at the latest: book another time, or join without --at; the program did not run\n$`));
+	assert.match(second.said.join(""), new RegExp(`^sb: «release» of s-release \\([0-9a-f]{8}\\) has booked box2 for ${c.said}, until .* at the latest: book another time, or join without --at; the program did not run\n$`));
 	assert.deepEqual([await release.code, await long.code, w.has("drill.ran")], [0, 0, false]);
 	const shift = c.now() - Date.now();
 	assert.ok(w.at("release.began") + shift >= c.at - 20, `${w.at("release.began") + shift - c.at} ms after its time`);
 	assert.ok(w.at("long.began") >= w.at("release.began"));
 	const why = long.said.filter((l) => l.startsWith("sb: «long»"));
 	assert.equal(why.length, 1, "of a hundred looks");
-	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.hm} and has a cap of 30 min, so until about (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
-	assert.ok(long.progress().some((m) => m.includes(`could run into «release», booked for ${c.hm}`)));
+	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.said} and has a cap of 30 min, so until about (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
+	assert.ok(long.progress().some((m) => new RegExp(`could run into «release», booked for ${c.said}`).test(m)));
 });
 
 test("a turn that waits for its heavy slot when a booking comes too near gives the line back and waits on, and its program does not start before the booking", { skip: SKIP }, async (t) => {
