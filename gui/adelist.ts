@@ -1,11 +1,15 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { actsOf, holds, type RowAct, type Wake } from "./adeacts.ts";
+import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
 import { attend, drawIcon, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
+import { copyText } from "./copy.ts";
 import { h } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
 import { noun } from "./nouns.ts";
+import { choose } from "./quit.ts";
 import { aim, sync } from "./render.ts";
 import type { Route } from "./router.ts";
 import { m } from "./sentences.ts";
@@ -91,9 +95,9 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
-export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
+export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; /** 立即喚醒 of one put away. */ away?: Wake; /** The facts of the agent on the page, or the terminal of `key`, once the page is on it. */ show?(what: "term" | "info", key?: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
 
-export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
+export function mountList({ flips, plain, away = () => undefined, show = () => {}, now = Date.now, drawn }: ListDeps) {
 	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
 	const title = h("span", null), tally = h("b", { class: "ade-needs-count" }), heading = h("h3", { class: "ade-needs-head" }, title, tally), top = h("div", { class: "ade-top" }), quiet = h("p", { class: "ade-needs-none" }), more = h("button", { type: "button", class: "ade-needs-more" });
 	const needs = h("section", { class: "ade-needs" }, heading, top, quiet, more), settings = h("a", { class: "ade-set" });
@@ -133,10 +137,34 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name: l.name }) : [m.ade_unfold({ name: l.name }), within].filter(Boolean).join(", ")));
 		if (l.kind === "project" || l.kind === "plains") (put(go, "aria-expanded", l.fold && String(l.fold === "open")), put(fold, "tabindex", "-1"));
 		put(go, "aria-current", l.here && "page");
+		put(go, "aria-haspopup", l.kind === "agent" || l.kind === "plain" || l.fold || l.id.startsWith("p:") ? "menu" : undefined);
 		if (l.route) aim(go, l.route);
 	};
+	const lineOf = (row: HTMLElement) => [...listing.top, ...listing.rows].find((l) => l.id === row.dataset.key);
+	/** What the menu's acts press: the row as a press would, then what the page has for the rest. Quit and Dismiss are quit.ts's, by the data on their own button. */
+	function press(a: RowAct, l: Line, row: HTMLElement) {
+		const go = () => row.querySelector<HTMLElement>(".ade-go")!.click();
+		if (a.do === "talk" || a.do === "open") go();
+		if (a.do === "term" || a.do === "info") (go(), show(a.do, a.key));
+		if (a.do === "copy") void copyText(l.name).then((ok) => void (ok || choose(l.name, [])));
+		if (a.do === "fold") (flips.flip(l.id), redraw(true));
+		if (a.do === "wake") a.press!();
+		if (a.do === "add") {
+			const b = h("button", { type: "button" });
+			opener(b, a.base);
+			el.append(b); // in the list, so its press is heard as ＋'s is: main.ts opens, the drawer shuts
+			b.click();
+			b.remove();
+		}
+	}
+	/** What the open menu was opened with. */
+	let given: RowAct[] = [];
+	const menu = rowMenu(el, ".ade-row", (row) => {
+		const l = lineOf(row);
+		return l && { name: l.name, state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
+	}, () => void setTimeout(() => catchUp()));
 	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
-	const held = () => under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
+	const held = () => Boolean(menu.row()) || under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
 	/** While he is in the list no row moves under him: the places stay, and what each says goes on. */
 	const settle = (next: Listing, free: boolean): Listing => {
 		const places = (l: Listing) => JSON.stringify([l.top.map((x) => x.id), l.rows.map((x) => x.id), l.need]);
@@ -160,7 +188,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	/** `free`: his own press changed what is shown, so it applies at once. */
 	function redraw(free = false) {
 		const at = now(), query = box.value.trim();
-		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all });
+		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all }), pressed = menu.row(), old = pressed && lineOf(pressed);
+		if (old && !holds(given, actsOf(net, old, away))) menu.close(); // the one it was opened on is gone, another session stands for it, or it may not do that any more
 		listing = settle(fresh, free);
 		sync(top, listing.top, make, fill);
 		sync(rows, listing.rows, make, fill);
@@ -207,7 +236,7 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	}).observe(rows);
 	aim(settings, { view: "settings" });
 	return {
-		el, tools, /** Its foot: the way to the settings. */ settings,
+		el, tools, menu, /** Its foot: the way to the settings. */ settings,
 		draw(next: Net, at: string | undefined) {
 			[net, here] = [next, at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.

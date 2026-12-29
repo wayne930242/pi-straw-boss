@@ -349,6 +349,9 @@ export const currentLife = (cars: readonly CarView[], app: string, head: string)
 /** The word for a car that is on the base already, at `received` (#15): a car lands once, so it takes no train again, and the integrator returns it with this word. `how` says how sb knows: the head is on the base's remote branch, or the book holds its `landed`. */
 export const landedWord = (ticket: string, head: string, how: string) => `sb: car ${ticket} (${head.slice(0, 12)}) ${how}, so it takes no train again: a car lands once. Return it with this word (train_car returned), which tells its coordinator`;
 
+/** The refusal of another state for a car that ended: which end, the release it landed in, when, and who set it. */
+export const endedWord = (label: string, end: StateEntry) => `sb: car ${label} is already ${end.state} (${end.state === "landed" ? `${end.version ? `version ${String(end.version).slice(0, 60)}` : "without a new release"}, ` : ""}set ${end.at} by ${end.by.name})`;
+
 /** The `received` notice of a car (by app and head) is told, and the car was received by the train `train` when given: what the integrator's `train` todo waits for (§5.5, §7.4). Empty when it holds. */
 export function receivedTold(cars: readonly CarView[], car: { app: string; head: string; ticket: string }): string[] {
 	const found = currentLife(cars, car.app, car.head);

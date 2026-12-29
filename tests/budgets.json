@@ -3,60 +3,60 @@
     "ceiling": 16000,
     "raw": 15396,
     "gz": 2887,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "raven": {
     "ceiling": 512000,
     "raw": 481028,
-    "gz": 43920,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "gz": 43915,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "storybook": {
     "ceiling": 512000,
     "raw": 340391,
-    "gz": 24703,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "gz": 24700,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "quiet": {
     "ceiling": 16000,
     "raw": 4263,
     "gz": 1510,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "zen": {
     "ceiling": 180000,
-    "raw": 150270,
-    "gz": 46312,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "raw": 150267,
+    "gz": 46356,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 160962,
-    "gz": 60608,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "raw": 161059,
+    "gz": 60647,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "chat": {
     "ceiling": 710000,
-    "raw": 648992,
-    "gz": 258229,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "raw": 649429,
+    "gz": 258735,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 199470,
     "gz": 40761,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "loaded": {
     "ceiling": 13000,
     "raw": 11029,
-    "gz": 5420,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "gz": 5426,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   },
   "ade": {
     "ceiling": 100500,
-    "raw": 92526,
-    "gz": 29164,
-    "sha": "83953b72733468d3c65294957adc1dad23dad409"
+    "raw": 99687,
+    "gz": 31584,
+    "sha": "f068e51814a06dc926106ded068b706400deeb73"
   }
 }

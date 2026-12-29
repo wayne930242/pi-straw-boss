@@ -1,3 +1,4 @@
+import { wakeAct } from "./adeaway.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { goesOn, sessionOf, soon } from "./agent.ts";
@@ -78,6 +79,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 	}
 	const api = {
 		terminal: session.terminal,
+		away: (key: string) => wakeAct(scene.net, key, online()),
 		refreshDetails: () => { const s = subject(scene); if (s) dossier(s); },
 		details: fullScreen,
 		/** Escape in a document that ADE's sheet shows (docsheet.ts); false when it shows none. */

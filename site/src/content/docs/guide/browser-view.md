@@ -187,6 +187,7 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 - **Stopped** means that an agent has work it could go on with and nothing will wake it. Press **Stopped** beside its name, then **Ask it to go on**.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+- Right-click a row, press and hold it on a touch screen, or press the menu key (or Shift+F10) on it, for what you can do to it: open its conversation, terminal or details, copy its name, unfold it, or end it. Shift with a right click gives the browser's own menu.
 
 On a phone, what you press most is in a bar at the bottom:
 
