@@ -237,7 +237,7 @@ for (const hold of ["lost", "starting", "ending", "missing list", "never", "part
 		await f.server.away(); back = f.server.back;
 	} else if (hold === "ending") { f.row.state = "running"; f.row.ending = true; }
 	else f.row.state = hold;
-	const watch = createDeadWatch({ ...f.env, run: async args => f.env.run(args), root: f.env.sessionsRoot, now: () => now, recovering: () => false,
+	const watch = createDeadWatch({ ...f.env, get run() { return f.env.run; }, root: f.env.sessionsRoot, now: () => now, recovering: () => false,
 		workspaces: async () => [{ workspace: "wA" }], notice: (_, text) => !!notices.push(text), log: event => assert.notEqual(event, "dead-sweep-failed"),
 		results: async id => { asked.push(id); return waiting ? [{ waitId: "monitor:one", monitorId: "3", ended: "completed", at: f.at }] : []; }, reopen: fail });
 	const look = async () => { await watch.sweep(); now += 61_000; };
