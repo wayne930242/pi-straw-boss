@@ -320,7 +320,7 @@ test("看下一位 stands over the message box while another needs him: the firs
 	assert.equal(next(), null);
 });
 
-test("更多 comes up with the agent's commands, then 新增智慧體, 工具箱, the notices and 設定, which left the list's foot; a press does it and shuts the sheet", (t) => {
+test("更多 comes up with the agent's commands, then 新增 agent, 工具箱, the notices and 設定, which left the list's foot; a press does it and shuts the sheet", (t) => {
 	const w = phone(t);
 	w.seen({ bases: [base("harbor", [unit("billing")])] });
 	const sheet = w.sheet();

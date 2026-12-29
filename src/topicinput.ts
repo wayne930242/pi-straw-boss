@@ -4,9 +4,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 
 import { draftReader } from "./topicpending.ts";
+import { lastParagraph, noteSaid } from "./rules/said.ts";
 
 /** The transcript cannot tell who supplied a user message. Pi tags sendUserMessage inputs and fires input before template expansion, but a preceding input handler can already have rewritten event.text, and a CLI prompt defaults to interactive too. */
-export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes", seatTime?: () => number | undefined) {
+export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes", seatTime?: () => number | undefined, now: () => number = Date.now) {
 	const dir = join(state, "typed"), words = new Set<string>();
 	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
 	const submitted: string[] = [], queued: { text: string; at?: number }[] = [];
@@ -68,7 +69,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 	pi.on("input", async (event, ctx) => {
 		witnessed = undefined;
 		if (event.source !== "interactive" || ctx.mode !== "tui") return;
-		const at = generation;
+		const at = generation, asked = mode === "quotes" ? lastParagraph(ctx.sessionManager.getBranch()) : undefined;
 		await Promise.resolve(); // the submitting key's synchronous editor handler has now returned
 		if (!file || generation !== at || !event.text) return;
 		const i = submitted.findIndex((s) => s.trim() === event.text);
@@ -76,7 +77,9 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 		const raw = submitted.splice(i, 1)[0]!;
 		witnessed = event.text;
 		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.() });
-		if (mode === "turn-only" || words.has(raw)) return;
+		if (mode === "turn-only") return;
+		noteSaid(state, ctx.sessionManager.getSessionId(), { at: now(), via: "typed", text: raw, about: asked }); // the witness of a rule (rules/said.ts): each time he says it, with what he was answering
+		if (words.has(raw)) return;
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			appendFileSync(file, `${JSON.stringify(raw)}\n`, { mode: 0o600 });

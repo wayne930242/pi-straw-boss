@@ -298,7 +298,7 @@ test("an entry that left and stays only until its session is told is no waiter: 
 	assert.deepEqual([d.has("ln-wait", at).length, d.has("ln-count", at)[0]!.textContent], [count - 1, `${count - 1} 件在等`]);
 	assert.equal(d.has("ln-place", at)[0]!.textContent, "1");
 	assert.equal(d.button("調整「結帳頁冒煙測試」"), undefined);
-	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它的工作階段/);
+	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它/);
 });
 
 test("a move beside a booking that is still ahead says that the booking has its time all the same (review F003)", async () => {

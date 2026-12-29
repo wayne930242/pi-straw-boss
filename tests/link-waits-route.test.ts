@@ -103,7 +103,7 @@ test("D11: a card says what the device waits on, quotes its message as the teamm
 	const zh = world({ locale: "zh-TW" });
 	await zh.router.take(item({ what: "合併 !13" }, { text: "x".repeat(1000) }), "w15X");
 	const [c] = cards();
-	assert.match(c!.card!.happened, /^waydosoft（隊友裝置）在等這台電腦：「合併 !13」。它的訊息（隊友原話）：「x+…」。這裡沒有可以通知的主智慧體。$/);
+	assert.match(c!.card!.happened, /^waydosoft（隊友裝置）在等這台電腦：「合併 !13」。它的訊息（隊友原話）：「x+…」。這裡沒有可以通知的主 agent。$/);
 	assert.ok(Array.from(c!.card!.happened).length <= 320, "the excerpt is cut to fit the card");
 	assert.match(c!.card!.do, /^這裡處理好了就按完成：waydosoft 會收到你已標為完成，不再等待。這裡沒有人會做就按婉拒：waydosoft 會收到婉拒。/);
 	assert.doesNotMatch(c!.card!.do, /找出這裡負責相關工作的人/);

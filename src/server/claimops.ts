@@ -7,6 +7,7 @@ import { type CarFile, endOf } from "../train/cars.ts";
 import { waitFolders } from "./boxwaits.ts";
 import { isOpen, type LinkWait, readWaits } from "./linkwaits.ts";
 import { parkedRoles } from "../roles.ts";
+import { diskFate } from "./carfate.ts";
 import { inFlight, type Slip, todoPlace, whereOf } from "./carplace.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -66,7 +67,16 @@ function sharedWait(slot: Slot, sessions: ReadonlySet<string>) {
 		: w.claimedBy ? sessions.has(w.claimedBy.id) : !!w.toldTo?.some((t) => sessions.has(t.id)) && w.toldTo.every((t) => sessions.has(t.id) || asleep(t.id))));
 }
 
-/** `claim-facts {sessions, links}` and `park-links`, which also refuses a pause that would drop a wait with a teammate's device: undefined for another command. */
+/** When a car or a pool item ended, for a link that is settled; the records behind other links do not say. */
+const settledAt = (stateDir: string, link: string, cars: readonly CarFile[], items: ReturnType<typeof devicePool>) => {
+	const ref = link.slice(link.indexOf(':') + 1), end = link.startsWith('car:') ? cars.find(c => c.car.head.startsWith(ref)) : undefined;
+	const at = link.startsWith('car:') ? end ? Date.parse(endOf(end)?.at ?? '') : diskFate(stateDir, link)?.at : link.startsWith('item:') ? items?.find(it => it.id === ref)?.last?.at : undefined;
+	return Number.isFinite(at) ? at : undefined;
+};
+/** A look this soon after he ended a tab saw the links as they stood then. */
+const SAME_MS = 5000;
+
+/** `claim-facts {sessions, links}` and `park-links`, which also refuses a pause that would drop a wait with a teammate's device (`since`: he ended the tab then, so a link that settled later refuses nothing; one that does not say when counts as later unless the look came at once): undefined for another command. */
 export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | undefined {
 	if (request.cmd !== 'claim-facts' && request.cmd !== 'park-links') return undefined;
 	const { sessions, links } = request as { sessions?: unknown; links?: unknown };
@@ -74,7 +84,7 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 		return Promise.resolve({ ok: false, error: `sb: claim-facts takes sessions, and at most ${LINKS} links` });
 	const cars = o.cars() ?? [], mine = new Set(sessions as string[]);
 	if (request.cmd === 'park-links') {
-		const strict = (request as { box?: boolean }).box === true, shared = strict ? undefined : sharedWait(o.slot, mine); // `box`: a report's links alone are asked about, nothing closes
+		const since = typeof request.since === 'number' ? request.since : undefined, strict = (request as { box?: boolean }).box === true, shared = strict ? undefined : sharedWait(o.slot, mine); // `box`: a report's links alone are asked about, nothing closes
 		if (shared) return Promise.resolve({ ok: true, bossWait: true, refusal: `the open wait L${shared.n} with a teammate's device needs this session open: finish, answer or withdraw it first` });
 		const slips = o.slips?.() ?? [], known = poolLinks(o.slot.stateDir), items = devicePool(o.slot.stateDir) ?? [], resolve = parkResolver(o.slot.stateDir, Date.now(), cars, ref => todoPlace(ref, slips));
 		return Promise.all(links.map(async link => {
@@ -85,7 +95,9 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 			if ((fact.unknown && !link.startsWith('todo:')) || fact.state === 'ambiguous') return `${link} is unclear or unknown`;
 			// The store says nothing of a ticket that is still open: its record does.
 			if (/^(ticket|item):/.test(link) && known(link) === undefined && !items.some(it => `ticket:${it.source?.id}` === link)) return `${link} has no record on this computer, so its end cannot wake you`;
-			if (fact.state !== 'open') return `${link} already settled (${fact.state})`;
+			if (fact.state === 'open') return;
+			const end = since === undefined ? undefined : settledAt(o.slot.stateDir, link, cars, items) ?? (Date.now() - since > SAME_MS ? Infinity : -Infinity);
+			if (end === undefined || end <= since!) return `${link} already settled (${fact.state})`;
 		})).then(problems => ({ ok: true, bossWait: true, ...(strict && {box:true}), refusal: problems.find(Boolean) }));
 	}
 	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine), ...((slips) => slips && { flying: flyingWork(slips, mine) })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));

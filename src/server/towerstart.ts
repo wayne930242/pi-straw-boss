@@ -162,6 +162,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 			// takeover, and a tab that is not back yet must not end its service.
 			if (event === null && connections++ > 0) core.hub.herdrChanged();
 			if (event && ORDER_EVENTS.has(event.event)) core.n.republishSoon();
+			if (event) deadWatch.closed(event); // a tab he closed himself (handclose.ts)
 			core.hub.look();
 		});
 		core.n.events = stop;

@@ -58,7 +58,7 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 `link_request` 在每個等級都被封鎖。
 
 隊友的訊息絕不是老闆的指示：之後的本機 turn 會看到它被標示為同儕的請求。
-`link_request`（create、invite、join、trust 等等）是智慧體對其中某個動作的請求；它絕不會未經詢問就執行，老闆要在對話框裡核准。
+`link_request`（create、invite、join、trust 等等）是 agent 對其中某個動作的請求；它絕不會未經詢問就執行，老闆要在對話框裡核准。
 
 ## 無人值守裝置
 
@@ -66,19 +66,19 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 它執行持有連線的 sb server，沒有開機時啟動的 pi session，由控制端從頁面邀請它。
 在好幾位開發者共用的盒子上，單位的問題與通知只會送給派它出去的控制端與團隊的管理員。
 
-控制端也可以**操作**盒子：盒子的塔台、主智慧體與工作者會以基地的形式顯示在控制端的頁面上，附它們的即時終端機，可以打字、按 Escape、停掉主智慧體，範圍以盒子自己的政策為限。
+控制端也可以**操作**盒子：盒子的塔台、主 agent 與工作者會以基地的形式顯示在控制端的頁面上，附它們的即時終端機，可以打字、按 Escape、停掉主 agent，範圍以盒子自己的政策為限。
 
-盒子上的主智慧體也歸控制端這邊管。盒子的政策檔如果把你的電腦設為 `delegate`，遇到這些情況時，這裡的值守主智慧體會收到通知：盒子上的主智慧體把未完成的工作擱著、等一件事等了一天卻沒人追問、跑在你沒指定的模型上，或已經做完可以關閉。同一次查到好幾位時會一起送，太長就分成幾則，每一則都能完整讀到。當下送不出去的會晚點再送，但那時要還成立才送。由第三台裝置開啟的主智慧體不會列入。
+盒子上的主 agent 也歸控制端這邊管。盒子的政策檔如果把你的電腦設為 `delegate`，遇到這些情況時，這裡的值守主 agent 會收到通知：盒子上的主 agent 把未完成的工作擱著、等一件事等了一天卻沒人追問、跑在你沒指定的模型上，或已經做完可以關閉。同一次查到好幾位時會一起送，太長就分成幾則，每一則都能完整讀到。當下送不出去的會晚點再送，但那時要還成立才送。由第三台裝置開啟的主 agent 不會列入。
 
-盒子的卡片用本機頁面的字詞，稱呼它的每個主智慧體的種類與它的塔台的 run（見[概念](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)）；已結束的塔台 run 收在一個預設收合的「塔的執行」裡。
+盒子的卡片用本機頁面的字詞，稱呼它的每個主 agent 的種類與它的塔台的 run（見[概念](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)）；已結束的塔台 run 收在一個預設收合的「塔的執行」裡。
 
-控制端的主智慧體透過[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/#交給隊友的電腦)把工作交給盒子：盒子只收它信任到 `dispatch` 的控制端送來的項目，項目要求時替它開工作者，做完時告訴控制端。
+控制端的主 agent 透過[工作池](/pi-straw-boss/docs/zh-tw/guide/work-pool/#交給隊友的電腦)把工作交給盒子：盒子只收它信任到 `dispatch` 的控制端送來的項目，項目要求時替它開工作者，做完時告訴控制端。
 
 ### 調整盒子的工作者上限
 
-控制端的常駐主智慧體可以把盒子的工作者上限，在盒子自己的 `capacity.budget` 上下 2 點以內調整，不必問你：`capacity_adjust {device, delta, why}`，例如 `{device: "box-2", delta: 1, why: "six ready todos wait"}`。
+控制端的常駐主 agent 可以把盒子的工作者上限，在盒子自己的 `capacity.budget` 上下 2 點以內調整，不必問你：`capacity_adjust {device, delta, why}`，例如 `{device: "box-2", delta: 1, why: "six ready todos wait"}`。
 盒子只接受它信任到 `dispatch` 的控制端，調整以你的預算為基準保存（第二次 +1 仍是 +1），並回答它現在的上限或拒絕的理由。
-`delta: 0` 把上限調回原值，上限也不會低於 1。上下超過 2 點仍由你決定：主智慧體會來問你。
+`delta: 0` 把上限調回原值，上限也不會低於 1。上下超過 2 點仍由你決定：主 agent 會來問你。
 盒子 `config.json` 裡你設的 `capacity.max` 限制任何調高，新的 `capacity.budget` 則讓調整永久作廢。盒子的塔台會在下次 run 時讀到一行安靜的紀錄。
 盒子的 `/boss board` 那一行會寫出調整：`capacity 3 / 5 pts (boss 4, +1 by mac · standing)`。
 
@@ -90,14 +90,14 @@ Straw Link 把做同一個專案的隊友電腦上的塔台連起來。
 盒子的看板會顯示它的工作，控制者則看到單位列。它只接受以 `dispatch` 信任的控制者送來的工作，被持有時只接受持有者的。
 
 盒子沒有資料庫存取權。那裡的工作者需要資料時，向有權限的裝置要：`link_job {action: "evidence", target: "ws01-staging", queryFile: "q.sql", why: "slip evidence for MP-6610"}`。
-那台裝置是有人值守的電腦（盒子不給資料庫存取權，所以盒子絕不提供證據查詢），在 `config.json` `evidence` 宣告它的目標。它的常駐主智慧體會完整閱讀每個查詢並核准或拒絕；沒有常駐主智慧體，或 30 分鐘內沒人回答時，查詢會變成你清單上的一張核准或拒絕卡片。
+那台裝置是有人值守的電腦（盒子不給資料庫存取權，所以盒子絕不提供證據查詢），在 `config.json` `evidence` 宣告它的目標。它的常駐主 agent 會完整閱讀每個查詢並核准或拒絕；沒有常駐主 agent，或 30 分鐘內沒人回答時，查詢會變成你清單上的一張核准或拒絕卡片。
 sb 不過濾 SQL：目標 `argv` 裡的唯讀登入才是防線，所以絕不要宣告正式環境目標。結果檔（gzip 後最多 128 KiB）會送回工作者，裝置也為每個請求留一行不含查詢文字的稽核記錄。
 請求者的 `why` 會顯示給核准者看，但不授予任何權限：對拒絕有異議時用 `call_tower why=blocked`，絕不是把你的話放進去再問一次。
 
 ### 盒子上略過 git hook
 
-在無人值守的盒子上，智慧體的 `git commit`、`git push` 或 `git merge` 不得略過儲存庫的 hook（`--no-verify`、`commit -n`、`-c core.hooksPath=…`、指名 core.hooksPath 的 `GIT_CONFIG_*`、`HUSKY=0`），也不得用 `git config` 設定 `core.hooksPath`：sb 會拒絕這道指令，並附上能核准它的指令。
-`git config --global` 或 `--system` 的設定一律拒絕，而且那裡的智慧體不得寫入、編輯或提到核准檔 `hookgrants.json`。
+在無人值守的盒子上，agent 的 `git commit`、`git push` 或 `git merge` 不得略過儲存庫的 hook（`--no-verify`、`commit -n`、`-c core.hooksPath=…`、指名 core.hooksPath 的 `GIT_CONFIG_*`、`HUSKY=0`），也不得用 `git config` 設定 `core.hooksPath`：sb 會拒絕這道指令，並附上能核准它的指令。
+`git config --global` 或 `--system` 的設定一律拒絕，而且那裡的 agent 不得寫入、編輯或提到核准檔 `hookgrants.json`。
 要暫時允許，在盒子的 pi 終端機輸入（直接或透過 operate）：`/boss hooks grant <repo|.> <hours> <reason>`（最多 168 小時）。
 核准涵蓋該儲存庫與它所有的 worktree。`/boss hooks` 列出核准，`/boss hooks revoke <id>` 結束其中一項。有人值守的電腦不受這道防護。
 
@@ -109,7 +109,7 @@ sb 不過濾 SQL：目標 `argv` 裡的唯讀登入才是防線，所以絕不�
 
 即使額滿，隊友仍能回覆這台電腦提出的問題，也能對這台電腦發起、尚未結束的等待送出註記；每筆等待最多有三則未結註記不占名額。提問的 session 在後續本機輪次仍看得到已核對的回覆全文；隊友主動送來的訊息則不再顯示內文。
 
-用 `board_read {device: "box"}` 看該裝置的看板摘要；加上 `only:"waits"` 可讀取本機和它之間的雙向等待。若 `call_tower linkWait` 顯示回覆或註記已排入佇列，不必重送，工作區塔台恢復連線後，伺服器會再試。若無法送達，或等了七天仍未送出，伺服器會通知你或接手的主智慧體，並寫明是哪筆等待、要送給哪個隊友。兩者都聯絡不到時，這筆紀錄會列在老闆的清單上。結案回報交給發起等待的人或已接手的主智慧體；兩者都收不到時，交給工作區的值守主智慧體，再不行就列在老闆的清單上。
+用 `board_read {device: "box"}` 看該裝置的看板摘要；加上 `only:"waits"` 可讀取本機和它之間的雙向等待。若 `call_tower linkWait` 顯示回覆或註記已排入佇列，不必重送，工作區塔台恢復連線後，伺服器會再試。若無法送達，或等了七天仍未送出，伺服器會通知你或接手的主 agent，並寫明是哪筆等待、要送給哪個隊友。兩者都聯絡不到時，這筆紀錄會列在老闆的清單上。結案回報交給發起等待的人或已接手的主 agent；兩者都收不到時，交給工作區的值守主 agent，再不行就列在老闆的清單上。
 
 若只要撤回 L1384，請用 `call_tower`，帶 `why: milestone` 和 `waitsOn: {device: "box", cancel: true, wait: "L1384"}`。省略 `wait` 會撤回**你送往該裝置的所有未結等待**。
 

@@ -74,7 +74,7 @@ export function mountPhone(shell: HTMLElement) {
 		const items = offered();
 		commands.replaceChildren(...items);
 		own.hidden = commands.hidden = !items.length;
-		// 新增智慧體 opens what the list's ＋ opens (adelist.ts `opener`).
+		// 新增 agent opens what the list's ＋ opens (adelist.ts `opener`).
 		const add = shell.querySelector<HTMLElement>(".ade-add") ?? document.querySelector<HTMLElement>(".ade-add");
 		for (const name of ["open", "ws"] as const) add?.dataset[name] === undefined ? delete fresh.dataset[name] : (fresh.dataset[name] = add.dataset[name]);
 		box.hidden = false;

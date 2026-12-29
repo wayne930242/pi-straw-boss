@@ -154,6 +154,29 @@ test("the mains of a closed workspace move to one new workspace, also when shown
 	assert.deepEqual(await rehome(bare, f.core, rows[1]).then(r => [r.mains, r.row.labels.group]), [0, open()[1]]);
 });
 
+for (const failure of ["core away", "lost reply", "lost reply then offline", "vanished worker"]) test(`rehome rollback: ${failure}`, async t => {
+	const f = await fixture(t, fakeCore), before = f.h.workspaces.length;
+	for (const id of ["one", "two"]) await f.core.request({ op: "open", key: id, id, argv: ["pi"], cwd: f.cwd,
+		on_loss: id === "two" && failure === "vanished worker" ? "tell" : "restore", labels: { group: "gone" } });
+	const kept = failure === "core away" || failure === "lost reply then offline";
+	let offline = false;
+	const flaky: CoreClient = { ...f.core, list: ms => offline ? Promise.reject(new Error("offline")) : f.core.list(ms),
+		async request(q, ms) {
+			if (q.op !== "label") return f.core.request(q, ms);
+			if (q.set?.group === "gone" && kept) { offline = true; throw new Error("offline"); }
+			if (q.id === "two" && failure === "vanished worker") f.server.rows.delete("two");
+			if (q.id === "two" && kept) throw new Error("offline");
+			const reply = await f.core.request(q, ms);
+			if (q.id === "one" && q.set?.group !== "gone" && failure.startsWith("lost reply")) throw new Error("reply lost");
+			return reply;
+		} };
+	await assert.rejects(rehome(f.h.runFor(""), flaky, await f.row("core:one")), /offline|reply lost|unknown session/);
+	assert.equal(f.h.workspaces.length, before + Number(kept));
+	const group = kept ? f.h.workspaces.at(-1)!.workspace_id : "gone";
+	assert.equal((await f.row("core:one")).labels.group, group);
+	if (failure !== "vanished worker") assert.equal((await f.row("core:two")).labels.group, "gone");
+});
+
 test("a yes given after the main has ended makes no workspace", async t => {
 	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
 	await f.run.herdr!(["workspace", "close", "wA"]); const n = f.h.workspaces.length;

@@ -65,7 +65,7 @@ const CHECKING = "Straw Boss is still asking Herdr whether this is a sub workspa
 const UNPLACED = (why: string) => `Straw Boss could not tell whether this is a sub workspace: ${why}; it asks again`;
 
 /** What the session does at its start, around each run, and at its end. */
-export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, checkModel, bossTurn, terminal, closeSelf }: { /** Ends this session with its pane (closing.ts). */ closeSelf?(keepPane: boolean): string | undefined; /** What a new main reads when it runs on another model than was wanted (modelcheck.ts). */ checkModel?(): string | undefined; terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
+export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, integration, startTower, attended, checkModel, bossTurn, terminal, closeSelf, onlyWaits }: { /** Whether every open todo of this main, by its session id, waits on something sb can follow (parkmain.ts). */ onlyWaits?(self: string): boolean; /** Ends this session with its pane (closing.ts). */ closeSelf?(keepPane: boolean): string | undefined; /** What a new main reads when it runs on another model than was wanted (modelcheck.ts). */ checkModel?(): string | undefined; terminal?: ExitClose; mainDuty: MainDuty; runMode: RunMode; briefing: Briefing; roles: Roles; presence: Presence; membership: Membership; guard: Guard; host: ReturnType<typeof createHost>; reach: Reach; digest: Digest; control: Control; integration: IntegrationWatch; startTower(): Promise<void>; /** Whether a person is at this device (the link's policy): the points cap holds only on an unattended one, the red gate only on an attended one. */ attended(): boolean; /** The current turn was started by the boss's input (todoledger.ts): a launch it queues is `high` at least. */ bossTurn?(): boolean }) {
 	const { pi, cfg, s, guiDir, me, role, tell } = kit;
 	const { run, env, version } = cfg;
 	const who = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
@@ -359,7 +359,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			try { markWorker(worker, seat()); } catch (error) { tell(`Straw Boss: could not mark this worker for its main: ${(error as Error).message}`, "warning"); }
 			[s.barred, s.trainSettled] = [barText(worker, alone), true];
 			let releasing = false; // the boss just asked for a main: its end waits for the answer
-			s.worker = { denied: worker.denied, release: async () => { releasing = true; try {
+			s.worker = { denied: worker.denied, launcher: worker.launcher, ...(worker.top ? { top: worker.top } : {}), release: async () => { releasing = true; try {
 				// Asked before anything changes: a refusal after it would leave neither a worker nor a main.
 				const now = await place(run), bar = barOf(await workspaces(run), now.workspaceId), train = bar ? undefined : await trainInTab(run, now.workspaceId, now.tabId);
 				if (bar || train) return stayText(worker, bar?.text ?? `A train (${trainLabel(train!.code)}) runs in this tab, so it has no main agent`);
@@ -514,7 +514,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			if (s.closing.late) try { wakeAway(guiDir, self, { by: BOSS, why: "Something arrived while it closed." }, cfg.now()); } catch (error) { tell(`Could not open the tab again: ${(error as Error).message}`, "warning"); }
 		} // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
-		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit");
+		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit", event.reason === "quit" && !signalSeen() && onlyWaits?.(self));
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.
 		const { paneId } = where(env);
 		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && paneId) {

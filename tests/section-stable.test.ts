@@ -38,9 +38,12 @@ const main = async (id: string, pane: string, tab: string) => {
 };
 
 test("a turn before join leaves the section unpinned; role changes after pinning use real labels and keep the bytes", async () => {
-	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
+	const run = world.herdr.runFor("wA:p2"), release = Promise.withResolvers<void>(); // Herdr answers after the turn has started: a join must not race the number of handlers before the section's
+	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1", deps: { run: async (args) => (await release.promise, run(args)) } });
 	await b.fire("session_start", { reason: "startup" });
 	assert.equal((await b.run())["straw-boss"], undefined, "join is still pending");
+	release.resolve();
+	await world.quiet();
 	await b.fire("agent_settled", { aborted: false });
 	await world.quiet();
 	const pinned = await section(b);

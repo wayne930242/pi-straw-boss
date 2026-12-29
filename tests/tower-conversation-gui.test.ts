@@ -44,7 +44,7 @@ test("the facts: how it began (resumed with turns, or new with the server's reas
 	assert.match(fresh.now, /^waiting for you; it ends at \d\d:\d\d if you stay quiet$/);
 	assert.equal(conversationFacts(conv({ closing: true })).now, "closing");
 	assert.equal(conversationFacts(conv({ resumed: false, turns: 0 })).began, "new session");
-	assert.equal(conversationFacts(conv(), zh).began, "接續舊工作階段・老闆輪數 14");
+	assert.equal(conversationFacts(conv(), zh).began, "接續先前的對話・老闆輪數 14");
 	assert.match(conversationFacts(conv(), zh).cap, /^上限 \d\d:\d\d$/);
 });
 

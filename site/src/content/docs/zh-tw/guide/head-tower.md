@@ -13,7 +13,7 @@ sequenceDiagram
   participant Y as 你
   participant H as 主塔台
   participant T as 塔台
-  participant M as 主智慧體
+  participant M as 主 agent
   Y->>H: 一項指示
   H->>T: tower_send
   T->>M: 交給它
@@ -26,14 +26,14 @@ sequenceDiagram
 
 ## 讓工作中的分頁接手指揮中心
 
-請本機的協調者或值守主智慧體用 `boss_duty` 指定 `command: true`。
+請本機的協調者或值守主 agent 用 `boss_duty` 指定 `command: true`。
 你確認後，主塔台頁面會寫明誰接手了。
 你可以在這一頁、手機或 `/boss head <訊息>` 交代事情，或是給它答覆、檔案路徑。
 指揮中心可以把你的原話轉給負責的分頁，也能讓你直接回答別的分頁提出的問題。
 頁面會標明誰已收到、哪一筆還沒確認送達。
 「已收到」表示訊息到了那個分頁，不表示事情已經辦完。
 
-主智慧體交接或更換工作階段時，接手的主智慧體也會接下指揮中心。
+主 agent 交接或更換工作階段時，接手的主 agent 也會接下指揮中心。
 要卸任，請它用 `boss_duty` 指定 `command: false`，再由你確認。
 之後訊息就交回主塔台。
 不論誰收訊息，主塔台都照常在背景值守。
@@ -50,8 +50,8 @@ sequenceDiagram
 ## 它能做什麼
 
 它讀工作看板與塔台清單，用 `tower_send` 寫給塔台，保存自己的記憶，也能查詢 sb server。
-它沒有 shell、不做任何編輯，也不自己開主智慧體。
-你的訊息、塔台對轉送事項的回覆，以及伺服器排程的通知都能喚醒它；廣播或主智慧體的訊息不會。
+它沒有 shell、不做任何編輯，也不自己開主 agent。
+你的訊息、塔台對轉送事項的回覆，以及伺服器排程的通知都能喚醒它；廣播或主 agent 的訊息不會。
 它可以依你自己的話開始或結束[自動模式](/pi-straw-boss/docs/zh-tw/guide/auto-mode/)。
 
 對話會跨多次 run 延續。

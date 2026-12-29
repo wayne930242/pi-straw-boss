@@ -17,7 +17,7 @@ flowchart TD
     c["控制端的電腦"] -->|"Straw Link"| s
 ```
 
-兩個都用 `env -i` 啟動，只帶 `HOME`、`PATH`、`TERM` 和 `LANG`，Herdr 用它的**預設** socket，這樣 sb server 才是主要的那一個（具名的 `herdr --session` 在網裡看不到，而從 pi session 繼承來的環境變數，會讓每個 pane 裡的 pi 都以為自己是子智慧體）。要啟用 lingering，unit 才會在開機時、不用登入就啟動：`loginctl enable-linger <user>`。
+兩個都用 `env -i` 啟動，只帶 `HOME`、`PATH`、`TERM` 和 `LANG`，Herdr 用它的**預設** socket，這樣 sb server 才是主要的那一個（具名的 `herdr --session` 在網裡看不到，而從 pi session 繼承來的環境變數，會讓每個 pane 裡的 pi 都以為自己是子 agent）。要啟用 lingering，unit 才會在開機時、不用登入就啟動：`loginctl enable-linger <user>`。
 
 <details>
 <summary>細節</summary>
@@ -75,7 +75,7 @@ WantedBy=default.target
 }
 ```
 
-- `delegate` 是選填的：`{ "device": "<controller device id>", "owner": "<主智慧體的名稱>" }`，`owner` 也可以不寫。那台裝置的主智慧體替你決定這台裝置的核准卡片；它的值守主智慧體也會聽到這台裝置的主智慧體需要什麼：擱著沒動的工作、沒人追問的等待、跑在別的模型上的主智慧體，以及可以關閉的主智慧體（[說明](how-it-works.zh-TW.md#裝置產能)）。沒有設定時，這些通知只留在這台裝置上。
+- `delegate` 是選填的：`{ "device": "<controller device id>", "owner": "<主 agent 的名稱>" }`，`owner` 也可以不寫。那台裝置的主 agent 替你決定這台裝置的核准卡片；它的值守主 agent 也會聽到這台裝置的主 agent 需要什麼：擱著沒動的工作、沒人追問的等待、跑在別的模型上的主 agent，以及可以關閉的主 agent（[說明](how-it-works.zh-TW.md#裝置產能)）。沒有設定時，這些通知只留在這台裝置上。
 - 要讓裝置自動領票，請在每台無人看守的裝置上，以 `dispatch` 信任隊伍中其他所有無人看守的裝置。只有一台時，省略第二個項目。裝置開始工作前會互相通報領票紀錄。若缺少信任設定，那台裝置就不會自動領票，並在回報中列出未受信任的裝置。
 - 控制端的值寫 `true` 而不是等級，就是 `dispatch`。沒列出來的人預設是 `reply`。
 - `project` 要是絕對路徑，並通過和 `link.teams` 同一套檢查（不能是家目錄，也不能是 pi 的資料夾）。`share` 預設 `status`。
@@ -169,24 +169,24 @@ pi 啟動的資料夾不只有專案：
 
 ## 7. 控制端看到什麼
 
-**好幾個開發者共用一台裝置時，控制端只看得到自己的工作，管理員看得到全部。** 單位提出的問題、執行的通知，只會送給派出該單位的控制端（發訊息讓隊友 run 啟動的那台裝置，或執行為它開出主智慧體的那台裝置）和團隊的管理員，不會送給其他在 `dispatch` 的控制端；沒有人派出的單位（塔台自己的執行）只送給管理員。別人對該問題送來的回答，裝置會拒絕（`drop` 帶 `dialog-answer-not-recipient`）。policy 檔沒有為此增加欄位。
+**好幾個開發者共用一台裝置時，控制端只看得到自己的工作，管理員看得到全部。** 單位提出的問題、執行的通知，只會送給派出該單位的控制端（發訊息讓隊友 run 啟動的那台裝置，或執行為它開出主 agent 的那台裝置）和團隊的管理員，不會送給其他在 `dispatch` 的控制端；沒有人派出的單位（塔台自己的執行）只送給管理員。別人對該問題送來的回答，裝置會拒絕（`drop` 帶 `dialog-answer-not-recipient`）。policy 檔沒有為此增加欄位。
 
 <details>
 <summary>細節</summary>
 
-控制端的頁面像顯示隊友（ally）一樣顯示這台裝置的基地，附上每個單位的狀態、正在跑的監看（monitor），以及它最後一次的報告（最後一次 `tower_done` 摘要，或最後一次 `tower_send` 給該控制端的文字，截成 4 KB），每分鐘送一次，有變化時也送。只列出位在團隊專案之內的工作區的單位，團隊只分享 `presence` 時一個都不列；裝置超過 3 分鐘沒送東西，就把它最後的單位標成「no status lately」。連結列會收到 `notice`（1 KB），情況有：隊友或主智慧體的執行當掉、逾時或被結束；轉送出去的對話框 30 分鐘沒人回答（只通知一次）；對話框太大無法轉送；塔台開不起來；執行被設定檢查拒絕，或信任詢問沒人回答。清掉通知只影響那一個頁面。
+控制端的頁面像顯示隊友（ally）一樣顯示這台裝置的基地，附上每個單位的狀態、正在跑的監看（monitor），以及它最後一次的報告（最後一次 `tower_done` 摘要，或最後一次 `tower_send` 給該控制端的文字，截成 4 KB），每分鐘送一次，有變化時也送。只列出位在團隊專案之內的工作區的單位，團隊只分享 `presence` 時一個都不列；裝置超過 3 分鐘沒送東西，就把它最後的單位標成「no status lately」。連結列會收到 `notice`（1 KB），情況有：隊友或主 agent 的執行當掉、逾時或被結束；轉送出去的對話框 30 分鐘沒人回答（只通知一次）；對話框太大無法轉送；塔台開不起來；執行被設定檢查拒絕，或信任詢問沒人回答。清掉通知只影響那一個頁面。
 
-有 `operate` 授權的控制端還能即時查看並輸入。它的 GUI 會把這台裝置的工作區顯示成自己的基地，每個單位都有終端機和完整對話、按鍵面板、輸入框、排隊中的訊息、待辦、監看、Zen 裡的等待事項，以及一個摺疊區「Earlier runs」，裡面是已結束的 run 的逐字稿（保存 30 天、最多 2,000 筆，記在 `link/operate-ledger.jsonl`，檔案裡不含內容）。控制端用配對的手機也能透過控制端的 GUI 連上；走的是同一條 Link 通道，沒有別的路，裝置不會為它開任何 port。一個 session 能碰到的範圍就是它的 scope（見上面的政策檔一節）：`team` 的操作者看得到自己擔任管理員的那些團隊的單位，`box` 的操作者再加上裝置自己的單位。不論頁面怎麼要求，裝置都會拒絕：`!` 開頭的 shell 行、`/boss` 指令、`hereOnly` 的選項與機密值、開啟主智慧體或單獨的窗格、關閉基地、信任、Link 與 server 設定、文件，以及任何 pi 自己的快捷鍵設定不認得是編輯器動作的按鍵。主塔台（head tower）對任何 operate session 都不在範圍內，連 `box` 授權也一樣。在主智慧體裡打字，等於以完整權限驅動一個 pi session，所以操作者能請模型做裝置的 hooks 與沙箱允許的任何事；這不比 `dispatch` 多。每一次連線與每一次輸入都是 `link/link.log` 的一行（`operate-open`、`operate-close`、`operate-input`，含動作與窗格、`operate-read`、`operate-refused`），絕不含打了或讀了什麼內容。無人值守裝置的 `link/link.log` 在 8 MiB 時輪替並保留四份舊檔（`link.log.1` 最新，到 `link.log.4`），所以打一小時的字不會把一週的稽核紀錄擠掉；有人值守的電腦維持 1 MiB、一份舊檔。控制端上的 `/boss link operate` 會列出它的 session，`/boss link operate off` 會結束它們，並讓那裡的 operate 保持關閉，直到 `/boss link operate on`。
+有 `operate` 授權的控制端還能即時查看並輸入。它的 GUI 會把這台裝置的工作區顯示成自己的基地，每個單位都有終端機和完整對話、按鍵面板、輸入框、排隊中的訊息、待辦、監看、Zen 裡的等待事項，以及一個摺疊區「Earlier runs」，裡面是已結束的 run 的逐字稿（保存 30 天、最多 2,000 筆，記在 `link/operate-ledger.jsonl`，檔案裡不含內容）。控制端用配對的手機也能透過控制端的 GUI 連上；走的是同一條 Link 通道，沒有別的路，裝置不會為它開任何 port。一個 session 能碰到的範圍就是它的 scope（見上面的政策檔一節）：`team` 的操作者看得到自己擔任管理員的那些團隊的單位，`box` 的操作者再加上裝置自己的單位。不論頁面怎麼要求，裝置都會拒絕：`!` 開頭的 shell 行、`/boss` 指令、`hereOnly` 的選項與機密值、開啟主 agent 或單獨的窗格、關閉基地、信任、Link 與 server 設定、文件，以及任何 pi 自己的快捷鍵設定不認得是編輯器動作的按鍵。主塔台（head tower）對任何 operate session 都不在範圍內，連 `box` 授權也一樣。在主 agent 裡打字，等於以完整權限驅動一個 pi session，所以操作者能請模型做裝置的 hooks 與沙箱允許的任何事；這不比 `dispatch` 多。每一次連線與每一次輸入都是 `link/link.log` 的一行（`operate-open`、`operate-close`、`operate-input`，含動作與窗格、`operate-read`、`operate-refused`），絕不含打了或讀了什麼內容。無人值守裝置的 `link/link.log` 在 8 MiB 時輪替並保留四份舊檔（`link.log.1` 最新，到 `link.log.4`），所以打一小時的字不會把一週的稽核紀錄擠掉；有人值守的電腦維持 1 MiB、一份舊檔。控制端上的 `/boss link operate` 會列出它的 session，`/boss link operate off` 會結束它們，並讓那裡的 operate 保持關閉，直到 `/boss link operate on`。
 
 </details>
 
 ## 8. 移除控制端時
 
-把控制端從 policy 的 `trust` 拿掉（或改成 `reply`），或把它從團隊移除，裝置就會結束它啟動過的東西：以 `dispatch` 領用的 ally run 幾秒內被要求結束，這類 run 開出來的每個主智慧體，每 15 秒被要求結束一次，直到它結束。主智慧體正在進行一輪、或有子智慧體在做事時會拒絕，等到閒下來為止；團隊的管理員會收到一則通知，說它還在跑（一次），以及它已經結束（一次）。以低於 `dispatch` 的等級、靠 Allow 開出來的主智慧體不會被結束。裝置讀不到 policy 或團隊名冊時，什麼都不會結束，而且變動要連續看到兩次（最長 30 秒）才會動手。目前還沒有遠端停掉單一單位的功能：一個永遠不閒下來的主智慧體，得在裝置上關掉。離開得不愉快的控制端留下的憑證，是 infra 的事，不是連結（link）的事。
+把控制端從 policy 的 `trust` 拿掉（或改成 `reply`），或把它從團隊移除，裝置就會結束它啟動過的東西：以 `dispatch` 領用的 ally run 幾秒內被要求結束，這類 run 開出來的每個主 agent，每 15 秒被要求結束一次，直到它結束。主 agent 正在進行一輪、或有子 agent 在做事時會拒絕，等到閒下來為止；團隊的管理員會收到一則通知，說它還在跑（一次），以及它已經結束（一次）。以低於 `dispatch` 的等級、靠 Allow 開出來的主 agent 不會被結束。裝置讀不到 policy 或團隊名冊時，什麼都不會結束，而且變動要連續看到兩次（最長 30 秒）才會動手。目前還沒有遠端停掉單一單位的功能：一個永遠不閒下來的主 agent，得在裝置上關掉。離開得不愉快的控制端留下的憑證，是 infra 的事，不是連結（link）的事。
 
 <details>
 <summary>細節</summary>
 
-Operate 結束得更快，而且只要讀一次。把控制端從 `operate` 拿掉、降到 `dispatch` 以下、讓 policy 讀不到或不再是 `unattended`、把它從團隊移除，或拿掉它在某個團隊的管理員身分，裝置就會立刻關閉那個 session（policy 檔被改時，在下一次 2 秒一次的檢查內；其他情況在名冊變動送達時）：停掉該 session 的監看與終端機、丟掉它的按鍵，並把 `operate-close` 寫進 `link/link.log`。範圍只縮小的情況（某個團隊的管理員被降級、`box` 被降成 `team`）會留下剩下的範圍，session 繼續。控制端的頁面會把那個基地變成一行字（「操作權限已撤銷」，被拒絕時是「這台機器不讓這部裝置操作」），並在一分鐘後再試。Session 絕不會比它的授權活得久：不像停掉主智慧體要看兩次，只要有一次讀 policy 或名冊失敗，operate 就結束，因為結束一個檢視不會讓任何工作遺失。
+Operate 結束得更快，而且只要讀一次。把控制端從 `operate` 拿掉、降到 `dispatch` 以下、讓 policy 讀不到或不再是 `unattended`、把它從團隊移除，或拿掉它在某個團隊的管理員身分，裝置就會立刻關閉那個 session（policy 檔被改時，在下一次 2 秒一次的檢查內；其他情況在名冊變動送達時）：停掉該 session 的監看與終端機、丟掉它的按鍵，並把 `operate-close` 寫進 `link/link.log`。範圍只縮小的情況（某個團隊的管理員被降級、`box` 被降成 `team`）會留下剩下的範圍，session 繼續。控制端的頁面會把那個基地變成一行字（「操作權限已撤銷」，被拒絕時是「這台機器不讓這部裝置操作」），並在一分鐘後再試。Session 絕不會比它的授權活得久：不像停掉主 agent 要看兩次，只要有一次讀 policy 或名冊失敗，operate 就結束，因為結束一個檢視不會讓任何工作遺失。
 
 </details>

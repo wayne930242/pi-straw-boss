@@ -25,8 +25,8 @@ const READ_MS = 1500;
 const ANSWER_TOOLS = new Set(["ask_user_question", "ask_user", "question"]);
 /** pi-better-show's messages: a form he sent, a passage he commented, a document he edited. */
 const FORM = "better-show";
-/** sb's own idle messages: the turn one starts is no new work, so it opens no new idle period here. */
-const OWN_WAKES = new Set([CARDS_MESSAGE, "straw-boss-wrap", ARM_MESSAGE, "straw-boss-claims"]);
+/** sb's own idle messages: the turn one starts is no new work, so it opens no new idle period here and takes back no close he asked for (parkmain.ts). */
+export const OWN_WAKES: ReadonlySet<string> = new Set([CARDS_MESSAGE, "straw-boss-wrap", ARM_MESSAGE, "straw-boss-claims"]);
 
 type Row = Listed["rows"][number];
 export interface OwnCardsDeps {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
-import { attachLedger } from './ledger-fake.ts';
+import { answer, hour, id, link, loop, loopFile, minuteOf, parkRig, said } from './park-rig.ts';
 import { changePark, loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
 import { wakeAway } from '../src/away.ts';
 import { deliverPark } from '../src/parkdelivery.ts';
@@ -14,7 +14,6 @@ import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
 import { readCaps, writeCap } from '../src/capacity.ts';
 import { keptText, readLedger } from '../src/revive.ts';
-import { claimsReply } from '../src/server/claimops.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
 import { claimOp } from '@weihung1017/work-store/rules';
@@ -31,45 +30,7 @@ test('parking explains the deadline for a delegated timer',()=>{
 
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
-const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;
-async function rig(wait = 'timer', hours = 4, card = false, legacy = false, unreadable = false) {
-	const dir = world.stateDir, root = mkdtempSync(join(tmpdir(), 'sb-park-')), cwd = join(root, 'checkout'), now = Date.now(), clock = { now };
-	mkdirSync(cwd); mkdirSync(join(root, 'sessions'));
-	world.herdr.workspaces[0]!.worktree = { checkout_path: cwd };
-	const file = join(root, 'sessions', `time_${id}.jsonl`), role = recordPath(dir, file), looks: (() => Promise<void>)[] = [];
-	writeFileSync(file, JSON.stringify({ type: 'session', version: 3, id, cwd }) + '\n');
-	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
-	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
-		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
-	} });
-	a.cwd = cwd; a.file = file;
-	const ledger = attachLedger(a, join(dir, 'moves'));
-	await a.start(); await a.call('boss_promote');
-	writeFileSync(join(dir, 'config.json'), '{}');
-	const when = (h: number) => new Date(now + h * hour).toISOString();
-	loopFile([]);
-	ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { ...(wait && { waitsOn: wait }), ...(hours && { until: when(hours) }) } }]);
-	const ask = (options: Record<string, unknown> = {}) => a.tool('boss_wrap', { park: { until: when(8), why: 'build window', ...options } });
-	const look = async () => { clock.now = now + IDLE_MS; await looks.at(-1)!(); return a.sent.filter(m => m.customType === WRAP_MESSAGE); };
-	/** One look `minutes` after the start, and whether the session quit on it. */
-	const parks = async (minutes: number) => {
-		clock.now = now + minutes * 60_000; await looks.at(-1)!();
-		for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
-		return a.stopped;
-	};
-	return { a, ask, look, parks, when, cwd, now, clock, ledger, file, role, dir, root };
-}
-/** The session's loops as pi-todo-monitor writes them. */
-function loopFile(loops: object[]) {
-	const dir = join(homedir(), '.pi', 'loops'); mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, `loops-${id}.json`), JSON.stringify({ nextId: loops.length + 1, loops }));
-}
-const link = 'loop:11111111-2222-4333-8444-555555555555', minuteOf = (at: number) => Math.floor(at / 60_000) * 60_000;
-function loop(at: number, more: object = {}) {
-	const t = new Date(at);
-	return { id: '1', waitId: link, prompt: 'look again', status: 'active', recurring: false, createdAt: Date.now() - 60_000, updatedAt: 0, expiresAt: Date.now() + 7 * 24 * hour, trigger: { type: 'cron', schedule: `${t.getMinutes()} ${t.getHours()} ${t.getDate()} ${t.getMonth() + 1} *` }, ...more };
-}
+const rig = (...a: Parameters<typeof parkRig> extends [unknown, ...infer R] ? R : never) => parkRig(world, ...a);
 
 test('a main whose todos all wait parks after ten idle minutes: no turn, no compaction, nothing posted', async () => {
 	const w = await rig('car:aabbccd'); let compacted = 0;
@@ -97,8 +58,6 @@ test('thirty minutes since the boss wrote, a question to him, his draft, a queue
 		await world.stopAll(); world = new World();
 	}
 });
-const said = (message: object) => ({ type: 'message', timestamp: new Date().toISOString(), message }) as never;
-const answer = (content: string) => said({ role: 'assistant', content, stopReason: 'stop' });
 const mail = (text: string, at = Date.now()) => ({ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { from: { id: 'worker' }, message: { content: { text } } } }) as never;
 test('a question to him holds the tab until he writes, also when other answers follow it', async () => {
 	const w = await rig('timer', 9);
@@ -343,13 +302,12 @@ test('one failed compaction still parks the same file with all links and the ear
 	assert.deepEqual(r.park.links, ['train:2026-12-26-a', 'car:aabbccd']);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0); assert.ok(existsSync(w.file));
 });
-test('cancel an accepted pause with new input or an explicit withdrawal', async () => {
+test('an explicit withdrawal ends an accepted pause without a word; what another program types cancels it, and says so', async () => {
 	const w = await rig(); await w.ask();
 	const notices = () => w.a.sent.filter(m => m.customType === 'straw-boss-close-refused');
-	await assert.rejects(w.a.tool('boss_wrap', { summary: 'Finished.' }), /pending pause/);
 	await w.a.tool('boss_wrap', { park: false }); await w.a.fire('agent_settled');
 	assert.equal(notices().length, 0);
-	await w.ask(); await w.a.fire('input', { source: 'interactive', text: 'correction' }); await w.a.fire('agent_settled');
+	await w.ask(); await w.a.fire('input', { source: 'extension', text: 'correction' }); await w.a.fire('agent_settled');
 	assert.equal(notices().length, 1); assert.match(String(notices()[0]!.content), /Not parked/);
 	assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.ended, undefined);
 });
@@ -366,10 +324,9 @@ test('an accepted pause stands through queued wakes of its own monitors; asked a
 	for (const more of [true, true, false]) { await w.wake(); assert.deepEqual(w.refused(), []); assert.match(JSON.stringify(await w.ask()), /already accepted/); await w.settle({ more }); }
 	await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []); await w.a.stop('quit'); assert.equal(loadRecord(w.role)?.ended?.reason, 'parked');
 });
-for (const [how, why] of [['ready work', /ready/], ['his words', /the boss/], ['a failed turn', /without a normal answer/]] as const) test(`${how} after a wake keeps the tab an accepted pause would close`, async () => {
+for (const [how, why] of [['ready work', /ready/], ['a failed turn', /without a normal answer/]] as const) test(`${how} after a wake keeps the tab an accepted pause would close`, async () => {
 	const w = await pausedTurn(); await w.settle({ more: true }); await w.wake();
 	if (how === 'ready work') w.ledger.commit([{ id: 1, subject: 'Read the red run', status: 'pending' }]);
-	if (how === 'his words') { await w.settle({ more: true }); await w.a.fire('input', { source: 'interactive', text: 'Wait.' }); await w.wake(); }
 	await w.settle({ stop: how === 'a failed turn' ? 'error' : 'stop' }); await w.ended();
 	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, why); assert.equal(loadRecord(w.role)?.ended, undefined);
 });
@@ -517,10 +474,10 @@ test('a tower that cannot reopen this file never lets it close', async () => {
 	world.herdr.workspaces[0]!.worktree = { checkout_path: join(w.root, 'different') };
 	await assert.rejects(w.ask(), /outside/);
 });
-test('a queued message or local draft blocks parking, and input undoes a wrap before pi quits', async () => {
+test('a queued message blocks parking, his draft does not, and input undoes a wrap before pi quits', async () => {
 	const w = await rig();
 	w.a.pending = true; await assert.rejects(w.ask(), /queued/); w.a.pending = false;
-	Object.assign(w.a.ui, { getEditorText: () => 'wait a moment' }); await assert.rejects(w.ask(), /draft/);
+	Object.assign(w.a.ui, { getEditorText: () => 'wait a moment' }); await w.ask(); await w.a.tool('boss_wrap', { park: false });
 	Object.assign(w.a.ui, { getEditorText: () => '' }); w.ledger.commit([]);
 	const call = w.a.tool('boss_wrap', { summary: 'Done' });
 	await until(() => w.a.dialogs.length, 'confirm wrap'); w.a.dialogs.at(-1)!.settle(true); await call;

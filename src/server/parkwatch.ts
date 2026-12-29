@@ -23,6 +23,7 @@ export interface ParkingHost {
 	red(): boolean;
 	/** Memory is critically short: nothing opens however late it is. */ critical?(): Promise<boolean>;
 	answered(workspace: string, session: string, since: number, card?: string): boolean | string;
+	/** Why these links or a wait with a teammate's device keep a session from being put away (claimops.ts). */ refuses?(session: string, links: readonly string[], since?: number): Promise<string | undefined>;
 	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
 	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
 	cars?(): readonly CarFile[];

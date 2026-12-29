@@ -11,7 +11,7 @@ import { m } from "./sentences.ts";
 // What the menu on a row of ADE's list offers (docs/specs/2026-12-24-ade.md §4): only acts the page has already, and one that is not allowed now is left out, by the rule that hides it elsewhere (quit.ts, boxmodel.ts, the header's own Terminal and facts).
 
 export type Do = "talk" | "term" | "info" | "open" | "copy" | "fold" | "add" | "wake" | "quit" | "dismiss" | "shut";
-export interface RowAct { do: Do; say: string; /** What quit.ts acts on. */ data?: Record<string, string | undefined>; /** Where 新增智慧體 opens one. */ base?: Base; /** The session whose terminal it is. */ key?: string; /** 立即喚醒, as the foot's button does it. */ press?(): void }
+export interface RowAct { do: Do; say: string; /** What quit.ts acts on. */ data?: Record<string, string | undefined>; /** Where 新增 agent opens one. */ base?: Base; /** The session whose terminal it is. */ key?: string; /** 立即喚醒, as the foot's button does it. */ press?(): void }
 /** What a put away one's foot offers now (adeaway.ts `wakeAct`, a part of the session view). */
 export type Wake = (session: string) => { say: string; press(): void } | undefined;
 
