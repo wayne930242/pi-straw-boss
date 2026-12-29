@@ -102,7 +102,7 @@ export function createRescue(d: RescueDeps) {
 		const refused = d.importRefusal?.(path);
 		if (refused) return { block: true, reason: refused };
 		// A reopened worker that ended by itself meanwhile: until the look reads its `.exit` (stragglers.ts), a new run on this file would take that for its own end.
-		if (existsSync(`${path}.exit`) && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && e.pane && ["offered", "watching", "adopting"].includes(e.state)))) return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
+		if (existsSync(`${path}.exit`) && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && ["offered", "watching", "adopting"].includes(e.state)))) return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
 		const all = await panes(d.run).catch(() => d.run.core ? undefined : [] as Pane[]);
 		const unknown = { block: true, reason: "sb: cannot confirm this file is free in core and the broker; do not resume it yet." } as const;
 		if (!all) return unknown;

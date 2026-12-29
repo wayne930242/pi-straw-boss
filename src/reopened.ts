@@ -1,4 +1,4 @@
-import { readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { turnEnded } from "./cut.ts";
 import { readJson } from "./netdata.ts";
@@ -62,8 +62,10 @@ export const stayText = (w: Worker, why: string) => `${why}. This session is sti
 
 /** Whether a monitor of `session` still runs whose end wakes it (pi-todo-monitor's own loop file): the restart may have spared its runner, and a lost one is told as an end too. */
 export function monitorDue(dir: string, session: string, now: number): boolean {
-	const { loops } = readJson(join(dir, `loops-${session}.json`));
-	return Array.isArray(loops) && loops.some((l) => l?.monitorWaitId && l.status === "active" && l.trigger?.source === "monitor:done" && !(l.expiresAt <= now));
+	const path = join(dir, `loops-${session}.json`);
+	if (!existsSync(path)) return false;
+	const loops = readJson(path)?.loops;
+	return !Array.isArray(loops) || loops.some((l) => l?.monitorWaitId && l.status === "active" && l.trigger?.source === "monitor:done" && !(l.expiresAt <= now)); // a file that cannot be read may name one
 }
 
 /** Ends a reopened worker once it rested on a finished turn for two looks in a row, so a wake that is on its way still finds it. An interactive one ends only by its main or the boss. */

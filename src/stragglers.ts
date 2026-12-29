@@ -71,11 +71,13 @@ export const itemOf = (todos: Todo[] | undefined, id: string, me: string) => ((t
 
 export function stragglers(d: StragglerDeps) {
 	const scan = createScan(), looked = new Map<string, number>(), rests = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
-	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, busy = false, stopped = false, failed = false, heldLine = "";
+	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, starting = false, busy = false, stopped = false, failed = false, heldLine = "", lookedAt = 0;
+	/** Runs offered already whose pane Herdr restarted is still there; and foreign ones that stood a minute in such a pane. */
+	const kept = new Set<string>(), settled = new Set<string>();
 
 	const active = () => !stopped && d.active();
 	/** Whether the launch files of a tracked run that were not there yet are still looked for. */
-	const sought = (id: string) => d.now() - (looked.get(id) ?? d.now()) < FIND_MS;
+	const sought = (k: HostChild) => k.sessionFile.endsWith(".jsonl") && d.now() - (looked.get(k.id) ?? d.now()) < FIND_MS;
 	const live = (f: string, ps: Pane[] & CoreFacts, ss: Session[]) => ps.some(p => p.agent_session?.value === f) || ss.some(s => s.id === idOfFile(f)) || (ps.coreRead !== undefined && !!coreHolder(ps, f, idOfFile(f)));
 	const addFiles = (more: string[]) => {
 		const now = d.now();
@@ -91,7 +93,10 @@ export function stragglers(d: StragglerDeps) {
 		placed = true; // The timer retries once the host is active (sb's session_start runs first).
 		const own = active() && d.file();
 		if (!own) return;
-		scanned = true;
+		[scanned, starting] = [true, true];
+		try { await scanAll(own); } finally { starting = false; }
+	}
+	async function scanAll(own: string): Promise<void> {
 		[all, files] = [[], []];
 		open.clear();
 		const lineage = lineageOf(d.stateDir, own, d.heads?.() ?? []);
@@ -109,7 +114,7 @@ export function stragglers(d: StragglerDeps) {
 	function noteTerminals(own: string, kids: HostChild[], ps: Pane[]): void {
 		// A kid's launch record may be in any folder of the lineage (a rotated predecessor's): each folder is read again only for a kid not found yet (SR-F008).
 		const launcherOf = (id: string) => all.find((x) => x.id === id);
-		const missing = kids.filter((k) => !launcherOf(k.id) && sought(k.id));
+		const missing = kids.filter((k) => !launcherOf(k.id) && sought(k));
 		if (missing.length) {
 			const now = d.now();
 			for (const k of missing) if (!looked.has(k.id)) looked.set(k.id, now);
@@ -127,14 +132,17 @@ export function stragglers(d: StragglerDeps) {
 		const own = active() && d.file();
 		if (busy || failed || !own) return; // after a failed send nothing more is written or told (SR-F006)
 		const kids = d.children();
-		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : sought(k.id)))(all.find((x) => x.id === k.id)));
+		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : sought(k)))(all.find((x) => x.id === k.id)));
 		if (!open.size && !pending.size && !unnoted) return;
+		// Runs that were told already need only their end, which is a file; whether their pane still stands is asked once a minute.
+		if (!pending.size && !unnoted && d.now() - lookedAt < CONFIRM_MS && [...open.values()].every((r) => kept.has(r.id) && !existsSync(`${r.session}.exit`) && !takenBy(r).taken)) return;
 		busy = true;
 		try {
 			const ps = await panes(d.run).catch(() => undefined);
 			if (!ps || !active()) return;
 			const ss = await d.sessions().catch(() => [] as Session[]), now = d.now();
 			if (!active()) return;
+			lookedAt = now;
 			noteTerminals(own, kids, ps);
 			for (const [f, s] of pending) {
 				if (live(f, ps, ss)) { pending.set(f, { first: now, looks: 0 }); continue; }
@@ -154,9 +162,11 @@ export function stragglers(d: StragglerDeps) {
 				let v = classifyRun(facts), held = false;
 				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, held = true, heldCount++);
 				// The pi Herdr just started may still be booting, or go on by itself at a monitor's wake or a message: how it rests is judged once it was seen so for a minute.
-				if ((v.state === "restored" && !v.closedOut) || (v.state === "foreign" && facts.panes.some((pane) => newTerminal({ ...facts, pane })))) {
+				const strange = v.state === "foreign" && facts.panes.some((pane) => newTerminal({ ...facts, pane }));
+				if ((v.state === "restored" && !v.closedOut) || (strange && !settled.has(r.id))) {
 					const was = seen.get(r.id);
-					if (!was || now - was.first < CONFIRM_MS) v = { state: "confirming", reason: "Herdr just restarted its pane" };
+					if (was && now - was.first >= CONFIRM_MS) settled.add(r.id);
+					else v = { state: "confirming", reason: "Herdr just restarted its pane" };
 				}
 				if (v.state === "confirming" || v.state === "straggler") {
 					const was = seen.get(r.id);
@@ -165,8 +175,12 @@ export function stragglers(d: StragglerDeps) {
 				if (v.state === "running" || (v.state === "confirming" && !held) || (v.state === "foreign" && !facts.panes.every((p) => AT_REST.includes(p.status ?? "")))) rests.delete(r.id);
 				else rests.add(r.id);
 				const act = actOn(r, v, entry, facts, todos, me);
-				// An offered pane may go on by itself all the same: its report still comes here.
-				if (v.state === "handled" && entry?.state === "offered" && entry.pane && ps.some((p) => p.pane_id === entry.pane && p.agent_session?.value === r.session)) act.keep = true;
+				// An offered pane may go on by itself all the same: its report still comes here. Herdr may name the session of a pane it restarted only later, so its own pane in a new terminal counts without that name.
+				const offered = act.write?.state === "offered" || (v.state === "handled" && entry?.state === "offered"), noted = rec(r.launcher).notes[r.id];
+				const inNew = (p: Pane) => newTerminal({ surface: r.surface, noted, pane: { pane: p.pane_id, terminal: p.terminal_id, shape: "unknown" } });
+				const stands = (p: Pane) => p.agent_session?.value ? p.agent_session.value === r.session && (p.pane_id === (act.write ?? entry)?.pane || inNew(p)) : inNew(p);
+				if (offered && ps.some(stands)) (act.keep = true, kept.add(r.id));
+				else kept.delete(r.id);
 				if (!act.keep) open.delete(r.id);
 				if (act.write || act.tell) acts.push({ r, ...act });
 			}
@@ -181,6 +195,7 @@ export function stragglers(d: StragglerDeps) {
 				if (x.tell && !shown.has(x.r.id)) {
 					open.set(x.r.id, x.r);
 					rests.delete(x.r.id);
+					kept.delete(x.r.id);
 					continue;
 				}
 				if (x.write) (changed.get(x.r.launcher) ?? changed.set(x.r.launcher, new Map()).get(x.r.launcher)!).set(x.r.id, x.write);
@@ -302,7 +317,7 @@ export function stragglers(d: StragglerDeps) {
 		poll: () => (placed && !scanned ? start() : look()).catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		stop: () => void (stopped = true),
 		/** Whether a run of this session may still report here: the start scan is not done, or a run it left open works or was not told yet. One at rest that was told holds nobody. */
-		waits: () => !failed && (!scanned || busy || [...open.keys()].some((id) => !rests.has(id))),
+		waits: () => !failed && (!scanned || starting || busy || [...open.keys()].some((id) => !rests.has(id))),
 		/** Whether anything is left to look at (tests). */
 		open: () => open.size + pending.size,
 	};

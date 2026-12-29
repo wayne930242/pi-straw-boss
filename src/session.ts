@@ -358,7 +358,8 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			const file = s.file!, id = log.getSessionId(), seat = () => ({ file, pane: here.paneId, terminal: here.terminalId, now: cfg.now() });
 			try { markWorker(worker, seat()); } catch (error) { tell(`Straw Boss: could not mark this worker for its main: ${(error as Error).message}`, "warning"); }
 			[s.barred, s.trainSettled] = [barText(worker, alone), true];
-			s.worker = { denied: worker.denied, release: async () => {
+			let releasing = false; // the boss just asked for a main: its end waits for the answer
+			s.worker = { denied: worker.denied, release: async () => { releasing = true; try {
 				// Asked before anything changes: a refusal after it would leave neither a worker nor a main.
 				const now = await place(run), bar = barOf(await workspaces(run), now.workspaceId), train = bar ? undefined : await trainInTab(run, now.workspaceId, now.tabId);
 				if (bar || train) return stayText(worker, bar?.text ?? `A train (${trainLabel(train!.code)}) runs in this tab, so it has no main agent`);
@@ -367,13 +368,13 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				markWorker(worker, seat(), true);
 				tend = s.worker = undefined;
 				[s.barred, s.recheck] = [CHECKING, async () => void (await answer())]; // the join asks again, now as any session
-			} };
+			} finally { releasing = false; } } };
 			tell(s.barred, "info");
 			if (worker.fresh) pi.sendMessage({ customType: WORKER, content: workerText(worker), display: true, details: { run: worker.run } }, { deliverAs: "steer" });
 			// Its own subagents that a restart brought back are in no registry: the straggler look knows them.
 			const waits = () => hostState()?.state === "pending" || (hostOwnsRuns() && Boolean(strays?.waits()));
 			tend = tendWorker(worker, file, {
-				resting: () => live() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !hostChildren(log).length && !waits() && !monitorDue(join(homedir(), ".pi", "loops"), id, cfg.now()) && !s.ui?.getEditorText?.()?.trim(),
+				resting: () => !releasing && live() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !hostChildren(log).length && !waits() && !monitorDue(join(homedir(), ".pi", "loops"), id, cfg.now()) && !s.ui?.getEditorText?.()?.trim(),
 				end: () => void closeSelf?.(false),
 			});
 			void strays?.start();

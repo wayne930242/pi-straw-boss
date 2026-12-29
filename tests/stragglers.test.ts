@@ -12,6 +12,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
 import { readRecord, updateRecord, writeMark } from "../src/stragglerrecord.ts";
 import { adoption, closeoutKey, closeoutPath, createCloseout, readCloseout, writeCloseout } from "../src/closeout.ts";
+import { monitorDue } from "../src/reopened.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
 import { scanReads } from "../src/stragglerscan.ts";
@@ -402,6 +403,72 @@ test("RC-F002: a run whose child starts slowly still gets its terminal noted; on
 	w.clock.advance(MIN);
 	await look.poll();
 	assert.equal(w.herdr.commands("pane", "list").length, lists, "no look for it any more");
+});
+
+test("RD-F001: Herdr names the session of a reopened pane only after the run was offered as gone: its report still comes, once, and no rescue takes its .exit", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0030", "ka"), look = w.make(r.main), named = r.pane.agent_session;
+	t.after(w.close);
+	Object.assign(r.pane, { agent_session: undefined, agent_status: "idle" });
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.match(w.sent[0]!.text, /- builder .*its pi is gone/);
+	const lists = () => w.herdr.commands("pane", "list").length, before = lists();
+	for (let i = 0; i < 3; i++) (w.clock.advance(15_000), await look.poll());
+	assert.equal(lists(), before, "RD-F006: a told run is asked for once a minute");
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.equal(lists(), before + 1);
+	r.pane.agent_session = named;
+	r.mark();
+	r.answers("late but whole");
+	writeFileSync(`${r.session}.exit`, JSON.stringify({ type: "done" }));
+	const rescue = createRescue({ run: w.herdr.runFor("wA:p1"), now: w.clock.now, stateDir: w.state, file: () => r.main, sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {}, windows: false });
+	assert.match((await rescue.call({ sessionPath: r.session }))!.reason, /its report comes to you/);
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id !== "wA:p9");
+	await look.poll();
+	assert.equal(w.sent.length, 2);
+	assert.match(w.sent[1]!.text, /\| late but whole/);
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 2, "once");
+	assert.equal(look.open(), 0);
+});
+
+test("RD-F002: until its first look is done, a start says that a run may still report here", async (t) => {
+	const w = world(), main = w.mainFile("aaaa0031");
+	t.after(w.close);
+	let list = (_: Session[]) => {};
+	const look = w.make(main, { sessions: () => new Promise((r) => (list = r)) }), started = look.start();
+	assert.equal(look.waits(), true);
+	await new Promise((r) => setImmediate(r));
+	list([]);
+	await started;
+	assert.equal(look.waits(), false);
+});
+
+test("RD-F004: a pane in a new terminal that nobody can prove holds nobody once it rests, look after look", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0032", "kb"), look = w.make(r.main);
+	t.after(w.close);
+	r.calls();
+	Object.assign(r.pane, { agent_status: "idle", processes: [{ pid: 9, name: "pi", argv0: "pi", argv: ["pi"] }, { pid: 10, name: "vim", argv0: "vim", argv: ["vim"] }] });
+	await look.start();
+	assert.equal(look.waits(), true, "it may still boot");
+	w.clock.advance(MIN);
+	for (let i = 0; i < 6; i++) {
+		await look.poll();
+		assert.equal(look.waits(), false, `look ${i}`);
+		w.clock.advance(15_000);
+	}
+});
+
+test("RD-F005: a loop file that cannot be read may name a monitor, a missing one names none", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "psb-loops-")), at = (text: string) => (writeFileSync(join(dir, "loops-s1.json"), text), monitorDue(dir, "s1", 1));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	assert.equal(monitorDue(dir, "s1", 1), false);
+	for (const text of ["{", "null", "{}"]) assert.equal(at(text), true, text);
+	assert.equal(at('{"loops":[]}'), false);
+	assert.equal(at('{"loops":[{"monitorWaitId":"m","status":"active","trigger":{"source":"monitor:done"}}]}'), true);
 });
 
 test("a watched worker outlives a day: its activity file moves no more", async (t) => {
