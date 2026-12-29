@@ -1,6 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { restTurns, spanOf } from "./aderest.ts";
-import { drawIcon, type Facts, nextMinute, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
+import { drawState, type Facts, nextMinute, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
 import { h, hc, put, tap } from "./dom.ts";
 import { m } from "./sentences.ts";
 
@@ -37,8 +37,7 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	}
 	if (!span) is.after((span = hc("span", "ade-for")));
 	const [ico, word] = is.children as unknown as [HTMLElement, HTMLElement];
-	drawIcon(ico, state);
-	is.style.setProperty("--ade-state", `var(${look.token})`);
+	drawState(is, ico, state);
 	put(is, "data-state", state);
 	put(is, "data-look", look.loud);
 	put(is, "title", act?.say ?? told.full);

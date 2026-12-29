@@ -44,6 +44,7 @@ export const ROUTES: readonly Row[] = [
 	{ method: "POST", path: "close/tab", cross: "request", names: { tab: true }, note: "Quits a squad: every unit in the tab must be in scope." },
 	{ method: "POST", path: "close/base", cross: "refused", note: "A base holds the box's tower and other teams' units (decision 9)." },
 	{ method: "POST", path: "close/all", cross: "refused", note: "As close/base." },
+	{ method: "POST", path: "close/plain", cross: "refused", note: "The box's own terminals: an operate session never hears of one (decision 8)." },
 	{ method: "POST", path: "open/**", cross: "refused", note: "A new main opened this way would belong to no team (decision 9); work still reaches the box by dispatch." },
 	{ method: "POST", path: "dirs/**", cross: "refused", note: "The folder picker is for opening (decision 9)." },
 

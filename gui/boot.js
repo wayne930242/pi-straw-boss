@@ -62,7 +62,7 @@
 			storedAde = localStorage.getItem("sb.view.ade");
 		} catch (e) {} // storage refused: the screen and the server decide, and the mode is Dashboard
 		root.dataset.mode = mode(storedMode, stored); // the header's mode switch (gui/modeswitch.ts)
-		root.classList.toggle("ade", root.dataset.mode === "ade"); // what the built sheets of ADE ask for (scripts/ade-scope.ts)
+		root.classList.toggle("A", root.dataset.mode === "ade"); // what the built sheets of ADE ask for (scripts/ade-scope.ts)
 		var view = face(stored, storedMode, matchMedia("(prefers-contrast: more)").matches, meta("sb-view"), storedAde);
 		root.dataset.view = view;
 		var now = phase(new Date().getHours());

@@ -810,7 +810,7 @@ test("a terminal where nothing runs has a close button with a name; one where so
 	assert.equal(w.button("shell 1"), kept);
 	const rules = rulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8")), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
 	assert.match(of(".ade-shut:disabled"), /visibility: hidden/, "it keeps its place, and neither the Tab key nor a reader meets it");
-	assert.match(of(".ade-row > :is(.ade-tower, .ade-shut)"), /min-width: 44px; height: 44px/, "a finger's size on a phone");
+	assert.match(of(".ade-row > .ade-shut"), /min-width: 44px; height: 44px/, "a finger's size on a phone");
 });
 
 test("one press closes it with no question: the row says so while it goes, a second press does nothing, and the focus goes to the next row", async () => {
@@ -818,15 +818,17 @@ test("one press closes it with no question: the row says so while it goes, a sec
 	cross.focus();
 	cross.click();
 	assert.equal(page.body.all((x) => x.tagName === "dialog").length, 0);
-	assert.deepEqual([w.sent, w.word("shell 1"), w.offered("shell 1")], [[["harbor-p1"]], m.ade_word_closing(), false]);
-	assert.equal(page.activeElement, w.row("shell 1").querySelector(".ade-go"), "the button is gone from under the focus");
+	assert.deepEqual([w.sent, w.word("shell 1")], [[["harbor-p1"]], m.ade_word_closing()]);
+	assert.equal(page.activeElement, cross, "it stays under the finger while it goes, so a second press meets it and not the row");
 	cross.click();
-	assert.equal(w.sent.length, 1);
+	assert.deepEqual([w.sent.length, w.opened], [1, []]);
 	await w.answer({ closed: ["harbor-p1"], stayed: [] });
 	assert.equal(w.row("shell 1"), undefined, "before the next snapshot, and though he is in the list");
 	assert.equal(page.activeElement, w.row("shell 2").querySelector(".ade-go"));
 	w.draw(shells(3, 0, 1));
 	assert.equal(w.row("shell 1"), undefined, "a snapshot from before brings it not back");
+	w.button("shell 0")!.onclick!({ detail: 2 });
+	assert.equal(w.sent.length, 1, "the second press of a double one is not for the row that took its place");
 	w.button("shell 0")!.focus();
 	w.draw(shells(3));
 	assert.equal(page.activeElement, w.row("shell 0").querySelector(".ade-go"), "a program that starts takes the button, not the focus");
@@ -864,7 +866,8 @@ test("two or more idle ones close together from the line of terminals, which say
 	assert.equal(w.offered(line), false, "one alone has its own button");
 	w.draw(shells(5, 0, 1, 3));
 	w.button(line)!.click();
-	assert.deepEqual([w.sent, w.word(line), w.offered(line)], [[["harbor-p0", "harbor-p1", "harbor-p3"]], m.ade_word_closing(), false]);
+	w.button(line)!.click();
+	assert.deepEqual([w.sent, w.word(line)], [[["harbor-p0", "harbor-p1", "harbor-p3"]], m.ade_word_closing()]);
 	await w.answer({ closed: ["harbor-p0"], stayed: [{ id: "harbor-p1", error: "running", program: "make" }, { id: "harbor-p3", error: "gone" }] });
 	assert.equal(w.word(m.ade_terms({ n: "4" })), m.ade_shut_left({ n: "2" }));
 	assert.deepEqual(w.opened, []);

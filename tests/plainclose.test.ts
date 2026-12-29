@@ -236,6 +236,7 @@ test("the terminals are looked at only while a page listens: a reading says whet
 	await fetch(`${gui.url}api/close/plain`, { method: "POST", headers: { origin: `http://127.0.0.1:${gui.port}`, "content-type": "application/json", "x-sb-csrf": gui.csrf }, body: "{}" });
 	assert.ok(told.length && told.every((x) => !x), "a request reads the net, and nobody watches");
 	const stream = get(`${gui.url}events`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => res.resume());
+	stream.on("error", () => {}); // cut off at the end
 	t.after(() => stream.destroy());
 	for (let i = 0; i < 500 && !told.at(-1); i++) await new Promise((done) => setTimeout(done, 10));
 	assert.equal(told.at(-1), true);

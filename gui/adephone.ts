@@ -1,6 +1,6 @@
 import { narrow, shownName } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
-import { drawIcon, STATES, iconSlot } from "./adestate.ts";
+import { drawState, iconSlot } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, hc, tap } from "./dom.ts";
 import { psheet, shutSheets } from "./psheet.ts";
@@ -129,11 +129,10 @@ export function mountPhone(shell: HTMLElement) {
 		needs(n: number, first: Line | undefined) {
 			count.textContent = String(n);
 			count.hidden = !n;
-			list.setAttribute("aria-label", n ? m.ade_bar_list_need({ n: String(n) }) : m.ade_bar_list());
+			list.setAttribute("aria-label", n ? m.ade_bar_list_need({ n }) : m.ade_bar_list());
 			line = first;
 			if (first?.state && first.route) {
-				drawIcon(icon, first.state);
-				next.style.setProperty("--ade-state", `var(${STATES[first.state].token})`);
+				drawState(next, icon, first.state);
 				who.textContent = shownName(first);
 				go.textContent = m.ade_next();
 				next.setAttribute("aria-label", `${m.ade_next()}：${shownName(first)}`);
