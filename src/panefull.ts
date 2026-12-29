@@ -167,7 +167,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		}, (): boolean => wrap.wrappedGuard());
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
-		const wrap = createWrapUp(kit, { reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,
+		const wrap = createWrapUp(kit, { parked: () => !!parking?.busy(), reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,
 			questions: async () => {
 				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
 				const ids = cards.filter(r => r.wait.state === 'open').map(r => r.wait.id);

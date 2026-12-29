@@ -174,10 +174,11 @@ test("the tower's screen, its brief and board_read show a queued main, or the ma
 	}
 });
 
-test("a session in a queue is not woken as idle, and its idle time starts when it left", async () => {
+for (const stopped of [false, true]) test(stopped ? "a late stop when the queue clears gets the next look before ADE shows it" : "a session in a queue is not woken as idle, and its idle time starts when it left", async () => {
 	const { w } = idleMain({ unattended: false }), line = w.line(), sent: unknown[] = [], handlers: Record<string, (e: unknown, c: unknown) => void> = {}, ctx = { isIdle: () => true, hasPendingMessages: () => false };
 	const kit = { pi: { on: (name: string, fn: never) => void (handlers[name] = fn), sendMessage: (m: unknown) => void sent.push(m) }, cfg: { now: w.clock.now, idleLook: () => () => {} }, s: { autoOn: () => false }, me: () => "s-a", role: () => "main", guiDir: w.root };
-	const look = idleWakes(kit as never, [idleWake(w.clock.now, { idleMs: 30 * MIN, eligible: () => true, ready: async () => true, customType: "wrap", text: "wrap up?", underAuto: true })]);
+	const early = stopped ? { after: 3 * MIN, check: async () => ({ content: "continue", details: {} }) } : undefined;
+	const look = idleWakes(kit as never, [idleWake(w.clock.now, { idleMs: 30 * MIN, eligible: () => true, ready: async () => true, customType: "wrap", text: "wrap up?", underAuto: true, early })]);
 	handlers.session_start!({}, ctx); handlers.agent_settled!({}, ctx);
 	line.join("s-other");
 	const mine = line.join("s-a");
@@ -185,6 +186,11 @@ test("a session in a queue is not woken as idle, and its idle time starts when i
 	await minutes(180);
 	assert.equal(sent.length, 0);
 	mine.end();
+	if (stopped) {
+		await minutes(1);
+		assert.deepEqual(sent, [{ customType: "wrap", content: "continue", details: {}, display: true }]);
+		return;
+	}
 	await minutes(28);
 	assert.equal(sent.length, 0, "it left the line less than 30 minutes ago");
 	await minutes(33);
