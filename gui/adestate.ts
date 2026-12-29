@@ -8,6 +8,7 @@ import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import type { Put } from "./adeaway.ts";
 import { restWords, watchedBy, whenOf } from "./aderest.ts";
+import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
@@ -143,7 +144,7 @@ function putState(p: Put, at: number): Told {
 	if (p.state === "failed") return same("error", m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? "", command: p.command ?? "" }), STATES.error.word());
 	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(m.board_park_unmet({ why: p.unmet ?? p.why }));
 	if (p.overdue !== undefined) {
-		const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(" ");
+		const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(getLocale().startsWith("zh") ? "" : " ");
 		return { ...same(p.state === "overdue" ? "stopped" : "wake", `${p.why} · ${late}`, m.ade_put_late()), ...(p.state === "overdue" ? { told: late } : { badge: m.ade_put_late() }) };
 	}
 	if (p.status === "red") return same("line", m.board_park_red(), m.ade_put_room());

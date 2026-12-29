@@ -135,11 +135,11 @@ test("the first row is 48 px from the top of the window at every width, and a ph
 	assert.match(of('html[data-mode="ade"] body:not([data-route="settings"]) #hud'), /min-height: 0; height: calc\(var\(--ade-h\) - var\(--ade-c\)\); padding: 0; border: 0/);
 });
 
-test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, or a lost connection (frame 18)", () => {
+test("ade.css reaches no other mode: every rule is under the mode's root, and the loud colour is only for what waits for him, an error, a lost connection, or the menu's act that ends something (frame 18)", () => {
 	const rules = rulesOf(css("ade.css"));
 	assert.ok(rules.length > 20);
 	for (const r of rules) for (const p of r.parts) assert.match(p, /^(:where\()?html\[data-mode="ade"\]/, p);
-	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|connect/, p);
+	for (const r of rules.filter((x) => /--amber|--err/.test(x.body))) for (const p of r.parts) assert.match(p, /need|error|below|connect|ade-danger/, p);
 });
 
 test("the switch stands in the map's box in ADE, and the page under it is hidden from the first frame", () => {
