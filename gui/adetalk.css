@@ -67,7 +67,7 @@
 	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="do"], .ade-tail [data-part="happened"] > .wc-label { display: none; }
 	.ade-tail .wait-card[data-pressed="true"] .wc-tag { display: none; }
 	.ade-tail .wait-card[data-folded="true"] { padding: 8px 16px; border: 1px solid var(--ade-need-line); }
-	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { display: flex; align-items: center; gap: 8px; padding-right: 56px; } .ade-halt ul { padding-left: 20px; } .ade-error .ask-acts { margin-top: 12px; }
+	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { padding-right: 56px; } .ade-halt ul { padding-left: 20px; } .ade-error .ask-acts { margin-top: 12px; }
 	.ade-error .ade-raw { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; } .ade-raw code { min-width: 0; font: 13px/24px var(--mono); overflow-wrap: anywhere; }
 
 	/* The message box, and the commands under it; a command's confirm takes their line. */

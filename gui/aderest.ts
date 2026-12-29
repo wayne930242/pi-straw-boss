@@ -57,7 +57,7 @@ const asked = new Map<string, { at: number; unsure?: true }>();
 /** What the sheet and the card at the end of the log (adetail.ts) say of one that stopped, and of his press. `kid`: it is under the agent they tell of. `timed`: `say` counts the minutes. */
 export function stopOf(u: At, kid: boolean, at: number) {
 	const id = stopId(u), sent = asked.get(id), time = whenOf(u.rest!.end!, at), n = String(u.rest!.n ?? 0);
-	return { id, waits: Boolean(sent && at < sent.at + STOP_MS), sent: Boolean(sent), timed: !sent && !kid, label: kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go(), say: (span: string) => (sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : m.ade_why_stopped_more({ time, span, n })) };
+	return { id, waits: Boolean(sent && at < sent.at + STOP_MS), timed: !sent && !kid, label: kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go(), say: (span: string) => (sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : m.ade_why_stopped_more({ time, span, n })) };
 }
 /** Asks one that stopped to go on. `notes`: what a refusal said, by stop; `draw` runs when it is sent and when the answer is there. */
 export async function goOn(post: SessionPost, id: string, notes: Map<string, string>, draw: () => void, now: () => number = Date.now) {
@@ -93,11 +93,11 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 
 	/** One that stopped: since when, and the button that asks this very one to go on. `kid`: it is under the agent of the sheet. */
 	function stop(u: At, kid: boolean, at: number): Element[] {
-		const { id, sent, waits, timed, label, say } = stopOf(u, kid, at), note = notes.get(id), go = h("button", { type: "button", class: "ade-act", "data-rest": id }, label);
+		const { id, waits, timed, label, say } = stopOf(u, kid, at), note = notes.get(id), go = h("button", { type: "button", class: "ade-act", "data-rest": id }, label);
 		go.disabled = waits || !state!.live;
 		go.onclick = () => void (go.disabled || goOn(post(u.key), id, notes, draw, now));
 		const more = timed ? elapsed(say, at - u.rest!.end!) : say("");
-		return [h("p", null, more), hc("div", "d-go", go, !sent && !kid && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
+		return [h("p", null, more), hc("div", "d-go", go, timed && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
 	}
 	/** The title and the lines of its own reason. */
 	function own(u: At, at: number): [string, Element[]] {

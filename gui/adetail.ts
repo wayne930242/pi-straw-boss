@@ -1,17 +1,17 @@
 import type { Item, Todo } from "../src/items.ts";
-import type { BossWait, Net, Unit } from "../src/contracts/snapshot.ts";
+import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import { inAde } from "./adelimits.ts";
 import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
-import { waiting } from "./adehead.ts";
-import { goOn, sortTodos, spanOf, stopOf } from "./aderest.ts";
-import { drawIcon, iconSlot, nextMinute, noteStop, raiserOf, STATES, stateOf } from "./adestate.ts";
+import { goOn, type RestState, sortTodos, spanOf, stopId, stopOf } from "./aderest.ts";
+import { type Asking, drawIcon, iconSlot, nextMinute, noted, raiserOf, STATES, stateOf, waitsOf } from "./adestate.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
 import type { Chat } from "./chat.ts";
 import type { Went } from "./composer.ts";
 import { h } from "./dom.ts";
+import { prefs } from "./prefs.ts";
 import { m } from "./sentences.ts";
 import { waitCard } from "./waitcard.ts";
 
@@ -28,7 +28,7 @@ export interface TailDeps {
 	retry(): Promise<Went>;
 	terminal(): void;
 }
-export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** The agent itself, and its todos. */ u?: Unit; todos?: readonly Todo[] | null; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
+export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** The agent itself, and its todos. */ u?: RestState["u"]; todos?: readonly Todo[] | null; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
 
 type Raised = { id: string; ws: string; tower: string; wait: BossWait; box: boolean };
 /** The open waits for the boss, on whichever tower holds them. */
@@ -48,6 +48,14 @@ const tries = new Map<string, "sent" | "unsure">();
 
 /** So many of the todos a stopped one can go on with are named. */
 const NAMED = 3;
+/** So many stops he has taken note of are kept; an agent's new one takes the place of its last. */
+const STOPS = 50;
+function noteStop(u: Pick<NonNullable<RestState["u"]>, "key" | "rest">) {
+	const id = stopId(u);
+	noted.add(id);
+	prefs.set("adeStops", [...prefs.get("adeStops").split(" ").filter((x) => x && !x.startsWith(`${u.key}/`)), id].slice(-STOPS).join(" "));
+	document.dispatchEvent(new Event("sb-seen")); // main.ts draws the list and the header again
+}
 
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
 	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), halts = h("div", { class: "ade-waits" }), tail = h("div", { class: "ade-tail" }, waits, stop, halts);
@@ -56,9 +64,9 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 	const ico = h("span", { class: "ade-ico", "aria-hidden": "true" }), word = h("b", null), pill = h("span", { class: "ade-is", "data-look": "solid" }, ico, word), when = h("span", { class: "ade-when" }), head = h("header", { class: "ade-asked" }, pill, when), card = h("div", { class: "ade-ask" }, head);
 	pill.style.setProperty("--ade-state", `var(${STATES.need.token})`);
 	drawIcon(ico, "need");
-	function drawAsked(net: Net | undefined, key: string | undefined) {
+	function drawAsked(net: Net | undefined, key: string | undefined, waits = net && waitsOf(net, Date.now())) {
 		clearTimeout(clock);
-		const at = Date.now(), since = net && key ? waiting(net, at).get(key)?.since : undefined;
+		const at = Date.now(), since = key ? waits?.get(key)?.since : undefined;
 		if (word.textContent !== m.ade_tag_answer()) word.textContent = m.ade_tag_answer();
 		const say = since === undefined ? "" : at - since < 60_000 ? m.ade_just_now() : m.ade_ago({ span: spanOf(at - since) });
 		if (when.textContent !== say) when.textContent = say;
@@ -100,9 +108,9 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 	const notes = new Map<string, string>();
 	let halted = "[]", minutes: (() => void)[] = [], turn: ReturnType<typeof setTimeout> | undefined;
 	/** One card for each that stopped, the agent or a subagent of it, and only when nothing else here asks for him. */
-	function drawHalts({ net, u, todos, fault, live }: TailState) {
+	function drawHalts({ net, u, todos, fault, live }: TailState, waits: ReadonlyMap<string, Asking> | undefined = net && waitsOf(net, Date.now())) {
 		clearTimeout(turn);
-		const at = Date.now(), waits = net && waiting(net, at), free = waits && u && !fault && u.mark !== "working" && !waits.has(u.key) ? [u, ...u.subs] : [];
+		const at = Date.now(), free: NonNullable<RestState["u"]>[] = waits && u && !fault && u.mark !== "working" && !waits.has(u.key) ? [u, ...(u.subs ?? [])] : [];
 		const cards = free.filter((x) => stateOf({ ...x, tower: x.role === "tower" }, waits!, at).state === "stopped").map((x) => {
 			const kid = x !== u, said = stopOf(x, kid, at);
 			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: notes.get(said.id), off: said.waits || !live };
@@ -115,7 +123,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 		(halted = sig), (minutes = []);
 		const focus = document.activeElement as HTMLElement | null, held = focus && halts.contains(focus) ? focus.dataset.rest : undefined;
 		halts.replaceChildren(...cards.map(({ x, kid, said, can, note, off }) => {
-			const ico = iconSlot(), words = h("p", null), go = h("button", { type: "button", class: "ask-send", "data-rest": said.id }, said.label), ok = h("button", { type: "button", class: "ask-cancel", "data-rest": `${said.id} ok` }, m.tb_ok());
+			const ico = iconSlot(), pill = h("span", { class: "ade-is", "data-look": STATES.stopped.loud! }, ico, h("b", null, m.ade_why_stopped())), words = h("p", null), go = h("button", { type: "button", class: "ask-send", "data-rest": said.id }, said.label), ok = h("button", { type: "button", class: "ask-cancel", "data-rest": `${said.id} ok` }, m.tb_ok());
 			const write = () => ((text) => void (words.textContent !== text && (words.textContent = text)))(said.say(spanOf(Date.now() - x.rest!.end!)));
 			drawIcon(ico, "stopped");
 			write(), minutes.push(write);
@@ -126,7 +134,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 				(noteStop(x), drawHalts(now));
 				if (mine && !halts.children.length) chat.log.focus({ preventScroll: true }); // his place is not lost with the card
 			};
-			const el = h("section", { class: "ade-error ade-halt" }, h("h3", null, ico, m.ade_why_stopped()), words, can.length > 0 && h("ul", null, ...can.slice(0, NAMED).map((t) => h("li", null, t)), can.length > NAMED && h("li", null, m.ade_why_more({ n: String(can.length - NAMED) }))), !kid && h("p", null, m.ade_stop_reply()), note !== undefined && h("p", { role: "status" }, note), h("div", { class: "ask-acts" }, go, ok));
+			const el = h("section", { class: "ade-error ade-halt" }, h("header", { class: "ade-asked" }, pill), words, can.length > 0 && h("ul", null, ...can.slice(0, NAMED).map((t) => h("li", null, t)), can.length > NAMED && h("li", null, m.ade_why_more({ n: String(can.length - NAMED) }))), !kid && h("p", null, m.ade_stop_reply()), note !== undefined && h("p", { role: "status" }, note), h("div", { class: "ask-acts" }, go, ok));
 			el.style.setProperty("--ade-state", `var(${STATES.stopped.token})`);
 			return el;
 		}));
@@ -140,7 +148,9 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 				if (on) (card.append(ask), tail.append(card), chat.tail(tail));
 				else (home.before(ask), card.remove(), tail.remove());
 			}
-			if (on) (drawWaits(s.net, s.key, s.live), drawStop(s), drawHalts(s), drawAsked(s.net, s.key));
+			if (!on) return;
+			const waits = s.net && waitsOf(s.net, Date.now());
+			drawWaits(s.net, s.key, s.live), drawStop(s), drawHalts(s, waits), drawAsked(s.net, s.key, waits);
 		},
 	};
 }

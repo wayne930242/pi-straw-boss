@@ -263,7 +263,7 @@ onTheme((shown) => {
 	if (core.latest) core.snapshot(core.latest); // the words and icons are drawn again in the shown view's, a switch back to Standard included (RRB2-F001)
 });
 view.onSide(() => icon(badged, true));
-// A stop he took note of in ADE (adestate.ts `noteStop`), here or in another tab: the list, the count and the header are drawn again.
+// A stop he took note of in ADE (adetail.ts `noteStop`), here or in another tab: the list, the count and the header are drawn again.
 const seen = () => void (core.latest && core.snapshot(core.latest));
 document.addEventListener("sb-seen", seen);
 prefs.on("adeStops", seen);

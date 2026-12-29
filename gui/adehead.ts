@@ -14,7 +14,7 @@ const HOW_LONG: Partial<Record<State, (a: { span: string }) => string>> = { need
 
 /** `waitsOf` reads every alert: once for a snapshot and a minute, however often the log draws the header. */
 let last: { net: Net; minute: number; waits: ReturnType<typeof waitsOf> } | undefined;
-export const waiting = (net: Net, at: number) => {
+const waiting = (net: Net, at: number) => {
 	const minute = Math.floor(at / 60_000);
 	if (last?.net !== net || last.minute !== minute) last = { net, minute, waits: waitsOf(net, at) };
 	return last.waits;

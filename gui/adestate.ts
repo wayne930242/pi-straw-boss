@@ -28,20 +28,21 @@ interface Look {
 	/** It stands in 要你處理, in this order. */
 	rank?: number;
 }
+const look = (word: () => string, token = "--waiting"): Look => ({ word, token });
 export const STATES: Record<State, Look> = {
-	need: { word: m.ade_word_need, token: "--amber", loud: "solid", rank: 1 },
-	error: { word: m.ade_word_error, token: "--err", loud: "solid", rank: 2 },
-	stopped: { word: m.ade_why_stopped, token: "--gold", loud: "soft", rank: 3 },
-	busy: { word: m.ade_word_busy, token: "--working" },
-	watch: { word: m.ade_why_watch, token: "--waiting" },
-	wake: { word: m.ade_why_wait_some, token: "--waiting" }, // its own words say when
-	line: { word: m.ade_why_queue, token: "--waiting" },
-	wait: { word: m.ade_why_wait_some, token: "--waiting" },
-	closing: { word: m.ade_word_closing, token: "--waiting" },
-	done: { word: m.ade_word_done, token: "--ok" },
-	idle: { word: m.ade_why_none, token: "--idle" },
-	term: { word: m.ade_word_term, token: "--idle" },
-	unknown: { word: m.ade_word_unknown, token: "--idle" },
+	need: { ...look(m.ade_word_need, "--amber"), loud: "solid", rank: 1 },
+	error: { ...look(m.ade_word_error, "--err"), loud: "solid", rank: 2 },
+	stopped: { ...look(m.ade_why_stopped, "--gold"), loud: "soft", rank: 3 },
+	busy: look(m.ade_word_busy, "--working"),
+	watch: look(m.ade_why_watch),
+	wake: look(m.ade_why_wait_some), // its own words say when
+	line: look(m.ade_why_queue),
+	wait: look(m.ade_why_wait_some),
+	closing: look(m.ade_word_closing),
+	done: look(m.ade_word_done, "--ok"),
+	idle: look(m.ade_why_none, "--idle"),
+	term: look(m.ade_word_term, "--idle"),
+	unknown: look(m.ade_word_unknown, "--idle"),
 };
 
 type Shape = [tag: "path" | "circle", attrs: Record<string, string>];
@@ -133,16 +134,8 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 	if (mine?.mark !== "done") return void (f.held = undefined);
 	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
 }
-/** The stops he has taken note of (知道了, adetail.ts), for as long as each lasts: such a one is out of 要你處理. This browser keeps them, and they are read at each use, since another tab writes them too; `noted` has those of a browser that keeps nothing. */
-const noted = new Set<string>(), stops = () => prefs.get("adeStops").split(" ").filter(Boolean);
-/** So many are kept; an agent's new one takes the place of its last. */
-const STOPS = 50;
-export function noteStop(u: Pick<Facts, "key"> & { rest?: Rest }) {
-	const id = stopId(u);
-	noted.add(id);
-	prefs.set("adeStops", [...stops().filter((x) => !x.startsWith(`${u.key}/`)), id].slice(-STOPS).join(" "));
-	document.dispatchEvent(new Event("sb-seen")); // main.ts draws the list and the header again
-}
+/** The stops he has taken note of (`noteStop`, adetail.ts): such a one is out of 要你處理 for as long as it lasts. This browser keeps them, read at each use since another tab writes them too; `noted` has those of a browser that keeps nothing. */
+export const noted = new Set<string>();
 /** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
@@ -178,7 +171,7 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const state = RESTS[r.rest!.why]!;
-		if (state === "stopped" && ((id) => noted.has(id) || stops().includes(id))(stopId(r))) return is("idle", { say: why.say, full: why.full, since: r.rest!.end });
+		if (state === "stopped" && [...noted, ...prefs.get("adeStops").split(" ")].includes(stopId(r))) return is("idle", { say: why.say, full: why.full, since: r.rest!.end });
 		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();

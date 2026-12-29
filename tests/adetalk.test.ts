@@ -279,7 +279,7 @@ function halted(reply: { ok: boolean; status: number; body: Record<string, unkno
 	const w = log([says("a", "Which of the two do you want?")]), ask = new El("div"), home = new El("div"), posts: [string, string, Record<string, unknown>][] = [];
 	new El("div").append(ask, home);
 	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: (key: string) => async (action: string, body: Record<string, unknown>) => { posts.push([key, action, body]); if (reply instanceof Error) throw reply; return reply; }, retry: async () => "went", terminal() {} } as never);
-	const update = (u: { key: string }, more: object = {}) => tail.update({ net: standing(u), key: u.key, u, live: true, ready: true, control: true, todos: five, ...more } as never);
+	const update = (u: object & { key: string; rest?: object }, more: object = {}) => tail.update({ net: standing(u), key: u.key, u, live: true, ready: true, control: true, todos: five, ...more } as never);
 	const cards = () => w.cls("ade-halt"), button = (say: string) => cards().flatMap((c) => c.find((el) => el.tag === "button" && el.textContent === say))[0];
 	return { ...w, posts, update, cards, button };
 }
@@ -289,7 +289,7 @@ test("an agent that stopped says so at the end of its conversation: since when, 
 	w.update(u);
 	const [card, ...more] = w.cards(), texts = (tag: string) => card!.find((el) => el.tag === tag).map((el) => el.textContent);
 	assert.equal(more.length, 0);
-	assert.deepEqual([texts("h3"), card!.querySelector(".ade-ico")!.dataset.icon], [[m.ade_why_stopped()], "stopped"]);
+	assert.deepEqual([card!.querySelector(".ade-is")!.textContent, card!.querySelector(".ade-is")!.dataset.look, card!.querySelector(".ade-ico")!.dataset.icon], [m.ade_why_stopped(), "soft", "stopped"]);
 	assert.ok(texts("p")[0]!.includes(m.ade_minutes({ n: "14" })), texts("p")[0]);
 	assert.deepEqual(texts("li"), ["task 1", "task 2", "task 3", m.ade_why_more({ n: "2" })]);
 	assert.equal(texts("p").includes(m.ade_stop_reply()), true);
@@ -377,7 +377,8 @@ test("the card of a stop comes, and counts its minutes, by the page's own timer"
 		assert.ok(w.cards()[0]!.textContent.includes(m.ade_minutes({ n: "6" })));
 		assert.equal(w.button(m.ade_why_go()), go, "a minute that passes changes the words alone");
 	} finally {
-		[globalThis.setTimeout, globalThis.clearTimeout, Date.now] = was as never;
+		Object.assign(globalThis, { setTimeout: was[0], clearTimeout: was[1] });
+		Date.now = was[2];
 	}
 });
 
