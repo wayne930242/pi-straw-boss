@@ -9,6 +9,7 @@ import type { Session } from "./protocol.ts";
 const quote = (word: string) => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 export const attach = (bin: string, home: string, id: string) => `env SBCORE_HOME=${quote(home)} ${quote(bin)} attach ${quote(id)}`;
 
+const ENDED = "No running main in this workspace";
 const opening = new Map<string, Promise<string>>();
 // A restarted Herdr can give a pane id to another pane, or keep it with only a shell inside. Its terminal id is never used again.
 export const viewOf = (p: Pane, rows: Session[]) => p.tokens?.sb_view ?? (p.terminal_id && rows.find(r => r.labels.view === p.terminal_id)?.id);
@@ -35,8 +36,9 @@ export async function rehome(run: HerdrRun, core: CoreClient, row: Session) {
 }
 async function move(run: HerdrRun, core: CoreClient, { id, cwd }: Session, old: string) {
 	const [list, open] = await Promise.all([core.list(1000), workspaces(run)]); // his answer may have taken minutes
-	const now = list.sessions.find(r => r.id === id)?.labels.group;
-	if (partial(list) || !now || !open.length) throw new Error("Core or Herdr does not list everything yet");
+	const main = list.sessions.find(r => r.id === id), now = main?.labels.group;
+	if (partial(list) || !open.length) throw new Error("Core or Herdr does not list everything yet");
+	if (!now || main.ending || main.state !== "running") throw new Error(ENDED);
 	if (now !== old || open.some(w => w.workspace_id === old)) return { group: now, mains: 0 };
 	const rows = list.sessions.filter(r => r.labels.group === old && r.state !== "ended");
 	const terminal = herdrOperations(run), { workspace } = await terminal.createWorkspace(cwd, basename(cwd));
@@ -71,7 +73,7 @@ export async function keepWorkspace({ herdr, core }: HerdrRun, settings: Paramet
 
 async function openView(run: HerdrRun, bin: string, core: CoreClient, row: Session) {
 	const { group, title } = row.labels;
-	if (!group || row.ending || row.state !== "running") throw new Error("No running main in this workspace");
+	if (!group || row.ending || row.state !== "running") throw new Error(ENDED);
 	const view = (await panes(run, group)).find(p => viewOf(p, [row]) === row.id);
 	if (view && !view.tokens?.sb_view) await report(run, "pane", view.pane_id, { sb_view: row.id });
 	let tab = view?.tab_id;

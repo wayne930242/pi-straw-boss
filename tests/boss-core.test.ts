@@ -154,6 +154,14 @@ test("the mains of a closed workspace move to one new workspace, also when shown
 	assert.deepEqual(await rehome(bare, f.core, rows[1]).then(r => [r.mains, r.row.labels.group]), [0, open()[1]]);
 });
 
+test("a yes given after the main has ended makes no workspace", async t => {
+	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
+	await f.run.herdr!(["workspace", "close", "wA"]); const n = f.h.workspaces.length;
+	const done = f.a.command(`core show ${id}`); await until(() => f.a.dialogs.length, "the question");
+	await f.core.request({ op: "end", id }); f.a.dialogs[0]!.settle(true); await done;
+	assert.equal(f.h.workspaces.length, n); assert.match(f.a.notices.at(-1)!.text, /No running main/);
+});
+
 for (const other of [false, true]) test(`before sb closes the last Herdr pane, a main left in core gets its view back; another pane there=${other}`, async t => {
 	const f = await setup(t), pane = await f.open(), id = pane.slice(5);
 	const views = () => f.h.panes.filter(p => p.tokens.sb_view === id).length;
