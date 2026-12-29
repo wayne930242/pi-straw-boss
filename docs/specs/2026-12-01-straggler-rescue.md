@@ -97,13 +97,14 @@ A main with 500 old runs reads 500 directory entries and their mtimes, and opens
 | `closed-out` | the straggler record has the run as `closed-out` (a close-out stopped it, §5) and this session is the reopened main or the adopter its close-out record names | classified again by the rows below from `refused` on, with the close-out's own cancel not counted as an end and its park entry not counted as parked; a run in no other row is offered as a `straggler` without the two looks (the close-out saw its pane gone or closed it) |
 | `ended` | an end of the run in the lineage's transcripts | nothing |
 | `parked` | the park record names the session file | nothing; `/boss unpark` owns it |
-| `handled` | the straggler record has the run as `offered`, `delivered`, `rescued`, `skipped` or `stale` | nothing |
+| `handled` | the straggler record has the run as `offered`, `delivered`, `rescued`, `skipped` or `stale`; an `offered` run that left its `.exit` since is not handled but `reported`, and one the boss made a main `taken` | nothing |
+| `taken` | the run's own `WorkerMark` says the boss made it a main (§4a); a mark of an earlier run on the same file says nothing | the notice says once that no report comes, and names its session file; records `skipped` |
 | `refused` | persistent, or the policy's owner is not `public`, or the session never started (no `"type":"message"` line, as `childrevive.ts` `started`) | records `skipped`, says nothing |
 | `stale` | last activity (the later of the activity file and the session file) older than 24 h | records `stale`, says nothing |
-| `superseded` | a later run of the lineage on the same session file exists, or the session file holds an assistant message newer than the run's last activity by more than 60 s (someone continued it elsewhere) | records `skipped`; the notice lists it in one line, with no call |
+| `superseded` | a later run of the lineage on the same session file exists, or the session file holds an assistant message newer than the run's last activity by more than 60 s (someone continued it elsewhere), unless the run is reopened or carries its own `WorkerMark` (§4a): what it wrote then is its own work | records `skipped`; the notice lists it in one line, with no call |
 | `reported` | `<session>.exit` has a `type` | delivers its report (S6), records `delivered` |
-| `running` | a pane runs the file, its foreground runs the run's own script, and Herdr says it works or the run is not interactive; or the activity file moved in the last 60 s | watches; the notice lists it once as running, with no call |
-| `restored` | a pane runs the file with exactly one plain `pi` in its foreground; it is the script's `# Surface:` pane; its `terminal_id` differs from the one noted while the run was tracked; Herdr says `idle` or `done` | offered with adoption (S8) |
+| `running` | a pane runs the file, its foreground runs the run's own script, and Herdr says it works or the run is not interactive; or the activity file moved in the last 60 s; or the run is reopened (§4a) and works, or rests on an ended turn that its own sb is about to report | watches; the notice lists it once as running, with no call |
+| `restored` | a pane runs the file with exactly one plain `pi` in its foreground; it is the script's `# Surface:` pane; its `terminal_id` differs from the one noted while the run was tracked (reopened, §4a); Herdr says `idle` or `done` for a minute | offered with adoption (S8); when its last turn ended, the notice carries its last message |
 | `idle-own` | a pane runs the run's own script, Herdr says `idle` or `done`, and the run is interactive (`autoExit` 0) | offered with adoption |
 | `foreign` | any other pane runs the file, or the broker lists its header id | the notice lists it once with the pane and no call; watched |
 | `confirming` | none of the above, but seen gone in fewer than 2 looks 60 s apart, or the session or activity file moved in the last 60 s | waits |
@@ -194,14 +195,40 @@ A resume the model makes for any other reason (a follow-up to a finished run) pa
 
 | Kind | Proof | Offered? | The call |
 |---|---|---|---|
-| Restored by Herdr | the run's own `# Surface:` pane, a new `terminal_id` against the note, one plain `pi`, idle or done | yes | closes the pane, then resumes |
+| Restored by Herdr, at work, or about to report by itself | the next row's proof, whatever Herdr says of its status (§4a) | no: watched, its `.exit` delivered | none |
+| Restored by Herdr, at rest | the run's own `# Surface:` pane, a new `terminal_id` against the note, one plain `pi`, idle or done for a minute | yes | closes the pane, then resumes |
 | The run's own child, idle, untracked (interactive) | the run's own script in the pane's foreground, idle or done | yes | closes the pane, then resumes |
 | The run's own child, working, untracked | the run's own script in the foreground, working, or activity moved | no: watched, its `.exit` delivered | none |
 | Foreign (someone typed `pi --session`; an unnoted restore) | anything else | no: listed with its pane; offered once that pi is gone | blocked while it runs |
 
 The rule: adopt only with proof, and never close a foreign pane. Proof is what `restored.ts` required before it closed a pane, and the AGENTS.md design note applies here: screen reading cannot tell a draft the boss is typing in that pane. A foreign pi may be the boss's own conversation with the child, so it is only reported, by the main's notice and by the close-out's tower notice alike. The boss decided this on 2026-12-01: 「只回報，不關它」. No timer, idle span or tool option closes it. The two-pis guard keeps blocking a resume while it runs.
 
-Out of scope, with a follow-up recommended: a plain pi started by hand on a subagent session (no `PI_SUBAGENT_ID`, the policy sidecar beside its file) runs sb as a top-level session and may join the net as a member. Barring it, and telling its pane how it gets back under its main, is a change of its own.
+Out of scope: a plain pi started by hand on a subagent session, in any pane but the run's own reopened one, runs sb as a top-level session and may join the net as a member.
+
+## 4a. A reopened worker stays its main's worker (2026-12-29)
+
+After a reboot Herdr reopens each subagent's pane by its session file, without the launch environment. Fourteen came back on 2026-12-29. Five went on working within seconds, at a monitor's wake or a message, so they were `foreign` at the first look and `superseded` at the next, and their results reached nobody. Each had also loaded a main's code and took a main's part: the coordinator text, a topic, a row on the board.
+
+**Reopened** (`reopenedIn`): exactly one pane runs the file, it is the script's `# Surface:` pane, its terminal differs from the noted one, and it runs one plain pi, whatever Herdr says of its status. Where the foreground cannot be read (Windows), the run's own mark for that terminal stands in.
+
+**The worker's side** (`src/reopened.ts`). Once Herdr placed it, a session asks whether it still is a worker. All of these must hold, and anything unknown leaves it what it is today, since a main taken for a worker is the worse mistake:
+
+- a public, not persistent policy sidecar lies beside its session file;
+- it was opened with no role (`STRAW_BOSS_ROLE`), and no role record of its own names its pane;
+- a launcher's record notes this pane with another terminal, for the newest run that launcher has on this session file, whose script names this pane;
+- that run did not finish: its activity is not `done` by an event of its own (`agent_end`, `subagent_done`, `caller_ping`), no transcript of its launcher or of the launcher's successors holds its end, and its record is absent, `watching`, `offered` or `adopting`. A `done` whose latest event is `session_shutdown` is no finish: pi writes it for every stop, the restart's own signal included (two of the five of that day). A cancelled or closed run has its end in the transcript instead, or no pane that Herdr could bring back.
+
+Such a session writes its mark, `<session>.sb-worker.json` (run, launcher, pane, terminal), and is barred from the net as a session in a sub workspace is. So it gets no role text, topic, board row, main's tool or reminder. It reads one text per restart: who it is, whose worker, that it goes on and ends with its report, and that it does not ask the boss about ticket tracking. Tools its launch denied it (`subagent`, `subagent_resume`) stay denied.
+
+**Its end.** Once it rested on a finished turn for two looks 15 s apart, with no message waiting, no draft in its editor and nothing of its own to wait for, it writes `<session>.exit` and closes with its pane, as Maestro's child does. It waits for a subagent it runs now, and for one the restart brought back: its own look at stragglers (`waits`) must be done, and no run it left open may work, be unconfirmed or be untold. A run at rest that it was told of holds it no longer, nor does a pane nobody can prove, once that rests. It also waits for a monitor whose end wakes it, by pi-todo-monitor's loop file (`monitor:done`); one that only signals does not hold it, and a loop file that cannot be read does. Its launcher delivers the report by the `reported` row, and then removes the `.exit`: Maestro would take it for the end of the next run on that file. An interactive run does not end itself; it is offered with its last message.
+
+**The launcher's side.** At work, the run is `running`: one line, then its report. At rest on a cut, aborted or failed turn for a minute, it is `restored` and offered. The minute covers a pi that is still booting or is about to go on by itself, so the outcome no longer hangs on which of the two started first. An offered run that goes on all the same still has its report delivered: the offer stays open while its own pane stands in a new terminal, also when Herdr does not name that pane's session yet, and is looked at once a minute, its `.exit` at every look. A watched run is read past the 24 h limit, since a reopened worker moves no activity file. A rescue called between the worker's `.exit` and the look that reads it is refused, since the new run would take that `.exit` for its own end.
+
+**The note** both sides go by is written while the run is tracked. Its launch files are looked for until they are there, for ten minutes: the activity file comes only once the child's pi runs, 2 s after the launch at the median and more on a loaded Mac, and a look that fell in between used to give up for good (331 of 1,932 runs of three days had no note). A subagent notes the runs it launches too (`host/notes.ts`), and does nothing else of the look.
+
+**The boss's way out.** `/boss` in its pane makes it the tab's main for good (`main: true` in the mark). Its launcher is told once that no report comes and where the work stands (`taken`), and can neither resume nor close it. Where no session can be a main, in a sub workspace, the head tower's workspace or a train's tab, `/boss` says so and the worker stays one. A run already rescued, delivered or skipped, and a session that already is a main by its role record, is not pulled back.
+
+**No main.** With its launcher gone, the worker still ends with its `.exit`; the launcher's own next start, or its successor's, delivers it. The rest of §6 "No main" holds.
 
 ## 5. A main closed for good (the boss: 「一併關閉，通知塔台」)
 
@@ -293,7 +320,7 @@ What the copy implies:
 - **Topic gate.** A rescue is a resume, judged under the main's topic now (`surface.ts`); a refusal carries its own reason.
 - **Lost while the main lived** (`host/lost.ts`). Maestro delivered the failure, so it is an end: the straggler look skips it. The lost paragraph gives the prepared call and follows the loop rule. A rescue from it is recorded in the same `rescues` list.
 - **What a rescue does not bring back.** Monitors, loops, `boss_watch` watches, the in-flight tool call (the cut, told in the message), the old pane and its scrollback, a draft typed there, and the old run id. Background processes are not killed and may still be running; the message says to check.
-- **Nested subagents.** A subagent's own children are not covered: a subagent runs no Straw Boss session.
+- **Nested subagents.** A subagent's own children are not covered while it runs as a subagent: it runs no Straw Boss session. It only notes their terminals, and a reopened worker looks at them (§4a).
 - **Steering.** A `running` run that Straw Boss watches is not Maestro's, so `subagent_steer` cannot reach it.
 - **A leftover pane.** The pane of a run whose pi died but whose shell lived stays open. Straw Boss does not close a pane it cannot prove is an idle plain pi.
 - **No main.** A main that died has its runs offered after a tower revives it. A main closed for good runs the close-out, and its tower decides (§5). A main that quit without a close (pi's `/quit`, reason `quit`) keeps its role record, so it is `quit` for the tower: revivable as today, and its revived start scan offers its stragglers.
@@ -306,7 +333,7 @@ Rule modules read no files and import nothing with IO, like `childdead.ts` and `
 
 | File | New/changed | Holds | Lines (est.) |
 |---|---|---|---|
-| `src/straggler.ts` | new, rule | `RunFacts`, `classifyRun`, `restoreProof`, the loop rule, `noticeText`, `RESCUE_MESSAGE`, `resumeCall` (the JSON of the call) | 230 |
+| `src/straggler.ts` | new, rule | `RunFacts`, `classifyRun`, `reopenedIn`, the loop rule, `noticeText`, `RESCUE_MESSAGE`, `resumeCall` (the JSON of the call) | 230 |
 | `src/stragglerrecord.ts` | new, IO | read and atomic write of `straw-boss-stragglers.json` (`{v:1, runs:{[id]:{file,name,state,at,to?,why?,rescuedBy?}}, notes:{[id]:{pane,terminal}}, rescues:{[file]:[{at,run}]}}`) | 90 |
 | `src/stragglerscan.ts` | new, IO | lineage from role records, the runs of a folder within 24 h, the ends in the transcripts, the facts of one run | 260 |
 | `src/stragglers.ts` | new | the look: start scan, confirm looks, terminal notes, `.exit` delivery and `subagent:run-end`, watching, the notice | 280 |
@@ -446,3 +473,5 @@ Where the code reads the spec, decided by the reading closest to the boss's deci
 - **Parked runs of a reopened main (SR-F010).** §1's `closed-out` row and §6 disagree; the code follows §6: the reopened main's parked runs stay `parked` and go to `/boss unpark`, and an adopter does not count the closed main's park record. Closed-out offers are not held while the park waits.
 - **Wrap-up and handover are normal ends (the boss, 2026-12-02: 「Wrap up or handoff 掉的，記得都要當成正常結束」).** A main closed by a wrap-up (boss_wrap, the idle wrap-up), by its handover's close (rotclose.ts), or by its tower after a done report or a handover (boss_close_main) runs no close-out: no cancel, no `main_closed`. Only the boss's own close (`/boss close`, the page's close) closes out. A run whose session wrapped up or handed over (a `boss_wrap`, `boss_handover` or `boss_rotate` call, or an intercom `handover`) is `ended`, never offered.
 - **A close-out whose workspace is gone (live check, 2026-12-02).** Closing a workspace's only main can make Herdr drop the workspace, and its tower with it. The close-out record keeps the workspace's label. When Herdr no longer has the workspace, the sweep tells a served workspace of the same label, else the head tower (whose notice says to open a workspace with that label in the main's folder), and keeps trying each minute until 24 h. A reopen or an adopt is admitted in a workspace of the same label once the old one is gone; the reopened role record names the new workspace.
+- **A reopened worker stays a worker (the boss, 2026-12-29: 「回報 sb 的 agent ，你好像和本來的 main agent 斷開了」).** §4a, with the changed rows of §1 and §4. A message sent without waking its reader (`noWake`) is no longer read as a cut turn (`cut.ts`).
+- **Review of §4a (2026-12-29).** RC-F001 to RC-F006: the `session_shutdown` finish, the note that was given up, the worker's own subagents and monitors, `/boss` where no main can be, the `taken` row, and the mark that counts for its own run only.

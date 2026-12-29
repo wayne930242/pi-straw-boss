@@ -20,6 +20,7 @@ import { copyText } from "./pairing.ts";
 import type { Ask } from "./host.ts";
 import { hostFor } from "./hostpick.ts";
 import { slotOf } from "./server/record.ts";
+import { noteChildren } from "./host/notes.ts";
 import { registerDelegated } from "./workercap.ts";
 import { type Config, createKit, type Deps, type Kit } from "./state.ts";
 import { registerTrust } from "./trust/ask.ts";
@@ -186,6 +187,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	registerChildKind(pi, env);
 	registerChildPoolGuard(pi);
 	registerDelegated(pi, guiDir, id, env.SB_TIER);
+	noteChildren(pi, cfg, guiDir);
 	auto.attach();
 	registerHookGuard(kit);
 	registerHeavy(kit, priorityProof);

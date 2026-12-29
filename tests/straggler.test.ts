@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classifyRun, loopRule, MAX_NOTICE, type NoticeRun, noticeText, rescueMessage, restoreProof, resumeCall, type RunFacts } from "../src/straggler.ts";
+import { classifyRun, loopRule, MAX_NOTICE, type NoticeRun, noticeText, reopenedIn, rescueMessage, resumeCall, type RunFacts } from "../src/straggler.ts";
 
 // Stragglers (docs/specs/2026-12-01-straggler-rescue.md §1, §2): a subagent run that stopped unseen is classified from facts the caller gathered, by one table whose first row that holds wins.
 
@@ -19,6 +19,10 @@ test("each row of the table, from its facts", () => {
 	assert.equal(state({ activityMs: NOW - 25 * 3600_000, sessionMs: NOW - 25 * 3600_000 }), "stale");
 	assert.equal(state({ laterRun: true }), "superseded");
 	assert.equal(state({ exit: "done" }), "reported");
+	assert.equal(state({ taken: true, normalEnd: true, exit: "done" }), "taken", "the boss made it a main: told, unlike a wrap-up");
+	assert.equal(state({ taken: true, handled: "offered" }), "taken");
+	assert.equal(state({ taken: true, handled: "skipped" }), "handled");
+	assert.equal(state({ taken: true, ended: "own" }), "ended");
 	assert.equal(state({ panes: [{ pane: "w:p1", shape: "script", status: "working" }], interactive: true }), "running");
 	assert.equal(state({ panes: [{ pane: "w:p1", shape: "script", status: "idle" }] }), "running", "a non-interactive run in its own script is running whatever Herdr says");
 	assert.equal(state({ activityMs: NOW - 10_000 }), "running");
@@ -50,17 +54,38 @@ test("superseded by a newer assistant message, not by a file that moved without 
 	assert.equal(state({ sessionMs: NOW - 2 * MIN }), "straggler", "a model_change alone moves the file and writes no assistant message");
 });
 
-test("the restore proof: same pane, a new terminal, one plain pi, idle or done", () => {
-	const ok = { surface: "w:p1", noted: { pane: "w:p1", terminal: "t1" }, pane: { pane: "w:p1", terminal: "t2", shape: "plain" as const, status: "idle" } };
-	assert.equal(restoreProof(ok), true);
-	assert.equal(restoreProof({ ...ok, pane: { ...ok.pane, status: "done" } }), true);
-	assert.equal(restoreProof({ ...ok, pane: { ...ok.pane, terminal: "t1" } }), false, "the same terminal");
-	assert.equal(restoreProof({ ...ok, pane: { ...ok.pane, pane: "w:p2" } }), false, "another pane");
-	assert.equal(restoreProof({ ...ok, surface: "w:p2" }), false, "not the script's surface");
-	assert.equal(restoreProof({ ...ok, pane: { ...ok.pane, shape: "unknown" } }), false, "not a plain pi");
-	assert.equal(restoreProof({ ...ok, pane: { ...ok.pane, status: "working" } }), false, "working");
-	assert.equal(restoreProof({ ...ok, noted: undefined }), false, "no note: foreign");
+test("the restore proof: the run's own pane, a new terminal, one plain pi or the pi its own mark names, whatever it does", () => {
+	const ok = { surface: "w:p1", noted: { pane: "w:p1", terminal: "t1" }, pane: { pane: "w:p1", terminal: "t2", shape: "plain" as "plain" | "unknown" | "script", status: "idle" }, worker: undefined as { terminal: string } | undefined };
+	const proof = ({ pane, ...f }: Omit<typeof ok, "noted"> & { noted?: typeof ok.noted }) => Boolean(reopenedIn({ ...f, panes: [pane] }));
+	for (const status of ["idle", "done", "working"]) assert.equal(proof({ ...ok, pane: { ...ok.pane, status } }), true, status);
+	assert.equal(proof({ ...ok, pane: { ...ok.pane, terminal: "t1" } }), false, "the same terminal");
+	assert.equal(proof({ ...ok, pane: { ...ok.pane, pane: "w:p2" } }), false, "another pane");
+	assert.equal(proof({ ...ok, surface: "w:p2" }), false, "not the script's surface");
+	assert.equal(proof({ ...ok, pane: { ...ok.pane, shape: "unknown" } }), false, "not a plain pi");
+	assert.equal(proof({ ...ok, pane: { ...ok.pane, shape: "unknown" }, worker: { terminal: "t2" } }), true, "its own mark stands in");
+	assert.equal(proof({ ...ok, pane: { ...ok.pane, shape: "unknown" }, worker: { terminal: "t3" } }), false, "a mark of another restart");
+	assert.equal(proof({ ...ok, noted: undefined }), false, "no note: foreign");
+	assert.equal(Boolean(reopenedIn({ ...ok, panes: [ok.pane, { ...ok.pane, pane: "w:p3" }] })), false, "two panes on the file");
 	assert.equal(state({ surface: "w:p1", panes: [{ pane: "w:p1", terminal: "t2", shape: "plain", status: "idle" }] }), "foreign", "an unnoted restore is foreign");
+});
+
+test("a run in its own reopened pane is neither foreign nor superseded by its own work, whatever it does there", () => {
+	const pane = (status: string, terminal = "t2", shape: "plain" | "unknown" = "plain") => ({ surface: "w:p1", noted: { pane: "w:p1", terminal: "t1" }, panes: [{ pane: "w:p1", terminal, shape, status }] });
+	const newer = { newestAssistantMs: NOW - 5_000, sessionMs: NOW - 5_000 }, worker = { terminal: "t2" };
+	for (const status of ["working", "blocked", "unknown"]) assert.deepEqual(classifyRun(base({ ...pane(status), ...newer })), { state: "running", reason: "it goes on in the pane Herdr restarted", adopt: "w:p1" }, status);
+	assert.equal(state({ ...pane("idle"), ...newer }), "restored", "a pi whose sb does not know it as the worker ends nothing by itself");
+	assert.equal(state({ ...pane("idle"), ...newer, worker, turnEnded: true }), "running", "its own sb ends it");
+	assert.equal(state({ ...pane("idle"), ...newer, worker, turnEnded: true, interactive: true }), "restored", "an interactive run ends only by its main");
+	assert.equal(state({ ...pane("idle"), ...newer, worker }), "restored", "a cut turn");
+	assert.equal(state({ ...pane("working", "t2", "unknown"), worker }), "running", "its mark stands for a foreground nobody can read");
+	assert.equal(state({ ...pane("working", "t2", "unknown") }), "foreign");
+	assert.equal(state({ ...pane("working", "t1"), ...newer }), "superseded", "a pi typed into the old shell");
+	assert.equal(state({ worker, ...newer, sessionMs: NOW - 2 * MIN, exit: "done" }), "reported", "its report, once its pane closed");
+	assert.equal(state({ worker, ...newer, sessionMs: NOW - 2 * MIN }), "straggler", "gone with no report");
+	assert.equal(state({ handled: "offered", worker, exit: "done" }), "reported", "it went on after the offer");
+	assert.equal(state({ handled: "delivered", worker, exit: "done" }), "handled");
+	assert.equal(state({ ...pane("working"), worker, normalEnd: true }), "ended", "the boss made it a main");
+	assert.equal(state({ ...pane("working"), ...newer, laterRun: true }), "superseded");
 });
 
 test("the loop rule: two quick stops after a rescue in the last hour, not one, and not a slow one", () => {
