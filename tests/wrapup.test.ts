@@ -13,6 +13,7 @@ import { ledgerFile } from "../src/server/ledger.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
+import { STOP_MS } from "../src/rest.ts";
 import { ARM_TEXT, AWAY_NUDGE, HELD_ARM_TEXT, HELD_CAP_HINT, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "../src/moments.ts";
 import { writeHold } from "../src/hold.ts";
 import { IDLE_MS, idleClock, WORKER_IDLE_MS, WRAP_MESSAGE } from "../src/wrapup.ts";
@@ -237,6 +238,49 @@ test("a coordinator main idle 30 minutes gets one nudge; its own turn does not c
 	r.advance(IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 2);
+});
+
+test("a plain-text question with free work: one wrap nudge before ADE's row, fresh only after the boss writes", async () => {
+	let now = Date.now(), end = now, stopped = true, during = () => {};
+	const looks: (() => Promise<void>)[] = [];
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: {
+		now: () => now, idleLook: fn => (looks.push(fn), () => {}),
+		ask: async r => {
+			if (r.cmd === "asks-rows") { during(); return { ok: true, rows: [], ...(stopped && { stopped: end }) }; }
+			if (r.cmd === "watch-list") return { ok: true, watches: [] };
+			return { ok: true, towers: [] };
+		},
+	} });
+	const editor = a.terminalEditor(), nudges = () => a.sent.filter(m => m.customType === WRAP_MESSAGE);
+	const look = async (ms: number) => { now += ms; await looks.at(-1)!(); };
+	await a.start(); await a.call("boss_promote"); await settle();
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }] } });
+	const stop = async (content: string) => {
+		a.transcript.push({ type: "message", message: { role: "assistant", content, stopReason: "stop", timestamp: now } });
+		end = now; await a.fire("agent_settled");
+	};
+	await a.fire("agent_start"); await stop("還在等你回答：要用哪個連接埠？");
+	await look(60_000); assert.equal(nudges().length, 0, "not right after the reply");
+	stopped = false; await look(2 * 60_000); assert.equal(nudges().length, 0, "the server does not see a stop");
+	stopped = true; auto(true, 1); await look(0); assert.equal(nudges().length, 0, "auto keeps the old schedule");
+	auto(false, 2); during = () => editor.key("x", "typing"); await look(0);
+	assert.equal(nudges().length, 0, "a draft arrived during the check");
+	during = () => {}; editor.key("", ""); await look(STOP_MS - 3 * 60_000 - 1);
+	assert.equal(nudges().length, 1);
+	const nudge = nudges()[0]!;
+	assert.equal(nudge.triggerTurn, true);
+	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo"]) assert.ok(nudge.content.includes(word), word);
+	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudge.details });
+	await a.fire("agent_start"); await stop("Still waiting."); await look(2 * IDLE_MS);
+	assert.equal(nudges().length, 1, "not even the ordinary half-hour wake");
+	a.transcript.push({ type: "custom_message", customType: "intercom_message" });
+	await a.fire("agent_start"); await stop("Same work."); await look(2 * IDLE_MS);
+	assert.equal(nudges().length, 1, "an unrelated turn with unchanged free work must not restart the loop");
+	const message = { role: "user", content: "Try the second one.", timestamp: now };
+	await a.fire("input", { source: "interactive", text: message.content }); await a.fire("agent_start");
+	await a.fire("message_start", { message }); a.transcript.push({ type: "message", message });
+	await stop("I still need the server name."); await look(0); assert.equal(nudges().length, 1);
+	await look(STOP_MS - 1); assert.equal(nudges().length, 2, "his own message opens a new stop, punctuation or not");
 });
 
 // The sb-engaged gate (src/engaged.ts; boss 2026-12-05): a plain chat session the guard crowned its tab's main gets no nudge until it enters sb's workflow, and the mark outlives a reload.
