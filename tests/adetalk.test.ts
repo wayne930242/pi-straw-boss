@@ -15,6 +15,7 @@ Object.assign(page, { documentElement: root, createTextNode: (text: string) => S
 const { mountChat } = await import("../gui/chat.ts");
 const { asking, linesOf } = await import("../gui/adetalk.ts");
 const { mountTail, raisedBy } = await import("../gui/adetail.ts");
+const { mountRest } = await import("../gui/aderest.ts");
 const { learn } = await import("../gui/agent.ts");
 const { plainError } = await import("../gui/adeerror.ts");
 const { ANSWER_LINES, DIFF_LINES, nearCompact } = await import("../gui/adelimits.ts");
@@ -276,6 +277,7 @@ const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, subject: `task ${
 function halted(reply: { ok: boolean; status: number; body: Record<string, unknown> } | Error = { ok: true, status: 200, body: {} }) {
 	mode("ade");
 	localStorage.removeItem("sb.ade.stops");
+	(document as { dispatchEvent?: unknown }).dispatchEvent ??= () => true;
 	const w = log([says("a", "Which of the two do you want?")]), ask = new El("div"), home = new El("div"), posts: [string, string, Record<string, unknown>][] = [];
 	new El("div").append(ask, home);
 	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: (key: string) => async (action: string, body: Record<string, unknown>) => { posts.push([key, action, body]); if (reply instanceof Error) throw reply; return reply; }, retry: async () => "went", terminal() {} } as never);
@@ -358,6 +360,39 @@ test("知道了 takes the card away for this stop alone, tells the page, sends n
 	assert.equal(w.cards().length, 0);
 	w.update({ ...u, rest: { ...u.rest, end: u.rest.end + 6 * MINUTE } });
 	assert.equal(w.cards().length, 1, "the next stop is a new one");
+});
+
+test("F002: one request for each stop, whichever of the card and the facts he presses", async () => {
+	const w = halted(new Error("gone")), u = halt("h9", 9), facts: string[] = [];
+	const rest = mountRest({ post: () => async (action: string) => { facts.push(action); throw new Error("gone"); } }), el = rest.el as unknown as El, state = { net: standing(u), u, todos: null, live: true } as never;
+	rest.update(state), w.update(u);
+	el.find((x) => x.tag === "button")[0]!.click();
+	w.button(m.ade_why_go())!.click();
+	await settle();
+	rest.update({ ...(state as object), u: undefined } as never); // its timer goes with it
+	assert.deepEqual([facts, w.posts, w.button(m.ade_why_go())!.disabled], [["input"], [], true]);
+});
+
+test("F003: 知道了 on one of two leaves the focus on the other's card, and on the last in the log", () => {
+	const w = halted(), one = halt("k2", 22, { role: "subagent" }), two = halt("k3", 23, { role: "subagent" });
+	w.update(halt("h10", 0, { rest: { why: "wait", who: "k2-name", key: "k2" }, subs: [one, two] }));
+	for (const left of [1, 0]) {
+		const ok = w.button(m.tb_ok())!;
+		(ok as unknown as HTMLElement).focus();
+		ok.click();
+		assert.equal(w.cards().length, left);
+		assert.equal(document.activeElement as unknown, left ? w.button(m.ade_why_go_kid({ name: "k3-name" })) : w.chat.log);
+	}
+});
+
+test("an error whose agent the list calls stopped can be taken note of on its own card, which stays", () => {
+	const w = halted(), u = halt("h11", 9), fault = says("e", "", { stop: "error", error: "529" }), says2 = () => w.cls("ade-error").flatMap((c) => c.find((el) => el.tag === "button").map((b) => b.textContent));
+	w.update({ ...u, mark: "error" }, { fault });
+	assert.equal(says2().includes(m.tb_ok()), false, "出錯 stays until it goes on");
+	w.update(u, { fault });
+	w.cls("ade-error")[0]!.find((el) => el.tag === "button" && el.textContent === m.tb_ok())[0]!.click();
+	assert.equal(localStorage.getItem("sb.ade.stops"), `h11/${u.rest.end}`);
+	assert.deepEqual([w.cls("ade-error").length, says2().includes(m.tb_ok()), says2().includes(m.ade_retry())], [1, false, true]);
 });
 
 test("the card of a stop comes, and counts its minutes, by the page's own timer", () => {

@@ -421,6 +421,8 @@ test("a stop he has taken note of leaves 要你處理, its count and 看下一�
 		assert.deepEqual([got.top, got.need, row.state, row.say, row.full], [[], 0, "idle", undefined, m.ade_why_stopped_full({ n: "3" })]);
 		const told = stateOf(u, waitsOf(net, NOW), NOW);
 		assert.deepEqual([told.state, told.say, told.since], ["idle", m.ade_why_stopped(), u.rest!.end], "the header says the word, in grey");
+		const back = known({ bases: [base("harbor", [unit("halted", "idle", { rest: { ...u.rest!, end: u.rest!.end! - 340 } })])] });
+		assert.deepEqual(listed(back, { at: NOW }).top, [], "F001: after a reload the same stop is dated by its last message, a little earlier");
 		const next = known({ bases: [base("harbor", [unit("halted", "idle", { rest: stopped(6, 3) })])] });
 		assert.deepEqual(listed(next, { at: NOW }).top.map(say), ["halted [stopped]"]);
 	} finally {
