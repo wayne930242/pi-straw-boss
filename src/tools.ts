@@ -186,7 +186,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			});
 			if (!s.isTower) waitAsk?.();
 			// The stale reminder's snooze (docs/specs/2026-11-28-stale-snooze.md); its own tool since the hand-written line went (docs/specs/2026-12-02-todo-pool.md §8, B2). A main's line is its todo list's (capfill.ts).
-			if (!s.isTower) tool("boss_snooze", "Main only. Snooze your stale reminder: why, plus for (30m, 2h) or watch (your boss_watch key, until its next change); todo snoozes one todo.",
+			if (!s.isTower) tool("boss_snooze", "Main only. Snooze your stale reminder: why, plus for (30m, 2h) or watch (a boss_watch key, till it changes); todo: one. waitsOn needs none.",
 				Type.Object({ why: Type.String(), for: Type.Optional(Type.String()), watch: Type.Optional(Type.String()), todo: Type.Optional(Type.Number()) }),
 				(input) => capFill.snooze(input, cfg.ask ?? server?.ask));
 			// A main names its own tab: pi-auto-tab-name leaves a tab alone once anyone else labelled it.

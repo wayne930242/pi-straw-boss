@@ -126,7 +126,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
 	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
 	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
-	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || await afterReceipt(c) || await finished(c) || !wrapping && !held() && await parking.byItself(c));
+	const look = idleWakes(kit, wakes, async c => parking.leaving() || await d.first?.(c) || parking.again() || await afterReceipt(c) || await finished(c) || !wrapping && !held() && await parking.byItself(c));
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";
@@ -187,7 +187,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	/** Text he typed and has not sent: closing now would lose it. */
 	const drafting = () => { try { return s.hasUI && !!s.ui?.getEditorText().trim(); } catch { return false; } };
 	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s) && !drafting();
-	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
+	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, waits: parking.waitsAtWrap, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
 		if (wrapping) throw new Error("A wrap is already in progress");
@@ -268,7 +268,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
 	return {
-		look, refusal, commandStarted: parking.command, wrappedGuard: parking.beforeQuit(false), ownWake: () => wakes.forEach(w => w.clock.ownTurn()),
+		look, refusal, onlyWaits: parking.allWait, commandStarted: parking.command, wrappedGuard: parking.beforeQuit(false), ownWake: () => wakes.forEach(w => w.clock.ownTurn()),
 		async command(c: ExtensionContext, mode: WrapMode, summary?: string) {
 			const result = await wrap(c, { command: true, mode, summary }, c.signal);
 			kit.tell(result.content[0]!.text);
@@ -284,9 +284,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 				executionMode: "sequential",
 				parameters: Type.Object({ park: Type.Optional(Type.Unknown()), summary: Type.Optional(Type.String()), mode: Type.Optional(Type.Unsafe<WrapMode>(Type.String({ enum: ["save", "leave"] }))), backlog: Type.Optional(Type.String()) }),
 				execute: async (_id, { park, summary, mode, backlog }, signal, _update, c) => {
-					if (park === undefined) return wrap(c, { summary: summary ?? '', mode, backlog }, signal);
-					if (summary !== undefined || mode !== undefined || backlog !== undefined || wrapping || s.remoteOrigin || d.remote()) throw new Error('Use park alone in a local turn');
-					return reply(await parking.request(c, park), { parked: park !== false });
+					const one = park === undefined, plain = mode === undefined && backlog === undefined;
+					if (one && !(plain && !wrapping && parking.waitsOnly())) return wrap(c, { summary: summary ?? '', mode, backlog }, signal);
+					if (!plain || wrapping || s.remoteOrigin || d.remote()) throw new Error('Use park in a local turn, without mode or backlog');
+					return reply(await parking.request(c, one ? {} : park, { summary, ...(one && { one }) }), { parked: park !== false });
 				},
 			});
 			if (closer || !d.control) return;

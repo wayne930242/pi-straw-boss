@@ -227,6 +227,7 @@ const countText = (c: OrphanCount) => {
 };
 
 export interface DeadRow {
+	/** A pane runs its file or the broker lists it: more than `live`, which a file that moved a moment ago is too. */ running?: true;
 	stuck?: boolean;
 	waitingCore?: boolean;
 	session: string;
@@ -300,7 +301,7 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
 			...(core === "stuck" && { stuck: true }), ...(core === "waiting" && { waitingCore: true }),
-			session, file, record, verdict, ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
+			session, file, record, verdict, ...((held || listed) && { running: true as const }), ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
 		};
@@ -375,6 +376,7 @@ export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: st
 		...(park.advice ? [line(park.advice)] : []),
 		...(park.hand && park.closed === undefined ? ['That settles none of your waits: leave the todos that wait as they are. If nothing here needs you, end this turn.'] : []),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
+		...(park.byHim ? ['The boss closed the tab himself while every open todo waited, so sb put it away. A turn he cut short was not finished.'] : []),
 		...loopLines(park.loops ?? [], park.joinedAt ?? now),
 		'Monitors and event loops did not restart; time loops did. Recheck the wait and your todos. This wake grants no permission to push, deploy, open or take any other restricted step.',
 		...(held ? [held] : []),

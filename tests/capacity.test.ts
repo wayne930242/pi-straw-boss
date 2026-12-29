@@ -73,6 +73,7 @@ test("an until beside a waitsOn ends the deferral (docs/specs/2026-12-24-claims.
 	assert.equal(hold({ waitsOn: "alice", until: "2026-12-23T23:00:00Z" }), undefined, "past it the todo is unanswered again");
 	assert.equal(hold({ waitsOn: "alice", until: "next week" }), "deferred", "a date nobody can read is none");
 	assert.equal(hold({ waitsOn: "alice" }), "deferred");
+	for (const wait of [{ waitsOn: "loop:11111111-2222-4333-8444-000000000005" }, { waitsOn: "timer", until: "2026-12-25T00:00:00Z" }]) assert.equal(hold(wait), "deferred", "a dated wait needs no snooze");
 });
 
 test("background work clears stale in both modes without reserving capacity; on an unattended device a monitor in its first hour or a wake not handled, no armed loop (boss 2026-12-25)", () => {

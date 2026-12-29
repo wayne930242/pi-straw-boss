@@ -31,12 +31,15 @@ If only time must pass, set `waitsOn: "timer"` and `until` on that todo.
 Never use `timer` for a reply, even if you know when to expect it.
 A check command can cover a dated todo with no `waitsOn`.
 
-To park sooner, the local coordinator calls `boss_wrap {park: {until, why, watch?}}` and ends its turn.
-New input or `boss_wrap {park: false}` cancels the pause until pi commits to quitting.
-Later input wakes the conversation.
+To park sooner, the local coordinator calls `boss_wrap {summary}` and ends its turn. The todos say when it comes back, and nobody asks you.
+Until the tab is gone, a line above the input box says that it closes and when it comes back.
+If you type meanwhile, the close waits. Clear the box and the tab closes. Send your message and the main answers it first, leaves the answer up for a minute, then closes the tab if it has nothing new to do.
+A draft left alone for 30 minutes keeps the tab open. To keep it open yourself, say so; the main then calls `boss_wrap {park: false}`.
+A message that arrives after pi has begun to quit wakes the conversation.
+You can also close the tab yourself or type `/quit`. If all its todos wait, sb puts it away the same way.
 The todos, topic and claims stay with the conversation. Parking posts nothing and opens no ticket.
 
-Set `until` to a date or ISO timestamp at most 30 days ahead and `why` to one line naming the wait.
+For another time, the main adds `park: {until, why, watch?}`, each part optional. `until` is a date or ISO timestamp at most 30 days ahead, and `why` is one line naming the wait.
 The server watches the todos’ `waitsOn` links. `watch` can add links or specify a check, for example `{command: "test -f build.ready || exit 75", cwd: "/work/demo", minutes: 5}` in the session’s own folder.
 Checks run every 5 to 60 minutes. Exit 75 means keep waiting. Exit 0, two consecutive errors or seven days of checks wake the session.
 A deadline, a settled link or a message through sb also wakes it.

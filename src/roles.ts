@@ -31,7 +31,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * How a session with a record ended without a close on purpose (docs/specs/2026-11-23-tower-revive.md §2): `quit` is a /quit, Ctrl-D, or another session of the same pi (/new, /resume, /fork), `signal` a SIGHUP or SIGTERM
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
-export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[] }
+export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[]; /** He ended pi while every open todo waited: the server puts the main away (server/handclose.ts). */ waits?: true }
 export interface Moving {
 	from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string;
 	/** A start may have reached the host. The containing record names its pane. */
@@ -224,7 +224,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					const other = join(dir, name), record = load(other, true);
 					// Keep rotation lineage, including the predecessor waiting for this rotation's receipt.
 					if (s.saved.rotation?.transferId && s.saved.rotation.file === record?.file) continue;
-					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record);
+					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record) && !record.ended?.waits; // he quit it while its todos only waited: the server has yet to put it away (server/handclose.ts)
 					if (rival) rmSync(other, { force: true });
 				} catch { /* gone already, or unreadable: left for the next write */ }
 			}
@@ -234,10 +234,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		 * The session ended without a close on purpose (session.ts, `session_shutdown`): its record, if it has one, keeps how (`Ended`). A tower's revive reads it (dead.ts): a quit is no death. Written in place, nothing else changed,
 		 * so a Herdr restore that follows still finds the record as `held` reads it.
 		 */
-		markEnded(reason: Ended["reason"]) {
+		markEnded(reason: Ended["reason"], waits = false) {
 			if (!s.file) return;
 			try {
-				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason } });
+				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason, ...(waits && { waits: true as const }) } });
 			} catch { /* a mark that is not written leaves the session looking dead: the tower run that hears of it decides */ }
 		},
 	};
@@ -249,6 +249,13 @@ export function parkRole(dir: string, file: string, pane: string, at: number, pa
 		const r = loadRecord(recordPath(dir, file));
 		if (r?.file !== file || r.pane !== pane || r.role !== 'main' || r.handedOver || r.wrapped || r.park || r.duty && r.duty !== 'coordinator' || !validPark(park, at)) throw new Error('No current coordinator role to park');
 		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });
+	}, 500);
+}
+/** A quit whose todos the server found not to wait after all: it stays a plain quit. */
+export function dropQuitWaits(dir: string, file: string, at: number) {
+	sideLock(rolesDir(dir), keyOf(file), () => {
+		const r = loadRecord(recordPath(dir, file));
+		if (r?.file === file && r.ended?.at === at && r.ended.waits) patchRecord(dir, file, { ended: { at, reason: r.ended.reason } });
 	}, 500);
 }
 export function retainCarRole(dir: string, file: string, cars: string[], at: number) {

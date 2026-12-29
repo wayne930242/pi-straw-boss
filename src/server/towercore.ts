@@ -12,6 +12,7 @@ import type { createStow } from "./towerstow.ts";
 import type { SeatVerdict } from "./typegate.ts";
 import type { workerEndsOf } from "./workerwire.ts";
 import type { createRevoker } from "./revoke.ts";
+import { claimsReply } from "./claimops.ts";
 import { createDeadWatch } from "./deadwatch.ts";
 import { monitorResults } from "./monitorwake.ts";
 import type { Revived, ReviveRequest } from "../opener.ts";
@@ -124,6 +125,10 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 			critical: () => memoryCritical(),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			todoFate: ref => o.cars?.todoFate?.(ref),
+			refuses: async (session, links, since) => {
+				const facts = await claimsReply({ slot, cars: () => o.cars?.waitCars?.(), slips: () => o.cars?.slips?.() }, { cmd: 'park-links', sessions: [session], links: [...links], ...(since !== undefined && { since }) });
+				return facts?.ok ? facts.refusal as string | undefined : String(facts?.error ?? 'the links could not be read');
+			},
 			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),
 			deliver: async (ws, to, text, id) => {
 				const live = wakeCarrier([services.get(ws), headLive(), ...services.values()]);

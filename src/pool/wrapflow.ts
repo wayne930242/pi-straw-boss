@@ -9,7 +9,7 @@ import { cleanupReport } from "../wrapledger.ts";
 import { backlogPlan, wrapReader, type WrapMode } from "./backlog.ts";
 import { poolAtWrap } from "./wrap.ts";
 import { checkObligations } from "./wrapobligations.ts";
-import { openAtWrap } from "./wraptodos.ts";
+import { type OpenWaits, openAtWrap } from "./wraptodos.ts";
 
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
 type WrapReply = ReturnType<typeof reply>;
@@ -35,6 +35,8 @@ interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "he
 	hold(refused?: boolean): void;
 	approval(c: ExtensionContext, session: string): (() => Promise<void>) | undefined;
 	refusal(text: string, command?: boolean): string | undefined;
+	/** The todos of a main that sb can put away which wait (parkmain.ts). */
+	waits?: OpenWaits;
 	/** Why no dialog is needed: a tower opened this main, and closed it without the boss before the wrap did (docs/specs/2026-12-23-car-settle.md); not once the boss wrote in its pane. */
 	towers(): boolean;
 	finish(text: string, auto: boolean, unattended: boolean | "tower", notes: string, delivery?: WrapDelivery): Promise<ReturnType<typeof reply>>;
@@ -66,7 +68,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const active = await d.probe.wrap();
 			return [...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...active];
 		};
-		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
+		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd, d.waits)), ...await running()];
 		const poolRead = () => poolAtWrap(guiDir, main, file, s.branch(), cfg.now());
 		const grant = handoff?.verify ?? (!planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined);
 		const why = await notReady();
