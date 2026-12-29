@@ -16,6 +16,8 @@ export const heldTurns = (env: NodeJS.ProcessEnv) => (env[TURN_HELD] ?? "").spli
 export const SESSION_PID = "SB_SESSION_PID";
 /** The project of the session, whose lead may order its entries: that of the folder its main runs in. Its subagents have their main's (host/jobenv.ts `projectExports`), wherever they work. */
 export const SESSION_PROJECT = "SB_SESSION_PROJECT";
+/** The main at the top of the session's line of launches, by session id: its own for a main, handed down to every subagent (host/jobenv.ts `topExports`), so a rule for that main reaches a subagent's subagent. */
+export const TOP_SESSION = "SB_TOP_SESSION";
 const CALLS = /\b(?:turn\s+(?:run|join)|hold\s+(?:start|except|extend|end))\b/;
 /** Set while a shell call of a teammate's turn runs, whatever it runs (a script or a quoted word hides a name): that turn speaks for no main and sets no target for the boss (server/autocli.ts). */
 export const TURN_REMOTE = "SB_TURN_REMOTE";

@@ -12,6 +12,8 @@ import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, return
 // admission's words on an unattended device with no room), so the device counts it until `done`, `return`, the pid's end or the lease. Exit codes: 0 done, 1 refused, 2 usage.
 
 import {draining} from '../boxstart.ts';
+import { ruleStop } from '../rules/gate.ts';
+import { projectOf } from '../rules/record.ts';
 const USAGE = `usage: cli.mjs pool post --project DIR (--subject TEXT [--points N] [--description TEXT] [--anchor TEXT] | --json FILE) [--every 1d] [--label L]
        cli.mjs pool run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]
        cli.mjs pool claim --item ID --pid PID [--label L] [--lease 2h]
@@ -47,6 +49,8 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 	const json = (v: unknown) => (io.out(`${JSON.stringify(v)}\n`), 0), refuse = (why: string) => (io.err(`${JSON.stringify({ refused: why })}\n`), 1);
 	try {
 		const blocked=(sub==='run'||sub==='claim')&&draining(dir,now);if(blocked)return refuse(blocked);
+		const ruled = sub === "run" && ruleStop(dir, "work.start", { projects: [projectOf(resolve(f.project!))], path: resolve(f.project!), now }); // before it posts: a claim's own refusal would leave the item behind
+		if (ruled) return refuse(ruled);
 		const lease = () => now + (f.lease ? everyOf(f.lease) : SCRIPT_LEASE_MS);
 		if (sub === "post" || sub === "run") {
 			const task = f.json ? JSON.parse(readFileSync(resolve(f.json), "utf8")) : { subject: f.subject, ...(f.points ? { points: Number(f.points) } : {}), ...(f.description ? { description: f.description } : {}), ...(f.anchor ? { anchor: f.anchor } : {}) };

@@ -26,6 +26,7 @@ import { sessionsRoot } from "./bossconv.ts";
 import { namedOnly, unforwardedSlip, unforwardedWait } from "./runevents.ts";
 import { allyReceipts } from "./linkreceipts.ts";
 import { localeOf } from "../locale.ts";
+import { pressRule } from "./ruleops.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
 import { commandSettle, reopenRequest, settleRequest } from "./waitsettle.ts";
 import { noteWaitAnswer, waitReply } from "./waitanswer.ts";
@@ -246,6 +247,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 					send: (to, text, wait) => l.reach!.post(to, text, "wait_card", "session", false, undefined, undefined, { wait }),
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
 					...(core.o.waits ? { linkPress: (card: string, act: string) => core.o.waits!.pressed(workspace, card, act) } : {}),
+					rulePress: (ask, option, door, by, row) => pressRule(slot, now(), ask, option, door, by, row),
 					successor: id => successorOf(id, handovers(slot.stateDir), ""), // deliver to the current main; ordinary self-settlement above still needs a rotation
 				};
 				if (json.op === "reply") return waitReply(deps, workspace, json, via ?? "pi");

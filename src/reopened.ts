@@ -20,7 +20,7 @@ const POLICY = ".pi-herdr-subagent-policy.json";
 /** The states of a run its launcher still waits for; none is a run it was not told of yet, `adopting` one whose pane did not close. */
 const WAITED = [undefined, "watching", "offered", "adopting"];
 
-export interface Worker { run: string; launcher: string; name: string; main: string; interactive: boolean; /** The tools its launch denied it. */ denied: string[]; /** This start is the first in this terminal: it was not told yet. */ fresh: boolean }
+export interface Worker { run: string; launcher: string; /** The main at the top, from its launch script. */ top?: string; name: string; main: string; interactive: boolean; /** The tools its launch denied it. */ denied: string[]; /** This start is the first in this terminal: it was not told yet. */ fresh: boolean }
 interface Seat { sessions: string; stateDir: string; file: string; pane?: string; terminal?: string; now: number }
 
 const dirs = (path: string) => { try { return readdirSync(path); } catch { return []; } };
@@ -44,7 +44,7 @@ function find({ sessions, stateDir, file, pane, terminal, now }: Seat): Worker |
 		for (const f of new Set([own, ...heads.flatMap((h) => sessionFile(stateDir, h) ?? [])])) endsOfFile(f, ends);
 		if (ends.ids.has(mine.id) || ends.cancels.has(mine.id)) continue;
 		const head = heads.at(-1)!, main = sessionNotes(sessionFile(stateDir, head) ?? own).name;
-		return { run: mine.id, launcher: own, name: one(mine.name), main: `${main ? `«${one(main)}» ` : ""}(session ${head.slice(0, 8)})`, interactive: !mine.autoExit, denied: Array.isArray(policy.deniedTools) ? policy.deniedTools.filter((t): t is string => typeof t === "string") : [], fresh: mark?.run !== mine.id || mark.terminal !== terminal };
+		return { run: mine.id, launcher: own, ...(mine.top ? { top: mine.top } : {}), name: one(mine.name), main: `${main ? `«${one(main)}» ` : ""}(session ${head.slice(0, 8)})`, interactive: !mine.autoExit, denied: Array.isArray(policy.deniedTools) ? policy.deniedTools.filter((t): t is string => typeof t === "string") : [], fresh: mark?.run !== mine.id || mark.terminal !== terminal };
 	}
 	return undefined;
 }

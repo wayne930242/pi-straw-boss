@@ -1,6 +1,7 @@
 import { registerDeferred } from './deferred.ts';
 import { watchPast } from './past/live.ts';
 import { where } from "./where.ts";
+import { isAbsolute } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { guardPaneStart, registerChild, registerPane, sessionConfig } from "./panesession.ts";
 import { registerDeliverySeen } from "./deliveryseen.ts";
@@ -45,7 +46,7 @@ import { registerSession } from "./session.ts";
 import { createBossPaths } from "./bosspaths.ts";
 import { type Config, createKit, type Deps } from "./state.ts";
 import { createTools } from "./tools.ts";
-import { mainWaitAsk } from "./waitask.ts";
+import { cardHere, mainWaitAsk } from "./waitask.ts";
 import { createTower } from "./tower.ts";
 import { registerTrainGuard, registerTrainSigns, type TrainGuard } from "./trainguard.ts";
 import { carLink, trainCarTool } from "./traincar.ts";
@@ -73,6 +74,8 @@ import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
+import { registerRules } from "./rules/hook.ts";
+import { createRuleTool } from "./rules/tool.ts";
 import { parkedQuestions } from './parkdialog.ts';
 import { createParking, type Parking } from "./park.ts";
 import { createReloadSelf } from "./reloadself.ts";
@@ -155,10 +158,11 @@ export function createStrawBoss(deps: Deps = {}) {
 		const dialogs = countDialogs(pi, now); // the dialogs open here, for the idle messages (opendialogs.ts)
 		parkedQuestions(kit, fn => host.here(fn), () => link.attended() && !link.remoteScope() && !dialogs.open(), reach.post, cfg.ask ?? look?.ask);
 		const ownCards = createOwnCards(kit, { dialogs, ask: cfg.ask ?? look?.ask, attended: () => link.attended(), remote: () => Boolean(link.remoteScope()), rows: () => (lately(asks.answered()) ? asks.rows() : undefined), refresh: () => asks.refresh(), ownWake: () => wrap.ownWake() }); // this session's open wait cards (owncards.ts)
-		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { collect, ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled }), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
+		const cardDeps = { collect, ask: cfg.ask ?? look?.ask, here: (fn: Parameters<typeof host.here>[0]) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled } as Parameters<typeof mainWaitAsk>[1];
+		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, cardDeps), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
-		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
+		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		const closeout = mainCloseout(kit, () => host.sessions());
 		closeSelf = createClosing(kit, async () => {
@@ -198,6 +202,10 @@ export function createStrawBoss(deps: Deps = {}) {
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result
 		registerSession(kit, { closeSelf, onlyWaits: () => wrap.onlyWaits(), mainDuty, attended: () => link.attended(), checkModel: createModelCheck(kit, { attended: () => link.attended(), set: capFill.model }), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
+		// The boss's rules (docs/specs/2026-12-29-rules.md): the witness of his words, the gate and the text, linked or not; and the tool a main or a tower records them with. After the session's own handlers, which settle the role, and before the slots: a refused call waits for none.
+		const topicRepos = (cwd: string) => (topics.current(cwd)?.repos ?? []).filter((r) => isAbsolute(r));
+		registerRules(kit, { repos: topicRepos, silent: () => runMode.kind === "ally" });
+		const ruleTool = createRuleTool(kit, { ask: cfg.ask ?? look?.ask, card: cardHere(kit, cardDeps), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), repos: topicRepos });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits
@@ -217,7 +225,9 @@ function headlessRun(pi: ExtensionAPI, cfg: Config): void {
 	registerRunTrust(pi, (request) => (look ? look.ask(request, { start: "never", timeoutMs: 75_000 }) : Promise.resolve({ ok: false, error: "no server" })), cfg.env);
 	look?.holdWhile(() => true);
 	registerHookGuard(kit);
-	registerHeavy(kit, undefined, createRunMode(kit, look, cfg.runSide, link)); // after the run mode, whose refusals come first: a tower run's heavy commands pass the line and count, an ally run's wait (heavyguard.ts)
+	const mode = createRunMode(kit, look, cfg.runSide, link);
+	registerRules(kit, { silent: () => mode.kind === "ally" });
+	registerHeavy(kit, undefined, mode); // after the run mode, whose refusals come first: a tower run's heavy commands pass the line and count, an ally run's wait (heavyguard.ts)
 }
 
 // Pi can reuse this module across sessions. Pick the host from this invocation's environment.

@@ -15,7 +15,7 @@ export const MAX_ROUND = 3;
 /** Older coordinator sessions publish no kind. */
 export const TAKES: ReadonlySet<string | undefined | null> = new Set([undefined, null, "coordinator", "standing"]);
 export type OfferOutcome = "accepted" | "declined" | "timeout" | "closed" | "failed";
-export interface Offer { /** Session which held the previous round, if it offered on. */ from?: string; to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's directed post or a holder's offer: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
+export interface Offer { /** Session which held the previous round, if it offered on. */ from?: string; to: string; at: number; round: number; by: "sb" | "run"; dlv: string; outcome?: OfferOutcome; why?: string; /** The tower identity that made it (a hand-over's receiver gets one of its own, M11). */ tower?: string; /** A pi tower's directed post or a holder's offer: the server's look sends it, and its 15 minutes start then. */ queued?: true; /** A rule of the boss holds it (src/rules/gate.ts): it is offered once the rule ends, whatever time passed. */ ruled?: true; /** The intake told its main once that a text reply does not take it (RV-F009). */ hinted?: number }
 export interface Requester { id: string; name?: string; tower?: true; /** A tower requester's workspace, named in the result line (RV-F018). */ workspace?: string }
 export interface Dispatch {
 	v: 1;
@@ -271,6 +271,8 @@ export const offeredLine = (it: Dispatched, to: { id: string; name: string }, un
 	direct
 		? `sb: your work in ${route ?? cwdOf(it)} became pool item ${it.id} «${it.task.subject}», offered to ${to.name} (session ${to.id}), whose topic covers it; it answers by ${hhmm(until)}. sb tells you who takes it. No tower run woke.`
 		: `sb: the tower offered your work as pool item ${it.id} «${it.task.subject}» to ${to.name} (session ${to.id}); it answers by ${hhmm(until)}. sb tells you who takes it.`;
+/** The requester's first line when a rule of the boss holds the offer. */
+export const ruledLine = (it: Dispatched, to: { id: string; name: string }, stop: string) => `sb: your work became pool item ${it.id} «${it.task.subject}» for ${to.name} (session ${to.id}). It waits: sb offers it by itself once the rule ends. ${stop}`;
 /** The requester's second line (§6): the offered main took it, or an opened main did (after a decline or timeout, or with no offer before). */
 export function takenLine(it: Dispatched, taker: { id: string; name: string }): string {
 	const d = it.dispatch, last = [...d.offers].reverse().find((o) => o.round === d.round && o.outcome !== undefined && o.outcome !== "failed"), then = resultWanted(d) ? "; it sends you the result" : ", and it is that main's now";

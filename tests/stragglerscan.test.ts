@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -112,4 +112,13 @@ test("recheck-1: the activity file's latest event is read", () => {
 	w.launch("aaaa0099", "rs", "w");
 	writeFileSync(join(w.dir, "artifacts", "aaaa0099", "subagent-activity", "rs.json"), JSON.stringify({ updatedAt: Date.now() - 5000, latestEvent: "session_shutdown" }));
 	assert.equal(runsOf(m, Date.now())[0]?.lastEvent, "session_shutdown");
+});
+
+test("a run whose launch script names the top main carries it, for a worker Herdr reopens (rules F019)", () => {
+	const w = world(), m = w.main("aaaa0009");
+	w.launch("aaaa0009", "r1", "deep");
+	assert.equal(runsOf(m, Date.now())[0]!.top, undefined);
+	const file = join(w.dir, "artifacts", "aaaa0009", "subagent-scripts", "deep-r1.sh");
+	writeFileSync(file, `${readFileSync(file, "utf8")}`.replace("cd /x", "export SB_TOP_SESSION='main-2'\ncd /x"));
+	assert.equal(runsOf(m, Date.now())[0]!.top, "main-2");
 });

@@ -39,7 +39,7 @@ const WRAPPERS = new Set(["env", "sudo", "command", "exec", "time", "nohup", "ni
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const REDIRECT = /^\d*(?:>>?|<{1,3}|&>>?|>&)/;
 /** The index of the word a simple command runs: past its assignments (`A=b`), redirections, and the wrappers above with their options. */
-function commandAt(t: readonly string[]): number {
+export function commandAt(t: readonly string[]): number {
 	let i = 0;
 	for (;;) {
 		while (i < t.length && (ASSIGN.test(t[i]!) || REDIRECT.test(t[i]!))) i += /^\d*(?:>>?|<{1,3}|&>>?|>&)$/.test(t[i]!) ? 2 : 1;
@@ -193,7 +193,7 @@ export interface GateDeps {
 /** The gate's three hooks in a main's pi; the override log is `<state>/topics/overrides.jsonl`. */
 export function registerTopicGate(kit: Kit, d: GateDeps): { judgeLaunch(q: TopicGateQuery): string | undefined } {
 	const { pi, cfg, s, me, guiDir, tell } = kit;
-	const boss = recordTopicInput(pi, guiDir, where(cfg.env ?? {}).sbPane, 'quotes', () => s.command?.held() ? cfg.now() : undefined);
+	const boss = recordTopicInput(pi, guiDir, where(cfg.env ?? {}).sbPane, 'quotes', () => s.command?.held() ? cfg.now() : undefined, cfg.now);
 	pi.on("before_agent_start", e => {
 		const text = e.messageType === "user" ? boss.takeQueued(e.prompt) : undefined;
 		return s.command?.start(text, e.messageType === "custom" ? e.message : undefined);
