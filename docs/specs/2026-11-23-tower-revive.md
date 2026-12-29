@@ -55,6 +55,8 @@ So a pane or tab closed in Herdr does not look like a quit: Herdr kills the pane
 | `restoring` | Herdr's recovery window is open, or the death was seen in fewer than 2 looks 60 s apart |
 | `dead` | none of the above |
 
+Since 0.206.0 the server hears Herdr's `pane_closed` and `tab_closed`, which it sends only for a close somebody asked for. A coordinator closed that way, or ended with `/quit`, whose open todos all wait is `parked` instead of `dead` or `quit` ([closed by hand](2026-12-26-wait-parking.md#closed-by-hand)).
+
 ## 3. Detection and the `main_died` notice
 
 The sb server's tower (`src/server/deadwatch.ts`, on the server's refresh timer) sweeps each workspace it serves once a minute. A main or train found `dead` in two looks at least 60 s apart, outside the recovery window, becomes one `main_died` event on that workspace's tower queue, keyed by the death (the file's size and mtime when found), so a death raises once. A main that a finished monitor waits for takes the way of §12 instead. The text is code-written: the main, its kind, tab, board line, file age, the sender that opened it, and its subagents by class. A main that dies within 10 minutes of a revive is listed and not raised (the crash-loop guard of §5), and so is one whose revive failed in the last 24 h (RVR-F003).

@@ -13,11 +13,11 @@ For automatic parking or an idle reminder, sb looks at everything since the boss
 Any of them keeps the tab open without a reminder, also when other answers follow. A command he copied has no result of its own, so it holds until he writes.
 A `?` in a closed code block, a code span or inside a URL is no question. One in a quotation or a figure of speech still holds, since sb cannot tell whom it asks.
 sb guesses nothing from words: an answer that waits for him without a question mark does not hold the tab. A wait for him belongs in a card or a todo, and a look at the parked row shows the last answer.
-Explicit parking skips these checks but still needs a normal reply to the boss's last message and no unanswered part of a question form.
+A close the main asked for skips these checks but still needs a normal reply to the boss's last message and no unanswered part of a question form. They return once he has written while that close was pending.
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
 The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
-Ready work, an unclear wait, a lead or another duty, a draft, queued input, an occupied resource line, an event loop or anything else the wrap probe finds running rules out parking.
+Ready work, an unclear wait, a lead or another duty, queued input, an occupied resource line, an event loop or anything else the wrap probe finds running rules out parking. So does a draft when nobody asked for the close; one that the main asked for [waits for it](#typing-while-it-closes).
 An open wait with a teammate's device keeps the tab too, if this main raised it, took it or was the only open main told of it. The server's sweep withdraws or hands on such a wait once its main is gone, and a parked main is gone to it. A report has its own `wait:` link and can be waited for while parked.
 Uncommitted files do not: the same session comes back in the same folder, and nothing there is deleted. The worktree cleanup, the one thing that could remove that folder, keeps the folder of a parked main.
 The coordinator must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
@@ -43,6 +43,44 @@ A minute that passes after its pi started is not a missed one: the package fires
 
 A session that came back from a pause is not parked by sb again for an hour, and never while a loop is due within the hour. A loop that fires every half hour therefore keeps its tab open.
 A pause the main asks for with `boss_wrap` skips that hour.
+
+## One call
+
+The boss, 2026-12-29: 「收工應該可以只寫一個反工條件就好吧？」 A main had named the same wait in a loop, a todo, a snooze and `park`.
+
+`boss_wrap {summary}` closes a tab either way. If its open todos all wait, it parks, and `waiting` (`src/waitparking.ts`) gives the time and the links, as it does for a pause sb starts by itself. The summary becomes `why`. If every todo is closed, it wraps.
+A refusal names each todo whose wait cannot be read and the one field to write.
+`park` remains for another time, a check command or a wait on the boss; `until`, `why` and the summary fill in for each other. Such a close never asks him.
+Pool posts nobody claimed refuse the one call, since it says nothing of them. `park: {}` leaves them to others.
+The one place to write a wait is the todo. It needs no snooze: a todo with `waitsOn` or a future `until` is no part of the stale reminder.
+
+## Typing while it closes
+
+He took a tab for stuck while sb shortened its conversation, typed, and lost the close (2026-12-29). So the pane says from the accepted call on that it closes, and his typing no longer cancels a pause the main asked for (`src/parkmain.ts`):
+
+- **A draft delays it.** Checked before the conversation is shortened, after it and just before pi quits. An emptied box closes at once. After 30 minutes without a change the close is given up, with one line.
+- **A message is answered first.** The main is told in that turn that the close stands. Its answer stays on the screen for a minute, then every check runs again, now also those for a question, a page or a command since his last words. Ready work, something running or a failed answer keeps the tab, with the reason.
+- **`park: false`** withdraws it.
+- In doubt the tab stays. A finished tab does not come back, so his message cancels its wrap, as does another agent's message any close.
+
+Once pi has been asked to quit nothing holds it; what he types then is kept and wakes the tab, as before.
+
+## Closed by hand
+
+A pane or tab he closes, or a pi he ends, while every open todo waits is put away with those waits (`src/server/handclose.ts`, `byHim` in the record).
+The server reads the todos from the session file with the rules above and asks `park-links` about the links. A wait within the hour is no reason against it: he has closed the tab already.
+The welcome says that he closed it and that a turn he cut short was not finished.
+
+| Ending | What the server sees | Result |
+| --- | --- | --- |
+| Pane or tab closed in Herdr by key, click or command | `pane_closed`, `tab_closed` | Put away if everything waits, else dead |
+| `/quit`, Ctrl-D | `ended.reason: quit` with `waits`, written by the session as it ends | Put away at the next look, else a quit |
+| pi crashes or is killed; its shell ends | No event, or `pane_exited` | Dead, revived as before |
+| He then closes the leftover pane | `pane_closed`, but the last look or the signal mark says that pi had ended | Dead, revived as before |
+| Herdr stops, updates or the computer restarts | The event stream ends | Restored by Herdr |
+| Workspace closed | `workspace_closed` | As before |
+
+The server cannot tell who asked Herdr for a close, or a crash from a close when he closes the pane before the next look, within a minute. Either way the tab is on the list and comes back.
 
 ## A tab that is done
 
@@ -96,16 +134,16 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
 
 ## From the last turn to the next
 
-1. `boss_wrap {park: {until, why, watch?}}` requests a pause, not a wrap.
+1. `boss_wrap {summary}` with only waiting todos, or `boss_wrap {park}`, requests a pause, not a wrap.
    As with a wrap, the main waits for the turn to settle, including any retries by pi.
    If pi restarts first, sb reports the unfinished request without repeating it.
    A normal stop counts even without words.
    A failed or interrupted turn cancels the request and tells the main that it did not park.
-   New input or `park: false` cancels it until pi commits to quitting. The word to the main names what cancelled it and the sender.
+   `park: false` or a message of another agent cancels it until pi commits to quitting; the boss's own typing [does not](#typing-while-it-closes). The word to the main names what cancelled it and the sender.
    A wake of the session's own monitors or loops (`pi-loop-monitor`) does not cancel a pause or a wrap that was accepted (2026-12-29: a finished tab was accepted three times and cancelled each time by a wake hours old).
    The request stands while that turn runs and is tried again when it settles with a normal answer, for any number of queued wakes. The checks at the close decide, so a wake that made new work keeps the tab.
    The role update sb may send with such a turn does not cancel either. When pi says only that something is queued, the message that starts decides.
-   Once the close has begun, any message cancels it as before. A pause by sb itself is cancelled by a wake and tried again after the idle time.
+   Once the close has begun, any message but his cancels it as before. A pause by sb itself is cancelled by a wake and tried again after the idle time.
    Asked again while it stands, `boss_wrap` answers that it stands.
    After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
    Above 100,000 context tokens, a pause the main asked for tries one compaction before closing. Failure does not cancel the pause. A pause by sb itself spends no model call.
@@ -137,6 +175,6 @@ Direct broker mail from a plain CLI or another machine cannot: the broker holds 
 It delivers retained mail to the same session on reconnect. Refuse a pause that depends on such a reply and show this limit on every parked row.
 Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
 No handoff file, ticket or pool post is made.
-A plain wrap still ends the role. An ordinary quit still needs an explicit revive.
+A plain wrap still ends the role. A quit with work left still needs an explicit revive.
 After a rollback to 0.192.1, sb reports parked mains as ended; use `/boss revive` or `pi --session` to reopen the same conversations.
 `tests/park-conversation.test.ts` runs pi and the extension in an isolated state folder with an offline model and simulated Herdr and broker transports. It closes the pane, lets a shell check return 75 then 0 and verifies one reopen with the previous turn and todo intact.

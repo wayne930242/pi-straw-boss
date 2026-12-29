@@ -74,7 +74,7 @@ test('with a todo that does not wait, or no todo at all, a closed tab is the dea
 	const kids = rig(); writeCap(join(kids.dir, 'capacity'), { v: 1, session: kids.session, updated: kids.clock.now, open: 1, doing: [], ready: [], runs: ['r1'] }); await kids.sweep(); await kids.closed(); assert.equal(kids.read()?.park, undefined, 'its subagents still work');
 });
 test('a tab that goes while its pi runs on is put away only once that pi has ended', async () => {
-	const moved = rig(); await moved.sweep(); await moved.event('tab_closed', { tab_id: 'wA:t40' }); for (let i = 0; i < 4; i++) await moved.sweep(MIN); assert.equal(moved.read()?.park, undefined, 'its pane stands in another tab');
+	const moved = rig(); await moved.sweep(); moved.data.live = false; await moved.event('tab_closed', { tab_id: 'wA:t40' }); for (let i = 0; i < 4; i++) await moved.sweep(MIN); assert.equal(moved.read()?.park, undefined, 'its pane stands in another tab, and only the broker lost it');
 	moved.dies(); assert.equal(await dead(moved), 1, 'and what ends it later is no hand of his');
 	const slow = rig(); await slow.sweep(); await slow.event('pane_closed', { pane_id: 'wA:p40' }); assert.equal(slow.read()?.park, undefined, 'the broker still lists it'); const at = slow.clock.now;
 	slow.dies(); await slow.sweep(MIN); assert.deepEqual(slow.read()?.ended, { reason: 'parked', at });
