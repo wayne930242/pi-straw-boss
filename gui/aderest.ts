@@ -3,7 +3,7 @@ import type { Todo } from "../src/items.ts";
 import { type Held, named, type Rest, restNow, standing, STOP_MS } from "../src/rest.ts";
 import { RETRY_TEXT } from "./adelimits.ts";
 import type { SessionPost } from "./answer.ts";
-import { h, type Kid } from "./dom.ts";
+import { h, type Kid, hc } from "./dom.ts";
 import { locate } from "./scene.ts";
 import { forecasts } from "./rosterwords.ts";
 import { noun } from "./nouns.ts";
@@ -84,12 +84,12 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		go.disabled = Boolean(waits) || !state!.live;
 		go.onclick = () => void (go.disabled || press(u.key, id));
 		const more = sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : elapsed((span) => m.ade_why_stopped_more({ time, span, n }), at - r.end!);
-		return [h("p", null, more), h("div", { class: "d-go" }, go, !sent && !kid && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
+		return [h("p", null, more), hc("div", "d-go", go, !sent && !kid && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
 	}
 	/** The title and the lines of its own reason. */
 	function own(u: At, at: number): [string, Element[]] {
 		const r = u.rest, why = restNow(r, at), say = (title: string, more: string): [string, Element[]] => [title, [h("p", null, more)]], words = restWords(r, watchedBy(u), at, u.subs), again = r?.at !== undefined && row(m.ade_why_dt_again(), whenOf(r.at, at));
-		const facts = (...rows: (Element | false)[]): [string, Element[]] => [words!.say, rows.some(Boolean) ? [h("dl", { class: "d-facts" }, ...rows)] : []];
+		const facts = (...rows: (Element | false)[]): [string, Element[]] => [words!.say, rows.some(Boolean) ? [hc("dl", "d-facts", ...rows)] : []];
 		switch (why) {
 			case "you": return say(m.ade_word_need(), r!.answer === "card" ? m.ade_answer_card() : r!.answer === "terminal" ? m.ade_answer_terminal() : m.ade_answer_conversation());
 			case "stopped": return [m.ade_why_stopped(), stop(u, false, at)];
@@ -130,7 +130,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		const can = free.filter((t) => !off.has(t.id)), cannot: Partial<Held<Todo>>[] = [...held, ...free.filter((t) => off.has(t.id)).map((task) => ({ task }))];
 		return [
 			...list(m.ade_why_can({ n: String(can.length) }), can.map((t) => h("li", null, h("span", null, t.subject)))),
-			...list(m.ade_why_cannot({ n: String(cannot.length) }), cannot.map((x) => h("li", { class: "off" }, h("span", null, x.task!.subject), wait(x)))),
+			...list(m.ade_why_cannot({ n: String(cannot.length) }), cannot.map((x) => hc("li", "off", h("span", null, x.task!.subject), wait(x)))),
 		];
 	}
 	function draw() {
@@ -142,7 +142,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		const [title, lines] = rests ? own(u!, at) : ["", []];
 		// The one that stopped is what he can do something about, so it comes first, and what the agent itself does stands under it.
 		const parts: Element[] = kids.length && !self
-			? [h("h3", null, m.ade_why_stopped()), ...kids.flatMap((c) => stop(c, true, at)), ...(rests ? [h("dl", { class: "d-facts" }, row(m.ade_why_dt_self(), restWords(u!.rest, watchedBy(u!), at, u!.subs)?.full ?? title))] : [])]
+			? [h("h3", null, m.ade_why_stopped()), ...kids.flatMap((c) => stop(c, true, at)), ...(rests ? [hc("dl", "d-facts", row(m.ade_why_dt_self(), restWords(u!.rest, watchedBy(u!), at, u!.subs)?.full ?? title))] : [])]
 			: [h("h3", null, title), ...lines, ...kids.flatMap((c) => stop(c, true, at))];
 		parts.push(...(rests ? todos(u!, at) : []));
 		clock = setTimeout(draw, 60_000); // the minutes it has rested, and a press that nothing came of

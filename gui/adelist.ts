@@ -4,9 +4,9 @@ import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
-import { attend, drawIcon, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
+import { attend, drawIcon, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
 import { copyText } from "./copy.ts";
-import { h } from "./dom.ts";
+import { h, hc, put, tap } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
 import { noun } from "./nouns.ts";
 import { choose } from "./quit.ts";
@@ -98,27 +98,26 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; /** 立即喚醒 of one put away. */ away?: Wake; /** The facts of the agent on the page, or the terminal of `key`, once the page is on it. */ show?(what: "term" | "info", key?: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
 
 export function mountList({ flips, plain, away = () => undefined, show = () => {}, now = Date.now, drawn }: ListDeps) {
-	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
-	const title = h("span", null), tally = h("b", { class: "ade-needs-count" }), heading = h("h3", { class: "ade-needs-head" }, title, tally), top = h("div", { class: "ade-top" }), quiet = h("p", { class: "ade-needs-none" }), more = h("button", { type: "button", class: "ade-needs-more" });
-	const needs = h("section", { class: "ade-needs" }, heading, top, quiet, more), settings = h("a", { class: "ade-set" });
-	const tools = h("button", { type: "button", class: "ade-set ade-tools" }, m.tb_title());
-	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, needs, rows, tools, settings);
+	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = tap("ade-add", "＋"), rows = hc("div", "ade-rows"), none = h("p", { class: "ade-none", role: "status" });
+	const title = h("span", null), tally = hc("b", "ade-needs-count"), heading = hc("h3", "ade-needs-head", title, tally), top = hc("div", "ade-top"), quiet = hc("p", "ade-needs-none"), more = tap("ade-needs-more");
+	const needs = hc("section", "ade-needs", heading, top, quiet, more), settings = hc("a", "ade-set");
+	const tools = tap("ade-set ade-tools", m.tb_title());
+	const find = hc("div", "ade-find", box, add), el = hc("nav", "ade-list", find, none, needs, rows, tools, settings);
 	let net: Net = { bases: [] }, here: string | undefined, listing: Listing = { top: [], need: 0, more: 0, rows: [], known: [] }, clock: ReturnType<typeof setTimeout> | undefined;
 	/** The pointer is over the list; a newer arrangement waits for him to leave; every one of the group is shown; the agent whose row was brought into view, and whether the list had a height. */
 	let under = false, stale = false, all = false, scrolled: string | undefined, sized = false;
 	const make = (l: Line) => {
-		const fold = h("button", { type: "button", class: "ade-turn" }), go = l.route ? h("a", { class: "ade-go" }) : l.kind === "label" ? h("span", { class: "ade-go" }) : h("button", { type: "button", class: "ade-go" });
+		const fold = tap("ade-turn"), go = l.route ? hc("a", "ade-go") : l.kind === "label" ? hc("span", "ade-go") : tap("ade-go");
 		const flip = () => (flips.flip(l.id), redraw(true));
 		fold.onclick = flip;
 		if (!l.route && l.kind !== "label") go.onclick = () => (l.plain ? plain(l.plain) : flip());
-		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, h("b", { class: "ade-word" }), h("span", { class: "ade-told" }), h("span", { class: "ade-kids" }));
-		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, h("span", { class: "ade-ico", "aria-hidden": "true" }), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
+		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, hc("b", "ade-word"), hc("span", "ade-told"), hc("span", "ade-kids"));
+		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, iconSlot(), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
 	};
 	/** Only what differs is written: a snapshot that changes one state touches one row. */
 	const fill = (row: HTMLElement, l: Line) => {
 		const [fold, ico, go, line, time] = row.children as unknown as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
 		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, title = l.full ? `${l.name} · ${l.full}` : l.name;
-		const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
 		const write = (on: HTMLElement, value: string) => void (on.textContent !== value && (on.textContent = value));
 		write(go, l.name);
 		if (go.title !== title) go.title = title;
