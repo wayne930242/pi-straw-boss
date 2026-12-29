@@ -9,6 +9,8 @@ import { claimItem, poolKey, postItemOnce, readItem, readItems } from "../src/po
 import { commandActs } from "../src/rules/acts.ts";
 import { type Rule, rulesText, TEXT_BYTES } from "../src/rules/record.ts";
 import { ruleStop } from "../src/rules/gate.ts";
+import { registerRules } from "../src/rules/hook.ts";
+import type { Kit } from "../src/state.ts";
 import { changeRules } from "../src/server/ruleops.ts";
 import { dispatchLook, type LookHost } from "../src/server/dispatch.ts";
 import { ASKED, RuleWorld, YES } from "./rules-world.ts";
@@ -154,6 +156,7 @@ test("the text stays under its limit, stops first, and says how many it left out
 	assert.match(ruleStop(dir, "work.start", { now: 5 })!, /only an urgent priority passes here/, "nobody to declare an exception: no such way out");
 });
 
+type Handler = (event: object, ctx: object) => unknown;
 const parent = (id: string) => `/x/agent/sessions/--p--/2026-12-23T04-26-00-150Z_${id}.jsonl`;
 test("F003: a rule for one main reaches its children, launched with an item or without, in the gate and in the text; another main's child is free", async () => {
 	w.board("main-2", "main-2 main");
@@ -196,4 +199,24 @@ test("a start that comes from no tool call is refused at pi-team-work's claim ev
 	changeRules(w.stateDir, (f) => void delete f.rules[0]!.ended);
 	assert.equal(start("MP-1"), undefined, "its own ticket");
 	assert.ok(start("MP-2"));
+});
+
+test("F012: a child's child and a worker Herdr reopened are told and stopped by a rule for the main above them, and count as children", async () => {
+	w.board("main-2", "main-2 main");
+	await banned({ scope: { mains: ["main-2"], roles: ["child"] } });
+	const grandchild = await w.main("kid-2", { pane: "wA:k2", env: { PI_SUBAGENT_ID: "kid-2", PI_SUBAGENT_PARENT_SESSION: parent("kid-1"), SB_TOP_SESSION: "main-2" } });
+	assert.ok(await grandchild.block("team_work", CREATE));
+	assert.match((await grandchild.begins())!.content, /R1 /);
+	const pi = { on: (e: string, f: Handler) => void on.set(e, [...(on.get(e) ?? []), f]) }, on = new Map<string, Handler[]>(), env: Record<string, string> = {}, s = { worker: { launcher: parent("main-2") } as { launcher: string } | undefined };
+	const ctx = { cwd: w.r.ttt, sessionManager: { getSessionId: () => "kid-9", getBranch: () => [] } };
+	registerRules({ pi, cfg: { env, now: () => w.now, cwd: () => w.r.ttt }, guiDir: w.stateDir, role: () => undefined, tell: () => {}, s } as unknown as Kit);
+	const fire = (e: string, event: object = {}) => on.get(e)!.map((f) => f(event, ctx)).find((x) => x !== undefined) as { block?: boolean; reason?: string; message?: { content: string } } | undefined;
+	const create = { toolName: "team_work", toolCallId: "c", input: CREATE };
+	assert.match(fire("before_agent_start")!.message!.content, /R1 /);
+	assert.match(fire("tool_call", create)!.reason!, /Report it to your main/);
+	assert.equal(env.SB_TOP_SESSION, "main-2", "what it launches hears of the same main");
+	s.worker = undefined; // the boss made it a main
+	fire("before_agent_start");
+	assert.equal(fire("tool_call", create), undefined);
+	assert.equal(env.SB_TOP_SESSION, "kid-9");
 });

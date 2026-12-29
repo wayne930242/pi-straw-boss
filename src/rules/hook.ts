@@ -3,6 +3,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { poolKey } from "../pool/store.ts";
 import { ticketHolder } from "../pool/tickets.ts";
 import type { Kit } from "../state.ts";
+import { TOP_SESSION } from "../turnmark.ts";
 import { commandActs, type Doing } from "./acts.ts";
 import { rulesStop, ticketKey } from "./gate.ts";
 import { fileId } from "../peertargets.ts";
@@ -28,10 +29,12 @@ function parentOf(env: NodeJS.ProcessEnv): string | undefined {
 	return file ? fileId(file) : /[\\/]artifacts[\\/]([^\\/]+)[\\/]/.exec(activity ?? "")?.[1];
 }
 
-export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?: true; repos?(cwd: string): readonly string[]; /** A run for a teammate hears none of the boss's words. */ silent?(): boolean } = {}): void {
+export function registerRules({ pi, cfg, guiDir, role, tell, s }: Kit, d: { child?: true; repos?(cwd: string): readonly string[]; /** A run for a teammate hears none of the boss's words. */ silent?(): boolean } = {}): void {
 	registerSaid(pi, guiDir, cfg.now);
-	const parent = d.child ? parentOf(cfg.env) : undefined, who = (ctx: ExtensionContext) => [ctx.sessionManager.getSessionId(), ...(parent ? [parent] : [])];
-	const roleNow = () => (d.child ? "child" : role());
+	const parent = d.child ? parentOf(cfg.env) : undefined, top = d.child ? cfg.env[TOP_SESSION] : undefined;
+	/** The session and the mains it works for: the one that launched it and the one at the top. A worker Herdr reopened has no launch environment, only its launcher (reopened.ts). */
+	const who = (ctx: ExtensionContext) => [...new Set([ctx.sessionManager.getSessionId(), ...[parent, top, s.worker && fileId(s.worker.launcher)].filter((x) => x !== undefined)])];
+	const roleNow = () => (d.child || s.worker ? "child" : role());
 	let warned = false;
 	const readable = () => {
 		const { problem } = readRules(guiDir);
@@ -68,6 +71,7 @@ export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?:
 	};
 	pi.on("before_agent_start", (_event, ctx) => {
 		told = undefined;
+		cfg.env[TOP_SESSION] = who(ctx).at(-1)!; // for what this run launches
 		const message = due(ctx);
 		return message && { message };
 	});

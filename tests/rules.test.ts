@@ -69,7 +69,7 @@ test("a lift needs words about that rule; his dialog answer lifts it, a second l
 	await m.rule(BAN);
 	w.now += 60_000;
 	await m.answers("現在可以部署到測試站嗎？", "可以");
-	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "可以" }), /do not say that R1 .*ask_user_question naming R1/s);
+	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "可以" }), /do not say that R1 .*ask_user_question: one card that says 「先不開新票」/s);
 	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: YES }), /after 12\/2/, "the words that made it do not end it");
 	await other.answers("「先不開新票」還要繼續嗎？", "解除");
 	assert.match(await other.rule({ action: "lift", id: "R1", quote: "解除" }), /lifted everywhere/);
@@ -135,13 +135,20 @@ test("what he answered: dialogs, forms, picks and comments, never the passage he
 	assert.equal(lastParagraph([{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "一\n\n二？" }] } }, { type: "message", message: { role: "user", content: "x" } }]), "二？");
 });
 
-test("the witness keeps no line that looks like a secret, and drops rows past 90 days in a session that goes on", () => {
+test("F013: the witness masks what looks like a secret and keeps his row; a hash, a path or a link is no secret; rows past 90 days go", () => {
 	const day = 86_400_000, at = 200 * day, say = (text: string, when: number, about?: string) => noteSaid(w.stateDir, "s1", { at: when, via: "typed", text, ...(about ? { about } : {}) });
 	say("舊的一句話", at - 95 * day);
 	say("先不開新票\nghp_abcdefghijklmnop0123456789", at - day);
 	say("sk-abcdefghijklmnop", at - day);
 	say("可以", at, "用 sk-abcdefghijklmnop 嗎？");
-	assert.deepEqual(readSaid(w.stateDir, "s1").map((r) => r.text), ["先不開新票"]);
+	const kept = readSaid(w.stateDir, "s1");
+	assert.deepEqual(kept.map((r) => r.text), ["先不開新票\n…", "…", "可以"]);
+	assert.equal(kept[2]!.about, "用 … 嗎？");
+	const sha = "3f2a9c".repeat(7).slice(0, 40), plain = [`先不開新票。等 ${sha} 上線`, "看 /Users/me/.herdr/worktrees/Repo-1/src/Server9/rules.ts", "https://example.com/Docs/reference/how-it-works/Page2/#the-section", "src/server/A1b2/ruleops.ts 壞了", "id 01a2a126-2056-766d-956e-8fc236181b7a"];
+	for (const t of plain) say(t, at + 1);
+	assert.deepEqual(readSaid(w.stateDir, "s1").slice(3).map((r) => r.text), plain);
+	for (const t of ["https://x.test/cb?token=abc123DEF", "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "Authorization: Bearer abcdefGHIJ1234567890", "https://hooks.test/services/T000/B000/a1B2c3D4e5F6g7H8i9J0k1L2"]) say(t, at + 2);
+	assert.doesNotMatch(readFileSync(join(saidDir(w.stateDir), "s1.jsonl"), "utf8"), /abc123|wJalr|bPxRf|abcdefGHIJ|a1B2c3/);
 	assert.doesNotMatch(readdirSync(saidDir(w.stateDir)).map((f) => readFileSync(join(saidDir(w.stateDir), f), "utf8")).join(""), /ghp_|sk-abc|舊的/);
 });
 
@@ -167,4 +174,14 @@ test("/boss rule names an unknown id in his language, not the tool's", async () 
 	await m.a.command("rule lift R5");
 	assert.match(m.a.notices.at(-1)!.text, /R5/);
 	assert.doesNotMatch(m.a.notices.at(-1)!.text, /boss_rule/);
+});
+
+test("F013: a ban whose message or question names a commit is recorded, and one with a secret in the quote is not", async () => {
+	const m = await told(), sha = "3f2a9c".repeat(7).slice(0, 40);
+	m.writes(`${sha} 還沒上線。要先停開新票嗎？`);
+	w.now += 60_000;
+	await m.says(`先不開新票。等 ${sha} 上線`);
+	assert.match(await m.rule({ action: "add", quote: `先不開新票。等 ${sha} 上線`, means: "先不開新票", acts: ["ticket.create"] }), /Recorded R1/);
+	await m.says("測試一律用 sk-abcdefghijklmnop 這把");
+	await assert.rejects(m.rule({ action: "add", kind: "preference", quote: "測試一律用 sk-abcdefghijklmnop 這把", means: "測試用那把" }), /secret|these words/);
 });

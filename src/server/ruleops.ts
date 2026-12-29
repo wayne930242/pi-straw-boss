@@ -8,14 +8,13 @@ import { fileId, handovers, successorOf } from "../peertargets.ts";
 import { quoted } from "../quoted.ts";
 import { readRecords } from "../roles.ts";
 import { rotatedFrom } from "../rotationmarks.ts";
-import { concerns, liftOf, shares } from "../rules/lift.ts";
+import { concerns, liftOf, partOf, shares } from "../rules/lift.ts";
 import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, stamp, understood } from "../rules/record.ts";
-import { readSaid, saidDir } from "../rules/said.ts";
+import { mask, readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { ensureDir, writeDurableText } from "./towerstore.ts";
-import { secretShaped } from "./waitcard.ts";
 import { randomBytes } from "node:crypto";
 
 // The one writer of rules.json (docs/specs/2026-12-29-rules.md): the control-socket command `rule`. An agent's add and lift count only on words a witness saw the boss say (src/rules/said.ts, and the question cards
@@ -57,7 +56,7 @@ function askRows(dir: string, sessions: ReadonlySet<string>): Row[] {
 		const { at, replies } = r.answer;
 		return (replies ?? []).flatMap((x, i) => {
 			const q = r.questions?.[i];
-			return [...(x.choices ?? []).map((c) => q?.options[c]), x.text, x.note].flatMap((text) => (text ? [{ via: "answer" as const, at, session: r.asker.session, row: `ask:${r.id}:${i}`, text, ...(q ? { about: q.question } : {}) }] : []));
+			return [...(x.choices ?? []).map((c) => q?.options[c]), x.text, x.note].flatMap((text) => (text ? [{ via: "answer" as const, at, session: r.asker.session, row: `ask:${r.id}:${i}`, text: mask(text), ...(q ? { about: mask(q.question) } : {}) }] : []));
 		});
 	});
 }
@@ -144,10 +143,14 @@ const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 /** Another stop in force on one of these acts whose scope can meet this one. */
 const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule) => known(f).find((x) => x !== but && x.effect === "stop" && inForce(x, now) && meets(x, r));
 const meets = (a: Pick<Rule, "acts" | "scope">, b: Pick<Rule, "acts" | "scope">) => Boolean(a.acts?.some((x) => b.acts?.includes(x))) && overlap(a.scope, b.scope);
-const endOfRule = (r: Rule, now: number) => r.ended?.at ?? (expired(r, now) ? r.end.at : undefined);
+/** When he said that a rule ends, and in which row; for one that ran out, when he stated it: words from before that bring no ended ban back. When an agent recorded it says nothing. */
+const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
 
 const find = (f: RulesFile, id: unknown): Rule => known(f).find((r) => typeof id === "string" && r.id === id.trim().toUpperCase()) ?? no(`No rule ${clean(id, 12)}. boss_rule {"action":"list","all":true} shows them.`);
 const saidOf = ({ via, at, session, row }: Row, name: string): Said => ({ via, at, session, name, row });
+
+/** A later line of his that ends the ban he states in `row`, though nobody had recorded it yet. */
+const takenBack = (rows: readonly Row[], row: Row, r: Pick<Rule, "id" | "quote" | "means" | "effect" | "acts">) => rows.find((x) => x.at > row.at && [x.text, ...x.text.split(/[。！!\n]+/u)].some((line) => line.trim() && liftOf(r, [], line, x.about).ok));
 
 function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const now = o.now(), quote = text(q.quote, "quote", WORDS_MAX), means = clean(text(q.means, "means", MEANS_MAX), MEANS_MAX);
@@ -155,17 +158,19 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const acts = Array.isArray(q.acts) && q.acts.length ? [...new Set(q.acts as unknown[])].map((a) => ((ACTS as readonly unknown[]).includes(a) ? (a as string) : no(`acts takes ${ACTS.join(", ")}; anything else is a rule without acts, which sb only tells the sessions`))).sort() : undefined;
 	if (acts && kind === "preference") no("a preference stops nothing: leave acts out");
 	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), except = exceptOf(q.exceptions), end = endOf(q.until, now);
-	const [row] = witnesses(wordsOf(o.slot, by.session, now), quote, WAY);
+	if ([quote, means, ...(except ?? []).map((e) => e.text)].some((t) => mask(t) !== t)) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
+	const rows = wordsOf(o.slot, by.session, now), [row] = witnesses(rows, quote, WAY);
 	if ((len(quote) <= SHORT || row.via !== "typed") && !row.about && !shares(quote, means)) no(`「${quote}」 says nothing without the question it answered, and sb saw none before it. ${WAY}`);
-	if ([quote, row.about ?? "", means, ...(except ?? []).map((e) => e.text)].some((t) => secretShaped(t))) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
 	return changeRules(o.slot.stateDir, (f) => {
 		const same = known(f).find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
 		if (same) return inForce(same, now) ? { rule: same, was: true } : no(`These words made ${same.id}, which ended${same.ended ? ` at ${stamp(same.ended.at)} (${same.ended.why})` : ""}. A new rule needs new words of his.`);
 		const old = q.replaces === undefined ? undefined : find(f, q.replaces);
 		if (old && !inForce(old, now)) no(`${old.id} is not in force: leave replaces out`);
 		if (old && (row.at <= old.said.at || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
-		const over = acts && known(f).find((r) => r.effect === "stop" && meets(r, { acts, scope }) && (endOfRule(r, now) ?? 0) >= row.at);
-		if (over) no(`${over.id} 「${over.means}」 ended at ${stamp(endOfRule(over, now)!)}, after he said this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
+		const over = acts && known(f).find((r) => r.effect === "stop" && meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))); // one dialog answers two questions at one moment
+		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
+		const back = acts && takenBack(rows, row, { id: "", quote, means, effect: "stop", acts });
+		if (back) no(`He took it back at ${stamp(back.at)}: 「${clean(back.text, 120)}」. A new rule needs new words of his.`);
 		const clash = acts && clashOf(f, now, { acts, scope }, old);
 		if (clash) no(`${clash.id} already stops this there: ${ruleLine(clash)} Replace it (replaces: "${clash.id}"), or leave it.`);
 		const rule: Rule = {
@@ -179,14 +184,22 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 }
 /** Ended already: said, and no error. */
 const ended = (r: Rule, now: number): Done | undefined => (inForce(r, now) ? undefined : { rule: r, already: true });
+/** What the agent hears when his line lets a part through: the exception he gave, or that there is none. */
+function partly(r: Rule, line: string): string | undefined {
+	const part = partOf(r, line);
+	if (!part) return undefined;
+	const head = `His words let a part through; ${r.id} 「${r.means}」 stands for the rest.`;
+	if (!part.e) return `${head} ${r.id} names no such exception, so the ban stands for that part too until he restates the rule with it.`;
+	return `${head} They match its exception ${part.exception} 「${part.e.text}」: ${part.e.urgent && !r.acts?.includes("work.start") ? "make the ticket with priority 1" : `declare it with boss_rule {"action":"except","id":"${r.id}","exception":${part.exception},"for":"…","why":"…"}`}.`;
+}
 function lift(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const now = o.now(), quote = text(q.quote, "quote", WORDS_MAX), rows = wordsOf(o.slot, by.session, now);
 	return changeRules(o.slot.stateDir, (f) => {
 		const r = find(f, q.id), was = ended(r, now);
 		if (was) return was;
-		const way = `Ask him with ask_user_question naming ${r.id}, then lift with that answer.`, others = known(f).filter((x) => x !== r && inForce(x, now));
+		const way = `Ask him with ask_user_question: one card that says 「${r.means}」, asks whether it ends now for every tab, and has two options, such as 「全部解除」 and 「先維持」. If he picks the end, lift with that answer.`, others = known(f).filter((x) => x !== r && inForce(x, now));
 		const judged = witnesses(rows, quote, way, Math.max(r.said.at, r.past?.at(-1)?.back ?? 0)).map((row) => ({ row, ...liftOf(r, others, quote, row.about) })), row = judged.find((j) => j.ok)?.row, fits = judged.find((j) => j.fits)?.fits;
-		if (!row) return no(fits ? `His words fit ${[r, ...fits].map((x) => `${x.id} 「${x.means}」${namesOf(x) ? ` in ${namesOf(x)}` : ""}`).join(" and ")}. Ask him once with ask_user_question which of them end, by id.` : `His words do not say that ${r.id} 「${r.means}」 ends. ${way}`);
+		if (!row) return no(fits ? `His words fit ${[r, ...fits].map((x) => `${x.id} 「${x.means}」${namesOf(x) ? ` in ${namesOf(x)}` : ""}`).join(" and ")}. Ask him once with ask_user_question which of them end, by id.` : partly(r, quote) ?? `His words do not say that ${r.id} 「${r.means}」 ends. ${way}`);
 		return { rule: Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: "said", words: quote } satisfies Change, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] }) };
 	});
 }

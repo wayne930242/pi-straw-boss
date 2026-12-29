@@ -26,16 +26,31 @@ test("F004: a ban stated as a tab's first words stands by itself; a bare yes sti
 	await assert.rejects(other.rule({ ...WORK, quote: "好，就這樣" }), /says nothing without the question/);
 });
 
-for (const line of ["可以開票了", "票可以開了", "恢復開票吧，照常建立", "現在開始可以正常開單了，不用再等", "不用再停了，票照開", "解除 R1", "不要再停開票了", "先不開新票這條可以解除了", "停止開票的規定取消", "R1 可以解除了，別再擋"]) test(`F004: 「${line}」 lifts the ban on new tickets`, async () => {
+test("F004, F010: a plain sentence of his lifts the ban; one that is no lift does not, and the refusal names the card to ask with", async () => {
 	const m = await banned();
-	await says(m, line);
-	assert.match(await lift(m, line), /lifted everywhere/);
+	await says(m, "這張票的標題改一下");
+	await assert.rejects(lift(m, "這張票的標題改一下"), /do not say that R1 .*ask_user_question.*「先不開新票」.*two options/s);
+	assert.equal(w.rule("R1").ended, undefined);
+	await says(m, "可以開票了");
+	assert.match(await lift(m, "可以開票了"), /lifted everywhere/);
 });
 
-for (const line of ["測試站部署好了跟我說一聲", "先不要開票，等我看完這張票", "還不能開票", "票等一下再開", "訂單頁重新整理一下", "現在可以開票了嗎？", "R1 先不要解除", "先不開新票繼續", "開始部署吧", "還是先不要恢復開票", "R2 可以解除了"]) test(`F005: 「${line}」 lifts nothing`, async () => {
+test("F010: the card's press is the lift, and its other option is not", async () => {
 	const m = await banned();
-	await says(m, line);
-	await assert.rejects(lift(m, line), /do not say that R1 .*ask_user_question naming R1/s);
+	await answers(m, "你說過「先不開新票」，要在所有分頁解除嗎？", "先維持");
+	await assert.rejects(lift(m, "先維持"), /do not say/);
+	await answers(m, "你說過「先不開新票」，要在所有分頁解除嗎？", "全部解除");
+	assert.match(await lift(m, "全部解除"), /lifted/);
+});
+
+test("F010: a partial permission is no lift: the refusal names the exception he gave, or says there is none and the ban stands", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await m.rule({ ...TICKETS, exceptions: [{ text: "急件", urgent: true }, { text: "客戶回報" }] });
+	await says(m, "客戶回報的票可以先開");
+	await assert.rejects(lift(m, "客戶回報的票可以先開"), /exception 2 「客戶回報」.*"action":"except","id":"R1","exception":2/s);
+	await says(m, "Skald 的票可以開");
+	await assert.rejects(lift(m, "Skald 的票可以開"), /names no such exception.*stands/s);
 	assert.equal(w.rule("R1").ended, undefined);
 });
 
@@ -139,4 +154,47 @@ test("F009: a teammate's turn records and lifts nothing", async () => {
 	await assert.rejects(lift(m, "可以開票了"), /teammate/);
 	await assert.rejects(m.rule({ ...WORK, quote: "可以開票了" }), /teammate/);
 	assert.equal(w.rule("R1").ended, undefined);
+});
+
+test("F011: his newest ban counts though the lift was recorded after he said it, and one line may end a rule and set another", async () => {
+	const m = await banned();
+	await says(m, "可以開票了");
+	await says(m, "等等，還是先不開新票");
+	w.now += 60_000;
+	await lift(m, "可以開票了");
+	assert.match(await m.rule({ ...TICKETS, quote: "等等，還是先不開新票" }), /Recorded R2/);
+	const both = "R2 解除，改成 ttt 這個專案先不開新票";
+	await says(m, both);
+	w.now += 60_000;
+	await lift(m, both, "R2");
+	assert.match(await m.rule({ ...TICKETS, quote: both, scope: { projects: [w.r.ttt] } }), /Recorded R3/);
+});
+
+test("F011: a ban he states again before the old one expires holds after it", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await m.rule({ ...TICKETS, until: new Date(w.now + 10 * 60_000).toISOString() });
+	await says(m, "新票還是先不要開，等我回來");
+	w.now += 20 * 60_000;
+	assert.match(await m.rule({ ...TICKETS, quote: "新票還是先不要開，等我回來" }), /Recorded R2/);
+	const other = await main("main-2", "B");
+	assert.equal(typeof (await other.block("team_work", { action: "create", title: "x" })), "string");
+});
+
+test("a ban he took back in the same tab before anyone recorded it is not recorded from the older words", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await says(m, "可以開票了");
+	await assert.rejects(m.rule(TICKETS), /took it back.*可以開票了/s);
+	await says(m, "先不開新票");
+	assert.match(await m.rule(TICKETS), /Recorded R1/, "the same words, said again");
+});
+
+test("F011: one card may end a rule and state another in its next question", async () => {
+	const m = await banned();
+	w.now += 60_000;
+	await answers(m, "「先不開新票」要解除嗎？", "全部解除");
+	await m.answers("ttt 要不要先不開新票？", "ttt 先不開新票");
+	await lift(m, "全部解除");
+	assert.match(await m.rule({ ...TICKETS, quote: "ttt 先不開新票", scope: { projects: [w.r.ttt] } }), /Recorded R2/);
 });

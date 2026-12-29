@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { secretShaped } from "../server/waitcard.ts";
+import { BASE64_RUN, SECRET } from "../boardauto.ts";
 
 // The witness of the boss's words (docs/specs/2026-12-29-rules.md, His words): `<state dir>/said/<session>.jsonl`, one row for what he typed in the pane, answered in a dialog, or sent from a shown page, with what he
 // was answering. It is written when it happens, by the hooks below and never by a tool call's words: the server takes a rule only on a row of it. A page an agent wrote runs its own script, so its sends are no row.
@@ -16,8 +16,22 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
-/** A text without its lines that look like a secret: no rule may quote those. */
-const unsecret = (text: string) => { const kept = secretShaped(text) ? text.split("\n").filter((line) => !secretShaped(line)).join("\n") : text; return secretShaped(kept) ? "" : kept; };
+const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, NAMED = /\b(?:pass(?:word)?|pwd|secret|token|api[_-]?key)\s*[=:]\s*["']?([^\s;,"'&]+)["']?|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/giu;
+/** The board's token shapes. Not its plain hash, which names a commit here, nor its loose name-and-value, which NAMED narrows. */
+const TOKENS = SECRET.filter((re) => !/^\\b(?:\[0-9a-fA-F\]|\(\?:pass)/.test(re.source));
+const mixed = (t: string) => /[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t);
+/** A long run of letters of both cases and digits is a key. A time and a session id are none, and a path is judged by each of its names. */
+const unkey = (run: string): string => {
+	const bare = (t: string) => t.replace(/\d{4}-\d\d-\d\dT[\d-]+Z|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "");
+	if (/^\/|^[a-z][a-z0-9_-]*\//.test(run)) return run.split("/").map((name) => (bare(name).length >= 20 && mixed(bare(name)) ? "…" : name)).join("/");
+	return mixed(bare(run)) ? "…" : run;
+};
+/** A text with what looks like a secret masked: his words stay, and no rule quotes the rest. */
+export function mask(text: string): string {
+	let out = text.replace(PEM, "…").replace(NAMED, (m, value?: string) => (value === undefined || (value.length >= 6 && /[A-Za-z]/.test(value) && /\d/.test(value)) ? "…" : m));
+	for (const re of TOKENS) out = out.replace(re, "…");
+	return out.replace(BASE64_RUN, unkey);
+}
 /** Takes the rows past their time out of a session's file, whose oldest row is its first. */
 function prune(file: string, now: number): void {
 	const lines = readFileSync(file, "utf8").split("\n").filter(Boolean), old = (line: string | undefined) => { try { return now - (JSON.parse(line ?? "{}") as SaidRow).at > SAID_KEEP_MS; } catch { return true; } };
@@ -28,8 +42,8 @@ function prune(file: string, now: number): void {
 /** A row that cannot be written is no witness; it never stops what he did. */
 export function noteSaid(stateDir: string, session: string, row: Omit<SaidRow, "id">): void {
 	if (!ID.test(session)) return;
-	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about: asked, ...rest } = row, text = unsecret(row.text), about = asked && unsecret(asked);
-	if (!text.trim() || (asked && !about?.trim() && secretShaped(asked))) return;
+	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about: asked, ...rest } = row, text = mask(row.text), about = asked && mask(asked);
+	if (!text.trim()) return;
 	try {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		if (!existsSync(file)) for (const name of readdirSync(dir)) try { const f = join(dir, name); if (row.at - statSync(f).mtimeMs > SAID_KEEP_MS) unlinkSync(f); } catch { /* another session took it */ }
