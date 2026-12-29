@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Item } from "../src/items.ts";
 import { createFollow } from "../gui/follow.ts";
+import { declarations, rulesOf } from "./css-rules.ts";
 import { El, page } from "./fake-dom.ts";
 
 // The comms log's follow against a scroller with real clamping and a clock the test moves (todo #123): at the bottom nothing keeps moving once input and inertia end, new output lands in one instant jump,
@@ -517,4 +519,56 @@ test("an entry that arrives while an older page is on its way, and drops the log
 	} finally {
 		w.done();
 	}
+});
+
+/** As a browser that keeps the reader's place itself (`overflow-anchor`); the tests above are the ones without. */
+async function anchoring(run: () => unknown) {
+	const g = globalThis as unknown as Record<string, unknown>, was = g.CSS;
+	g.CSS = { supports: (name: string, value: string) => name === "overflow-anchor" && value === "auto" };
+	try { await run(); } finally { g.CSS = was; }
+}
+
+test("entries off the screen stand in with a guessed height: while he reads the browser holds his place as they get their own, and at the end it does not", async () => {
+	const rules = rulesOf(readFileSync(new URL("../gui/style.css", import.meta.url), "utf8")), anchor = (selector: string) => rules.filter((r) => r.selector === selector).flatMap((r) => declarations(r.body)).filter(([name]) => name === "overflow-anchor").map(([, value]) => value);
+	assert.deepEqual([anchor(".chat-scroll"), anchor(".chat-scroll[data-reading]")], [["none"], ["auto"]]);
+	const w = tall("ade", users(700), 600);
+	try {
+		assert.equal(w.log.hasAttribute("data-reading"), false, "opened at its end");
+		w.scroll(w.log.scrollHeight - VIEW);
+		w.scroll(20_000);
+		assert.equal(w.log.hasAttribute("data-reading"), true, "his first move up");
+		w.scroll(w.log.scrollHeight - VIEW);
+		assert.equal(w.log.hasAttribute("data-reading"), false, "back at the end");
+	} finally {
+		w.done();
+	}
+});
+
+test("where the browser holds his place, an older page and an entry past the cap write no offset, which would stop his fling; at the very top, where it does not, the page still does", () => anchoring(async () => {
+	const w = tall("ade", users(1200), 600);
+	try {
+		w.scroll(w.log.scrollHeight - VIEW);
+		w.scroll(500);
+		w.chat.apply({ key: "a1", items: [user(1200)] });
+		assert.equal(w.log.scrollTop, 500, "an entry past the cap");
+		w.atTop();
+		await w.settled();
+		assert.deepEqual([w.pages(), w.log.scrollTop], [1, 500], "an older page");
+		w.scroll(0);
+		const reads = w.list()[0]!;
+		w.atTop();
+		await w.settled();
+		assert.deepEqual([w.pages(), w.y(reads)], [2, 0], "at the top");
+	} finally {
+		w.done();
+	}
+}));
+
+test("older entries are asked for two screens before the top, so he does not run into it and wait", async () => {
+	const margins: (string | undefined)[] = [], g = globalThis as unknown as Record<string, unknown>, was = g.IntersectionObserver;
+	g.IntersectionObserver = class { constructor(_: unknown, o: { rootMargin?: string }) { margins.push(o.rootMargin); } observe() {} disconnect() {} };
+	try {
+		mountChat(new El("div") as never, { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined }, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
+	} finally { g.IntersectionObserver = was; }
+	assert.equal(margins[0], "200% 0px 0px");
 });
