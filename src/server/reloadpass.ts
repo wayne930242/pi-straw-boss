@@ -59,6 +59,8 @@ export interface PassDeps {
 	may?(starter: Starter, seen: Seen[]): string | undefined;
 	/** Runs `fn` every `ms` until the returned stop; the pass's own timer. */
 	every?(ms: number, fn: () => void): () => void;
+	/** The main that holds the work of a session by one handover after another, by the old one's id or a prefix of it; undefined when it handed nothing over. */
+	successor?(id: string): string | undefined;
 }
 
 const terminal = (s: TargetState) => s === "reloaded" || s === "skipped" || s === "failed";
@@ -130,11 +132,15 @@ export function createReloadPasses(d: PassDeps) {
 		const taken = new Set<string>(), finished = new Set<string>();
 		for (const t of previous) (terminal(t.state) ? finished : taken).add(t.session);
 		const candidates = seen.filter(s => targetGate(s, true).in), excluded: Exclusion[] = [];
-		function resolve(names: string[]) {
+		function resolve(names: string[], follow = false) {
 			const named = new Set<string>();
 			for (const want of names) {
 				// An exact id or name first, else an id prefix of 4 characters or more; one that names more than one session refuses the whole start.
-				const exact = candidates.filter((s) => s.session === want || s.name === want), hit = exact.length ? exact : candidates.filter((s) => want.length >= 4 && s.session.startsWith(want));
+				const exact = candidates.filter((s) => s.session === want || s.name === want);
+				let hit = exact.length ? exact : candidates.filter((s) => want.length >= 4 && s.session.startsWith(want));
+				// An exclusion guards the work, not the id: one that was handed over guards the main that has it now.
+				const heir = follow && !hit.length && want.length >= 4 ? d.successor?.(want) : undefined;
+				if (heir) hit = candidates.filter((s) => s.session === heir);
 				if (hit.length > 1) throw new Error(`${want} names more than one session (${hit.map((s) => s.session).join(", ")}); nothing was done`);
 				if (!hit.length) unmatched.push(want);
 				hit.forEach((s) => named.add(s.session));
@@ -142,7 +148,7 @@ export function createReloadPasses(d: PassDeps) {
 			return named;
 		}
 		const ids = ask.settingsSessions ? new Set(ask.settingsSessions) : ask.sessions?.length ? resolve(ask.sessions) : undefined;
-		const except = resolve(ask.except ?? []);
+		const except = resolve(ask.except ?? [], true);
 		let pool = candidates.filter(s => {
 			if (ids && !ids.has(s.session)) return false;
 			const gate = targetGate(s, !!ask.sessions?.length);

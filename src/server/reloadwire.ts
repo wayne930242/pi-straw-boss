@@ -6,6 +6,7 @@ import type { Hub } from "../dialogs.ts";
 import type { HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
 import { armedLoop } from "../armedloop.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import { localeOf } from "../locale.ts";
 import type { Acceptance } from "../train/cars.ts";
 import { redNow } from "./loadstate.ts";
@@ -100,6 +101,10 @@ export function startReloads(o: StartReloads): ReloadPasses {
 				loops: (s, keeps, monitors) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now(), { deadline: deadline ?? Infinity, keeps, monitors }), ...(world ? { world } : {}) });
 		},
 		request: (session, ask) => o.hub().reload(session, ask),
+		successor: (id) => {
+			const handed = handovers(o.stateDir), old = [...handed.keys()].filter((from) => from.startsWith(id));
+			return old.length === 1 ? successorOf(old[0]!, handed, "") : undefined;
+		},
 		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),
 		type: typeInto(o.run),
 	});
