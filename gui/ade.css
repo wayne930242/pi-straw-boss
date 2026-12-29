@@ -264,26 +264,22 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 	html[data-mode="ade"] .ds-bar .ds-size { display: none; }
 }
 /* The menu on a row of the list (ademenu.ts): a small one at the pointer; on a phone it is the shared sheet, over the list's. */
-html[data-mode="ade"] .ade-pop { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 180px; max-width: 300px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); }
+html[data-mode="ade"] .ade-pop { position: fixed; z-index: 40; min-width: 180px; max-width: 300px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); }
 html[data-mode="ade"] :is(.ade-pop[hidden], .ade-pop:not(.ade-sheet) header) { display: none; }
-html[data-mode="ade"] .ade-pop .ade-acts { display: flex; flex-direction: column; }
-html[data-mode="ade"] .ade-pop .ade-item { min-height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; }
-html[data-mode="ade"] .ade-pop .ade-item:hover { background: var(--ade-hover); }
-html[data-mode="ade"] .ade-pop .ade-item:focus-visible { outline: 2px solid var(--dim); outline-offset: -2px; }
+html[data-mode="ade"] .ade-pop .ade-item { display: block; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; }
+html[data-mode="ade"] .ade-pop .ade-item:is(:hover, :focus-visible) { background: var(--ade-hover); }
 html[data-mode="ade"] .ade-pop .ade-item.ade-danger { color: var(--err); }
-html[data-mode="ade"] .ade-pop hr { flex: none; width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--line); }
-html[data-mode="ade"] .ade-row[data-menu] { outline: 2px solid var(--dim); outline-offset: -2px; background: var(--ade-open); }
+html[data-mode="ade"] .ade-pop hr { height: 1px; margin: 4px 0; border: 0; background: var(--line); }
+html[data-mode="ade"] .ade-row[data-menu] { outline: 2px solid var(--dim); outline-offset: -2px; }
 @media (any-pointer: coarse) {
 	html[data-mode="ade"] .ade-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press is the menu's */
 	html[data-mode="ade"] .ade-pop .ade-item { min-height: 44px; }
 }
-@media (max-width: 640px) {
-	html[data-mode="ade"] body .ade-pop.ade-sheet.psheet.psheet { z-index: 31; }
-	html[data-mode="ade"] .ade-pop + .psheet-veil { z-index: 30; } /* over the list's sheet */
-	html[data-mode="ade"] .ade-pop header { min-height: 44px; gap: 12px; padding-right: 8px; }
-	html[data-mode="ade"] .ade-pop h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	html[data-mode="ade"] .ade-pop small { max-width: 50%; overflow: hidden; color: var(--dim); font: 13px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
-}
+/* As the sheet (`.ade-sheet`, on a phone alone). */
+html[data-mode="ade"] body .ade-pop.ade-sheet.psheet.psheet { z-index: 31; }
+html[data-mode="ade"] .ade-pop + .psheet-veil { z-index: 30; } /* over the list's sheet */
+html[data-mode="ade"] .ade-pop h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--dim); font: 13px var(--sans); white-space: nowrap; }
 /* What is the phone's alone (adephone.ts): a wider screen has none of it. */
 html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { display: none; }
 /* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. Every panel is a sheet that comes up from the bar (psheet.ts, the end of this block), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */

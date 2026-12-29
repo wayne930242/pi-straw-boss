@@ -4,6 +4,7 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, PlainPane, Unit } from "../src/contracts/snapshot.ts";
 import { actsOf } from "../gui/adeacts.ts";
+import { wakeAct } from "../gui/adeaway.ts";
 import { type Line, linesOf, mountList } from "../gui/adelist.ts";
 import { HOLD, holding } from "../gui/ademenu.ts";
 import { stateOf, putFacts } from "../gui/adestate.ts";
@@ -28,7 +29,7 @@ function offered(net: Net, name: string, { live = true, flips = [] as string[], 
 	const l = linesOf(net, { flips: new Set(flips), query, at: 0 });
 	const line = [...l.top, ...l.rows].find((x) => x.name === name)!;
 	assert.ok(line, `no row ${name}`);
-	return actsOf(net, line, live).map((a) => a.do);
+	return actsOf(net, line, (s) => wakeAct(net, s, live)).map((a) => a.do);
 }
 
 test("an agent: conversation, terminal, facts, its name, its fold where it has subagents, and Quit last, as far as it may", () => {
@@ -51,7 +52,7 @@ test("a tower and the head tower: the head has no facts, and is closed by its ow
 	assert.deepEqual(offered(net, "lead"), ["talk", "term", "info", "copy", "quit"]);
 	const name = linesOf(net, { flips: new Set(), query: "", at: 0 }).rows.find((l) => l.id === "head")!.name;
 	assert.deepEqual(offered(net, name), ["talk", "term", "copy", "quit"]);
-	const quit = actsOf(net, linesOf(net, { flips: new Set(), query: "", at: 0 }).rows.find((l) => l.id === "head")!, true).at(-1)!;
+	const quit = actsOf(net, linesOf(net, { flips: new Set(), query: "", at: 0 }).rows.find((l) => l.id === "head")!, () => undefined).at(-1)!;
 	assert.deepEqual([quit.say, quit.data!.close], [m.head_close(), "head"]);
 	net.head!.state = "absent" as never;
 	assert.deepEqual(offered(net, name), ["talk", "copy"]);
@@ -63,7 +64,7 @@ test("a subagent: conversation, facts, its name, and Dismiss once it has ended; 
 	assert.deepEqual(offered(net, "tests", { flips }), ["talk", "info", "copy"]);
 	assert.deepEqual(offered(net, "review", { flips }), ["talk", "info", "copy", "dismiss"]);
 	const l = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((x) => x.name === "review")!;
-	assert.deepEqual(actsOf(net, l, true).at(-1)!.data, { close: "dismiss", key: "review", name: "review", role: "subagent" });
+	assert.deepEqual(actsOf(net, l, () => undefined).at(-1)!.data, { close: "dismiss", key: "review", name: "review", role: "subagent" });
 });
 
 test("plain terminals, projects and the folds", () => {
@@ -76,7 +77,7 @@ test("plain terminals, projects and the folds", () => {
 	assert.deepEqual(offered(net, m.board_away({ count: "1" }), { flips }), ["fold"]);
 	assert.deepEqual(offered(net, m.board_away_closed({ count: "1" }), { flips }), ["fold"]);
 	const label = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((l) => l.kind === "label")!;
-	assert.deepEqual(actsOf(net, label, true), [], "a project's label in the fold is no row");
+	assert.deepEqual(actsOf(net, label, () => undefined), [], "a project's label in the fold is no row");
 });
 
 test("put away: it is looked back at, and woken only where the foot's button is on", () => {
@@ -87,7 +88,7 @@ test("put away: it is looked back at, and woken only where the foot's button is 
 	assert.deepEqual(offered(net, "waking", { flips }), ["talk", "copy"]);
 	assert.deepEqual(offered(net, "asleep", { flips, live: false }), ["talk", "copy"], "the foot's button is off while the stream is down");
 	const l = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((x) => x.name === "gone")!;
-	assert.deepEqual(actsOf(net, l, true).map((a) => [a.do, a.say]), [["talk", m.direct_open()], ["copy", m.ade_copy_name()], ["wake", m.board_away_again()]]);
+	assert.deepEqual(actsOf(net, l, (x) => wakeAct(net, x, true)).map((a) => [a.do, a.say]), [["talk", m.direct_open()], ["copy", m.ade_copy_name()], ["wake", m.board_away_again()]]);
 });
 
 test("a long press fires after HOLD ms, and its lifting is swallowed", (t) => {
@@ -131,8 +132,8 @@ test("a long press is called off by a move, a scroll, a second finger and liftin
 });
 
 /** The list as the page has it, with what its menu did. */
-function drawn(net: Net, flips: string[] = [], live = true) {
-	const said: string[] = [], flipped = new Set(flips), list = mountList({ flips: { get: () => flipped, flip: (id) => void (flipped.has(id) ? flipped.delete(id) : flipped.add(id)) }, plain: (id) => void said.push(`plain ${id}`), live: () => live, show: (what) => void said.push(what), now: () => 0 });
+function drawn(net: Net, flips: string[] = []) {
+	const said: string[] = [], flipped = new Set(flips), list = mountList({ flips: { get: () => flipped, flip: (id) => void (flipped.has(id) ? flipped.delete(id) : flipped.add(id)) }, plain: (id) => void said.push(`plain ${id}`), show: (what) => void said.push(what), now: () => 0 });
 	page.body.replaceChildren(list.el as never);
 	list.draw(net, undefined);
 	const el = list.el as unknown as El;
@@ -184,7 +185,7 @@ test("the acts press what the page has: the facts after the row, the fold, the ï
 	w.press(m.ade_info());
 	assert.deepEqual(w.said, ["info"]);
 	w.context("billing");
-	w.press(m.ade_expand());
+	w.press(m.ade_unfold({ name: "" }).trim());
 	assert.ok(w.row("tests"), "unfolded");
 	const opened: unknown[] = [];
 	w.el.addEventListener("click", (e: { target: El }) => e.target.dataset.open && opened.push([e.target.dataset.open, e.target.dataset.ws]));

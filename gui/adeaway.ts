@@ -1,6 +1,7 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { putFacts, stateOf } from "./adestate.ts";
 import { post } from "./post.ts";
+import { choose } from "./quit.ts";
 import { draftOf, joinDraft, liftDraft } from "./composer.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
@@ -22,13 +23,16 @@ let shown: { id: string; el: HTMLElement; say: HTMLElement; go: HTMLButtonElemen
 const idOf = (p: Put) => `${p.session}/${p.kind === "closed" ? p.at : p.since}`;
 /** It is on its way: what he pressed has gone, or the server says so. */
 const waking = (p: Put, told = asked.get(idOf(p))) => (told === "" ? !(p.kind === "parked" && p.status === "failed") : p.kind === "parked" && p.status === "wake");
-/** The foot's button is on, and the list's menu offers it. */
-export const canWake = (p: Put, live: boolean) => live && !waking(p);
 /** `board/wake`, from the foot or the menu. A refusal is kept for the foot to say. */
 export function wake(p: Put, text: string, send: (path: string, body: Record<string, unknown>) => Promise<Answer> = post): Promise<Answer> {
 	const id = idOf(p);
 	asked.set(id, "");
 	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((r) => (r.ok || asked.set(id, refusalText(r)), r));
+}
+/** The foot's button as the list's menu offers it, with no words; nothing where the button is off. */
+export function wakeAct(net: Net | undefined, session: string, live: boolean): { say: string; press(): void } | undefined {
+	const p = putAway(net, session);
+	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => r.ok || choose(refusalText(r), [])) } : undefined;
 }
 /** The same element for as long as he is on it, so a snapshot takes neither his words nor the focus. */
 export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: string, body: Record<string, unknown>): Promise<Answer> }): HTMLElement {

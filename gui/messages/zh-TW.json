@@ -243,8 +243,6 @@
 	"ade_see_error": "看錯誤訊息",
 	"ade_terms": "{n} 個終端機",
 	"ade_copy_name": "複製名稱",
-	"ade_expand": "展開",
-	"ade_collapse": "收起",
 	"ade_open": "開啟",
 	"ade_fold": "收起 {name}",
 	"ade_unfold": "展開 {name}",
