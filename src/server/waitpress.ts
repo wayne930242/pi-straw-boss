@@ -8,7 +8,7 @@ import type { AnsweredBy } from "./ledger.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
 import { keepCard } from '../parkboss.ts';
-import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
+import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, resolveWait, type RuleAsk, updateMemory } from "./towermemory.ts";
 import { ACTS, type Act, CARD, type Card, type Delivery, DONE_LABEL, type Press, secretShaped } from "./waitcard.ts";
 
 // The press of a wait card (docs/specs/2026-11-07-wait-cards.md, The press): the boss's button on a card is one op of the memory route. The memory changes first (by id, so a double press finds the first one), then the raiser is told through
@@ -54,6 +54,8 @@ export interface PressDeps {
 	linkPress?(card: string, act: string): Promise<Delivery | undefined>;
 	/** The session a raiser rotated to in its own pane (rotationmarks.ts `rotatedTo`, docs/specs/2026-11-30-boss-rotate.md): its cards are that session's. Without it the raiser is told by its own id. */
 	successor?(id: string): string;
+	/** The press on sb's own card about a rule (rulecard.ts): done before the memory is written, so one that fails leaves the card open. */
+	rulePress?(ask: RuleAsk, option: number, via: PressDoor, by: string | undefined, card: string): void;
 }
 /** The session a card's notice goes to: its raiser, or the session the raiser rotated to; a teammate device's card stays the device's. */
 export const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
@@ -233,6 +235,10 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 				const text = p.act === "choose" ? next.card.options![p.option!]!.label : p.act === "decline" ? `Declined${quoted(p.reason)}` : DONE_LABEL[next.card.lang];
 				next.entry.response = { text, at: p.at, where: via };
 			}
+			if (next.entry.rule && p.act === "choose") {
+				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now); // first: when it is refused, the rule is untouched
+				d.rulePress?.(next.entry.rule, p.option!, via, next.card?.from?.id, `card:${workspace}:${next.entry.id}`);
+			}
 			return next;
 		}, undefined, byOf(via)).value;
 	} catch (cause) {
@@ -256,7 +262,7 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 		} catch { /* the wait was resolved or dropped meanwhile: the event below still goes */ }
 	}
 	const text = plan.event(status ?? "");
-	d.boss(text);
+	if (!plan.entry.rule) d.boss(text); // the rule itself says what holds now: nothing is left for a tower to do
 	d.log.line("tower-memory", { workspace, op: "press", act: plan.act, id: plan.entry.id, by: "boss", via, ...(status ? { delivery: status } : {}) });
 	const kept = updateMemory(d.slot, workspace, d.now(), () => undefined).memory;
 	return { status: 200, body: { ...memoryView(kept), id: plan.entry.id, ...(kept.entries.find((x) => x.id === plan.entry.id)?.press ? { press: kept.entries.find((x) => x.id === plan.entry.id)!.press } : {}) } };

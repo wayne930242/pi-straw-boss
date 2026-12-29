@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isPromise } from "node:util/types";
 import type { WorkRecord } from "@weihung1017/work-store";
 import { ticketField } from "../boardticket.ts";
+import { ruleStop } from "../rules/gate.ts";
 import { readSent } from "../capacity.ts";
 import { ledgerList } from "../forkimport.ts";
 import type { Kit } from "../state.ts";
@@ -169,6 +170,8 @@ export function reservePromotion(dir: string, target: Target, live: ReadonlySet<
 			if (it.posted.by !== `session:${caller?.session}` || it.until !== parked.until || !longPark(it, now)) throw invalid();
 		} else if (!caller?.boss && (!noticed || !promotionDue(it, now, true))) throw new Error("Promote only on the pool's notice or the boss's request.");
 		priority = claimPriority(it);
+		const stop = it.promotion?.boss ? undefined : ruleStop(dir, "ticket.create", { projects: [project], path: target.cwd, role: caller?.role ?? "tower", ...(caller ? { sessions: [caller.session] } : {}), urgent: priority === 1, now, ...(caller ? { key: id } : {}) }); // the promotion he asked for himself is his own act
+		if (stop) throw new Error(`Not promoted: ${stop} ${id} stays in the pool.`);
 		localFacts(r).promoting = attempt;
 		return r;
 	});

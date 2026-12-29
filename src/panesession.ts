@@ -35,6 +35,7 @@ import {watchClaims} from './pool/claimwatch.ts';
 import { registerChildPool } from "./pool/waittool.ts";
 import { registerChildPoolGuard } from "./pool/fence.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
+import { registerRules } from "./rules/hook.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
@@ -182,6 +183,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const kit = createKit(pi, cfg), { guiDir } = kit;
 	if (where(env).sbPane || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
+	registerRules(kit, { child: true }); // the boss's rules hold for a child too, linked or not
 	if (!env.STRAW_BOSS_RUN_NONCE) {
 		registerChildPool(kit);registerTicketClaims(kit);
 		if(env.PI_SUBAGENT_ACTIVITY_FILE&&env.PI_SUBAGENT_SESSION&&linkSetUp(cfg.stateDir??guiDir,env))watchClaims(kit,()=>true,async ticket=>{

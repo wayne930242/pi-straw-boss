@@ -9,8 +9,10 @@ import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { pushItem } from "../src/pool/away.ts";
 import { bossPool } from "../src/pool/boss.ts";
+import { reservePromotion } from "../src/pool/promote.ts";
 import { claimItem, poolKey, postItem, readItem, returnItem, updateItem, type PostInput } from "../src/pool/store.ts";
 import { promotionWorkspace } from "../src/server/promotewatch.ts";
+import { changeRules } from "../src/server/ruleops.ts";
 import { runTool } from "../src/server/runtools.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 import { type Agent, World } from "./fakes.ts";
@@ -322,4 +324,28 @@ test("one durable attempt even across overlapping calls and lost, malformed, con
 		if (reply !== undefined) assert.equal(overlap, true);
 		assert.equal(a.calls.length, before + 1); assert.equal(a.get(id).source, undefined); off();
 	}
+});
+
+test("a rule of the boss against new tickets holds the promotion and its notice until the lift; one he asked for himself passes", async t => {
+	const a = await rig(t), id = a.post(), his = a.post();
+	changeRules(a.dir, f => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不開新票", means: "先不開新票", acts: ["ticket.create"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	a.listen(); a.take(id); a.take(his);
+	a.clock.advance(DAY);
+	await a.tick();
+	assert.deepEqual(a.notices(id), []);
+	bossPool(`promote ${his}`, a.dir, a.r.sb, a.clock.now());
+	await a.tick();
+	assert.equal(a.notices(his).length, 1);
+	await promote(a.m, his);
+	assert.deepEqual(a.calls.map(c => c.item), [his]);
+	changeRules(a.dir, f => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	await a.tick();
+	assert.equal(a.notices(id).length, 1);
+	changeRules(a.dir, f => void delete f.rules[0]!.ended);
+	assert.match(text(await promote(a.m, id)), /Not promoted: sb: the boss's rule R1 .*stays in the pool/);
+	changeRules(a.dir, f => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	const loose = a.post({ by: "boss", now: a.now });
+	await a.tick();
+	changeRules(a.dir, f => { delete f.rules[0]!.ended; f.rules[0]!.except = [{ text: "客戶回報" }]; });
+	assert.throws(() => reservePromotion(a.dir, { key: a.key, project: a.r.sb, id: loose, cwd: a.r.sb }, a.live, a.clock.now(), "tower-run"), (e: Error) => /R1/.test(e.message) && !/boss_rule/.test(e.message), "a tower run has no such tool");
 });

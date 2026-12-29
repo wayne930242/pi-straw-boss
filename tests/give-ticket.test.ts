@@ -10,6 +10,7 @@ import {ticketTaken} from '../src/pool/tickets.ts';
 import {poolList} from '../src/pool/list.ts';
 import {pushItem} from '../src/pool/away.ts';
 import type {Kit} from '../src/state.ts';
+import {changeRules} from '../src/server/ruleops.ts';
 const ticket='LAB-93',request={action:'post',device:'lab',to:'alpha',ticket,check:'run the tests'};
 import {reverted} from '../src/link/pool.ts';
 import {updateItem} from '../src/pool/store.ts';
@@ -113,4 +114,9 @@ test('the list uses the tracker priority without local metadata',async()=>{
  const w=rig();await w.post({ticket:undefined,what:'Short',brief:'Do this'});
  storeOf(w.root).create('sync',{local:{title:'source',state:'open'},remote:{source:'linear',target:'LAB',id:ticket,cache:{type:'unstarted',priority:2}}});
  assert.equal(poolList(w.dir,1000,true).items.find(x=>x.what==='source')?.priority,'high');
+});
+
+const stopWork=(dir:string)=>changeRules(dir,f=>void f.rules.push({id:'R1',rev:1,kind:'rule',effect:'stop',quote:'先不派工',means:'先不派工',acts:['work.start'],scope:{},since:1,end:{},said:{via:'typed',at:1,session:'s'},by:{session:'s',name:'s'}}));
+test('a rule of the boss against starting work stops a give before it claims or posts anything',async()=>{
+ const w=rig();stopWork(w.dir);await assert.rejects(w.post(),/R1 「先不派工」/);assert.deepEqual([w.events.filter(e=>e!=='give-check'),w.items(),w.taken()],[[],[],false]);
 });
