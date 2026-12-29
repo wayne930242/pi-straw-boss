@@ -129,10 +129,6 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
 		registerTicketClaims(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active()));
-		// The boss's rules (docs/specs/2026-12-29-rules.md): the witness of his words, the gate and the text, linked or not; and the tool a main or a tower records them with.
-		const topicRepos = (cwd: string) => (topics.current(cwd)?.repos ?? []).filter((r) => isAbsolute(r));
-		registerRules(kit, { repos: topicRepos, silent: () => runMode.kind === "ally" });
-		const ruleTool = createRuleTool(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), repos: topicRepos });
 		registerSameWork(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active())); // another main has the work of the todo that starts here (samework.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)
 		const forks = createForks(kit, { holds: holdsTopic, duty: () => mainDuty.now(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), callTower: (...a) => reach.callTower(...a), read: () => reach.read(), post: (...a) => reach.post(...a), refresh: () => capFill.refresh() });
@@ -202,6 +198,10 @@ export function createStrawBoss(deps: Deps = {}) {
 		leadTool(kit, { owned: ward.owned, read: reach.read, remote: () => Boolean(link.remoteScope()) });
 		registerChatterPromotion(kit, { promote: membership.promote, runActive: () => runMode.active(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), migrate: () => mainDuty.migrate(pi.getSessionName()), kind: () => mainDuty.now() }); // a chatter's first todo makes it the tab's main (chatter.ts), before the plan hint reads that result
 		registerSession(kit, { mainDuty, attended: () => link.attended(), checkModel: createModelCheck(kit, { attended: () => link.attended(), set: capFill.model }), bossTurn: () => priorityProof(undefined) === "boss-turn" /* with no ticket only the boss's own turn proves */, integration: createIntegrationWatch(kit), runMode, briefing, roles, presence, membership, guard, host, reach, digest, control, startTower: createTower(kit, { membership, presence, tools: { ...tools, addNetTools: netTools }, control, digest, roles, reach }) });
+		// The boss's rules (docs/specs/2026-12-29-rules.md): the witness of his words, the gate and the text, linked or not; and the tool a main or a tower records them with. After the session's own handlers, which settle the role, and before the slots: a refused call waits for none.
+		const topicRepos = (cwd: string) => (topics.current(cwd)?.repos ?? []).filter((r) => isAbsolute(r));
+		registerRules(kit, { repos: topicRepos, silent: () => runMode.kind === "ally" });
+		const ruleTool = createRuleTool(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), repos: topicRepos });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits
