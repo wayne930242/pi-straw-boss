@@ -278,6 +278,7 @@ html[data-mode="ade"] .ade-row[data-menu] { outline: 2px solid var(--dim); outli
 /* As the sheet (`.ade-sheet`, on a phone alone). */
 html[data-mode="ade"] body .ade-pop.ade-sheet.psheet.psheet { z-index: 31; }
 html[data-mode="ade"] .ade-pop + .psheet-veil { z-index: 30; } /* over the list's sheet */
+html[data-mode="ade"] .ade-pop header { min-height: 44px; }
 html[data-mode="ade"] .ade-pop h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--dim); font: 13px var(--sans); white-space: nowrap; }
 /* What is the phone's alone (adephone.ts): a wider screen has none of it. */
