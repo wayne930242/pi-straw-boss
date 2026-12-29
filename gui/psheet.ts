@@ -1,4 +1,4 @@
-import { inAde, narrow } from "./adelimits.ts";
+import { inAde, narrow, onSettings } from "./adelimits.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { type Intent, type Probe, RATIO, SLOP, settles } from "./swipe.ts";
@@ -19,7 +19,7 @@ export const mayPull = (chain: PullProbe[], grip: boolean) => !chain.some((p) =>
 const probe = (el: Element): PullProbe => ({ tag: el.localName, editable: (el as HTMLElement).isContentEditable, sink: el.matches(".term-tile, .term-sink"), scrolled: el.scrollTop > 0.5 });
 const GRIP = ".psheet-grab, .psheet > header, .psheet > * > header, .psheet > :is(h2, .roster-bar, .yard-bar), .dossier-in > .tag";
 /** The settings page has no bar, and no sheet over it. */
-const phoneAde = () => inAde() && narrow() && document.body.dataset.route !== "settings";
+const phoneAde = () => inAde() && narrow() && !onSettings();
 
 export interface Pull {
 	shut(): void;
@@ -182,10 +182,10 @@ function holdFocus(d: HTMLDialogElement, on: boolean) {
 }
 /** The dialogs opened here, each with whether it stands as a sheet, and whether it was put aside when it last did. */
 const raised = new Map<Element, { sheet: boolean; aside?: boolean }>();
-/** An input method is at work: a dialog closed under it would end the composition. */
-let composing = false, late = false;
+/** Where an input method is at work: a dialog closed under it would end the composition. A box taken off the page mid-word never says that it ended. */
+let composing: Node | undefined, late = false;
 const compose = (e: Event) => {
-	composing = e.type === "compositionstart";
+	composing = e.type === "compositionstart" ? (e.target as Node) : undefined;
 	if (!composing && late) queueMicrotask(refit);
 };
 /** `showModal`, or its stand-in above. */
@@ -206,7 +206,7 @@ export function raise(d: HTMLDialogElement) {
 }
 /** The phone was turned, or the mode changed: an open dialog becomes a modal one, or a sheet again, with what he typed, and nobody hears that it closed. A line put aside is one again when he is back, and waits for him while he is on the phone's settings page. */
 export function refit() {
-	if ((late = composing)) return;
+	if ((late = Boolean(composing?.isConnected))) return;
 	for (const [el, was] of [...raised]) {
 		const d = el as HTMLDialogElement;
 		if (!d.open) raised.delete(d);

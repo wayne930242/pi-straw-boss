@@ -1,6 +1,7 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import { clockOf } from "./auto.ts";
+import { onSettings } from "./adelimits.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
@@ -68,7 +69,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	host.setAttribute("aria-labelledby", "auto-back-title");
 	host.setAttribute("tabindex", "-1");
 	host.hidden = true;
-	const steps = phoneSheet(() => fold(host)), step = (on: boolean) => steps(on && document.body?.dataset?.route !== "settings"); // in ADE on a phone Back puts it aside, as a swipe does; the settings page has no line to put it on
+	const steps = phoneSheet(() => fold(host)), step = (on: boolean) => steps(on && !onSettings()); // in ADE on a phone Back puts it aside, as a swipe does; the settings page has no line to put it on
 
 	async function open(report: BackReport): Promise<void> {
 		shown = report;

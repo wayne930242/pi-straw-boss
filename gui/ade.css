@@ -413,6 +413,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { dis
 	html[data-mode="ade"]:has(.dialog[data-aside]) { --aside-4: 44px; }
 	html[data-mode="ade"]:has(.shell[data-tools]) { --ade-from: calc(var(--ade-c) + 68px); } /* the toolbox's own header is higher */
 	html[data-mode="ade"] body:not([data-route="settings"]) .shell:not([data-tools]) > .banner { z-index: 16; background: color-mix(in srgb, var(--idle) 16%, var(--bg)); } /* over the conversation, 15 here */
+	html[data-mode="ade"] body:not([data-route="settings"]):has(.comms-in > .term-root:not([hidden]), .ade-plain:not([hidden])) .banner { margin-top: 44px; } /* a terminal's own state stays in sight */
 	html[data-mode="ade"] :is(.comms-in > :is(.chat-root, .term-root), .ade-shell, .toolbox > :is(.tb-mid, .tb-read)) { margin-top: calc(var(--ade-top) - var(--ade-from)); }
 	html[data-mode="ade"] body[data-route="settings"] .psheet[data-aside] { display: none; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: calc(var(--ade-from) + var(--above, 0px)) 0 auto; height: auto; padding-block: 0; }
