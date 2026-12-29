@@ -853,7 +853,8 @@ sidecars, the `link_request` tool (it asks the server), and the remote-turn hook
 
 ### A workspace loses one
 
-- The boss closes the tower: the tower card's close button, `/boss close` aimed at the tower, or the tab closed in Herdr. The service then
+- The boss closes the tower: the tower card's close button or `/boss close` aimed at the tower. Since 0.204.0 a tab closed by hand no longer
+  counts, because sb cannot tell it from a lost one: the tower stays and the tab comes back. On such a close the service
   ends its runs, deregisters the identity, clears its tokens, writes `sb_tower_quit=<members it left>` as a quitting tower does today,
   deletes `service.json`, and keeps the queue for 24 h. A tower reopened in that time gets it, and the brief says how old each event is.
 - A run that exits is not the tower quitting. Its pane returns to the shell, and the tab and the identity stay.
