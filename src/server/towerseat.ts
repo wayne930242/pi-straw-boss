@@ -125,12 +125,15 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		const ws = l.record.workspace;
 		await core.hub.release(l);
 		if (anew) await core.hub.standing.detach(ws);
-		return services.get(ws) === l && !core.n.stopped ? core.hub.adopt(l.record, fresh, seated, terminal) : undefined;
+		if (services.get(ws) !== l || core.n.stopped) return undefined;
+		void look(); // one that came while the service left the broker passed it over: its workspace may have closed
+		return core.hub.adopt(l.record, fresh, seated, terminal);
 	})());
 
 	/** The boss closed the tower, its workspace is gone, or a stranger holds its ids (a tab that is gone ends no tower: `untab`): the identity leaves, the marks go, `sb_tower_quit` records how many members the base had, and the record goes. The queue stays. A new service holds back rows older than 24 h for the local owner. Only the service that stands can end: what was found out about one that moved meanwhile says nothing of the one adopted in its place. */
 	const lose = async (l: Live, why: string, stranger = false) => {
 		if (services.get(l.record.workspace) === l) await leave(l, end(l, why, stranger));
+		else await settled(isHeadL(l) ? HEAD_KEY : l.record.workspace); // its own end may be under way: what it still deletes is not to be a new service's
 	};
 	const end = async (l: Live, why: string, stranger: boolean) => {
 		// A look of this service that is waiting on Herdr stops at its next question: it types nothing after the service is gone.
@@ -318,7 +321,7 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		writeService(slot, record);
 		return readopt(l, { fresh, seated: true, anew: true, ...(terminal ? { terminal } : {}) });
 	};
-	const stow = createStow<Live>({ meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), settled, record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
+	const stow = createStow<Live>({ meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await core.hub.publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
 		headless, attended: () => !core.o.unattended?.(), status: (ws) => core.hub.runs.status(ws), queued: (ws) => core.hub.runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => core.hub.runs.startsWithin(ws, ms), cards: (l) => core.hub.cardsFor(l), prompt: (ws) => core.hub.standing.here(ws), reseat, lose });
 	return { proven, renew, stow, unstow, untab, follow, readopt, settled, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };

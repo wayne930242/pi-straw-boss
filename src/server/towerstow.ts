@@ -125,8 +125,6 @@ export interface StowPort<L> extends ProcessSource {
 	timers?: Partial<StowTimers>;
 	list(): L[];
 	current(workspace: string): L | undefined;
-	/** `current`, once no service of the workspace is leaving the broker to be adopted again or to end (towerseat.ts). */
-	settled(workspace: string): Promise<L | undefined>;
 	record(l: L): ServiceRecord;
 	/** The record in memory only, before the pane closes: Herdr's `pane.closed` then finds a service with no pane, not one whose tab is gone. */
 	place(l: L, record: ServiceRecord): void;
@@ -210,6 +208,7 @@ export function createStow<L>(o: StowPort<L>) {
 			if (o.ready(l) && why) await open(ws, why);
 			return;
 		}
+		barred.delete(ws); // the tower has a tab: the wait of one it lost is over
 		const at = o.now();
 		if (since.get(ws)?.pane !== record.pane) since.set(ws, { pane: record.pane, at });
 		const idle = idleOf(l, at);
@@ -240,7 +239,7 @@ export function createStow<L>(o: StowPort<L>) {
 	const open = (workspace: string, why: "run" | "ally" | "cards" | "ensure"): Promise<L | undefined> => {
 		const pending = opening.get(workspace) ?? (async () => {
 			await closing;
-			const l = await o.settled(workspace), bar = barred.get(workspace);
+			const l = o.current(workspace), bar = barred.get(workspace);
 			if (!l || o.record(l).pane) return l;
 			if (bar && why !== "ensure" && o.now() < bar.until) {
 				if (why !== "cards") bar.wake = why;

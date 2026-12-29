@@ -6,12 +6,16 @@ import { join } from "node:path";
 import { createTab, isHead, isStandin, isSub, type Pane, panes, parentOf, report, STANDIN_HEAD, tabs, TOWER_LABEL, type Workspace, workspaces } from "../herdr.ts";
 import { secretDir, towerId, towerName } from "./record.ts";
 import { HEAD_TOKEN } from "./head.ts";
+import { localeOf } from "../locale.ts";
 import { releaseParked } from "./autotower.ts";
 import { endLeftTries } from "./headasks.ts";
 import { viewerGate } from "./towerstow.ts";
 import { claimGate } from "./typegate.ts";
 import { bindDir, headDir, listServices, purgeAll, purgeQueues, readHeadService, readService, type ServiceRecord, unbindDir, writeService } from "./towerstore.ts";
 import { type Resident, type TowersCore, DEAD_MS, REPUBLISH_MS, REVOKE_MS, REFRESH_MS, RECOVER_MS, RECOVER_POLL_MS, RESIDENT_MS, REGISTER_WAIT_MS, MADE_WITHIN_MS, WATCHED, ORDER_EVENTS } from "./towercore.ts";
+
+/** What a person who asks to see the tower reads while its tab may still come back (head.ts `HEAD_RESTORING` is the head's). */
+const TOWER_RESTORING = { en: "The tower's tab is being restored; ask again in a moment", "zh-TW": "塔台的分頁正在復原，請稍後再試" };
 
 export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 	const { isHeadL, run, services, slot, log, sleep, error, now, cfg, timers, deadWatch, headless, tabless, headLive, opening } = core;
@@ -57,7 +61,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 			}
 			// A resident that stood there closed its pane when it quit, and with it its tab: nothing is left to stand in, once the minute in which a restore may bring the tab back is over. One that a failed read could not rule
 			// out closed nothing: the look decides about the tab, and a lost one ends no tower.
-			if (stood && record.pane) {
+			if (stood && l.record.pane) {
 				const find = () => core.hub.locate(l, true).then((p) => p ?? "gone" as const, () => undefined);
 				let at = await find();
 				for (; at === "gone" && !over() && now() < core.n.recoverUntil; at = await find()) await wait();
@@ -222,6 +226,8 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 
 	const answer = (l: Live, opened: boolean): Ensured => ({ id: l.record.id, workspace: l.record.workspace, label: l.record.label, tab: l.record.tab, pane: l.record.pane, opened, live: l.state === "live" });
 
+	const residing = (target: Workspace, r: Resident): Ensured => ({ id: r.id, workspace: target.workspace_id, label: target.label, opened: false, resident: true, live: true });
+
 	/**
 	 * What the server sees of the pane the desk step says it just made (`up --dir`, desk.ts `makeBase`): it is a base the claim is believed for when the claim is seconds old and the pane is the workspace's only pane, and a bare shell
 	 * nobody has used (so the prompt may be typed into it where Herdr cannot tell an idle shell from a busy one, F10) when it is marked as a tower and holds no agent. What the claim does with them is typegate.ts `claimGate`.
@@ -233,10 +239,18 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		return { base, bare: base && here[0]!.tokens?.sb_role === "tower" && !here[0]!.agent, terminal: base ? here[0]!.terminal_id : undefined };
 	};
 
+	const restoringError = () => new Error(TOWER_RESTORING[localeOf(core.o.env, slot.stateDir)]);
+	/** The tab to show a person who asks for the tower: in the minute after a restart it may stand under other ids, or not be back yet. */
+	const tabToShow = async (l: Live): Promise<string> => {
+		if (now() >= core.n.recoverUntil) return l.record.tab;
+		const here = await core.hub.locate(l, true);
+		if (!here) throw restoringError();
+		return here.tab_id;
+	};
 	/** An ask that began before a Quit tower (`since`: how many there had been) makes no tower after it, and a server that stops makes none. */
 	const unlessQuit = (target: Workspace, since: number) => {
 		if (core.n.stopped) throw new Error("the sb server is stopping");
-		if ((core.quits.get(target.workspace_id) ?? 0) > since) throw new Error(`The tower of ${target.label} was closed while it was being opened`);
+		if ((core.quits.get(target.workspace_id)?.n ?? 0) > since) throw new Error(`The tower of ${target.label} was closed while it was being opened`);
 	};
 	const openFor = async (target: Workspace, hint: string | undefined, cwd: string | undefined, since: number, handedBy?: number, claim?: { pane: string; at: number }, view: boolean | "attended" = false): Promise<Ensured> => {
 		const ws = target.workspace_id;
@@ -275,8 +289,11 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 					if (own) (here = own, stranger = false);
 				}
 			}
+			// One that waits for a resident tower needs no tab: the resident is the workspace's tower until it leaves.
+			const resident = !here && !hint && !claim && l.state === "waiting" ? await residentOf(l) : undefined;
 			// The service moved while Herdr answered (the idle close, a look that followed its tab), or it ended: what was asked of the old record says nothing of the one that stands now.
 			if (l.stopped || services.get(ws) !== l || l.record !== record) return openFor(target, hint, cwd, since, handedBy, claim, view);
+			if (resident) return residing(target, resident);
 			if (here && !stranger) {
 				if (here.pane_id !== record.pane || here.tab_id !== record.tab) (await core.hub.follow(l, here), existing = await core.hub.settled(ws), unlessQuit(target, since));
 				if (!existing) throw new Error(`The tower of ${target.label} ended while its tab was found again`);
@@ -284,16 +301,20 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 				if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
 				return answer(existing, false);
 			}
+			// In the minute after a restart the service's own tab may still come back: a tab made now would be a second one, and a workspace that was renamed is no stranger's yet. The ask is answered with the tower and no
+			// pane (a person who asked to see it, with those words), and the look follows the tab or gives it up.
+			if (!here && !tabless(l) && restoring && !hint && !claim) {
+				if (view === true) throw restoringError();
+				return { ...answer(l, false), pane: "", tab: "" };
+			}
 			// No tab is no proof of whose workspace it is: an unseated service writes to it only while it still carries the label the service made (RVSEAT6-F006).
 			if (stranger || (!l.seated && target.label !== record.label)) {
 				await core.hub.lose(l, stranger ? "its workspace now holds another tab under the ids it made" : "its tab is gone", true);
 				existing = undefined;
 			} else if (!hint && !claim) {
-				// Its own tab is lost: the tower stands, and gets a tab again. Ended and made anew, it would turn the workspace's mains into chatters in between. In the minute after a restart the tab may still come back: a tab made
-				// now would be a second one, so the ask is answered with the tower and no pane, and the look follows the tab or gives it up.
-				if (!tabless(l) && restoring) return { ...answer(l, false), pane: "", tab: "" };
+				// Its own tab is lost: the tower stands, and gets a tab again. Ended and made anew, it would turn the workspace's mains into chatters in between.
 				if (!tabless(l)) await core.hub.untab(l, record);
-				const at = await core.hub.stow.open(ws, "ensure");
+				const at = (await core.hub.settled(ws)) && (await core.hub.stow.open(ws, "ensure"));
 				unlessQuit(target, since);
 				if (at) return (await Promise.race([at.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]), answer(at, false));
 				existing = undefined; // its workspace proved a stranger's: a tower is made anew
@@ -302,7 +323,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		// A resident tower of an older build keeps its workspace; it is the tower until it leaves.
 		const draft: Live = { record: { workspace: ws, label: target.label, id: towerId(slot, ws), name: towerName(slot, target.label), pane: "", tab: "", created: "", seq: 0 }, state: "registering", stopped: false, requests: new Map(), seated: false, epoch: 0 };
 		const resident = await residentOf(draft);
-		if (resident) return { id: resident.id, workspace: ws, label: target.label, opened: false, resident: true, live: true };
+		if (resident) return residing(target, resident);
 
 		// A leftover tower tab is reused: the tab with the pane marked `sb_role=tower`, else a bare one (the tower glyph, one pane, no agent, no marker). With a pane given, that pane is the
 		// standing pane: a resident tower of this build hands over the pane it runs in.
@@ -352,7 +373,7 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		const ws = target.workspace_id, view = viewerGate({ asked, attended: !core.o.unattended?.(), service: !existing ? "none" : tabless(existing) ? "tabless" : "tab" });
 		if (existing && !view) {
 			if (existing.state !== "waiting") await Promise.race([existing.starting, sleep(core.o.registerMs ?? REGISTER_WAIT_MS)]);
-			return answer(existing, false);
+			return { ...answer(existing, false), ...(asked === true ? { tab: await tabToShow(existing) } : {}) };
 		}
 		const dir = target.worktree?.checkout_path ?? cwd;
 		let record: ServiceRecord = existing?.record ?? { workspace: ws, label: target.label, id: towerId(slot, ws), name: towerName(slot, target.label), pane: "", tab: "", created: new Date(now()).toISOString(), seq: 0, ...(dir ? { cwd: dir } : {}) };
@@ -385,10 +406,19 @@ export function createTowerStart(core: TowersCore, closePane: ClosePane) {
 		const target = isSub(asked) ? parentOf(all, asked) : asked;
 		if (!target) throw new Error(`${asked.label} is a sub workspace with no open parent workspace, so it has no tower; open the parent workspace first`);
 		if (isHead(target) || headLive()?.record.workspace === target.workspace_id) throw new Error(`${target.label} is the head tower's workspace: it has no workspace tower, the head tower is its own`);
+		/** What is answered stands: an ask that a Quit tower or the end of the workspace overtook fails. */
+		const standing = async (got: Ensured) => {
+			const stands = got.resident || (await core.hub.settled(target.workspace_id));
+			unlessQuit(target, since);
+			if (!stands) throw new Error(`The tower of ${target.label} ended while it was being opened`);
+			return got;
+		};
+		await core.quits.get(target.workspace_id)?.over;
 		if (view === true) while (opening.has(target.workspace_id)) await opening.get(target.workspace_id); // an ordinary ensure in flight may return without a viewer
-		const pending = opening.get(target.workspace_id) ?? openFor(target, target === asked ? pane : undefined, cwd, since, pid, target === asked ? made : undefined, view ?? false).finally(() => opening.delete(target.workspace_id));
+		unlessQuit(target, since);
+		const pending = opening.get(target.workspace_id) ?? openFor(target, target === asked ? pane : undefined, cwd, since, pid, target === asked ? made : undefined, view ?? false).then(standing).finally(() => opening.delete(target.workspace_id));
 		opening.set(target.workspace_id, pending);
 		return pending;
 	};
-	return { residentOf, adopt, activate, answer, ensure, openHeadless };
+	return { residentOf, adopt, activate, answer, ensure, openHeadless, tabToShow };
 }

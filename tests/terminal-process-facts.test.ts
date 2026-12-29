@@ -94,7 +94,7 @@ test("stow keeps an unknown or empty foreground but reports malformed JSON as a 
 			return answers.shift()!();
 		},
 		api: async () => {}, log: { line(event, facts) { events.push(`${event}:${facts?.why ?? facts?.code}`); }, hide() {} },
-		now: () => 0, timers: { idleMs: 0 }, stateDir: root, list: () => [live], current: () => live, settled: async () => live, record: () => live,
+		now: () => 0, timers: { idleMs: 0 }, stateDir: root, list: () => [live], current: () => live, record: () => live,
 		place() { assert.fail("must not close"); }, head: () => false, ready: () => true, seated: () => true, recovering: () => false,
 		seat: async () => {}, hold: () => () => {}, headless: () => false, attended: () => true, status: () => undefined,
 		queued: () => 0, soon: () => false, cards: () => 0, prompt: () => ({ prompt: true, draft: false, parked: false }),

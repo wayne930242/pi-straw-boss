@@ -103,8 +103,8 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const retry = o.retryMs ?? RETRY_MS;
 	const services = new Map<string, Live>();
 	const opening = new Map<string, Promise<Ensured>>();
-	/** Every Quit tower, by workspace, numbered in the order they came (`n.quits`): an ask that began before one makes no tower after it. */
-	const quits = new Map<string, number>();
+	/** The last Quit tower of each workspace, numbered in the order they came (`n.quits`): an ask that began before it makes no tower after it, and one that comes after it waits until it is `over`. */
+	const quits = new Map<string, { n: number; over: Promise<unknown> }>();
 	const n = { activation: undefined as Promise<void> | undefined, loadedAll: false, stopped: false, quits: 0, recoverUntil: 0, events: undefined as (() => void) | undefined, republishTimer: undefined as ReturnType<typeof setTimeout> | undefined, republishSoon: () => {}, looking: Promise.resolve() };
 	const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
 	const digest = createDigest(run, now);
