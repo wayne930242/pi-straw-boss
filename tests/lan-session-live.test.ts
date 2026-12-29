@@ -18,7 +18,14 @@ import { type Hosted, startHosted } from "./gui-world.ts";
 const NAME = "weis-mbp", ADDRESS = "10.0.0.5", PEER = "10.0.0.23", ESC = "\x1b";
 const v4 = (address: string, prefix: number): InterfaceInfo => ({ address, netmask: "", family: "IPv4", mac: "02:00:00:00:00:00", internal: false, cidr: `${address}/${prefix}` });
 const seams = (): LanSeams => ({ interfaces: () => ({ en0: [v4(ADDRESS, 24)] }), bindAddress: () => "127.0.0.1", remoteOf: () => PEER, probe: async () => ADDRESS, localName: () => ({ name: NAME }), exclude: () => {}, bindWaitMs: 0, intervalMs: 600_000 });
-const free = () => new Promise<number>((done) => { const s = createNetServer().listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => done(port)); }); });
+/** A free port outside the ephemeral ranges (Linux 32768 to 60999, macOS 49152 to 65535): the system gives a port of those to any test that listens on 0 meanwhile. */
+const free = async (): Promise<number> => {
+	for (let tries = 0; tries < 100; tries++) {
+		const port = 20_000 + Math.floor(Math.random() * 12_000);
+		if (await new Promise<boolean>((done) => { const s = createNetServer().once("error", () => done(false)).listen(port, "127.0.0.1", () => s.close(() => done(true))); })) return port;
+	}
+	throw new Error("no free port below the ephemeral ranges in 100 tries");
+};
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const refused = (port: number) => new Promise<boolean>((done) => { const c = connect(port, "127.0.0.1"); c.once("connect", () => (c.destroy(), done(false))); c.once("error", () => done(true)); });
 
