@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Pane } from "../src/herdr.ts";
+import { writeMark } from "../src/workermark.ts";
 import { scriptReads, subagents, subagentsOfAll } from "../src/netdata.ts";
 
 test("an empty first lookup defers the reading; ties follow reading order, not lookup order", t => {
@@ -31,6 +32,23 @@ test("an empty first lookup defers the reading; ties follow reading order, not l
 	for (const p of [first, twin, outside]) assert.deepEqual(children(p).map(r => r.id), [p === outside ? "other" : "current"]);
 	assert.deepEqual(subagents(first, all, now, 1).map(r => r.id), ["current"]);
 	assert.deepEqual(subagents(next, all, now, 1).map(r => r.id), ["tied"]);
+});
+
+test("RD3-F003: a worker Herdr reopened after a clean stop runs, as its pane says; one whose own end is recorded is done", t => {
+	const root = mkdtempSync(join(tmpdir(), "child-reopened-")), dir = join(root, "artifacts", "main"), now = Date.now(), file = join(root, "time_kid.jsonl");
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	for (const folder of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(dir, folder), { recursive: true });
+	writeFileSync(join(dir, "subagent-scripts", "w-kid.sh"), `#!/bin/bash\n# Session: ${file}\nPI_SUBAGENT_ID='kid' PI_SUBAGENT_SESSION='${file}'`);
+	const main: Pane = { pane_id: "p1", workspace_id: "w", tab_id: "t", agent: "pi", agent_session: { value: join(root, "time_main.jsonl") } }, kid = { ...main, pane_id: "p2", agent_status: "working", agent_session: { value: file } };
+	const row = (latestEvent: string, all: Pane[]) => {
+		writeFileSync(join(dir, "subagent-activity", "kid.json"), JSON.stringify({ phase: "done", latestEvent }));
+		return subagents(main, all, now).map(r => [r.mark, !!r.ended]);
+	};
+	assert.deepEqual(row("session_shutdown", [main, kid]), [["working", false]]);
+	assert.deepEqual(row("agent_end", [main, kid]), [["done", true]]);
+	assert.deepEqual(row("session_shutdown", [main]), [["done", true]]);
+	writeMark(file, { run: "kid", launcher: "main", pane: "p2", terminal: "t", at: "t", main: true });
+	assert.deepEqual(row("session_shutdown", [main, kid]), [["done", true]], "RD3-F006: the boss made it a main");
 });
 
 test("coordination selects current launches and orders the original rows, without observation dependencies", async () => {

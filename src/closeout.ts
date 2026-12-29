@@ -100,7 +100,7 @@ export function createCloseout(d: CloseoutDeps) {
 		const runs: (CloseoutRun & { stop: Stop; launcher: string })[] = await Promise.all(open.map(async (x) => {
 			const r = x.run, own = x.panes.find((p) => p.shape === "script"), item = d.itemOf(todos, r.id), subject = todos?.find((t) => t.uid === item || t.runs?.includes(r.id))?.subject, cwd = sessionFacts(r.session).cwd;
 			const worktree = cwd ? await git(cwd, ["rev-parse", "--show-toplevel"]) : undefined, branch = worktree ? await git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]) : undefined;
-			const stop = stopFor(x.verdict.state, Boolean(own)), pane = stop === "close-pane" ? (own?.pane ?? x.verdict.adopt) : x.panes[0]?.pane;
+			const stop = stopFor(x.verdict.state, Boolean(own ?? x.verdict.adopt)), pane = stop === "close-pane" ? (own?.pane ?? x.verdict.adopt) : x.panes[0]?.pane;
 			return { id: r.id, name: r.name, ...(r.agent ? { agent: r.agent } : {}), ...(item ? { item } : {}), ...(subject ? { subject } : {}), session: r.session, ...(cwd ? { cwd } : {}), ...(worktree ? { worktree } : {}), ...(branch ? { branch } : {}), ...(r.autoExit ? {} : { autoExit: false as const }), state: x.verdict.state, ...(pane ? { pane } : {}), stop, launcher: r.launcher };
 		}));
 		if (!d.active()) return "none";
