@@ -269,6 +269,118 @@ test("the error card says what happened and goes on once; one that did not go ca
 	assert.equal(w.cls("ade-error").length, 0);
 });
 
+// An agent that stopped (the boss, 12/29: 「這個「停住了」，好像我也不知道怎麼處理，反而一直佔用那個位置」).
+const MINUTE = 60_000, halt = (key: string, ago: number, more: object = {}) => ({ id: key, key, name: `${key}-name`, role: "main", mark: "idle", control: true, subs: [], rest: { why: "stopped", end: Date.now() - ago * MINUTE - 1000, n: 5 }, ...more });
+const standing = (u: object) => ({ bases: [{ id: "w1", label: "w1", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [u] }] }] }) as unknown as Net;
+const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, subject: `task ${i + 1}`, status: "pending" }));
+function halted(reply: { ok: boolean; status: number; body: Record<string, unknown> } | Error = { ok: true, status: 200, body: {} }) {
+	mode("ade");
+	localStorage.removeItem("sb.ade.stops");
+	const w = log([says("a", "Which of the two do you want?")]), ask = new El("div"), home = new El("div"), posts: [string, string, Record<string, unknown>][] = [];
+	new El("div").append(ask, home);
+	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: (key: string) => async (action: string, body: Record<string, unknown>) => { posts.push([key, action, body]); if (reply instanceof Error) throw reply; return reply; }, retry: async () => "went", terminal() {} } as never);
+	const update = (u: { key: string }, more: object = {}) => tail.update({ net: standing(u), key: u.key, u, live: true, ready: true, control: true, todos: five, ...more } as never);
+	const cards = () => w.cls("ade-halt"), button = (say: string) => cards().flatMap((c) => c.find((el) => el.tag === "button" && el.textContent === say))[0];
+	return { ...w, posts, update, cards, button };
+}
+
+test("an agent that stopped says so at the end of its conversation: since when, what it can go on with, that he can answer below, and two buttons", () => {
+	const w = halted(), u = halt("h1", 14);
+	w.update(u);
+	const [card, ...more] = w.cards(), texts = (tag: string) => card!.find((el) => el.tag === tag).map((el) => el.textContent);
+	assert.equal(more.length, 0);
+	assert.deepEqual([texts("h3"), card!.querySelector(".ade-ico")!.dataset.icon], [[m.ade_why_stopped()], "stopped"]);
+	assert.ok(texts("p")[0]!.includes(m.ade_minutes({ n: "14" })), texts("p")[0]);
+	assert.deepEqual(texts("li"), ["task 1", "task 2", "task 3", m.ade_why_more({ n: "2" })]);
+	assert.equal(texts("p").includes(m.ade_stop_reply()), true);
+	assert.deepEqual(texts("button"), [m.ade_why_go(), m.tb_ok()]);
+	const go = w.button(m.ade_why_go());
+	w.update(u);
+	assert.equal(w.button(m.ade_why_go()), go, "a snapshot leaves the button he is on");
+	mode("dashboard");
+	w.update(u);
+	assert.equal(w.cards().length, 0);
+});
+
+test("the card of a stop waits its five minutes, and stands behind a question, a card for him, an error, and work", () => {
+	const w = halted(), u = halt("h2", 14);
+	w.update(halt("h2", 4));
+	assert.equal(w.cards().length, 0, "it has just stopped");
+	for (const [more, state] of [[{ mark: "working" }, {}], [{ mark: "waiting", pending: { callId: "c", tool: "ask_user_question" } }, {}], [{}, { fault: says("e", "", { stop: "error", error: "529" }) }]] as const) {
+		w.update({ ...u, ...more }, state);
+		assert.equal(w.cards().length, 0, JSON.stringify(more));
+	}
+	const asked = standing(u);
+	w.update(u, { net: { bases: [...asked.bases, ...net(wait("W1", "h2")).bases.map((b) => ({ ...b, id: "w2", outposts: [] }))] } });
+	assert.deepEqual([w.cards().length, w.cls("wait-card").length], [0, 1]);
+	w.update(u);
+	assert.equal(w.cards().length, 1);
+});
+
+test("請它接著做 on the card sends what the facts send, to the one that stopped, once; a refusal is said in words and can be tried again", async () => {
+	const w = halted(), kid = halt("k1", 22, { role: "subagent" }), top = halt("h3", 0, { rest: { why: "wait", who: "k1-name", key: "k1" }, subs: [kid] });
+	w.update(top);
+	assert.ok(w.cards()[0]!.textContent.includes("k1-name"));
+	assert.equal(w.cards()[0]!.textContent.includes(m.ade_stop_reply()), false, "his message box is not that one's");
+	assert.equal(w.cards()[0]!.find((el) => el.tag === "li").length, 0, "the todos here are not that one's");
+	const go = m.ade_why_go_kid({ name: "k1-name" });
+	w.button(go)!.click(), w.button(go)!.click();
+	await settle();
+	assert.deepEqual(w.posts, [["k1", "input", { text: "請接著做", as: "send", clean: true, confirmed: false }]]);
+	assert.equal(w.button(go)!.disabled, true);
+	const no = halted({ ok: false, status: 409, body: { error: "draft" } }), u = halt("h4", 9);
+	no.update(u);
+	no.button(m.ade_why_go())!.click();
+	await settle();
+	assert.deepEqual([no.cards()[0]!.textContent.includes(m.cmd_draft()), no.button(m.ade_why_go())!.disabled], [true, false]);
+	const lost = halted(new Error("gone")), v = halt("h5", 9);
+	lost.update(v);
+	lost.button(m.ade_why_go())!.click();
+	await settle();
+	assert.deepEqual([lost.cards()[0]!.textContent.includes(m.unsure()), lost.button(m.ade_why_go())!.disabled], [true, true]);
+	lost.update(halt("h6", 9), { live: false });
+	assert.equal(lost.button(m.ade_why_go())!.disabled, true);
+});
+
+test("知道了 takes the card away for this stop alone, tells the page, sends nothing, and leaves what another tab noted", () => {
+	const w = halted(), u = halt("h7", 14), told: string[] = [], was = document.dispatchEvent;
+	document.dispatchEvent = ((e: Event) => (told.push(e.type), true)) as never;
+	try {
+		w.update(u);
+		localStorage.setItem("sb.ade.stops", "other/1 h7/5"); // another tab, and an earlier stop of this one
+		w.button(m.tb_ok())!.click();
+	} finally {
+		document.dispatchEvent = was;
+	}
+	assert.deepEqual([w.cards().length, w.posts, told], [0, [], ["sb-seen"]]);
+	assert.equal(localStorage.getItem("sb.ade.stops"), `other/1 h7/${u.rest.end}`);
+	w.update(u);
+	assert.equal(w.cards().length, 0);
+	w.update({ ...u, rest: { ...u.rest, end: u.rest.end + 6 * MINUTE } });
+	assert.equal(w.cards().length, 1, "the next stop is a new one");
+});
+
+test("the card of a stop comes, and counts its minutes, by the page's own timer", () => {
+	const timers = new Map<number, { fn(): void; ms: number }>(), was = [globalThis.setTimeout, globalThis.clearTimeout, Date.now] as const;
+	let at = Date.now(), n = 0;
+	const u = halt("h8", 4), fire = () => { for (const [id, t] of [...timers]) (timers.delete(id), (at += t.ms), t.fn()); };
+	try {
+		const w = halted();
+		Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => (timers.set(++n, { fn, ms }), n), clearTimeout: (id: number) => void timers.delete(id) });
+		Date.now = () => at;
+		w.update(u), w.update(u);
+		assert.deepEqual([w.cards().length, timers.size], [0, 1]);
+		fire();
+		assert.deepEqual([w.cards().length, timers.size], [1, 1]);
+		const go = w.button(m.ade_why_go());
+		fire();
+		assert.ok(w.cards()[0]!.textContent.includes(m.ade_minutes({ n: "6" })));
+		assert.equal(w.button(m.ade_why_go()), go, "a minute that passes changes the words alone");
+	} finally {
+		[globalThis.setTimeout, globalThis.clearTimeout, Date.now] = was as never;
+	}
+});
+
 test("what the end of the log tells the view: the newest answer, and that a compaction came after it", () => {
 	const w = log([says("a", "x")]);
 	assert.deepEqual([w.chat.last().answer?.id, w.chat.last().compacted], ["a", false]);
