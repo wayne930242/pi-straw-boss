@@ -60,7 +60,7 @@ function world(t: TestContext) {
 			return result;
 		};
 		return {
-			pi, events, notices, messages, entries, commands, fire, aborted: () => aborted,
+			pi, ctx, events, notices, messages, entries, commands, fire, aborted: () => aborted,
 			start: () => fire("session_start"),
 			resolved: (data: object) => events.emit("pi-layers:resolved", { cwd, ...data }),
 			async list() { await commands.find(c => c.name === "ttsr")!.handler!("", ctx); return notices.at(-1)!; },
@@ -103,7 +103,7 @@ test("role lists in flow and block form select the same children with quotes, co
 test("a malformed, empty or hidden agents field warns without turning a guard off for any role", async t => {
 	const w = world(t);
 	const cases = [
-		"agents: []", "agents:", "agents: worker", "agents: [worker, 1]", "agents: [worker", "agents: ['']",
+		"agents: []", "agents:", "agents: reviewer", "agents: reviewer, worker", "agents: [worker, 1]", "agents: [worker", "agents: ['']",
 		"agents:\n  - reviewer\n  - false", "agents: [worker]\nagents: [reviewer]", "agents:\n  role: worker",
 		'junk\nagents: [reviewer]', 'description: "open\nagents: [reviewer]', 'description: Use this: always\nagents: [reviewer]',
 	];
@@ -119,6 +119,46 @@ test("a malformed, empty or hidden agents field warns without turning a guard of
 			assert.ok(blocked?.reason.includes(`<rule name="guard${i}" blocking>`), fields);
 		}
 	}
+});
+
+test("a bad quoted scope or glob in a project file leaves the user's guard and /ttsr working", async t => {
+	const w = world(t);
+	w.rule(w.local, "bad-scope", String.raw`scope: tool:bash, "tool:write(*.\d)"`);
+	w.rule(w.local, "bad-glob", String.raw`globs: *.ts, "*.\d"`);
+	w.rule(w.user, "guard");
+	const s = w.session();
+	await s.start();
+	assert.match((await s.tool())!.reason, /<rule name="guard" blocking>/);
+	const list = await s.list();
+	assert.match(list, /TTSR rules: 1/);
+	for (const name of ["bad-scope", "bad-glob"]) {
+		assert.ok(list.includes(`${name}.md:`));
+		assert.ok(s.notices[0]!.includes(`${name}.md:`));
+	}
+});
+
+test("/ttsr still reports a load failure if session history cannot be read", async t => {
+	const w = world(t);
+	w.rule(w.user, "guard");
+	const s = w.session();
+	s.ctx.sessionManager.getBranch = () => { throw new Error("history missing"); };
+	await s.start();
+	assert.match(await s.list(), /Problems:[\s\S]*history missing/);
+	assert.equal((await s.tool())?.block, true);
+});
+
+test("trusted rule folders follow links but visit each real directory only once", async t => {
+	const w = world(t), linked = join(w.root, "linked");
+	w.rule(linked, "guard");
+	w.rule(linked, "report-once", "interruptMode: oops");
+	mkdirSync(w.checkout, { recursive: true });
+	symlinkSync(linked, join(w.checkout, "forward"), "junction");
+	symlinkSync(w.checkout, join(linked, "back"), "junction");
+	const s = w.session();
+	s.resolved({ ruleDirs: [w.checkout] });
+	await s.start();
+	assert.equal((await s.tool())?.block, true);
+	assert.equal((await s.list()).match(/report-once:/g)?.length, 1);
 });
 
 test("the role catalog includes user and package roles; a misspelling warns even in another role", async t => {

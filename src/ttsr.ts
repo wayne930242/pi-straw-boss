@@ -25,8 +25,8 @@ export function registerTtsr(pi: ExtensionAPI): void {
 			pi.on("session_shutdown", pi.events.on("sb:ttsr:status", reply => { if (typeof reply === "function") reply(reason); }));
 			return;
 		}
-		if (view?.cwd !== ctx.cwd) pi.events.emit("pi-layers:query", {});
 		refresh = watch(pi, ctx, view);
+		if (view?.cwd !== ctx.cwd) pi.events.emit("pi-layers:query", {});
 	});
 }
 
@@ -39,19 +39,20 @@ function watch(pi: ExtensionAPI, ctx: ExtensionContext, view?: LayerView) {
 	const toolReminders = new Map<string, Rule[]>();
 	const discardedTimestamps = new Set<number>();
 
+	const historyProblems: string[] = [];
 	function load(layers?: LayerView) {
-		const discovered = discoverRules(pi, ctx.cwd, layers);
-		// A later layer resolution replaces the watch list, not the turn counter or injection history.
-		manager.rules = discovered.rules;
-		const fresh = discovered.warnings.filter(problem => !warnings.includes(problem));
-		warnings = discovered.warnings;
+		const problems = [...historyProblems];
+		try {
+			const discovered = discoverRules(pi, ctx.cwd, layers);
+			// A later layer resolution replaces the watch list, not the turn counter or injection history.
+			manager.rules = discovered.rules;
+			problems.push(...discovered.warnings);
+		} catch (error) {
+			problems.push(`Could not load rules: ${(error as Error).message}`);
+		}
+		const fresh = problems.filter(problem => !warnings.includes(problem));
+		warnings = problems;
 		if (fresh.length > 0) ctx.ui.notify(`TTSR rule problems:\n${fresh.join("\n")}`, "warning");
-	}
-	load(view);
-	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE) continue;
-		const names = (entry.data as { rules?: unknown })?.rules;
-		if (Array.isArray(names)) manager.restore(names.filter((name): name is string => typeof name === "string"));
 	}
 
 	pi.on("turn_start", () => {
@@ -176,5 +177,16 @@ function watch(pi: ExtensionAPI, ctx: ExtensionContext, view?: LayerView) {
 			);
 		},
 	});
+	// Register the watchers and /ttsr before reading any files or history so a load failure remains visible.
+	try {
+		for (const entry of ctx.sessionManager.getBranch()) {
+			if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE) continue;
+			const names = (entry.data as { rules?: unknown })?.rules;
+			if (Array.isArray(names)) manager.restore(names.filter((name): name is string => typeof name === "string"));
+		}
+	} catch (error) {
+		historyProblems.push(`Could not restore rule history: ${(error as Error).message}`);
+	}
+	load(view);
 	return (layers: LayerView) => { if (layers.cwd === ctx.cwd) load(layers); };
 }
