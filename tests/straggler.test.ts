@@ -19,6 +19,10 @@ test("each row of the table, from its facts", () => {
 	assert.equal(state({ activityMs: NOW - 25 * 3600_000, sessionMs: NOW - 25 * 3600_000 }), "stale");
 	assert.equal(state({ laterRun: true }), "superseded");
 	assert.equal(state({ exit: "done" }), "reported");
+	assert.equal(state({ taken: true, normalEnd: true, exit: "done" }), "taken", "the boss made it a main: told, unlike a wrap-up");
+	assert.equal(state({ taken: true, handled: "offered" }), "taken");
+	assert.equal(state({ taken: true, handled: "skipped" }), "handled");
+	assert.equal(state({ taken: true, ended: "own" }), "ended");
 	assert.equal(state({ panes: [{ pane: "w:p1", shape: "script", status: "working" }], interactive: true }), "running");
 	assert.equal(state({ panes: [{ pane: "w:p1", shape: "script", status: "idle" }] }), "running", "a non-interactive run in its own script is running whatever Herdr says");
 	assert.equal(state({ activityMs: NOW - 10_000 }), "running");

@@ -320,11 +320,88 @@ test("a reopened worker the boss made a main, or one closed with its main, is no
 	t.after(w.close);
 	r.mark();
 	assert.deepEqual((await look.survey())?.map((x) => [x.verdict.state, x.verdict.adopt]), [["running", "wA:p9"]], "a close-out closes its pane");
+	await look.start();
 	r.mark({ main: true });
 	r.answers("hello boss");
+	await look.poll();
+	assert.equal(w.sent.length, 2, "RC-F005: its main waits for no report that cannot come");
+	assert.match(w.sent[1]!.text, /^The boss made a worker of yours a main of its own[^\n]*\n- builder \(run k4, pane wA:p9\): its work so far stands in its session file \S+k4-\S+\.jsonl$/);
+	assert.doesNotMatch(w.sent[1]!.text, /subagent_resume/);
+	assert.equal(readRecord(r.main).runs.k4?.state, "skipped");
+	assert.match(readRecord(r.main).runs.k4!.why!, /the boss made it a main/);
+	w.clock.advance(MIN);
+	await look.poll();
 	await w.make(r.main).start();
-	assert.deepEqual(w.sent, []);
+	assert.equal(w.sent.length, 2, "once");
+	assert.equal(look.open(), 0);
 	assert.equal(w.herdr.closed.length, 0);
+});
+
+test("RC-F005: an offered worker the boss takes is told too, and its pane is no longer the rescue's to close", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0026", "k6"), look = w.make(r.main);
+	t.after(w.close);
+	r.mark();
+	r.calls();
+	r.pane.agent_status = "idle";
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(readRecord(r.main).runs.k6?.state, "offered");
+	r.mark({ main: true });
+	const rescue = createRescue({ run: w.herdr.runFor("wA:p1"), now: w.clock.now, stateDir: w.state, file: () => r.main, sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {}, windows: false });
+	assert.equal((await rescue.call({ sessionPath: r.session }))?.block, true);
+	assert.deepEqual(w.herdr.closed, []);
+	await look.poll();
+	assert.match(w.sent.at(-1)!.text, /^The boss made a worker of yours a main/);
+	assert.equal(readRecord(r.main).runs.k6?.state, "skipped");
+});
+
+test("RC-F006: a session the boss once made a main is offered like any other when a later run of it stops unseen", async (t) => {
+	const w = world(), main = w.mainFile("aaaa0027"), r = w.run("aaaa0027", "k7", "builder"), look = w.make(main);
+	t.after(w.close);
+	writeMark(r.session, { run: "k0", launcher: "aaaa0027", pane: "wA:p2", terminal: "t0", at: "t", main: true });
+	await look.start();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.match(w.sent[0]!.text, /subagent_resume \{/);
+	assert.equal(readRecord(main).runs.k7?.state, "offered");
+});
+
+/** The activity file of a run, as Maestro leaves it. */
+const activity = (w: ReturnType<typeof world>, launcher: string, id: string, a: object) => writeFileSync(join(w.dir, "artifacts", launcher, "subagent-activity", `${id}.json`), JSON.stringify({ version: 1, runningChildId: id, updatedAt: w.clock.now() - 5000, ...a }));
+
+test("RC-F001: the launcher watches a worker the restart shut down seconds ago, and still offers one whose pane is gone", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0028", "k8"), look = w.make(r.main);
+	t.after(w.close);
+	w.run("aaaa0028", "k9", "gone");
+	for (const id of ["k8", "k9"]) activity(w, "aaaa0028", id, { phase: "done", latestEvent: "session_shutdown" });
+	await look.start();
+	assert.match(w.sent[0]!.text, /^Still running[^\n]*: builder \(pane wA:p9\)\.$/);
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.match(w.sent[1]!.text, /- gone .*its pi is gone/);
+});
+
+test("RC-F002: a run whose child starts slowly still gets its terminal noted; one that never starts is asked for ten minutes only", async (t) => {
+	const w = world(), main = w.mainFile("aaaa0029"), kids = ["slow", "never"].map((id) => ({ id, name: id, sessionFile: w.run("aaaa0029", id, id, { surface: id === "slow" ? "wA:p9" : "wA:p8" }).session }));
+	t.after(w.close);
+	const act = (id: string) => join(w.dir, "artifacts", "aaaa0029", "subagent-activity", `${id}.json`);
+	for (const k of kids) rmSync(act(k.id));
+	Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { terminal_id: "t-first", agent_session: { value: kids[0]!.sessionFile } });
+	const look = w.make(main, { children: () => kids });
+	await look.start();
+	for (let i = 0; i < 3; i++) (w.clock.advance(15_000), await look.poll());
+	assert.equal(readRecord(main).notes.slow, undefined);
+	activity(w, "aaaa0029", "slow", { phase: "active", latestEvent: "session_start" });
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.deepEqual(readRecord(main).notes.slow, { pane: "wA:p9", terminal: "t-first" });
+	w.clock.advance(10 * MIN);
+	await look.poll();
+	const lists = w.herdr.commands("pane", "list").length;
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.herdr.commands("pane", "list").length, lists, "no look for it any more");
 });
 
 test("a watched worker outlives a day: its activity file moves no more", async (t) => {
