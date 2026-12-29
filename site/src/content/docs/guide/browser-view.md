@@ -163,7 +163,7 @@ Each device picks its view on the settings page: Auto, Standard, Geek, Raven Kee
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
-- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there each state has its own colour, and it is light or dark as your device's own appearance is.
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there it has a few brush strokes, for the states, the agent you look at, a card that waits for your answer and the ring round the count. Each state has its own colour, and it is light or dark as your device's own appearance is.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -187,7 +187,7 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 - Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
 - **Stopped** means that an agent has work it could go on with and nothing will wake it. Open its conversation: a card stands at the end. If it asked you something, answer below it; otherwise press **Ask it to go on**. **Got it** takes the agent out of **Needs you** until it next stops, in this browser only.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
-- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself. One where nothing runs has a cross: press it to close the terminal at once. **Close N idle** closes all such terminals of a project. A text typed there and not sent is lost. A terminal where something runs, also in the background, has no cross, and none is offered on Windows.
 - Right-click a row, press and hold it on a touch screen, or press the menu key (or Shift+F10) on it, for what you can do to it: open its conversation, terminal or details, copy its name, unfold it, or end it. Shift with a right click gives the browser's own menu.
 
 On a phone, what you press most is in a bar at the bottom:

@@ -798,6 +798,18 @@ The line sits in the main's capacity file (`line`, with the time it last changed
 
 </details>
 
+#### Finding finished work
+
+A local main or tower can search by ticket or phrase with `find_past`, for example `{"query":"MP-721 checkout","kinds":["todo","wrap"]}`.
+The same search runs from a shell with `sb past MP-721 checkout`.
+It reads completed todos, accepted wrap summaries, imported answers, global and project `MEMORY.md` files and the old daily notes, not the chat history.
+A search returns five matches by default and at most 2 KB in all. Dates are local. `MEMORY.md` entries have no date, so a `days` filter leaves them out. A `[weak]` result matches only part of the query.
+A teammate's turn cannot run it.
+
+The primary server saves finished work even if a main closed while the server was down.
+For older work and answers, run `sb past fill --dry-run` to count what the remaining main sessions contain, then `sb past fill` to import it.
+An interrupted import can run again without duplicating entries ([storage and search](specs/2026-12-29-past.md)).
+
 #### `boss_snooze({ why, for?, watch?, todo? })`
 
 `boss_snooze({ why, for?, watch?, todo? })` snoozes the stale reminder (below, [Device capacity](#device-capacity)); it was `board_set { snooze }` until 0.134.0, when `board_set` went: a main no longer writes, overrides, or clears its line by hand, since its todo list says what it does and the line leaves with its capacity file at quit.
@@ -3640,7 +3652,7 @@ A finished subagent's **Dismiss** takes its own row under its words, so its stat
 
 #### View: Auto, Standard, Geek, Raven Keep
 
-View: Auto, Standard, Geek, Raven Keep, Storybook, Quiet (per device, with a default from the server). The settings page's This device group has a six-word control (Auto, Standard, Geek, Raven Keep, Storybook, Quiet; Raven Keep and Storybook are described in the next entries), kept in this browser's `localStorage` (`sb.view`). ADE keeps a view of its own (`sb.view.ade`), which starts as Quiet, or Geek when the system asks for more contrast; the control changes the view of the mode you came from and names it (from Zen, Dashboard's). `gui/view.ts` reads them first thing and sets `data-view` on `<html>` (and the browser's `theme-color`) before anything is drawn. Zen is no view but a mode that the header's mode switch enters from any of them (the entry after Storybook). **Standard** is the palette above. **Quiet** (低調) is flat and still: two dark grounds, two greys for words, and one colour, only on what waits for you or stopped on an error. In ADE it gives each state a colour of its own, puts the list on a ground of its own, and is light from 06:00 to 17:59 by the device's clock.
+View: Auto, Standard, Geek, Raven Keep, Storybook, Quiet (per device, with a default from the server). The settings page's This device group has a six-word control (Auto, Standard, Geek, Raven Keep, Storybook, Quiet; Raven Keep and Storybook are described in the next entries), kept in this browser's `localStorage` (`sb.view`). ADE keeps a view of its own (`sb.view.ade`), which starts as Quiet, or Geek when the system asks for more contrast; the control changes the view of the mode you came from and names it (from Zen, Dashboard's). `gui/view.ts` reads them first thing and sets `data-view` on `<html>` (and the browser's `theme-color`) before anything is drawn. Zen is no view but a mode that the header's mode switch enters from any of them (the entry after Storybook). **Standard** is the palette above. **Quiet** (淡墨) is flat and still on the Dashboard: two dark grounds, two greys for words, and one colour, only on what waits for you or stopped on an error. In ADE it gives each state a colour of its own, puts the list on a ground of its own, and is light from 06:00 to 17:59 by the device's clock.
 
 <details>
 <summary>Details</summary>
@@ -3653,7 +3665,7 @@ Going back to an older build and then forward again: the older server reads a va
 
 The server writes it into every page it serves as `<meta name="sb-view" content="auto|standard|geek|raven|storybook|quiet">`, so a device that follows the server paints the default on its first frame (no flash, and nothing to set in the desk window or an installed app), puts `view` in each stream's `hello`, and sends a `view` event to the open streams when it changes, so an open page switches at once with no reload (a stream that missed the event hears it in the hello of its reconnect). A device on Auto follows it, labelled **Follow server (Geek)** on the settings page; a device that chose Standard or Geek keeps its choice, and the default is never stored on a device.
 
-With the default on `auto` each device is back to its own screen's contrast preference. `gui.json` carries the default as an optional `view` (`standard`, `geek`, `raven`, `storybook`, or `quiet`, never `zen`; absent for `auto`) for a shell that paints its window before the page loads. Under `forced-colors` the system's colours take over and the state shapes get an outline; the QR code and the terminal keep their own colours. `calm.ts` runs no timer in Geek or Quiet.
+With the default on `auto` each device is back to its own screen's contrast preference. `gui.json` carries the default as an optional `view` (`standard`, `geek`, `raven`, `storybook`, or `quiet`, never `zen`; absent for `auto`) for a shell that paints its window before the page loads. Under `forced-colors` the system's colours take over and the state shapes get an outline; the QR code and the terminal keep their own colours. `calm.ts` runs no timer in Geek or Quiet, except in ADE.
 
 </details>
 
@@ -3708,7 +3720,7 @@ The list and what stands around the conversation are a chunk of their own (`gui/
 
 **The conversation.** ADE has no map, so it goes to the agent you were on last on this device, else to the first that waits for you. A question is at the end of its conversation, and no dialog comes over it; only a folder to trust still asks in one. **Terminal** opens the terminal under the conversation (on a phone, in its place) and closes it again. **Details** is the dossier as a sheet, with the agent's Quit; a document an agent shows waits there instead of opening by itself. Escape closes the sheet, and never leaves the agent. On a phone every panel is one kind of sheet (`gui/psheet.ts`): it comes up from the bar at the bottom and never covers it, and a swipe down on its grabber, its header or content that is not scrolled closes it; there is no swipe to the right or left. A sheet that holds a question or a terminal step, or a form you have typed in, is put aside to one line under the header instead, also by Back and by a press beside it, and nothing is answered, dismissed or lost. Turning the phone leaves what is open as it is.
 
-**Plain terminals.** A pane in a project that runs no agent, such as a dev server, is at the end of its project (`src/plainpanes.ts`), on this computer's page and on your paired devices, never in an operate session. Opening one shows its screen live. Nothing can be typed into it from a page: the server refuses keys with 403 `view_only`.
+**Plain terminals.** A pane in a project that runs no agent, such as a dev server, is at the end of its project (`src/plainpanes.ts`), on this computer's page and on your paired devices, never in an operate session. Opening one shows its screen live. Nothing can be typed into it from a page: the server refuses keys with 403 `view_only`. A terminal where nothing runs has a cross at the end of its row, and *Close* in its menu: one press closes it, with no question. **Close N idle** (`關閉 N 個空白的`) closes all of a project's, from the line of its terminals or the project's menu. Nothing runs when no other process has the terminal, in front, in the background, stopped or disowned, except the prompt's own helpers, and the shell waits at its prompt (`src/shellidle.ts`); a text you typed and did not send looks the same, and so does a question a sourced script asks with `select`, `vared`, or `read -e`. While a page listens, one process reads all terminals at each reading of the net. The page posts `close/plain {ids}`, and the server reads each terminal again right before it closes it (`src/plainclose.ts`): one where something has started stays open and its row says what runs. The last pane of a project stays too, since Herdr would close the workspace with it. What cannot be read is not offered, and on Windows nothing is.
 
 **Its place.** ADE keeps its own address while the page is open: the switch brings Dashboard back to where you left it, and ADE to its agent. The agent and the folds are kept in this browser's `localStorage` (`sb.ade.agent`, `sb.ade.folds`).
 

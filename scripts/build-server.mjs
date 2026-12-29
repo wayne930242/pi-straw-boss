@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const forbidden = (path) => FORBIDDEN.some((name) => path === name || path.startsWith(`${name}/`));
 
 /** Builds the entries and checks the bundle; resolves with esbuild's metafile, rejects with the inputs that import a forbidden package. */
-export async function buildServer({ root = join(here, ".."), entries = { main: "src/server/main.ts", cli: "src/server/cli.ts" }, outdir = join(root, "dist", "server") } = {}) {
+export async function buildServer({ root = join(here, ".."), entries = { main: "src/server/main.ts", cli: "src/server/cli.ts", pastindex: "src/past/pastindex.ts" }, outdir = join(root, "dist", "server") } = {}) {
 	rmSync(outdir, { recursive: true, force: true });
 	const result = await build({
 		absWorkingDir: root, entryPoints: entries, outdir, entryNames: "[name]", chunkNames: "chunk-[hash]", outExtension: { ".js": ".mjs" },

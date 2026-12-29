@@ -6,6 +6,8 @@ import { after, test } from "node:test";
 import { parseArgs, run, UsageError } from "../src/server/cli.ts";
 import { askBounded, ATTEMPTS, OLD_SERVER_TEXT, type PaneClosed, type PaneDeps, serverLacksBounded } from "../src/server/panecli.ts";
 import type { Proc, Ref } from "../src/procs/table.ts";
+import { fixture } from "./core-contract.ts";
+import { fakeCore } from "./fake-core.ts";
 
 // `cli.mjs pane close` (docs/how-it-works.md#a-checked-pane-close; troubleshoot kit §4): a close the deadpane.ts table allows (or the boss's --force), looked for in Herdr's list and tried again on the same
 // target only, then the kill sequence for what the pane left, one verified pid at a time, and `left` for what survives. Herdr and the process table are fakes: nothing here closes a pane or signals a process of the machine.
@@ -93,6 +95,26 @@ const noClose = (w: ReturnType<typeof world>) => assert.ok(!w.calls.some((c) => 
 test("cli: pane close takes the pane after the word, an optional --checkout and --force", () => {
 	assert.deepEqual(parseArgs(["pane", "close", "w9:p2AZ", "--checkout", "/wt", "--force"]).flags, { pane: "w9:p2AZ", checkout: "/wt", force: true });
 	for (const bad of [["pane"], ["pane", "close"], ["pane", "open", "w9:p2AZ"], ["pane", "close", "--checkout", "/wt"], ["pane", "close", "w9:p2AZ", "w9:p3"], ["pane", "close", "w9:p2AZ", "--owner", "x"]]) assert.throws(() => parseArgs(bad), UsageError, bad.join(" "));
+});
+
+for (const how of ["hidden main", "force outside", "pi started"]) test(`cli: keep the last Herdr pane until a core view opens: ${how}`, async t => {
+	const f = await fixture(t, fakeCore), w = world(), force = how === "force outside";
+	await f.core.request({ op: "open", id: "m1", key: "m1", argv: ["pi"], cwd: f.cwd, labels: { group: "wA" }, on_loss: "restore" });
+	const target = f.h.addPane("wA:p9", "wA:t1", "shell"); target.tokens.sb_role = "main";
+	w.herdr = f.host(force ? undefined : "core:m1").run;
+	w.pane.readProcesses = async () => w.info(0);
+	if (how === "pi started") f.h.onRun = () => { target.agent = "pi"; };
+	const env = force ? outside() : { ...outside(), SBCORE_ID: "m1", SBCORE_HOME: f.cwd };
+	const answer = await close(w, force ? [target.pane_id, "--force"] : [target.pane_id], env);
+	const actions = f.h.calls.filter(c => c[0] === "pane" && ["run", "close"].includes(c[1]!)).map(c => c[1]);
+	if (how === "pi started") {
+		assert.deepEqual(actions, ["run"]); assert.match(answer.err + answer.out, /runs pi/);
+		assert.ok(f.h.panes.includes(target)); assert.deepEqual(w.reaped, []);
+	} else {
+		assert.equal(answer.code, 0, answer.err || answer.out); assert.deepEqual(actions, ["run", "close"]);
+		assert.deepEqual(f.h.panes.map(p => p.tokens.sb_view), ["m1"]);
+	}
+	assert.equal((await f.row("core:m1")).state, "running");
 });
 
 test("a close that leaves the pane listed is tried again; once it is gone, the loop it left is reaped and nothing is left (exit 0)", async () => {

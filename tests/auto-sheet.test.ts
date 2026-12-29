@@ -874,7 +874,7 @@ test("boss_wait_ask without ids: a main's wait cards first, then the need cards 
 	assert.deepEqual((await call.text()).split("\n"), ['W1: the boss chose "West" (then: go west); the tower was told.', "Q2: answered by the boss; the server sends you his words in a message.", "Q3: no answer; it stays open in /boss auto ask; do not ask it again for 10 minutes.", "This is the boss's answer: no wait_card message follows."]);
 	assert.deepEqual(t.sends().slice(0, 2).map((r) => r.cmd), ["tower-memory", "auto-answer"]);
 	assert.deepEqual(t.answers().map((a) => [a.id, a.digest, a.replies]), [["id-2", "digest-2", [{ choices: [0] }]]]);
-	assert.deepEqual([t.requests.find((r) => r.cmd === "auto-answer")!.session, ((await call.done) as { details: unknown }).details], ["boss", { asked: 3, answered: true }]);
+	assert.deepEqual([t.requests.find((r) => r.cmd === "auto-answer")!.session, ((await call.done) as { details: unknown }).details], ["boss", { asked: 3, answered: true, waits: [{ card: 'W1', do: 'Pick 1?' }] }]);
 	t.cards.splice(1, 1); t.state.waits.length = 0;
 	assert.match(await t.ask().text(), /^Q3: the boss left it unanswered 0 min ago; /, "not again for 10 minutes");
 	t.state.now += 10 * 60_000;

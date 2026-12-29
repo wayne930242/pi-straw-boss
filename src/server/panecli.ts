@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { notBare, refusal, revivingAt } from "../deadpane.ts";
+import { keepWorkspace } from "../sbcore/view.ts";
 import { herdrSocket } from "../endpoint.ts";
 import { type HerdrRun, type Pane, panes } from "../herdr.ts";
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
@@ -30,6 +31,7 @@ export const ATTEMPTS = 3, LOOKS = 4, LOOK_MS = 500;
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "elvish", "xonsh"]);
 
 export interface PaneDeps extends ProcessSource {
+	viewSettings?: Parameters<typeof keepWorkspace>[1];
 	sleep(ms: number): Promise<void>;
 	now(): number;
 	/** The account's processes now; undefined where there is no table (Windows). A failed read throws. */
@@ -107,16 +109,22 @@ export async function closePane(pane: string, { checkout, force = false }: { che
 		const p = (await panes(d.run)).find((x) => x.pane_id === pane);
 		return !p ? "gone" : p.workspace_id !== target.workspace_id || p.terminal_id !== target.terminal_id ? "other" : "ours";
 	};
-	// Before a retry the target is read again: the same terminal in the same workspace (else it is gone), running the same shell (pid and start time, on Linux its birth), and, without --force, still closable. What cannot be read stops the retries.
+	// After looking for a view or before a retry: the same terminal, workspace and shell, and without --force, still closable.
 	const again = async (): Promise<string | undefined> => {
 		const listed = await panes(d.run).catch(() => undefined), now = listed?.find((x) => x.pane_id === pane);
-		if (!listed) return `Herdr's pane list could not be read before a retry, so pane ${pane} was not closed again`;
+		if (!listed) return out.attempts ? `Herdr's pane list could not be read before a retry, so pane ${pane} was not closed again` : "Herdr's pane list could not be read before the close";
 		if (!now || now.workspace_id !== target.workspace_id || now.terminal_id !== target.terminal_id) return "gone";
 		const fg = await info().catch(() => undefined), row = (await d.read().catch(() => undefined))?.find((p) => p.pid === shell.pid && !p.zombie);
-		if (fg?.shell_pid !== shell.pid || !row || !sameProc(row, shell)) return `pane ${pane} no longer runs the shell it ran (pid ${shell.pid}), so it was not closed again`;
+		const retry = out.attempts ? ", so it was not closed again" : "";
+		if (fg?.shell_pid !== shell.pid || !row || !sameProc(row, shell)) return `pane ${pane} no longer runs the shell it ran (pid ${shell.pid})${retry}`;
 		const why = force ? undefined : denied(now, fg, row);
-		return why && `${why}, so it was not closed again (--force, the boss's, closes it anyway)`;
+		return why && `${why}${retry} (--force, the boss's, closes it anyway)`;
 	};
+	if (d.run.core && target.workspace_id) {
+		await keepWorkspace(d.run, d.viewSettings ?? {}, target.workspace_id, pane).catch(() => {});
+		const stop = await again();
+		if (stop) throw refused(stop === "gone" ? `pane ${pane} changed or disappeared` : stop);
+	}
 	while (!out.closed && out.attempts < ATTEMPTS) {
 		if (out.attempts > 0) {
 			const stop = await again();
@@ -201,6 +209,7 @@ export async function runPane(ctx: Ctx, flags: Record<string, string | true>, { 
 	const checkout = typeof flags.checkout === "string" ? resolve(flags.checkout) : undefined;
 	const here = where(env).sbPane;
 	const d: PaneDeps = {
+		viewSettings: { env, stateDir: ctx.slot.stateDir },
 		run, sleep: (ms) => ctx.sleep(ms), now: ctx.now, read: () => readTable(), cwds: (pids) => readCwds(pids), reap: (refs) => realReap(refs, { groups: false }), real: physical, checkout: (path) => checkoutOf(path),
 		reviving: (p) => revivingAt(ctx.slot.stateDir, ctx.now(), p), socket: herdrSocket(env), self: process.pid, platform: ctx.platform,
 		protect: (table) => protectedSet(table, { run, stateDir: ctx.slot.stateDir, agentDir: env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: process.pid }),

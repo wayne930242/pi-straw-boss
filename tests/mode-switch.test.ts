@@ -39,9 +39,9 @@ test("the switch shows the mode that is on, a press asks for that mode, and a ch
 	now = "ade";
 	modes.sync();
 	assert.deepEqual([asked.at(-1), pressed(g), root.dataset.mode], ["ade", ["ade"], "ade"]);
-	assert.ok(root.classList.contains("ade"), "ADE's built sheets ask for the class");
+	assert.ok(root.classList.contains("A"), "ADE's built sheets ask for the class");
 	now = "zen", modes.sync();
-	assert.ok(!root.classList.contains("ade"), "and it goes with the mode");
+	assert.ok(!root.classList.contains("A"), "and it goes with the mode");
 	now = "ade", modes.sync();
 });
 

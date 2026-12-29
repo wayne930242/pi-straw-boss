@@ -13,6 +13,7 @@ import { barOf, draftOf, joinDraft } from "../gui/composer.ts";
 import { shownName } from "../gui/adelimits.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
+import { sync } from "../gui/render.ts";
 import { m } from "../gui/sentences.ts";
 import type { Rest } from "../src/rest.ts";
 import { groupUnits as shared } from "../gui/grouping.ts";
@@ -766,4 +767,118 @@ test("drawn: the tower's button follows the name, says tower, project and state,
 	assert.deepEqual(seen, ["HARBOR"]);
 	w.list.draw(known({ bases: [base("harbor", [unit("billing")])] }), undefined);
 	assert.equal(row().querySelector(".ade-tower"), null);
+});
+
+test("a row that goes moves none of the rows after it: one put in again would draw its stroke again", () => {
+	const list = new El("div"), make = () => new El("a") as unknown as HTMLElement, draw = (...ids: string[]) => sync(list as unknown as Element, ids.map((id) => ({ id })), make, () => {});
+	draw("a", "b", "open", "c");
+	const moved: string[] = [], put = list.insertBefore;
+	list.insertBefore = function (this: El, node, ref) { return moved.push(node.dataset.key!), put.call(this, node, ref) as typeof node; } as typeof put;
+	draw("b", "open", "c");
+	assert.deepEqual(moved, []);
+	draw("b", "new", "open", "c");
+	assert.deepEqual(moved, ["new"]);
+	assert.deepEqual(list.children.filter((x) => !x.classList.contains("leaving")).map((x) => x.dataset.key), ["b", "new", "open", "c"]);
+});
+
+// --- closing an idle terminal --------------------------------------------------------------------------------------------------------------------------------------------
+
+/** Terminals of the project HARBOR, those named in `idle` with nothing running. */
+const shells = (n: number, ...idle: number[]) => plains("harbor", n).map((p, i): PlainPane => (idle.includes(i) ? { ...p, idle: true } : p));
+type Said = { status?: number; closed?: string[]; stayed?: { id: string; error: string; program?: string }[] };
+const terms = (plain: PlainPane[], flips: string[] = []) => {
+	const on = new Set(flips), sent: string[][] = [], opened: string[] = [], wait: ((r: Said | undefined) => void)[] = [], net = (plain: PlainPane[]) => known({ bases: [base("harbor", [unit("billing")])], plain });
+	const list = mountList({ flips: { get: () => on, flip: (id) => void (on.has(id) ? on.delete(id) : on.add(id)) }, plain: (id) => void opened.push(id), now: () => 0, close: (ids) => (sent.push(ids), new Promise((done, fail) => wait.push((r) => (r ? done({ ok: (r.status ?? 200) === 200, status: r.status ?? 200, body: { ...r } }) : fail(new Error("offline")))))) });
+	page.body.replaceChildren(list.el as never);
+	const el = list.el as unknown as El, draw = (next: PlainPane[]) => list.draw(net(next), undefined);
+	draw(plain);
+	const row = (name: string) => el.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving")).find((r) => r.querySelector(".ade-go")!.textContent === name)!;
+	const button = (name: string) => row(name)?.querySelector(".ade-shut"), offered = (name: string) => Boolean(button(name) && !button(name)!.disabled);
+	const answer = async (r?: Said) => { wait.shift()!(r); for (let i = 0; i < 5; i++) await new Promise((done) => setImmediate(done)); };
+	return { el, draw, row, button, offered, answer, sent, opened, word: (name: string) => row(name).querySelector(".ade-word")!.textContent };
+};
+
+test("a terminal where nothing runs has a close button with a name; one where something runs has the place of it and no button, so its row never changes", () => {
+	const w = terms(shells(3, 0, 2));
+	assert.deepEqual(["shell 0", "shell 1", "shell 2"].map(w.offered), [true, false, true]);
+	assert.equal(w.button("shell 0")!.getAttribute("aria-label"), m.close_tile({ title: "shell 0" }));
+	assert.ok(w.button("shell 0")!.querySelector("svg"), "a drawn cross");
+	assert.equal(w.button("billing"), null, "an agent's row has none");
+	const kept = w.button("shell 1");
+	w.draw(shells(3, 1));
+	assert.deepEqual(["shell 0", "shell 1", "shell 2"].map(w.offered), [false, true, false]);
+	assert.equal(w.button("shell 1"), kept);
+	const rules = rulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8")), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
+	assert.match(of(".ade-shut:disabled"), /visibility: hidden/, "it keeps its place, and neither the Tab key nor a reader meets it");
+	assert.match(of(".ade-row > .ade-shut"), /min-width: 44px; height: 44px/, "a finger's size on a phone");
+});
+
+test("one press closes it with no question: the row says so while it goes, a second press does nothing, and the focus goes to the next row", async () => {
+	const w = terms(shells(3, 0, 1)), cross = w.button("shell 1")!;
+	cross.focus();
+	cross.click();
+	assert.equal(page.body.all((x) => x.tagName === "dialog").length, 0);
+	assert.deepEqual([w.sent, w.word("shell 1")], [[["harbor-p1"]], m.ade_word_closing()]);
+	assert.equal(page.activeElement, cross, "it stays under the finger while it goes, so a second press meets it and not the row");
+	cross.click();
+	assert.deepEqual([w.sent.length, w.opened], [1, []]);
+	await w.answer({ closed: ["harbor-p1"], stayed: [] });
+	assert.equal(w.row("shell 1"), undefined, "before the next snapshot, and though he is in the list");
+	assert.equal(page.activeElement, w.row("shell 2").querySelector(".ade-go"));
+	w.draw(shells(3, 0, 1));
+	assert.equal(w.row("shell 1"), undefined, "a snapshot from before brings it not back");
+	w.button("shell 0")!.onclick!({ detail: 2 });
+	assert.equal(w.sent.length, 1, "the second press of a double one is not for the row that took its place");
+	w.button("shell 0")!.focus();
+	w.draw(shells(3));
+	assert.equal(page.activeElement, w.row("shell 0").querySelector(".ade-go"), "a program that starts takes the button, not the focus");
+	assert.deepEqual(w.opened, []);
+});
+
+test("Enter held down on the cross opens nothing in the row that has the focus then; pressed anew it does", async () => {
+	const w = terms(shells(3, 0, 1)), key = (on: El, repeat: boolean) => { let stopped = false; on.bubble("keydown", { key: "Enter", repeat, target: on, preventDefault: () => (stopped = true) }); return stopped; };
+	w.button("shell 1")!.focus();
+	w.button("shell 1")!.click();
+	await w.answer({ closed: ["harbor-p1"], stayed: [] });
+	const next = page.activeElement as unknown as El;
+	assert.equal(next, w.row("shell 2").querySelector(".ade-go"));
+	assert.deepEqual([key(next, true), key(next, false)], [true, false]);
+});
+
+test("the last row closed gives the focus to the one before", async () => {
+	const w = terms(shells(1, 0));
+	w.button("shell 0")!.focus();
+	w.button("shell 0")!.click();
+	await w.answer({ closed: ["harbor-p0"], stayed: [] });
+	assert.equal(page.activeElement, w.row("billing").querySelector(".ade-go"));
+});
+
+test("a refusal is said on the row, with the program's name; so is an answer that never came; both go after a while", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const w = terms(shells(2, 0, 1));
+	w.button("shell 0")!.click();
+	await w.answer({ status: 409, closed: [], stayed: [{ id: "harbor-p0", error: "running", program: "vim" }] });
+	assert.equal(w.word("shell 0"), m.ade_shut_running({ name: "vim" }));
+	assert.match(w.word("shell 0"), /vim/);
+	assert.equal(w.row("shell 0").querySelector(".ade-go")!.getAttribute("aria-label"), `shell 0, ${m.ade_shut_running({ name: "vim" })}`);
+	w.button("shell 1")!.click();
+	await w.answer(undefined);
+	assert.equal(w.word("shell 1"), m.ade_shut_not());
+	assert.equal(w.offered("shell 1"), true, "he may try again");
+	t.mock.timers.tick(10_000);
+	assert.deepEqual(["shell 0", "shell 1"].map(w.word), ["", ""]);
+});
+
+test("two or more idle ones close together from the line of terminals, which says how many stayed", async () => {
+	const line = m.ade_terms({ n: "5" }), w = terms(shells(5, 0, 1, 3)), n = (n: number) => m.ade_shut_all({ n: String(n) });
+	assert.equal(w.button(line)!.textContent, n(3));
+	w.draw(shells(5, 2));
+	assert.equal(w.offered(line), false, "one alone has its own button");
+	w.draw(shells(5, 0, 1, 3));
+	w.button(line)!.click();
+	w.button(line)!.click();
+	assert.deepEqual([w.sent, w.word(line)], [[["harbor-p0", "harbor-p1", "harbor-p3"]], m.ade_word_closing()]);
+	await w.answer({ closed: ["harbor-p0"], stayed: [{ id: "harbor-p1", error: "running", program: "make" }, { id: "harbor-p3", error: "gone" }] });
+	assert.equal(w.word(m.ade_terms({ n: "4" })), m.ade_shut_left({ n: "2" }));
+	assert.deepEqual(w.opened, []);
 });

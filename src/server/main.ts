@@ -1,4 +1,5 @@
 import { cardWaits } from "./waitlist.ts";
+import { pastWriter } from '../past/store.ts';
 import { phrase } from "./phrase.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -430,6 +431,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const last = Math.max(restartAskedAt ?? 0, Date.parse(readRecord(slot)?.lastRestart?.at ?? "") || 0);
 		return last && now() - last < RESTART_EVERY_MS ? `The sb server was restarted ${Math.round((now() - last) / 1000)} s ago; restarts are taken once a minute at most.` : undefined;
 	};
+	const past = slot.primary ? pastWriter(slot.stateDir, why => recordError('past', why)) : undefined;
 	const handleRequest = async (request: Request): Promise<Reply> => {
 		// A request that carries a run token is a run's: the token must be one the server issued, and the request is held to the run's kind (rungate.ts). One without a token is a session's or a shell's.
 		let run: RunInfo | undefined;
@@ -497,6 +499,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			updateRecord(slot, (r) => (r.pid === pid ? { ...r, restarting: { began: when, since: when, reason, by: who }, ...(request.counts === false ? {} : { lastRestart: { at: when, reason, by: who } }) } : undefined));
 			return leaveAfterReply("restarting", mode === "serve" ? SERVE_RESTART_CODE : 0);
 		}
+		const saved = past?.reply(request); if (saved) return saved;
 		const followed = follower?.reply(request); if (followed) return followed;
 		if (auto && !round && request.cmd === "auto-check") return { ok: false, error: "the server is still starting" }; // a reply without the night would end the session's asking
 		const autoAnswer = autoReply(auto, request, unattended, round) ?? roundReply(round, request, slot.primary); if (autoAnswer) return round && request.cmd === "auto-check" ? round.withNight(autoAnswer as Reply, request) : autoAnswer;
@@ -963,6 +966,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.
 	if (phase === "starting") {
 		phase = "ready";
+		if (past) { await past.drain(); timers.push(setInterval(past.drain, 60_000)); }
 		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
 			log: (event, facts) => log.line(event, facts),
 			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),

@@ -289,7 +289,9 @@ export function createWaitAsk(d: WaitAskDeps) {
 			if (signal?.aborted) for (const c of cleared) (await memory(c.workspace, { op: "wait-notice", id: c.id, recover: true }).catch(() => undefined))?.ok === true && (late = true);
 		}
 		const heard = pressedAt.length > 0 && !late, answers = pressedAt.length || answered ? { answered: true } : {};
-		return { text: [...lines, ...(heard ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length + needs.length, ...(late ? {} : answers) } };
+		// The answer outlives the card. Preserve its own question, not the agent's paraphrase of it.
+		const waits = queue.filter(r => lines.some(line => line.startsWith(`${name(r)}: the boss `) || line.startsWith(`${name(r)}: skipped by the boss`))).map(r => ({ card: name(r), do: r.wait.card?.do ?? r.wait.text }));
+		return { text: [...lines, ...(heard ? ["This is the boss's answer: no wait_card message follows."] : [])].join("\n"), details: { asked: queue.length + needs.length, ...(late ? {} : answers), ...(waits.length && !late ? {waits} : {}) } };
 	};
 }
 

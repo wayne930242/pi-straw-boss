@@ -45,7 +45,12 @@ async function move(run: HerdrRun, core: CoreClient, { id, cwd }: Session, old: 
 	const label = (group: string) => Promise.allSettled(rows.map(r => core.request({ op: "label", id: r.id, set: { group } })));
 	const failed = (await label(workspace)).find(r => r.status === "rejected");
 	if (failed) {
-		await label(old);
+		const undone = await label(old);
+		if (undone.some(r => r.status === "rejected")) {
+			// A worker may have vanished, or a label stuck despite a lost reply. Close only a workspace nobody still names.
+			const after = await core.list(1000).catch(() => undefined);
+			if (!after || partial(after) || after.sessions.some(r => r.state !== "ended" && r.labels.group === workspace)) throw failed.reason;
+		}
 		await terminal.closeWorkspace(workspace).catch(() => {});
 		throw failed.reason;
 	}
