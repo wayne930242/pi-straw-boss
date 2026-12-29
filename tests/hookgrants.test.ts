@@ -121,7 +121,7 @@ test("grants: at most 7 days, the repository resolved from a folder or '.', list
 	assert.match(bossHooks("", { stateDir: state, cwd: root, now: NOW, attended: true }), /attended: sb does not guard git hooks here/);
 	addGrant(state, { repo: join(other, ".git"), hours: 168, reason: "release week" }, NOW);
 	assert.equal(readGrants(state, NOW).length, 2);
-	assert.match(bossHooks(`revoke ${id.slice(0, 4)}`, { stateDir: state, cwd: root, now: NOW, attended: false }), new RegExp(`Revoked ${id}`));
+	assert.match(bossHooks(`revoke ${id.slice(0, 6)}`, { stateDir: state, cwd: root, now: NOW, attended: false }), new RegExp(`Revoked ${id}`));
 	assert.equal(grantFor(state, join(repo, ".git"), NOW), undefined);
 	assert.equal(revokeGrant(state, "zzzz"), undefined);
 	assert.match(bossHooks("revoke zzzz", { stateDir: state, cwd: root, now: NOW, attended: false }), /No hook grant/);
