@@ -15,6 +15,8 @@ export const RETRY_TEXT = "請接著做";
 
 /** A name as ADE shows it, without a leading 「main · 」 or 「tower · 」. The session keeps its name; one that would be left empty shows whole. */
 export const bare = (name: string) => name.replace(/^(main|tower) · /, "") || name;
+/** A list line's name as it is drawn. One that says `called` is named by the list itself (a tower · its project) and stays whole. */
+export const shownName = (l: { name: string }) => ("called" in l ? l.name : bare(l.name));
 
 /** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
 export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";

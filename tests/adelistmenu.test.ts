@@ -93,6 +93,16 @@ test("put away: it is looked back at, and woken only where the foot's button is 
 	assert.deepEqual(actsOf(net, l, (x) => wakeAct(net, x, true)).map((a) => [a.do, a.say]), [["talk", m.direct_open()], ["copy", m.ade_copy_name()], ["wake", m.board_away_again()]]);
 });
 
+test("a menu is titled by the name the row shows, and 複製名稱 takes the session's whole name", async (t) => {
+	const w = drawn(known({ bases: [base("harbor", [unit("billing", "working", { name: "main · billing" })])] })), copied: string[] = [], was = globalThis.navigator.clipboard;
+	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
+	w.context("billing");
+	assert.equal(w.menu()!.getAttribute("aria-label"), "billing");
+	w.press(m.ade_copy_name());
+	assert.deepEqual(copied, ["main · billing"]);
+});
+
 test("a long press fires after HOLD ms, and its lifting is swallowed", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let fired = 0;
@@ -278,14 +288,4 @@ test("an overdue one's late line joins its two sentences by the page's language"
 test("a row's menu on a phone is the list's: it does not light 更多 in the bar", () => {
 	const css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), lights = css.split("\n").find((l) => l.includes(".roster-sheet[open]") && l.includes(`[data-act="more"]`))!;
 	assert.match(lights, /\.ade-sheet:not\(\[hidden\], \.ade-pop\)/);
-});
-
-test("a menu is titled by the name the row shows, and 複製名稱 takes the session's whole name", async (t) => {
-	const w = drawn(known({ bases: [base("harbor", [unit("billing", "working", { name: "main · billing" })])] })), copied: string[] = [], was = globalThis.navigator.clipboard;
-	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
-	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
-	w.context("billing");
-	assert.equal(w.menu()!.getAttribute("aria-label"), "billing");
-	w.press(m.ade_copy_name());
-	assert.deepEqual(copied, ["main · billing"]);
 });

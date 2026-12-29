@@ -1,6 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { actsOf, holds, type RowAct, type Wake } from "./adeacts.ts";
-import { bare } from "./adelimits.ts";
+import { shownName } from "./adelimits.ts";
 import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
@@ -87,9 +87,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	});
 	// Only a row of the group says how long: elsewhere the time is not shown, and a minute that passes writes nothing there.
 	const untimed = ({ since: _, badge, ...l }: Line): Line => (l.state ? { ...l, say: badge, full: l.full ?? l.say } : l), rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects, ...last].map(untimed);
-	// The names as ADE shows them, last: the search above reads the whole ones. The tower's own row is named by what it is already (`called`).
-	const short = (l: Line): Line => ((name) => (name === l.name || l.called !== undefined ? l : { ...l, name, called: l.name }))(bare(l.name));
-	return { top: shown.flatMap((e) => e.block.map((l, i) => short(i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows: rows.map(short), known: [...matched.flatMap((e) => e.block), ...rows].map(short) };
+	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
 }
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
@@ -129,9 +127,9 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	/** Only what differs is written: a snapshot that changes one state touches one row. */
 	const fill = (row: HTMLElement, l: Line) => {
 		const [fold, ico, go, line, time] = row.children as unknown as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, title = l.full ? `${l.name} · ${l.full}` : l.name;
+		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, name = shownName(l), title = l.full ? `${name} · ${l.full}` : name;
 		const write = (on: HTMLElement, value: string) => void (on.textContent !== value && (on.textContent = value));
-		write(go, l.name);
+		write(go, name);
 		if (go.title !== title) go.title = title;
 		write(word, say);
 		if (word.title !== (l.full ?? "")) word.title = l.full ?? "";
@@ -139,13 +137,13 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		write(kids, l.kids ? `+${l.kids}` : "");
 		if (kids.title !== within) kids.title = within;
 		write(time, l.since === undefined ? "" : shortSpan(now() - l.since));
-		put(go, "aria-label", all ? `${l.name}, ${all}` : undefined); // the word is told with the link
+		put(go, "aria-label", all ? `${name}, ${all}` : undefined); // the word is told with the link
 		if (row.getAttribute("data-word") !== (l.state ?? null) && l.state) (drawIcon(ico, l.state), row.style.setProperty("--ade-state", `var(${STATES[l.state].token})`));
 		put(row, "data-word", l.state);
 		put(row, "data-sub", l.sub && "");
 		put(row, "data-fold", l.fold);
 		put(fold, "aria-expanded", l.fold && String(l.fold === "open"));
-		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name: l.name }) : [m.ade_unfold({ name: l.name }), within].filter(Boolean).join(", ")));
+		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name }) : [m.ade_unfold({ name }), within].filter(Boolean).join(", ")));
 		if (l.kind === "project" || l.kind === "plains") (put(go, "aria-expanded", l.fold && String(l.fold === "open")), put(fold, "tabindex", "-1"));
 		put(go, "aria-current", l.here && "page");
 		put(go, "aria-haspopup", l.kind === "agent" || l.kind === "plain" || l.fold || l.id.startsWith("p:") ? "menu" : undefined);
@@ -181,7 +179,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	let given: RowAct[] = [];
 	const menu = rowMenu(el, ".ade-tower, .ade-row", (row) => {
 		const l = lineOf(row);
-		return l && { name: l.name, state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
+		return l && { name: shownName(l), state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
 	}, () => void setTimeout(() => catchUp()));
 	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
 	const held = () => Boolean(menu.row()) || under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);

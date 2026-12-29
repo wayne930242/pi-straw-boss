@@ -10,6 +10,7 @@ import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
 import { putAway, wakeFoot } from "../gui/adeaway.ts";
 import { putFacts, stateOf, waitsOf } from "../gui/adestate.ts";
 import { barOf, draftOf, joinDraft } from "../gui/composer.ts";
+import { shownName } from "../gui/adelimits.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
 import { m } from "../gui/sentences.ts";
@@ -20,7 +21,6 @@ import { settleRests } from "../src/restnet.ts";
 import { memorySummary } from "../src/server/towermemory.ts";
 import { asksOfNet } from "../src/server/askmirror.ts";
 import { noun } from "../gui/nouns.ts";
-import { getLocale, overwriteGetLocale } from "../gui/paraglide/runtime.js";
 import { formatRoute } from "../gui/router.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frame 19): one row for each agent by project, what waits for him loud, the rest quiet, plain terminals last.
@@ -132,6 +132,19 @@ test("more than three plain terminals are one line until it is opened", () => {
 	assert.deepEqual(tail().map((l) => [l.kind, l.fold]), [["plains", "shut"]]);
 	assert.match(tail()[0]!.name, /4/);
 	assert.equal(tail("t:harbor").length, 5);
+});
+
+// Names leave out a leading 「main · 」 and 「tower · 」 (the boss's picture, 12/29): what is drawn, never the session's name.
+test("a row shows its name without a leading main · or tower ·, and so does 看下一位; a search finds the whole name, and one that would be empty keeps it", () => {
+	const names = ["main · billing", "tower · scout", "main · ", "the main · road"], net = known({ bases: [base("harbor", names.map((name, i) => unit(`u${i}`, i ? "working" : "waiting", { name })))] });
+	const next: string[] = [], list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, drawn: (_, l) => next.push(shownName(l!)) });
+	page.body.replaceChildren(list.el as never);
+	list.draw(net, undefined);
+	const all = (list.el as unknown as typeof page.body).all((x) => x.classes.has("ade-go")), go = all[0]!;
+	assert.deepEqual(all.map((x) => x.textContent), ["billing", "HARBOR", "scout", "main · ", "the main · road"]);
+	assert.deepEqual([next.at(-1), go.title, go.getAttribute("aria-label")!.split(", ")[0]], ["billing", "billing", "billing"]);
+	assert.deepEqual(linesOf(net, { ...none, query: "main · billing" }).top.map((l) => [l.name, shownName(l)]), [["main · billing", "billing"]], "the line keeps the session's name");
+	assert.equal(shownName({ name: "tower · HARBOR", called: "boss seat" } as never), "tower · HARBOR", "one the list named itself stays whole");
 });
 
 test("a search goes through folds, by any part of a name, and keeps the project above what it found", () => {
@@ -725,25 +738,4 @@ test("drawn: the tower's button follows the name, says tower, project and state,
 	assert.deepEqual(seen, ["HARBOR"]);
 	w.list.draw(known({ bases: [base("harbor", [unit("billing")])] }), undefined);
 	assert.equal(row().querySelector(".ade-tower"), null);
-});
-
-// Names leave out a leading 「main · 」 and 「tower · 」 (the boss's picture, 12/29): what is drawn, never the session's name.
-test("a name shows without a leading main · or tower ·, in the list, the group and 看下一位; a search still finds the whole name, and one that would be empty keeps it", (t) => {
-	const names = ["main · billing", "tower · scout", "main · ", "the main · road"];
-	const net = known({ bases: [base("harbor", names.map((name, i) => unit(`u${i}`, i ? "working" : "waiting", { name })))], away: away({ rows: [asleep("report", { name: "main · report" })] }) });
-	const got = listed(net, { at: NOW, flips: new Set(["z:away"]) });
-	assert.deepEqual(got.top.map(say), ["billing [need]"]);
-	assert.deepEqual([...got.rows.slice(1, 4), got.rows.at(-1)!].map((l) => l.name), ["scout", "main · ", "the main · road", "report"]);
-	assert.deepEqual([got.top[0]!.called, got.rows[2]!.called], ["main · billing", undefined]);
-	assert.deepEqual(net.bases[0]!.tabs[0]!.units.map((u) => u.name), names, "the session keeps its name");
-	assert.deepEqual(listed(net, { query: "main · billing", at: NOW }).top.map((l) => l.name), ["billing"]);
-	const next: (string | undefined)[] = [], list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, now: () => NOW, drawn: (_, l) => next.push(l?.name) });
-	page.body.replaceChildren(list.el as never);
-	list.draw(net, undefined);
-	const go = (list.el as unknown as typeof page.body).querySelector(".ade-go")!;
-	assert.deepEqual([next.at(-1), go.textContent, go.title, go.getAttribute("aria-label")!.split(", ")[0]], ["billing", "billing", "billing", "billing"]);
-	const was = getLocale;
-	t.after(() => overwriteGetLocale(was));
-	overwriteGetLocale(() => "en");
-	assert.equal(every(towered(), { query: "harbor" }).find((l) => l.kind === "agent" && l.called === "tower · Harbor")!.name, "tower · HARBOR", "the tower's own row is named by what it is");
 });

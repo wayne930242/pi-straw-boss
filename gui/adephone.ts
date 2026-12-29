@@ -1,4 +1,4 @@
-import { narrow } from "./adelimits.ts";
+import { narrow, shownName } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
 import { drawIcon, STATES, iconSlot } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
@@ -134,9 +134,9 @@ export function mountPhone(shell: HTMLElement) {
 			if (first?.state && first.route) {
 				drawIcon(icon, first.state);
 				next.style.setProperty("--ade-state", `var(${STATES[first.state].token})`);
-				who.textContent = first.name;
+				who.textContent = shownName(first);
 				go.textContent = m.ade_next();
-				next.setAttribute("aria-label", `${m.ade_next()}：${first.name}`);
+				next.setAttribute("aria-label", `${m.ade_next()}：${shownName(first)}`);
 				aim(next, first.route);
 			}
 			place();

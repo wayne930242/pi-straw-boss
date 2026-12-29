@@ -54,6 +54,27 @@ test("following an agent through a handover changes no address: the row and the 
 	assert.equal(w.shell.all((x) => x.classes.has("ade-go") && x.getAttribute("aria-current") === "page")[0]!.textContent, "s2");
 });
 
+test("the header's name leaves out a leading main · or tower · in ADE alone", async () => {
+	const { mountSession } = await import("../gui/session.ts"), { subject } = await import("../gui/scene.ts");
+	await import("../gui/chat.ts"); // the view fetches it when it opens
+	const shown: string[] = [];
+	for (const [mode, name] of [["ade", "main · billing"], ["ade", "tower · Harbor"], ["dashboard", "main · billing"]] as const) {
+		const sc = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [base("w1", [unit("k", "idle", { name })])] }, cards: {}, info: { name, role: "main", state: "live" } } as never, view = new El("div");
+		const data = { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async () => ({ ok: true }) };
+		const session = mountSession(sc, { view: view as never, data: () => data as never, openTile() {}, embedTerminal: async () => () => {}, online: () => true, fullScreen() {}, opened() {}, ade: () => mode === "ade" });
+		session.open("k");
+		await settle();
+		await settle();
+		// The fake parser leaves the header's content out (fake-dom.ts): stand in the parts the name is written to.
+		const part = (tag: string, cls: string, ...kids: El[]) => ((e) => (e.setAttribute("class", cls), e.append(...kids), e))(new El(tag));
+		const title = part("span", "head-title");
+		view.append(part("header", "comms-head", part("div", "head-id", part("h2", "", title), part("p", "head-line"), part("div", "comms-allies")), part("span", "chan", new El("i"), new El("b")), ...["head-main", "head-viewer", "head-quit", "head-back"].map((cls) => part("button", cls))));
+		session.draw(subject(sc)!);
+		shown.push(title.textContent);
+	}
+	assert.deepEqual(shown, ["billing", "Harbor", "main · billing"]);
+});
+
 test("an address of an agent nobody knows goes to one that is here", () => {
 	const w = world();
 	w.route = { view: "agent", agent: "long-gone" };
@@ -494,25 +515,4 @@ test("the tower's button is a target of its own: 28 px high at least, 44 by 44 o
 	assert.match(of(button, true), /min-width: 44px; height: 44px;/);
 	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"]', false), /grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
 	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn', false), /grid-area: 1 \/ 3;/);
-});
-
-test("the header's name leaves out a leading main · or tower · in ADE alone", async () => {
-	const { mountSession } = await import("../gui/session.ts"), { subject } = await import("../gui/scene.ts");
-	await import("../gui/chat.ts"); // the view fetches it when it opens
-	const shown: string[] = [];
-	for (const [mode, name] of [["ade", "main · billing"], ["ade", "tower · Harbor"], ["dashboard", "main · billing"]] as const) {
-		const sc = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [base("w1", [unit("k", "idle", { name })])] }, cards: {}, info: { name, role: "main", state: "live" } } as never, view = new El("div");
-		const data = { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async () => ({ ok: true }) };
-		const session = mountSession(sc, { view: view as never, data: () => data as never, openTile() {}, embedTerminal: async () => () => {}, online: () => true, fullScreen() {}, opened() {}, ade: () => mode === "ade" });
-		session.open("k");
-		await settle();
-		await settle();
-		// The fake parser leaves the header's content out (fake-dom.ts): stand in the parts the name is written to.
-		const part = (tag: string, cls: string, ...kids: El[]) => ((e) => (e.setAttribute("class", cls), e.append(...kids), e))(new El(tag));
-		const title = part("span", "head-title");
-		view.append(part("header", "comms-head", part("div", "head-id", part("h2", "", title), part("p", "head-line"), part("div", "comms-allies")), part("span", "chan", new El("i"), new El("b")), ...["head-main", "head-viewer", "head-quit", "head-back"].map((cls) => part("button", cls))));
-		session.draw(subject(sc)!);
-		shown.push(title.textContent);
-	}
-	assert.deepEqual(shown, ["billing", "Harbor", "main · billing"]);
 });
