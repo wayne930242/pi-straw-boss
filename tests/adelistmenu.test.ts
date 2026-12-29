@@ -82,6 +82,26 @@ test("plain terminals, projects and the folds", () => {
 	assert.deepEqual(actsOf(net, label, () => undefined), [], "a project's label in the fold is no row");
 });
 
+test("關閉 is the last act of an idle terminal, 關閉空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", () => {
+	const all = plains("harbor", 3), net = (...idle: number[]) => known({ bases: [base("harbor", [unit("billing")])], plain: all.map((p, i): PlainPane => (idle.includes(i) ? { ...p, idle: true } : p)) });
+	assert.deepEqual(offered(net(1), "shell 1"), ["open", "copy", "shut"]);
+	assert.deepEqual(offered(net(1), "shell 0"), ["open", "copy"]);
+	assert.deepEqual(offered(net(1), "HARBOR"), ["add", "fold", "copy"], "one alone closes by its own row");
+	assert.deepEqual(offered(net(0, 1), "HARBOR"), ["add", "fold", "copy", "shut"], "with three or fewer there is no line of terminals to stand on");
+	assert.deepEqual(offered(known({ bases: [base("harbor", [unit("billing")])], plain: plains("harbor", 4).map((p) => ({ ...p, idle: true as const })) }), m.ade_terms({ n: "4" })), ["fold", "shut"]);
+	const w = drawn(net(0, 1));
+	w.context("shell 1");
+	assert.deepEqual(w.items(), [m.ade_open(), m.ade_copy_name(), m.close()]);
+	w.list.draw(net(0), undefined);
+	assert.equal(w.menu(), undefined);
+	w.list.draw(net(0, 1), undefined);
+	w.context("shell 1");
+	w.press(m.close());
+	assert.deepEqual(w.said, ["close harbor-p1"]);
+	w.context("HARBOR");
+	assert.deepEqual(w.items(), [m.ade_new(), m.ade_collapse(), m.ade_copy_name()], "the one under way is left out, and one alone is no bulk");
+});
+
 test("put away: it is looked back at, and woken only where the foot's button is on", () => {
 	const net = known({ bases: [base("harbor", [unit("billing")])], away: { room: 1, rows: [put("asleep"), put("waking", { status: "wake" })], needs: [put("failed", { state: "failed", status: "failed", error: "gone", command: "pi" })], closed: [closed("gone")] } });
 	const flips = ["z:away", "z:closed"];
@@ -145,7 +165,7 @@ test("a long press is called off by a move, a scroll, a second finger and liftin
 
 /** The list as the page has it, with what its menu did. */
 function drawn(net: Net, flips: string[] = []) {
-	const said: string[] = [], flipped = new Set(flips), list = mountList({ flips: { get: () => flipped, flip: (id) => void (flipped.has(id) ? flipped.delete(id) : flipped.add(id)) }, plain: (id) => void said.push(`plain ${id}`), show: (what) => void said.push(what), now: () => 0 });
+	const said: string[] = [], flipped = new Set(flips), list = mountList({ flips: { get: () => flipped, flip: (id) => void (flipped.has(id) ? flipped.delete(id) : flipped.add(id)) }, plain: (id) => void said.push(`plain ${id}`), show: (what) => void said.push(what), now: () => 0, close: (ids) => (said.push(`close ${ids}`), new Promise(() => {})) });
 	page.body.replaceChildren(list.el as never);
 	list.draw(net, undefined);
 	const el = list.el as unknown as El;
