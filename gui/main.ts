@@ -2,7 +2,7 @@ import "./style.css";
 import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
 import { mountModes } from "./modeswitch.ts";
-import { KEYS } from "./prefs.ts";
+import { KEYS, prefs } from "./prefs.ts";
 import { forcePhase } from "./phase.ts";
 import type { Face } from "../src/views.ts";
 import { ownFace } from "./viewface.ts";
@@ -263,6 +263,10 @@ onTheme((shown) => {
 	if (core.latest) core.snapshot(core.latest); // the words and icons are drawn again in the shown view's, a switch back to Standard included (RRB2-F001)
 });
 view.onSide(() => icon(badged, true));
+// A stop he took note of in ADE (adestate.ts `noteStop`), here or in another tab: the list, the count and the header are drawn again.
+const seen = () => void (core.latest && core.snapshot(core.latest));
+document.addEventListener("sb-seen", seen);
+prefs.on("adeStops", seen);
 showFace();
 onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 // The return panel (autoback.ts, a chunk of its own): it follows every snapshot and opens on the first one after an end of auto mode, whoever ended it; this page's own switch opens it at once.

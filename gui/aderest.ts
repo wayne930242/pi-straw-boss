@@ -42,10 +42,35 @@ export const restTurns = (r: Rest | undefined, now: number): number => (r?.why =
 /** Whether a unit stopped with work it could go on with. */
 export const stoppedNow = (u: { rest?: Rest; ended?: boolean }, now: number): boolean => !u.ended && restNow(u.rest, now) === "stopped";
 
+/** One stop: the session and the end of its last turn. The next stop is another. */
+export const stopId = (u: Pick<At, "key" | "rest">) => `${u.key}/${u.rest?.end}`;
+/** The todos one can go on with, and those that wait. */
+export function sortTodos(todos: readonly Todo[], rest: Rest | undefined, at: number): { can: Todo[]; cannot: Held<Todo>[] } {
+	const { free, held } = standing(todos, at), off = new Set(rest?.off);
+	return { can: free.filter((t) => !off.has(t.id)), cannot: [...held, ...free.filter((t) => off.has(t.id)).map((task) => ({ task }))] };
+}
+
 /** So many todos are listed; the rest are counted. */
 const TODOS = 12;
 /** The rests whose button he pressed, by session and end of its turn. It outlives the sheet: once for each rest, until a turn begins or STOP_MS pass without one. */
 const asked = new Map<string, { at: number; unsure?: true }>();
+/** What the sheet and the card at the end of the log (adetail.ts) say of one that stopped, and of his press. `kid`: it is under the agent they tell of. `timed`: `say` counts the minutes. */
+export function stopOf(u: At, kid: boolean, at: number) {
+	const id = stopId(u), sent = asked.get(id), time = whenOf(u.rest!.end!, at), n = String(u.rest!.n ?? 0);
+	return { id, waits: Boolean(sent && at < sent.at + STOP_MS), sent: Boolean(sent), timed: !sent && !kid, label: kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go(), say: (span: string) => (sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : m.ade_why_stopped_more({ time, span, n })) };
+}
+/** Asks one that stopped to go on. `notes`: what a refusal said, by stop; `draw` runs when it is sent and when the answer is there. */
+export async function goOn(post: SessionPost, id: string, notes: Map<string, string>, draw: () => void, now: () => number = Date.now) {
+	asked.set(id, { at: now() }), notes.delete(id), draw();
+	const r = await post("input", { text: RETRY_TEXT, as: "send", clean: true, confirmed: false }).catch(() => undefined);
+	if (!r || r.status === 504) (asked.get(id) ?? { at: 0 }).unsure = true;
+	else if (!r.ok) {
+		asked.delete(id);
+		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread, working: m.ade_retry_working } as Record<string, () => string>)[String(r.body.error)];
+		notes.set(id, why?.() ?? String(r.body.reason ?? m.refused({ status: r.status })));
+	}
+	draw();
+}
 
 export interface RestDeps { post(key: string): SessionPost; now?(): number }
 export interface RestState { net?: Net; u?: At & { subs?: Unit[]; role?: string }; todos?: readonly Todo[] | null; /** A message may be sent to its base now. */ live: boolean; /** It is a session of another computer. */ away?: boolean }
@@ -66,24 +91,12 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	const row = (name: string, value: Kid, more?: Kid) => h("div", null, h("dt", null, name), h("dd", null, value, more && h("small", null, more)));
 	const list = (title: string, items: Element[]): Element[] => (items.length ? [h("h4", null, title), h("ul", null, ...items.slice(0, TODOS), items.length > TODOS && h("li", null, m.ade_why_more({ n: String(items.length - TODOS) })))] : []);
 
-	async function press(key: string, id: string) {
-		asked.set(id, { at: now() }), notes.delete(id), draw();
-		const r = await post(key)("input", { text: RETRY_TEXT, as: "send", clean: true, confirmed: false }).catch(() => undefined);
-		if (!r || r.status === 504) (asked.get(id) ?? { at: 0 }).unsure = true;
-		else if (!r.ok) {
-			asked.delete(id);
-			const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread, working: m.ade_retry_working } as Record<string, () => string>)[String(r.body.error)];
-			notes.set(id, why?.() ?? String(r.body.reason ?? m.refused({ status: r.status })));
-		}
-		draw();
-	}
 	/** One that stopped: since when, and the button that asks this very one to go on. `kid`: it is under the agent of the sheet. */
 	function stop(u: At, kid: boolean, at: number): Element[] {
-		const r = u.rest!, id = `${u.key}/${r.end}`, time = whenOf(r.end!, at), n = String(r.n ?? 0), sent = asked.get(id), waits = sent && at < sent.at + STOP_MS, note = notes.get(id);
-		const go = h("button", { type: "button", class: "ade-act", "data-rest": id }, kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go());
-		go.disabled = Boolean(waits) || !state!.live;
-		go.onclick = () => void (go.disabled || press(u.key, id));
-		const more = sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : elapsed((span) => m.ade_why_stopped_more({ time, span, n }), at - r.end!);
+		const { id, sent, waits, timed, label, say } = stopOf(u, kid, at), note = notes.get(id), go = h("button", { type: "button", class: "ade-act", "data-rest": id }, label);
+		go.disabled = waits || !state!.live;
+		go.onclick = () => void (go.disabled || goOn(post(u.key), id, notes, draw, now));
+		const more = timed ? elapsed(say, at - u.rest!.end!) : say("");
 		return [h("p", null, more), hc("div", "d-go", go, !sent && !kid && h("small", null, m.ade_why_hint({ text: RETRY_TEXT }))), ...(note ? [h("p", { role: "status" }, note)] : [])];
 	}
 	/** The title and the lines of its own reason. */
@@ -119,7 +132,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 	function todos(u: At, at: number): Element[] {
 		const why = restNow(u.rest, at);
 		if (!state?.todos?.length || why === "none" || why === "lapsed" || why === "inherited" || why === "memory" || why === "unknown") return [];
-		const { free, held } = standing(state.todos, at), off = new Set(u.rest?.off), net = state.net;
+		const { can, cannot } = sortTodos(state.todos, u.rest, at), net = state.net;
 		const units = net?.bases.flatMap((b) => [...(b.tower?.subs ?? []), ...[...b.tabs.flatMap((t) => t.units), ...b.outside].flatMap((x) => [x, ...x.subs])]).filter((x) => !x.ended).map((x) => ({ key: x.key, name: x.name, ...(x.todo?.doingUid ? { doing: x.todo.doingUid } : {}) })) ?? [];
 		const wait = ({ on, at: until }: Partial<Held<Todo>>): Kid => {
 			const to = on ? named(on, { units, ...(net?.pool ? { items: net.pool } : {}) }) : {};
@@ -127,10 +140,9 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 			const [before = "", after = ""] = m.ade_why_wait({ who: "\u0000" }).split("\u0000");
 			return h("small", null, before, link(to.who, to.key), after);
 		};
-		const can = free.filter((t) => !off.has(t.id)), cannot: Partial<Held<Todo>>[] = [...held, ...free.filter((t) => off.has(t.id)).map((task) => ({ task }))];
 		return [
 			...list(m.ade_why_can({ n: String(can.length) }), can.map((t) => h("li", null, h("span", null, t.subject)))),
-			...list(m.ade_why_cannot({ n: String(cannot.length) }), cannot.map((x) => hc("li", "off", h("span", null, x.task!.subject), wait(x)))),
+			...list(m.ade_why_cannot({ n: String(cannot.length) }), cannot.map((x) => hc("li", "off", h("span", null, x.task.subject), wait(x)))),
 		];
 	}
 	function draw() {

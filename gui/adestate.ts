@@ -7,10 +7,11 @@ import type { Rest, Reason } from "../src/rest.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import type { Put } from "./adeaway.ts";
-import { restWords, watchedBy, whenOf } from "./aderest.ts";
+import { restWords, stopId, watchedBy, whenOf } from "./aderest.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { h } from "./dom.ts";
+import { prefs } from "./prefs.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -132,6 +133,16 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 	if (mine?.mark !== "done") return void (f.held = undefined);
 	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
 }
+/** The stops he has taken note of (知道了, adetail.ts), for as long as each lasts: such a one is out of 要你處理. This browser keeps them, and they are read at each use, since another tab writes them too; `noted` has those of a browser that keeps nothing. */
+const noted = new Set<string>(), stops = () => prefs.get("adeStops").split(" ").filter(Boolean);
+/** So many are kept; an agent's new one takes the place of its last. */
+const STOPS = 50;
+export function noteStop(u: Pick<Facts, "key"> & { rest?: Rest }) {
+	const id = stopId(u);
+	noted.add(id);
+	prefs.set("adeStops", [...stops().filter((x) => !x.startsWith(`${u.key}/`)), id].slice(-STOPS).join(" "));
+	document.dispatchEvent(new Event("sb-seen")); // main.ts draws the list and the header again
+}
 /** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
@@ -167,6 +178,7 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const state = RESTS[r.rest!.why]!;
+		if (state === "stopped" && ((id) => noted.has(id) || stops().includes(id))(stopId(r))) return is("idle", { say: why.say, full: why.full, since: r.rest!.end });
 		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();

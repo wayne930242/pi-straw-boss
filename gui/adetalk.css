@@ -23,7 +23,7 @@
 	.tx-body:has(> :is(.md, .ade-fold)):is(:hover, :focus-within) > header { display: flex; }
 	.md { font-size: 15px; line-height: 26px; } .md ol { padding-left: 32px; } /* room for two digits: an entry clips what stands outside it */
 	.fault { margin: 0; color: var(--dim); font-size: 13px; }
-	.chat-list:has(~ .ade-tail .ade-error) > .tx:last-child .fault { display: none; } /* the card below says it */
+	.chat-list:has(~ .ade-tail .ade-error:not(.ade-halt)) > .tx:last-child .fault { display: none; } /* the card below says it */
 	.tx.sys { padding-left: 0; } .tx.note { text-align: left; }
 
 	/* A tool call: one line that opens. */
@@ -44,14 +44,14 @@
 	/* The cards at the end: what waits for him, and what stopped the agent. */
 	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
 	:is(.ade-tail > .ade-ask, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--surface-0); }
-	.ade-tail .ade-error { border-color: color-mix(in srgb, var(--err) 55%, var(--bg)); } .ade-error .ade-tag { color: var(--err-text, var(--err)); } .ade-tail .ade-error .ask-send:not(:disabled) { background: var(--err); }
+	.ade-tail .ade-error { border-color: color-mix(in srgb, var(--ade-state, var(--err)) 55%, var(--bg)); } .ade-error .ade-tag { color: var(--err-text, var(--err)); } .ade-tail .ade-error .ask-send:not(:disabled) { background: var(--ade-state, var(--err)); }
 	.ade-tail > .ade-ask:not(:has(.ask)) { display: none; }
 	.ade-tail > .ade-ask:has(.ask[data-over]) { border-color: var(--line); } .ade-ask:has(.ask[data-over]) > .ade-asked { display: none; }
 	.ade-asked { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; } .ade-when { color: var(--dim); font: 13px var(--sans); white-space: nowrap; }
 	.ade-ask > .ask-root > .ask { max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 	.ade-tag, .wait-card .wc-tag { color: var(--amber); font: 600 12px/26px var(--sans); letter-spacing: 0; } .wait-card .wc-tag { flex: none; white-space: nowrap; }
 	.ade-tail :is(.ask-q, .ask-title, .wc-do, .ade-error h3) { margin: 0; font: 600 15px/26px var(--sans); } .ade-tail .ask-title { max-height: none; font: 14px/24px var(--sans); } .ade-tail .ask-title::first-line { font-size: 15px; font-weight: 600; }
-	.ade-tail :is(.ask-ctx, .ask-why, .wc-text, .ade-error p) { max-height: none; margin: 0; color: var(--dim); font-size: 14px; line-height: 24px; }
+	.ade-tail :is(.ask-ctx, .ask-why, .wc-text, .ade-error :is(p, ul)) { max-height: none; margin: 0; color: var(--dim); font-size: 14px; line-height: 24px; }
 	.ade-tail .ask-head:not(.wc-head) { padding: 0; background: none; color: var(--dim); font: 12px var(--sans); letter-spacing: 0; text-transform: none; }
 	.ade-tail .ask-opts { gap: 0; max-height: none; }
 	.ade-tail button.ask-opt { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; min-height: 32px; padding: 6px 8px 6px 26px; border: 0; border-radius: 6px; background: none; font-size: 14px; }
@@ -67,7 +67,7 @@
 	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="do"], .ade-tail [data-part="happened"] > .wc-label { display: none; }
 	.ade-tail .wait-card[data-pressed="true"] .wc-tag { display: none; }
 	.ade-tail .wait-card[data-folded="true"] { padding: 8px 16px; border: 1px solid var(--ade-need-line); }
-	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { padding-right: 56px; } .ade-error .ask-acts { margin-top: 12px; }
+	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { display: flex; align-items: center; gap: 8px; padding-right: 56px; } .ade-halt ul { padding-left: 20px; } .ade-error .ask-acts { margin-top: 12px; }
 	.ade-error .ade-raw { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; } .ade-raw code { min-width: 0; font: 13px/24px var(--mono); overflow-wrap: anywhere; }
 
 	/* The message box, and the commands under it; a command's confirm takes their line. */

@@ -1,11 +1,12 @@
-import type { Item } from "../src/items.ts";
-import type { BossWait, Net } from "../src/contracts/snapshot.ts";
+import type { Item, Todo } from "../src/items.ts";
+import type { BossWait, Net, Unit } from "../src/contracts/snapshot.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import { inAde } from "./adelimits.ts";
 import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
-import { spanOf } from "./aderest.ts";
-import { drawIcon, nextMinute, raiserOf, STATES, waitsOf } from "./adestate.ts";
+import { waiting } from "./adehead.ts";
+import { goOn, sortTodos, spanOf, stopOf } from "./aderest.ts";
+import { drawIcon, iconSlot, nextMinute, noteStop, raiserOf, STATES, stateOf } from "./adestate.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
 import type { Chat } from "./chat.ts";
@@ -14,7 +15,7 @@ import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { waitCard } from "./waitcard.ts";
 
-// What stands at the end of a conversation in ADE (docs/specs/2026-12-24-ade.md, section 4), the one entry the session view calls: the cards of the waits this agent raised (they block nothing), what stopped it, and the question it waits on, which is the session's own question panel, moved here.
+// What stands at the end of a conversation in ADE (docs/specs/2026-12-24-ade.md, section 4), the one entry the session view calls: the cards of the waits this agent raised (they block nothing), what stopped it (an error, or a turn that ended with work left), and the question it waits on, which is the session's own question panel, moved here.
 // The other modes keep the panel above the composer and show no cards.
 
 export interface TailDeps {
@@ -27,7 +28,7 @@ export interface TailDeps {
 	retry(): Promise<Went>;
 	terminal(): void;
 }
-export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
+export interface TailState { net?: Net; key?: string; /** The stream is live. */ live: boolean; /** The error it stopped on, while it does nothing. */ fault?: Item; /** The agent itself, and its todos. */ u?: Unit; todos?: readonly Todo[] | null; /** A message may be sent now. */ ready: boolean; /** It has a terminal to show. */ control: boolean; /** Opens the model picker, when the session offers one. */ model?(): void }
 
 type Raised = { id: string; ws: string; tower: string; wait: BossWait; box: boolean };
 /** The open waits for the boss, on whichever tower holds them. */
@@ -45,8 +46,11 @@ const cards = new Map<string, Kept>();
 /** The errors whose "Try again" was pressed, by session and entry, and whether it is known to have gone: one press for each, however often the card is drawn again. */
 const tries = new Map<string, "sent" | "unsure">();
 
+/** So many of the todos a stopped one can go on with are named. */
+const NAMED = 3;
+
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
-	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), tail = h("div", { class: "ade-tail" }, waits, stop);
+	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), halts = h("div", { class: "ade-waits" }), tail = h("div", { class: "ade-tail" }, waits, stop, halts);
 	let on = false, drawn = "", now: TailState, clock: ReturnType<typeof setTimeout> | undefined;
 	// The question's card is its head (frame 13: the pill of the state table, and how long ago it asked) over the session's panel, which draws into its own root.
 	const ico = h("span", { class: "ade-ico", "aria-hidden": "true" }), word = h("b", null), pill = h("span", { class: "ade-is", "data-look": "solid" }, ico, word), when = h("span", { class: "ade-when" }), head = h("header", { class: "ade-asked" }, pill, when), card = h("div", { class: "ade-ask" }, head);
@@ -54,7 +58,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 	drawIcon(ico, "need");
 	function drawAsked(net: Net | undefined, key: string | undefined) {
 		clearTimeout(clock);
-		const at = Date.now(), since = net && key ? waitsOf(net, at).get(key)?.since : undefined;
+		const at = Date.now(), since = net && key ? waiting(net, at).get(key)?.since : undefined;
 		if (word.textContent !== m.ade_tag_answer()) word.textContent = m.ade_tag_answer();
 		const say = since === undefined ? "" : at - since < 60_000 ? m.ade_just_now() : m.ade_ago({ span: spanOf(at - since) });
 		if (when.textContent !== say) when.textContent = say;
@@ -92,6 +96,42 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 		stop.replaceChildren(h("section", { class: "ade-error" }, h("b", { class: "ade-tag" }, m.ade_tag_error()), h("h3", null, title), h("p", null, todo), fault.error ? h("p", { class: "ade-raw" }, h("span", null, m.ade_raw()), h("code", null, fault.error)) : null, tried === "unsure" && h("p", { role: "status" }, m.unsure()),
 			h("div", { class: "ask-acts" }, ready && tried !== "unsure" && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal))));
 	}
+	/** What each refusal of 請它接著做 said, the cards drawn, and what writes the minutes of each. */
+	const notes = new Map<string, string>();
+	let halted = "[]", minutes: (() => void)[] = [], turn: ReturnType<typeof setTimeout> | undefined;
+	/** One card for each that stopped, the agent or a subagent of it, and only when nothing else here asks for him. */
+	function drawHalts({ net, u, todos, fault, live }: TailState) {
+		clearTimeout(turn);
+		const at = Date.now(), waits = net && waiting(net, at), free = waits && u && !fault && u.mark !== "working" && !waits.has(u.key) ? [u, ...u.subs] : [];
+		const cards = free.filter((x) => stateOf({ ...x, tower: x.role === "tower" }, waits!, at).state === "stopped").map((x) => {
+			const kid = x !== u, said = stopOf(x, kid, at);
+			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: notes.get(said.id), off: said.waits || !live };
+		});
+		const ends = free.flatMap((x) => (x.rest?.why === "stopped" ? nextMinute(x.rest.end!, at) : []));
+		if (ends.length) turn = setTimeout(() => on && tail.isConnected && drawHalts(now), Math.min(...ends) - at); // it stops, or a minute passes, with no snapshot
+		(turn as unknown as { unref?(): void } | undefined)?.unref?.();
+		const sig = JSON.stringify(cards.map(({ said, x, ...rest }) => [said.id, said.say(""), x.name, rest]));
+		if (sig === halted) return minutes.forEach((write) => write()); // the button he is on stays
+		(halted = sig), (minutes = []);
+		const focus = document.activeElement as HTMLElement | null, held = focus && halts.contains(focus) ? focus.dataset.rest : undefined;
+		halts.replaceChildren(...cards.map(({ x, kid, said, can, note, off }) => {
+			const ico = iconSlot(), words = h("p", null), go = h("button", { type: "button", class: "ask-send", "data-rest": said.id }, said.label), ok = h("button", { type: "button", class: "ask-cancel", "data-rest": `${said.id} ok` }, m.tb_ok());
+			const write = () => ((text) => void (words.textContent !== text && (words.textContent = text)))(said.say(spanOf(Date.now() - x.rest!.end!)));
+			drawIcon(ico, "stopped");
+			write(), minutes.push(write);
+			go.disabled = off;
+			go.onclick = () => void (go.disabled || goOn(post(x.key), said.id, notes, () => on && drawHalts(now)));
+			ok.onclick = () => {
+				const mine = halts.contains(document.activeElement);
+				(noteStop(x), drawHalts(now));
+				if (mine && !halts.children.length) chat.log.focus({ preventScroll: true }); // his place is not lost with the card
+			};
+			const el = h("section", { class: "ade-error ade-halt" }, h("h3", null, ico, m.ade_why_stopped()), words, can.length > 0 && h("ul", null, ...can.slice(0, NAMED).map((t) => h("li", null, t)), can.length > NAMED && h("li", null, m.ade_why_more({ n: String(can.length - NAMED) }))), !kid && h("p", null, m.ade_stop_reply()), note !== undefined && h("p", { role: "status" }, note), h("div", { class: "ask-acts" }, go, ok));
+			el.style.setProperty("--ade-state", `var(${STATES.stopped.token})`);
+			return el;
+		}));
+		if (held) [...halts.querySelectorAll<HTMLElement>("button")].find((b) => b.dataset.rest === held)?.focus({ preventScroll: true });
+	}
 	return {
 		update(s: TailState) {
 			now = s;
@@ -100,7 +140,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 				if (on) (card.append(ask), tail.append(card), chat.tail(tail));
 				else (home.before(ask), card.remove(), tail.remove());
 			}
-			if (on) (drawWaits(s.net, s.key, s.live), drawStop(s), drawAsked(s.net, s.key));
+			if (on) (drawWaits(s.net, s.key, s.live), drawStop(s), drawHalts(s), drawAsked(s.net, s.key));
 		},
 	};
 }
