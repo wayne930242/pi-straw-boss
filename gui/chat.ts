@@ -162,7 +162,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	// when it ends a log still following lands there in one jump. A wheel down at the end holds nothing: the entry lands at once, so the tail of that fling has no new room to glide into.
 	// Text selected in the log holds it too (selection.ts: a long press and its handles send no touch event), and so does the redraw of the message that holds it; both wait for the selection to end.
 	const selecting = () => selectedIn(scroller), touching = () => down || coast !== undefined || selecting(), coasting = () => (clearTimeout(coast), (coast = setTimeout(() => ((coast = undefined), follow.pinned && !model.detached && !selecting() && toBottom()), 250)));
-	const button = (label = follow.button(model.detached)) => ((pill.hidden = !label), (pill.textContent = label ?? ""));
+	const button = (label = follow.button(model.detached)) => (scroller.toggleAttribute("data-reading", !follow.pinned), (pill.hidden = !label), (pill.textContent = label ?? ""));
 	const park = () => ((scroller.scrollTop = scroller.scrollHeight), follow.parked(scroller.scrollTop));
 	const toBottom = () => (follow.jump(), (held = undefined), park(), button());
 	/** Scrolls the anchor into view and lights it; older pages load first when it is not mounted. Gone from the history, the log opens at the end. */
@@ -406,8 +406,11 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	};
 	const touch = (d: Delta) => d.touched.forEach(redraw);
 	onSelectionEnd(scroller, () => ([...later].forEach(redraw), follow.pinned && !model.detached && !touching() && toBottom()));
-	/** Changes the log and leaves the entry he reads where it is on the screen. Past the cap entries come in front and go at the end at once, so how much the log grew does not say how far that entry moved. */
+	/** Whether the browser keeps the reader's place itself; Safari does not. */
+	const anchors = globalThis.CSS?.supports?.("overflow-anchor", "auto") === true;
+	/** Changes the log and leaves the entry he reads where it is on the screen. Past the cap entries come in front and go at the end at once, so how much the log grew does not say how far that entry moved. While he reads, a browser with scroll anchoring does it itself (style.css, `data-reading`), except at the very top. */
 	function still(change: () => void) {
+		if (anchors && scroller.hasAttribute("data-reading") && scroller.scrollTop > 1) return change();
 		const edge = scroller.getBoundingClientRect().top, y = (el: HTMLElement) => el.getBoundingClientRect().top;
 		let at: HTMLElement | undefined;
 		for (const it of model.items) {
@@ -440,19 +443,20 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		} finally {
 			loading = false;
 		}
-		// A page too short to scroll leaves the top in view: keep going.
-		if (model.before && scroller.clientHeight && top.getBoundingClientRect().bottom >= scroller.getBoundingClientRect().top) void older();
+		// A short page leaves the top within the sentry's reach, which says nothing again: it looks anew, on the next frame, once the browser has moved the log for the page that came in.
+		if (model.before) (clearTimeout(watching), rest(), watch());
 	};
 	pill.addEventListener("click", () => {
 		target = undefined;
 		if (model.detached) void data.latest().then((page) => (paint(model.reset(page)), toBottom()));
 		else toBottom();
 	});
-	// Whether the log is at its top or its end is read off two sentinels (the end's is in its last pixel, with 80 px of margin below the log), so no geometry is read while it scrolls; a log that is not
+	// Whether the log is near its top (two screens, so he does not run into it and wait; without `anchors` at it, as the offset written then stops a fling) or at its end is read off two sentinels (the end's is in its last pixel, with 80 px of margin below the log), so no geometry is read while it scrolls; a log that is not
 	// rendered says nothing. An observer that watches anything makes every running animation cost a frame per vsync, so they watch only while the log scrolls and for a moment after (`watch`).
-	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
+	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller, rootMargin: anchors ? "200% 0px 0px" : "0px" }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
 	let watching: ReturnType<typeof setTimeout> | undefined;
-	const watch = () => (watching ?? (sentries[0]!.observe(top), sentries[1]!.observe(foot)), clearTimeout(watching), (watching = setTimeout(() => ((watching = undefined), sentries.forEach((s) => s.disconnect())), 600)));
+	const rest = () => ((watching = undefined), sentries.forEach((s) => s.disconnect()));
+	const watch = () => (watching ?? (sentries[0]!.observe(top), sentries[1]!.observe(foot)), clearTimeout(watching), (watching = setTimeout(rest, 600)));
 	scroller.addEventListener("scroll", () => (watch(), follow.moved(scroller.scrollTop, () => scroller.scrollHeight - scroller.clientHeight) && button(), !down && coast !== undefined && coasting()), { passive: true });
 	scroller.addEventListener("wheel", (e) => e.deltaY < 0 && coasting(), { passive: true });
 	scroller.addEventListener("keydown", (e) => (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) && coasting(), { passive: true });
