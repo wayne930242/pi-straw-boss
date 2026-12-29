@@ -16,20 +16,20 @@ type At = Pick<Unit, "key" | "name" | "mark"> & Partial<Pick<Unit, "rest" | "mon
 const DAY = 86_400_000;
 /** A time of day, with its day when that is not today's. */
 export function whenOf(at: number, now: number): string {
-	const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / DAY);
-	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${new Date(at).getMonth() + 1}/${new Date(at).getDate()} ${time}`;
+	const date = new Date(at), time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / DAY);
+	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
 }
 export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ n: String(n) }) : m.ade_span({ h: String(Math.floor(n / 60)), n: String(n % 60) })))(Math.max(0, Math.floor(ms / 60_000)));
 /** What its monitor watches. */
 export const watchedBy = (u: Pick<At, "monitors">): string | undefined => u.monitors?.find((x) => x.status === "running")?.what;
 
 /** What is said of a unit at rest: a short word, all of it for the row's title, and `badge`, the time or the place that no icon can say, which is all its row in the list shows. Nothing for one that has just stopped, has nothing open, or whose reason is not known; the sheet tells these apart. */
-export function restWords(r: Rest | undefined, watching: string | undefined, now: number, subs?: readonly { key: string }[]): { stopped?: true; say: string; full: string; badge?: string } | undefined {
+export function restWords(r: Rest | undefined, watching: string | undefined, now: number, subs?: readonly { key: string }[]): { say: string; full: string; badge?: string } | undefined {
 	const why = restNow(r, now), same = (say: string) => ({ say, full: say });
 	if (!r) return undefined;
 	switch (why) {
 		case "you": return same(m.ade_word_need());
-		case "stopped": return { stopped: true, say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
+		case "stopped": return { say: m.ade_why_stopped(), full: m.ade_why_stopped_full({ n: String(r.n ?? 0) }) };
 		case "watch": return ((what) => ({ say: m.ade_why_watch(), full: what ? m.ade_why_watch_full({ what }) : m.ade_why_watch() }))(watching ?? r.who);
 		case "wake": return ((time) => ({ badge: time, say: m.ade_why_wake({ time }), full: (r.quota ? m.ade_why_quota : m.ade_why_wake_full)({ time }) }))(whenOf(r.at!, now));
 		case "line": return r.n === undefined ? { say: m.ade_why_queue(), full: m.ade_why_queue_full({ line: r.who ?? "" }) } : { badge: m.ade_badge_place({ n: String(r.n) }), say: m.ade_why_line({ n: String(r.n) }), full: m.ade_why_line_full({ n: String(r.n), line: r.who ?? "" }) };
@@ -53,7 +53,8 @@ export function sortTodos(todos: readonly Todo[], rest: Rest | undefined, at: nu
 /** So many todos are listed; the rest are counted. */
 const TODOS = 12;
 /** The rests whose button he pressed, by session and end of its turn. It outlives the sheet: once for each rest, until a turn begins or STOP_MS pass without one. */
-const asked = new Map<string, { at: number; unsure?: true }>();
+interface Sent { at: number; unsure?: true }
+const asked = new Map<string, Sent>();
 /** What the sheet and the card at the end of the log (adetail.ts) say of one that stopped, and of his press. `kid`: it is under the agent they tell of. `timed`: `say` counts the minutes. */
 export function stopOf(u: At, kid: boolean, at: number) {
 	const id = stopId(u), sent = asked.get(id), time = whenOf(u.rest!.end!, at), n = String(u.rest!.n ?? 0);
@@ -61,11 +62,11 @@ export function stopOf(u: At, kid: boolean, at: number) {
 }
 /** Asks one that stopped to go on, once for each stop wherever he presses. `notes`: what a refusal said, by stop; `draw` runs when it is sent and when the answer is there, and the page draws the button that stands elsewhere (`sb-seen`, main.ts). */
 export async function goOn(post: SessionPost, id: string, notes: Map<string, string>, draw: () => void, now: () => number = Date.now) {
-	const was = asked.get(id), all = () => (draw(), document.dispatchEvent(new Event("sb-seen")));
-	if (was && now() < was.at + STOP_MS) return draw();
-	asked.set(id, { at: now() }), notes.delete(id), all();
+	const sent: Sent = { at: now() }, was = asked.get(id), all = () => (draw(), document.dispatchEvent(new Event("sb-seen")));
+	if (was && sent.at < was.at + STOP_MS) return draw();
+	asked.set(id, sent), notes.delete(id), all();
 	const r = await post("input", { text: RETRY_TEXT, as: "send", clean: true, confirmed: false }).catch(() => undefined);
-	if (!r || r.status === 504) (asked.get(id) ?? { at: 0 }).unsure = true;
+	if (!r || r.status === 504) sent.unsure = true;
 	else if (!r.ok) {
 		asked.delete(id);
 		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread, working: m.ade_retry_working } as Record<string, () => string>)[String(r.body.error)];

@@ -280,7 +280,7 @@ function halted(reply: { ok: boolean; status: number; body: Record<string, unkno
 	const w = log([says("a", "Which of the two do you want?")]), ask = new El("div"), home = new El("div"), posts: [string, string, Record<string, unknown>][] = [];
 	new El("div").append(ask, home);
 	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: (key: string) => async (action: string, body: Record<string, unknown>) => { posts.push([key, action, body]); if (reply instanceof Error) throw reply; return reply; }, retry: async () => "went", terminal() {} } as never);
-	const update = (u: object & { key: string; rest?: object }, more: object = {}) => tail.update({ net: standing(u), key: u.key, u, live: true, ready: true, control: true, todos: five, ...more } as never);
+	const update = (u: { key: string; rest?: object; [more: string]: unknown }, more: object = {}) => tail.update({ net: standing(u), key: u.key, u, live: true, ready: true, control: true, todos: five, ...more } as never);
 	const cards = () => w.cls("ade-halt"), button = (say: string) => cards().flatMap((c) => c.find((el) => el.tag === "button" && el.textContent === say))[0];
 	return { ...w, posts, update, cards, button };
 }
