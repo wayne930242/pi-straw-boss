@@ -146,7 +146,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		const go = () => row.querySelector<HTMLElement>(".ade-go")!.click();
 		if (a.do === "talk" || a.do === "open") go();
 		if (a.do === "term" || a.do === "info") (go(), show(a.do, a.key));
-		if (a.do === "copy") void copyText(l.name).then((ok) => ok || choose(l.name, []));
+		if (a.do === "copy") void copyText(l.name).then((ok) => void (ok || choose(l.name, [])));
 		if (a.do === "fold") (flips.flip(l.id), redraw(true));
 		if (a.do === "wake") a.press!();
 		if (a.do === "add") {

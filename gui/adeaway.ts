@@ -32,7 +32,7 @@ export function wake(p: Put, text: string, send: (path: string, body: Record<str
 /** The foot's button as the list's menu offers it, with no words; nothing where the button is off. */
 export function wakeAct(net: Net | undefined, session: string, live: boolean): { say: string; press(): void } | undefined {
 	const p = putAway(net, session);
-	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => r.ok || choose(refusalText(r), [])) } : undefined;
+	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => void (r.ok || choose(refusalText(r), []))) } : undefined;
 }
 /** The same element for as long as he is on it, so a snapshot takes neither his words nor the focus. */
 export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: string, body: Record<string, unknown>): Promise<Answer> }): HTMLElement {

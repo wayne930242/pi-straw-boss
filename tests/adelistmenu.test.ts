@@ -41,7 +41,7 @@ test("an agent: conversation, terminal, facts, its name, its fold where it has s
 });
 
 test("a remote base that lists no close-unit offers no Quit", () => {
-	const box = { device: "d", label: "box", state: "live" as const, scope: "operate" as const, can: ["input" as const] };
+	const box = { device: "d", short: "box", label: "box", team: "crew", state: "live" as const, scope: "team" as const, can: ["input"] };
 	const net = known({ bases: [base("far", [unit("remote")], { box })] });
 	assert.deepEqual(offered(net, "remote"), ["talk", "term", "info", "copy"]);
 	assert.deepEqual(offered(net, "FAR"), ["fold", "copy"], "a project of another computer opens no agent here");
@@ -213,6 +213,6 @@ test("an overdue one's late line joins its two sentences by the page's language"
 	for (const [locale, gap] of [["zh-TW", ""], ["en", " "]] as const) {
 		overwriteGetLocale(() => locale);
 		const told = stateOf(putFacts(late), new Map(), 60 * MIN);
-		assert.ok(told.told!.includes(`${gap}${m.board_park_critical()}`) && !(gap === "" && told.told!.includes(` ${m.board_park_critical()}`)), told.told);
+		assert.ok(told.told!.includes(`${gap}${m.board_park_critical()}`) && !(gap === "" && told.told!.includes(` ${m.board_park_critical()}`)), told.told!);
 	}
 });
