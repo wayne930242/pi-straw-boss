@@ -185,7 +185,7 @@ test("the acts press what the page has: the facts after the row, the fold, the ï
 	w.press(m.ade_info());
 	assert.deepEqual(w.said, ["info"]);
 	w.context("billing");
-	w.press(m.ade_unfold({ name: "" }).trim());
+	w.press(m.ade_expand());
 	assert.ok(w.row("tests"), "unfolded");
 	const opened: unknown[] = [];
 	w.el.addEventListener("click", (e: { target: El }) => e.target.dataset.open && opened.push([e.target.dataset.open, e.target.dataset.ws]));

@@ -284,7 +284,7 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { display: none; }
 /* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. Every panel is a sheet that comes up from the bar (psheet.ts, the end of this block), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */
 @media (max-width: 640px) {
-	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); }
+	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); --ade-top: calc(var(--ade-h) + var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px) + var(--aside-4, 0px)); }
 	html[data-mode="ade"][data-kbd], html[data-mode="ade"]:has(> body[data-route="settings"]) { --ade-bar: 0px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .shell { padding-inline: max(12px, env(safe-area-inset-left)) 12px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the list's sheet and its veil: the switch stays where it is */
@@ -306,7 +306,7 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { dis
 	html[data-mode="ade"] .ade-to-talk, html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-term { display: none; }
 	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk { display: grid; }
 	/* Lit: what is open. */
-	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden]), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden]), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles:not([data-aside]) :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	/* A pairing request or a turn in the roster waits in the sheet of 更多: a dot says so. */
 	html[data-mode="ade"] body:has(.ade-sheet #lan-wait:not([hidden])) .ade-bar > [data-act="more"]::after, html[data-mode="ade"] body:has(.ade-sheet .roster-need:not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
 	html[data-mode="ade"] body:has(#dossier[hidden]) .ade-bar > [data-act="info"], html[data-mode="ade"] body:has(.comms-head .modes[hidden]) .ade-bar > [data-act="term"] { color: var(--ade-off); }
@@ -417,20 +417,29 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { dis
 	html[data-mode="ade"] .dossier .token { min-height: 44px; }
 
 	/* One phone sheet (psheet.ts): every panel comes up from the bar and never covers it, stands under the header at the highest, and wears one grabber over one veil. A panel keeps its content and header. */
-	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet { position: fixed; z-index: 30; inset: auto 0 var(--ade-bar); box-sizing: border-box; width: auto; min-width: 0; max-width: none; height: auto; min-height: 0; max-height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); margin: 0; padding-top: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 14px 14px 0 0; outline: 0; background: var(--sunken); box-shadow: none; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet:is(.drawer, .dossier, .tiles) { height: calc(var(--vvh, 100dvh) - var(--ade-h) - var(--ade-bar)); }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet { position: fixed; z-index: 30; inset: auto 0 var(--ade-bar); box-sizing: border-box; width: auto; min-width: 0; max-width: none; height: auto; min-height: 0; max-height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); margin: 0; padding-top: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 14px 14px 0 0; outline: 0; background: var(--sunken); box-shadow: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet:is(.drawer, .dossier, .tiles) { height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); }
 	html[data-mode="ade"] .drawer-veil { display: none; }
 	html[data-mode="ade"] .cmd-list { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 	/* The grabber: 44 px to press, over 28 px of room, and it stays where the sheet scrolls. */
 	html[data-mode="ade"] body:not([data-route="settings"]) .psheet > .psheet-grab { display: block !important; flex: none; order: -1; position: sticky; z-index: 2; top: 0; box-sizing: border-box; justify-self: stretch; width: 100%; height: 44px; margin: 0 0 -16px; padding: 0; border: 0; background: linear-gradient(var(--dim) 0 0) 50% 10px / 44px 4px no-repeat, linear-gradient(var(--sunken) 0 0) top / 100% 24px no-repeat; cursor: pointer; touch-action: none; }
-	/* Put aside: one line under the header, the bar and the message box free of it. */
-	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: var(--ade-h) 0 auto; height: auto; padding-block: 0; }
+	/* Put aside: one line under the header, the bar and the message box free of it. Each kind has a line of its own, and the conversation and every sheet begin below them; the settings page has none, and they wait. */
+	html[data-mode="ade"]:has(.auto-back[data-aside][open]) { --aside-1: 44px; }
+	html[data-mode="ade"]:has(.tcard[data-aside]:not([hidden])) { --aside-2: 44px; }
+	html[data-mode="ade"]:has(.tiles[data-aside] .tile) { --aside-3: 44px; }
+	html[data-mode="ade"]:has(.dialog[data-aside]) { --aside-4: 44px; }
+	html[data-mode="ade"] .comms-in > :is(.chat-root, .term-root) { margin-top: calc(var(--ade-top) - var(--ade-h)); }
+	html[data-mode="ade"] body[data-route="settings"] .psheet[data-aside] { display: none; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: calc(var(--ade-h) + var(--above, 0px)) 0 auto; height: auto; padding-block: 0; }
+	html[data-mode="ade"] .psheet.tcard { --above: var(--aside-1, 0px); }
+	html[data-mode="ade"] .psheet.tiles { --above: calc(var(--aside-1, 0px) + var(--aside-2, 0px)); }
+	html[data-mode="ade"] .psheet.dialog { --above: calc(var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px)); }
 	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] > :not(.psheet-grab) { display: none; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .psheet[data-aside] > .psheet-grab { margin: 0; overflow: hidden; background: none; color: var(--text); font: 600 14px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet[data-aside] > .psheet-grab { margin: 0; overflow: hidden; background: linear-gradient(var(--line) 0 0) bottom / 100% 1px no-repeat; color: var(--text); font: 600 14px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 	/* A header's notices hang by their button (render.ts `hang`), which a sheet does not. */
 	html[data-mode="ade"] .psheet[popover] { top: auto !important; left: 0 !important; }
 	html[data-mode="ade"] .psheet-veil { position: fixed; z-index: 29; inset: 0 0 var(--ade-bar); background: var(--scrim); }
-	html[data-mode="ade"] body:not([data-route="settings"]) :is(.drawer.on, :is(.ade-sheet, .cmd-list, .tcard, .dialog):not([hidden], [data-aside]), .dossier.full, dialog[open]:not([data-aside]), [popover]:popover-open, .tiles:has(.tile)) + .psheet-veil, html[data-mode="ade"] body:not([data-route="settings"]) .target-veil > .psheet-veil { display: block !important; }
+	html[data-mode="ade"] body:not([data-route="settings"]) :is(.drawer.on, :is(.ade-sheet, .cmd-list, .tcard, .dialog):not([hidden], [data-aside]), .dossier.full, dialog[open]:not([data-aside]), [popover]:popover-open, .tiles:not([data-aside]):has(.tile)) + .psheet-veil, html[data-mode="ade"] body:not([data-route="settings"]) .target-veil > .psheet-veil { display: block !important; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles.psheet.psheet:not(:has(.tile)) { display: none; }
 	html[data-mode="ade"] .target-veil { inset: 0 0 var(--ade-bar); padding: 0; background: none; }
 	/* With the keyboard up the bar is gone, and a sheet ends at the keyboard. */

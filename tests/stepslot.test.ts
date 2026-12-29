@@ -242,10 +242,10 @@ test("an agent that went on in a new session keeps its card", () => {
 	} finally { r.done(); }
 });
 
-test("in ADE on a phone the card is a sheet: Back shuts it and keeps the history where it was", async () => {
+test("in ADE on a phone the card is a sheet: Back puts it aside, its step going on, and keeps the history where it was", async () => {
 	const { popped } = await import("../gui/backstack.ts"), { fakeHistory, rest } = await import("./fake-history.ts");
 	const h = fakeHistory(popped);
-	Object.assign(document, { documentElement: { dataset: { mode: "ade" } } });
+	Object.assign(document, { documentElement: { dataset: { mode: "ade" } }, querySelectorAll: () => [] });
 	const r = rig();
 	try {
 		r.slot.step({ kind: "pane", key: "grant:g1", asker: "a" }, N);
@@ -253,7 +253,10 @@ test("in ADE on a phone the card is a sheet: Back shuts it and keeps the history
 		assert.equal(h.sheets(), 1);
 		h.history.back();
 		await rest();
-		assert.deepEqual([r.cards().length, h.sheets(), r.calls.stops], [0, 0, ["grant:g1"]]);
+		assert.deepEqual([r.cards().length, r.cards()[0]!.hasAttribute("data-aside"), h.sheets(), r.calls.stops], [1, true, 0, []]);
+		(r.cards()[0]!.byClass("psheet-grab")!.onclick as () => void)();
+		await rest();
+		assert.deepEqual([r.cards()[0]!.hasAttribute("data-aside"), h.sheets()], [false, 1], "a press on its line brings it back, a step of Back again");
 	} finally {
 		r.done();
 		delete (document as { documentElement?: unknown }).documentElement;

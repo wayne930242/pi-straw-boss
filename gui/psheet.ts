@@ -4,7 +4,7 @@ import { m } from "./sentences.ts";
 import { type Intent, type Probe, RATIO, SLOP, settles } from "./swipe.ts";
 
 // ADE's one phone sheet (docs/specs/2026-12-24-ade.md §4): every panel comes up from the bar and never covers it, wears one grabber over one veil, and goes with a swipe down. ade.css places it (`.psheet`), for a phone in ADE alone; a panel keeps
-// its content and header. A panel says how it shuts, which is what its × does, and one that holds a question or a step is put aside instead: folded to one line, neither answered nor dismissed. The full-screen picture (lightbox.ts) takes the swipe alone.
+// its content and header. A panel says how it shuts, which is what its × does, and one that holds a question, a step or words he typed is put aside instead, by the swipe, the veil, the bar and Back alike: folded to one line, neither answered nor dismissed. The full-screen picture (lightbox.ts) takes the swipe alone.
 
 /** What a touch's movement so far decides: a pull once it goes down, mostly vertically. */
 export function pulls(dx: number, dy: number): Intent {
@@ -96,8 +96,22 @@ export interface Sheet {
 	open?(): boolean;
 	/** It holds a question or a step: swiped away it is folded to a line instead of shut; told when that changes. */
 	aside?(folded: boolean): void;
+	/** Whether it holds something now, for one that does not always: else it shuts. */
+	holds?(): boolean;
 }
 const sheets = new WeakMap<Element, Sheet & { grab: HTMLElement; veil: HTMLElement }>();
+/** The name a sheet has where it can be put aside. */
+const nameOf = (el: Element) => el.querySelector("h2, h3, .active b")?.textContent ?? "";
+/** Folds a sheet to its line, or brings it back; false when it holds nothing, or stands so already. */
+export function fold(el: HTMLElement, folded = true): boolean {
+	const s = sheets.get(el), name = nameOf(el);
+	if (!s?.aside || folded === el.hasAttribute("data-aside") || (folded && s.holds?.() === false)) return false;
+	el.toggleAttribute("data-aside", folded);
+	s.grab.textContent = folded ? name : "";
+	s.grab.setAttribute("aria-label", folded ? m.ade_unfold({ name }) : m.ade_fold({ name }));
+	s.aside(folded);
+	return true;
+}
 const shown = (el: HTMLElement) => !el.hasAttribute("data-aside") && (sheets.get(el)!.open?.() ?? (!el.hidden && (el.checkVisibility?.({ checkVisibilityCSS: true }) ?? Boolean(el.getClientRects?.().length))));
 const openSheets = () => [...document.querySelectorAll<HTMLElement>(".psheet")].filter((el) => sheets.has(el) && shown(el));
 /** Shuts what is open, and says which of the bar's buttons it was under. */
@@ -132,21 +146,17 @@ export function psheet(el: HTMLElement, o: Sheet) {
 		return;
 	}
 	const grab = h("button", { type: "button", class: "psheet-grab", hidden: "", "aria-label": m.close() });
-	/** The name it has where it can be put aside. */
-	const name = () => el.querySelector("h2, h3")?.textContent ?? "";
-	const fold = (folded: boolean) => {
-		el.toggleAttribute("data-aside", folded);
-		grab.textContent = folded ? name() : "";
-		grab.setAttribute("aria-label", folded ? m.ade_unfold({ name: name() }) : m.ade_fold({ name: name() }));
-		o.aside!(folded);
+	const shut = () => void (fold(el) || (o.aside && !o.holds) || o.shut());
+	grab.onclick = () => {
+		if (!el.hasAttribute("data-aside")) return shut();
+		shutSheets(); // one sheet at a time
+		fold(el, false);
 	};
-	const shut = o.aside ? () => fold(true) : o.shut;
-	grab.onclick = () => void (el.hasAttribute("data-aside") ? fold(false) : shut());
-	if (o.aside) grab.setAttribute("aria-label", m.ade_fold({ name: name() }));
+	if (o.aside && !o.holds) grab.setAttribute("aria-label", m.ade_fold({ name: nameOf(el) }));
 	el.classList.toggle("psheet", true);
 	el.prepend(grab);
 	sheets.set(el, { ...o, shut, grab, veil: veilFor(el) });
-	pullable(el, { shut, on: () => phoneAde() && !el.hasAttribute("data-aside") });
+	pullable(el, { shut: () => shown(el) && shut(), on: () => phoneAde() && !el.hasAttribute("data-aside") }); // it slid out for a moment, in which Back or the page may have shut it
 }
 
 // A modal dialog lies in the top layer, where the bar cannot be pressed. On a phone in ADE it is opened as a plain one, and the focus is kept inside it and the bar: all else on the page is inert.
@@ -163,7 +173,7 @@ export function holdFocus(d: HTMLDialogElement, on: boolean) {
 			else if (!kid.inert) ((kid.inert = true), held.push(kid));
 		}
 	};
-	const escape = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog:modal, [popover]:popover-open") && (e.preventDefault(), d.close()); // a question over it closes first
+	const escape = (e: KeyboardEvent) => e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !document.querySelector("dialog:modal, [popover]:popover-open") && (e.preventDefault(), d.close()); // an input method's Escape is its own, and a question over it closes first
 	hold(document.body);
 	document.addEventListener("keydown", escape, true);
 	holds.set(d, () => {
@@ -171,9 +181,14 @@ export function holdFocus(d: HTMLDialogElement, on: boolean) {
 		document.removeEventListener("keydown", escape, true);
 	});
 }
+/** The dialogs opened here, each with whether it stands as a sheet. */
+const raised = new Map<HTMLDialogElement, boolean>();
 /** `showModal`, or its stand-in above. */
 export function raise(d: HTMLDialogElement) {
-	if (!phoneAde()) return void d.showModal?.();
+	if (d.open) return;
+	const sheet = phoneAde();
+	raised.set(d, sheet);
+	if (!sheet) return void d.showModal?.();
 	const close = d.close;
 	d.close = () => {
 		d.close = close;
@@ -182,4 +197,18 @@ export function raise(d: HTMLDialogElement) {
 	};
 	d.show();
 	holdFocus(d, true);
+}
+/** The phone was turned, or the mode changed: an open dialog becomes a modal one, or a sheet again, with what he typed, and nobody hears that it closed. A line put aside waits for him while he is on the phone's settings page. */
+export function refit() {
+	for (const [d, sheet] of [...raised]) {
+		if (!d.open) raised.delete(d);
+		else if (sheet ? !(inAde() && narrow()) : phoneAde()) {
+			const at = document.activeElement as HTMLElement | null;
+			fold(d, false);
+			d.addEventListener("close", (e) => e.stopImmediatePropagation(), { once: true, capture: true });
+			d.close();
+			raise(d);
+			if (d.contains(at)) at!.focus();
+		}
+	}
 }

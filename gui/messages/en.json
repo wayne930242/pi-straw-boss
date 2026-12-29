@@ -251,6 +251,8 @@
 	"ade_see_error": "See the error",
 	"ade_terms": "{n} terminals",
 	"ade_copy_name": "Copy name",
+	"ade_expand": "Expand",
+	"ade_collapse": "Collapse",
 	"ade_open": "Open",
 	"ade_fold": "Close {name}",
 	"ade_unfold": "Open {name}",

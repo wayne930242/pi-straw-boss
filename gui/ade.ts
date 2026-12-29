@@ -5,7 +5,7 @@ import { sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
-import { psheet, shutSheets } from "./psheet.ts";
+import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
@@ -79,7 +79,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
 		phone.close();
 		if (on && panel && !panel.inert) drawer();
-		if (on && !narrow()) shutSheets(); // a dialog opened as a phone's sheet shuts with the phone
+		refit();
 		phoned(list.el);
 		footed(on);
 		if (on && net) show();
@@ -158,6 +158,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
+			refit();
 			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;

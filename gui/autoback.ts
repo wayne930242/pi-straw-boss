@@ -4,7 +4,7 @@ import { clockOf } from "./auto.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
-import { holdFocus, psheet, raise } from "./psheet.ts";
+import { fold, holdFocus, psheet, raise } from "./psheet.ts";
 import { m } from "./sentences.ts";
 
 // The return panel (docs/specs/2026-11-09-auto-mode.md, section 8, point 3): when the boss is back, one panel with what auto mode left. The parked waits come first, as the same cards the tower's rows draw (pressable): the boss's
@@ -68,7 +68,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	host.setAttribute("aria-labelledby", "auto-back-title");
 	host.setAttribute("tabindex", "-1");
 	host.hidden = true;
-	const step = phoneSheet(() => closePanel()); // in ADE on a phone Back shuts it, as its button does
+	const step = phoneSheet(() => fold(host)); // in ADE on a phone Back puts it aside, as a swipe does
 
 	async function open(report: BackReport): Promise<void> {
 		shown = report;
@@ -109,7 +109,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 			list(m.back_still({ n: String(report.stillWaiting.length) }, o), report.stillWaiting.map((l) => lineText(l, o))),
 			list(m.back_boxes({ n: String(report.boxes.length) }, o), report.boxes.map((b) => `${b.box}: ${b.gist}`)),
 			report.foreign.length ? h("p", { class: "auto-back-foreign" }, m.back_foreign({ n: String(report.foreign.length) }, o)) : null);
-		if (host.hasAttribute("data-aside")) host.querySelector<HTMLElement>(".psheet-grab")?.click(); // a new list opens whole
+		fold(host, false); // a new list opens whole
 		const fill = () => (host.replaceChildren(...nodes(
 			h("h2", { class: "auto-back-title", id: "auto-back-title" }, m.back_title({}, o)),
 			h("p", { class: "auto-back-when" }, m.back_when({ from: clockOf(report.since), until: clockOf(report.until) }, o),
@@ -142,7 +142,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	}
 	/** This device has been shown the list: the close button, and Esc (the dialog's own `close`), both record it. */
 	function seen() { if (shown) d.store.set(shown.until); }
-	host.addEventListener("close", seen);
+	host.addEventListener("close", () => (seen(), step(false)));
 	/** Reads the last list and opens it when this device has not been shown it, it is recent, and auto mode is not on again (`force`: this page just ended it, and its snapshot has not said so yet). */
 	async function check(force = false): Promise<void> {
 		if (!force && d.net()?.auto?.on) return;

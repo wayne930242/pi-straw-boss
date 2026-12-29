@@ -17,7 +17,7 @@ export type Wake = (session: string) => { say: string; press(): void } | undefin
 
 export function actsOf(net: Net, line: Line, away: Wake): RowAct[] {
 	const act = (what: Do, say: string, more: Partial<RowAct> = {}): RowAct => ({ do: what, say, ...more }), id = line.id.slice(2);
-	const fold = line.fold ? [act("fold", (line.fold === "open" ? m.ade_fold : m.ade_unfold)({ name: "" }).trim())] : [], copy = act("copy", m.ade_copy_name());
+	const fold = line.fold ? [act("fold", (line.fold === "open" ? m.ade_collapse : m.ade_expand)())] : [], copy = act("copy", m.ade_copy_name());
 	if (line.kind === "project" || line.kind === "plains") {
 		if (!line.id.startsWith("p:")) return fold;
 		const base = net.bases.find((b) => b.id === id);

@@ -104,10 +104,9 @@ export function mountPhone(shell: HTMLElement) {
 		pop.addEventListener("toggle", (e) => shown((e as ToggleEvent).newState === "open"));
 		psheet(pop, { shut: () => pop.hidePopover(), tab: "more" });
 	}
-	// The facts of an agent with what it shows, and a form or a terminal: each shuts by its own ×.
-	const facts = shell.querySelector<HTMLElement>("#dossier"), tiles = shell.querySelector<HTMLElement>("#tiles");
+	// The facts of an agent with what it shows shut by their own ×; a form or a terminal is layer.ts's.
+	const facts = shell.querySelector<HTMLElement>("#dossier");
 	if (facts) psheet(facts, { shut: () => facts.querySelector<HTMLElement>(".d-x")?.click(), tab: "info", open: () => facts.classList.contains("full") });
-	if (tiles) psheet(tiles, { shut: () => tiles.querySelector<HTMLElement>(".tile.active > header > .x")?.click(), tab: "more", open: () => Boolean(tiles.querySelector(".tile")) });
 	const view = shell.querySelector("#session-view");
 	if (view) new MutationObserver(place).observe(view, { childList: true });
 

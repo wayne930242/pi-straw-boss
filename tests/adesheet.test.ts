@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { mayPull, pulls, type PullProbe, stays } from "../gui/psheet.ts";
+import { shortened } from "../scripts/ade-scope.ts";
+import { El, page } from "./fake-dom.ts";
+import * as sheets from "../gui/psheet.ts";
 import { FLICK, HALF, SLOP } from "../gui/swipe.ts";
 import { rulesOf } from "./css-rules.ts";
+
+const { mayPull, pulls, stays } = sheets;
+type PullProbe = sheets.PullProbe;
 
 // ADE's one phone sheet (psheet.ts, docs/specs/2026-12-24-ade.md §4): when a touch is a pull downward, what it must not start on, when a pulled sheet stays open, and that one set of rules places every panel above the bar.
 
@@ -42,8 +47,167 @@ test("one rule places every ADE panel above the bar, under the header at the hig
 	const css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), rules = rulesOf(css);
 	const sheet = rules.filter((r) => r.parts.some((p) => p.endsWith(".psheet.psheet"))).map((r) => r.body).join(";");
 	assert.match(sheet, /inset: auto 0 var\(--ade-bar\)/);
-	assert.match(sheet, /max-height: calc\(var\(--vvh, 100dvh\) - var\(--ade-h\) - var\(--ade-bar\)\)/);
+	assert.match(sheet, /max-height: calc\(var\(--vvh, 100dvh\) - var\(--ade-top\) - var\(--ade-bar\)\)/);
 	assert.match(sheet, /overscroll-behavior: contain/);
 	assert.match(rules.filter((r) => r.parts.includes('html[data-mode="ade"] .psheet-veil')).map((r) => r.body).join(";"), /inset: 0 0 var\(--ade-bar\)/, "the veil leaves the bar free");
 	assert.doesNotMatch(css, /\.ade-veil|\.dock \{ bottom|\.cmd-list \{ bottom/, "the copies each panel had are gone");
+});
+
+/** A page on a phone in ADE, its window and mode set by the test, and a dialog that queues its `close` event as a browser does and throws where a browser throws. */
+const root = { dataset: { mode: "ade" } as Record<string, string> };
+let phone = true;
+Object.assign(globalThis, { matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }), getSelection: () => null });
+Object.assign(page, { documentElement: root, removeEventListener: (type: string, off: never) => void (page.on[type] = (page.on[type] ?? []).filter((on) => on !== off)) });
+Object.defineProperty(El.prototype, "removeEventListener", { value(this: El, type: string, off: never) { this.handlers[type] = (this.handlers[type] ?? []).filter((on) => on !== off); } });
+const queued: (() => void)[] = [];
+const closes = () => { for (const run of queued.splice(0)) run(); };
+class Dialog extends El {
+	open = false;
+	modal = false;
+	constructor() { super("dialog"); }
+	show() { if (this.modal) throw new Error("show on a modal dialog"); this.open = true; }
+	showModal() { if (this.open) throw new Error("showModal on an open dialog"); this.open = this.modal = true; }
+	close() {
+		if (!this.open) return;
+		this.open = this.modal = false;
+		queued.push(() => {
+			let stopped = false;
+			const e = { type: "close", stopImmediatePropagation: () => (stopped = true) }, all = this.handlers.close ?? [];
+			for (const on of [...all.filter((x) => this.first.has(x)), ...all.filter((x) => !this.first.has(x))]) if (!stopped) (this.first.has(on) && this.once(on), on(e));
+		});
+	}
+	/** Listeners of the capture phase come first at the target. */
+	first = new Set<unknown>();
+	private once(on: unknown) { this.first.delete(on); this.handlers.close = this.handlers.close!.filter((x) => x !== on); }
+	override addEventListener(type: string, on: (e: any) => void, how?: { capture?: boolean }) { super.addEventListener(type, on); if (how?.capture) this.first.add(on); }
+}
+const put = <T extends El>(el: T, ...kids: (El | string)[]): T => (el.append(...kids), page.body.append(el), el);
+const heading = (words: string) => { const el = new El("h2"); el.append(words); return el; };
+const real = (el: El) => el as unknown as HTMLElement;
+const grabber = (el: El) => el.children.find((kid) => kid.classes.has("psheet-grab"))!;
+const reset = () => { [phone, root.dataset.mode] = [true, "ade"]; delete page.body.dataset.route; page.on = {}; queued.length = 0; page.body.replaceChildren(); };
+
+test("a sheet that holds what he typed is put aside to one line by a swipe, the veil or the bar, and shut when it holds nothing", () => {
+	reset();
+	const el = put(new El("div"), heading("新的主智慧體")), said: (string | boolean)[] = [];
+	let begun = true;
+	Object.assign(el, { checkVisibility: () => true });
+	sheets.psheet(real(el), { shut: () => void said.push("shut"), tab: "more", holds: () => begun, aside: (folded) => void said.push(folded) });
+	assert.deepEqual([...sheets.shutSheets()], ["more"]);
+	assert.deepEqual(said, [true], "put aside");
+	assert.equal(el.hasAttribute("data-aside"), true);
+	assert.equal(grabber(el).textContent, "新的主智慧體", "the line says what it is");
+	assert.deepEqual([...sheets.shutSheets()], [], "a line is no open sheet");
+	grabber(el).click();
+	assert.deepEqual(said, [true, false], "a press on the line brings it back");
+	assert.equal(el.hasAttribute("data-aside"), false);
+	begun = false;
+	sheets.shutSheets();
+	assert.deepEqual(said, [true, false, "shut"]);
+});
+
+test("Back puts a sheet with a question or a step aside, as a swipe does; one that has gone, or is aside already, is left alone", () => {
+	reset();
+	const el = put(new El("section"), heading("你不在的時候")), said: boolean[] = [];
+	sheets.psheet(real(el), { shut: () => assert.fail("shut"), aside: (folded) => void said.push(folded) });
+	assert.equal(sheets.fold(real(el)), true);
+	assert.equal(sheets.fold(real(el)), false);
+	assert.deepEqual(said, [true]);
+	assert.equal(sheets.fold(real(el), false), true);
+	assert.equal(sheets.fold(real(new El("p"))), false);
+});
+
+test("a dialog open as a sheet becomes a modal one when the phone is turned or the mode changes, and a sheet again afterwards; nobody is told that it closed", () => {
+	reset();
+	const d = put(new Dialog(), heading("你不在的時候")), seen: string[] = [];
+	d.addEventListener("close", () => void seen.push("closed"));
+	const field = new El("textarea");
+	d.append(field);
+	sheets.psheet(real(d), { shut: () => assert.fail("shut"), aside: (folded) => sheets.holdFocus(d as unknown as HTMLDialogElement, !folded) });
+	const beside = put(new El("main"));
+	const holding = () => (beside as unknown as { inert?: boolean }).inert === true;
+	sheets.raise(d as unknown as HTMLDialogElement);
+	assert.deepEqual([d.open, d.modal, holding()], [true, false, true]);
+	field.focus();
+	phone = false;
+	sheets.refit();
+	closes();
+	assert.deepEqual([d.open, d.modal, holding()], [true, true, false], "turned: modal, in sight");
+	assert.equal(page.focused, field, "he goes on typing");
+	phone = true;
+	sheets.refit();
+	closes();
+	assert.deepEqual([d.open, d.modal, holding()], [true, false, true], "turned back: a sheet");
+	sheets.fold(real(d));
+	assert.equal(holding(), false, "aside, the page is free");
+	page.body.dataset.route = "settings";
+	sheets.refit();
+	closes();
+	assert.deepEqual([d.modal, d.hasAttribute("data-aside")], [false, true], "the settings page of a phone leaves the line for when he is back");
+	delete page.body.dataset.route;
+	root.dataset.mode = "dashboard";
+	sheets.refit();
+	closes();
+	assert.deepEqual([d.modal, d.hasAttribute("data-aside"), holding()], [true, false, false], "in another mode it is whole, and modal");
+	sheets.raise(d as unknown as HTMLDialogElement); // a new report while it is open: no throw
+	assert.deepEqual(seen, [], "never recorded as seen");
+	d.close();
+	closes();
+	assert.deepEqual(seen, ["closed"], "his own close is told");
+});
+
+test("Escape shuts a raised dialog, but not the one that ends an input method's composition", () => {
+	reset();
+	const d = put(new Dialog());
+	sheets.raise(d as unknown as HTMLDialogElement);
+	Object.assign(page, { querySelector: () => null });
+	const press = (extra: object) => { for (const on of page.on.keydown ?? []) (on as (e: unknown) => void)({ key: "Escape", preventDefault() {}, ...extra }); };
+	press({ isComposing: true });
+	press({ keyCode: 229 });
+	assert.equal(d.open, true);
+	press({});
+	assert.equal(d.open, false);
+	Object.assign(page, { querySelector: (selector: string) => page.body.querySelector(selector) });
+});
+
+test("a sheet swiped away shuts once: what closed it while it slid out is not answered by a second press", async () => {
+	reset();
+	const el = put(new El("aside"));
+	let open = true, presses = 0;
+	el.offsetHeight = 400;
+	sheets.psheet(real(el), { shut: () => void (presses++, (open = !open)), open: () => open });
+	const at = (y: number, stamp: number) => ({ touches: [{ clientX: 100, clientY: y }], timeStamp: stamp, cancelable: true, type: "", preventDefault() {}, composedPath: () => [Object.assign(grabber(el), { nodeType: 1, localName: "button" }), Object.assign(el, { nodeType: 1, localName: "aside" })] });
+	const send = (type: string, e: object) => { for (const on of el.handlers[type] ?? []) on({ ...e, type }); };
+	const matches = El.prototype.matches;
+	El.prototype.matches = function (selector: string) { return selector.includes(".psheet-grab,") ? this.classes.has("psheet-grab") : matches.call(this, selector); };
+	try {
+		for (const early of [true, false]) {
+			[open, presses] = [true, 0];
+			send("touchstart", at(0, 0));
+			send("touchmove", at(200, 20));
+			send("touchmove", at(390, 40));
+			send("touchend", at(390, 41));
+			if (early) open = false; // Back, before it has slid out
+			await new Promise((r) => setTimeout(r, 260));
+			assert.deepEqual([open, presses], [false, early ? 0 : 1]);
+			await new Promise((r) => setTimeout(r, 260));
+		}
+	} finally { El.prototype.matches = matches; }
+});
+
+test("lines put aside stand one under the other, and every sheet begins below them", () => {
+	const rules = rulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"));
+	const top = rules.map((r) => r.body).filter((b) => b.includes("--ade-top:")).join(";");
+	const kinds = [".auto-back", ".tcard", ".tiles", ".dialog"];
+	const rows = kinds.map((kind) => rules.find((r) => r.selector.includes(`${kind}[data-aside]`) && /--aside-\d: 44px/.test(r.body)));
+	assert.ok(rows.every(Boolean), "each kind that can be put aside gives a line's room while it is");
+	assert.equal(new Set(rows.map((r) => /--aside-\d/.exec(r!.body)![0])).size, kinds.length, "a room of its own");
+	for (const r of rows) assert.ok(top.includes(/--aside-\d/.exec(r!.body)![0]), "all of it is above the sheets");
+	const sheet = rules.filter((r) => r.parts.some((p) => /\.psheet\.psheet(:is\(.*\))?$/.test(p))).map((r) => r.body).join(";");
+	assert.match(sheet, /max-height: calc\([^;]*--ade-top/);
+	assert.match(sheet, /;\s*height: calc\([^;]*--ade-top|^ ?height: calc\([^;]*--ade-top/);
+});
+
+test("the build's scope leaves a mode button inside a list alone", () => {
+	assert.equal(shortened(':is(.x, [data-mode="ade"]) .y, [data-mode="ade"] .z'), ':is(.x, [data-mode="ade"]) .y, .ade .z');
 });
