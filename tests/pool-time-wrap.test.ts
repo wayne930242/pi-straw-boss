@@ -107,7 +107,7 @@ test("mixed waits and running work are never prompted to move, even with a bindi
 	assert.equal(moveOf(await w.result()), null);
 	writeFileSync(join(w.state, "config.json"), JSON.stringify({ pool: { enabled: false } }));
 	assert.equal(moveOf(await w.result()), null);
-	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /complete or delete #10 only/.test(e.message) && !moveOf(e.message));
+	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /unclear wait: #1 .*Set waitsOn/.test(e.message) && !/complete or delete/.test(e.message) && !moveOf(e.message));
 });
 
 test("wrap distinguishes a timed claim, train step and invalid link from a movable wait", async () => {
@@ -169,7 +169,7 @@ test("mixed open todos: keep timed waits, and scope the old deletion advice to u
 	const w = await rig();
 	w.list([task(1), task(2, { metadata: { waitsOn: "owner" } }), task(3, { metadata: { until: iso(start) } })]);
 	await assert.rejects(w.wrap(), (e: Error) => {
-		assert.match(e.message, /complete or delete #2, #3 only \(a task you reported blocked to its owner: delete it\)/);
+		assert.match(e.message, /complete or delete #3 only \(a task you reported blocked to its owner: delete it\).*unclear wait: #1 task 1; #2 task 2\. Set waitsOn/);
 		assert.match(e.message, /keep each timed wait until it moves or its time arrives/);
 		assert.equal(moveOf(e.message), null);
 		return true;

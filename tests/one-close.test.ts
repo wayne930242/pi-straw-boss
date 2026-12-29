@@ -51,7 +51,8 @@ test('without a date or a readable wait the call names the todo and the one thin
 	const w = await turn('timer', 0); await assert.rejects(w.wrap(), /#1 Build window.*#1: waits on timer: write its until/);
 	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'loop:11111111-2222-4333-8444-000000000000' } }]); await assert.rejects(w.wrap(), /#1 Build window.*loop:<uuid> that LoopList shows/);
 	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies' } }]); await assert.rejects(w.wrap(), /#1 Build window.*Set waitsOn/);
-	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }]); await assert.rejects(w.wrap(), /open todos #1.*complete or delete/);
+	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }]); await assert.rejects(w.wrap(), /open todos #1.*complete or delete each/);
+	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }, { id: 2, subject: 'Its car', status: 'pending', metadata: { waitsOn: 'car:aabbccd' } }]); await assert.rejects(w.wrap(), /complete or delete #1 only/, 'the one that waits is not to be deleted');
 	assert.equal(w.a.stopped, false);
 });
 test('park needs no until and no why when the todos say them, and takes the summary as its why', async () => {

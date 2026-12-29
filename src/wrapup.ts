@@ -187,7 +187,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	/** Text he typed and has not sent: closing now would lose it. */
 	const drafting = () => { try { return s.hasUI && !!s.ui?.getEditorText().trim(); } catch { return false; } };
 	const towers = () => !!s.openedBy && !s.openedBy.startsWith("link:") && !bossWrote(s) && !drafting();
-	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
+	const flow = wrapFlow(kit, { ...d, probe, name, refusal, finish, towers, waits: parking.waitsAtWrap, approval: lead.approval, hold: (refused) => { nudge.clock.hold(); if (refused) lead.hold(); } });
 	let closer = false, wrapping = false;
 	const wrap = async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
 		if (wrapping) throw new Error("A wrap is already in progress");

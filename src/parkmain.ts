@@ -320,14 +320,20 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	}
 	/** The answer to a second call while the same request is pending: the first one holds, with its terms. */
 	const standing = () => `This ${kind()} is already accepted and stands as first requested. The pane closes after your normal final answer: do not call again. Only to withdraw it or change its terms: boss_wrap {park:false}.`;
-	/** Whether `boss_wrap {summary}` closes a tab that comes back: it has open todos and none is ready or due. A wait nobody can read is named by the refusal. */
+	/** Whether `boss_wrap {summary}` closes a tab that comes back: it has open todos, and each waits on something sb can follow. */
 	const waitsOnly = () => {
 		if (pending?.wrap || !eligible()) return false;
 		const waits = list();
-		return waits.open.length > 0 && !waits.ready.length;
+		return waits.open.length > 0 && !waits.ready.length && !waits.keep.length;
+	};
+	/** For the refusal of a wrap: the todos that wait, which nobody should delete to close, and what to write where sb cannot read the wait. */
+	const waitsAtWrap = async () => {
+		if (!eligible()) return;
+		const waits = list(), ready = new Set(waits.ready);
+		return { ids: waits.open.flatMap(t => ready.has(t.id) ? [] : [t.id]), ...(waits.keep.length && { say: await unclearRefusal(waits, guiDir, me(), cfg.now()) }) };
 	};
 	/** Whether a tab he ends himself is put away: each wait can be followed, no loop needs this program and no subagent works. */
-	const allWait = () => waitsOnly() && !list().keep.length && !loops().stays && !runningChildren()?.length;
+	const allWait = () => waitsOnly() && !loops().stays && !runningChildren()?.length;
 	async function request(c: ExtensionContext, input: unknown, { automatic = false, one, summary }: { automatic?: boolean; one?: true; summary?: string } = {}) {
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');
@@ -482,7 +488,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, waitsOnly, allWait, requested: () => pending && kind(), standing, generation: () => generation };
+	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, waitsOnly, waitsAtWrap, allWait, requested: () => pending && kind(), standing, generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {
