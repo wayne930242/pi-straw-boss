@@ -69,7 +69,8 @@ export function* waitLines(source: Source, id: string, body: string, cards: Map<
 /** A Q result acknowledges delivery. Only roundtext.ts's stamped server message contains the reply. */
 export function* needLines(source: Source, details: unknown) {
 	if (!object(details) || !object(details.from) || !object(details.message) || details.message.crossMachine) return;
-	const text = string(details.message.text), stamp = fieldsOf(text), body = stampedBody(text);
+	const message = details.message;
+	const text = string(object(message.content) ? message.content.text : message.text), stamp = fieldsOf(text), body = stampedBody(text);
 	if (!stamp?.id || stamp.id !== details.from.id || !/^sb-server-[\w-]+$/.test(stamp.id) || stamp.kind !== 'auto_notice' || stamp.origin || !body?.startsWith('The boss answered at ') || !body.includes('sent by sb from the card, word for word')) return;
 	for (const [,key,question,value] of body.matchAll(/^(Q\d+) 「(.*?)」 → (.+)$/gm)) {
 		const reply = /^(?:his own words )?「(.*?)」/.exec(value!), note = / His words: 「(.*?)」/.exec(value!);

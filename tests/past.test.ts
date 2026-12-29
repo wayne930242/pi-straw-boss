@@ -186,7 +186,7 @@ test('legacy wait results keep the actual question and need answers come from th
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const waits = message({role:'toolResult', toolName:'board_read', details:{ waits:[{card:'W3',do:'Which field?'}] }});
 	const ask = message({role:'toolResult',toolName:'boss_wait_ask', toolCallId:'c1', details:{asked:2},content:[{type:'text',text:'W3: the boss chose "West" (then: CANARY); the tower was told.\nQ1: answered by the boss; the server sends you his words in a message.'}]});
-	const need = {type:'custom_message', customType:'intercom_message',details:{from:{id:'sb-server-12345678'},message:{text:'[straw net id=sb-server-12345678 kind=auto_notice] The boss answered at 14:00 (his own answer, sent by sb from the card, word for word):\nQ1 「Pick a day?」 → 「Monday」 (as you recommended) A decision: it stays.'}}};
+	const need = {type:'custom_message', customType:'intercom_message',details:{from:{id:'sb-server-12345678'},message:{content:{text:'[straw net id=sb-server-12345678 kind=auto_notice] The boss answered at 14:00 (his own answer, sent by sb from the card, word for word):\nQ1 「Pick a day?」 → 「Monday」 (as you recommended) A decision: it stays.'}}}};
 	session(sw,'main',[main,waits,ask,need]); await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
 	assert.deepEqual(readPast(sw.stateDir).map(x=>[x.title,x.text]).sort(),[['Pick a day?','Monday'],['Which field?','West']]);
 });

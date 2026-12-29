@@ -7,7 +7,8 @@ import { serverId, slotOf } from './server/record.ts';
 
 const gates = new WeakMap<ExtensionAPI, Map<string, () => boolean>>();
 const names = new Set(['find_past', 'link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor']);
-const mentioned = new RegExp(`\\b(?:${[...names].join('|')})\\b`, 'g');
+// Every local brief names the history search for discovery, not as a request to load it.
+const mentioned = new RegExp(`\\b(?:${[...names].filter(name => name !== 'find_past').join('|')})\\b`, 'g');
 const search = 'tool_search';
 
 /** Keep pi's order and selections, including tools it restored on /reload. Never register a missing tool. */
