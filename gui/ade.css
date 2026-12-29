@@ -4,7 +4,7 @@
 @layer standard {
 /* ADE (ade.ts; docs/specs/2026-12-24-ade.md): the list at the left, one conversation in the middle, the terminal under it, an agent's facts as a sheet at the right. The header's box holds the mode switch alone (style.css), and what is here
    stands around it: `--ade-w` is the list's width, `--ade-h` the height of the first row, `--ade-c` what is left free above it (a phone's notch), `--ade-doc` the width of a document beside the conversation. The conversation's own look is adetalk.css. No shadow, and one motion (the working ring, below). */
-html[data-mode="ade"] { --ade-lw: clamp(240px, 33vw, 300px); --ade-w: calc(var(--ade-lw) + max(0px, (100vw - 2200px) / 2)); --ade-h: 48px; --ade-c: 0px; --ade-doc: min(640px, (100vw - var(--ade-w)) * 0.55); --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-hover: var(--raised); --ade-open: var(--surface-1); }
+html[data-mode="ade"] { --ade-lw: clamp(240px, 33vw, 300px); --ade-w: calc(var(--ade-lw) + max(0px, (100vw - 2200px) / 2)); --ade-h: 48px; --ade-c: 0px; --ade-top: var(--ade-h); --ade-doc: min(640px, (100vw - var(--ade-w)) * 0.55); --ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-hover: var(--raised); --ade-open: var(--surface-1); }
 html[data-mode="ade"] body:not([data-route="settings"]) { overflow: hidden; }
 html[data-mode="ade"]:has(> body:not([data-route="settings"])) { overscroll-behavior: none; } /* the end of the conversation pulls no page down to load it again */
 :where(html[data-mode="ade"]) ::placeholder { color: var(--dim); opacity: 1; } /* every box of the page: the browser's own grey is too faint in each theme; as light as an element's rule, so forced colors keep theirs (style.css) */
@@ -142,7 +142,7 @@ html[data-mode="ade"] .head-id > [hidden] { display: none; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info) { display: block; height: 28px; min-height: 0; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); letter-spacing: 0; text-transform: none; }
 html[data-mode="ade"] .comms-head :is([data-mode="term"], .head-info):hover { background: var(--raised); }
 html[data-mode="ade"] .comms-head [data-mode="term"][aria-pressed="true"], html[data-mode="ade"] body:has(#dossier.full) .head-info { background: var(--raised); color: var(--text); }
-html[data-mode="ade"] #session-view > .lost { position: fixed; top: calc(var(--ade-h) + 4px); left: calc(var(--ade-w) + max(24px, (100vw - var(--ade-w)) / 2 - 360px)); height: auto; padding: 0; font-size: 15px; }
+html[data-mode="ade"] #session-view > .lost { position: fixed; top: calc(var(--ade-top) + 4px); left: calc(var(--ade-w) + max(24px, (100vw - var(--ade-w)) / 2 - 360px)); height: auto; padding: 0; font-size: 15px; }
 
 /* The first row starts at the top of the window: the switch, the name and the buttons on one line. */
 html[data-mode="ade"] body:not([data-route="settings"]) .shell { padding: var(--ade-c) 8px 0; }
@@ -158,7 +158,7 @@ html[data-mode="ade"] body:not([data-route="settings"]) #mode-switch { border: 0
 /* With no agent, no project, no word yet, or a conversation still on its way. */
 html[data-mode="ade"] .ade-start { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); padding: 35vh 24px 0 max(24px, 50% - 360px); background: var(--bg); }
 html[data-mode="ade"] .ade-state:not([hidden]) { position: absolute; z-index: 1; top: 35%; left: max(24px, 50% - 360px); right: 24px; }
-html[data-mode="ade"] .ade-state[data-say="late"] { top: calc(var(--ade-h) + 4px); }
+html[data-mode="ade"] .ade-state[data-say="late"] { top: calc(var(--ade-top) + 4px); }
 html[data-mode="ade"] .comms-in:has(> .ade-state:not([hidden])) .chat-empty { display: none; }
 html[data-mode="ade"] :is(.ade-start > h2, .ade-state > h3) { margin: 0 0 8px; color: var(--text); font: 600 16px/24px var(--sans); }
 html[data-mode="ade"] :is(.ade-start, .ade-state) > p { max-width: 560px; margin: 0; color: var(--dim); font: 15px/26px var(--sans); }
@@ -238,7 +238,7 @@ html[data-mode="ade"] .d-quit:not([hidden]) { align-self: flex-start; min-height
 /* A form or a document that he opened stands over the conversation. */
 html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { position: fixed; z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); padding: 8px 24px 24px; background: var(--bg); }
 html[data-mode="ade"] body:not([data-route="settings"]) .tile { position: static; height: 100%; min-height: 0; border-radius: 8px; }
-html[data-mode="ade"] body:not([data-route="settings"]) .banner { position: fixed; z-index: 3; top: var(--ade-h); left: calc(var(--ade-w) + 24px); right: 24px; margin: 0; border-radius: 6px; }
+html[data-mode="ade"] body:not([data-route="settings"]) .banner { position: fixed; z-index: 3; top: var(--ade-top); left: calc(var(--ade-w) + 24px); right: 24px; margin: 0; border-radius: 6px; }
 
 /* sb does not answer: the page as it was behind a veil, and what is still true. */
 html[data-mode="ade"] .connect { background: color-mix(in srgb, var(--bg) 78%, transparent); }
@@ -285,7 +285,7 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { display: none; }
 /* A phone: one column (frames 05, 13 and 15 to 18). The top has the switch and the agent's name with its state; what he presses most stands at the bottom. Every panel is a sheet that comes up from the bar (psheet.ts, the end of this block), and the terminal takes the conversation's place, since both do not fit. `--ade-bar` is the bar's height, none while the keyboard is open. */
 @media (max-width: 640px) {
-	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); --ade-top: calc(var(--ade-h) + var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px) + var(--aside-4, 0px)); }
+	html[data-mode="ade"] { --ade-w: 0px; --ade-c: max(4px, env(safe-area-inset-top)); --ade-h: calc(var(--ade-c) + 48px); --ade-bar: calc(56px + env(safe-area-inset-bottom)); --ade-from: var(--ade-h); --ade-top: calc(var(--ade-from) + var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px) + var(--aside-4, 0px)); }
 	html[data-mode="ade"][data-kbd], html[data-mode="ade"]:has(> body[data-route="settings"]) { --ade-bar: 0px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .shell { padding-inline: max(12px, env(safe-area-inset-left)) 12px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) :is(#hud, .ade-menu) { z-index: 31; } /* above the list's sheet and its veil: the switch stays where it is */
@@ -424,14 +424,16 @@ html[data-mode="ade"] :is(.ade-bar, .ade-sheet, .ade-next, .ade-rows-fold) { dis
 	html[data-mode="ade"] .cmd-list { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 	/* The grabber: 44 px to press, over 28 px of room, and it stays where the sheet scrolls. */
 	html[data-mode="ade"] body:not([data-route="settings"]) .psheet > .psheet-grab { display: block !important; flex: none; order: -1; position: sticky; z-index: 2; top: 0; box-sizing: border-box; justify-self: stretch; width: 100%; height: 44px; margin: 0 0 -16px; padding: 0; border: 0; background: linear-gradient(var(--dim) 0 0) 50% 10px / 44px 4px no-repeat, linear-gradient(var(--sunken) 0 0) top / 100% 24px no-repeat; cursor: pointer; touch-action: none; }
-	/* Put aside: one line under the header, the bar and the message box free of it. Each kind has a line of its own, and the conversation and every sheet begin below them; the settings page has none, and they wait. */
+	/* Put aside: one line under the header, the bar and the message box free of it. Each kind has a line of its own, and all that stands under the header begins below them; the settings page has none, and they wait. */
 	html[data-mode="ade"]:has(.auto-back[data-aside][open]) { --aside-1: 44px; }
 	html[data-mode="ade"]:has(.tcard[data-aside]:not([hidden])) { --aside-2: 44px; }
-	html[data-mode="ade"]:has(.tiles[data-aside] .tile) { --aside-3: 44px; }
+	html[data-mode="ade"]:has(.tiles[data-aside] .tile):not(:has(.shell[data-tools])) { --aside-3: 44px; } /* the toolbox hides them */
 	html[data-mode="ade"]:has(.dialog[data-aside]) { --aside-4: 44px; }
-	html[data-mode="ade"] .comms-in > :is(.chat-root, .term-root) { margin-top: calc(var(--ade-top) - var(--ade-h)); }
+	html[data-mode="ade"]:has(.shell[data-tools]) { --ade-from: calc(var(--ade-c) + 68px); } /* the toolbox's own header is higher */
+	html[data-mode="ade"] body:not([data-route="settings"]) .shell:not([data-tools]) > .banner { z-index: 16; background: color-mix(in srgb, var(--idle) 16%, var(--bg)); } /* over the conversation, 15 here */
+	html[data-mode="ade"] :is(.comms-in > :is(.chat-root, .term-root), .ade-shell, .toolbox > :is(.tb-mid, .tb-read)) { margin-top: calc(var(--ade-top) - var(--ade-from)); }
 	html[data-mode="ade"] body[data-route="settings"] .psheet[data-aside] { display: none; }
-	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: calc(var(--ade-h) + var(--above, 0px)) 0 auto; height: auto; padding-block: 0; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] { inset: calc(var(--ade-from) + var(--above, 0px)) 0 auto; height: auto; padding-block: 0; }
 	html[data-mode="ade"] .psheet.tcard { --above: var(--aside-1, 0px); }
 	html[data-mode="ade"] .psheet.tiles { --above: calc(var(--aside-1, 0px) + var(--aside-2, 0px)); }
 	html[data-mode="ade"] .psheet.dialog { --above: calc(var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px)); }

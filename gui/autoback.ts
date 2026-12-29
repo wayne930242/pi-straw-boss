@@ -4,7 +4,7 @@ import { clockOf } from "./auto.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
-import { fold, holdFocus, psheet, raise } from "./psheet.ts";
+import { fold, psheet, raise } from "./psheet.ts";
 import { m } from "./sentences.ts";
 
 // The return panel (docs/specs/2026-11-09-auto-mode.md, section 8, point 3): when the boss is back, one panel with what auto mode left. The parked waits come first, as the same cards the tower's rows draw (pressable): the boss's
@@ -68,7 +68,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	host.setAttribute("aria-labelledby", "auto-back-title");
 	host.setAttribute("tabindex", "-1");
 	host.hidden = true;
-	const step = phoneSheet(() => fold(host)); // in ADE on a phone Back puts it aside, as a swipe does
+	const steps = phoneSheet(() => fold(host)), step = (on: boolean) => steps(on && document.body?.dataset?.route !== "settings"); // in ADE on a phone Back puts it aside, as a swipe does; the settings page has no line to put it on
 
 	async function open(report: BackReport): Promise<void> {
 		shown = report;
@@ -119,7 +119,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 			settled + absent.length ? settledLine : null,
 			rest, h("div", { class: "auto-back-acts" }, close))),
 			// On a phone in ADE it is a sheet that holds questions: swiped away it is put aside, and only its own button records that he has seen it.
-			psheet(host, { shut: () => closePanel(), aside: (folded) => (holdFocus(host as HTMLDialogElement, !folded), step(!folded)) }));
+			psheet(host, { shut: () => closePanel(), aside: (folded) => step(!folded) }));
 		fill();
 		arrived = (net) => {
 			const rows = absent, had = drawn;

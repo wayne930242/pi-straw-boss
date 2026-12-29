@@ -102,13 +102,14 @@ export interface Sheet {
 const sheets = new WeakMap<Element, Sheet & { grab: HTMLElement; veil: HTMLElement }>();
 /** The name a sheet has where it can be put aside. */
 const nameOf = (el: Element) => el.querySelector("h2, h3, .active b")?.textContent ?? "";
-/** Folds a sheet to its line, or brings it back; false when it holds nothing, or stands so already. */
+/** Folds a sheet to its line, or brings it back; false when it holds nothing, stands so already, or there is no line to fold to (another mode, a wide window, the settings page). */
 export function fold(el: HTMLElement, folded = true): boolean {
 	const s = sheets.get(el), name = nameOf(el);
-	if (!s?.aside || folded === el.hasAttribute("data-aside") || (folded && s.holds?.() === false)) return false;
+	if (!s?.aside || folded === el.hasAttribute("data-aside") || (folded && (!phoneAde() || s.holds?.() === false))) return false;
 	el.toggleAttribute("data-aside", folded);
 	s.grab.textContent = folded ? name : "";
 	s.grab.setAttribute("aria-label", folded ? m.ade_unfold({ name }) : m.ade_fold({ name }));
+	if (raised.get(el)?.sheet) holdFocus(el as HTMLDialogElement, !folded);
 	s.aside(folded);
 	return true;
 }
@@ -160,11 +161,11 @@ export function psheet(el: HTMLElement, o: Sheet) {
 }
 
 // A modal dialog lies in the top layer, where the bar cannot be pressed. On a phone in ADE it is opened as a plain one, and the focus is kept inside it and the bar: all else on the page is inert.
-const holds = new WeakMap<HTMLDialogElement, () => void>();
-export function holdFocus(d: HTMLDialogElement, on: boolean) {
+const holds = new Map<HTMLDialogElement, () => void>();
+function holdFocus(d: HTMLDialogElement, on: boolean) {
 	holds.get(d)?.();
 	holds.delete(d);
-	if (!on) return;
+	if (!on) return [...holds.keys()].forEach((under) => holdFocus(under, true)); // what this one held is the one's under it again
 	const held: HTMLElement[] = [], bar = document.querySelector(".ade-bar");
 	const hold = (parent: Element) => {
 		for (const kid of parent.children as unknown as HTMLElement[]) {
@@ -181,13 +182,20 @@ export function holdFocus(d: HTMLDialogElement, on: boolean) {
 		document.removeEventListener("keydown", escape, true);
 	});
 }
-/** The dialogs opened here, each with whether it stands as a sheet. */
-const raised = new Map<HTMLDialogElement, boolean>();
+/** The dialogs opened here, each with whether it stands as a sheet, and whether it was put aside when it last did. */
+const raised = new Map<Element, { sheet: boolean; aside?: boolean }>();
+/** An input method is at work: a dialog closed under it would end the composition. */
+let composing = false, late = false;
+const compose = (e: Event) => {
+	composing = e.type === "compositionstart";
+	if (!composing && late) queueMicrotask(refit);
+};
 /** `showModal`, or its stand-in above. */
 export function raise(d: HTMLDialogElement) {
 	if (d.open) return;
 	const sheet = phoneAde();
-	raised.set(d, sheet);
+	if (!raised.size) for (const type of ["compositionstart", "compositionend"]) document.addEventListener(type, compose); // the same listener again is none
+	raised.set(d, { sheet });
 	if (!sheet) return void d.showModal?.();
 	const close = d.close;
 	d.close = () => {
@@ -198,17 +206,20 @@ export function raise(d: HTMLDialogElement) {
 	d.show();
 	holdFocus(d, true);
 }
-/** The phone was turned, or the mode changed: an open dialog becomes a modal one, or a sheet again, with what he typed, and nobody hears that it closed. A line put aside waits for him while he is on the phone's settings page. */
+/** The phone was turned, or the mode changed: an open dialog becomes a modal one, or a sheet again, with what he typed, and nobody hears that it closed. A line put aside is one again when he is back, and waits for him while he is on the phone's settings page. */
 export function refit() {
-	for (const [d, sheet] of [...raised]) {
+	if ((late = composing)) return;
+	for (const [el, was] of [...raised]) {
+		const d = el as HTMLDialogElement;
 		if (!d.open) raised.delete(d);
-		else if (sheet ? !(inAde() && narrow()) : phoneAde()) {
-			const at = document.activeElement as HTMLElement | null;
-			fold(d, false);
+		else if (was.sheet ? !(inAde() && narrow()) : phoneAde()) {
+			const at = document.activeElement as HTMLElement | null, mine = d.contains(at), aside = was.sheet ? fold(d, false) : was.aside;
 			d.addEventListener("close", (e) => e.stopImmediatePropagation(), { once: true, capture: true });
 			d.close();
 			raise(d);
-			if (d.contains(at)) at!.focus();
+			raised.get(d)!.aside = aside;
+			if (mine) at!.focus();
+			if (!was.sheet && !(aside && !mine && fold(d))) sheets.get(d)?.aside?.(false); // a sheet takes its step of Back
 		}
 	}
 }
