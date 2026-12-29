@@ -6,8 +6,8 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { type HerdrRun, type Pane, panes, type Sleep, waitFor } from "../herdr.ts";
 import { artifacts } from "../netdata.ts";
-import { loopRule, type Rescue, RESCUE_HEAD, restoreProof } from "../straggler.ts";
-import { readRecord, type StragglerRecord, updateRecord } from "../stragglerrecord.ts";
+import { loopRule, type Rescue, reopenedIn, RESCUE_HEAD } from "../straggler.ts";
+import { readMark, readRecord, type StragglerRecord, updateRecord } from "../stragglerrecord.ts";
 import { lineageOf, runsOf } from "../stragglerscan.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { TerminalOperations } from "../terminal/operations.ts";
@@ -86,7 +86,8 @@ export function createRescue(d: RescueDeps) {
 		if (!r || !IDLE.includes(p.agent_status ?? "")) return false;
 		const shape = await shapeOf(d.run, p.pane_id, r.script, d.windows);
 		if (shape === "script") return !r.autoExit;
-		return restoreProof({ surface: r.surface, noted: rec.notes[id], pane: { pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), ...(p.agent_status ? { status: p.agent_status } : {}), shape } });
+		const mark = readMark(r.session);
+		return Boolean(reopenedIn({ surface: r.surface, noted: rec.notes[id], panes: [{ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), shape }], ...(mark?.run === id ? { worker: { terminal: mark.terminal } } : {}) }));
 	}
 
 	/** The block of a `subagent_resume` call, or undefined to let it through. */

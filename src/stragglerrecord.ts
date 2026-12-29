@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { artifacts } from "./netdata.ts";
+import { artifacts, readJson } from "./netdata.ts";
 
 // The straggler record (docs/specs/2026-12-01-straggler-rescue.md S5): `straw-boss-stragglers.json` in the artifacts folder of a run's launcher, beside the launch records and the park record.
 // It says what was told of each run (so a notice is said once, a /reload and a successor included), the terminal each tracked run had (the restore proof), and the rescues of each session file
@@ -42,4 +42,17 @@ export function updateRecord(launcher: string, change: (r: StragglerRecord) => v
 	change(r);
 	writeRecord(launcher, r);
 	return r;
+}
+
+/** What a reopened worker's own sb leaves beside its session file (reopened.ts): the run it still is, and the pane and terminal it runs in now. Only that pi writes it. `main`: the boss made it a main, so it is no worker any more. */
+export interface WorkerMark { run: string; launcher: string; pane: string; terminal: string; at: string; main?: true }
+const markFile = (session: string) => `${session}.sb-worker.json`;
+export function readMark(session: string): WorkerMark | undefined {
+	const m = readJson(markFile(session)) as Partial<WorkerMark>;
+	return [m.run, m.launcher, m.pane, m.terminal].every((v) => typeof v === "string") ? (m as WorkerMark) : undefined;
+}
+export function writeMark(session: string, mark: WorkerMark): void {
+	const temp = `${markFile(session)}.${process.pid}.tmp`;
+	writeFileSync(temp, JSON.stringify(mark), { mode: 0o600 });
+	renameSync(temp, markFile(session));
 }

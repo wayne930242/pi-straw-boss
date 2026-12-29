@@ -110,6 +110,7 @@ export function createMembership(kit: Kit, { presence, election, guard, briefing
 		}));
 	// Becoming the tab's main agent. Without `force` a tab that already has a live main refuses; /boss forces.
 	const promote = async (force: boolean, automatic = false): Promise<{ promoted: boolean; text: string }> => {
+		if (force) s.worker?.release(); // the boss's own /boss: a reopened worker becomes a main (reopened.ts)
 		await joinNet(automatic);
 		await sync(automatic, true);
 		// A train is never a tab's main, and no one is crowned beside it (docs/specs/2026-11-07-train-workers.md §3.3), the boss's /boss included.

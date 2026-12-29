@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { createRescue } from "../src/host/rescue.ts";
 import { createWardRead } from "../src/server/ward.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
-import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
+import { readRecord, updateRecord, writeMark } from "../src/stragglerrecord.ts";
 import { adoption, closeoutKey, closeoutPath, createCloseout, readCloseout, writeCloseout } from "../src/closeout.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
@@ -233,6 +233,111 @@ test("a running run is watched and its .exit delivered; a foreign pane is listed
 	assert.match(w.sent[2]!.text, /- doc-fix .*its pi is gone/);
 	assert.equal(w.herdr.closed.length, 0, "nothing was closed");
 	w.close();
+});
+
+/** A run whose pane Herdr restarted: its note, its plain pi, and what its session holds since. */
+function reopened(w: ReturnType<typeof world>, launcher: string, id: string) {
+	const main = w.mainFile(launcher), r = w.run(launcher, id, "builder");
+	updateRecord(main, (rec) => void (rec.notes[id] = { pane: "wA:p9", terminal: "t-old" }));
+	const pane = Object.assign(w.herdr.addPane("wA:p9", "wA:t1"), { terminal_id: "t-new", agent_status: "working", agent_session: { value: r.session }, processes: [{ pid: 9, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const says = (stopReason: string, content: unknown[]) => writeFileSync(r.session, `${JSON.stringify({ type: "message", timestamp: new Date(w.clock.now()).toISOString(), message: { role: "assistant", stopReason, content } })}\n`, { flag: "a" });
+	return { main, session: r.session, pane, mark: (o = {}) => writeMark(r.session, { run: id, launcher, pane: "wA:p9", terminal: "t-new", at: "t", ...o }),
+		answers: (text: string) => says("stop", [{ type: "text", text }]), calls: () => says("toolUse", [{ type: "toolCall", id: "c2", name: "bash", arguments: {} }]) };
+}
+
+test("a reopened worker that works on is told as watched once, and its report comes once it ends itself", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0021", "k1"), look = w.make(r.main);
+	t.after(w.close);
+	r.calls();
+	await look.start();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /^Still running in their panes, watched by Straw Boss; their reports come here: builder \(pane wA:p9\)\.$/);
+	r.mark();
+	r.answers("all green");
+	r.pane.agent_status = "idle";
+	for (let i = 0; i < 3; i++) (w.clock.advance(MIN), await look.poll());
+	assert.equal(w.sent.length, 1, "at rest on an answer: its own sb is about to end it");
+	writeFileSync(`${r.session}.exit`, JSON.stringify({ type: "done" }));
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id !== "wA:p9");
+	await look.poll();
+	assert.equal(w.sent.length, 2);
+	assert.match(w.sent[1]!.text, /Finished while you were away[\s\S]*\| all green/);
+	assert.equal(w.events.length, 1);
+	assert.equal(existsSync(`${r.session}.exit`), false, "no stale end for a later resume of the same file");
+	w.clock.advance(MIN);
+	await look.poll();
+	await w.make(r.main).start();
+	assert.equal(w.sent.length, 2, "once each");
+});
+
+test("a reopened worker whose turn is cut is offered with adoption after a minute at rest, once, and its later report still comes", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0022", "k2"), look = w.make(r.main);
+	t.after(w.close);
+	r.mark();
+	r.calls();
+	await look.start();
+	r.pane.agent_status = "idle";
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.equal(w.sent.length, 1, "it may go on by itself");
+	w.clock.advance(MIN);
+	await look.poll();
+	w.clock.advance(MIN);
+	await look.poll();
+	assert.equal(w.sent.length, 2);
+	assert.match(w.sent[1]!.text, /Herdr restarted it in pane wA:p9[\s\S]*subagent_resume \{/);
+	assert.equal(readRecord(r.main).runs.k2?.pane, "wA:p9");
+	r.pane.agent_status = "working";
+	await look.poll();
+	r.answers("done after all");
+	writeFileSync(`${r.session}.exit`, JSON.stringify({ type: "done" }));
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id !== "wA:p9");
+	await look.poll();
+	assert.equal(w.sent.length, 3);
+	assert.match(w.sent[2]!.text, /\| done after all/);
+});
+
+test("the launcher that looks before its reopened worker went on offers nothing, and a pane still booting is not someone else's", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0023", "k3"), look = w.make(r.main);
+	t.after(w.close);
+	r.pane.agent_status = "idle";
+	r.pane.processes = [];
+	await look.start();
+	r.pane.processes = [{ pid: 9, name: "pi", argv0: "pi", argv: ["pi"] }];
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.equal(w.sent.length, 0);
+	r.calls();
+	r.pane.agent_status = "working";
+	w.clock.advance(15_000);
+	await look.poll();
+	assert.equal(w.sent.length, 1);
+	assert.match(w.sent[0]!.text, /^Still running/);
+});
+
+test("a reopened worker the boss made a main, or one closed with its main, is no longer the launcher's to wait for", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0024", "k4"), look = w.make(r.main);
+	t.after(w.close);
+	r.mark();
+	assert.deepEqual((await look.survey())?.map((x) => [x.verdict.state, x.verdict.adopt]), [["running", "wA:p9"]], "a close-out closes its pane");
+	r.mark({ main: true });
+	r.answers("hello boss");
+	await w.make(r.main).start();
+	assert.deepEqual(w.sent, []);
+	assert.equal(w.herdr.closed.length, 0);
+});
+
+test("a watched worker outlives a day: its activity file moves no more", async (t) => {
+	const w = world(), r = reopened(w, "aaaa0025", "k5");
+	t.after(w.close);
+	await w.make(r.main).start();
+	const old = (w.clock.now() - 30 * 3600_000) / 1000;
+	utimesSync(join(w.dir, "artifacts", "aaaa0025", "subagent-activity", "k5.json"), old, old);
+	r.mark();
+	r.answers("a day later");
+	writeFileSync(`${r.session}.exit`, JSON.stringify({ type: "done" }));
+	await w.make(r.main).start();
+	assert.match(w.sent[1]!.text, /\| a day later/);
 });
 
 test("offers are held while the park waits, and come after the unpark", async () => {

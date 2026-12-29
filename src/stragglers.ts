@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { coreHolder, incomplete, type CoreFacts } from "./sbcore/facts.ts";
 import { inCore } from "./sbcore/ids.ts";
 import { join } from "node:path";
-import { describe, cutOf } from "./cut.ts";
+import { describe, cutOf, turnEnded } from "./cut.ts";
 import type { HostChild } from "./host/park.ts";
 import { shapeOf } from "./host/run-stop.ts";
 import { RUN_END_EVENT } from "./host/run-end.ts";
@@ -11,7 +11,7 @@ import { lastText } from "./inherit.ts";
 import type { Todo } from "./items.ts";
 import { artifacts } from "./netdata.ts";
 import { CONFIRM_MS, LOOKS } from "./dead.ts";
-import { classifyRun, encoded, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
+import { classifyRun, encoded, newTerminal, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
 import { readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
 import { createScan, type Ends, idOfFile, lineageOf, runsOf, type ScanRun, sessionFacts } from "./stragglerscan.ts";
 
@@ -149,11 +149,18 @@ export function stragglers(d: StragglerDeps) {
 				if (!facts) continue;
 				let v = classifyRun(facts);
 				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
+				// The pi Herdr just started may still be booting, or go on by itself at a monitor's wake or a message: how it rests is judged once it was seen so for a minute.
+				if ((v.state === "restored" && !v.closedOut) || (v.state === "foreign" && facts.panes.some((pane) => newTerminal({ ...facts, pane })))) {
+					const was = seen.get(r.id);
+					if (!was || now - was.first < CONFIRM_MS) v = { state: "confirming", reason: "Herdr just restarted its pane" };
+				}
 				if (v.state === "confirming" || v.state === "straggler") {
 					const was = seen.get(r.id);
 					seen.set(r.id, { first: was?.first ?? now, looks: (was?.looks ?? 0) + 1 });
 				} else seen.delete(r.id);
 				const act = actOn(r, v, entry, facts, todos, me);
+				// An offered pane may go on by itself all the same: its report still comes here.
+				if (v.state === "handled" && entry?.state === "offered" && entry.pane && ps.some((p) => p.pane_id === entry.pane && p.agent_session?.value === r.session)) act.keep = true;
 				if (!act.keep) open.delete(r.id);
 				if (act.write || act.tell) acts.push({ r, ...act });
 			}
@@ -185,6 +192,8 @@ export function stragglers(d: StragglerDeps) {
 					d.tell(`Straw Boss: ${line}`);
 					d.note(line);
 				}
+				// Read and told: Maestro would take a `.exit` left here for the end of the next run on this file.
+				for (const r of told) if (r.state === "reported") rmSync(`${r.session}.exit`, { force: true });
 			} catch (error) {
 				failed = true;
 				d.tell(`Straw Boss: could not tell this session of its stopped subagent runs: ${(error as Error).message}`, "warning");
@@ -200,7 +209,7 @@ export function stragglers(d: StragglerDeps) {
 		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
 		// The cheap rows first (SR-F008): a run tracked, ended, parked or told already reads no session file and asks Herdr nothing.
 		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = (c.parks.get(r.launcher)?.files.has(r.session) ?? false) && !(closedOut === "mine" && r.launcher !== d.file()); // a reopened main's park stays its own; an adopter cannot unpark another main's (SR-F010)
-		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
+		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), ...(entry?.state === "offered" && existsSync(`${r.session}.exit`) ? { exit: "done" } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
 		if (["tracked", "ended", "parked", "handled"].includes(classifyRun(cheap).state)) return cheap;
 		if (incomplete(c.ps) && inCore(r.surface)) return;
 		const s = sessionFacts(r.session);
@@ -219,7 +228,7 @@ export function stragglers(d: StragglerDeps) {
 		return {
 			now: c.now, tracked: c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}),
 			parked, ...(entry ? { handled: entry.state } : {}),
-			...(s.normalEnd ? { normalEnd: true as const } : {}), persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
+			...(s.normalEnd ? { normalEnd: true as const } : {}), ...(s.mark?.run === r.id ? { worker: { terminal: s.mark.terminal } } : {}), ...(paneFacts.length && turnEnded(r.session) ? { turnEnded: true as const } : {}), persistent: r.persistent || s.persistent, ...(s.owner !== undefined ? { owner: s.owner } : {}), started: s.started,
 			activityMs: r.activityMs, ...(r.lastEvent === "session_shutdown" ? { shutdown: true as const } : {}), ...(s.sessionMs !== undefined ? { sessionMs: s.sessionMs } : {}), laterRun: later, ...(s.newestAssistantMs ? { newestAssistantMs: s.newestAssistantMs } : {}),
 			...(s.exit ? { exit: s.exit } : {}), panes: paneFacts, ...(r.surface ? { surface: r.surface } : {}), ...(c.rec(r.launcher).notes[r.id] ? { noted: c.rec(r.launcher).notes[r.id] } : {}),
 			interactive: !r.autoExit, listed: Boolean(s.headerId) && c.ss.some((x) => x.id === s.headerId), seen: seen.get(r.id) ?? { first: c.now, looks: 0 }, rescues,
@@ -248,7 +257,7 @@ export function stragglers(d: StragglerDeps) {
 			case "confirming": return { keep: true };
 			default: {
 				const cut = cutOf(r.session);
-				return { write: mk("offered", v.reason, v.adopt), tell: { ...base, why: v.reason, ...(cut ? { cut: describe(cut) } : {}), ...(v.adopt ? { pane: v.adopt } : {}) } };
+				return { ...(v.adopt ? { keep: true as const } : {}), write: mk("offered", v.reason, v.adopt), tell: { ...base, why: v.reason, ...(v.state === "restored" && f.turnEnded ? { report: encoded(r.name, lastText(r.session)) } : {}), ...(cut ? { cut: describe(cut) } : {}), ...(v.adopt ? { pane: v.adopt } : {}) } };
 			}
 		}
 	}

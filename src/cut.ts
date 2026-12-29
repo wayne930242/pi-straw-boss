@@ -34,9 +34,9 @@ function stepsOf(text: string, whole: boolean): Step[] {
 	if (!whole) lines.shift();
 	for (const line of lines) {
 		try {
-			const row = JSON.parse(line) as { type?: unknown; timestamp?: unknown; message?: unknown; customType?: unknown };
+			const row = JSON.parse(line) as { type?: unknown; timestamp?: unknown; message?: unknown; customType?: unknown; details?: { message?: { noWake?: unknown } } };
 			if (row.type === "message" && row.message && typeof row.message === "object") steps.push({ at: row.timestamp, message: row.message });
-			else if (row.type === "custom_message" && WAKES.has(String(row.customType))) steps.push({ at: row.timestamp, custom: true, message: { role: "user" } });
+			else if (row.type === "custom_message" && WAKES.has(String(row.customType)) && row.details?.message?.noWake !== true) steps.push({ at: row.timestamp, custom: true, message: { role: "user" } });
 		} catch {} // a line cut off by the restart itself says nothing
 	}
 	return steps;
@@ -91,6 +91,16 @@ export function cutOf(file: string): Cut | undefined {
 	if (open.length) return { kind: "call", tools: open.slice(0, MORE).map((c) => named(c.name)), at: last.at };
 	if (last.message.role === "toolResult") return { kind: "result", tools: [named(last.message.toolName)], at: last.at };
 	return undefined;
+}
+
+/** Whether the session at `file` ends in an answer that ended its turn: nothing came after it that starts one. An abort, an error and a length limit are no such end. */
+export function turnEnded(file: string): boolean {
+	try {
+		const last = (tail(file) ?? []).findLast((s) => ["user", "assistant", "toolResult"].includes(String(s.message.role)));
+		return last?.message.role === "assistant" && last.message.stopReason === "stop";
+	} catch {
+		return false;
+	}
 }
 
 const quote = (tools: string[]) => tools.map((t) => (t === "a tool" ? t : `\`${t}\``)).join(", ");

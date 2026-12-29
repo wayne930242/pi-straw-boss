@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { artifacts, readJson } from "./netdata.ts";
 import { readRecords } from "./roles.ts";
 import { STALE_MS } from "./dead.ts";
+import { readMark, readRecord, type WorkerMark } from "./stragglerrecord.ts";
 
 // What the straggler look reads from disk (docs/specs/2026-12-01-straggler-rescue.md §1, "What is read" and "Lineage and ownership"): the lineage from the role records, the runs a
 // launcher's artifacts folder names in the last 24 h, the ends in the lineage's transcripts, and the facts of one run's session file. The rules are straggler.ts's.
@@ -30,20 +31,21 @@ export function lineageOf(stateDir: string, file: string, heads: string[] = []):
 }
 
 /** One run a launcher's folder names: its first launch or a resume. */
-export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; /** The activity's latest event (Maestro's `latestEvent`). */ lastEvent?: string; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
+export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; /** The activity's latest event (Maestro's `latestEvent`). */ lastEvent?: string; /** Its own recorder saw it finish. */ done?: true; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
 
 const env = (text: string, key: string) => text.match(new RegExp(`\\b${key}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'") ?? text.match(new RegExp(`\\b${key}=(\\S+)`))?.[1];
 const header = (text: string, key: string) => new RegExp(`^# ${key}: (.+)$`, "m").exec(text)?.[1]?.trim();
 
-/** The runs of `launcher`'s artifacts folder whose activity moved in the last 24 h: the activity files older than that are dropped by their mtime before anything else is read. */
+/** The runs of `launcher`'s artifacts folder whose activity moved in the last 24 h: the activity files older than that are dropped by their mtime before anything else is read. A watched run stays: a reopened worker moves no activity file. */
 export function runsOf(launcher: string, now: number): ScanRun[] {
 	const base = artifacts(launcher), actDir = join(base, "subagent-activity"), scriptDir = join(base, "subagent-scripts");
+	const kept = new Set(Object.entries(readRecord(launcher).runs).flatMap(([id, e]) => (e.state === "watching" ? [id] : [])));
 	let acts: string[] = [], scripts: string[] = [];
 	try { acts = readdirSync(actDir).filter((n) => n.endsWith(".json")); } catch { return []; }
 	const recent = acts.flatMap((n) => {
 		try {
 			const m = statSync(join(actDir, n)).mtimeMs;
-			return now - m <= STALE_MS ? [{ id: n.slice(0, -5), mtimeMs: m }] : [];
+			return now - m <= STALE_MS || kept.has(n.slice(0, -5)) ? [{ id: n.slice(0, -5), mtimeMs: m }] : [];
 		} catch { return []; }
 	});
 	if (!recent.length) return [];
@@ -54,7 +56,7 @@ export function runsOf(launcher: string, now: number): ScanRun[] {
 	// A resume's script carries its run id inside; only those written in the last 24 h are opened.
 	const resumes = new Map<string, { text: string; name: string }>();
 	for (const name of scripts.filter((n) => /-resume-\d+\.sh$/.test(n))) {
-		try { if (now - statSync(join(scriptDir, name)).mtimeMs > STALE_MS) continue; } catch { continue; }
+		try { if (!kept.size && now - statSync(join(scriptDir, name)).mtimeMs > STALE_MS) continue; } catch { continue; }
 		const text = read(name), id = text && env(text, "PI_SUBAGENT_ID");
 		if (id) resumes.set(id, { text, name });
 	}
@@ -67,7 +69,7 @@ export function runsOf(launcher: string, now: number): ScanRun[] {
 		scanReads.activities++;
 		const act = readJson(join(actDir, `${id}.json`)), updated = act.updatedAt, lastEvent = typeof act.latestEvent === "string" ? act.latestEvent : undefined, generated = Date.parse(header(text, "Generated") ?? "");
 		const surface = header(text, "Surface") ?? env(text, "PI_SUBAGENT_SURFACE"), agent = env(text, "PI_SUBAGENT_AGENT");
-		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), ...(lastEvent ? { lastEvent } : {}), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
+		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), ...(lastEvent ? { lastEvent } : {}), ...(act.phase === "done" ? { done: true as const } : {}), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
 	});
 }
 
@@ -114,7 +116,7 @@ export function endsOfFile(file: string, into: Ends = noEnds()): Ends {
 }
 
 /** What a run's session file and its sidecars say: started, the newest assistant message, the mtime, the `.exit` type, the policy. */
-export interface SessionFacts { started: boolean; /** A wrap-up or handover call in its tail: a normal end. */ normalEnd?: true; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string }
+export interface SessionFacts { started: boolean; /** A wrap-up or handover call in its tail, or the boss made it a main: a normal end. */ normalEnd?: true; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string; /** Its reopened pi's own mark. */ mark?: WorkerMark }
 const TAIL = 512 * 1024;
 export function sessionFacts(session: string): SessionFacts {
 	scanReads.sessions++;
@@ -147,8 +149,10 @@ export function sessionFacts(session: string): SessionFacts {
 	let headerId: string | undefined, cwd: string | undefined;
 	try { const h = JSON.parse(head) as { id?: unknown; cwd?: unknown }; headerId = typeof h.id === "string" ? h.id : undefined; cwd = typeof h.cwd === "string" ? h.cwd : undefined; } catch { /* none */ }
 	const exit = existsSync(`${session}.exit`) ? readJson(`${session}.exit`).type : undefined, policy = readJson(`${session}.pi-herdr-subagent-policy.json`);
+	const mark = readMark(session);
 	return {
-		...(normalEnd ? { normalEnd: true as const } : {}), started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
+		...(mark ? { mark } : {}),
+		...(normalEnd || mark?.main ? { normalEnd: true as const } : {}), started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
 		...(typeof exit === "string" && exit ? { exit } : {}), ...(typeof policy.owner === "string" ? { owner: policy.owner } : {}), ...(policy.persistent === true ? { persistent: true } : {}), ...(typeof policy.agent === "string" ? { agent: policy.agent } : {}),
 		...(headerId ? { headerId } : {}), ...(cwd ? { cwd } : {}),
 	};
