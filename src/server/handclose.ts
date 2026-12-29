@@ -24,8 +24,8 @@ export interface HandCloseDeps {
 	sessions(): Promise<Session[]>;
 	recovering(): boolean;
 	workspaces(): Promise<{ workspace: string; checkout?: string }[]>;
-	/** Why a link cannot wake this session, or a wait with a teammate's device needs it open (claimops.ts). */
-	refuses(session: string, links: readonly string[]): Promise<string | undefined>;
+	/** Why a link cannot wake this session, or a wait with a teammate's device needs it open (claimops.ts). A link that ended after `since` can: it wakes it at once. */
+	refuses(session: string, links: readonly string[], since: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
 type Main = RoleRecord & { file: string };
@@ -53,7 +53,7 @@ export function createHandClose(d: HandCloseDeps) {
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
 			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), loops = loopWaits(undefined, session, at), list = waiting(found ?? [], at, false, undefined, loops);
-			if (loops.stays || !list.open.length || list.keep.length || list.ready.length || await d.refuses(session, list.links)) return false;
+			if (loops.stays || !list.open.length || list.keep.length || list.ready.length || await d.refuses(session, list.links, at)) return false;
 			parkRole(dir, file, record.pane, at, {
 				session, name: sessionNotes(file).name ?? cap?.line?.who ?? session.slice(0, 8), ...(header.cwd && { cwd: header.cwd }), why: waitName(list), until: Math.max(Date.parse(deadline(list, at)), at + MIN),
 				links: list.links, tickets: list.tickets, ...(list.loops.length && { loops: list.loops }), ...(cap?.waits && { waits: cap.waits }), byHim: true,

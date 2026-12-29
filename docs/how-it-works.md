@@ -1799,7 +1799,7 @@ A main that dies (a crash, a kill, its pane or tab closed in Herdr) is brought b
 
 #### Closed by hand
 
-When the boss closes a coordinator's pane or tab, or ends its pi with `/quit` or Ctrl-D, and each of its open todos waits on something sb can follow, sb records it as put away, as if it had [parked](#wrapping-up-an-idle-main) (`src/server/handclose.ts`): it is on the folded line of the board, a link or its time reopens it, and its time loops fire after that. If a todo is ready, waits in words or has a link that already ended, if there is no open todo, or if a subagent still works or an event loop is active, a closed pane is a death and a `/quit` a quit, as before. A tab closed for good (**End this agent**, `/boss close`, a finished wrap) has no record and never comes back.
+When the boss closes a coordinator's pane or tab, or ends its pi with `/quit` or Ctrl-D, and each of its open todos waits on something sb can follow, sb records it as put away, as if it had [parked](#wrapping-up-an-idle-main) (`src/server/handclose.ts`): it is on the folded line of the board, a link or its time reopens it, and its time loops fire after that. A link that ends between the close and the server's next look reopens it at once. If a todo is ready, waits in words or has a link that had ended by then, if there is no open todo, or if a subagent still works or an event loop is active, a closed pane is a death and a `/quit` a quit, as before. A tab closed for good (**End this agent**, `/boss close`, a finished wrap) has no record and never comes back.
 Herdr sends `pane_closed` or `tab_closed` only when somebody asks it to close one. A pi or shell that ends or is killed sends `pane_exited`, and a Herdr stop, an update or a reboot sends neither, so none of these puts a tab away. The event does not say who asked: an agent that runs `herdr pane close` looks like the boss. A crash whose leftover pane he closes keeps its revive if the once-a-minute look saw the main dead first; closed sooner than that, the tab counts as put away. Closing a whole workspace, or a tab in the first minute after a start of Herdr or of the sb server, is read as a death.
 
 #### Who acts on a death
@@ -4063,15 +4063,18 @@ When you reopen the same branch, sb skips the batch whose move it recorded as re
 
 #### Typing while a tab closes
 
-From the accepted call until the pane is gone, one line above the input box says that the tab closes, when it comes back and for what, that shortening the conversation takes up to a minute and that typing holds it (`src/closeline.ts`, in the page's language). What the boss does meanwhile:
+From the accepted call until the pane is gone, one line above the input box says that the tab closes, when it comes back and for what, that shortening the conversation takes up to a minute and that typing holds it (`src/closeline.ts`, in the page's language). In a narrow pane the line is briefer and only the reason is cut. What the boss does meanwhile:
 
 | The boss | The close |
 |---|---|
 | Types and does not send | Waits, and the line says so. Clearing the box closes the tab at once. A draft nobody touches for 30 minutes ends the close with one line |
 | Sends a message to a tab that would come back | His message is answered first. The answer stays on the screen for a minute, then the close goes on by itself |
-| Sends one that leads to ready work, a running monitor or subagent, a question back, a page or a card, or an answer that failed | The tab stays open and says why |
+| Runs a command (`/model`, `/boss …`, `!ls`) | Waits until it has ended, then leaves its picker or output on the screen for a minute; keys pressed in that minute start it anew |
+| Sends a message that leads to ready work, a running monitor or subagent, a question back, a page or a card, or an answer that failed | The tab stays open and says why |
 | Asks for the tab to stay | The main calls `boss_wrap { park: false }` |
 | Sends a message to a finished tab, which would not come back | The close is cancelled, and the main is told so |
+
+sb's own notices (an idle reminder, an open card, claimed work) delay an accepted close and never cancel it. A message of another agent does.
 
 A pause that sb started by itself still ends at his first key or word, and is tried again after the idle time.
 

@@ -60,8 +60,12 @@ He took a tab for stuck while sb shortened its conversation, typed, and lost the
 
 - **A draft delays it.** Checked before the conversation is shortened, after it and just before pi quits. An emptied box closes at once. After 30 minutes without a change the close is given up, with one line.
 - **A message is answered first.** The main is told in that turn that the close stands. Its answer stays on the screen for a minute, then every check runs again, now also those for a question, a page or a command since his last words. Ready work, something running or a failed answer keeps the tab, with the reason.
+- **A command delays it.** A slash command or a `!` line, also in a finished tab: the close waits until it has ended and leaves its picker or output on the screen for a minute. A key in that minute starts it anew, since pi does not say whether a picker is open.
+- **sb's own notices delay it.** The types that open no new idle period (`OWN_WAKES` in `src/owncards.ts`) and the wakes of its own monitors: their turn runs, then every check runs again. None goes out while the conversation is shortened or the tab closes.
 - **`park: false`** withdraws it.
 - In doubt the tab stays. A finished tab does not come back, so his message cancels its wrap, as does another agent's message any close.
+
+In a pane too narrow for the whole line a brief one stands, and only the reason is cut: what shortening and typing do stays readable at 58 columns.
 
 Once pi has been asked to quit nothing holds it; what he types then is kept and wakes the tab, as before.
 
@@ -70,6 +74,8 @@ Once pi has been asked to quit nothing holds it; what he types then is kept and 
 A pane or tab he closes, or a pi he ends, while every open todo waits is put away with those waits (`src/server/handclose.ts`, `byHim` in the record).
 The server reads the todos from the session file with the rules above and asks `park-links` about the links. A wait within the hour is no reason against it: he has closed the tab already.
 The waits are judged as of the moment he closed it, so a time that passed while the Mac slept reopens the tab.
+So does a link that ended after the close. A car and a pool item say when they ended. Another link that has ended counts as ended after the close, unless the server looked within five seconds of it.
+A new main in the tab he quit in leaves the old record alone until the server has put that session away.
 A subagent that still works or an active event loop leaves it a death or a quit, as before. A monitor's result waits in the session until it opens.
 The welcome says that he closed it and that a turn he cut short was not finished.
 

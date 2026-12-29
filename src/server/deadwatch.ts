@@ -48,7 +48,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	const last = new Map<string, DeadRow[]>();
 	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
 	const wakes = createMonitorWake(d);
-	const hand = createHandClose({ ...d, refuses: async (session, links) => (d.parking?.refuses ? d.parking.refuses(session, links) : 'nothing here can reopen it') });
+	const hand = createHandClose({ ...d, refuses: async (session, links, since) => (d.parking?.refuses ? d.parking.refuses(session, links, since) : 'nothing here can reopen it') });
 	let busy = false;
 	async function sweep(): Promise<void> {
 		if (busy) return;

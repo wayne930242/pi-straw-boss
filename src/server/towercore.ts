@@ -125,8 +125,8 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 			critical: () => memoryCritical(),
 			cars: () => o.cars?.waitCars?.() ?? [],
 			todoFate: ref => o.cars?.todoFate?.(ref),
-			refuses: async (session, links) => {
-				const facts = await claimsReply({ slot, cars: () => o.cars?.waitCars?.(), slips: () => o.cars?.slips?.() }, { cmd: 'park-links', sessions: [session], links: [...links] });
+			refuses: async (session, links, since) => {
+				const facts = await claimsReply({ slot, cars: () => o.cars?.waitCars?.(), slips: () => o.cars?.slips?.() }, { cmd: 'park-links', sessions: [session], links: [...links], ...(since !== undefined && { since }) });
 				return facts?.ok ? facts.refusal as string | undefined : String(facts?.error ?? 'the links could not be read');
 			},
 			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),

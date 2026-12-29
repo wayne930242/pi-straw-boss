@@ -11,6 +11,8 @@ import { parkWelcome, type DeadRow } from '../src/revive.ts';
 import { loadRecord, recordPath, rolesDir } from '../src/roles.ts';
 import { commandRecord } from '../src/seat.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
+import { claimsReply } from '../src/server/claimops.ts';
+import { slotOf } from '../src/server/record.ts';
 import { callControl } from '../src/server/socket.ts';
 import { noteSignal } from '../src/signalseen.ts';
 import { FakeHerdr, until, World } from './fakes.ts';
@@ -108,6 +110,15 @@ test('the wait is judged as of the moment he ended pi: a time that passed while 
 	const slept = rig({ waitsOn: 'timer', until: new Date(at + hour).toISOString() }, quit); slept.dies(); await slept.sweep(); assert.equal(slept.calls.length, 1, 'its time came while nothing ran'); assert.equal(slept.calls[0]?.session, slept.session);
 	const open = rig({ waitsOn: 'car:aabbccd' }, quit); open.dies(); await open.sweep(); assert.equal(open.read()?.park?.until, at + 30 * 24 * hour); assert.deepEqual(open.read()?.park?.links, ['car:aabbccd']);
 });
+test('a link that ended after he ended pi brings the tab back at the next look; one that had ended before leaves a plain quit', async () => {
+	for (const [link, after, back] of [['car:aabbccd', 20_000, true], ['car:aabbccd', -20_000, false]] as const) {
+		const at = Date.now() - MIN, w = rig({ waitsOn: link }, { ended: { at, reason: 'quit', waits: true } }); w.dies();
+		const cars = [{ project: 'x', app: 'x', coordinator: 'c', car: { head: 'aabbccd', tickets: [] }, states: [{ state: 'landed', reason: 'docs', commit: 'abcdef1', at: new Date(at + after).toISOString() }] }] as never;
+		w.d.parking!.cars = () => cars; w.d.parking!.refuses = async (session, links, since) => (await claimsReply({ slot: slotOf(w.dir, {}), cars: () => cars }, { cmd: 'park-links', sessions: [session], links, since } as never))!.refusal as string | undefined;
+		w.restart(); await w.sweep(); await w.sweep(MIN);
+		assert.equal(w.calls.length, back ? 1 : 0, String(after)); if (!back) assert.deepEqual(w.read()?.ended, { at, reason: 'quit' }); assert.deepEqual(w.notices, []);
+	}
+});
 test('one record that cannot be put away does not stop the look at the others', async () => {
 	const w = rig(undefined, { ended: { at: Date.now() - hour, reason: 'quit', waits: true } }), failed: string[] = []; w.dies(); w.d.log = (event, f) => void failed.push(`${event}: ${f.why}`);
 	w.d.parking!.refuses = async () => { throw new Error('no answer'); }; w.restart(); await w.sweep(); await w.sweep(MIN);
@@ -121,10 +132,16 @@ test('pi ended by him marks a list that only waits; /new, a signal and a list wi
 		const w = await parkRig(world, how === 'words' ? 'Luna replies' : 'timer', 6); w.a.transcript.push(answer('Noted.'));
 		if (how === 'work') w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }]);
 		if (how === 'signal') noteSignal('SIGHUP');
-		await w.a.fire('session_shutdown', { reason: how === 'new' ? 'new' : 'quit' });
+		await w.a.stop(how === 'new' ? 'new' : 'quit'); // the real teardown: pi-intercom has taken its session id back by then
 		const { ended } = loadRecord(w.role)!; assert.equal(ended?.reason, how === 'new' || how === 'signal' ? how : 'quit', how); assert.equal(ended?.waits, how === 'quit' ? true : undefined, how);
 		noteSignal(undefined); await world.stopAll(); world = new World();
 	}
+});
+test('a new main in the tab he quit in keeps the waits of the one before, until the server has put that away', async () => {
+	const w = await parkRig(world, 'timer', 6); w.a.transcript.push(answer('Noted.')); await w.a.stop('quit'); const old = loadRecord(w.role)!; assert.equal(old.ended?.waits, true);
+	const next = async (id: string) => { const b = world.agent({ id, name: id, pane: 'wA:p1', tab: 'wA:t1', ui: true }); b.file = join(w.root, `${id}.jsonl`); await b.start(); await b.call('boss_promote'); assert.equal(loadRecord(recordPath(w.dir, b.file))?.role, 'main'); return b; };
+	const b = await next('next-main'); assert.deepEqual(loadRecord(w.role), old);
+	const plain = { ...old, ended: { at: old.ended!.at, reason: 'quit' } }; writeFileSync(w.role, JSON.stringify(plain)); await b.stop('quit'); await next('third-main'); assert.equal(loadRecord(w.role), undefined, 'a plain quit goes as before');
 });
 test('the running server hears the close from Herdr and puts the tab away', async () => {
 	const tw = new TowerWorld(); tw.setFlag(true); tw.herdr.workspace('wA').worktree = { checkout_path: realpathSync(tw.root) };

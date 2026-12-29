@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
+import { visibleWidth } from '@earendil-works/pi-tui';
 import { loadRecord } from '../src/roles.ts';
 import { DRAFT_MS, READ_MS } from '../src/parkmain.ts';
 import { postItem } from '../src/pool/store.ts';
@@ -30,7 +31,7 @@ async function turn(wait = 'timer', hours = 6, { card = false, locale = 'en' } =
 	/** A minute passes, and the session looks. */
 	const minute = async (ms = READ_MS) => { w.clock.now += ms; await w.tick(); await quiet(); };
 	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused').map(m => String(m.content));
-	const pane = () => a.components.get('straw-boss-closing')?.render(200).join('').replace(/\x1b\[[\d;]*m/g, '') ?? '';
+	const pane = (width = 200) => a.components.get('straw-boss-closing')?.render(width).join('').replace(/\x1b\[[\d;]*m/g, '') ?? '';
 	const parked = async () => { await until(() => a.stopped || refused().length > 0, 'parked or refused'); assert.deepEqual(refused(), []); await a.stop('quit'); return loadRecord(w.role)!.park!; };
 	return { ...w, wrap, answer, sends, minute, refused, pane, parked };
 }
@@ -142,4 +143,41 @@ test('the main withdraws the close when his message changes the plan; another ag
 	assert.equal(w.a.stopped, false); assert.deepEqual(w.refused(), []); await reset();
 	const b = await turn(); await b.wrap(); await b.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { name: 'Build' } } } }); await b.answer(); await b.minute();
 	assert.equal(b.a.stopped, false); assert.match(b.refused()[0]!, /message from Build cancelled/);
+});
+
+test('at 58 and 87 columns only the reason gets shorter: when it comes back, the shortening and the typing stay readable', async () => {
+	for (const [locale, notes] of [['zh-TW', /縮短對話.*打字就不關$/], ['en', /shortens ~1 min.*typing holds it$/]] as const) for (const wait of ['timer', 'car:aabbccd']) {
+		const w = await turn(wait, 30, { locale }); await w.wrap({ summary: locale === 'en' ? 'Watching the weekly release window of the shop' : '等下週五的正式版更新時段開始再回來看' });
+		for (const width of [58, 87]) { const line = w.pane(width); assert.ok(visibleWidth(line) <= width, line); assert.match(line, notes, `${locale} ${wait} ${width}`); if (locale === 'zh-TW' || width === 87) assert.match(line, /\d\d-\d\d \d\d:\d\d/); }
+		assert.match(w.pane(87), locale === 'en' ? /for: Watching/ : /等：等下週五/); assert.match(w.pane(), locale === 'en' ? /up to a minute/ : /最多一分鐘/); await reset();
+	}
+});
+for (const how of ['/model', '!ls', '/boss'] as const) test(`${how} sent while it closes delays the close, and leaves what it shows on the screen for a minute`, async () => {
+	const w = await turn('timer', 6); w.editor.key('x', how); await w.wrap(); await w.answer(); assert.match(w.pane(), /your draft/);
+	const submit = () => w.editor(how); submit();
+	if (how === '!ls') {
+		await w.a.fire('user_bash', { command: 'ls', cwd: w.cwd }); await quiet(); assert.match(w.pane(), /your command/); await w.minute(5 * 60_000); assert.equal(w.a.stopped, false, 'it still runs');
+		w.a.transcript.push(said({ role: 'bashExecution', command: 'ls', timestamp: w.clock.now }));
+	} else if (how === '/boss') await w.a.command('status');
+	await quiet(); await w.minute(READ_MS - 5000); assert.equal(w.a.stopped, false); assert.match(w.pane(), /about a minute/); assert.deepEqual(w.refused(), []);
+	if (how === '/model') { w.editor.key('down', ''); await w.minute(READ_MS - 5000); assert.equal(w.a.stopped, false, 'he moves in the picker'); }
+	await w.minute(); await w.parked();
+});
+test('a command in the last second before the quit holds the close too, also of a finished tab', async () => {
+	const w = await turn(); await w.wrap(); w.a.transcript.push(said({ role: 'assistant', content: 'Noted.', stopReason: 'stop' })); w.a.idle = true; await w.a.fire('agent_settled'); await until(() => loadRecord(w.role)?.park, 'about to quit');
+	w.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.park, undefined); assert.deepEqual(w.refused(), []); await w.minute(); await w.parked(); await reset();
+	const f = await turn(); f.ledger.commit([]); const call = f.wrap({ summary: 'Done.' }); await until(() => f.a.dialogs.length, 'the wrap asks him'); f.a.dialogs[0]!.settle(true); await call;
+	f.a.transcript.push(said({ role: 'assistant', content: 'Done.', stopReason: 'stop' })); f.a.idle = true; await f.a.fire('agent_settled'); await until(() => f.a.entries.some(e => (e.data as { wrapped?: number })?.wrapped), 'the milestone went out');
+	f.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(f.a.stopped, false); assert.deepEqual(f.refused(), []); await f.minute(); await until(() => f.a.stopped, 'wrapped');
+});
+test('sb’s own notice delays a close he asked for and never cancels it, also in the last second', async () => {
+	for (const type of ['straw-boss-claims', 'straw-boss-cards', 'straw-boss-wrap', 'straw-boss-arm']) for (const last of [false, true]) {
+		const w = await turn(); await w.wrap(); if (!last) w.editor.key('x', 'draft');
+		if (last) { w.a.transcript.push(said({ role: 'assistant', content: 'Noted.', stopReason: 'stop' })); w.a.idle = true; await w.a.fire('agent_settled'); await until(() => loadRecord(w.role)?.park, 'about to quit'); } else await w.answer();
+		w.a.idle = false; await w.a.fire('agent_start'); for (const customType of [type, 'sb-rules']) await w.a.fire('message_start', { message: { role: 'custom', customType, content: 'x' } });
+		await new Promise(r => setTimeout(r, 80)); assert.equal(w.a.stopped, false); if (!last) w.editor.key('\x7f', '');
+		await w.answer('Nothing to do.'); await w.parked(); await reset();
+	}
+	const b = await turn(); await b.wrap(); await b.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-claims', content: 'x' } });
+	await b.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { name: 'Build' } } } }); await b.answer(); assert.match(b.refused()[0]!, /message from Build cancelled/);
 });

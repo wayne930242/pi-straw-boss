@@ -224,7 +224,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					const other = join(dir, name), record = load(other, true);
 					// Keep rotation lineage, including the predecessor waiting for this rotation's receipt.
 					if (s.saved.rotation?.transferId && s.saved.rotation.file === record?.file) continue;
-					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record);
+					const rival = role === "main" && record?.role === "main" && record.tab === s.at.tabId && record.workspace === s.at.workspaceId && !lineageOnly(record) && !record.ended?.waits; // he quit it while its todos only waited: the server has yet to put it away (server/handclose.ts)
 					if (rival) rmSync(other, { force: true });
 				} catch { /* gone already, or unreadable: left for the next write */ }
 			}

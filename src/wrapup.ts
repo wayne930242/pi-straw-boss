@@ -126,7 +126,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
 	const chores = tidy(kit), tidied = (w: Wake): Wake => ({ ...w, ready: async (ctx) => await chores.found() || w.ready(ctx), text: () => chores.take() ?? (typeof w.text === "function" ? w.text() : w.text) });
 	const wakes = [tidied(nudge), tidied(armWake(cfg.now, d.duty, probe, held)), worker];
-	const look = idleWakes(kit, wakes, async c => await d.first?.(c) || parking.again() || await afterReceipt(c) || await finished(c) || !wrapping && !held() && await parking.byItself(c));
+	const look = idleWakes(kit, wakes, async c => parking.leaving() || await d.first?.(c) || parking.again() || await afterReceipt(c) || await finished(c) || !wrapping && !held() && await parking.byItself(c));
 
 	const refusal = (text: string, command = false): string | undefined => {
 		if (s.isTower || role() === "tower") return "A tower does not wrap up: it ends with its runs";

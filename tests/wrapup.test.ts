@@ -217,9 +217,13 @@ for (const how of ['failed', 'aborted'] as const) test(`a wake turn that ${how} 
 	await w.settle(how === 'failed' ? { stop: 'error' } : { aborted: true }); await w.ended();
 	assert.equal(w.a.stopped, false); assert.match(w.refused()[0]!, /without a normal answer/);
 });
-for (const customType of ['subagent_result', 'straw-boss-cards']) test(`a ${customType} message still cancels the wrap, by name`, async () => {
-	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType, content: 'x' }); await w.settle();
-	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.ok(w.refused()[0]!.includes(customType), w.refused()[0]);
+test('a subagent_result message still cancels the wrap, by name', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType: 'subagent_result', content: 'x' }); await w.settle();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, /subagent_result/);
+});
+test('a notice of sb about its own cards only delays the wrap: the checks after its turn find an open card', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType: 'straw-boss-cards', content: 'x' }); await w.a.fire('message_start', { message: { role: 'custom', customType: 'sb-rules', content: 'x' } }); assert.equal(w.milestones(), 0);
+	await w.settle(); await w.ended(); assert.deepEqual(w.refused(), []); assert.equal(w.milestones(), 1);
 });
 
 test("a coordinator main idle 30 minutes gets one nudge; its own turn does not count, a new turn does", async () => {
