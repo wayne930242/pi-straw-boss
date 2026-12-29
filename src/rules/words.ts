@@ -7,7 +7,7 @@ import { type Rule, stamp } from "./record.ts";
 const ex = (r: Rule, sep: string) => (r.except ?? []).map((e) => e.text).join(sep);
 /** An answer of his that says little alone: his line shows what it answered. */
 const answered = (r: Rule) => (r.about && (r.said.via !== "typed" || Array.from(r.quote).length <= 12) ? r.about : undefined);
-const ROLES_EN: Record<string, string> = { main: "main agents", tower: "towers", member: "chatters", train: "trains", child: "subagents" }, ROLES_ZH: Record<string, string> = { main: "主智慧體", tower: "塔台", member: "聊天者", train: "火車", child: "子智慧體" };
+const ROLES_EN: Record<string, string> = { main: "main agents", tower: "towers", member: "chatters", train: "trains", child: "subagents" }, ROLES_ZH: Record<string, string> = { main: "主 agent", tower: "塔台", member: "聊天者", train: "火車", child: "子 agent" };
 function where(r: Rule, all: string, names: [project: string, folder: string, ticket: string, main: string], roles: Record<string, string>, sep: string): string {
 	const s = r.scope, part = (label: string, list: readonly string[] | undefined) => (list?.length ? [`${label} ${list.join(sep)}`.trim()] : []);
 	return [...part(names[0], s.projects?.map((p) => basename(p))), ...part(names[1], s.paths), ...part(names[2], s.tickets), ...part("", s.roles?.map((x) => roles[x] ?? x)), ...part(names[3], r.mainNames ?? s.mains)].join(sep) || all;
@@ -49,7 +49,7 @@ const WORDS = {
 		lifted: (r: Rule) => `規定 ${r.id} 已在所有分頁解除：${r.means}。打 /boss rule undo ${r.id} 可恢復。`,
 		opened: (r: Rule) => `規定 ${r.id} 繼續生效，現在只擋${r.acts?.includes("work.start") ? "開始工作" : "開新票"}：${r.means}。打 /boss rule undo ${r.id} 可恢復其餘部分。`,
 		card: (r: Rule, at: string, part?: string) => ({
-			happened: `你在 ${at} 說過「${clip(r.quote)}」。有智慧體來問這條規定還要不要。`, do: `要解除「${r.means}」這條規定嗎？（${r.id}，範圍：${whereZh(r)}，${at} 起）`,
+			happened: `你在 ${at} 說過「${clip(r.quote)}」。有 agent 來問這條規定還要不要。`, do: `要解除「${r.means}」這條規定嗎？（${r.id}，範圍：${whereZh(r)}，${at} 起）`,
 			options: [{ label: "全部解除", then: `${r.id} 在所有分頁失效；打 /boss rule undo ${r.id} 可恢復。` }, { label: "繼續維持", then: "規定照舊。" }, ...(part ? [{ label: `只放行 ${clip(part)}`, then: `規定照舊，只有 ${part} 可以做。` }] : [])],
 		}),
 		restored: (r: Rule) => `規定 ${r.id} 恢復生效：${r.means}。`,

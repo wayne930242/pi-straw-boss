@@ -89,14 +89,14 @@ const reset = () => { [phone, root.dataset.mode] = [true, "ade"]; delete page.bo
 
 test("a sheet that holds what he typed is put aside to one line by a swipe, the veil or the bar, and shut when it holds nothing", () => {
 	reset();
-	const el = put(new El("div"), heading("新的主智慧體")), said: (string | boolean)[] = [];
+	const el = put(new El("div"), heading("新的主 agent")), said: (string | boolean)[] = [];
 	let begun = true;
 	Object.assign(el, { checkVisibility: () => true });
 	sheets.psheet(real(el), { shut: () => void said.push("shut"), tab: "more", holds: () => begun, aside: (folded) => void said.push(folded) });
 	assert.deepEqual([...sheets.shutSheets()], ["more"]);
 	assert.deepEqual(said, [true], "put aside");
 	assert.equal(el.hasAttribute("data-aside"), true);
-	assert.equal(grabber(el).textContent, "新的主智慧體", "the line says what it is");
+	assert.equal(grabber(el).textContent, "新的主 agent", "the line says what it is");
 	assert.deepEqual([...sheets.shutSheets()], [], "a line is no open sheet");
 	grabber(el).click();
 	assert.deepEqual(said, [true, false], "a press on the line brings it back");

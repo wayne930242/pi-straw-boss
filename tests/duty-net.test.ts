@@ -52,7 +52,7 @@ test("roleWord: the kind word is the same in every theme; a main's graph follows
 	assert.equal(roleWord("main", "standing", "single-loop", true), "值守 · 專案統籌 · 單一迴圈", "the project lead");
 	assert.equal(roleWord("main", "coordinator", undefined, true), "協調者", "only a standing main leads");
 	assert.equal(roleWord("member", undefined, "orchestrator-worker"), "聊天者", "no kind and no graph for a chatter");
-	assert.equal(roleWord("main", undefined, "orchestrator-worker"), "主智慧體 · 多工編排");
+	assert.equal(roleWord("main", undefined, "orchestrator-worker"), "主 agent · 多工編排");
 	locale = "en";
 	assert.equal(roleWord("main", "coordinator", "orchestrator-worker"), "coordinator · orchestrated");
 	assert.equal(roleWord("main", "standing"), "on watch");

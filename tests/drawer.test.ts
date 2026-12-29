@@ -113,7 +113,7 @@ test("the tower's + is the map's + Main aimed at the tower's base: it opens a ma
 	aimOpening(button, b);
 	assert.deepEqual({ ...button.dataset }, { open: "main", ws: "w1" });
 	assert.equal(button.hidden, false);
-	assert.equal(m.open_main_title({ base: "Harbor" }, { locale: "zh-TW" }), "在 Harbor 開新的主智慧體");
+	assert.equal(m.open_main_title({ base: "Harbor" }, { locale: "zh-TW" }), "在 Harbor 開新的主 agent");
 	const bare = fake();
 	aimOpening(bare, { ...b, tower: null });
 	assert.equal(bare.dataset.open, "member", "the rule is the map's; the drawer has a + only on a tower's row, so it never gets here");

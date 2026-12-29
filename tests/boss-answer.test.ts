@@ -376,5 +376,5 @@ test("a stream that cannot be read is told without the token, from the command a
 test("a paired device's composer refusal names answering a dialog, in both languages (AD-F004)", () => {
 	const messages = (lang: string) => JSON.parse(readFileSync(new URL(`../gui/messages/${lang}.json`, import.meta.url), "utf8")).composer_local_only as string;
 	assert.match(messages("en"), /answering another session[’']s dialog/);
-	assert.match(messages("zh-TW"), /回答其他工作階段的對話框/);
+	assert.match(messages("zh-TW"), /回答其他對話提出的問題/);
 });
