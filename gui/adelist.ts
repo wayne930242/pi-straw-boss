@@ -1,5 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
-import { actsOf, type RowAct, type Wake } from "./adeacts.ts";
+import { actsOf, holds, type RowAct, type Wake } from "./adeacts.ts";
 import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
@@ -157,9 +157,11 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 			b.remove();
 		}
 	}
+	/** What the open menu was opened with. */
+	let given: RowAct[] = [];
 	const menu = rowMenu(el, ".ade-row", (row) => {
 		const l = lineOf(row);
-		return l && { name: l.name, state: l.state && STATES[l.state].word(), acts: actsOf(net, l, away).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
+		return l && { name: l.name, state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
 	}, () => void setTimeout(() => catchUp()));
 	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
 	const held = () => Boolean(menu.row()) || under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
@@ -187,7 +189,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	function redraw(free = false) {
 		const at = now(), query = box.value.trim();
 		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all }), pressed = menu.row(), old = pressed && lineOf(pressed);
-		if (old && !actsOf(net, old, away).length) menu.close(); // the one it was opened on is gone
+		if (old && !holds(given, actsOf(net, old, away))) menu.close(); // the one it was opened on is gone, another session stands for it, or it may not do that any more
 		listing = settle(fresh, free);
 		sync(top, listing.top, make, fill);
 		sync(rows, listing.rows, make, fill);

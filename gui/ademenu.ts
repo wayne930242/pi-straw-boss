@@ -43,7 +43,7 @@ export interface Offer { name: string; state?: string; acts: Act[] }
 export function rowMenu(root: HTMLElement, rows: string, offer: (row: HTMLElement) => Offer | undefined, closed: () => void) {
 	const title = h("h2", null), state = h("small", null), list = h("div", { class: "ade-acts", role: "menu" }), box = h("section", { class: "ade-pop" }, h("header", null, title, state), list);
 	box.hidden = true;
-	let on: HTMLElement | undefined, back: HTMLElement | null = null;
+	let on: HTMLElement | undefined, back: HTMLElement | null = null, wide = 0, high = 0;
 	const sheeted = phoneSheet(() => close()), sheet = () => box.classList.contains("ade-sheet");
 	function close() {
 		const row = on;
@@ -62,6 +62,7 @@ export function rowMenu(root: HTMLElement, rows: string, offer: (row: HTMLElemen
 		if (!o?.acts.length) return false;
 		close();
 		const phone = narrow();
+		[wide, high] = [globalThis.innerWidth, globalThis.innerHeight];
 		back = document.activeElement as HTMLElement | null;
 		title.textContent = o.name;
 		state.textContent = o.state ?? "";
@@ -138,7 +139,7 @@ export function rowMenu(root: HTMLElement, rows: string, offer: (row: HTMLElemen
 	const away = (e: Event) => void (on && !sheet() && !box.contains(e.target as Node) && close());
 	document.addEventListener("pointerdown", away, true);
 	document.addEventListener("wheel", away, true);
-	globalThis.addEventListener?.("resize", () => sheet() || close());
+	globalThis.addEventListener?.("resize", () => sheet() || (globalThis.innerWidth === wide && globalThis.innerHeight >= high) || close()); // a touch keyboard that goes, as the menu takes the focus, leaves it be
 	onNarrow(close);
 	return { row: () => on, close };
 }

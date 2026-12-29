@@ -15,6 +15,8 @@ export interface RowAct { do: Do; say: string; /** What quit.ts acts on. */ data
 /** What a put away one's foot offers now (adeaway.ts `wakeAct`, a part of the session view). */
 export type Wake = (session: string) => { say: string; press(): void } | undefined;
 
+/** Every act of `given` is still there, for the same session. */
+export const holds = (given: RowAct[], now: RowAct[]) => given.every((a) => now.some((b) => b.do === a.do && b.key === a.key && b.data?.key === a.data?.key));
 export function actsOf(net: Net, line: Line, away: Wake): RowAct[] {
 	const act = (what: Do, say: string, more: Partial<RowAct> = {}): RowAct => ({ do: what, say, ...more }), id = line.id.slice(2);
 	const fold = line.fold ? [act("fold", (line.fold === "open" ? m.ade_collapse : m.ade_expand)())] : [], copy = act("copy", m.ade_copy_name());
