@@ -55,9 +55,9 @@
   },
   "rules": {
     "ceiling": 47000,
-    "raw": 42480,
-    "gz": 16200,
-    "sha": "5eaaaacb5dcfe2e7f10a6ee427cbf54401eb39a8"
+    "raw": 44653,
+    "gz": 17013,
+    "sha": "ec5638d01735e4e7775058e6b3ee28a109bff95b"
   },
   "ade": {
     "ceiling": 100500,
