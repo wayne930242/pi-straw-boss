@@ -7,7 +7,7 @@ import { type HeavyHold, holdReader, type HoldReader } from "./heavyhold.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
 import { ANSWER_MS, able, barrier, bookedAt, OLD_PASS_MS, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
-import { lineageHead } from "./pool/lineage.ts";
+import { lineageHead, lineageOf } from "./pool/lineage.ts";
 import { compareRank, type Edge, isTier, orderKey, type OrderItem, type Rank, type Tier } from "./priority.ts";
 import type { Left } from "./procs/family.ts";
 import { groupRuns } from "./procs/group.ts";
@@ -152,7 +152,7 @@ export type Line = ReturnType<typeof openLine>;
 /** The folder of the lines in the folder of the named locks. */
 export const linesDirOf = (lockDir: string) => join(lockDir, "lines");
 /** Whether what the session `holder` entered is `session`'s now: its own, or a predecessor's that handed over to it. */
-export const ownsIn = (stateDir: string) => (holder: string, session: string): boolean => holder === session || lineageHead(stateDir, holder) === session;
+export const ownsIn = (stateDir: string, memo?: Parameters<typeof lineageOf>[2]) => (holder: string, session: string): boolean => holder === session || lineageOf(stateDir, holder, memo).at(-1) === session; // `memo`: the records read once, for a caller that asks about many holders in one look; never kept across looks
 /** A line of a state folder, with the machine's clocks and processes. */
 export const lineOf = (stateDir: string, line: string, env: NodeJS.ProcessEnv, now: () => number = Date.now): Line => {
 	const log = heavyLog(stateDir, env);
