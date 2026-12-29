@@ -45,5 +45,5 @@ export function boot(stored: string | null, contrast: boolean, server: string | 
 	for (const tell of parsed) tell(); // the parser is still in the head
 	document.body = body;
 	for (const tell of [...parsed, ...parsed]) tell();
-	return { route: body.dataset.route, view: dataset.view, mode: dataset.mode, ade: classes.has("ade"), phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
+	return { route: body.dataset.route, view: dataset.view, mode: dataset.mode, ade: classes.has("A"), phase: dataset.phase, color: metas["theme-color"]!.content, colorStandard: metas["theme-color"]!.attrs?.get("data-standard"), icon: attrs.get("href"), standard: attrs.get("data-standard"), wrote, resolve: context.sbBoot as SbBoot };
 }

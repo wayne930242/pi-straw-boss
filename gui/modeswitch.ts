@@ -22,7 +22,7 @@ export function mountModes(group: HTMLElement, d: ModeDeps) {
 	const sync = () => {
 		const now = d.now(), on = buttons.find((b) => b.dataset.mode === now);
 		d.root.dataset.mode = now;
-		d.root.classList.toggle("ade", now === "ade"); // what the built sheets of ADE ask for (scripts/ade-scope.ts)
+		d.root.classList.toggle("A", now === "ade"); // what the built sheets of ADE ask for (scripts/ade-scope.ts)
 		for (const b of buttons) b.setAttribute("aria-pressed", String(b === on));
 		if (told && told !== now) d.said.textContent = m.mode_now({ mode: on?.textContent.trim() || now }); // the mode a page opens in is no news
 		told = now;

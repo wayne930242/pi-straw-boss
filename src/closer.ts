@@ -13,13 +13,14 @@ import type { BatchCloseOperations } from "./terminal/operations.ts";
 //   POST /<token>/api/close/unit {key}                 that session quits and closes its pane
 //   POST /<token>/api/close/tab {workspace, tab}       every agent in the tab quits, then the tab closes
 //   POST /<token>/api/close/base {workspace}           every agent in the workspace quits, then the workspace closes
+//   POST /<token>/api/close/plain {ids}                plain terminals where nothing runs (plainclose.ts)
 //   POST /<token>/api/close/all {workspace} or {by}    that base, or the base of session `by`, is checked, then closes as above (closeall.ts)
 
 const EXIT_MS = 30_000, JOINED = new Set(["main", "member", "tower"]);
-export interface CloserDeps { terminal?: BatchCloseOperations; /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
+export interface CloserDeps { /** Closes plain terminals by their page ids (plainclose.ts). */ plain?(ids: unknown): Promise<Reply>; terminal?: BatchCloseOperations; /** The sb server's own towers: `of` names the workspace whose service a unit key is the tower of, `owns` says an intercom id is a service's identity, `has` that the service stands in the workspace (every session in its standing pane is then its own: the identity and the pi of a live, event, or hand run), `end` closes the tower as the boss (a service has no pi to ask). */ tower?: { of(key: string): string | undefined; owns(id: string): boolean; has(workspace: string): boolean; end(workspace: string): Promise<{ ok: boolean; error?: string }> }; run: HerdrRun; sleep: Sleep; me(): string; sessions(): Promise<Session[]>; ask(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; check?(key: string): Promise<{ reason?: string } | undefined>; /** A session that quit after it accepted a close, or in a batch that closed: the server drops what it kept for it (an `opened` route of an ally run's main, allyroute.ts). It must not throw. */ forget?(session: string): void; /** A unit's close that went on behind its answer and did not end in a `forget`: for the server's log. It must not throw. */ note?(event: string, facts: Record<string, string | number | boolean | undefined>): void }
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 
-export function createCloser({ run, terminal = herdrOperations(run), sleep, me, sessions, ask, check, tower, forget, note }: CloserDeps) {
+export function createCloser({ run, terminal = herdrOperations(run), sleep, me, sessions, ask, check, tower, forget, note, plain }: CloserDeps) {
 	let busy = false;
 	const name = (s: Session) => s.name ?? s.id.slice(0, 8);
 
@@ -65,6 +66,11 @@ export function createCloser({ run, terminal = herdrOperations(run), sleep, me, 
 			const key = json.key;
 			if (r?.accepted) void exited(new Set([key])).then((left) => (left.length ? note?.("close-unit-listed", { session: key, waitedMs: EXIT_MS }) : forget?.(key))).catch((cause) => note?.("close-unit-forget-failed", { session: key, error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 200) }));
 			return r?.accepted ? { status: 200, body: { closing: true } } : no(409, "refused", r?.reason ?? "The session did not answer (it may run an older pi-straw-boss, or be stuck); ask the standing main for a reload pass, or close it in its terminal.");
+		}
+		if (kind === "plain" && plain) {
+			const done = await plain(json.ids);
+			await refresh?.();
+			return done;
 		}
 		if (kind === "all") {
 			if (!check) return no(404, "not_found", "No such action.");

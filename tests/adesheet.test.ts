@@ -275,5 +275,5 @@ test("lines put aside stand one under the other, and every sheet begins below th
 });
 
 test("the build's scope leaves a mode button inside a list alone", () => {
-	assert.equal(shortened(':is(.x, [data-mode="ade"]) .y, [data-mode="ade"] .z'), ':is(.x, [data-mode="ade"]) .y, .ade .z');
+	assert.equal(shortened(':is(.x, [data-mode="ade"]) .y, [data-mode="ade"] .z'), ':is(.x, [data-mode="ade"]) .y, .A .z');
 });

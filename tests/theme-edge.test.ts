@@ -53,8 +53,8 @@ test("everywhere else a theme is what it was: the edge weighs nothing, and witho
 });
 
 test("ADE's sheets go out with a short scope of the same weight, and are otherwise the ones that were written", async () => {
-	assert.equal(shortened('html[data-mode="ade"][data-kbd] .a, html[data-mode="ade"]:has(> body) .b'), "html.ade[data-kbd] .a, html.ade:has(> body) .b");
-	assert.equal(shortened('[data-mode="ade"] .a, .mode-switch [data-mode="ade"]'), '.ade .a, .mode-switch [data-mode="ade"]', "the switch's button is not the page");
+	assert.equal(shortened('html[data-mode="ade"][data-kbd] .a, html[data-mode="ade"]:has(> body) .b'), "html.A[data-kbd] .a, html.A:has(> body) .b");
+	assert.equal(shortened('[data-mode="ade"] .a, .mode-switch [data-mode="ade"]'), '.A .a, .mode-switch [data-mode="ade"]', "the switch's button is not the page");
 	const shape = (css: string) => scopedRulesOf(css).map((r) => [r.conditions, r.parts, r.body]), out = async (name: string) => (await preprocessCSS(readFileSync(file(name), "utf8"), file(name), config)).code;
 	for (const name of ["ade.css", "adetalk.css"]) {
 		const code = await out(name);

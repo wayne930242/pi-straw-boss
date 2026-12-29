@@ -187,7 +187,7 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 - Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
 - **Stopped** means that an agent has work it could go on with and nothing will wake it. Open its conversation: a card stands at the end. If it asked you something, answer below it; otherwise press **Ask it to go on**. **Got it** takes the agent out of **Needs you** until it next stops, in this browser only.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
-- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself. One where nothing runs has a cross: press it to close the terminal at once. **Close N idle** closes all such terminals of a project. A text typed there and not sent is lost. A terminal where something runs, also in the background, has no cross, and none is offered on Windows.
 - Right-click a row, press and hold it on a touch screen, or press the menu key (or Shift+F10) on it, for what you can do to it: open its conversation, terminal or details, copy its name, unfold it, or end it. Shift with a right click gives the browser's own menu.
 
 On a phone, what you press most is in a bar at the bottom:

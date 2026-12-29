@@ -51,7 +51,8 @@ const dot = (r: string, cy = "0", more: Record<string, string> = {}): Shape => [
 const ring = (r: string, more: Record<string, string> = {}): Shape => ["circle", { r, ...more }];
 const hourglass = [stroke("M-4.4-5.8h8.8M-4.4 5.8h8.8M-3.2-5.8c0 3.6 6.4 5 6.4 11.6M3.2-5.8c0 3.6-6.4 5-6.4 11.6")];
 /** 14 px icons, drawn around the middle of a 16 px box; ade.css paints them in the state's colour. `ade-solid` is a filled shape with its sign cut out of it (`ade-cut`), which a solid pill shows alone. */
-const SHAPES: Record<State, Shape[]> = {
+const SHAPES: Record<State | "shut", Shape[]> = {
+	shut: [stroke("M-3.6-3.6l7.2 7.2M3.6-3.6l-7.2 7.2")], // no state: the cross of a button
 	need: [["circle", { class: "ade-solid", r: "7" }], stroke("M-2-2.2a2 2 0 1 1 2.9 1.8c-.6.4-.9.7-.9 1.4", { class: "ade-cut" }), dot("1", "3.1", { class: "ade-cut-dot" })],
 	error: [stroke("M0-6L6.6 5.4H-6.6Z", { class: "ade-solid" }), stroke("M0-2v3", { class: "ade-cut" }), dot("1", "3.6", { class: "ade-cut-dot" })],
 	stopped: [stroke("M6 0a6 6 0 1 1-12 0a6 6 0 1 1 12 0M-1.9-2.3v4.6M1.9-2.3v4.6")],
@@ -70,7 +71,7 @@ const SVG = "http://www.w3.org/2000/svg";
 /** Where a state's icon is drawn. */
 export const iconSlot = () => h("span", { class: "ade-ico", "aria-hidden": "true" });
 /** Draws the state's icon into `host`, which a reader does not hear: the word beside it says the same. */
-export function drawIcon(host: HTMLElement, state: State) {
+export function drawIcon(host: HTMLElement, state: keyof typeof SHAPES) {
 	if (host.dataset.icon === state) return;
 	host.dataset.icon = state;
 	const svg = document.createElementNS(SVG, "svg");
@@ -83,6 +84,9 @@ export function drawIcon(host: HTMLElement, state: State) {
 	}
 	host.replaceChildren(svg);
 }
+
+/** The state's icon in `ico`, and its colour for all of `host`. */
+export const drawState = (host: HTMLElement, ico: HTMLElement, state: State) => (drawIcon(ico, state), host.style.setProperty("--ade-state", `var(${STATES[state].token})`));
 
 export interface Asking { /** What it asks him. */ asked?: string; /** Since when. */ since?: number }
 /** What a waiting session asks: the question its file shows, else what the dialog it relays says (robot_hand's and a gate's selector have a title alone, on its first line). */
@@ -169,11 +173,11 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	if (r.mark === "working") return is("busy");
 	const why = restWords(r.rest, watchedBy(r), at, r.subs);
 	// Nobody knows why it rests (a tab that still runs an older sb never says): what is left on its list is known all the same.
-	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
+	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: left }), full: [m.ade_why_unknown(), m.ade_left({ n: left }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const { why: reason, end, n = 0 } = r.rest!, state = reason === "you" ? "need" : reason as State; // a reason that has words (restWords) is a state of the same name
 		if (state !== "stopped") return is(state, why);
-		return seen(r) ? is("idle", { ...why, since: end }) : is(state, { ...why, told: m.ade_can_go({ n: String(n) }), since: end });
+		return seen(r) ? is("idle", { ...why, since: end }) : is(state, { ...why, told: m.ade_can_go({ n }), since: end });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();
 	if (r.rest?.why === "using") return is("line", { say: m.ade_why_using() });
