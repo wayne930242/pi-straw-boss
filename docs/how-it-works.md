@@ -798,6 +798,18 @@ The line sits in the main's capacity file (`line`, with the time it last changed
 
 </details>
 
+#### Finding finished work
+
+A local main or tower can search by ticket or phrase with `find_past`, for example `{"query":"MP-721 checkout","kinds":["todo","wrap"]}`.
+The same search runs from a shell with `sb past MP-721 checkout`.
+It reads completed todos, accepted wrap summaries, imported answers and the old daily notes, not the chat history.
+A search returns five matches by default and at most 2 KB in all.
+A teammate's turn cannot run it.
+
+The primary server saves finished work even if a main closed while the server was down.
+For older work and answers, run `sb past fill --dry-run` to count what the remaining main sessions contain, then `sb past fill` to import it.
+An interrupted import can run again without duplicating entries ([storage and search](specs/2026-12-29-past.md)).
+
 #### `boss_snooze({ why, for?, watch?, todo? })`
 
 `boss_snooze({ why, for?, watch?, todo? })` snoozes the stale reminder (below, [Device capacity](#device-capacity)); it was `board_set { snooze }` until 0.134.0, when `board_set` went: a main no longer writes, overrides, or clears its line by hand, since its todo list says what it does and the line leaves with its capacity file at quit.

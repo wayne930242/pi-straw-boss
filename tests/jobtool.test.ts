@@ -56,7 +56,7 @@ test("a subagent's call goes to the server's link command and unwraps the holder
 	await assert.rejects(viaServer(async () => ({ ok: false, error: "no server" }), () => "c")({}), /no server/);
 });
 
-test("a remote turn is refused link_job whatever its sender's level", async () => {
+test("a remote turn is refused link_job and find_past whatever its sender's level", async () => {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	const pi = { events: { on: () => () => {}, emit: () => {} }, on: (t: string, h: (e: unknown, ctx: unknown) => unknown) => void handlers.set(t, h) } as unknown as ExtensionAPI;
 	createRemoteTurns({
@@ -65,9 +65,12 @@ test("a remote turn is refused link_job whatever its sender's level", async () =
 		setOrigin: () => {}, tower: () => "tower", log: () => {}, tell: () => {}, ask: async () => ({ ok: false, error: "none" }),
 	});
 	const call = () => handlers.get("tool_call")!({ toolName: "link_job", toolCallId: "c", input: { action: "run" } }, { cwd: root, hasUI: false });
+	const past = () => handlers.get('tool_call')!({ toolName: 'find_past', toolCallId: 'p', input: { query: 'tea' } }, { cwd: root, hasUI: false });
+	assert.equal(await past(), undefined);
 	assert.equal(await call(), undefined, "a local turn reaches the tool");
 	handlers.get("message_start")!({ message: { role: "custom", customType: MESSAGE_TYPE, details: { id: bob.id.padStart(32, "0"), team: TEAM_HEX, from: bob.id, label: "bob", short: bob.id.slice(0, 6) } } }, {});
 	assert.deepEqual(await call(), { block: true, reason: "a remote turn cannot send, cancel or approve a link job, whatever its sender's level" });
+	assert.equal((await past() as { block?: boolean })?.block, true);
 });
 
 test("refused before anything is sent: a device whose caps list no job.v1, one that serves no evidence, an attended box, a box held by another controller", async () => {

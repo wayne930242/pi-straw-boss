@@ -6,7 +6,7 @@ import { fieldsOf, stampedBody } from './headerfields.ts';
 import { serverId, slotOf } from './server/record.ts';
 
 const gates = new WeakMap<ExtensionAPI, Map<string, () => boolean>>();
-const names = new Set(['link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor']);
+const names = new Set(['find_past', 'link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor']);
 const mentioned = new RegExp(`\\b(?:${[...names].join('|')})\\b`, 'g');
 const search = 'tool_search';
 

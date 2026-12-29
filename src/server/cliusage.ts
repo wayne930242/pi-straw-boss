@@ -5,6 +5,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
        cli.mjs logs [--lines N] [--follow]
        cli.mjs worktrees prune [--json] [--apply]   (report idle linked worktrees; --apply attempts safe removal)
+       cli.mjs past QUERY | past fill [--dry-run]   (search local history or import finished work from main sessions)
        cli.mjs prune --dry-run   (count stale server state without changing it)
        cli.mjs queue --workspace ID (--dry-run | --quarantine SNAPSHOT | --restore SNAPSHOT) [--ids ID,ID]   (offline; restore to parked review only)
        cli.mjs park --all [--json]   (park the subagents of every live main on this computer)
