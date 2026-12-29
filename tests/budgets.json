@@ -53,6 +53,12 @@
     "gz": 5416,
     "sha": "b1ddb0e37ec2a6d4390f305500a574fd74f0444a"
   },
+  "rules": {
+    "ceiling": 60000,
+    "raw": 50000,
+    "gz": 17000,
+    "sha": "b1ddb0e37ec2a6d4390f305500a574fd74f0444a"
+  },
   "ade": {
     "ceiling": 100500,
     "raw": 100466,

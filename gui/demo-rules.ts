@@ -77,9 +77,9 @@ export function rulesServer(state: RulesState, now: () => number, changed: (coun
 		return { status: 409, body: { rule: r, changed: r.changed } };
 	}
 	function act(r: RuleView, what: string, body: Record<string, unknown>): Reply {
-		if (what !== "add" && !r.may.includes(what as RuleView["may"][number])) return { status: 403, body: { error: "forbidden" } };
 		if (trick && state === "changed") return (trick = false), elsewhere(r);
 		if (body.rev !== r.rev) return { status: 409, body: { rule: r, changed: r.changed } };
+		if (!r.may.includes(what as RuleView["may"][number])) return { status: 403, body: { error: "forbidden" } };
 		if (what === "restore") {
 			const clash = view.rules.find((x) => x !== r && live(x) && x.effect === "stop" && r.effect === "stop" && shares(x.stops, r.stops) && (!x.scope.keys.length || !r.scope.keys.length || shares(x.scope.keys, r.scope.keys)));
 			if (clash) return { status: 409, body: { clash: clash.id } };

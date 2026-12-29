@@ -3233,6 +3233,34 @@ The toolbox buttons open the corresponding entry without changing it.
 If the session still runs an older bridge, choose **Reload** below the message box.
 If pi itself lacks the required interfaces, update pi, end the agent, and resume the same conversation.
 
+#### Rules and preferences in ADE
+
+**Rules** in the foot of the agent list, and **Rules and preferences** under **More** on a phone, opens the page of what you told the agents to do.
+The button is there while the snapshot carries `rules: { rev, inForce, unseen }`, and shows `unseen` above 0; a server that keeps no rules sends no such field.
+The page loads as a chunk of its own, reads `GET /<token>/api/rules`, and reads again ten seconds after each reply while it is visible.
+The reply has the entries, the projects an entry can hold in (`scopes`), the acts sb can stop (`stoppable`), and the sessions whose sb knows no rules (`oldSessions`).
+
+| Request | What it does |
+|---|---|
+| `POST /<token>/api/rules/<id>/lift` | Ends an entry in force. Deleting a preference sends this too. |
+| `POST /<token>/api/rules/<id>/undo` | Says that you never said it. |
+| `POST /<token>/api/rules/<id>/restore` | Puts a lifted or undone entry in force again. |
+| `POST /<token>/api/rules/<id>/edit` | Changes `means`, `scope`, `except` or `end`; the page sends only what you changed. |
+| `POST /<token>/api/rules/<id>/delete` | Removes the record of an entry that has ended. |
+| `POST /<token>/api/rules` | Adds an entry of your own. |
+| `POST /<token>/api/rules/seen` | Marks everything up to `rev` as seen, sent as you leave the page. |
+
+Every act on an entry carries the `rev` you saw.
+A 409 with `rule` brings the entry as it is now: the page shows it and waits for another press.
+In the form, a field that changed only elsewhere takes the new value, and one that you changed too becomes a question.
+A 409 with `clash` names the rule that already stops the same act.
+Each entry's `may` lists the acts this viewer is offered, for drawing only; the server judges every request.
+
+If no answer comes, the page says so and does not claim that anything was done.
+It never repeats an act: it reads the entries again and then tells you whether the act arrived.
+What you type stays in the tab's session storage until it is saved or you press **Cancel**.
+The types are in `src/contracts/rules.ts`.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
