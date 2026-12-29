@@ -9,7 +9,7 @@ import { files, readPast } from './store.ts';
 import { transcript } from './transcript.ts';
 
 interface Io {
-	env: NodeJS.ProcessEnv; state: string; out(text: string): void; err(text: string): void;
+	env: NodeJS.ProcessEnv; state: string; cwd: string; out(text: string): void; err(text: string): void;
 	ask(request: { cmd: string } & Record<string, unknown>): Promise<Asked>;
 }
 function sessions(agent: string) {
@@ -40,9 +40,10 @@ function measure(agent: string, lines: PastLine[], queries: Set<string>) {
 
 async function fill(io: Io, dry: boolean, compare: boolean) {
 	if (getPriority() < constants.priority.PRIORITY_LOW) setPriority(constants.priority.PRIORITY_LOW);
-	const agent = agentDir(io.env), archive = readPast(io.state), known = new Set(archive.map(keyOf));
-	const receipt = join(io.state, 'past-fill.log');
-	const seen = new Set(!compare && archive.length && existsSync(receipt) ? readFileSync(receipt, 'utf8').split('\n') : []);
+	const agent = agentDir(io.env), archive = new Map(readPast(io.state).map(row => [keyOf(row),row]));
+	const pending = new Map<string,PastLine>(), receipts: string[] = [];
+	const receipt = join(io.state, 'past-fill-v2.log');
+	const seen = new Set(!compare && archive.size && existsSync(receipt) ? readFileSync(receipt, 'utf8').split('\n') : []);
 	const counts = { todos: 0, wraps: 0, answers: 0, skipped: 0, mains: 0, skippedFiles: 0 };
 	const queries = new Set<string>(), since = compare ? Date.now() - 7 * 86_400_000 : undefined;
 	for (const { path } of sessions(agent)) {
@@ -56,9 +57,16 @@ async function fill(io: Io, dry: boolean, compare: boolean) {
 		if (!session) { counts.skippedFiles++; continue; }
 		counts.mains++;
 		for (const q of session.queries) queries.add(q);
-		const fresh = session.rows.filter(row => !known.has(keyOf(row)));
-		counts.skipped += session.rows.length - fresh.length;
-		for (let i = 0; i < fresh.length; i += 40) {
+		for (const row of session.rows) {
+			const key = keyOf(row), previous = pending.get(key) ?? archive.get(key);
+			if (previous && (pending.has(key) || previous.at <= row.at)) counts.skipped++;
+			if (!previous || previous.at > row.at) pending.set(key,row);
+		}
+		if (session.rows.length) receipts.push(stamp);
+	}
+	// A handover copies the ledger. Choose the oldest evidence across sessions before sending anything.
+	const fresh = [...pending.values()];
+	for (let i = 0; i < fresh.length; i += 40) {
 			const batch = fresh.slice(i, i + 40);
 			let added: unknown[] = batch.map(r => r.kind);
 			if (!dry) {
@@ -67,17 +75,16 @@ async function fill(io: Io, dry: boolean, compare: boolean) {
 				added = r.reply.added;
 				counts.skipped += batch.length - added.length;
 			}
-			for (const row of batch) { known.add(keyOf(row)); if (compare) archive.push(row); }
+			if (compare) for (const row of batch) archive.set(keyOf(row),row);
 			for (const kind of added) {
 				if (kind === 'todo') counts.todos++;
 				if (kind === 'wrap') counts.wraps++;
 				if (kind === 'answer') counts.answers++;
 			}
-		}
-		// A receipt is only a speed-up. A stop before it is harmless: the server checks each key again.
-		if (!dry && session.rows.length) appendFileSync(receipt, stamp + '\n', { mode: 0o600 });
 	}
-	io.out(JSON.stringify({ dryRun: dry, ...counts, ...(compare && measure(agent, archive, queries)) }) + '\n');
+	// Only acknowledge the scan after the server has confirmed every batch. An interrupted send replays safely.
+	if (!dry && receipts.length) appendFileSync(receipt, receipts.join('\n') + '\n', { mode: 0o600 });
+	io.out(JSON.stringify({ dryRun: dry, ...counts, ...(compare && measure(agent, [...archive.values()], queries)) }) + '\n');
 }
 
 export async function runPast(args: string[], io: Io): Promise<number> {
@@ -90,7 +97,7 @@ export async function runPast(args: string[], io: Io): Promise<number> {
 		} else {
 			const query = args.join(' ').trim();
 			if (!query) return (io.err('usage: past QUERY | past fill [--dry-run]\n'), 2);
-			io.out(findPast(io.state, io.env, { query }, projectName(process.cwd()), Date.now()) + '\n');
+			io.out(findPast(io.state, io.env, { query }, projectName(io.cwd), Date.now(), io.cwd) + '\n');
 		}
 		return 0;
 	} catch (e) { io.err(`past: ${(e as Error).message}\n`); return 1; }

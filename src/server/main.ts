@@ -964,7 +964,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.
 	if (phase === "starting") {
 		phase = "ready";
-		if (past) { past.drain(); timers.push(setInterval(past.drain, 60_000)); }
+		if (past) { await past.drain(); timers.push(setInterval(past.drain, 60_000)); }
 		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
 			log: (event, facts) => log.line(event, facts),
 			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),

@@ -1,6 +1,8 @@
 import { createReadStream } from 'node:fs';
+import { resolve } from 'node:path';
 import { ledgerSteps } from '../todo/replay.ts';
-import { answered, completed, keyOf, object, type PastLine, projectName, type Source, string, wrapped } from './line.ts';
+import { dialogLines, formAnswers, needLines, rememberCards, shown, textOf, waitLines } from './answers.ts';
+import { answered, completed, formLine, keyOf, locationOf, object, type PastLine, type Source, string, wrapped } from './line.ts';
 
 /** Skip ordinary messages before decoding them. A session can be hundreds of MB. */
 async function* entries(path: string, measure: boolean) {
@@ -13,8 +15,8 @@ async function* entries(path: string, measure: boolean) {
 			const head = row.subarray(0, 512);
 			if (head.includes('"type":"message"')) {
 				if (head.includes('"role":"toolResult"')) {
-					if (!head.includes('"boss_wrap"') && !head.includes('"ask_user_question"') && !head.includes('"boss_wait_ask"') && !head.includes('"call_tower"')) continue;
-				} else if (!head.includes('"role":"assistant"') || !row.includes('"boss_wrap"') && !row.includes('"call_tower"') && !(measure && row.includes('"memory_search"'))) continue;
+					if (!head.includes('"boss_wrap"') && !head.includes('"ask_user_question"') && !head.includes('"boss_wait_ask"') && !head.includes('"call_tower"') && !head.includes('"board_read"') && !(head.includes('"todo"') && row.includes('«'))) continue;
+				} else if (!head.includes('"role":"assistant"') || !row.includes('"boss_wrap"') && !row.includes('"call_tower"') && !row.includes('"show_doc"') && !(measure && row.includes('"memory_search"'))) continue;
 			}
 			if (!head.includes('"session"') && !head.includes('"session_info"') && !head.includes('"customType"') && !head.includes('"message"')) continue;
 			try { const e: unknown = JSON.parse(row.toString()); if (object(e)) yield e; } catch { /* not a complete pi entry */ }
@@ -23,39 +25,19 @@ async function* entries(path: string, measure: boolean) {
 	}
 }
 
-function* dialogs(source: Source, m: Record<string, unknown>, id: string) {
-	const d = m.details;
-	if (!object(d) || d.cancelled || d.canceled || d.ruled) return;
-	if (m.toolName === 'ask_user_question' && Array.isArray(d.answers)) {
-		for (const [i, a] of d.answers.entries()) {
-			if (!object(a) || !string(a.question)) continue;
-			const values = [...(Array.isArray(a.selected) ? a.selected.map(string) : []), string(a.answer), string(a.notes)];
-			yield answered(source, `${id}:${a.questionIndex ?? i}`, string(a.question), values.filter(Boolean).join('; '));
-		}
-	}
-	if (m.toolName === 'boss_wait_ask' && d.answered === true && Array.isArray(m.content)) {
-		for (const part of m.content) if (object(part) && part.type === 'text') {
-			for (const line of string(part.text).split('\n')) {
-				const match = /^(W\d+): (the boss chose ".*?"|the boss replied to the tower: ".*?"|skipped by the boss(?:[: ]+".*?")?|the boss did it \(.*?\))(?: \(then:|;|$)/.exec(line);
-				if (match) yield answered(source, `${id}:${match[1]}`, match[1]!, match[2]!);
-			}
-		}
-	}
-}
-const FORM = /^User (?:submitted a form in the HTML review pane:\n- |picked (?:"|none of the options)|reviewed "|updated the checklist(?: "|:))/;
-
 /** A main's own ledger marks and role steers survive removal of its role file. A worker's
  * parent, a train, or a teammate's delegated session never qualifies by a copied list. */
 export async function transcript(path: string, measureSince?: number) {
 	const step = ledgerSteps(), rows = new Map<string, PastLine>(), queries: string[] = [];
 	const source: Source = { session: '', project: '', name: '', at: 0 };
-	const keep = (row?: PastLine) => { if (row && !rows.has(keyOf(row))) rows.set(keyOf(row), row); };
-	const questions = new Map<string, string>();
-	let main = false, wrap: { id: string; summary: string } | undefined;
+	const keep = (row?: PastLine) => { if (row && (rows.get(keyOf(row))?.at ?? Infinity) > row.at) rows.set(keyOf(row), row); };
+	const questions = new Map<string, string>(), cards = new Map<string,string>(), docs: string[] = [];
+	let cwd = '', main = false, wrap: { id: string; summary: string } | undefined;
 	for await (const e of entries(path, measureSince !== undefined)) {
 		if (e.type === 'session') {
-			source.session = string(e.id); source.project = projectName(string(e.cwd));
+			source.session = string(e.id); cwd = string(e.cwd);
 			if (!source.session || !path.endsWith(`_${source.session}.jsonl`)) return;
+			Object.assign(source,locationOf(cwd));
 			continue;
 		}
 		if (e.type === 'session_info' && typeof e.name === 'string') { source.name = e.name; continue; }
@@ -65,7 +47,6 @@ export async function transcript(path: string, measureSince?: number) {
 			if (e.customType === 'straw-boss' && object(e.data)) {
 				if (e.data.train || e.data.tower || string(e.data.openedBy).startsWith('link:')) return;
 				if (e.data.duty || e.data.engaged || e.data.openedPane || e.data.wrapped) main = true;
-				// A close can end pi before it writes the result. This is the same time as the live line.
 				if (typeof e.data.wrapped === 'number' && wrap) {
 					keep(wrapped({ ...source, at: e.data.wrapped }, wrap.summary));
 					wrap = undefined;
@@ -75,19 +56,22 @@ export async function transcript(path: string, measureSince?: number) {
 			if (!ledger) continue;
 			if (ledger.parent) return;
 			for (const task of ledger.tasks) {
-				if (task.status !== 'completed' || typeof task.uid === 'string' && rows.has(keyOf({ kind: 'todo', uid: task.uid }))) continue;
+				if (task.status !== 'completed' || typeof task.uid === 'string' && (rows.get(keyOf({ kind: 'todo', uid: task.uid }))?.at ?? Infinity) <= source.at) continue;
 				keep(completed(source, task));
 			}
 		} else if (e.type === 'custom_message') {
 			if (e.customType === 'straw-boss' && object(e.details) && object(e.details.briefed) && e.details.briefed.name === 'main') main = true;
-			if (e.customType === 'better-show' && FORM.test(string(e.content))) {
-				const body = string(e.content), title = body.split('\n', 1)[0]!;
-				keep(answered(source, string(e.id), title === body ? 'Form' : title, title === body ? body : body.slice(title.length + 1)));
+			if (e.customType === 'straw-boss-cards') rememberCards(cards,e.details,textOf(e.content));
+			if (e.customType === 'intercom_message') for (const answer of needLines(source,e.details)) keep(answer);
+			if (e.customType === 'better-show') {
+				const body = textOf(e.content);
+				for (const answer of formAnswers(body, body.startsWith('User submitted a form') ? shown(docs) : [])) keep(formLine(source,answer));
 			}
 		} else if (e.type === 'message' && object(e.message)) {
 			const m = e.message;
 			if (m.role === 'assistant' && Array.isArray(m.content)) for (const c of m.content) {
 				if (!object(c) || c.type !== 'toolCall' || !object(c.arguments)) continue;
+				if (c.name === 'show_doc' && Array.isArray(c.arguments.paths)) for (const p of c.arguments.paths) if (typeof p === 'string') docs.push(resolve(cwd,p));
 				if (c.name === 'boss_wrap' && string(c.id)) wrap = string(c.arguments.summary) ? { id: string(c.id), summary: string(c.arguments.summary) } : undefined;
 				if (c.name === 'call_tower' && object(c.arguments.boss) && string(c.id)) questions.set(string(c.id), string(c.arguments.boss.question));
 				if (measureSince !== undefined && source.at >= measureSince && c.name === 'memory_search' && string(c.arguments.query)) queries.push(string(c.arguments.query));
@@ -98,13 +82,14 @@ export async function transcript(path: string, measureSince?: number) {
 				wrap = undefined;
 			}
 			if (m.isError) continue;
-			if (m.toolName === 'call_tower' && object(m.details) && m.details.boss === 'answered' && Array.isArray(m.content)) {
-				const question = questions.get(string(m.toolCallId));
-				const text = object(m.content[0]) && string(m.content[0].text);
-				const reply = text && /^The boss (?:answered|chose): ("(?:[^"\\]|\\.)*")\./.exec(text);
-				if (question && reply) keep(answered(source, string(m.toolCallId), question, reply[1]!));
+			const id = string(m.toolCallId) || string(e.id);
+			if (m.toolName === 'call_tower' && object(m.details) && m.details.boss === 'answered') {
+				const question = questions.get(id), reply = /^The boss (?:answered|chose): ("(?:[^"\\]|\\.)*")\./.exec(textOf(m.content));
+				if (question && reply) keep(answered(source,id,question,reply[1]!));
 			}
-			for (const row of dialogs(source, m, string(m.toolCallId) || string(e.id))) keep(row);
+			if (m.toolName === 'board_read' || m.toolName === 'call_tower' || m.toolName === 'boss_wait_ask' || m.toolName === 'todo') rememberCards(cards,m.details,textOf(m.content));
+			if (m.toolName === 'boss_wait_ask') for (const row of waitLines(source,id,textOf(m.content),cards)) keep(row);
+			if (m.toolName === 'ask_user_question') for (const row of dialogLines(source,id,m.details)) keep(row);
 		}
 	}
 	if (main) return { rows: [...rows.values()], queries };

@@ -3,6 +3,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../src/server/cli.ts';
+import { findPast } from '../src/past/find.ts';
+import { pastWriter, readPast } from '../src/past/store.ts';
+import { completed } from '../src/past/line.ts';
 import { ServerWorld } from './server-world.ts';
 import { until, World } from './fakes.ts';
 
@@ -22,7 +25,7 @@ function session(sw: ServerWorld, id: string, entries: object[]) {
 }
 async function past(sw: ServerWorld, ...args: string[]) {
 	let out = '', err = '';
-	const code = await run(['past', ...args], { env: sw.env, ctx: sw.ctx(), out: s => { out += s; }, err: s => { err += s; } });
+	const code = await run(['past', ...args], { env: sw.env, cwd: sw.root, ctx: sw.ctx(), out: s => { out += s; }, err: s => { err += s; } });
 	assert.equal(code, 0, err.slice(0, 150));
 	return out;
 }
@@ -37,7 +40,7 @@ test('fill counts without writing, resumes through the server and keeps only ans
 		form('User submitted a form in the HTML review pane:\n- size: large'), form('CANARY'),
 		message({ role: 'assistant', content: [{ type: 'toolCall', name: 'boss_wrap', id: 'w', arguments: { summary: 'All shipped' } }] }),
 		result('boss_wrap', { wrapped: true }, 'w'), result('boss_wrap', { wrapped: false }, 'other'),
-		snapshot([{ ...task, id: 3, uid: 't_secretabcd', subject: 'Secret task', description: 'a'.repeat(850) + ' password=CANARY019', metadata: { result: 'CANARY' } }]),
+		snapshot([{ ...task, id: 3, uid: 't_secretabcd', subject: 'Secret task', description: 'a'.repeat(850) + ' password=CANARY019', metadata: { result: 'token=CANARY123' } }]),
 		{ type: 'custom', customType: 'todo/delta-v1', data: { v: 1, base: 'e12', sessionId: 'main', nextId: 50, changes: [{ id: 4, status: 'completed', uid: 't_klmnopqrst', subject: 'From delta' }] } },
 	]);
 	session(sw, 'child', [{ ...done, data: { ...done.data, parent: { session: 'main', item: task.uid } } }, form('User picked "CANARY".')]);
@@ -51,7 +54,7 @@ test('fill counts without writing, resumes through the server and keeps only ans
 	if (process.platform !== 'win32') assert.equal(statSync(month).mode & 0o777, 0o600);
 	const first = readFileSync(month, 'utf8');
 	assert.doesNotMatch(first, /CANARY/);
-	assert.match(first, /Secret task/); assert.match(first, /紅茶.*綠茶.*微糖/); assert.match(first, /size: large/);
+	assert.match(first, /Secret task/); assert.match(first, /紅茶.*綠茶.*微糖/); assert.match(first, /size.*large/);
 	assert.equal(rows(sw.stateDir).find(r => r.uid === task.uid).text.length, 800);
 	assert.match(await past(sw, 'shipped'), /2026-12-24.*fruit.*main.*All shipped/);
 	const again = JSON.parse(await past(sw, 'fill'));
@@ -115,7 +118,112 @@ test('local main searches old daily bullets and recent work: weighted words, fil
 	assert.doesNotMatch(await find('old', { days: 2 }), /old bananas/);
 	assert.doesNotMatch(await find('CANARY'), /CANARY/);
 	assert.doesNotMatch(await find('茶', { project: 'home' }), /away/);
+	assert.equal((await find('茶')).split('\n').length, 5, 'long non-ASCII entries leave room for the other four sources');
 	const many = await find('茶', { limit: 12 });
 	assert.match(many, /茶/); assert.doesNotMatch(many, /�/); assert.ok(Buffer.byteLength(many) <= 2048);
 	assert.equal(await run(['past', 'bananas'], { env: { ...sw.env, SB_TURN_REMOTE: '1' }, err: () => {} }), 1);
+});
+
+const src = { at: Date.parse(at), project: 'fruit', name: 'farmer', session: 'orig' };
+const row = (title: string) => completed(src, { ...task, subject: title, description: '' })!;
+
+test('a copied list cannot move the completion to the handover; a later import corrects the month once', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const earlier = '2026-11-20T00:00:00.000Z';
+	session(sw, 'successor', [main, snapshot([task])]);
+	await (await sw.start({ gui: false })).handle.ready;
+	await past(sw, 'fill');
+	session(sw, 'original', [main, { ...snapshot([task]), timestamp: earlier }]);
+	await past(sw, 'fill'); await past(sw, 'fill');
+	assert.deepEqual(readPast(sw.stateDir).map(x => [x.session, x.at]), [['original', Date.parse(earlier)]]);
+	assert.equal(rows(sw.stateDir).length, 2);
+	assert.doesNotMatch(await past(sw, 'MP-721'), /successor/);
+	const earlierStill = '2026-11-18T00:00:00.000Z';
+	session(sw, 'first', [main, { ...snapshot([task]), timestamp: earlierStill }]);
+	await past(sw, 'fill');
+	assert.doesNotMatch(await past(sw, 'original'), /todo fruit original/, 'same-month correction excludes a match unique to its superseded session');
+});
+
+test('rejoining a tab uses the ledger timestamp, never today', async t => {
+	const world = new World(); t.after(() => world.stopAll());
+	const a = world.agent({ id: 'main', pane: 'wA:p1', tab: 'wA:t1', deps: { server: null, now: () => Date.parse(at) + 86400000 } });
+	a.entries.push({ ...snapshot([task]), timestamp: at }); await a.start(); await a.promote();
+	const dir = join(world.stateDir, 'past-inbox');
+	assert.equal(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), 'utf8'))[0].at, Date.parse(at));
+});
+
+test('a long mixed query keeps the ticket and shows weaker matches; archived global and project facts stay searchable', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const archive = join(sw.root, 'archive'), project = join(sw.root, 'fruit');
+	mkdirSync(archive); mkdirSync(join(project, '.pi', 'memory'), { recursive: true });
+	writeFileSync(join(archive, 'MEMORY.md'), '- IPv6 2001:db8::5\n- shipment pending\n- shipment picked\n- shipment held\n- shipment ready\n- shipment bounced\n');
+	writeFileSync(join(project, '.pi', 'memory', 'MEMORY.md'), '- MP-3213 checkout\n');
+	const env = { ...sw.env, SB_PAST_MEMORY_DIRS: archive };
+	const out = findPast(sw.stateDir, env, { query: 'MP-3213 shipment unknown nowhere 2025 absent' }, 'fruit', Date.now(), project);
+	assert.match(out.split('\n')[0]!, /MP-3213/); assert.match(out, /weak/); assert.equal(out.split('\n').length, 5);
+	assert.match(findPast(sw.stateDir, env, { query: 'IPv6' }, 'fruit', Date.now(), project), /2001:db8/);
+});
+
+test('the matched secret alone disappears, not paths, digests, questions or safe answers', () => {
+	const safe = 'abc01234'.repeat(8) + ' /Users/me/Docs/Repo-1/very-long-safe-file-name.json 55667788-1234-1234-1234-123456789abc';
+	const x = completed(src, { ...task, subject: 'Which build?', description: safe + ' password=CANARY123 picked green ghp_ABCDEFGHIJKLMNOPQRST', metadata: { result: 'kept' } })!;
+	assert.ok(x.text.includes(safe)); assert.match(x.text, /picked green/); assert.equal(x.result, 'kept'); assert.doesNotMatch(JSON.stringify(x), /CANARY|ghp_/);
+});
+
+test('page captions are not answers; human feedback and labelled forms survive copied messages once', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const doc = join(sw.root, 'page.md'); writeFileSync(doc, '```form\n{"questions":[{"name":"q","label":"Which fruit?","choices":[{"label":"Grape","value":"a"}]}]}\n```');
+	const show = message({ role: 'assistant', content: [{ type: 'toolCall', name: 'show_doc', arguments: { paths: [doc] } }] });
+	const filled = form('User submitted a form in the HTML review pane:\n- q: a');
+	session(sw, 'main', [main, show, form('User reviewed "CANARY":\nNo feedback on: CANARY'), filled, filled, form('User feedback on the page "Plan":\nOverall: More grapes')]);
+	await (await sw.start({ gui: false })).handle.ready; await past(sw, 'fill');
+	const answers = readPast(sw.stateDir); assert.equal(answers.length, 2); assert.doesNotMatch(JSON.stringify(answers), /CANARY/);
+	assert.ok(answers.some(a => a.title === 'Which fruit?' && a.text === 'Grape'));
+	assert.ok(answers.some(a => a.title === 'Plan' && a.text === 'More grapes'));
+});
+
+test('legacy wait results keep the actual question and need answers come from the server, not its acknowledgement', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const waits = message({role:'toolResult', toolName:'board_read', details:{ waits:[{card:'W3',do:'Which field?'}] }});
+	const ask = message({role:'toolResult',toolName:'boss_wait_ask', toolCallId:'c1', details:{asked:2},content:[{type:'text',text:'W3: the boss chose "West" (then: CANARY); the tower was told.\nQ1: answered by the boss; the server sends you his words in a message.'}]});
+	const need = {type:'custom_message', customType:'intercom_message',details:{from:{id:'sb-server-12345678'},message:{text:'[straw net id=sb-server-12345678 kind=auto_notice] The boss answered at 14:00 (his own answer, sent by sb from the card, word for word):\nQ1 「Pick a day?」 → 「Monday」 (as you recommended) A decision: it stays.'}}};
+	session(sw,'main',[main,waits,ask,need]); await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
+	assert.deepEqual(readPast(sw.stateDir).map(x=>[x.title,x.text]).sort(),[['Pick a day?','Monday'],['Which field?','West']]);
+});
+
+test('the search tool and each main and tower brief say where earlier decisions live', async t => {
+	const world = new World(); t.after(() => world.stopAll());
+	const a = world.agent({ id:'main',pane:'wA:p1', tab:'wA:t1', deps:{server:null} }); await a.start(); await a.promote();
+	const description = a.tools.get('find_past')!.description!;
+	for (const word of ['memory','past','decision','earlier','history','what happened','記憶','決定','之前','以前','紀錄']) assert.ok(description.includes(word), word);
+	for (const file of ['main','standing','tower','tower-run','head-run']) assert.match(readFileSync(new URL(`../prompts/${file}.md`, import.meta.url), 'utf8'), /find_past/);
+});
+
+test('a cold server lookup yields before scanning and recent results do not need the old months', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close()); const dir = join(sw.stateDir,'past'); mkdirSync(dir,{recursive:true});
+	const file = join(dir,'2026-12.jsonl'); writeFileSync(file, Array.from({length:5},(_,i)=>JSON.stringify({...row('bananas'),uid:'fresh'+i})).join('\n')+'\n');
+	writeFileSync(join(dir,'2025-01.jsonl'), JSON.stringify({...row('bananas'),uid:'old',at:0,project:'own'})+'\n');
+	const w = pastWriter(sw.stateDir, assert.fail); const saving = w.reply({cmd:'past-append',lines:[row('pears')]});
+	assert.ok(saving instanceof Promise); await saving;
+	const search = (query:string) => findPast(sw.stateDir,sw.env,{query},'own',Date.now());
+	assert.doesNotMatch(search('bananas'), /1970|1969/); assert.match(search('pears'), /pears/);
+	assert.match(search('bananas own'), /1970|1969/, 'common matches must not hide the rarer term in an older month');
+	appendFileSync(file, JSON.stringify({...row('apples'),uid:'extra'})+'\n'); assert.match(search('apples'), /apples/);
+});
+
+test('app folders use the checkout name; daily notes survive a project filter and rank below its hits', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close()); const cwd = join(sw.root, 'fruit', 'apple-app');
+	mkdirSync(join(sw.root,'fruit','.git'), {recursive:true}); mkdirSync(cwd);
+	mkdirSync(join(sw.root,'fruit','.straw-boss')); writeFileSync(join(sw.root,'fruit','.straw-boss','apps.json'),'{}');
+	const subdir = join(cwd, 'src'); mkdirSync(subdir);
+	const file = session(sw,'main',[main,snapshot([task])]); writeFileSync(file,readFileSync(file,'utf8').replace(join(sw.root,'fruit'),subdir));
+	const daily = join(sw.root,'agent','memory','daily'); mkdirSync(daily,{recursive:true}); writeFileSync(join(daily,'2026-12-25.md'),'- apple-app notebook');
+	await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
+	const out = findPast(sw.stateDir,sw.env,{query:'apple-app',project:'fruit'},'fruit',Date.now()); assert.match(out,/todo fruit.*\n.*daily/);
+});
+
+test('display dates use the local day even just after midnight', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close()); const old = process.env.TZ; process.env.TZ='Asia/Taipei';
+	try {const dir=join(sw.stateDir,'past'); mkdirSync(dir,{recursive:true}); writeFileSync(join(dir,'2026-12.jsonl'),JSON.stringify({...row('bananas'),at:Date.parse('2026-12-24T17:00:00Z')})+'\n'); assert.match(await past(sw,'bananas'), /^2026-12-25/);}
+	finally { if(old===undefined)delete process.env.TZ;else process.env.TZ=old; }
 });
