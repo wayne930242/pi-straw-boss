@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
-import { rulesOf } from "./css-rules.ts";
+import { rulesOf, scopedRulesOf } from "./css-rules.ts";
 import { popped } from "../gui/backstack.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { learn, sessionOf } from "../gui/agent.ts";
+import { noun } from "../gui/nouns.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { formatRoute, type Route } from "../gui/router.ts";
 
@@ -52,6 +53,27 @@ test("following an agent through a handover changes no address: the row and the 
 	w.seen({ bases: [base("harbor", [unit("s2", "working", { agent: "s1", step: 1, from: "s1" })])] });
 	assert.deepEqual(w.went, ["a/s1"]);
 	assert.equal(w.shell.all((x) => x.classes.has("ade-go") && x.getAttribute("aria-current") === "page")[0]!.textContent, "s2");
+});
+
+test("the header's name leaves out a leading main · in ADE alone, and says a tower in the page's words", async () => {
+	const { mountSession } = await import("../gui/session.ts"), { subject } = await import("../gui/scene.ts");
+	await import("../gui/chat.ts"); // the view fetches it when it opens
+	const shown: string[] = [];
+	for (const [mode, name] of [["ade", "main · billing"], ["ade", "tower · Harbor"], ["dashboard", "main · billing"]] as const) {
+		const sc = { route: { view: "session", ws: "w1", key: "k" }, net: { bases: [base("w1", [unit("k", "idle", { name })])] }, cards: {}, info: { name, role: "main", state: "live" } } as never, view = new El("div");
+		const data = { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined, post: async () => ({ ok: true }) };
+		const session = mountSession(sc, { view: view as never, data: () => data as never, openTile() {}, embedTerminal: async () => () => {}, online: () => true, fullScreen() {}, opened() {}, ade: () => mode === "ade" });
+		session.open("k");
+		await settle();
+		await settle();
+		// The fake parser leaves the header's content out (fake-dom.ts): stand in the parts the name is written to.
+		const part = (tag: string, cls: string, ...kids: El[]) => ((e) => (e.setAttribute("class", cls), e.append(...kids), e))(new El(tag));
+		const title = part("span", "head-title");
+		view.append(part("header", "comms-head", part("div", "head-id", part("h2", "", title), part("p", "head-line"), part("div", "comms-allies")), part("span", "chan", new El("i"), new El("b")), ...["head-main", "head-viewer", "head-quit", "head-back"].map((cls) => part("button", cls))));
+		session.draw(subject(sc)!);
+		shown.push(title.textContent);
+	}
+	assert.deepEqual(shown, ["billing", `${noun("role_tower")} · Harbor`, "main · billing"]);
 });
 
 test("an address of an agent nobody knows goes to one that is here", () => {
@@ -485,4 +507,13 @@ test("ADE-F009: the phone's bar is hidden until there is a net to name its butto
 	assert.equal(w.bar().hidden, true);
 	w.seen({ bases: [base("harbor", [unit("billing")])] });
 	assert.deepEqual([w.bar().hidden, w.bar().children.every((x) => x.textContent)], [false, true]);
+});
+
+test("the tower's button is a target of its own: 28 px high at least, 44 by 44 on a phone, in a column of its own at the heading row's right, past the fold arrow", () => {
+	const rules = scopedRulesOf(css("ade.css")), of = (part: string, phone: boolean) => rules.filter((r) => r.parts.includes(part) && r.conditions.some((c) => c.includes("max-width: 640px")) === phone).map((r) => r.body).join(";");
+	const button = 'html[data-mode="ade"] .ade-row > .ade-tower';
+	assert.match(of(button, false), /grid-area: 1 \/ 4;.*height: 28px;/);
+	assert.match(of(button, true), /min-width: 44px; height: 44px;/);
+	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"]', false), /grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
+	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn', false), /grid-area: 1 \/ 3;/);
 });

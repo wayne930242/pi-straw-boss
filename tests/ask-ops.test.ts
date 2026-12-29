@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createControl } from "../src/control.ts";
-import type { Net } from "../src/net.ts";
+import type { Net, Unit } from "../src/net.ts";
+import { restNow, STOP_MS } from "../src/rest.ts";
 import { startAsks } from "../src/server/askops.ts";
 import { slotOf } from "../src/server/record.ts";
 import type { Request } from "../src/server/socket.ts";
@@ -72,6 +73,37 @@ test("asks-rows reads the net again when the last reading is ten seconds old, an
 	r.show(net(["main-1"]));
 	await r.ask({ cmd: "asks-rows", session: "main-2" });
 	assert.equal(r.reads(), before + 1, "an old reading is made again");
+});
+
+test("the idle check gets only its own stopped main; a late first sighting leaves time for one look, never forever", async () => {
+	const r = rig(), end = 1000, at = end + 2 * STOP_MS;
+	const read = (over: Partial<Unit> = {}, auto = false) => {
+		const n = net(["other", "main-1"]), [other, mine] = n.bases[0]!.tabs[0]!.units;
+		other!.rest = { why: "stopped", end: 0, n: 1 };
+		Object.assign(mine!, { rest: { why: "stopped", end, n: 1 } }, over);
+		if (auto) Object.assign(n, { auto: { on: true } });
+		r.read(n); r.ops.view(n);
+		return mine!.rest;
+	};
+	const ask = async () => (await r.ask({ cmd: "asks-rows", session: "main-1", idle: true })).stopped;
+	r.set(at);
+	for (const [name, over, auto] of [
+		["a wait", { rest: { why: "wait" } }], ["a lapsed card", { rest: { why: "lapsed" } }], ["unknown", { rest: undefined }],
+		["a standing main", { duty: "standing" }], ["a subagent", { role: "subagent" }], ["a card", { rest: { why: "you", answer: "card" } }], ["auto", {}, true],
+	] as const) {
+		const why = read(over, auto);
+		assert.equal(await ask(), undefined, name);
+		assert.notEqual(restNow(why, at), "just", name);
+	}
+	const first = read({ duty: "integrator" });
+	assert.equal(await ask(), end);
+	assert.equal(restNow(first, at + 60_000), "just", "the first idle look has not had time to finish");
+	r.set(at + 60_000); read({ rest: undefined }); assert.equal(await ask(), undefined, "a gap in the readings grants no wake");
+	r.set(at + 2 * 60_000);
+	assert.equal(restNow(read(), at + 2 * 60_000), "stopped", "another snapshot cannot postpone a failed delivery");
+	assert.equal(restNow(first, at + 2 * 60_000), "stopped", "nor can a missing snapshot");
+	await r.ask({ cmd: "ask-open", session: "main-1", ask: question });
+	assert.equal(await ask(), undefined, "a direct question opened since the reading");
 });
 
 test("the page's answer route: this computer's page answers as gui, a paired device as phone; a box's operate request is refused", async () => {

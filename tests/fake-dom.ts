@@ -271,6 +271,7 @@ export const page = {
 	hidden: false,
 	focus: true,
 	on: {} as Record<string, ((e: { target: unknown }) => void)[]>,
+	dispatchEvent: () => true,
 	get activeElement(): El {
 		return page.focused ?? page.body;
 	},

@@ -10,6 +10,8 @@ import type { Put } from "./adeaway.ts";
 import { restWords, watchedBy, whenOf } from "./aderest.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
+import { h } from "./dom.ts";
+import { prefs } from "./prefs.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -26,20 +28,21 @@ interface Look {
 	/** It stands in 要你處理, in this order. */
 	rank?: number;
 }
+const look = (word: () => string, token = "--waiting"): Look => ({ word, token });
 export const STATES: Record<State, Look> = {
-	need: { word: m.ade_word_need, token: "--amber", loud: "solid", rank: 1 },
-	error: { word: m.ade_word_error, token: "--err", loud: "solid", rank: 2 },
-	stopped: { word: m.ade_why_stopped, token: "--gold", loud: "soft", rank: 3 },
-	busy: { word: m.ade_word_busy, token: "--working" },
-	watch: { word: m.ade_why_watch, token: "--waiting" },
-	wake: { word: m.ade_why_wait_some, token: "--waiting" }, // its own words say when
-	line: { word: m.ade_why_queue, token: "--waiting" },
-	wait: { word: m.ade_why_wait_some, token: "--waiting" },
-	closing: { word: m.ade_word_closing, token: "--waiting" },
-	done: { word: m.ade_word_done, token: "--ok" },
-	idle: { word: m.ade_why_none, token: "--idle" },
-	term: { word: m.ade_word_term, token: "--idle" },
-	unknown: { word: m.ade_word_unknown, token: "--idle" },
+	need: { ...look(m.ade_word_need, "--amber"), loud: "solid", rank: 1 },
+	error: { ...look(m.ade_word_error, "--err"), loud: "solid", rank: 2 },
+	stopped: { ...look(m.ade_why_stopped, "--gold"), loud: "soft", rank: 3 },
+	busy: look(m.ade_word_busy, "--working"),
+	watch: look(m.ade_why_watch),
+	wake: look(m.ade_why_wait_some), // its own words say when
+	line: look(m.ade_why_queue),
+	wait: look(m.ade_why_wait_some),
+	closing: look(m.ade_word_closing),
+	done: look(m.ade_word_done, "--ok"),
+	idle: look(m.ade_why_none, "--idle"),
+	term: look(m.ade_word_term, "--idle"),
+	unknown: look(m.ade_word_unknown, "--idle"),
 };
 
 type Shape = [tag: "path" | "circle", attrs: Record<string, string>];
@@ -64,6 +67,8 @@ const SHAPES: Record<State, Shape[]> = {
 	unknown: [ring("5", { "stroke-dasharray": "2.6 2.6" })],
 };
 const SVG = "http://www.w3.org/2000/svg";
+/** Where a state's icon is drawn. */
+export const iconSlot = () => h("span", { class: "ade-ico", "aria-hidden": "true" });
 /** Draws the state's icon into `host`, which a reader does not hear: the word beside it says the same. */
 export function drawIcon(host: HTMLElement, state: State) {
 	if (host.dataset.icon === state) return;
@@ -92,7 +97,7 @@ export function waitsOf(net: Net, at: number): Map<string, Asking> {
 	const stands = (key: string | undefined) => ((now) => (now && here.has(now) ? now : asleep.find((r) => r.session === key || (key && r.agent === agentOf(key)))?.session))(key && sessionOf(agentOf(key))?.key);
 	const add = (key: string, { asked, since }: Asking) => {
 		const had = waits.get(key), from = [had?.since, since].filter((t): t is number => t !== undefined);
-		waits.set(key, { asked: had?.asked ?? asked, ...(from.length ? { since: Math.min(...from) } : {}) });
+		waits.set(key, { asked: had?.asked ?? asked, ...(from.length && { since: Math.min(...from) }) });
 	};
 	// The head tower's cards are asked for here: the alerts, which Dashboard and Zen count too, have none of them.
 	for (const a of [...alertsOf(net, at).values(), ...waitAlerts(HEAD_KEY, net.head, at)]) {
@@ -129,11 +134,14 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 	if (mine?.mark !== "done") return void (f.held = undefined);
 	if (!f.held || f.held.since !== mine.since) f.held = news(mine, at, f) ? { key: mine.key, since: mine.since } : undefined;
 }
+/** The stops he has taken note of (`noteStop`, adetail.ts): such a one is out of 要你處理 for as long as it lasts. This browser keeps them, read at each use since another tab writes them too; `noted` has those of a browser that keeps nothing. */
+export const noted = new Set<string>();
+/** The same stop is dated by its last message after a reload, a little before the end of its turn; a later stop always ends later. */
+const seen = ({ key, rest }: Facts) => [...noted, ...prefs.get("adeStops").split(" ")].some((x) => x.startsWith(`${key}/`) && Number(x.slice(key.length + 1)) >= rest!.end!);
 /** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
 export const nextMinute = (since: number, at: number) => since + (Math.floor((at - since) / 60_000) + 1) * 60_000;
-const RESTS: Partial<Record<Reason, State>> = { you: "need", stopped: "stopped", watch: "watch", wake: "wake", line: "line", wait: "wait" };
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
@@ -152,9 +160,9 @@ function putState(p: Put, at: number): Told {
 }
 
 export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {
-	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since === undefined || state === "need" ? {} : { since: r.since }), ...more }); // how long it waits is the question's to say
+	const is = (state: State, more: Partial<Told> = {}): Told => ({ state, say: STATES[state].word(), ...(r.since !== undefined && state !== "need" && { since: r.since }), ...more }); // how long it waits is the question's to say
 	const wait = waits.get(r.key);
-	if (wait) return is("need", { ...(wait.since === undefined ? {} : { since: wait.since }), ...(wait.asked ? { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` } : {}) });
+	if (wait) return is("need", { ...(wait.since !== undefined && { since: wait.since }), ...(wait.asked && { told: wait.asked, full: `${STATES.need.word()} · ${wait.asked}` }) });
 	if (r.put) return putState(r.put, at);
 	if (r.ended) return is("done");
 	if (r.mark === "error") return is("error");
@@ -163,8 +171,9 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	// Nobody knows why it rests (a tab that still runs an older sb never says): what is left on its list is known all the same.
 	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
-		const state = RESTS[r.rest!.why]!;
-		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
+		const { why: reason, end, n = 0 } = r.rest!, state = reason === "you" ? "need" : reason as State; // a reason that has words (restWords) is a state of the same name
+		if (state !== "stopped") return is(state, why);
+		return seen(r) ? is("idle", { ...why, since: end }) : is(state, { ...why, told: m.ade_can_go({ n: String(n) }), since: end });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();
 	if (r.rest?.why === "using") return is("line", { say: m.ade_why_using() });

@@ -1,7 +1,7 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { restTurns, spanOf } from "./aderest.ts";
-import { drawIcon, type Facts, nextMinute, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
-import { h } from "./dom.ts";
+import { drawIcon, type Facts, nextMinute, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
+import { h, hc, put, tap } from "./dom.ts";
 import { m } from "./sentences.ts";
 
 // ADE's conversation header (docs/specs/2026-12-24-ade.md §4, frames 02 and 08): beside the name, the agent's state as the list says it (adestate.ts) and how long it has been so. A question and an error are a solid pill, a stop a tinted one, the rest an icon and a grey word.
@@ -30,15 +30,14 @@ export function drawHead(head: HTMLElement, net: Net | undefined, unit: Facts | 
 	const at = now(), told = stateOf(unit, waiting(net, at), at), { state } = told, look = STATES[state];
 	const act = unit.put ? undefined : state === "stopped" ? { say: m.ade_open_info(), go: acts.info } : state === "error" ? { say: m.ade_see_error(), go: acts.error } : undefined, tag = act ? "BUTTON" : "SPAN";
 	if (is?.tagName.toUpperCase() !== tag) {
-		const made = act ? h("button", { type: "button", class: "ade-is" }) : h("span", { class: "ade-is" });
-		made.append(h("span", { class: "ade-ico", "aria-hidden": "true" }), h("b", null));
+		const made = act ? tap("ade-is") : hc("span", "ade-is");
+		made.append(iconSlot(), h("b", null));
 		is ? is.replaceWith(made) : head.querySelector("p")!.before(made);
 		is = made;
 	}
-	if (!span) is.after((span = h("span", { class: "ade-for" })));
+	if (!span) is.after((span = hc("span", "ade-for")));
 	const [ico, word] = is.children as unknown as [HTMLElement, HTMLElement];
 	drawIcon(ico, state);
-	const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
 	is.style.setProperty("--ade-state", `var(${look.token})`);
 	put(is, "data-state", state);
 	put(is, "data-look", look.loud);

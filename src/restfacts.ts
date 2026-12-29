@@ -15,7 +15,7 @@ import { CHANGED_EVENT, untilOf } from "./todoledger.ts";
 
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Every todo of a snapshot as the rule reads it; undefined for a snapshot without a list. */
-function tasksOf(snapshot: unknown): Task[] | undefined {
+export function tasksOf(snapshot: unknown): Task[] | undefined {
 	if (snapshot === undefined) return []; // the session never made a list
 	const tasks = obj(snapshot) ? snapshot.tasks : undefined;
 	if (!Array.isArray(tasks)) return undefined;

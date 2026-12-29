@@ -10,6 +10,7 @@ import { type Line, linesOf, mountList, startAt } from "../gui/adelist.ts";
 import { putAway, wakeFoot } from "../gui/adeaway.ts";
 import { putFacts, stateOf, waitsOf } from "../gui/adestate.ts";
 import { barOf, draftOf, joinDraft } from "../gui/composer.ts";
+import { shownName } from "../gui/adelimits.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
 import { m } from "../gui/sentences.ts";
@@ -19,6 +20,8 @@ import { groupUnits as drawers } from "../gui/drawer.ts";
 import { settleRests } from "../src/restnet.ts";
 import { memorySummary } from "../src/server/towermemory.ts";
 import { asksOfNet } from "../src/server/askmirror.ts";
+import { noun } from "../gui/nouns.ts";
+import { formatRoute } from "../gui/router.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frame 19): one row for each agent by project, what waits for him loud, the rest quiet, plain terminals last.
 sessionGlobals();
@@ -32,6 +35,9 @@ const say = (l: Line) => `${l.sub ? "  " : ""}${l.kind === "project" ? "# " : ""
 /** An agent at rest with nothing open: 閒著. One with no record is not known. */
 const free = { rest: { why: "none" as const } };
 const listed = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => linesOf(net, { ...none, ...o });
+const towerName = (project: string) => `${noun("role_tower")} · ${project}`;
+/** The first project's heading row. */
+const heading = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => listed(net, o).rows.find((l) => l.kind === "project")!;
 const every = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => ((l) => [...l.top, ...l.rows])(listed(net, o));
 const top = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => listed(net, o).top.map(say);
 const below = (net: Net, o: Partial<Parameters<typeof linesOf>[1]> = {}) => listed(net, o).rows.map(say);
@@ -128,6 +134,19 @@ test("more than three plain terminals are one line until it is opened", () => {
 	assert.equal(tail("t:harbor").length, 5);
 });
 
+// Names leave out a leading 「main · 」 (the boss's picture, 12/29), and a leading 「tower · 」 is said in the page's words, so a tower never reads as its project or as the main of the same name: what is drawn, never the session's name.
+test("a row shows its name without a leading main ·, and a second tower's as 塔台 ·; so does 看下一位; a search finds the whole name, and one that would be empty keeps it", () => {
+	const names = ["main · billing", "tower · scout", "main · ", "the main · road"], net = known({ bases: [base("harbor", names.map((name, i) => unit(`u${i}`, i ? "working" : "waiting", { name })))] });
+	const next: string[] = [], list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, drawn: (_, l) => next.push(shownName(l!)) });
+	page.body.replaceChildren(list.el as never);
+	list.draw(net, undefined);
+	const all = (list.el as unknown as typeof page.body).all((x) => x.classes.has("ade-go")), go = all[0]!;
+	assert.deepEqual(all.map((x) => x.textContent), ["billing", "HARBOR", towerName("scout"), "main · ", "the main · road"]);
+	assert.deepEqual([next.at(-1), go.title, go.getAttribute("aria-label")!.split(", ")[0]], ["billing", "billing", "billing"]);
+	assert.deepEqual(linesOf(net, { ...none, query: "main · billing" }).top.map((l) => [l.name, shownName(l)]), [["main · billing", "billing"]], "the line keeps the session's name");
+	assert.equal(shownName({ name: "tower · HARBOR", called: "boss seat" } as never), "tower · HARBOR", "one the list named itself stays whole");
+});
+
 test("a search goes through folds, by any part of a name, and keeps the project above what it found", () => {
 	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [unit("Tests", "idle", { role: "subagent" })] }), unit("queue")]), base("web", [unit("login")])], plain: plains("web", 4) });
 	const find = (query: string) => every(net, { flips: new Set(["p:harbor"]), query }).map((l) => l.name);
@@ -158,7 +177,7 @@ test("a tower's card for him is the agent's that raised it: its row waits, its s
 	assert.deepEqual(loud(net([unit("queue"), unit("h1")])), ["h1"]);
 	assert.deepEqual(startAt(net([unit("queue"), unit("h1")]), { at: 0 }), { view: "agent", agent: "h1" }, "one press from the answer");
 	assert.deepEqual(loud(net([unit("queue"), unit("h2", "idle", { agent: "h1", step: 1, from: "h1" })])), ["h2"]);
-	assert.deepEqual(loud(net([unit("queue")])), ["tower"]);
+	assert.deepEqual(loud(net([unit("queue")])), [towerName("HARBOR")]);
 	const returned = net([unit("h1", "idle", { rest: stopped(6, 1) })]);
 	Object.assign(returned.bases[0]!.tower!.service!.memory!.bossWaits[0]!, { returned: "raiser" });
 	assert.deepEqual(loud(returned), [], "an old alert cannot reopen a returned card in the list");
@@ -293,7 +312,7 @@ test("what waits for him, an error and its own work come before the reason; the 
 	assert.deepEqual([word("waiting", stopped()), word("error", stopped()), word("working", stopped()), word("done", stopped()), word("done", stopped(1)), word("commanding", { why: "none" })], ["need", "error", "busy", "stopped", "done", "idle"]);
 	assert.deepEqual([word("commanding"), word("idle"), word("done")], ["busy", "unknown", "done"]);
 	const tower = known({ bases: [base("harbor", [], { tower: { name: "tower", mark: "idle", key: "t9", control: true, subs: [] } })] });
-	assert.equal(reads(tower)[0]![1], "idle", "no server gives a tower a reason: its mark says all there is");
+	assert.equal(heading(tower).tower!.state, "idle", "no server gives a tower a reason: its mark says all there is");
 });
 
 // 要你處理 (frames 02 and 08): 等你, then 出錯, then 停住了, the longest wait first in each.
@@ -391,6 +410,24 @@ test("a shut fold says its agent's own state: a subagent that stopped stands abo
 	const kid = unit("kid", "idle", { role: "subagent", rest: stopped(6, 2) }), net = known({ bases: [base("harbor", [unit("top", "commanding", { rest: { why: "wait", who: "kid", key: "kid" }, subs: [kid, unit("other", "working", { role: "subagent" })] })])] });
 	assert.deepEqual(listed(net, { at: NOW }).top.map(say), ["kid [stopped]"]);
 	assert.deepEqual(below(net, { at: NOW, flips: new Set(["a:top"]) }), [`# HARBOR (${above(1)}) open`, "top [wait] open", "  other [busy]"]);
+});
+
+test("a stop he has taken note of leaves 要你處理, its count and 看下一位 for its project, quiet; the next stop is back", () => {
+	const u = unit("halted", "idle", { rest: stopped(14, 3) }), kid = unit("kid", "idle", { role: "subagent", rest: stopped(20, 2) }), net = known({ bases: [base("harbor", [u, unit("top", "commanding", { rest: { why: "wait", who: "kid", key: "kid" }, subs: [kid] })])] });
+	assert.deepEqual([listed(net, { at: NOW }).top.map(say), listed(net, { at: NOW }).need], [["kid [stopped]", "halted [stopped]"], 2]);
+	localStorage.setItem("sb.ade.stops", `halted/${u.rest!.end} kid/${kid.rest!.end}`);
+	try {
+		const got = listed(net, { at: NOW }), row = got.rows.find((l) => l.name === "halted")!;
+		assert.deepEqual([got.top, got.need, row.state, row.say, row.full], [[], 0, "idle", undefined, m.ade_why_stopped_full({ n: "3" })]);
+		const told = stateOf(u, waitsOf(net, NOW), NOW);
+		assert.deepEqual([told.state, told.say, told.since], ["idle", m.ade_why_stopped(), u.rest!.end], "the header says the word, in grey");
+		const back = known({ bases: [base("harbor", [unit("halted", "idle", { rest: { ...u.rest!, end: u.rest!.end! - 340 } })])] });
+		assert.deepEqual(listed(back, { at: NOW }).top, [], "F001: after a reload the same stop is dated by its last message, a little earlier");
+		const next = known({ bases: [base("harbor", [unit("halted", "idle", { rest: stopped(6, 3) })])] });
+		assert.deepEqual(listed(next, { at: NOW }).top.map(say), ["halted [stopped]"]);
+	} finally {
+		localStorage.removeItem("sb.ade.stops");
+	}
 });
 
 test("one that just stopped turns by the page's own timer, and the row's title and label hold the whole reason", () => {
@@ -665,4 +702,68 @@ test("the foot of one put away says what it waits for and wakes it once, with th
 	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
 	assert.deepEqual([true, false].map((live) => barOf({ name: "copy", live, online: live, control: false, mark: "idle", foot: other as never })), ["", ""], "it stands where the box did, also while the stream still says live");
 	assert.deepEqual([other.children.at(-1)!.textContent, (other.children.at(-1) as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
+});
+
+// A project's tower is one button in its heading row (the boss, 12/29: 「塔台按照你的建議處理」, card Q4069).
+const towered = (o: Partial<Unit> = {}, units: Unit[] = [unit("billing", "working")]) => known({ bases: [base("harbor", units, { tower: { name: "tower · Harbor", mark: "idle", key: "t1", control: true, subs: [], ...o } as never, ...(units.length ? {} : { tabs: [] }) })] });
+
+test("a project's tower is no row: it is one button in the heading row, with its state; folded, and with nothing but a tower, the heading row still has it", () => {
+	const net = towered(), button = () => heading(net).tower!;
+	assert.deepEqual(below(net), ["# HARBOR open", "billing [busy]"]);
+	assert.deepEqual([button().name, button().state, button().route, button().here], [towerName("HARBOR"), "idle", { view: "agent", agent: "t1" }, undefined]);
+	assert.equal(heading(net, { here: "t1" }).tower!.here, true);
+	const shut = { flips: new Set(["p:harbor"]) };
+	assert.deepEqual([below(net, shut), heading(net, shut).tower!.state], [["# HARBOR shut"], "idle"]);
+	assert.deepEqual(below(towered({ mark: "working" }, [])), ["# HARBOR"], "nothing to fold");
+	assert.equal(heading(towered({ mark: "working" }, [])).tower!.state, "busy");
+	assert.equal(heading(known({ bases: [base("harbor", [unit("billing")])] })).tower, undefined);
+});
+
+test("while the pointer is in the list a tower in 要你處理 goes on saying its state, as its button does", () => {
+	const w = drawn(towered({ mark: "waiting" })), top = () => w.el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving")).map((r) => r.dataset.word), button = () => w.el.querySelector(".ade-tower")!.querySelector(".ade-ico")!.dataset.icon;
+	assert.deepEqual([top(), button()], [["need"], "need"]);
+	w.el.dispatchEvent({ type: "pointerenter" });
+	w.list.draw(towered({ mark: "working" }), undefined);
+	assert.deepEqual([top(), button()], [["busy"], "busy"], "answered elsewhere: no row goes on waiting for him");
+	w.el.dispatchEvent({ type: "pointerleave" });
+	assert.deepEqual(top(), []);
+});
+
+test("a tower that needs him, has failed or has stopped stands in 要你處理 as tower · project, and its button stays and says the same", () => {
+	for (const [o, state] of [[{ mark: "waiting" }, "need"], [{ mark: "error" }, "error"], [{ rest: stopped() }, "stopped"]] as const) {
+		const net = towered(o);
+		assert.deepEqual([top(net, { at: NOW }), below(net, { at: NOW })], [[`${towerName("HARBOR")} [${state}]`], [`# HARBOR (${above(1)}) open`, "billing [busy]"]], state);
+		assert.equal(heading(net, { at: NOW }).tower!.state, state);
+	}
+});
+
+test("the tower's subagents are the first rows of its project, with no row above them; one that needs him stands on top, a finished one leaves as before", () => {
+	const sub = (key: string, mark: Mark, o: Partial<Unit> = {}) => unit(key, mark, { role: "subagent", ...o });
+	const net = towered({ subs: [sub("triage", "working"), sub("swept", "done", { ended: true, endedAt: 1000 }), sub("asks", "waiting")] });
+	assert.deepEqual(top(net, { at: 2000 }), ["asks [need]"]);
+	assert.deepEqual(below(net, { at: 2000 }), [`# HARBOR (${above(1)}) open`, "  triage [busy]", "  swept [done]", "billing [busy]"]);
+	assert.deepEqual(below(net, { at: 121_000 }), [`# HARBOR (${above(1)}) open`, "  triage [busy]", "billing [busy]"]);
+	assert.deepEqual(below(net, { at: 2000, flips: new Set(["p:harbor"]) }), [`# HARBOR (${above(1)}) shut`]);
+});
+
+test("a search finds a tower by 塔台, tower and its project's name, and shows it as a row", () => {
+	const net = towered({ name: "boss seat" });
+	for (const query of ["塔台", "Tower", "harbor"]) assert.equal(every(net, { query }).some((l) => l.kind === "agent" && l.name === towerName("HARBOR")), true, query);
+	assert.deepEqual(every(net, { query: "billing" }).map((l) => l.name), ["HARBOR", "billing"]);
+	assert.deepEqual(top(towered({ mark: "waiting" }), { query: "塔台" }), [`${towerName("HARBOR")} [need]`]);
+});
+
+test("drawn: the tower's button follows the name, says tower, project and state, shows its word only when it is not idle, is marked while open and brings its row into view", () => {
+	const w = drawn(towered()), row = () => w.rows().find((r) => r.querySelector(".ade-go")!.textContent === "HARBOR")!, button = () => row().querySelector(".ade-tower")!;
+	const said = () => [button().children[2]!.textContent, button().getAttribute("aria-label"), button().getAttribute("aria-current"), button().querySelector(".ade-ico")!.dataset.icon];
+	assert.deepEqual(said(), ["", `${towerName("HARBOR")}, ${m.ade_why_none()}`, null, "idle"]);
+	assert.ok(row().children.indexOf(row().querySelector(".ade-go")!) < row().children.indexOf(button()), "the Tab key meets it after the name");
+	assert.deepEqual([button().tagName, button().getAttribute("data-route"), button().getAttribute("aria-haspopup")], ["a", formatRoute({ view: "agent", agent: "t1" }), "menu"]);
+	const seen: string[] = [];
+	for (const r of w.rows()) r.scrollIntoView = () => void seen.push(r.querySelector(".ade-go")!.textContent);
+	w.list.draw(towered({ mark: "working" }), "t1");
+	assert.deepEqual(said(), [m.ade_word_busy(), `${towerName("HARBOR")}, ${m.ade_word_busy()}`, "page", "busy"]);
+	assert.deepEqual(seen, ["HARBOR"]);
+	w.list.draw(known({ bases: [base("harbor", [unit("billing")])] }), undefined);
+	assert.equal(row().querySelector(".ade-tower"), null);
 });

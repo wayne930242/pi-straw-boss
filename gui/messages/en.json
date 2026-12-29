@@ -299,6 +299,7 @@
 	"ade_why_kid_more": "{name}, which it launched, stopped at {time}. It could go on with {n}.",
 	"ade_why_go": "Ask it to go on",
 	"ade_why_go_kid": "Ask {name} to go on",
+	"ade_stop_reply": "If it asked you something, just answer below.",
 	"ade_why_hint": "It sends “{text}”",
 	"ade_why_sent": "Asked it to go on at {time}; it has not begun yet.",
 	"ade_why_dt_watch": "Watches",
