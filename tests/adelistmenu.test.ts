@@ -180,6 +180,36 @@ test("the act goes to the row that was pressed, however the list would reorder; 
 	assert.equal(w.menu(), undefined, "gone");
 });
 
+test("what the menu was opened with holds no longer: it closes, so 結束 never names the session before a handover, nor one it may not end now; other news leave it open", () => {
+	const w = drawn(known({ bases: [base("harbor", [unit("s1"), unit("queue")])] }));
+	const end = () => w.menu()?.all((x) => x.classes.has("ade-danger"))[0]?.dataset.key;
+	w.context("s1");
+	assert.equal(end(), "s1");
+	w.list.draw(known({ bases: [base("harbor", [unit("s1", "working", { subs: [unit("kid", "working", { role: "subagent" })] }), unit("queue", "error")])] }), undefined);
+	assert.equal(end(), "s1", "a new state, a subagent more: the menu stays");
+	w.list.draw(known({ bases: [base("harbor", [unit("s2", "working", { name: "s1", agent: "s1", step: 1, from: "s1" }), unit("queue")])] }), undefined);
+	assert.equal(w.menu(), undefined, "another session stands for the agent now");
+	w.context("s1");
+	assert.equal(end(), "s2");
+	w.list.draw(known({ bases: [base("harbor", [unit("s2", "working", { name: "s1", agent: "s1", step: 1, from: "s1", control: false }), unit("queue")])] }), undefined);
+	assert.equal(w.menu(), undefined, "its Quit is gone from the page too");
+});
+
+test("a small menu stays when the window only grows taller, as when a touch keyboard goes; a new width or a lower window shuts it", () => {
+	const g = globalThis as unknown as { addEventListener?: unknown; innerWidth?: number; innerHeight?: number }, was = [g.addEventListener, g.innerWidth, g.innerHeight] as const, on: (() => void)[] = [];
+	try {
+		Object.assign(g, { addEventListener: (type: string, run: () => void) => void (type === "resize" && on.push(run)), innerWidth: 900, innerHeight: 400 });
+		const w = drawn(known({ bases: [base("harbor", [unit("billing")])] })), size = (width: number, height: number) => { Object.assign(g, { innerWidth: width, innerHeight: height }); for (const run of on) run(); return Boolean(w.menu()); };
+		w.context("billing");
+		assert.equal(size(900, 700), true);
+		assert.equal(size(800, 700), false);
+		w.context("billing");
+		assert.equal(size(800, 500), false);
+	} finally {
+		[g.addEventListener, g.innerWidth, g.innerHeight] = was;
+	}
+});
+
 test("the acts press what the page has: the facts after the row, the fold, the ＋ of the project, Quit by quit.ts's own data", () => {
 	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [unit("tests", "idle", { role: "subagent" })] })])] }), w = drawn(net);
 	w.context("billing");
