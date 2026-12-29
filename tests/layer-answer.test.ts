@@ -225,3 +225,53 @@ test("in ADE a tile over the page (the form that opens a new agent) is a step of
 	await rest();
 	assert.equal(h.sheets(), 0);
 });
+
+test("in ADE a form he typed in outlives Back: put aside on a phone, still there on a wide window; an empty one closes; its step is back after another mode", async () => {
+	const { again } = await import("../gui/backstack.ts");
+	const h = fakeHistory(popped), root = { dataset: { mode: "ade" } as Record<string, string> };
+	let phone = true;
+	const turned: (() => void)[] = [];
+	Object.assign(document, { documentElement: root });
+	Object.assign(globalThis, { matchMedia: () => ({ get matches() { return phone; }, addEventListener: (_: string, on: () => void) => void turned.push(on), removeEventListener() {} }) });
+	try {
+		const layer = mount(), row = page.body.find((el) => el.id === "tiles")[0]!, box = new El("textarea");
+		const open = () => layer.tiles.open({ id: "open-base", title: "New", body: () => box as never });
+		const type = (words: string) => { box.value = words; box.bubble("input"); };
+		const now = () => [layer.tiles.tiles.length, row.hasAttribute("data-aside"), h.sheets()];
+		const back = async () => { h.history.back(); await rest(); };
+		open();
+		await rest();
+		assert.deepEqual(now(), [1, false, 1]);
+		await back();
+		assert.deepEqual(now(), [0, false, 0], "an empty form closes");
+		open();
+		type("first words");
+		await rest();
+		root.dataset.mode = "dashboard";
+		h.history.pushState(null, "", "/map");
+		await rest();
+		root.dataset.mode = "ade";
+		again();
+		await rest();
+		assert.deepEqual(now(), [1, false, 1], "a step of its own again after Dashboard");
+		await back();
+		assert.deepEqual(now(), [1, true, 0], "put aside on a phone");
+		phone = false;
+		for (const on of turned) on();
+		await rest();
+		assert.deepEqual(now(), [1, true, 1], "whole on a wide window, so Back is its own there");
+		await back();
+		assert.deepEqual([now(), box.value], [[1, true, 1], "first words"], "and never drops it");
+		phone = true;
+		for (const on of turned) on();
+		await rest();
+		assert.deepEqual(now(), [1, true, 0], "a line again, which takes no step");
+		type("");
+		layer.tiles.close("open-base");
+		await rest();
+		assert.deepEqual(now(), [0, false, 0]);
+	} finally {
+		delete (document as { documentElement?: unknown }).documentElement;
+		sessionGlobals();
+	}
+});

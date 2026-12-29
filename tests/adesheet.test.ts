@@ -85,7 +85,7 @@ const put = <T extends El>(el: T, ...kids: (El | string)[]): T => (el.append(...
 const heading = (words: string) => { const el = new El("h2"); el.append(words); return el; };
 const real = (el: El) => el as unknown as HTMLElement;
 const grabber = (el: El) => el.children.find((kid) => kid.classes.has("psheet-grab"))!;
-const reset = () => { [phone, root.dataset.mode] = [true, "ade"]; delete page.body.dataset.route; page.on = {}; queued.length = 0; page.body.replaceChildren(); };
+const reset = () => { [phone, root.dataset.mode] = [true, "ade"]; delete page.body.dataset.route; for (const type of ["keydown"]) delete page.on[type]; queued.length = 0; page.body.replaceChildren(); };
 
 test("a sheet that holds what he typed is put aside to one line by a swipe, the veil or the bar, and shut when it holds nothing", () => {
 	reset();
@@ -119,11 +119,11 @@ test("Back puts a sheet with a question or a step aside, as a swipe does; one th
 
 test("a dialog open as a sheet becomes a modal one when the phone is turned or the mode changes, and a sheet again afterwards; nobody is told that it closed", () => {
 	reset();
-	const d = put(new Dialog(), heading("你不在的時候")), seen: string[] = [];
+	const d = put(new Dialog(), heading("你不在的時候")), seen: string[] = [], said: boolean[] = [];
 	d.addEventListener("close", () => void seen.push("closed"));
 	const field = new El("textarea");
 	d.append(field);
-	sheets.psheet(real(d), { shut: () => assert.fail("shut"), aside: (folded) => sheets.holdFocus(d as unknown as HTMLDialogElement, !folded) });
+	sheets.psheet(real(d), { shut: () => assert.fail("shut"), aside: (folded) => void said.push(folded) });
 	const beside = put(new El("main"));
 	const holding = () => (beside as unknown as { inert?: boolean }).inert === true;
 	sheets.raise(d as unknown as HTMLDialogElement);
@@ -137,7 +137,7 @@ test("a dialog open as a sheet becomes a modal one when the phone is turned or t
 	phone = true;
 	sheets.refit();
 	closes();
-	assert.deepEqual([d.open, d.modal, holding()], [true, false, true], "turned back: a sheet");
+	assert.deepEqual([d.open, d.modal, holding(), said.at(-1)], [true, false, true, false], "turned back: a sheet, which takes its step of Back");
 	sheets.fold(real(d));
 	assert.equal(holding(), false, "aside, the page is free");
 	page.body.dataset.route = "settings";
@@ -154,6 +154,54 @@ test("a dialog open as a sheet becomes a modal one when the phone is turned or t
 	d.close();
 	closes();
 	assert.deepEqual(seen, ["closed"], "his own close is told");
+});
+
+test("a panel put aside is a line again when the phone is turned back, and another dialog that is open keeps the page behind it still", () => {
+	reset();
+	const panel = put(new Dialog(), heading("你不在的時候")), roster = put(new Dialog(), heading("排隊清冊")), beside = put(new El("main")) as El & { inert?: boolean };
+	sheets.psheet(real(panel), { shut: () => assert.fail("shut"), aside: () => {} });
+	sheets.psheet(real(roster), { shut: () => assert.fail("shut") });
+	sheets.raise(panel as unknown as HTMLDialogElement);
+	sheets.fold(real(panel));
+	sheets.raise(roster as unknown as HTMLDialogElement);
+	for (const wide of [true, false]) {
+		phone = !wide;
+		sheets.refit();
+		closes();
+	}
+	assert.deepEqual([panel.hasAttribute("data-aside"), panel.open, roster.open, roster.modal], [true, true, true, false]);
+	assert.equal(beside.inert, true, "the roster holds the page");
+	roster.close();
+	assert.equal(beside.inert, false);
+});
+
+test("nothing folds where there is no line: the settings page, a wide window, another mode", () => {
+	reset();
+	const el = put(new El("section"), heading("你不在的時候"));
+	sheets.psheet(real(el), { shut: () => {}, aside: () => assert.fail("folded") });
+	page.body.dataset.route = "settings";
+	assert.equal(sheets.fold(real(el)), false);
+	delete page.body.dataset.route;
+	phone = false;
+	assert.equal(sheets.fold(real(el)), false);
+	[phone, root.dataset.mode] = [true, "dashboard"];
+	assert.equal(sheets.fold(real(el)), false);
+	assert.equal(el.hasAttribute("data-aside"), false);
+});
+
+test("a dialog waits with its change until an input method has ended its composition", async () => {
+	reset();
+	const d = put(new Dialog());
+	sheets.raise(d as unknown as HTMLDialogElement);
+	const tell = (type: string) => { for (const on of page.on[type] ?? []) (on as (e: unknown) => void)({ type }); };
+	assert.ok(page.on.compositionstart, "it listens");
+	tell("compositionstart");
+	phone = false;
+	sheets.refit();
+	assert.equal(d.modal, false, "not under the composition");
+	tell("compositionend");
+	await Promise.resolve();
+	assert.equal(d.modal, true);
 });
 
 test("Escape shuts a raised dialog, but not the one that ends an input method's composition", () => {
@@ -203,6 +251,9 @@ test("lines put aside stand one under the other, and every sheet begins below th
 	assert.ok(rows.every(Boolean), "each kind that can be put aside gives a line's room while it is");
 	assert.equal(new Set(rows.map((r) => /--aside-\d/.exec(r!.body)![0])).size, kinds.length, "a room of its own");
 	for (const r of rows) assert.ok(top.includes(/--aside-\d/.exec(r!.body)![0]), "all of it is above the sheets");
+	for (const under of [".banner", '.ade-state[data-say="late"]', "#session-view > .lost"]) assert.ok(rules.some((r) => r.parts.some((p) => p.endsWith(under)) && /top: [^;]*--ade-top/.test(r.body)), `${under} stands below them`);
+	const moved = rules.find((r) => /margin-top: calc\(var\(--ade-top\) - var\(--ade-h\)\)/.test(r.body))!.selector;
+	for (const under of [".chat-root", ".term-root", ".ade-shell", ".tb-mid", ".tb-read"]) assert.ok(moved.includes(under), `${under} begins below them`);
 	const sheet = rules.filter((r) => r.parts.some((p) => /\.psheet\.psheet(:is\(.*\))?$/.test(p))).map((r) => r.body).join(";");
 	assert.match(sheet, /max-height: calc\([^;]*--ade-top/);
 	assert.match(sheet, /;\s*height: calc\([^;]*--ade-top|^ ?height: calc\([^;]*--ade-top/);

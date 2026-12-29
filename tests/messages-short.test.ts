@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { said, told } from "../gui/saidin.ts";
-import { shortMessage } from "../scripts/messages-short.ts";
+import { shortMessage, shortMessages } from "../scripts/messages-short.ts";
 import "./fake-dom.ts";
 
 // The build writes each of Paraglide's messages with one shared choice of the language (scripts/messages-short.ts): every message must say the same as before, in both languages, by its option and by the page's own.
@@ -34,6 +34,10 @@ test("every message of the page is shortened, and says what it said, in both lan
 	}
 });
 
-test("a message of another shape is left as Paraglide wrote it", () => {
-	assert.equal(shortMessage("export const x = () => \"x\";\n"), undefined);
+test("a message of another shape stops the build and is named; other files pass untouched", () => {
+	const { transform } = shortMessages(), odd = "export const x = () => \"x\";\n";
+	assert.equal(shortMessage(odd), undefined);
+	assert.throws(() => transform(odd, "/w/gui/paraglide/messages/x.js"), /messages\/x\.js.*messages-short/);
+	assert.equal(transform(odd, "/w/gui/paraglide/messages/_index.js"), undefined);
+	assert.equal(transform(odd, "/w/gui/ade.ts"), undefined);
 });
