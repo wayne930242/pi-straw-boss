@@ -252,6 +252,10 @@ test("lines put aside stand one under the other, and every sheet begins below th
 	assert.equal(new Set(rows.map((r) => /--aside-\d/.exec(r!.body)![0])).size, kinds.length, "a room of its own");
 	for (const r of rows) assert.ok(top.includes(/--aside-\d/.exec(r!.body)![0]), "all of it is above the sheets");
 	for (const under of [".banner", '.ade-state[data-say="late"]', "#session-view > .lost"]) assert.ok(rules.some((r) => r.parts.some((p) => p.endsWith(under)) && /top: [^;]*--ade-top/.test(r.body)), `${under} stands below them`);
+	const over = rules.find((r) => r.parts.some((p) => /\.shell:not\(\[data-tools\]\) > \.banner$/.test(p)))?.body ?? "";
+	assert.ok(Number(/z-index: (\d+)/.exec(over)?.[1]) > 15, "a phone's conversation, at 15 in style.css, does not cover the banner");
+	assert.match(over, /background: color-mix\(in srgb, var\(--idle\) 16%, var\(--bg\)\)/, "and nothing shows through it");
+	assert.match(rows[2]!.selector, /:not\(:has\(\.shell\[data-tools\]\)\)/, "the toolbox hides the tiles' line, so it keeps no room for it");
 	const moved = rules.find((r) => /margin-top: calc\(var\(--ade-top\) - var\(--ade-from\)\)/.test(r.body))!.selector;
 	for (const under of [".chat-root", ".term-root", ".ade-shell", ".tb-mid", ".tb-read"]) assert.ok(moved.includes(under), `${under} begins below them`);
 	const sheet = rules.filter((r) => r.parts.some((p) => /\.psheet\.psheet(:is\(.*\))?$/.test(p))).map((r) => r.body).join(";");
