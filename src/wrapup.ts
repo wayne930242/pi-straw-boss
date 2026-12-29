@@ -98,13 +98,18 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
+	let settled = false;
+	pi.on("agent_settled", () => void (settled = true));
 	const early = async () => {
 		const local = () => s.hasUI && d.attended?.() && !s.remoteOrigin && !d.remote() && !s.isTower && !s.isTrain && !s.stopped && !s.saved.successor && !s.saved.wrapped && !held();
 		if (!d.ask || !local()) return;
 		const branch = s.branch(), free = standing(tasksOf(snapshotOfBranch(branch)) ?? [], cfg.now()).free.map(t => t.id).sort((a, b) => a - b).join(",");
 		if (!free) return;
+		if (sameStop(branch, free)) return false as const;
+		// Left to the half-hour wake: a stop from before this start, or every tab of a restart would wake in one minute; and a turn that failed on his message, which only that wake takes up again.
+		if (!settled || parking.barrier(false) === "unanswered") return;
 		const busy = () => wrapping || parking.requested() || d.parked?.() || drafting() || parking.barrier(false);
-		if (busy() || sameStop(branch, free)) return false as const;
+		if (busy()) return false as const;
 		const session = me(), epoch = parking.generation();
 		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
 		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;

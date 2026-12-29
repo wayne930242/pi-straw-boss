@@ -289,6 +289,26 @@ test("a plain-text question with free work: one wrap nudge before ADE's row, fre
 	assert.equal(nudges().length, 3, "his message inside the nudge turn also starts afresh");
 });
 
+for (const [name, failed] of [["a stop from before this start", false], ["a turn that failed on his message", true]] as const) test(`${name} waits for the half-hour wake`, async () => {
+	let now = Date.now();
+	const end = now, looks: (() => Promise<void>)[] = [];
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: {
+		now: () => now, idleLook: fn => (looks.push(fn), () => {}),
+		ask: async r => r.cmd === "asks-rows" ? { ok: true, rows: [], stopped: end } : r.cmd === "watch-list" ? { ok: true, watches: [] } : { ok: true, towers: [] },
+	} });
+	const nudges = () => a.sent.filter(m => m.customType === WRAP_MESSAGE), look = async (ms: number) => { now += ms; await looks.at(-1)!(); };
+	await a.start(); await a.call("boss_promote"); await settle();
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }] } });
+	if (failed) {
+		const message = { role: "user", content: "Use the second port.", timestamp: now };
+		await a.fire("input", { source: "interactive", text: message.content }); await a.fire("agent_start"); await a.fire("message_start", { message });
+		a.transcript.push({ type: "message", message }, { type: "message", message: { role: "assistant", content: [], stopReason: "error", timestamp: now } });
+		await a.fire("agent_settled");
+	} else await look(0);
+	await look(STOP_MS); assert.equal(nudges().length, 0);
+	await look(IDLE_MS); assert.equal(nudges().length, 1);
+});
+
 // The sb-engaged gate (src/engaged.ts; boss 2026-12-05): a plain chat session the guard crowned its tab's main gets no nudge until it enters sb's workflow, and the mark outlives a reload.
 async function crownedRig(entries?: { customType: string; data: unknown }[]) {
 	const r = rig({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ...(entries ? { entries } : {}) });
