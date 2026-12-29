@@ -281,6 +281,12 @@ test("a plain-text question with free work: one wrap nudge before ADE's row, fre
 	await a.fire("message_start", { message }); a.transcript.push({ type: "message", message });
 	await stop("I still need the server name."); await look(0); assert.equal(nudges().length, 1);
 	await look(STOP_MS - 1); assert.equal(nudges().length, 2, "his own message opens a new stop, punctuation or not");
+	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudges()[1]!.details });
+	await a.fire("agent_start");
+	const steer = { ...message, content: "Also check the staging host.", timestamp: now };
+	await a.fire("message_start", { message: steer }); a.transcript.push({ type: "message", message: steer });
+	await stop("We still need the staging address."); await look(STOP_MS - 1);
+	assert.equal(nudges().length, 3, "his message inside the nudge turn also starts afresh");
 });
 
 // The sb-engaged gate (src/engaged.ts; boss 2026-12-05): a plain chat session the guard crowned its tab's main gets no nudge until it enters sb's workflow, and the mark outlives a reload.

@@ -1,6 +1,6 @@
 import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Todo } from "../src/items.ts";
-import { type Held, named, type Rest, restNow, standing, STOP_MS } from "../src/rest.ts";
+import { type Held, named, type Rest, restNow, standing, stopAt, STOP_MS } from "../src/rest.ts";
 import { RETRY_TEXT } from "./adelimits.ts";
 import type { SessionPost } from "./answer.ts";
 import { h, type Kid } from "./dom.ts";
@@ -38,7 +38,7 @@ export function restWords(r: Rest | undefined, watching: string | undefined, now
 	}
 }
 /** When the words of a rest change by time alone: it has just stopped, or a time it names is another day's by then. */
-export const restTurns = (r: Rest | undefined, now: number): number => (r?.why === "stopped" && r.end! + STOP_MS > now ? r.end! + STOP_MS : r?.at !== undefined && r.at > now ? new Date(now).setHours(24, 0, 0, 0) : Infinity);
+export const restTurns = (r: Rest | undefined, now: number): number => (r?.why === "stopped" && stopAt(r) > now ? stopAt(r) : r?.at !== undefined && r.at > now ? new Date(now).setHours(24, 0, 0, 0) : Infinity);
 /** Whether a unit stopped with work it could go on with. */
 export const stoppedNow = (u: { rest?: Rest; ended?: boolean }, now: number): boolean => !u.ended && restNow(u.rest, now) === "stopped";
 
@@ -93,7 +93,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 		switch (why) {
 			case "you": return say(m.ade_word_need(), r!.answer === "card" ? m.ade_answer_card() : r!.answer === "terminal" ? m.ade_answer_terminal() : m.ade_answer_conversation());
 			case "stopped": return [m.ade_why_stopped(), stop(u, false, at)];
-			case "just": return say(m.ade_why_just(), m.ade_why_just_more({ time: whenOf(r!.end!, at), n: String(STOP_MS / 60_000) }));
+			case "just": return say(m.ade_why_just(), m.ade_why_just_more({ time: whenOf(r!.end!, at), n: String(Math.ceil((stopAt(r!) - r!.end!) / 60_000)) }));
 			case "none": return say(m.ade_why_none(), m.ade_why_none_more());
 			case "using": return say(m.ade_why_using(), m.ade_why_using_more({ line: r!.who ?? "" }));
 			case "lapsed": return say(m.ade_why_unknown(), m.ade_why_lapsed({ tower: noun("role_tower") }));

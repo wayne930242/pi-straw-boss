@@ -14,6 +14,7 @@ export interface Rest extends Named {
 	why: Reason;
 	/** you: where the boss answers. */ answer?: "terminal" | "conversation" | "card";
 	/** stopped: when its last turn ended. */ end?: number;
+	/** A late first sighting: give the main one idle look before showing the stop. */ nudgeUntil?: number;
 	/** wake: the next look. watch: that too, when there is one. wait: until when. */ at?: number;
 	/** stopped: the todos it can go on with. line: its place. */ n?: number;
 	/** The resource-line entry in this same snapshot, for the open sheet's forecast. */ entry?: string;
@@ -59,8 +60,9 @@ export function restOf(f: Facts, now: number): Rest | "you" | "turn" | undefined
 	return todo!.open ? { why: "wait" } : { why: "none" };
 }
 
-/** The same record as time passes, with no new snapshot: `just` until it has rested for STOP_MS. */
-export const restNow = (r: Rest | undefined, now: number): Reason | "just" | "unknown" => (!r ? "unknown" : r.why === "stopped" && now < r.end! + STOP_MS ? "just" : r.why);
+/** The page can show a missed nudge even when no further snapshot arrives. */
+export const stopAt = (r: Rest) => Math.max(r.end! + STOP_MS, r.nudgeUntil ?? 0);
+export const restNow = (r: Rest | undefined, now: number): Reason | "just" | "unknown" => (!r ? "unknown" : r.why === "stopped" && now < stopAt(r) ? "just" : r.why);
 
 /** What the rule reads of a todo. */
 export interface Task { id: number; subject: string; status: string; blockedBy?: readonly number[]; waitsOn?: string; until?: string | number; riding?: boolean; handed?: string }

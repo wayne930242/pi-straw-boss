@@ -89,7 +89,7 @@ test("the idle check gets only its own stopped main; a late first sighting leave
 	r.set(at);
 	for (const [name, over, auto] of [
 		["a wait", { rest: { why: "wait" } }], ["a lapsed card", { rest: { why: "lapsed" } }], ["unknown", { rest: undefined }],
-		["a standing main", { duty: "standing" }], ["a subagent", { role: "subagent" }], ["auto", {}, true],
+		["a standing main", { duty: "standing" }], ["a subagent", { role: "subagent" }], ["a card", { rest: { why: "you", answer: "card" } }], ["auto", {}, true],
 	] as const) {
 		const why = read(over, auto);
 		assert.equal(await ask(), undefined, name);
@@ -98,6 +98,7 @@ test("the idle check gets only its own stopped main; a late first sighting leave
 	const first = read({ duty: "integrator" });
 	assert.equal(await ask(), end);
 	assert.equal(restNow(first, at + 60_000), "just", "the first idle look has not had time to finish");
+	r.set(at + 60_000); read({ rest: undefined }); assert.equal(await ask(), undefined, "a gap in the readings grants no wake");
 	r.set(at + 2 * 60_000);
 	assert.equal(restNow(read(), at + 2 * 60_000), "stopped", "another snapshot cannot postpone a failed delivery");
 	assert.equal(restNow(first, at + 2 * 60_000), "stopped", "nor can a missing snapshot");
