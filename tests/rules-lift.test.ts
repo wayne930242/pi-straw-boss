@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { updateMemory } from "../src/server/towermemory.ts";
 import { bob, remoteMessage } from "./link/remote-world.ts";
 import { until } from "./fakes.ts";
-import { changeRules, pressRule } from "../src/server/ruleops.ts";
+import { changeRules, pressRule, ruleReply } from "../src/server/ruleops.ts";
 import { RuleWorld, type Talker } from "./rules-world.ts";
 
 // What ends a rule of the boss, and what cannot bring it back (docs/specs/2026-12-29-rules.md, His words): the review of slice 1, F001, F004, F005, F007 and F008. The sentences are the reviewer's.
@@ -135,6 +136,74 @@ async function asking(m: Talker, more: object = {}) {
 	return { done, d, options, pick: async (start: string) => (d.settle(options.find((o) => o.startsWith(start))), await done) };
 }
 const CREATE = { action: "create", title: "x" };
+const part = (ticket: string) => ({ scope: { tickets: [ticket] } });
+
+test("G01: his later press opens only one ticket, despite an earlier whole lift", async () => {
+	w.openTower();
+	const m = await banned();
+	await says(m, "可以開票");
+	w.now++;
+	await (await asking(m, part("MP-1"))).pick("3)");
+	await assert.rejects(lift(m), /No line he typed/);
+});
+
+test("G04: each undo removes just the latest card exception or typed opening", async () => {
+	w.openTower();
+	const m = await main();
+	await says(m, "先不開新票也不派工");
+	await m.rule({ ...TICKETS, quote: "先不開新票也不派工", acts: [...TICKETS.acts, ...WORK.acts], exceptions: ["原本的例外"] });
+	await (await asking(m, part("MP-1"))).pick("3)");
+	await says(m, "可以開票"); await lift(m);
+	await (await asking(m, part("MP-2"))).pick("3)");
+	for (const [count, acts] of [[2, 1], [2, 2], [1, 2]]) {
+		await m.a.command("rule undo R1");
+		const r = w.rule("R1");
+		assert.deepEqual([r.ended, r.except?.length, r.acts?.length], [undefined, count, acts]);
+	}
+});
+
+test("G02: taking work back by ticket, order or start cancels permission", async () => {
+	const m = await banned([WORK]);
+	for (const line of ["先別接單", "票先不要接", "先不要接新票", "先別開始", "先不要動工", "先別接 Ticket", "Issue 先放著"]) {
+		await says(m, "可以派工"); await says(m, line);
+		await assert.rejects(lift(m, "R2"), /No line he typed/, line);
+	}
+});
+
+test("G03: replaces repeats a plain ban but preserves a different end, exception or scope", async () => {
+	const m = await banned();
+	for (const [quote, more] of [["還是先不開新票", {}], ["這週先不開新票", {}], ["月底前先不開新票", { until: "2026-12-31" }], ["先不開新票，急件除外", { exceptions: ["急件"] }], ["這邊先不開新票", part("MP-1")]] as const) {
+		await says(m, quote); await m.rule({ ...TICKETS, quote, replaces: "R1", ...more });
+	}
+	assert.deepEqual(w.file()!.rules.map(r => r.quote), [TICKETS.quote, "月底前先不開新票", "先不開新票，急件除外", "這邊先不開新票"]);
+});
+
+test("G06: ending a rule on a settled card closes its newer card too", async () => {
+	w.openTower();
+	const m = await banned(), c = await asking(m);
+	c.d.settle(undefined); await c.done;
+	updateMemory(w.slot, "wA", w.now, memory => {
+		const at = new Date(w.now).toISOString();
+		Object.assign(memory.entries[0]!, { state: "resolved", ended: at, settled: { by: "main-1", name: "main", quote: "先等等", where: "pane", at } });
+	});
+	const next = await asking(m);
+	const result = await w.press("wA", { op: "press", id: "W1", act: "choose", option: 0 }, "phone");
+	next.d.settle(undefined); await next.done;
+	assert.equal(result.status, 200);
+	assert.deepEqual(w.cards().map(e => e.state), ["resolved", "resolved"]);
+});
+
+test("G05: keep pauses repeat requests for ten minutes but not a new part", async () => {
+	w.openTower();
+	const m = await banned();
+	await (await asking(m)).pick("2)");
+	const ask = () => ruleReply({ slot: w.slot, now: () => w.now }, { cmd: "rule", op: "ask", session: "main-1", args: { id: "R1" } } as never);
+	assert.equal(ask()?.ok, false);
+	await (await asking(m, part("MP-1"))).pick("2)");
+	assert.equal(ask()?.ok, false);
+	w.now += 600_000;
+	assert.equal(ask()?.ok, true);
+});
 
 test("a whole typed line lifts; anything beside it is refused in one line with the one call to make", async () => {
 	const m = await banned();
@@ -175,6 +244,7 @@ test("keeping it on the card keeps the ban and outranks an older line; words typ
 	w.now += 60_000;
 	assert.match(await (await asking(m)).pick("2)"), /R1 stands/);
 	await assert.rejects(lift(m), /No line he typed/, "he kept it after that line");
+	w.now += 600_000;
 	const c = await asking(m);
 	c.d.settle(c.options.find((o) => /^Reply|^回覆/.test(o)));
 	assert.match(await c.done, /replied to the tower: "typed"[\s\S]*R1 stands[\s\S]*not a lift/);

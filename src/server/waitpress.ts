@@ -7,6 +7,7 @@ import { UNATTENDED } from "./autoops.ts";
 import type { AnsweredBy } from "./ledger.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
+import { closeCards, LIFT } from "./rulecard.ts";
 import { keepCard } from '../parkboss.ts';
 import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, resolveWait, type RuleAsk, updateMemory } from "./towermemory.ts";
 import { ACTS, type Act, CARD, type Card, type Delivery, DONE_LABEL, type Press, secretShaped } from "./waitcard.ts";
@@ -244,6 +245,8 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	} catch (cause) {
 		return failure(cause);
 	}
+	// Close siblings only after this memory write, or it would overwrite their new state.
+	if (plan.entry.rule && plan.act === "choose" && plan.entry.press?.option === LIFT && d.rulePress) closeCards(d.slot, [plan.entry.rule.id], now);
 	const raiser = raiserOf(d, plan.card?.from?.id);
 	let status: Delivery | undefined;
 	if (raiser?.startsWith("link:") && d.linkPress) status = await d.linkPress(plan.entry.id, plan.act).catch((): Delivery => "failed");

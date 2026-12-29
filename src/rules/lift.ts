@@ -6,7 +6,7 @@ import type { Act, Rule } from "./record.ts";
 /** `open`: the whole lines that open an act again. `thing`: what the act is about; a later line that names it, and is no such form, takes the older form back. */
 const FORMS: Record<Act, { open: readonly string[]; thing: RegExp }> = {
 	"ticket.create": { open: ["可以開票", "可以開新票", "可以開單", "開放開票", "恢復開票", "恢復開新票", "可以繼續開票", "解除開票限制"], thing: /[票單]|ticket|issue/iu },
-	"work.start": { open: ["可以派工", "可以開工", "可以開始新工作", "可以開新工作", "開放派工", "恢復派工", "可以繼續派工", "解除派工限制"], thing: /派|[開停]工|工作/u },
+	"work.start": { open: ["可以派工", "可以開工", "可以開始新工作", "可以開新工作", "開放派工", "恢復派工", "可以繼續派工", "解除派工限制"], thing: /派|[開停動]工|工作|[票單]|ticket|issue|開始/iu },
 };
 /** Opens everything, when one rule alone is in force. */
 const ALL = "都可以開";

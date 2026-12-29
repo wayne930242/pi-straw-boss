@@ -56,7 +56,7 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 					const at = got.card as { workspace: string; id: string; other?: true };
 					const shown = await d.card?.(at, signal, ctx).catch((e: Error) => `${at.id}: not shown here (${e.message})`) ?? "";
 					const after = readRules(guiDir).file.rules.find((x) => x.id === r.id) ?? r, part = after.except?.at(-1), eased = (after.except?.length ?? 0) > (r.except?.length ?? 0);
-					if (after.ended) return tell(w.lifted(after)), reply(`He ended ${r.id}, everywhere. The sessions in scope read it at their next run: message nobody about it.`, details);
+					if (after.ended) return tell(w.lifted(after)), reply(`${shown.startsWith(`${at.id}: the boss chose `) ? `${shown}\n` : ""}He ended ${r.id}, everywhere. The sessions in scope read it at their next run: message nobody about it.`, details);
 					return reply(`${shown}\n${eased ? `${r.id} stands, and lets this through: ${part!.text}.` : `${r.id} stands. Only his press on this card ends it; words he gives there are for you to follow, not a lift.`}${at.other ? " The card was open before and does not offer the part you named." : ""} Do not ask again unless he brings it up; if he answers later, you are told.`, details);
 				}
 				if (got.was) return reply(`These words are ${r.id} already: ${ruleLine(r)}`, details);
