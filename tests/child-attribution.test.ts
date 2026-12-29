@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Pane } from "../src/herdr.ts";
-import { writeMark } from "../src/stragglerrecord.ts";
+import { writeMark } from "../src/workermark.ts";
 import { scriptReads, subagents, subagentsOfAll } from "../src/netdata.ts";
 
 test("an empty first lookup defers the reading; ties follow reading order, not lookup order", t => {

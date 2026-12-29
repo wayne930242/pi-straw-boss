@@ -7,7 +7,8 @@ import { TOWER_LABEL } from "../src/herdr.ts";
 import { REARM_TEXT } from "../src/revive.ts";
 import { ARM_MESSAGE } from "../src/idlewake.ts";
 import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
-import { readRecord, writeMark } from "../src/stragglerrecord.ts";
+import { readRecord } from "../src/stragglerrecord.ts";
+import { writeMark } from "../src/workermark.ts";
 import { until, World, type Agent } from "./fakes.ts";
 
 // Herdr's restore (`herdr server stop`, then a new server with resume_agents_on_restore): every pane comes back with its pi resumed into the same session

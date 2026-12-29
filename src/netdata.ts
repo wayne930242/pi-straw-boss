@@ -1,4 +1,4 @@
-import { readMark } from "./stragglerrecord.ts";
+import { readMark } from "./workermark.ts";
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ChildLaunch, displayedChildren } from "./coordination/domain/child-attribution.ts";

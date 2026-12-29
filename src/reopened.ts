@@ -6,7 +6,8 @@ import { lineageOf, sessionFile } from "./pool/lineage.ts";
 import { sessionNotes } from "./revive.ts";
 import { plain } from "./safetext.ts";
 import { newTerminal } from "./straggler.ts";
-import { readMark, readRecord, RECORD, writeMark } from "./stragglerrecord.ts";
+import { readRecord, RECORD } from "./stragglerrecord.ts";
+import { readMark, writeMark } from "./workermark.ts";
 import { endsOfFile, idOfFile, noEnds, runsOf } from "./stragglerscan.ts";
 
 // A worker's side of a Herdr restart (docs/specs/2026-12-01-straggler-rescue.md §4a). Herdr reopens a subagent's pane by its session file, without the launch environment, so its pi loads all of a main's code.

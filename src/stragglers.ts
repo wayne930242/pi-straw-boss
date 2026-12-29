@@ -12,7 +12,8 @@ import type { Todo } from "./items.ts";
 import { artifacts } from "./netdata.ts";
 import { CONFIRM_MS, LOOKS } from "./dead.ts";
 import { classifyRun, encoded, newTerminal, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
-import { readMark, readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
+import { readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
+import { readMark } from "./workermark.ts";
 import { createScan, type Ends, idOfFile, lineageOf, runsOf, type ScanRun, sessionFacts } from "./stragglerscan.ts";
 
 // The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): the launcher's own Straw Boss scans its lineage once at each session start, then looks again on the 15 s timer at

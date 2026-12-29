@@ -3,7 +3,8 @@ import { basename, join } from "node:path";
 import { artifacts, readJson } from "./netdata.ts";
 import { readRecords } from "./roles.ts";
 import { STALE_MS } from "./dead.ts";
-import { readMark, readRecord, type WorkerMark } from "./stragglerrecord.ts";
+import { readRecord } from "./stragglerrecord.ts";
+import { readMark, type WorkerMark } from "./workermark.ts";
 
 // What the straggler look reads from disk (docs/specs/2026-12-01-straggler-rescue.md §1, "What is read" and "Lineage and ownership"): the lineage from the role records, the runs a
 // launcher's artifacts folder names in the last 24 h, the ends in the lineage's transcripts, and the facts of one run's session file. The rules are straggler.ts's.
