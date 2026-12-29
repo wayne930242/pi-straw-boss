@@ -14,7 +14,7 @@ export default async function strawBoss(pi: ExtensionAPI): Promise<void> {
 	if (PI_SUBAGENT_ID && !STRAW_BOSS_RUN_NONCE) {
 		const { registerChild, sessionConfig } = await (child ??= import("./panesession.ts"));
 		registerChild(pi, sessionConfig());
-	} else if (where(process.env).paneId || STRAW_BOSS_RUN_NONCE) {
+	} else if (where(process.env).sbPane || STRAW_BOSS_RUN_NONCE) {
 		const { default: full } = await (parent ??= import("./panefull.ts"));
 		full(pi);
 	}

@@ -6,6 +6,7 @@ import { type Pane, type Session, START_MS } from "./herdr.ts";
 import { ownFile } from "./netdata.ts";
 import { MAIN_WAIT_MS } from "./openlimits.ts";
 import { alive, runs } from "./remote.ts";
+import { coreHolder } from "./sbcore/facts.ts";
 import { birthOf } from "./procs/birth.ts";
 import { startedLater, startOf } from "./startof.ts";
 import { moveId } from "./todo/fields.ts";
@@ -82,7 +83,8 @@ export function forkPresence(state: string, f: Fork, sessions: Session[], panes:
 	const matches = sessions.filter(s => s.id === f.id), live = matches[0];
 	const pane = panes.find(p => p.pane_id === live?.herdrLocation?.paneId);
 	const other = panes.find(p => p !== pane && (holds(p, f.opened?.pane, f.opened?.terminal) || holds(p, f.launchPane, f.launchTerminal) || ownFile(p.agent_session?.value, f.id) || p.agent_session?.value === f.id));
-	if (other) return { conflict: `pane ${other.pane_id} may still hold this session` };
+	const held = other?.pane_id ?? coreHolder(panes, undefined, f.id, f.opened?.pane ?? f.launchPane, pane?.pane_id);
+	if (held) return { conflict: `pane ${held} may still hold this session` };
 	if (matches.length > 1 || (live && (!pane || sessions.some(s => s !== live && s.herdrLocation?.paneId === pane.pane_id)))) return { conflict: "the session and pane lists disagree" };
 	if (!live && !f.opened && !f.launchPane && recentTopic(state, f.id)) return { conflict: "a recent topic exists without a confirmed tab" };
 	if ((f.step === "opened") !== !!f.opened) return { conflict: "the open record is incomplete" };

@@ -17,5 +17,5 @@ export function boundTickets(pi: Registry, tasks: readonly Record<string, unknow
 	}
 	return [...ids];
 }
-export const ticketsLine = (ids: readonly string[]): string => (ids.length ? ` Call team_work handoff for each ticket not yet handed off: ${ids.join(", ")}. Posting requires confirmation.` : "");
+export const ticketsLine = (ids: readonly string[]): string => (ids.length ? ` Its tickets: ${ids.join(", ")}. The next session is the same owner: write their state, head and next step in the handoff; no tracker post is needed (team_work handoff is for another user or machine).` : "");
 export const ticketHandoff = (pi: Registry, tasks: readonly Record<string, unknown>[] = []): string => ticketsLine(boundTickets(pi, tasks));

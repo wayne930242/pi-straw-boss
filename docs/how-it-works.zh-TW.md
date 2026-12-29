@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 58bb3f458 -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ c05262074 -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -274,7 +274,7 @@ sb server 在第一次需要主塔台時（老闆從任何頻道送出的第一�
 <details>
 <summary>細節</summary>
 
-在 Herdr 裡關閉它的分頁或工作區，或 `/boss head close`，會像塔台一樣結束這項服務；對話、它的記憶和它的 ask 都會保留，下一則訊息會再建立工作區並接續。`towerRuns` 關閉時就沒有主塔台，每個頻道都會這樣說。它的狀態在 `<state dir>/head/`：服務紀錄、佇列、`boss-session.json`、`chapters.json`、`asks.json` 和 `memory.json`。
+在 Herdr 裡關閉它的分頁或工作區，或 `/boss head close`，會結束這項服務（一般塔台在分頁關閉後仍會運作，主塔台則不會）；對話、它的記憶和它的 ask 都會保留，下一則訊息會再建立工作區並接續。`towerRuns` 關閉時就沒有主塔台，每個頻道都會這樣說。它的狀態在 `<state dir>/head/`：服務紀錄、佇列、`boss-session.json`、`chapters.json`、`asks.json` 和 `memory.json`。
 
 </details>
 
@@ -1787,7 +1787,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 
 **誰動手。** sb server 的塔台每分鐘巡一次它服務的每個工作區。一個 main 或火車若在相隔一分鐘的兩次巡視中都是 `dead`，且不在 Herdr 的復原時窗內，就成為該工作區佇列上的一則 `main_died` 通知，每次死亡一則（以發現時 session 檔的大小與 mtime 為準）；通知寫出這個 main、它的種類、分頁、看板那一行、檔案多久沒動，以及依類別分的子智慧體。救回後 10 分鐘內又死的 main，或最近 24 小時內救回失敗過的 main，只列出、不通知。執行的簡報在「未經關閉就結束的 main」下列出工作區裡死掉與已退出的 main，給死掉 main 的 `tower_reply` 會留給它的救回並告訴執行這件事，而替一個自己的 main 已死的寄件者呼叫 `boss_open_main` 時，結果會說那個 main 可以救回。pi 塔台有同一個工具，但不巡視。
 
-**main 死後才跑完的 monitor。** `MonitorCreate` 的指令在它的 pi 死掉後仍會繼續跑，pi-todo-monitor 會把結果留到那個 session 下次啟動。所以每次巡視都會為每個死掉的 main 或火車問 pi-todo-monitor 一次：有沒有已經跑完的 monitor 還欠它一次 `onDone` 或 `onSignal` 喚醒，一分鐘問一次。有的話，sb 會依照下面的步驟和拒絕條件，自己重新打開同一個 session，main 會收到結果一次。它的交接會寫出是哪個 monitor，並說明 monitor 和迴圈都還在，所以不必重新啟動。塔台會收到一則 `main_reopened` 通知，不需要決定什麼。如果無法重新打開（最近 24 小時內已救回兩次、上次救回後 10 分鐘內又死掉，或開啟程序拒絕或失敗），塔台會收到 `main_died` 通知，附上等待中的結果和原因。還活著、已收工、已停放、特意關閉、已交棒或已退出的 main 都不會重新打開；monitor 還在跑，或沒有 `onDone` 也沒有 `onSignal` 的也不會。執行程式失聯的 monitor，要相隔一分鐘的兩次檢查都是如此才算數。窗格或分頁在 Herdr 裡被關掉的 main 也不會重新打開：當掉時窗格會留在它的 shell，所以 sb 只在那個窗格還在時重新打開 main，其餘交給執行決定。這需要能回答這個問題的 pi-todo-monitor；版本較舊時，每次死亡都由執行決定。
+**main 死後才跑完的 monitor。** `MonitorCreate` 的指令在它的 pi 死掉後仍會繼續跑，pi-todo-monitor 會把結果留到那個 session 下次啟動。所以每次巡視都會為每個死掉的 main 或火車問 pi-todo-monitor 一次：有沒有已經跑完的 monitor 還欠它一次 `onDone` 或 `onSignal` 喚醒，一分鐘問一次。有的話，sb 會依照下面的步驟和拒絕條件，自己重新打開同一個 session，main 會收到結果一次。它的交接會寫出是哪個 monitor，並說明 monitor 和迴圈都還在，所以不必重新啟動。塔台會收到一則 `main_reopened` 通知，不需要決定什麼。如果無法重新打開（最近 24 小時內已救回兩次、上次救回後 10 分鐘內又死掉，或開啟程序拒絕或失敗），塔台會收到 `main_died` 通知，附上等待中的結果和原因。若結果留在 sb 完全不能救回的 main 裡（狀態為 `invalid`，例如工作資料夾不在該工作區的 checkout 裡），每次 main 死掉，塔台也會收到一次通知，列出是哪個 main、結果、原因，以及手動開啟它的 `pi --session` 指令；log 也會記一行 `main-result-waits`。沒有待領結果時，只會把這類 main 列在清單上。子代理的 session 檔或已消失的 session 檔都不會觸發通知。還活著、已收工、已停放、特意關閉、已交棒或已退出的 main 都不會重新打開；monitor 還在跑，或沒有 `onDone` 也沒有 `onSignal` 的也不會。執行程式失聯的 monitor，要相隔一分鐘的兩次檢查都是如此才算數。窗格或分頁在 Herdr 裡被關掉的 main 也不會重新打開：當掉時窗格會留在它的 shell，所以 sb 只在那個窗格還在時重新打開 main，其餘交給執行決定。這需要能回答這個問題的 pi-todo-monitor；版本較舊時，每次死亡都由執行決定。
 
 **`boss_revive_main {action, session, reason}`。** `list` 列出工作區裡有角色紀錄的 main 與火車及其狀態；`revive` 接受 session 的 id、8 個字元以上的 id 前綴或它的名稱，以及一行理由。本機執行與 pi 塔台有這個工具；盟友執行與總塔台沒有。以下情況它會拒絕、說明理由，並且什麼都不開：
 
@@ -1835,7 +1835,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 原主智慧體保留自己還在處理的請求，包括要求交接的請求。老闆按 Esc 中斷的請求一律不轉送。
 若第一則提示送出後有回合失敗，原主智慧體會在關閉前把未回答的原話轉送一次。
 若訊息沒有文字可轉送，或 broker 無法確認送達，原主智慧體會保持開啟。
-寫檔前，舊 main 先只帶 `reason` 呼叫 `boss_handover`：sb 不開分頁，只列出要用 `team_work handoff` 交接的未完成工單。只有 `metadata.ticket` 填了非空白的工單編號字串，待辦才算綁定工單；`metadata.ticketSource` 可選填工單系統名稱。標題不影響判定。若未註冊 `team_work` 工具，sb 不提醒交接，也不指示整合者關閉工單批次。`boss_fork` 也會提醒，但只看這次移走的待辦。sb 不會替人把交接紀錄貼到工單上。
+寫檔前，舊 main 先只帶 `reason` 呼叫 `boss_handover`：sb 先不開任何東西，只列出要寫進交接檔的未完成工單。接手的是同一位負責人，不必在工單系統發文；`team_work handoff` 是交給另一位使用者或另一台電腦時用的。只有 `metadata.ticket` 填了非空白的工單編號字串，待辦才算綁定工單；`metadata.ticketSource` 可選填工單系統名稱。標題不影響判定。若未註冊 `team_work` 工具，sb 不提醒交接，也不指示整合者關閉工單批次。`boss_fork` 也會提醒，但只看這次移走的待辦。sb 不會替人把交接紀錄貼到工單上。
 若舊 main 在交接檔旁存了待辦清單（`handoff.md` → `handoff.todos.json`），提示會請接班者先匯入。任務編號、相依關係與驗證紀錄都會保留，已完成的任務也在內；只有已刪除的任務不帶過去。
 匯入之前，sb 的守門 `sb-carry` 會拒絕新增 todo（`create` 或 flow 的匯入），並列出兩種匯入：那個檔案，以及 `todo {action: "import", session: <old session file>}`（舊 session 檔）；第一則提示也會列出後者，作為備援，舊 main 寫不出清單時則只列它。更新與刪除照常通過。匯入就結束這份交接；一直沒匯入，30 分鐘後失效，並告知一行。輪替出來的新 session 也欠同樣的交接。交出工作的 main 寫容量檔時不再算任何未完成工作；從知道接班者 id 的那一刻起，sb 就把它標為繼承者（`pool/heirs/<old id>.json`），直到它的角色紀錄寫下 `handedOver`。
 
@@ -1852,7 +1852,7 @@ Straw Boss 每次啟動塔台時，都會把它當作 `--model` 傳給 pi，並�
 新 session 沿用主智慧體的名稱、種類與主題；`boss_handover` 則在另一個分頁開出接手者。
 一般的 `/new`、`/resume` 或 `/fork` 只切換 session，不會交接正在跑的工作；即時輪替成功時，可以把已驗證的工作交給接手者。
 
-先只帶 `reason` 呼叫 `boss_rotate`：sb 不會開始輪替，有 `team_work handoff` 可用時會列出待交接的未完成工單。
+先只帶 `reason` 呼叫 `boss_rotate`：sb 先不啟動輪替；有 `team_work` 可用時，會列出待交接的未完成工單。
 有綁定的工單尚未列給原 session 看時，sb 會先列出清單，拒絕安排輪替。
 接著帶 `reason`（一行，最多 200 字），並在 `brief` 與已存在的普通 `handoff` 檔案之間擇一。
 `brief` 只有兩個必填欄位，皆不可留空：`plan` 寫已定的計畫、決策與限制（最多 2,000 字），`next` 寫一個下一步並指向待辦編號（最多 500 字）。
@@ -2358,6 +2358,45 @@ HEAD 指向的提交、工作樹的索引與 HEAD 檔案，以及上述目錄以
 各種清單（`pane list`、`workspace list`、`tab list --workspace`）是對 Herdr socket 的請求（`pane.list`、`workspace.list`、`tab.list`），不是另外啟動的 `herdr` 指令；回覆與 CLI 的相同，所以每個讀取者都一樣。每一個寫入（`report-metadata`、`tab create`、`agent start`、關閉等）仍然執行 CLI。清單失敗時，會以 Herdr 自己的錯誤拒絕，不會退回 CLI。只讀取的請求（各種清單、`pane.current`、`pane.get`、`pane.read`、`pane.process_info`、`pane.layout`、`session.snapshot`）逾時或連線在回答前關閉時，會在 250 ms 後再問一次；會改變東西的請求只送一次。儀表板和瀏覽器檢視從同一個 `session.snapshot` 一併讀取 panes 與 workspaces。瀏覽器檢視的輪詢（有頁面在監聽時每 2 秒一次）仍然是輪詢：它的網還包含只有 session 檔和 intercom 才知道的內容（單位在等什麼、它的佇列、它的對話框），這些沒有任何 Herdr 事件會告知。
 
 ## 子代理宿主
+
+**試用 core（預設關閉）。** `/boss core on` 和 `/boss core off` 選擇目前專案新主代理的宿主，也適用於從該專案 linked worktree 交接時新開的主代理。
+`core.newAgents` 設定預設宿主（`"herdr"` 或 `"core"`）；`core.exceptProjects` 列出改用另一個宿主的專案主 checkout 路徑。
+`/boss core on all` 和 `/boss core off all` 會設定預設值，並清除例外。
+在 core 開新主代理時，sb 會先保留一個 id，再用一次 `open` 把程式、工作區和 token 送給 `sbcore`。
+主代理的 worker 在同一組、同一個分頁執行啟動指令稿，使用 `on_loss: "tell"`；core 不會重新啟動 worker。
+列車、塔台、塔台 run 和常駐窗格仍留在 Herdr。
+只有開新主代理時，且確認 sb 尚未送出請求，才可改用 Herdr。
+主代理停放或救回後仍使用同一個宿主。
+主代理當掉時，core 會用它的接續指令還原；core 不再重試時，`boss_revive_main` 會要求就地 `restore`。
+自動重啟後，塔台會收到一次通知；若主代理在一輪對話中途被打斷，取回角色後會收到一次提醒。
+如果是塔台要求還原，成功送達的交接訊息會取代那則提醒。
+如果交接訊息送不出去，主代理仍會收到自己的提醒。
+第一則訊息前就停下來的主代理，沒有對話可接續。
+
+標有 `sb_view` 的 Herdr 分頁執行 `sbcore attach`，不參與通訊網。
+core 裡的主代理不會讓 Herdr 工作區保持開啟，而 Herdr 會在最後一個窗格關閉時關掉工作區。因此，停放與塔台閒置關閉時，只算 Herdr 自己的窗格。在主代理、手動關閉的塔台或已死代理的窗格退場而使工作區失去最後一個窗格前，如果 core 還有主代理在該工作區執行，sb 就會開啟它的檢視分頁（`src/sbcore/view.ts`、`holdsOpen`、`keepWorkspace`）。
+core 的紀錄會保留檢視用的終端機 id，因此定期巡查或有人要求顯示檢視時，可以補回遺失的標記，不會把重用的窗格 id 認成原本的檢視。
+關閉分頁不會結束主代理；關閉後只有 `/boss core show` 能叫回檢視。
+`/boss core` 顯示宿主設定、版本、數量和連入指令；`/boss core install` 會先詢問，再執行設定好的執行檔。
+`/boss core off` 不會動到現有代理。
+
+`/boss core move [id]` 把執行中的主代理在 Herdr 與 core 之間搬移，不改專案設定。
+sb server 會檢查主代理自己的編輯器、佇列、尚未回答的問題、子代理、monitor 和迴圈，包括重新載入後仍在的項目。
+sb server 在持有對話的救回鎖時，向 broker 和兩邊的宿主核對檔案與行程，再把 `moving` 寫進角色紀錄。
+sb server 對 Herdr 的 pi 送 SIGTERM，或對 core 送 `end`，然後等行程和 broker 的登錄消失，且舊窗格不再占用該檔案。
+第一次 15 秒的檢查若無法確認已關閉，server 就保留 `moving`，稍後再查。
+server 先記下新的窗格，再以原檔啟動 pi，並確認同一段對話以主代理身分加入。
+搬移成功不算救回。
+只會關閉未分割分頁中只剩一個 shell 的舊 Herdr 終端機。
+
+重啟後，server 會先確認是否還有待完成的啟動，再試著回到原宿主啟動。
+無法確認啟動結果時，不能再開第二份。
+4 分鐘後 server 不再啟動新的副本；5 分鐘後恢復平常的死亡檢查。
+server 會記下每次嘗試；搬移結束時若仍無法確認主代理已加入，就在工作區塔台的佇列放一則通知。
+搬到 Herdr 後，若斷電使 `end` 失效，`core-notices/` 裡的憑據會指出必須再次結束哪筆 core 紀錄。
+反過來，Herdr 還原的 pi 若從自己的角色紀錄確認，core 的完整清單上有同一段對話的副本正在執行，就會在加入前退出。
+core 還不能回應或仍在還原該筆紀錄時，該 pi 最多等一分鐘才加入。
+工作區在 sb server 上沒有塔台，就會拒絕搬移，因為搬移失敗時沒有人會收到通知。
 
 每個子代理啟動時都會設定建置和測試的執行緒上限，Windows 也一樣；主代理與塔台不設定。在 14 核心、48 GiB 記憶體的電腦上，每項工作預設用 4 條執行緒。專案可以讀取 `SB_JOB_THREADS`，也可以自行設定工具的環境變數；啟動腳本會保留既有值。將 `capacity.jobThreads` 設為 0，就不會匯出這些變數。
 
@@ -2981,7 +3020,7 @@ pane 已關閉的已完成單位，以及pi-herdr-agents 記錄為完成的子�
 
 #### 圖片
 
-使用者訊息或工具結果中的圖片（png、jpeg、gif 或 webp，如 pi 存在 session 檔中的）在對話中顯示為縮圖：在訊息下方，或在工具卡片下方，不論它是開著或關著。頁面從 `api/image/<key>/<entry id>/<n>` 載入每一張，它讀取那一筆項目並以圖片的位元組回答，快取一天，因為項目絕不改變；歷史本身只帶數量。縮圖開啟燈箱：圖片縮放到符合螢幕，點按則顯示它自己的尺寸，← → 或方向鍵切換同一則訊息的其他圖片，Escape、×，或點它旁邊來關閉。
+使用者訊息或工具結果中的圖片（png、jpeg、gif 或 webp，如 pi 存在 session 檔中的）在對話中顯示為縮圖：在訊息下方，或在工具卡片下方，不論它是開著或關著。頁面從 `api/image/<key>/<entry id>/<n>` 載入每一張，它讀取那一筆項目並以圖片的位元組回答，快取一天，因為項目絕不改變；歷史本身只帶數量。縮圖開啟燈箱：圖片縮放到符合螢幕，點按則顯示它自己的尺寸，← → 或方向鍵切換同一則訊息的其他圖片，可按 Escape、點 ×、點圖片旁的空白處，或在縮放至符合螢幕的圖片上向下滑來關閉。
 
 #### 排隊中的訊息
 
@@ -3655,7 +3694,7 @@ ADE 是日常開發用的模式：左邊是一列智慧體，旁邊是一段對�
 
 **資訊**會寫它從什麼時候起停著、在監看或等待什麼，以及哪些待辦能接著做、哪些還不能做。**請它接著做**會對停住的智慧體（包括子智慧體）送出和**再試一次**相同的訊息，每次停住只送一次；過了 5 分鐘還沒開始新一輪，按鈕才會再出現。舊版 session 仍顯示原本的狀態。另一台電腦上的智慧體目前不顯示原因。智慧體如果只用文字提問、沒有開問題卡，也算停住了。
 
-**對話。** ADE 沒有地圖，所以會回到你在這台裝置上次查看的智慧體；沒有的話，打開第一位在等你的。問題出現在對話末尾，不會跳出對話框；只有詢問是否信任資料夾仍用對話框。按**終端機**會在對話下方開啟終端機（手機上則取代對話），再按一次關閉。**資訊**會以面板顯示智慧體的資料，裡面有「結束這位智慧體」。智慧體展示的文件會留在面板裡，不會自行開啟。Escape 只關閉面板，不會離開這位智慧體。
+**對話。** ADE 沒有地圖，所以會回到你在這台裝置上次查看的智慧體；沒有的話，打開第一位在等你的。問題出現在對話末尾，不會跳出對話框；只有詢問是否信任資料夾仍用對話框。按**終端機**會在對話下方開啟終端機（手機上則取代對話），再按一次關閉。**資訊**會以面板顯示智慧體的資料，裡面有「結束這位智慧體」。智慧體展示的文件會留在面板裡，不會自行開啟。Escape 只關閉面板，不會離開這位智慧體。手機上的面板都用同一種樣式（`gui/psheet.ts`）：從底部列上方滑出，不會蓋住底部列；在面板把手、標題列，或尚未捲動的內容上向下滑即可關閉，不能向左或向右滑。有問題、終端機操作步驟或已輸入內容的表單時，面板會改收在標題列下方，只留一行；按返回或點面板旁邊也一樣，不會回答問題、關掉操作或遺失輸入。轉動手機不會改變目前開啟的內容。
 
 **一般終端機。** 專案內沒在跑智慧體的窗格，例如開發伺服器，列在該專案末尾（`src/plainpanes.ts`）。這台電腦的頁面和已配對裝置都看得到，operate session 則看不到。打開後會看到即時畫面，但不能從頁面輸入任何東西：server 會以 403 `view_only` 拒絕按鍵。
 
@@ -4759,11 +4798,13 @@ server 絕不為它建立工作區或基地，不移動任何焦點，也不在�
 
 #### 塔台何時結束
 
-在 Herdr 中關閉塔台的分頁（或 pane，或工作區），或 `close-tower`，會結束服務（server 自己關掉閒置的常駐 pane 則不會：[pane 何時關閉](#pane-何時關閉)）：身分離開，token 隨著 `sb_tower_quit=<members it left>` 消失（就像結束中的塔台所寫的那樣），而 `service.json` 被刪除；佇列保留。Herdr 可能重複使用工作區 ID。新塔台開啟時，看不到也拿不到最後寫入已超過 24 小時的事件。本機擁有者可以在塔台關閉期間預覽和隔離原檔，重開後仍可在原資料夾還原成擱置的副本。原服務重啟不受這個時限影響。Herdr 沒有回應的 pane 或分頁清單是未知，不是已消失的分頁：服務留著，也不降級任何人。停止或重啟的 server 只釋放它的身分：token 與檔案留著，而守衛在它那個 slot 的 `server.json` 有開始不到 30 秒的新 `restarting` 時，會把自己 slot 的塔台身分算作存活。
+`close-tower`（頁面上的 **Quit tower**）會結束服務，在 Herdr 關閉塔台的工作區也一樣：身分離開，token 隨著 `sb_tower_quit=<members it left>` 消失（就像結束中的塔台所寫的那樣），而 `service.json` 被刪除；佇列保留。Herdr 可能重複使用工作區 ID。新塔台開啟時，看不到也拿不到最後寫入已超過 24 小時的事件。本機擁有者可以在塔台關閉期間預覽和隔離原檔，重開後仍可在原資料夾還原成擱置的副本。原服務重啟不受這個時限影響。Herdr 沒有回應的 pane 或分頁清單是未知，不是已消失的分頁：服務留著，也不降級任何人。停止或重啟的 server 只釋放它的身分：token 與檔案留著，而守衛在它那個 slot 的 `server.json` 有開始不到 30 秒的新 `restarting` 時，會把自己 slot 的塔台身分算作存活。
+
+**分頁不見，塔台不會結束。** 塔台的分頁或 pane 不見了（shell 死掉，或有人在 Herdr 關掉它），只要工作區還在，服務就會在沒有 pane 的情況下繼續，與 server 自己關閉閒置 pane 時一樣（[pane 何時關閉](#pane-何時關閉)）；工作區裡的 main 仍是 main。log 會記下 `tower-untabbed`。下一個事件、隊友訊息、卡片或 `ensure-tower` 會重新開啟分頁。若塔台原本是因為 pane 裡跑的東西（老闆的程式、他自己的 pi、巢狀 shell）而暫停，現在就會解除暫停，等在那裡的事件會立刻開啟分頁；因其他原因暫停（例如反覆當掉）的塔台則不受影響。分頁若在建立後一分鐘內消失，事件、隊友訊息或卡片要等一分鐘才能重開分頁（`againIn=60`），這一分鐘內收到的項目會在時間一到時開啟分頁；`ensure-tower` 不必等。如果讀到 pane 清單後，服務的 pane 才變動（例如正在關閉閒置 pane），那份清單不作數，下次檢查會再問一次。**Quit tower** 優先於以上所有行為：若塔台在建立分頁期間被結束，就會把分頁再關掉，先開始的 `ensure-tower` 會失敗。在 **Quit tower** 之後才收到的 `ensure-tower`，即使塔台仍在關閉，也會等關閉完成再開新塔台。
 
 #### Herdr 重啟
 
-新的 Herdr server 沒有 token。server 依記錄的 pane 與分頁再次找到每個塔台分頁，否則（接手或 server 啟動之後的一分鐘內）依標有該圖示、在工作區中只有一個 pane 的分頁，再次寫入標記，並在 pane 改變時再次註冊身分。一分鐘內沒有回來的分頁會結束它的服務。**id 什麼也證明不了。**
+新的 Herdr server 沒有 token。server 依記錄的 pane 與分頁再次找到每個塔台分頁，否則（接手或 server 啟動之後的一分鐘內）依標有該圖示、在工作區中只有一個 pane 的分頁，再次寫入標記，並在 pane 改變時再次註冊身分。這一分鐘內收到的 `ensure-tower` 也會沿用還原的分頁；分頁若還沒回來，就回覆塔台資訊、不附 pane，也不另開分頁，即使工作區在這段期間改過名也一樣。這時用 `/boss tower` 查看塔台，會看到分頁正在還原、請稍後再試的提示。一分鐘後分頁仍沒回來，若工作區仍保有服務所記錄的標籤，就視為只遺失了分頁，塔台在沒有 pane 的情況下繼續運作；標籤不同則結束服務。**id 什麼也證明不了。**
 
 <details>
 <summary>細節</summary>
@@ -4776,13 +4817,13 @@ Herdr 以短計數器為工作區、分頁與 pane 編號，這些計數器在�
 
 為 server 剛建立的 pane 做的證明，取第一次顯示它的清單的終端機；Herdr 不列出終端機 id 的地方，證明就只靠圖示。在變動之前開始的 run 以 `herdr-restart` 結束，沒有啟動 pi，而它的 pane 不會被標為全新。任何其他分頁中的 pane 都是陌生人的：重啟之後的一分鐘內，會在其他 id 之下尋找圖示分頁，找到就跟著；否則服務像結束的塔台那樣結束（`tower-closed`，保留佇列），而陌生人的工作區與 pane 不被動到，連清除一個標記都不做。
 
-在這個 Herdr 上沒有就位的服務所對應的分頁消失時，除非記錄的 id 之下的工作區仍帶有服務所建立的標籤，否則同樣讓它結束：否則工作區不會得到 `sb_tower_quit`（RVSEAT6-F006）。Herdr 尚未列出的 pane 或分頁，不論哪一方面都什麼也證明不了，並且會被等待。被老闆改名而離開圖示的分頁，在重啟之後無法被證明。
+尚未在這個 Herdr 就位的服務若失去分頁，也會以同樣方式結束，除非記錄的 id 所指的工作區仍帶有服務所建立的標籤；標籤相同時，服務在沒有 pane 的情況下繼續運作。若服務結束，不會在該工作區留下 `sb_tower_quit`（RVSEAT6-F006）。Herdr 尚未列出的 pane 或分頁，不論哪一方面都什麼也證明不了，並且會被等待。被老闆改名而離開圖示的分頁，在重啟之後無法被證明。
 
 </details>
 
 #### 常駐塔台
 
-存活的常駐塔台（持有 `tower` token 的較舊 pi）保有它的工作區：服務等待，只有在該 session 離開之後才註冊（並在它關閉了它的分頁時結束）。由較舊的 session 啟動、或由 Herdr 還原帶回來的這個版本的常駐塔台，在它啟動時為它自己的 pane 詢問 `ensure-tower`，在 server 寫入 token 之後結束，並把 pane 留作常駐 pane；無法接手它的 server 會讓它維持常駐，並給出通知。
+存活的常駐塔台（持有 `tower` token 的較舊 pi）保有它的工作區：服務會等待，`ensure-tower` 會回覆該 session，等它離開後服務才註冊身分（若它關掉自己的分頁，服務會結束，但重啟後的第一分鐘內不會結束；若只是讀取失敗，還不能排除 token 仍有人持有，就不會結束任何服務；若服務在等待時失去的是自己的分頁，仍會在沒有 pane 的情況下繼續運作）。由較舊的 session 啟動、或由 Herdr 還原帶回來的這個版本的常駐塔台，在它啟動時為它自己的 pane 詢問 `ensure-tower`，在 server 寫入 token 之後結束，並把 pane 留作常駐 pane；無法接手它的 server 會讓它維持常駐，並給出通知。
 
 <details>
 <summary>細節</summary>
@@ -5734,7 +5775,7 @@ npm run gui:dev    # the page with hot reload against a demo net; see below
 
 頁面是 `gui/` 裡的 vanilla TypeScript，由 Vite（僅為開發相依套件）建置到 `dist/gui`，隨 npm 套件出貨；`dist/` 不提交。頁面依元素 id 比對 DOM，用 `transform` 與 `opacity` 上的 CSS 做動畫（地圖的封包是沿著每條線路徑的 `transform` keyframes，`gui/headband.ts` 裡的 `routePackets`；`gui/calm.ts` 讓不會停的那些休息），而它的重新連線邏輯（`gui/stream.ts`）以假的串流與假的時鐘測試。地圖的 chunk 包含地圖、標頭、路由器與警示偵測（`gui/alerts.ts`）。頁面的訊息是 Paraglide 的（`gui/messages/<locale>.json`，由 `npm run gui:i18n` 編譯到被忽略的 `gui/paraglide/`，`check`、`gui:build`、`gui:dev` 與 `gui:demo` 會先執行它）。
 
-頁面檔案從 `gui/sentences.ts` 匯入它的 `m`，絕不從 Paraglide：編譯步驟之後接著 `scripts/gui-sentences.mjs`，它寫出 `gui/paraglide/said/`（每則訊息一個模組，所以 tree shaking 不變），而被某個主題的句子包（`gui/themes/<view>/sentences.ts`）指名的訊息，在該主題顯示時用句子包的用詞說（鴉閣的 zh-TW 句子包在標準說塔台與主塔台的地方說管家與鴉閣，在標準說主智慧體與智慧體的地方，對主智慧體說血僕、對一般智慧體說眷屬；`tests/raven-words.test.ts`）。主題句子包裡的新訊息不需要其他步驟：下一次 `gui:i18n`（執行中的 `gui:dev` 要重啟）就會包好它。
+頁面檔案從 `gui/sentences.ts` 匯入它的 `m`，絕不從 Paraglide：編譯步驟之後接著 `scripts/gui-sentences.mjs`，它寫出 `gui/paraglide/said/`（每則訊息一個模組，所以 tree shaking 不變），而被某個主題的句子包（`gui/themes/<view>/sentences.ts`）指名的訊息，在該主題顯示時用句子包的用詞說（鴉閣的 zh-TW 句子包在標準說塔台與主塔台的地方說管家與鴉閣，在標準說主智慧體與智慧體的地方，對主智慧體說血僕、對一般智慧體說眷屬；`tests/raven-words.test.ts`）。主題句子包裡的新訊息不需要其他步驟：下一次 `gui:i18n`（執行中的 `gui:dev` 要重啟）就會包好它。Paraglide 會在每則訊息裡重複選擇語言；我們的建置讓每則訊息共用同一套語言選擇邏輯（`scripts/messages-short.ts`、`gui/saidin.ts`）。遇到無法辨識的訊息格式，建置就會停止。
 
 焦點檢視（`gui/views.ts` 協調 `gui/workspace.ts`、`gui/session.ts` 與 `gui/dossier.ts`）、帶 markdown 渲染器的通訊記錄（`gui/chat.ts`、`gui/markdown.ts`），以及覆蓋層的 DOM 與圖磚（`gui/layer.ts`）在第一次使用時載入。覆蓋層規則（對話框堆疊的 `gui/overlay.ts`、`gui/layer.ts` 裡的 `createTiles`）是純函式，不用瀏覽器就能測試（`tests/overlay.test.ts`）；第 2 與第 3 階段的對話框（ask_user、robot_hand、secret_drop）與 show_doc 文件（`gui/doc.ts`，它的規則在 `tests/doc-page.test.ts` 測試）插入同一個堆疊與圖磚。大小預算由 `tests/imports.test.ts` 檢查：地圖的 chunk ≤ 15 KB（gzip 後 6 KB），延遲載入的 chunk 合計 ≤ 35 KB（12 KB），樣式表 ≤ 22.1 KB（6.1 KB）。
 

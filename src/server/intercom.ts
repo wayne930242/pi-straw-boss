@@ -2,6 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { coreClient } from "../sbcore/client.ts";
+import { coreSettings } from "../sbcore/config.ts";
+import { located } from "../sbcore/location.ts";
 import { findIntercom } from "./paths.ts";
 import type { IntercomLike } from "./kit.ts";
 import { newer } from "../semver.ts";
@@ -99,6 +102,7 @@ export interface IntercomModule {
 }
 export interface LoadOptions {
 	env: NodeJS.ProcessEnv;
+	stateDir?: string;
 	/** The package folder (version.ts `packageRoot`). */
 	root: string;
 	/** Where tsx is looked for from; this module's own file by default. */
@@ -110,7 +114,7 @@ export interface LoadOptions {
 	clientEnv?: NodeJS.ProcessEnv;
 }
 /** Checks that the server can reach pi-intercom, and returns the way to. Throws a LoaderError when it cannot; nothing is loaded yet. */
-export async function loadIntercom({ env, root, from, tsImport, startBroker = true, clientEnv = process.env }: LoadOptions): Promise<IntercomModule> {
+export async function loadIntercom({ env, stateDir, root, from, tsImport, startBroker = true, clientEnv = process.env }: LoadOptions): Promise<IntercomModule> {
 	const api = findTsx(from);
 	const { dir, version } = findIntercomDir(env, root);
 	let load = tsImport;
@@ -143,7 +147,9 @@ export async function loadIntercom({ env, root, from, tsImport, startBroker = tr
 				await (loader ? spawn.spawnBrokerIfNeeded(process.execPath, ["--import", pathToFileURL(loader).href]) : spawn.spawnBrokerIfNeeded(brokerCommand, brokerArgs));
 			}
 			heartbeatWindow(clientEnv);
-			return new client.IntercomClient();
+			const connection = new client.IntercomClient(), settings = coreSettings({ env, stateDir });
+			if (settings) connection.listSessions = located(connection, coreClient(settings.home));
+			return connection;
 		},
 	};
 }

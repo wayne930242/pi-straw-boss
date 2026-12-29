@@ -22,6 +22,8 @@ import { BOSS, BY_HAND, conversation, parkRequest, waiting, WELCOME } from '../s
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 import { awayCommand } from '../src/parkboard.ts';
+import { coreClient } from '../src/sbcore/client.ts';
+import { fakeCore } from './fake-core.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -393,6 +395,16 @@ test('closing the last pane cannot strand the parked records', async () => {
 	const w = await rig(), { herdr } = world;
 	herdr.panes.splice(0, herdr.panes.length, herdr.pane('wA:p1'));
 	await assert.rejects(w.ask(), /last pane/);
+});
+
+for (const view of [false, true]) test(`a main in core holds no Herdr workspace open for one that parks, its view does (${view})`, async t => {
+	const home = mkdtempSync(join(tmpdir(), 'sb-park-core-')), core = await fakeCore(home); t.after(() => core.close());
+	writeFileSync(join(world.stateDir, 'config.json'), JSON.stringify({ towerRuns: { enabled: false }, core: { home } })); // rig() turns the runs on once the session stands
+	await coreClient(home).request({ op: 'open', id: 'm1', key: 'm1', argv: ['pi'], cwd: home, labels: { group: 'wA' }, on_loss: 'restore', resume: { argv: ['pi', '--session', 'x'], cwd: home } });
+	const w = await rig(), { herdr } = world;
+	herdr.panes.splice(0, herdr.panes.length, herdr.pane('wA:p1'));
+	if (view) { herdr.addPane('wA:p5', 'wA:t5', 'shell'); herdr.pane('wA:p5').tokens.sb_view = 'm1'; await w.ask(); }
+	else await assert.rejects(w.ask(), /last pane/);
 });
 
 test('late input after the quit request does not undo an ordinary wrap', async () => {

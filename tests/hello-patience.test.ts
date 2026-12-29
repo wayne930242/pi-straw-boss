@@ -47,7 +47,8 @@ async function lateServer(delay: (n: number) => number | undefined, replyMs = 0)
 					assert.equal(frame.proof, proofOf(secret, "client", clientNonce, serverNonce));
 					state = "authed";
 					conn.write(`${JSON.stringify({ ok: true, pid: process.pid })}\n`);
-				} else (requests.push(frame.cmd!), setTimeout(() => !conn.destroyed && conn.write(`${JSON.stringify({ ok: true, echo: frame.cmd })}\n`), replyMs));
+				} else if (replyMs === Infinity) { requests.push(frame.cmd!); conn.destroy(); }
+				else (requests.push(frame.cmd!), setTimeout(() => !conn.destroyed && conn.write(`${JSON.stringify({ ok: true, echo: frame.cmd })}\n`), replyMs));
 			}
 		});
 	});
@@ -115,6 +116,12 @@ test("the probe and the request's handshake share one time before sending: a com
 	assert.equal(answer.ok, false, JSON.stringify(answer));
 	assert.deepEqual(srv.requests, [], "nothing sent past the time before sending");
 	assert.ok(Date.now() - started < 900, `it gave up at the shared time (${Date.now() - started} ms)`);
+});
+
+test("losing the reply after sending core-move does not say nothing was touched", async () => {
+	const srv = await lateServer(() => undefined, Infinity);
+	const answer = await look({}).ask({ cmd: "core-move", target: "wA:p1" }, { start: "never" });
+	assert.deepEqual(srv.requests, ["core-move"]); assert.equal(answer.error, "unconfirmed");
 });
 
 test("once sent, a command keeps its own time for the reply, past the time before sending", async () => {

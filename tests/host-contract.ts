@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { createTab, panes, place, report, startPi, tabs, type HerdrCall, type HerdrRun, type Pane } from "../src/herdr.ts";
 import type { HerdrEvents } from "../src/server-watch.ts";
@@ -106,12 +107,16 @@ export function contract(make: (t: TestContext) => Promise<Fixture>) {
 		await ops.closePane(id); await assert.rejects(call("agent.prompt", { target: id, text: "no" }), /pane_not_found/);
 	});
 	check("a lost answer does not repeat a write", async ({ id, f }) => assert.equal(await f.lostAnswer(id), 1));
-	check("a worker split shares its parent's tab", async ({ ops, peer, id, f, run }) => {
+	check("a worker split shares its parent's tab", async ({ ops, peer, id, f, run, call }) => {
 		const split = await ops.splitPane(id, f.cwd);
-		await run(["pane", "run", split, "echo hey"]);
+		if (split.startsWith("core:")) {
+			const script = `${f.cwd}/inspect.sh`;
+			writeFileSync(script, "read answer\n");
+			await call("pane.run", { pane_id: split, script, file: `${f.cwd}/child.jsonl` });
+		} else await run(["pane", "run", split, "read answer"]);
 		assert.notEqual(split, id);
 		assert.equal((await get(peer, split)).tab_id, (await get(peer, id)).tab_id);
-		await assert.rejects(peer.call("agent.prompt", { target: split, text: "no" }), { code: "agent_not_found" });
+		if (!split.startsWith("core:")) await assert.rejects(peer.call("agent.prompt", { target: split, text: "no" }), { code: "agent_not_found" });
 	});
 	check("concurrent listings", async ({ run, peer, id }) => {
 		const [a, b] = await Promise.all([panes(run), panes(peer.run)]);

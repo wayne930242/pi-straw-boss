@@ -97,6 +97,7 @@ export function planBalance(layout) {
 /** With a deadline that holds (exe.mjs): the helper runs detached with nobody to end it, so a herdr that never ends must not keep it, or the tab's lock. @type {Run} */
 export const herdr = (args, deadline = HERDR_MS) =>
 	new Promise((resolve, reject) => {
+		if (args.some(v => v.startsWith("core:"))) return reject(new Error("Herdr cannot address core: panes"));
 		execFileExe(process.env.HERDR_BIN_PATH || "herdr", args, { encoding: "utf8", deadline }, (error, stdout, stderr) =>
 			error ? reject(Object.assign(error, { stderr })) : resolve(stdout));
 	});
@@ -138,6 +139,7 @@ async function withTabLock(tabId, lockRoot, work) {
  * @param {{ run?: Run, lockRoot?: string }} [options]
  */
 export async function balanceTab(paneId, { run = herdr, lockRoot = LOCK_ROOT } = {}) {
+	if (paneId.startsWith("core:")) return;
 	const { tab_id: tabId } = await readLayout(paneId, run);
 	await withTabLock(tabId, lockRoot, async () => {
 		for (let pass = 0; pass < MAX_PASSES; pass++) {
@@ -170,7 +172,7 @@ const paneGone = (paneId, run) =>
  * @param {{ run?: Run, lockRoot?: string, pollMs?: number, waitMs?: number }} [options]
  */
 export async function balanceAfterClose(paneId, tabId, { run = herdr, lockRoot = LOCK_ROOT, pollMs = POLL_MS, waitMs = CLOSE_WAIT_MS, now = Date.now, sleep: wait = sleep } = {}) {
-	if (!tabId) return;
+	if (!tabId || paneId.startsWith("core:") || tabId.startsWith("core:")) return;
 	const deadline = now() + waitMs;
 	while (!(await paneGone(paneId, run))) {
 		if (now() > deadline) return;

@@ -185,7 +185,10 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
 	if (argv[0] === "reload") return runReload(argv.slice(1), { env, lang: localeOf(env, deps.stateDir ?? stateDirOf(env)), out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
 	if (argv[0] === "auto") return runAuto(argv.slice(1), { env, out, err, ask: askAs("cli auto"), input: () => readInput(deps.stdin ?? process.stdin) }); // the round before he rests (autocli.ts): a main's plan and need cards
-	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
+	if (argv[0] === "pool") {
+		const live = argv[1] === "return" && argv.includes("--nothing-running-in") ? await brokerSessions().catch(() => undefined) : undefined;
+		return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err, live });
+	}
 	let args: Args;
 	try {
 		args = parseArgs(argv);
@@ -259,17 +262,20 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 		return await runPrompt({ workspace, source: serverSource(ctx, workspace), input: deps.stdin ?? process.stdin, output: deps.stdout ?? process.stdout, locale: localeOf(env, slot.stateDir), env, signal: ended.signal });
 	}
 
+	async function brokerSessions() {
+		if (deps.pruneSessions) return deps.pruneSessions();
+		const client = await (await loadIntercom({ env, root: packageRoot(), startBroker: false })).connect();
+		client.on("error", () => {});
+		try {
+			const now = Date.now();
+			await client.connect({ name: argv[0] === "pool" ? "sb pool" : "sb prune", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
+			return await client.listSessions();
+		} finally { await client.disconnect(); }
+	}
+
 	async function prune() {
 		const run = deps.herdrCli ?? hostFor({ socket: slot.herdr }).run;
-		const sessions = deps.pruneSessions ?? (async () => {
-			const client = await (await loadIntercom({ env, root: packageRoot(), startBroker: false })).connect();
-			client.on("error", () => {});
-			try {
-				const now = Date.now();
-				await client.connect({ name: "sb prune", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
-				return await client.listSessions();
-			} finally { await client.disconnect(); }
-		});
+		const sessions = brokerSessions;
 		if (command === "worktrees") {
 			const report = await scanWorktrees({ slot, root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
 			if (flags.json) json(report); else out(`${formatWorktrees(report)}\n`);
@@ -547,6 +553,8 @@ if (process.argv[1] && realpath(selfPath()) === realpath(process.argv[1])) {
 	// On Windows the reads this process waits on (a PowerShell child for a start time) are unref'd so that pi may leave with one pending, and a process that only waits on them
 	// runs out of work and ends with its top-level await unsettled (exit 13, seen in the VM). A timer that is not unref'd holds it until `run` has an answer; `process.exit` ends it.
 	setInterval(() => {}, 2 ** 30);
+	// A reader that left early (`hold list | grep -q …`) ends the command without a stack trace, with the exit code it always had. The server lives on without its starter's output.
+	if (process.argv[2] !== "serve") process.stdout.on("error", (cause: NodeJS.ErrnoException) => { if (cause.code === "EPIPE") process.exit(1); throw cause; });
 	const code = await run(process.argv.slice(2));
 	await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
 	process.exit(code);

@@ -42,6 +42,14 @@ export const localeOf = (env: NodeJS.ProcessEnv, stateDir?: string): Locale => l
  * Returns the setting now in force.
  */
 export function writeLocale(stateDir: string, value: Locale | "auto"): Locale | undefined {
+	editSettings(stateDir, config => {
+		if (value === "auto") delete config.locale;
+		else config.locale = value;
+	}, "the language");
+	return value === "auto" ? undefined : value;
+}
+
+export function editSettings(stateDir: string, edit: (config: Record<string, unknown>) => void, subject = "config.json") {
 	let file = configOf(stateDir);
 	// A config.json that is a symlink (a dotfile setup) keeps being one: the file written is the one it points to, as editLinkConfig does.
 	try { file = realpathSync(file); } catch { /* no file yet */ }
@@ -49,7 +57,7 @@ export function writeLocale(stateDir: string, value: Locale | "auto"): Locale | 
 	try {
 		text = readFileSync(file, "utf8");
 	} catch (cause) {
-		if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`${file} cannot be read (${(cause as Error).message}); the language is unchanged`);
+		if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`${file} cannot be read (${(cause as Error).message}); ${subject} is unchanged`);
 	}
 	let config: Record<string, unknown> = {};
 	if (text !== undefined && text.trim()) {
@@ -57,23 +65,21 @@ export function writeLocale(stateDir: string, value: Locale | "auto"): Locale | 
 		try {
 			parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
 		} catch (cause) {
-			throw new Error(`${file} cannot be parsed (${(cause as Error).message}); fix it first, the language is unchanged`);
+			throw new Error(`${file} cannot be parsed (${(cause as Error).message}); fix it first, ${subject} is unchanged`);
 		}
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error(`${file} holds no JSON object; fix it first, the language is unchanged`);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error(`${file} holds no JSON object; fix it first, ${subject} is unchanged`);
 		config = parsed as Record<string, unknown>;
 	}
-	const { locale: _, ...rest } = config;
-	const next = value === "auto" ? rest : { ...rest, locale: value };
+	edit(config);
 	const mode = (statSync(file, { throwIfNoEntry: false })?.mode ?? 0o600) & 0o777, temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
-		writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode, flag: "wx" });
+		writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode, flag: "wx" });
 		try { chmodSync(temp, mode); } catch { /* a file system without modes */ }
 		renameSync(temp, file);
 	} catch (cause) {
 		rmSync(temp, { force: true });
 		throw cause;
 	}
-	return value === "auto" ? undefined : value;
 }
 
 const WORDS = {

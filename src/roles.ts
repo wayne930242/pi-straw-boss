@@ -32,7 +32,15 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
 export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[] }
-export interface RoleRecord { role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; park?: Parked; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
+export interface Moving {
+	from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string;
+	/** A start may have reached the host. The containing record names its pane. */
+	sent?: number; back?: true; shell?: string; slot?: string; stopping?: true;
+	bytes?: number; cut?: true;
+	/** Only notification remains. Recovery must not try either host again. */
+	failure?: string;
+}
+export interface RoleRecord { moving?: Moving; role: "tower" | "main" | "train"; pane: string; tab: string; workspace: string; terminal?: string; file?: string; openedBy?: string; /** A train's project and code (docs/specs/2026-11-07-train-workers.md §3.3). */ train?: TrainId; /** A main's kind, for a restore before its first message, when pi has written no entry yet (docs/specs/2026-11-09-agent-kinds.md §6). */ duty?: MainKind; at: number; ended?: Ended; park?: Parked; /** A main that opened its successor with boss_handover, once that successor took the handoff (RVR-F004): never raised as dead or revived, however it ends. */ handedOver?: HandedOver; /** When the main sent its wrap milestone (wrapup.ts): its workspace's tower, or the device's standing main, may close it whoever opened it (closemain.ts). */ wrapped?: number }
 /** The successor a main handed its work to: when, its session id, and the tab and pane it was opened in (the tower's refusal names the tab). */
 export interface HandedOver { at: number; to: string; tab?: string; pane?: string; /** A rotation in the same pane (boss_rotate, rotate.ts): a wait card's notice follows it (rotationmarks.ts). */ rotated?: true; closed?: true }
 /** Where a session runs now: the pane, tab, and workspace of the record must all be these. `tabLabel` is the label Herdr lists for the tab now, the proof of a tower's or a train's tab; left out, neither role is given back. */
@@ -58,6 +66,12 @@ export function loadRecord(record: string, problem?: (why: string) => void): Rol
 export function parseRecord(raw: string): RoleRecord | undefined {
 	try {
 		const r = JSON.parse(raw) as Partial<RoleRecord>;
+		const m = r.moving;
+		if (m !== undefined && !(m && r.role === "main" && typeof m.from === "string" && (m.to === "core" || m.to === "herdr")
+			&& Number.isFinite(m.at) && Number.isSafeInteger(m.pid) && m.pid > 1 && typeof m.terminal === "string" && typeof m.tab === "string"
+			&& (m.failure === undefined || ["down_twin", "down_failed", "down_file", "down_changed", "down_expired", "down_unknown", "unconfirmed"].includes(m.failure))
+			&& (m.bytes === undefined || Number.isSafeInteger(m.bytes)) && (m.sent === undefined || Number.isFinite(m.sent))
+			&& [m.cut, m.stopping, m.back].every(v => v === undefined || v === true) && (m.shell === undefined || typeof m.shell === "string"))) delete r.moving;
 		if (r.duty !== undefined && !isMainKind(r.duty)) delete r.duty; // a kind that is none says nothing; the role still stands
 		if (r.ended !== undefined && !(typeof r.ended === "object" && r.ended !== null && typeof r.ended.at === "number" && ENDED.has(r.ended.reason))) delete r.ended; // a mark that cannot be read says the session did not end cleanly
 		if (r.ended?.reason === 'handed-over-car' && (!Array.isArray(r.ended.cars) || !r.ended.cars.length || !r.ended.cars.every(c => typeof c === 'string' && c.length <= 512))) delete r.ended;
@@ -152,6 +166,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		claimed(here: Here): RoleRecord["role"] | undefined {
 			return within(here)?.role;
 		},
+		moving: (here: Here) => within(here)?.moving,
 		/** Whether the record is a main's from this very terminal: a pi started in the shell that outlived the session, which no restore brought. */
 		sameShell(here: Here): boolean {
 			const record = within(here);
@@ -192,7 +207,7 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 					// A revive that fails after pi has joined must not consume the wait. Its server clears it after the first message is accepted.
 					const prior = role === 'main' ? load(file, true) : undefined;
 					const resuming = prior?.park && prior.file === s.file ? { park: { ...prior.park, joined: true, joinedAt: s.startedAt ?? prior.park.joinedAt ?? at }, ended: prior.ended } : {};
-					writeFileSync(temp, JSON.stringify({ ...resuming, role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
+					writeFileSync(temp, JSON.stringify({ ...resuming, moving: prior?.moving, role, pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.at.terminalId ? { terminal: s.at.terminalId } : {}), file: s.file, ...(openedBy ? { openedBy } : {}), ...(role === TRAIN && s.train ? { train: s.train } : {}), ...(role === "main" && isMainKind(s.duty) ? { duty: s.duty } : {}), ...(role === "main" && s.saved.successor?.main ? { handedOver: { at: s.saved.successor.at, to: s.saved.successor.main, tab: s.saved.successor.tab, pane: s.saved.successor.pane } } : {}), ...(role === "main" && s.saved.wrapped ? { wrapped: s.saved.wrapped } : {}), at } satisfies RoleRecord), { mode: 0o600 });
 					renameSync(temp, file);
 				} catch (error) {
 					return void tell(`Straw Boss: could not record this session's role, so a Herdr restore will not bring it back: ${(error as Error).message}`, "warning");

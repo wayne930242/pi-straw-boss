@@ -72,6 +72,7 @@ export default defineConfig({
 						"guide/unattended-device",
 						"guide/herdr-plugins",
 						"guide/orca-plugin",
+						"guide/core",
 						"guide/process-hygiene",
 					],
 				},

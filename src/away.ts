@@ -146,7 +146,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 	}
 	const red = redNow(dir, now), label = line(name);
 	return { session, name, status: red ? 'waiting for room' : already ? 'already asked' : 'asked',
-		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${red ? `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.` : 'It reopens within about a minute.'} Its waits stay as they were.` };
+		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${red ? `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.` : 'It reopens within a minute or two.'} Its waits stay as they were.` };
 }
 /** A tower's `boss_revive_main` on a put-away main of its workspace; undefined, at once, when `session` names none. A dead or quit main of that name there comes first: `rows` lists them. */
 export function wakeByTower(dir: string, session: string, reason: string, o: { by: string; workspace?: string }, now: number, rows: () => Promise<DeadRow[]>) {

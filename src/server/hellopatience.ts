@@ -42,6 +42,7 @@ export function patience(ctx: Ctx, request: Record<string, unknown>, o: { timeou
 				try {
 					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget), { at: presend, now: ctx.now })).reply ?? { ok: false, error: "the sb server gave no answer" } };
 				} catch (error) {
+					if (request.cmd === "core-move" && error instanceof ControlError && error.sent) return { answer: { ok: false, error: "unconfirmed" } };
 					const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
 					return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };
 				}

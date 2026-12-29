@@ -55,6 +55,7 @@ import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
 import { socketProcessReader } from "../terminal/herdr-processes.ts";
+import { createMover, moveNotice } from "./movehost.ts";
 import { reloadReply, startReloads } from "./reloadwire.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 import { type StartWatches, startWatches, type WatchRoutes, watchReply } from "./watchesops.ts";
@@ -300,7 +301,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const loading = (async () => {
 		const began = now();
 		try {
-			return await (o.intercom ?? (() => loadIntercom({ env, root: o.root ?? packageRoot() })))();
+			return await (o.intercom ?? (() => loadIntercom({ env, stateDir: slot.stateDir, root: o.root ?? packageRoot() })))();
 		} finally {
 			trace("loader", began);
 		}
@@ -421,6 +422,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	};
 
 	let control: Awaited<ReturnType<typeof listenControl>> | undefined;
+	let mover: ReturnType<typeof createMover> | undefined;
 	// One restart a minute for an agent (a session's `boss_server`, a run's), decided here and not only by the requester under the lock: the record's last restart that counts, or one a run asked for just now.
 	let restartAskedAt: number | undefined;
 	const restartTooSoon = (): string | undefined => {
@@ -445,6 +447,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		// A restart drains its headless runs (decision F-5, runs.ts `drain`): while it does, a live run's own requests are still taken, so it can finish its turn and say it is idle; nothing new starts meanwhile.
 		const draining = phase === "restarting" && run !== undefined && towers?.runs.isHeadless(run.id) === true && ownToken(request.cmd);
 		if ((phase === "restarting" && !draining) || (phase === "stopping" && request.cmd !== "run-poll")) return { ok: false, error: "restarting" };
+		if (request.cmd === "core-move") return mover && phase === "ready" ? mover.move(request.target) : { ok: false, error: "offline" };
 		if (request.cmd === "link") {
 			// A request of a session to the link holder (service.ts): the answer is the holder's own, in `answer`; `ok` is only whether the server took the request. Only the primary server holds the link.
 			// A run's requests go out as its workspace's tower, whatever it says it is.
@@ -958,6 +961,13 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.
 	if (phase === "starting") {
 		phase = "ready";
+		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
+			log: (event, facts) => log.line(event, facts),
+			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),
+			served: ws => !!towers?.identityOf(ws),
+			check: (session, movePid) => guiHost!.dialogs().hub.reload(session, { pass: "move", noteOnly: true, armed: false, movePid }) });
+		stops.push(mover.stop);
+		mover.start();
 		// The last error of the server before this one (kept so a restart changes nothing a page holds) is history once this one is ready; an error of this attempt stays.
 		const stale = own.lastError !== undefined && own.lastError === prior?.lastError;
 		if (stale) delete own.lastError;

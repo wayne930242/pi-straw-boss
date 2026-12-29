@@ -32,6 +32,9 @@ import { childRevive } from "./childrevive.ts";
 import { keyOf, REARM_TEXT, REVIVE_TOKEN } from "./revive.ts";
 import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
+import { moveText } from "./sbcore/move-text.ts";
+import { checkTurn } from "./sbcore/recovery.ts";
+import { localeOf as moveLocale } from "./locale.ts";
 import { rotationOf } from "./rotatestart.ts";
 import { recovery, rotationDelivery } from './transfer/rotation.ts';
 import { hostRecovery } from "./host/recovery.ts";
@@ -183,7 +186,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		// Subagents a Herdr restart brought back as plain pi sessions are closed, and this session is asked to resume them (restored.ts).
 		restores = restored({ run, sleep: cfg.sleep, file: () => log.getSessionFile(), entries: () => log.getEntries(), active: () => !s.isTower, launcher: () => (me() ? { id: me(), name: who() } : undefined), sessions: host.sessions, send: reach.send, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), resume: (text, details) => steerKept(pi, { customType: RESUME, content: text, display: true, details }, { triggerTurn: true, deliverAs: "steer" }), tell });
 		// A subagent whose own pi died while this session lives is revived from its session file, and its result brought here (childrevive.ts).
-		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => where(env).paneId, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => steerKept(pi, { customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
+		revives = childRevive({ run, sleep: cfg.sleep, now: cfg.now, file: () => log.getSessionFile(), entries: () => log.getEntries(), pane: () => where(env).sbPane, sessions: host.sessions, active: () => !s.isTower, type: ENTRY, remember: (data) => pi.appendEntry(ENTRY, data), deliver: (customType, text, details, wake) => steerKept(pi, { customType, content: text, display: true, details }, wake ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false }), tell, note: (text) => void (s.at && note(text)) }); // a session that never joined has no workspace to note in
 		// A session a tower revived picks up the subagents it launched before it died (inherit.ts), at its claim and at every start after (a /reload), until none is left to watch.
 		startInherit = () => {
 			if (inherits || s.isTower || hostOwnsRuns()) return;
@@ -261,6 +264,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			})();
 			if (decided.duty && s.duty === undefined) s.duty = decided.duty; // the entries win; the record speaks only where they hold none
 			const { resumed } = decided;
+			const move = resumed && placed && roles.moving(placed);
 			s.restoredOpener = decided.opener;
 			s.restored = resumed; // consumed by the promotion that makes this session the tab's main (membership.ts), also when the guard makes it; each attempt sets it again, the one that failed having reset it
 			await membership.joinNet(true).catch((error) => { throw Object.assign(error as Error, { joining: true }); });
@@ -309,7 +313,15 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 				} else if (!claimed) await membership.adoptOpener();
 				mainDuty.migrate(pi.getSessionName());
 				if (rotated && live()) finishRotation(rotated, taken.promoted ? undefined : taken.text);
-				if (resumed && taken.promoted && event.reason === "startup" && isLongLived(mainDuty.now())) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
+				if (!taken.promoted || !live()) return;
+				if (move && move.from !== s.at.paneId) {
+					const lang = moveLocale(env, guiDir);
+					tell(moveText(lang, { pane: s.at.paneId, back: move.back }));
+					if (move.cut) pi.sendMessage({ customType: "sb_core_restored", content: checkTurn(lang === "zh-TW"), display: true }, { triggerTurn: true });
+				}
+				const rearm = !move && resumed && event.reason === "startup" && isLongLived(mainDuty.now());
+				if (s.coreMainReady) s.coreMainReady(rearm ? REARM_TEXT : "");
+				else if (rearm) pi.sendMessage({ customType: ARM_MESSAGE, content: `Straw Boss: a Herdr restart resumed this ${mainDuty.now() === "releaser" ? "release" : "standing"} main. ${REARM_TEXT}`, display: true }, { triggerTurn: true });
 			};
 			return promotion();
 		};
@@ -356,7 +368,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	};
 	pi.on("session_start", async (event, ctx) => {
 		// pi awaits runmode's session_start before this handler.
-		if (runMode.mode !== "normal") return;
+		if (runMode.mode !== "normal" || s.displaced) return;
 		await begin(event, ctx);
 	});
 
@@ -435,7 +447,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	registerCarOff(pi, () => role() === "main" && !runMode.active() && !mainDuty.integrationOn()); // a car slip that reaches a main with integration off: how to answer it (carslip.ts)
 	pi.on("session_shutdown", async (event, ctx) => {
 		// Runs and unjoined panes belong to the server, including at shutdown (RV7-F002).
-		if (runMode.mode !== "normal") return;
+		if (runMode.mode !== "normal" || s.displaced) return;
 		started = undefined; // invalidate the old start before the first await, even on a same-file reload
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		const self = (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(); // pi-intercom has taken its id back by now

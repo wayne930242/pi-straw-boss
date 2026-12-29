@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FakeHerdr } from "./fakes.ts";
+import { fixture } from "./core-contract.ts";
+import { fakeCore } from "./fake-core.ts";
+import { createRescue } from "../src/host/rescue.ts";
+import { createWardRead } from "../src/server/ward.ts";
 import { fakeClock } from "./fake-clock.ts";
 import { recordPath } from "../src/roles.ts";
 import { readRecord, updateRecord } from "../src/stragglerrecord.ts";
-import { adoption, closeoutKey, closeoutPath, writeCloseout } from "../src/closeout.ts";
+import { adoption, closeoutKey, closeoutPath, createCloseout, readCloseout, writeCloseout } from "../src/closeout.ts";
 import { type StragglerDeps, stragglers } from "../src/stragglers.ts";
 import type { Session } from "../src/herdr.ts";
 import { scanReads } from "../src/stragglerscan.ts";
@@ -31,9 +35,9 @@ function world() {
 	};
 	const old = (ms = 10 * 60_000) => (clock.now() - ms) / 1000;
 	/** A run of the launcher `launcherId`: its script, its activity, and its session (a task and a tool call left open). */
-	const run = (launcherId: string, id: string, name: string, o: { autoExit?: boolean } = {}) => {
+	const run = (launcherId: string, id: string, name: string, o: { autoExit?: boolean; surface?: string } = {}) => {
 		const session = join(dir, `2026-12-01T00-01-00-000Z_${id}-aaaaaaaa-bbbbbbbb-cccc.jsonl`), art = join(dir, "artifacts", launcherId), script = join(art, "subagent-scripts", `${name}-${id}.sh`);
-		writeFileSync(script, `#!/bin/bash\n# Subagent launch script for ${name}\n# Generated: ${new Date(clock.now() - 20 * 60_000).toISOString()}\n# Session: ${session}\n# Surface: wA:p9\nPI_SUBAGENT_NAME=${q(name)} PI_SUBAGENT_AGENT='worker' PI_SUBAGENT_SESSION=${q(session)} PI_SUBAGENT_ID=${q(id)} PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi --session ${q(session)}\n`);
+		writeFileSync(script, `#!/bin/bash\n# Subagent launch script for ${name}\n# Generated: ${new Date(clock.now() - 20 * 60_000).toISOString()}\n# Session: ${session}\n# Surface: ${o.surface ?? "wA:p9"}\nPI_SUBAGENT_NAME=${q(name)} PI_SUBAGENT_AGENT='worker' PI_SUBAGENT_SESSION=${q(session)} PI_SUBAGENT_ID=${q(id)} PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi --session ${q(session)}\n`);
 		writeFileSync(join(art, "subagent-activity", `${id}.json`), JSON.stringify({ updatedAt: clock.now() - 10 * 60_000 }));
 		writeFileSync(session, [{ type: "session", id: `kid-${id}`, cwd: dir }, { type: "message", timestamp: new Date(clock.now() - 11 * 60_000).toISOString(), message: { role: "user", content: [{ type: "text", text: "do it" }] } }, { type: "message", timestamp: new Date(clock.now() - 10 * 60_000 - 5000).toISOString(), message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }] } }].map((r) => JSON.stringify(r)).join("\n") + "\n");
 		utimesSync(session, old(), old());
@@ -49,6 +53,80 @@ function world() {
 	});
 	return { dir, state, clock, herdr, sent, told, notes, events, sessions, mainFile, run, record, make, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+for (const listed of [true, false]) test(`a restarted main watches its quiet script until exit, broker lists it=${listed}`, async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), f = await fixture(t, fakeCore), { run } = f.host();
+	t.after(w.close);
+	const pane = "core:worker", worker = "kid-r1", { session: file, script } = w.run("aaaa0001", "r1", "worker", { surface: pane });
+	await f.core.request({ op: "open", key: "worker", id: "worker", argv: ["/bin/bash", script], cwd: w.dir, on_loss: "tell", labels: { file } });
+	await f.away(); await f.back();
+	if (listed) w.sessions.push({ id: worker });
+	const deps = { run, now: w.clock.now, stateDir: w.state, file: () => main, sessions: async () => w.sessions };
+	const rescue = createRescue({ ...deps, sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {} });
+	assert.equal((await rescue.call({ sessionPath: file }))?.block, true);
+	const look = w.make(main, { run }); await look.start();
+	assert.equal(readRecord(main).runs.r1?.why, "running"); assert.match(w.sent[0]!.text, /Still running in their panes/);
+	w.sessions.length = 0; await f.core.request({ op: "end", id: "worker" });
+	assert.equal(await rescue.call({ sessionPath: file }), undefined);
+	const ward = createWardRead({ ...deps, loopsDir: w.dir, monitorPanes: () => new Set() });
+	assert.equal((await ward.read({ ward: { pane, file, worker, offset: 0, main: { id: "m" } } })).state, "dead");
+	await look.poll(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered"); assert.match(w.sent[1]!.text, /subagent_resume/);
+});
+
+test("a lost worker releases the file only on a complete list, a lost main still holds it", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), f = await fixture(t, fakeCore), { run } = f.host(); t.after(w.close);
+	const { session: file } = w.run("aaaa0001", "r1", "worker", { surface: "core:worker" });
+	await f.core.request({ op: "open", id: "worker", key: "worker", argv: ["pi"], cwd: w.dir, on_loss: "restore", labels: { file } });
+	const row = f.server.rows.get("worker")!; row.state = "lost";
+	const rescue = createRescue({ run, now: w.clock.now, stateDir: w.state, file: () => main, sessions: async () => [], sleep: w.clock.sleep, active: () => true, tracked: () => new Set(), tell: () => {} });
+	const check = () => rescue.call({ sessionPath: file });
+	assert.equal((await check())?.block, true);
+	row.on_loss = "tell";
+	const back = await f.server.silence(row); assert.equal((await check())?.block, true); await back();
+	assert.equal(await check(), undefined);
+	const look = w.make(main, { run }); await look.start(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+});
+
+test("an incomplete list gives no verdict for a stopped core worker; a Herdr run still gets its offer", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
+	w.run("aaaa0001", "r1", "worker", { surface: "core:worker" }); w.run("aaaa0001", "r2", "peer");
+	let coreRead = "stale";
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead, coreRows: [] } });
+	const look = w.make(main, { run });
+	await look.start(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1, undefined); assert.equal(readRecord(main).runs.r2?.state, "offered");
+	assert.equal(w.sent.length, 1); assert.doesNotMatch(w.sent[0]!.text, /someone else/);
+	const surveyed = await w.make(main, { run }).survey();
+	assert.equal(surveyed?.find(r => r.run.id === "r1")?.verdict.state, "confirming");
+	coreRead = "ok"; await look.poll(); w.clock.advance(MIN); await look.poll();
+	assert.equal(readRecord(main).runs.r1?.state, "offered");
+});
+
+test("close-out with core away cancels a tracked peer and names the unconfirmed worker", async t => {
+	const w = world(), main = w.mainFile("aaaa0001"); t.after(w.close);
+	w.run("aaaa0001", "r1", "worker", { surface: "core:worker" });
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead: "never" } });
+	const cancelled: string[] = [], children = () => [{ id: "r2", name: "peer", sessionFile: "peer.jsonl" }];
+	const close = createCloseout({ run, stateDir: w.state, sleep: w.clock.sleep, now: w.clock.now, active: () => true,
+		main: () => ({ file: main, session: "aaaa0001", name: "main", workspace: "wA" }), role: () => "main", roleRecord: () => undefined, successor: () => false,
+		survey: w.make(main, { run, children }).survey, children, todos: () => [], itemOf: () => undefined, git: async () => undefined,
+		mark() {}, cancel: async id => { cancelled.push(id); return { details: { status: "confirmed" } }; } });
+	assert.equal(await close.run(), "closed"); assert.deepEqual(cancelled, ["r2"]);
+	const record = readCloseout(closeoutPath(w.state, main))!;
+	assert.equal(record.runs.find(r => r.id === "r1")?.outcome, "not confirmed");
+});
+
+for (const parent of [true, false]) test(`no rescue offer while core recovers the ${parent ? "predecessor" : "worker"}`, async t => {
+	const w = world(), main = w.mainFile("aaaa0001"), pred = w.mainFile("aaaa0002");
+	t.after(w.close); w.record(pred, "aaaa0001");
+	const { session } = w.run(parent ? "aaaa0002" : "aaaa0001", "r1", "worker");
+	const run = async () => JSON.stringify({ result: { panes: [], coreRead: "ok", coreRows: [{ pane: "core:x", state: "lost", file: parent ? pred : session }] } });
+	const look = w.make(main, { run }); await look.start(); w.clock.advance(MIN); await look.poll();
+	if (parent) assert.deepEqual(w.sent, []);
+	else assert.equal(readRecord(main).runs.r1?.state, "watching");
+});
 
 test("a main restarted with a gone run is told once, after two looks a minute apart; a /reload tells nothing new", async () => {
 	const w = world(), main = w.mainFile("aaaa0001"), r = w.run("aaaa0001", "0accb6d1", "api-worker"), look = w.make(main);

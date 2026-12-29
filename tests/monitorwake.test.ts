@@ -53,7 +53,7 @@ function sweeps() {
 	});
 	const sweep = async () => { await watch.sweep(); await watch.settled(); assert.ok(!logs.includes("dead-sweep-failed"), logs.join()); };
 	return Object.assign(w, {
-		stateDir, herdr, notices, asked, reopened, sweep, watch, logs,
+		root, stateDir, herdr, notices, asked, reopened, sweep, watch, logs,
 		crash: (o: Partial<Parameters<typeof crashed>[0]> = {}) => crashed({ herdr, stateDir, sessions, checkout, now: w.now, ...o }),
 		/** The two looks a minute apart that confirm a death. */
 		confirm: async () => { await sweep(); w.now += MIN; await sweep(); },
@@ -273,6 +273,82 @@ test("a lost runner counts only when a second look a minute later still says so:
 	await w.sweep();
 	assert.equal(w.reopened.length, 1);
 	assert.match(w.notices[0]!.text, /monitor #3 "unit tests" lost its runner; its last sign of life was at 2026-12-28T13:00:00\.000Z/);
+});
+
+// A main whose session file `fileRefusal` turns away (revive.ts) is `invalid`: nothing reopens it, so the notice is all that shows its result.
+const OTHER = "d1ad0000-0000-4000-8000-00000000000f";
+const BARRED: Record<string, { leave: (w: ReturnType<typeof sweeps>) => string; why: RegExp; asked?: string }> = {
+	"its working folder is outside the workspace's checkout": { leave: (w) => (mkdirSync(join(w.root, "elsewhere")), w.crash({ checkout: join(w.root, "elsewhere") })), why: /its working folder \(\S+\/elsewhere\) is outside the workspace's checkout/ },
+	"its file is outside pi's sessions folder": { leave: (w) => w.crash({ sessions: join(w.root, "other") }), why: /its session file is outside pi's sessions folder/ },
+	"pi ran it under another id than its file name's": {
+		leave: (w) => { const file = w.crash(), at = statSync(file).mtime; writeFileSync(file, readFileSync(file, "utf8").replace(DEAD, OTHER)); utimesSync(file, at, at); return file; }, why: /its session file's header id \(d1ad0000-0000\) is not the id in its name/, asked: OTHER,
+	},
+};
+for (const [refusal, { leave, why, asked = DEAD }] of Object.entries(BARRED)) {
+	test(`a crashed main sb may not revive, with a waiting result, is told to its tower once per death and never reopened: ${refusal}`, async () => {
+		const w = sweeps(), file = leave(w);
+		await w.sweep();
+		assert.deepEqual([w.asked, w.notices], [[], []], "the first look only notes the death");
+		w.now += MIN;
+		w.takes = false;
+		await w.sweep();
+		w.takes = true;
+		w.now += MIN;
+		await w.sweep();
+		assert.equal(w.notices.length, 1, "a queue that did not take it is tried again");
+		const { text, key } = w.notices[0]!;
+		assert.match(text, /^main_died: main "api main" \(session d1ad0000, kind none, tab wA:t40, opened by the boss\): dead: it ended with no shutdown.*, its file last moved 12m ago\. /);
+		assert.match(text, /A result waits for it: monitor #3 "unit tests" ended with an error \(exit 2\) at 2026-12-28T13:00:00\.000Z\. /);
+		assert.match(text, new RegExp(`sb does not reopen it, and boss_revive_main refuses it too: ${why.source}`));
+		assert.ok(text.includes(`pi --session ${JSON.stringify(file)}`), text);
+		assert.ok(!text.includes("Decide whether to revive it"), "no revive is offered that would be refused");
+		assert.equal(key, `main_died:${deathKey(file)}:result`);
+		assert.deepEqual(w.logs, ["main-result-waits", "main-result-waits"]);
+		w.results = async () => [ended(), ended({ waitId: "monitor:two", monitorId: "4" })];
+		for (let i = 0; i < 3; i++) (w.now += MIN, await w.sweep());
+		assert.equal(w.notices.length, 1, "once per death");
+		assert.deepEqual([...new Set(w.asked)], [asked], "asked under the id pi ran it with");
+		assert.deepEqual(w.reopened, []);
+	});
+	test(`a main sb may not revive stays as it is, listed only, with no waiting result, while it lives, and when it ended on purpose: ${refusal}`, async () => {
+		const cases: Record<string, (w: ReturnType<typeof sweeps>, file: string) => void> = {
+			"no result waits": (w) => void (w.results = async () => []),
+			"the package cannot say": (w) => void (w.results = async () => undefined),
+			"the broker lists it": (w) => void (w.listed = [{ id: asked }]),
+			"a pane runs it": (w, file) => void (w.herdr.addPane("wA:p50", "wA:t50", "pi").agent_session = { value: file }),
+			"it wrapped": (w, file) => markWrapped(w.stateDir, file, w.now - 700_000),
+			"it handed over": (w, file) => markHandedOver(w.stateDir, file, { at: w.now - 700_000, to: "next-main" }),
+			"Herdr restores its panes": (w) => void (w.recovering = true),
+		};
+		for (const [name, change] of Object.entries(cases)) {
+			const w = sweeps();
+			change(w, leave(w));
+			await w.confirm();
+			w.now += MIN;
+			await w.sweep();
+			assert.deepEqual([w.notices, w.reopened, w.logs], [[], [], []], name);
+			assert.deepEqual(w.watch.rows("wA").map((r) => r.verdict.state), ["invalid"], name);
+		}
+	});
+}
+test("a main sb may not revive whose pane was closed in Herdr is told of too, for no other notice shows its result", async () => {
+	const w = sweeps();
+	BARRED["its working folder is outside the workspace's checkout"]!.leave(w);
+	closeTab(w.herdr);
+	await w.confirm();
+	assert.deepEqual(w.notices.map((n) => n.text.includes("A result waits for it")), [true]);
+	assert.deepEqual(w.reopened, []);
+});
+test("a runner lost in a main sb may not revive counts only at the second look a minute later", async () => {
+	const w = sweeps();
+	w.results = async () => [ended({ ended: "lost", exitCode: undefined })];
+	BARRED["its file is outside pi's sessions folder"]!.leave(w);
+	await w.confirm();
+	assert.equal(w.notices.length, 0);
+	w.now += MIN;
+	await w.sweep();
+	assert.equal(w.notices.length, 1);
+	assert.match(w.notices[0]!.text, /lost its runner/);
 });
 
 test("how each end reads; a description cannot start a line of its own or run on", async () => {

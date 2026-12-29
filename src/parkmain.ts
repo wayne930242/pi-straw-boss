@@ -7,7 +7,8 @@ import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './ro
 import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts';
 import { waitsInQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
-import { report } from './herdr.ts';
+import { panes, report } from './herdr.ts';
+import { holdsOpen } from './sbcore/view.ts';
 import { poolAtWrap } from './pool/wrap.ts';
 import { ENTRY, type Kit } from './state.ts';
 import type { Probe } from './stillruns.ts';
@@ -206,7 +207,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const workspace = all.find(w => w.workspace_id === s.at.workspaceId);
 		if (!workspace) throw new Error('Stay open: the workspace is missing');
 		if (!workspace.tokens?.tower || !sessions.some(x => x.id === workspace.tokens?.tower)) throw new Error('Stay open: no live tower serves this workspace');
-		if (!ps.some(p => p.workspace_id === s.at.workspaceId && p.pane_id !== s.at.paneId && !p.tokens?.sb_closing)) throw new Error('Stay open: closing the last pane would close this workspace');
+		if (!holdsOpen(cfg.run.herdr ? await panes(cfg.run.herdr, s.at.workspaceId) : ps, s.at.workspaceId, s.at.paneId)) throw new Error('Stay open: closing the last pane would close this workspace');
 		const problem = file && fileRefusal(file, { root: sessionsDir(cfg.env), checkout: workspace.worktree?.checkout_path });
 		if (!file || problem || sessionHeader(file)?.id !== session || sessionHeader(file)?.cwd !== cwd) throw new Error(`Cannot reopen this session: ${problem ?? 'session id or folder differs'}`);
 		const [facts] = await Promise.all([probe.gather(), checkBoss({ strict: true, automatic, boss })]);

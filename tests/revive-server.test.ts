@@ -104,6 +104,20 @@ test('a tower reply by short id wakes a parked main on the server sweep without 
 	assert.deepEqual(readLedger(world.stateDir, file).attempts, []);
 });
 
+test("a tower reply during a move asks for a retry and keeps nothing for a revive", async () => {
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ core: { home: world.root } }));
+	const file = crash(), path = recordPath(world.stateDir, file), s = await started(), token = await localToken(s);
+	const moving = { from: "wA:p40", to: "core", tab: "wA:t40", terminal: "old", pid: 1234, at: Date.now() };
+	writeFileSync(path, JSON.stringify({ ...loadRecord(path), moving }));
+	for (const to of [DEAD, DEAD.slice(0, 8), "dnd main"]) {
+		const result = await tool(s, token, "tower_reply", { to, message: "go" });
+		assert.match(String(result.error), /moving.*try again in a minute/i);
+	}
+	world.sessions = [...world.sessions, { id: DEAD, name: "dnd main", herdrLocation: { status: "current", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t40", label: "dnd main" }, paneId: "wA:p40" } }];
+	assert.match(String((await tool(s, token, "tower_reply", { to: DEAD, message: "go" })).error), /moving.*try again in a minute/i);
+	assert.deepEqual(readLedger(world.stateDir, file).missed, []);
+});
+
 test("an ally run is refused boss_revive_main by its kind, and a tower_reply to a dead main is kept for its revive", async () => {
 	const file = crash();
 	const s = await started();

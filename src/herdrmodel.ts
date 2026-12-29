@@ -1,4 +1,5 @@
-export type HerdrRun = (args: string[], timeoutMs?: number) => Promise<string>;
+import type { CoreClient } from "./sbcore/client.ts";
+export type HerdrRun = ((args: string[], timeoutMs?: number) => Promise<string>) & { core?: CoreClient; herdr?: HerdrRun };
 /** One request on Herdr's socket API; rejects with the error Herdr answered. */
 export type HerdrApi = (method: string, params: Record<string, unknown>) => Promise<void>;
 /** The same request, resolving with Herdr's `result`; a rejection is a HerdrError with Herdr's code (or timeout, socket_error, bad_frame). */

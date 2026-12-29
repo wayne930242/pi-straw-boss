@@ -14,13 +14,13 @@ const unit = (session: string, over: Partial<Seen> = {}): Seen => ({ session, na
 
 function world(seen: Seen[]) {
 	const w = {
-		t: 1_000_000_000, disk: "2.0.0", seen, red: false, trains: false, hold: false,
+		t: 1_000_000_000, disk: "2.0.0", seen, red: false, trains: false, hold: false, handed: new Map<string, string>(),
 		requests: [] as { session: string; note?: string; noteOnly?: true }[], typed: [] as string[], logs: [] as string[],
 		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), during: undefined as ((session: string) => void) | undefined, editors: new Map<string, "empty" | "text" | "unknown">(),
 		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
 	};
 	const make = (versionChanged = false) => createReloadPasses({
-		versionChanged, dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
+		successor: (id) => w.handed.get(id), versionChanged, dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
 		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), await Promise.resolve(), ask.noteOnly ? undefined : w.during?.(session), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
 		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => w.disk, every: () => () => {},
 	});
@@ -416,4 +416,15 @@ test("the pass spawns nothing of its own", async () => {
 		Object.assign(cp, real);
 		syncBuiltinESMExports();
 	}
+});
+
+test("--except of a main that handed its work over leaves out the main that has it now; --session follows nobody, and an id nobody knows is named", async () => {
+	const { w, passes, asked } = world([unit("heir"), unit("api")]);
+	w.handed.set("old1", "heir");
+	const { pass } = await passes.start({ starter: boss, except: ["old1", "gone"] });
+	await settle(passes);
+	assert.deepEqual([asked(), pass.excluded, pass.unmatched], [["api"], [{ session: "heir", name: "heir", why: "--except" }], ["gone"]]);
+	passes.cancel(pass.id);
+	const named = await passes.start({ starter: boss, sessions: ["old1"] });
+	assert.deepEqual([named.pass.targets, named.pass.unmatched], [[], ["old1"]]);
 });

@@ -5,12 +5,12 @@ import { localEndpoint } from "../endpoint.ts";
 import { HerdrError } from "../herdrmodel.ts";
 import { generation, type Feature, type Request, type Session } from "./protocol.ts";
 
-const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "detail", "input", "input.text", "input.bytes", "input.keys", "read"];
+const needs: Feature[] = ["list", "watch", "open", "end", "restore", "label", "input", "input.text", "input.bytes", "input.keys", "read"];
 export interface Listing { sessions: Session[]; pid: number; adopting: number; database?: boolean }
 /** A row missing from such a list proves nothing: a holder is silent, or core runs without its records. */
 export const partial = (l: Listing) => l.adopting > 0 || l.database === false;
 interface Reply extends Partial<Listing> {
-	error?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
+	error?: string; version?: string; generation?: number; features?: string[]; ok?: boolean; id?: string; text?: string[];
 	session?: Session; event?: string;
 }
 type Once = Request & (
@@ -18,10 +18,30 @@ type Once = Request & (
 	| { op: "open"; key: string; argv: string[]; cwd: string }
 	| { op: "restore" | "read" | "end"; id: string }
 	| { op: "label"; id: string; set: Record<string, string | null> }
-	| { op: "detail"; id: string; detail: unknown }
 	| { op: "input"; id: string } & ({ keys: string[] } | { text: string } | { bytes: string })
 );
 export type CoreClient = ReturnType<typeof coreClient>;
+
+// The broker and the pane router can have separate clients for the same socket.
+// Share only the timeout, never the rows (a pid may already have been reused).
+const gates = new Map<string, ReturnType<typeof gate>>();
+export const listGate = (home: string) => gates.get(home) ?? gates.set(home, gate()).get(home)!;
+function gate() {
+	let retryAt = 0, reads = 0;
+	function responsive() { retryAt = 0; reads++; }
+	async function optional(read: () => Promise<Listing>, now = () => performance.now()) {
+		if (now() < retryAt) return;
+		const before = reads;
+		try {
+			const list = await read();
+			if (reads === before) responsive();
+			return list;
+		} catch (e) {
+			if (e instanceof HerdrError && e.code === "timeout" && reads === before) retryAt = now() + 5000;
+		}
+	}
+	return { optional, responsive };
+}
 
 /** One connection per operation. Negotiate on that very connection: a different
  * version can take over the socket at any time. The watch acknowledgement is a list. */
@@ -32,8 +52,8 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 		const stop = () => { done = true; clearTimeout(timer); s.destroy(); };
 		const fail = (code: string, why: string) => {
 			if (done) return;
-			// The open line is written only after a compatible hello, on this connection.
-			stop(); failed(new HerdrError(q.op === "open" && !hello ? "not_sent" : code, `sbcore ${q.op}: ${code} ${why}`));
+			// Neither launch can be sent before a compatible hello on this connection.
+			stop(); failed(new HerdrError((q.op === "open" || q.op === "restore") && !hello ? "not_sent" : code, `sbcore ${q.op}: ${code} ${why}`));
 		};
 		const timer = setTimeout(() => fail("timeout", `no answer within ${ms} ms`), ms);
 		if (q.op === "watch") { s.unref(); timer.unref(); }
@@ -54,7 +74,7 @@ export function coreClient(home: string, socket = join(home, "core.sock")) {
 					if (q.op !== "hello") { s.write(JSON.stringify(q) + "\n"); continue; }
 				}
 				if (q.op === "read" && (!Array.isArray(r.text) || !r.text.every(line => typeof line === "string"))) return fail("bad_frame", "expected screen lines");
-				if (["label", "detail", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
+				if (["label", "input", "end"].includes(q.op) && r.ok !== true) return fail("bad_frame", "missing acknowledgement");
 				clearTimeout(timer);
 				if (q.op !== "watch") stop();
 				receive(r);

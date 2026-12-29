@@ -160,6 +160,7 @@ export interface ToolHost {
 	revive?(request: ReviveRequest): Promise<Revived>;
 	/** A message for a session that is no live one: when it names a dead main of this workspace, the message is kept for its revive and the hint returned (§4, missed deliveries). */
 	missed?(to: string, text: string): Promise<string | undefined>;
+	moving?(id: string): string | undefined;
 }
 
 export type { SlipEvent };
@@ -675,6 +676,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (named.length !== 1) throw new Error(`${named.length ? "Several sessions are named" : "No live session is named or has the id"} "${to}"`);
 			const target = named[0]!, shown = clean(target.name ?? target.id, 40);
 			if (ally) await refuseFinal(host, net, target);
+			const moving = host.moving?.(target.id);
+			if (moving) throw new Error(moving);
 			// A reply that tells a coordinator why its slip does not go names that slip (the event id), and settles that one alone for the run's tower_done (FWD-F004).
 			const answered = slipId === undefined ? undefined : host.forwardEvent?.(slipId);
 			if (slipId !== undefined && (!answered || answered.from !== target.id || !slipsInText(bodyOf(answered.text)).length)) throw new Error(`slip ${slipId.slice(0, 40)} is no car slip that ${shown} sent this run: give the [event id: …] of a call_tower (why=shared) with a car slip that ${shown} sent`);

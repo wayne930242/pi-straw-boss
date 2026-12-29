@@ -136,25 +136,22 @@ test("a tower service that ends counts a train among the sessions its base keeps
 	world.herdr.addTab("wA:t1c", "train 1106m", "wA:p10", "shell");
 	Object.assign(pane("wA:p10").tokens, { sb_role: "train", sb_train: "acme/2026-11-06-m", sb_opened_by: "sender-1" });
 	const s = await started();
-	const reply = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
-	await world.herdr.runFor("x")(["tab", "close", String(reply.tab)]);
-	world.herdr.emit("tab.closed", "tab_closed", { tab_id: reply.tab, workspace_id: "wA" });
-	await until(() => !readService(world.slot, "wA"), "the service to end");
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	assert.equal((await ask(s, { cmd: "close-tower", workspace: "wA" })).ok, true);
 	assert.equal(tokens().sb_tower_quit, "2", "the member and the train");
 });
 
-test("a tab closed in Herdr ends the service: the identity leaves, the marks go with sb_tower_quit, service.json goes, and the queue stays", async () => {
+test("close-tower ends the service: the identity leaves, the marks go with sb_tower_quit, service.json goes, and the queue stays", async () => {
 	world.herdr.addTab("wA:t1b", "mine", "wA:p9", "shell");
 	pane("wA:p9").tokens.sb_role = "member";
 	const s = await started();
-	const reply = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
 	const tower = world.client("sb-tower-wa")!;
 	const from = { id: "main-1", name: "docs-main" };
 	tower.incoming(from, { id: "m1", content: { text: "hello tower" } });
 	await until(() => readQueue(world.slot, "wA").length === 1, "the event queued");
-	await world.herdr.runFor("x")(["tab", "close", String(reply.tab)]);
-	world.herdr.emit("tab.closed", "tab_closed", { tab_id: reply.tab, workspace_id: "wA" });
-	await until(() => !readService(world.slot, "wA"), "the service to end");
+	assert.equal((await ask(s, { cmd: "close-tower", workspace: "wA" })).ok, true);
+	assert.equal(readService(world.slot, "wA"), undefined);
 	assert.equal(tower.connected, false);
 	assert.equal(tokens().tower, undefined);
 	assert.equal(tokens().sb_tower_quit, "1");
@@ -236,7 +233,7 @@ test("a Herdr restart that gave the tower tab other ids: it is found by the glyp
 	assert.equal(world.clients.filter((c) => c.sessionId === "sb-tower-wa" && c.connected).length, 1, "the old connection left");
 });
 
-test("a tab that is not back within the minute after a Herdr restart ends the service; within it, it is only looked for", async () => {
+test("a tab that is not back within the minute after a Herdr restart takes the pane, not the tower, of a workspace that keeps its label; within it, it is only looked for", async () => {
 	const s = await started({ towers: { recoverMs: 400, registerMs: 500, residentMs: 20, retryMs: [20] } });
 	const reply = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
 	await world.herdr.runFor("x")(["tab", "close", String(reply.tab)]);
@@ -245,7 +242,9 @@ test("a tab that is not back within the minute after a Herdr restart ends the se
 	await sleep(150);
 	assert.ok(readService(world.slot, "wA"), "still looked for");
 	assert.equal(world.client("sb-tower-wa")?.connected, true);
-	await until(() => !readService(world.slot, "wA"), "the service to end once the minute is over", 3000);
+	await until(() => readService(world.slot, "wA")?.pane === "", "the service to go on with no pane once the minute is over", 3000);
+	await until(() => tokens().tower === "sb-tower-wa" && world.clients.some((c) => c.sessionId === "sb-tower-wa" && c.connected), "the tower to stand");
+	assert.equal(tokens().sb_tower_quit, undefined, "no main is demoted");
 });
 
 test("Herdr not answering loses nothing", async () => {
@@ -625,11 +624,12 @@ test("B4R-F001: a failed pane list is unknown, not a lost tab: the service, the 
 	assert.equal(tokens().sb_tower_quit, undefined, "no sb_tower_quit: no main is demoted");
 	assert.equal(world.client("sb-tower-wa")?.connected, true);
 	assert.equal(pane(String(reply.pane)).tokens.sb_role, "tower");
-	// With the panes readable again and the tab really gone, the service ends.
+	// With the panes readable again and the tab really gone, the service goes on with no pane.
 	world.herdr.tabs = world.herdr.tabs.filter((t) => t.tab_id !== reply.tab);
 	world.herdr.panes = world.herdr.panes.filter((p) => p.tab_id !== reply.tab);
 	world.herdr.emit("pane.closed", "pane_closed", { pane_id: String(reply.pane), workspace_id: "wA" });
-	await until(() => !readService(world.slot, "wA"), "the service to end on a successful read");
+	await until(() => readService(world.slot, "wA")?.pane === "", "the pane to be given up on a successful read");
+	assert.equal(tokens().sb_tower_quit, undefined);
 });
 
 test("B4R-F002: a failed session list keeps the service waiting beside a live resident", async () => {

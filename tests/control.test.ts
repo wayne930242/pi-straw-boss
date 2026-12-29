@@ -477,6 +477,13 @@ test("one input per session at a time; a Herdr timeout is reported, not retried,
 	assert.deepEqual([(await input(refused.gui, "hi")).status, (await input(refused.gui, "hi")).body.error], [409, "agent_blocked"]);
 });
 
+test("a partial input tells the page the editor already has the text and does not retry", async () => {
+	const w = await setup({ fail: m => m === "agent.prompt" ? new HerdrError("partial_input", "not for the page") : undefined });
+	const r = await input(w.gui, "hi");
+	assert.deepEqual([r.status, r.body.error, w.typed().length], [409, "partial_input", 1]);
+	assert.match(r.body.reason!, /already in the editor/);
+});
+
 test("a pairing code is refused while remote access is off", async () => {
 	const { gui } = await setup();
 	const r = await send(gui, "remote/pair", {});

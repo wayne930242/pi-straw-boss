@@ -82,6 +82,21 @@ test("each guard in process refuses the ask with its reason, and nothing is queu
 	assert.deepEqual(await self.ask({ ...ask, armed: true }, { ...calm, monitors: 2 }), { accepted: true }, "--include-armed");
 });
 
+test("a move asks for a fresh idle check, never a reload, even with kept monitors", async () => {
+	const move = { pass: "move", movePid: process.pid, noteOnly: true, armed: false };
+	for (const [why, extra, opts] of [
+		["busy", { busy: true }, {}], ["busy", { queued: true }, {}], ["question", { dialog: true }, {}], ["question", { dialog: true, busy: true }, {}],
+		["editor", { editor: " " }, {}], ["editor", { editor: undefined }, {}], ["monitor", { monitors: 1 }, {}],
+		["loop", {}, { loops: true }], ["subagents", {}, { kids: 1 }], [undefined, {}, {}],
+	] as const) {
+		const w = world({ ...opts, keeps: true }), self = w.make();
+		w.kit.s.isMain = true;
+		assert.deepEqual(await self.ask(move, { ...calm, ...extra }), why ? { accepted: false, reason: why } : { accepted: true });
+		assert.equal((await self.ask({ ...move, movePid: 1 }, calm)).accepted, false);
+		assert.deepEqual(w.sent, []);
+	}
+});
+
 test("the session guard uses the pass deadline too, not the default deadline or the presence of any loop", async () => {
 	const w = world();
 	const self = createReloadSelf(w.kit, { subagents: async () => 0, loops: deadline => deadline === undefined || deadline >= w.w.t + 600_000 });

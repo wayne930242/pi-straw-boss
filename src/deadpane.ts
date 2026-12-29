@@ -3,6 +3,7 @@ import { type Pane, panes, type Session, workspaces } from "./herdr.ts";
 import { processReader, type ProcessSource } from "./terminal/herdr-processes.ts";
 import { ledgerPath, REVIVE_TOKEN } from "./revive.ts";
 import { readRecords } from "./roles.ts";
+import { keepWorkspace } from "./sbcore/view.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
 // A tower closes an agent pane whose pi is gone (docs/specs/2026-11-23-tower-close-panes.md §3). Whether it may is decided by one table here, as dead.ts decides a death: the callers gather the facts, and
@@ -116,10 +117,15 @@ export function createDeadPanes(env: DeadPaneEnv) {
 		 */
 		async close(query: string): Promise<ClosedPane> {
 			onWindows();
-			const { all, facts } = await look();
-			const f = facts(query), refused = await why(f);
-			if (refused) throw new Error(refused);
-			const p = f.pane!, alone = all.filter((x) => x.tab_id === p.tab_id).length === 1;
+			const check = async () => {
+				const { all, facts, workspace } = await look();
+				const f = facts(query), refused = await why(f);
+				if (refused) throw new Error(refused);
+				return { all, workspace, p: f.pane! };
+			};
+			let { all, workspace, p } = await check();
+			if (await keepWorkspace(run, { stateDir: env.stateDir }, workspace, p.pane_id).catch(() => false)) ({ all, p } = await check()); // opening the view took a moment
+			const alone = all.filter((x) => x.tab_id === p.tab_id).length === 1;
 			await terminal.closePane(p.pane_id);
 			if (alone) return { text: `Closed pane ${p.pane_id} (${paneWhat(p)}), whose pi was gone; it was the only pane of its tab, so its tab ${p.tab_id} closes with it.`, pane: p.pane_id, tab: p.tab_id };
 			return { text: `Closed pane ${p.pane_id} (${paneWhat(p)}), whose pi was gone; its tab ${p.tab_id} keeps its other panes.`, pane: p.pane_id };

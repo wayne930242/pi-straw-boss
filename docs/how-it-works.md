@@ -274,7 +274,7 @@ The sb server makes it the first time the head tower is needed (the boss's first
 <details>
 <summary>Details</summary>
 
-Closing its tab or workspace in Herdr, or `/boss head close`, ends the service as for a tower; the conversation, its memory, and its asks are kept, and the next message makes the workspace again and resumes. With `towerRuns` off there is no head tower, and every channel says so. Its state is `<state dir>/head/`: the service record, the queue, `boss-session.json`, `chapters.json`, `asks.json`, and `memory.json`.
+Closing its tab or workspace in Herdr, or `/boss head close`, ends the service (a tower's outlives its tab, the head's does not); the conversation, its memory, and its asks are kept, and the next message makes the workspace again and resumes. With `towerRuns` off there is no head tower, and every channel says so. Its state is `<state dir>/head/`: the service record, the queue, `boss-session.json`, `chapters.json`, `asks.json`, and `memory.json`.
 
 </details>
 
@@ -1787,7 +1787,7 @@ A main that dies (a crash, a kill, its pane or tab closed in Herdr) is brought b
 
 **Who acts.** The sb server's tower sweeps every workspace it serves once a minute. A main or train that is `dead` in two looks a minute apart, outside Herdr's recovery window, becomes one `main_died` notice on that workspace's queue, once per death (the session file's size and mtime when it was found); the notice names the main, its kind, its tab, its board line, how long ago its file moved, and its subagents by class. A main that dies within 10 minutes of a revive, or whose revive failed in the last 24 h, is listed and not raised. The run's brief lists the workspace's dead and quit mains under "Mains that ended without a close", a `tower_reply` to a dead main is kept for its revive and the run is told so, and `boss_open_main` for a sender whose own main died says that main can be revived. A pi tower has the same tool; it sweeps nothing.
 
-**A monitor that finishes after its main died.** The command of a `MonitorCreate` runs on when its pi dies, and pi-todo-monitor keeps the result for the next start of that session. So for each dead main or train the sweep asks pi-todo-monitor once a minute whether a finished monitor still owes it an `onDone` or `onSignal` wake. If one does, sb reopens the same session itself through the steps and refusals below, and the main gets the result once. Its handoff names the monitor and says that its monitors and loops were kept, so it does not start them again. The tower gets a `main_reopened` notice with nothing to decide. If the main cannot be reopened (it was revived twice in the last 24 h, it died within 10 minutes of its last revive, or the opener refuses or fails), the tower gets the `main_died` notice with the waiting result and the reason. A main that is live, wrapped, parked, closed on purpose, handed over or quit is not reopened, and neither is one whose monitor still runs or has no `onDone` and no `onSignal`. A runner that was lost counts after two looks a minute apart. A main whose pane or tab was closed in Herdr is not reopened either: a crash leaves the pane at its shell, so sb reopens a main only while that pane still stands, and leaves the rest to a run. This needs a pi-todo-monitor that can answer the question; with an older one every death is a run's decision.
+**A monitor that finishes after its main died.** The command of a `MonitorCreate` runs on when its pi dies, and pi-todo-monitor keeps the result for the next start of that session. So for each dead main or train the sweep asks pi-todo-monitor once a minute whether a finished monitor still owes it an `onDone` or `onSignal` wake. If one does, sb reopens the same session itself through the steps and refusals below, and the main gets the result once. Its handoff names the monitor and says that its monitors and loops were kept, so it does not start them again. The tower gets a `main_reopened` notice with nothing to decide. If the main cannot be reopened (it was revived twice in the last 24 h, it died within 10 minutes of its last revive, or the opener refuses or fails), the tower gets the `main_died` notice with the waiting result and the reason. The tower also hears, once per death, of a result that waits in a dead main sb may not revive at all (its state is `invalid`, for instance because its working folder is outside the workspace's checkout): the notice names the main, the result, the reason, and the `pi --session` command that opens it by hand, and the log gets a `main-result-waits` line. With no result waiting such a main is only listed. A subagent's file, or a session file that is gone, raises nothing. A main that is live, wrapped, parked, closed on purpose, handed over or quit is not reopened, and neither is one whose monitor still runs or has no `onDone` and no `onSignal`. A runner that was lost counts after two looks a minute apart. A main whose pane or tab was closed in Herdr is not reopened either: a crash leaves the pane at its shell, so sb reopens a main only while that pane still stands, and leaves the rest to a run. This needs a pi-todo-monitor that can answer the question; with an older one every death is a run's decision.
 
 **`boss_revive_main {action, session, reason}`.** `list` shows the mains and trains of the workspace that have a role record, with their state; `revive` takes the session's id, an id prefix of 8 or more characters, or its name, and one line of reason. A local run and a pi tower have it; an ally run and the head tower do not. It refuses, with the reason and with nothing opened:
 
@@ -1835,7 +1835,7 @@ It also quotes, in order, the boss's messages since the last normal answer whose
 The old main keeps the request it is still working on, including a request to hand over, and never forwards a request the boss stopped with Esc.
 If a turn fails after the first prompt goes out, the old main forwards the unanswered words once before closing.
 It stays open if a message has no text to forward or if the broker cannot confirm delivery.
-Before writing the file, the old main calls `boss_handover` with `reason` alone: sb opens nothing and lists the unfinished tickets to hand off with `team_work handoff`. A todo is bound to a ticket only by a non-empty string in `metadata.ticket`; optional `metadata.ticketSource` names the tracker. The subject is ignored. Without a registered `team_work` tool, sb omits both handoff reminders and the integrator’s instruction to close a work order. `boss_fork` gives the same reminder for the tasks it moved. sb does not post to the tracker.
+Before writing the file, the old main calls `boss_handover` with `reason` alone: sb opens nothing yet and lists the unfinished tickets for the handoff file. The successor is the same owner, so no tracker post is needed; `team_work handoff` is for another user or machine. A todo is bound to a ticket only by a non-empty string in `metadata.ticket`; optional `metadata.ticketSource` names the tracker. The subject is ignored. Without a registered `team_work` tool, sb omits both handoff reminders and the integrator’s instruction to close a work order. `boss_fork` gives the same reminder for the tasks it moved. sb does not post to the tracker.
 When the main saves a todo list beside the handoff (`handoff.md` → `handoff.todos.json`), the prompt says to import it first. This keeps task ids, dependencies and evidence, including completed tasks; only deleted tasks are left out.
 Until it imports, sb's guard `sb-carry` refuses a new todo (a `create` or a flow's import) and names both imports: the file, and `todo {action: "import", session: <old session file>}`, which the first prompt names too, as the fallback, or alone when the old main could not write the list. Updates and deletes pass. The import ends the carry; with none it lapses after 30 minutes, with one line. A rotation's new session owes the same carry. A main that handed over writes its capacity file with no open work, and from the moment its successor's id is known sb marks that successor as its heir (`pool/heirs/<old id>.json`) until its role record says `handedOver`.
 
@@ -1852,7 +1852,7 @@ Use `boss_rotate` when a main needs a fresh context in the same pi process, pane
 The new session keeps the main's name, kind and topic; `boss_handover` opens a successor in a separate tab instead.
 An ordinary `/new`, `/resume` or `/fork` switches sessions without handing over running work; a successful live rotation can give verified work to the successor.
 
-Call `boss_rotate` with `reason` alone first: sb starts nothing and lists unfinished tickets for `team_work handoff` when that tool is available.
+Call `boss_rotate` with `reason` alone first: sb starts nothing yet and lists the unfinished tickets for the handoff when `team_work` is available.
 If a bound ticket has not been shown to the source session, sb refuses to schedule the rotation and shows the list.
 Then pass `reason` (one line, up to 200 characters) with either `brief` or an existing regular `handoff` file, never both.
 The `brief` has two nonempty fields: `plan` (up to 2,000 characters for the agreed plan, decisions and limits) and `next` (up to 500 characters for one next step pointing to its todo number).
@@ -2358,6 +2358,45 @@ So a subagent is grouped under the session that launched it wherever it runs, an
 The listings (`pane list`, `workspace list`, `tab list --workspace`) are requests on Herdr's socket (`pane.list`, `workspace.list`, `tab.list`), not spawned `herdr` commands; the reply is the same as the CLI's, so every reader is the same. Every write (`report-metadata`, `tab create`, `agent start`, closing, and the rest) still runs the CLI. A listing that fails rejects with Herdr's own error, and nothing falls back to the CLI. A request that only reads (the listings, `pane.current`, `pane.get`, `pane.read`, `pane.process_info`, `pane.layout`, `session.snapshot`) and times out or whose connection closes before an answer is asked once more after 250 ms; a request that changes something is sent once. The dashboard and the browser view read the panes and workspaces together from one `session.snapshot`. The browser view's poll (every 2 s while a page listens) stays a poll: its net also holds what only the session files and intercom know (what a unit waits on, its queue, its dialogs), which no Herdr event tells.
 
 ## The subagent host
+
+**Core trial (off by default).** `/boss core on` and `/boss core off` choose the host for new mains in the current project, including handovers from its linked worktrees.
+`core.newAgents` sets the default (`"herdr"` or `"core"`); `core.exceptProjects` lists the main checkout paths that use the other host.
+`/boss core on all` and `/boss core off all` set the default and clear the exceptions.
+For a new main in core, sb reserves an id before launch and sends the program, workspace and tokens to `sbcore` in one `open`.
+The main's workers run their launch scripts in the same group and tab, with `on_loss: "tell"`; core does not restart a worker.
+Trains, towers, tower runs and standing panes stay in Herdr.
+Only a request known not to have left sb can fall back to Herdr, and only for a new main.
+A main keeps its host across a park or revive.
+Core restores a crashed main from its resume command; if core stops retrying, `boss_revive_main` requests `restore` in place.
+After an automatic restart the tower hears once, and a main interrupted mid-turn gets one reminder after it takes its role back.
+When the tower requested the restore, a delivered handoff takes the place of that reminder.
+If delivery fails, the main gets its own reminder.
+A main that stopped before its first message has no conversation to resume.
+
+The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
+A main in core holds no Herdr workspace open, and Herdr closes one with its last pane. So parking and the tower's idle close count Herdr's own panes. Before a main, a tower closed by hand or a dead agent pane takes the last one, sb opens the view of a main that core still runs there (`src/sbcore/view.ts`, `holdsOpen`, `keepWorkspace`).
+The core row keeps the viewing terminal id so a sweep or a request to show it can renew a lost mark without mistaking a reused pane id for the old view.
+Closing the tab does not end the main, and only `/boss core show` brings the view back.
+`/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.
+`/boss core off` leaves existing agents alone.
+
+`/boss core move [id]` moves a running main between Herdr and core without changing the project setting.
+The sb server checks the main's own editor, queue, open questions, child agents, monitors and loops, including those that survive a reload.
+Under the conversation's revive lock it verifies the file and process against the broker and both hosts, then records `moving` in the role record.
+It sends SIGTERM to a Herdr pi or `end` to core, then waits for the process, broker entry and old pane’s claim on the file to disappear.
+If the first 15-second check does not confirm shutdown, the server keeps `moving` and checks again later.
+It records the new pane before launching pi on the original file and checks that the same conversation joined as main.
+A successful move does not count as a revive.
+Only the old Herdr terminal with a lone shell in an unsplit tab is closed.
+
+After a restart the server checks for a pending launch before trying the original host again.
+An uncertain launch never authorizes a second copy.
+The server starts no new copy after 4 minutes and the usual death check resumes after 5 minutes.
+It logs each attempt and queues one notice for the workspace’s tower if the move ends without a confirmed main.
+A receipt in `core-notices/` identifies a core row that must be ended again if power loss undoes `end` after the move to Herdr.
+In the other direction, a pi restored in Herdr quits before joining if its role record names a running copy of the same conversation on a complete core list.
+While core cannot answer or is still bringing its row back, that pi waits up to one minute before it joins.
+A workspace without a tower on the sb server refuses the move, because nobody else would hear of a failure.
 
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
 
@@ -4761,11 +4800,13 @@ A `roles/` record becomes a service only when its pane is in the recorded tab an
 
 #### When a tower ends
 
-Closing the tower's tab (or the pane, or the workspace) in Herdr, or `close-tower`, ends the service (the server's own close of an idle standing pane does not: [When the pane closes](#when-the-pane-closes)): the identity leaves, the tokens go with `sb_tower_quit=<members it left>` as a quitting tower writes it, and `service.json` is deleted; the queue stays. Herdr can reuse a workspace ID. When a new tower opens there, it cannot see or take events last written more than 24 hours before it opened. The local owner can preview and quarantine those files even while the tower is closed, and restore parked copies in the original folder after reopening. Restarting the same service does not apply this cutoff. A pane or tab list that Herdr fails to answer is unknown, not a tab that is gone: the service stays and nothing is demoted. A server that stops or restarts only releases its identities: tokens and files stay, and the guard counts a tower identity of its own slot as live while that slot's `server.json` has a fresh `restarting` that began less than 30 s ago.
+`close-tower` (the page's **Quit tower**) ends the service, and so does closing its workspace in Herdr: the identity leaves, the tokens go with `sb_tower_quit=<members it left>` as a quitting tower writes it, and `service.json` is deleted; the queue stays. Herdr can reuse a workspace ID. When a new tower opens there, it cannot see or take events last written more than 24 hours before it opened. The local owner can preview and quarantine those files even while the tower is closed, and restore parked copies in the original folder after reopening. Restarting the same service does not apply this cutoff. A pane or tab list that Herdr fails to answer is unknown, not a tab that is gone: the service stays and nothing is demoted. A server that stops or restarts only releases its identities: tokens and files stay, and the guard counts a tower identity of its own slot as live while that slot's `server.json` has a fresh `restarting` that began less than 30 s ago.
+
+**A lost tab ends no tower.** When the tower's tab or pane is gone and its workspace stands (its shell died, or somebody closed it in Herdr), the service goes on with no pane, as after the server's own close of an idle one ([When the pane closes](#when-the-pane-closes)), and the workspace's mains stay mains: `tower-untabbed` in the log. The next event, a teammate's message, a card or an `ensure-tower` opens the tab again. A tower held for what ran in that pane (a program of the boss's, his own pi, a nested shell) is held no longer, so the events that waited there open it at once; a hold for another reason, such as a crash loop, stays. A tab lost within a minute of being made waits a minute before an event, a teammate's message or a card makes it again (`againIn=60`), and what came in that minute opens it at its end; an `ensure-tower` does not wait. A pane list read before the service's pane changed (an idle close under way) decides nothing: the next look asks again. **Quit tower** wins over all of this: a tab being made for a tower that is quit meanwhile is closed again, and an `ensure-tower` that began before it fails. One that comes after it, even while the tower is still closing, waits for the end and opens a new tower.
 
 #### A Herdr restart
 
-A new Herdr server has no tokens. The server finds each tower tab again by the recorded pane and tab, else (for a minute after the takeover or the server's start) by a tab labelled with the glyph that has one pane in the workspace, writes the marks again, and registers the identity again when the pane changed. A tab not back within that minute ends its service. **The ids prove nothing.**
+A new Herdr server has no tokens. The server finds each tower tab again by the recorded pane and tab, else (for a minute after the takeover or the server's start) by a tab labelled with the glyph that has one pane in the workspace, writes the marks again, and registers the identity again when the pane changed. An `ensure-tower` in that minute follows the restored tab too; when the tab is not back yet it answers with the tower and no pane, and makes no second tab, also in a workspace that was renamed meanwhile. Somebody who asks to see the tower then (`/boss tower`) reads that its tab is being restored and to ask again in a moment. A tab not back within that minute is a lost tab of a workspace that still carries the label the service recorded, so its tower goes on with no pane; under another label the service ends. **The ids prove nothing.**
 
 <details>
 <summary>Details</summary>
@@ -4778,13 +4819,13 @@ Each act that rests on the proof (a typing, the marks, a run's start, and the st
 
 A proof made for a pane the server made a moment ago takes the terminal of the first listing that shows it; where Herdr lists no terminal ids the proof is the glyph's alone. A run that began before the change ends as `herdr-restart` without having started pi, and its pane is not marked fresh. A pane in any other tab is a stranger's: for a minute after the restart the glyph tab is looked for under other ids and followed if it is there; else the service ends as a quit tower's does (`tower-closed`, the queue kept), and the stranger's workspace and pane are not touched, not even to clear a mark.
 
-A tab that is gone from a service not seated on this Herdr ends it the same way unless the workspace under the recorded id still carries the label the service made: otherwise the workspace gets no `sb_tower_quit` (RVSEAT6-F006). A pane or tab Herdr does not list yet proves nothing either way and is waited for. A tab the boss renames away from the glyph cannot be proven after a restart.
+A tab that is gone from a service not seated on this Herdr ends it the same way unless the workspace under the recorded id still carries the label the service made, and then it goes on with no pane; an ended one leaves that workspace no `sb_tower_quit` (RVSEAT6-F006). A pane or tab Herdr does not list yet proves nothing either way and is waited for. A tab the boss renames away from the glyph cannot be proven after a restart.
 
 </details>
 
 #### Resident towers
 
-A live resident tower (an older pi holding the `tower` token) keeps its workspace: the service waits and registers only once that session leaves (and ends if it closed its tab). A resident tower of this build, started by an older session or brought back by a Herdr restore, asks `ensure-tower` for its own pane at its start, quits once the server has written the token, and leaves the pane as the standing pane; a server that cannot take it leaves it resident, with a notice.
+A live resident tower (an older pi holding the `tower` token) keeps its workspace: the service waits, an `ensure-tower` answers with that session, and the service registers only once it leaves (and ends if it closed its tab, though not before the minute after a restart is over; a holder that only a failed read left possible ends nothing, and a service whose own tab was lost while it waited goes on with no pane). A resident tower of this build, started by an older session or brought back by a Herdr restore, asks `ensure-tower` for its own pane at its start, quits once the server has written the token, and leaves the pane as the standing pane; a server that cannot take it leaves it resident, with a notice.
 
 <details>
 <summary>Details</summary>
