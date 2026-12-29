@@ -275,11 +275,11 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		if (write(tally, count)) heading.append(tally); // put in again: a theme draws its ring anew
 		more.hidden = !rest;
 		write(more, rest);
-		more.setAttribute("aria-expanded", String(all));
+		put(more, "aria-expanded", String(all));
 		// ＋ opens an agent in the project on the page, else in the first one; a project of another computer opens none here, and with no project at all it asks for a folder.
 		const on = net.bases.find((b) => !b.box && (b.tabs.some((t) => t.units.some((u) => u.key === here || u.subs.some((s) => s.key === here))) || b.tower?.key === here || net.plain?.some((p) => p.id === here && p.ws === b.id))) ?? net.bases.find((b) => !b.box);
 		opener(add, on);
-		add.setAttribute("aria-label", on ? m.ade_new_in({ name: on.label }) : m.ade_pick_folder());
+		put(add, "aria-label", on ? m.ade_new_in({ name: on.label }) : m.ade_pick_folder());
 		add.title = add.getAttribute("aria-label")!;
 		reveal();
 		if (drawn) {
@@ -292,6 +292,8 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		if (e.key === "Escape" && box.value) (e.preventDefault(), (box.value = ""), redraw(true));
 		if (e.key === "Enter" && !e.isComposing) [...el.querySelectorAll<HTMLElement>(".ade-row:not(.leaving) .ade-go")].find((g) => g.hasAttribute("data-route"))?.click();
 	});
+	// Enter held down on a cross goes on in the row that has the focus by then: it would open that one.
+	el.addEventListener("keydown", (e) => e.repeat && e.key === "Enter" && e.preventDefault());
 	more.onclick = () => ((all = !all), redraw(true));
 	const catchUp = () => void (stale && !held() && redraw());
 	el.addEventListener("pointerenter", () => (under = true));
@@ -309,10 +311,10 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 			[seen, net, here] = [next, left(next), at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.
 			[box.placeholder, settings.textContent] = [m.ade_search(), m.settings()];
-			box.setAttribute("aria-label", m.ade_search());
-			el.setAttribute("aria-label", m.ade_list());
+			put(box, "aria-label", m.ade_search());
+			put(el, "aria-label", m.ade_list());
 			[title.textContent, quiet.textContent] = [m.ade_needs(), m.ade_needs_none()];
-			needs.setAttribute("aria-label", m.ade_needs());
+			put(needs, "aria-label", m.ade_needs());
 			if (el.hidden) under = false; // hidden from under the pointer, which never left
 			attend(unitsOf(net).map((r) => r.unit), here, now());
 			redraw();

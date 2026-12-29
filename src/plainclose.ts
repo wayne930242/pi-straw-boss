@@ -16,7 +16,7 @@ type Stay = { id: string; error: "running" | "unread" | "last" | "gone" | "faile
 const WHY: Record<Stay["error"], string> = { running: "Something is running there.", unread: "What runs there could not be read.", last: "It is the last pane of its project.", gone: "That terminal is not open here any more, or it is not a plain one now.", failed: "Herdr did not close it." };
 
 export function createPlainClose({ call, get, read = readTtys, now = Date.now, note }: { call: HerdrCall; /** The pane behind a page's id. */ get(id: string): PlainRef | undefined; read?(shells: number[]): Promise<TtyReading | undefined>; now?(): number; note?(event: string, facts: Record<string, number>): void }) {
-	/** Each terminal's shell, by Herdr's terminal id; 0 where Herdr knows none. */
+	/** Each terminal's shell, by Herdr's terminal id; one Herdr cannot name is asked for again. */
 	const shells = new Map<string, number>();
 	let idle = new Set<string>(), at = -Infinity, looking = false, queue: Promise<unknown> = Promise.resolve();
 	const shellOf = async (pane: string) => {
@@ -56,8 +56,8 @@ export function createPlainClose({ call, get, read = readTtys, now = Date.now, n
 				const here = refs.flatMap(({ pane, terminal }) => (terminal ? [{ pane, terminal }] : [])), kept = new Set(here.map((r) => r.terminal));
 				for (const terminal of shells.keys()) if (!kept.has(terminal)) shells.delete(terminal);
 				const fresh = here.filter((r) => !shells.has(r.terminal));
-				for (let i = 0; i < fresh.length; i += AT_ONCE) await Promise.all(fresh.slice(i, i + AT_ONCE).map(async (r) => shellOf(r.pane).then((pid) => shells.set(r.terminal, pid), () => {})));
-				const known = here.flatMap(({ terminal }) => (shells.get(terminal) ? [{ terminal, pid: shells.get(terminal)! }] : []));
+				for (let i = 0; i < fresh.length; i += AT_ONCE) await Promise.all(fresh.slice(i, i + AT_ONCE).map(async (r) => shellOf(r.pane).then((pid) => void (pid && shells.set(r.terminal, pid)), () => {})));
+				const known = here.flatMap(({ terminal }) => ((pid) => (pid ? [{ terminal, pid }] : []))(shells.get(terminal)));
 				const seen = known.length ? await read(known.map((r) => r.pid)) : undefined;
 				idle = new Set(known.filter((r) => runningOn(r.pid, seen) === undefined).map((r) => r.terminal));
 				at = now();

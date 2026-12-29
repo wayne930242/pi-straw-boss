@@ -82,7 +82,7 @@ test("plain terminals, projects and the folds", () => {
 	assert.deepEqual(actsOf(net, label, () => undefined), [], "a project's label in the fold is no row");
 });
 
-test("關閉 is the last act of an idle terminal, 關閉空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", () => {
+test("關閉 is the last act of an idle terminal, 關閉 N 個空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", () => {
 	const all = plains("harbor", 3), net = (...idle: number[]) => known({ bases: [base("harbor", [unit("billing")])], plain: all.map((p, i): PlainPane => (idle.includes(i) ? { ...p, idle: true } : p)) });
 	assert.deepEqual(offered(net(1), "shell 1"), ["open", "copy", "shut"]);
 	assert.deepEqual(offered(net(1), "shell 0"), ["open", "copy"]);

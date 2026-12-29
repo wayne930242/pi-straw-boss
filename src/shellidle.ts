@@ -2,7 +2,9 @@ import { execFileExe } from "./exe.mjs";
 
 // Whether a terminal's shell sits at its prompt with nothing else running (docs/specs/2026-12-24-ade.md §4, "Closing an idle terminal"). It decides what a page may close with one press, so whatever cannot be read, or is not known, counts as running.
 // Idle is all of: no other process has the terminal, in front, in the background, stopped or disowned, but for the prompt's own helpers; the pid is a shell by name (`exec vim` keeps the pid); the shell's group is the one in front;
-// and its line editor is on, which it is not while the shell itself works (`while :; do …`, `read x`). A text typed and not sent looks idle. A program that made a session of its own has no terminal: it is not seen, and closing does not touch it.
+// and its line editor is on: it takes each key itself and writes it itself. It does not while the shell works (`while :; do …`, `read x`), nor while a sourced script asks for one key (`read -k`, `read -n1`), which leaves the terminal's echo on.
+// Seen as idle all the same: a text typed and not sent; a question asked with the line editor itself (`select`, `vared`, `read -e`, `read -sk1`); on a terminal with gitstatusd, a zsh job let go that has no program under it now.
+// A program that made a session of its own has no terminal: it is not seen, and closing does not touch it, unless the shell holds that session's terminal (`zpty`).
 
 /** One process that has a terminal, by the terminal's device number. */
 export interface Proc { tty: number; pid: number; ppid: number; pgid: number; /** The group in front on its terminal. */ tpgid: number; name: string }
@@ -16,8 +18,9 @@ export function runningOn(shell: number | undefined, reading: TtyReading | undef
 	const me = reading?.procs.find((p) => p.pid === shell);
 	if (!me) return "";
 	const groups = Map.groupBy(reading!.procs.filter((p) => p.tty === me.tty && p !== me), (p) => p.pgid);
-	// A prompt such as Powerlevel10k keeps gitstatusd and a few copies of its shell on every terminal, let go by the shell: a group of nothing else, that hangs on init and not on the shell, is its helper.
-	const helper = (group: Proc[]) => group.every((p) => (p.name === me.name || p.name.startsWith("gitstatusd")) && (p.ppid === 1 || group.some((q) => q.pid === p.ppid)));
+	// A prompt such as Powerlevel10k keeps gitstatusd and a few copies of its shell on every terminal, let go by the shell: a group of nothing else, that hangs on init and not on the shell, is its helper. Without gitstatusd there is no such prompt, and a copy of the shell is a job let go.
+	const status = (p: Proc) => p.name.startsWith("gitstatusd"), prompt = [...groups.values()].flat().some(status);
+	const helper = (group: Proc[]) => prompt && group.every((p) => (p.name === me.name || status(p)) && (p.ppid === 1 || group.some((q) => q.pid === p.ppid)));
 	const busy = [...groups.values()].filter((g) => !helper(g)).flat();
 	if (busy.length) return (busy.find((p) => p.pid === me.tpgid) ?? busy.find((p) => !SHELLS.has(p.name)) ?? busy[0]!).name;
 	return SHELLS.has(me.name) && me.tpgid === me.pgid && reading!.raw.has(me.tty) ? undefined : me.name;
@@ -58,7 +61,7 @@ sub raw {
 	my $path = $mac ? sprintf('/dev/ttys%03d', $tty & 0xffffff) : '/dev/pts/' . ($tty & 0xff | $tty >> 12 & 0xfff00);
 	sysopen(my $dev, $path, O_RDONLY | O_NOCTTY | O_NONBLOCK) or return 0;
 	my $set = POSIX::Termios->new;
-	return (stat $dev)[6] == $tty && $set->getattr(fileno $dev) && !($set->getlflag & POSIX::ICANON);
+	return (stat $dev)[6] == $tty && $set->getattr(fileno $dev) && !($set->getlflag & (POSIX::ICANON | POSIX::ECHO));
 }
 my %tty = map { $_->[0] => 1 } grep { $shell{$_->[1]} && $_->[0] > 0 } procs();
 my @raw = grep { raw($_) } keys %tty;
