@@ -29,8 +29,19 @@ const kept = {
 	read: (slot: string) => { try { return JSON.parse(String(kept.at((s) => s.getItem(slot)))) as { base?: RuleView; now: Values } | null; } catch { return null; } },
 };
 const slotOf = (id?: string) => `sb-rules:${id ?? "new"}`;
-/** Whether he left something unsaved of this entry, or of the one he was adding. */
-export const begun = (id?: string) => Boolean(kept.read(slotOf(id))?.now);
+const keep = (slot: string, left?: { base?: RuleView; now: Values }) => void kept.at((s) => (left ? s.setItem(slot, JSON.stringify(left)) : s.removeItem(slot)));
+const NAMES: Record<Field, () => string> = { means: m.ru_means, scope: m.tb_scope, end: m.ru_end, except: m.ru_except };
+/** What he changed of an entry and did not save, a field's name and his words each: it stays when the entry ends, until he lets it go. */
+export function leftOf(id: string, view: RulesView, now: number): [name: string, words: string][] {
+	const { base, now: his } = kept.read(slotOf(id)) ?? {};
+	if (!base || !his) return [];
+	const words: Record<Field, () => string> = {
+		means: () => his.means, scope: () => listed(his.scope.map((k) => view.scopes.find((s) => s.key === k)?.label ?? k)) || m.tb_every(), except: () => listed(his.except.map(oneLine).filter(Boolean)) || m.ru_except_none(),
+		end: () => (his.end.mode === "day" && !his.end.day ? m.ru_end_day() : endWords(his.end.mode === "day" ? { at: endOfDay(his.end.day) } : { word: true }, now)),
+	};
+	return FIELDS.filter((x) => part(his, x) !== part(valuesOf(base), x)).map((x) => [NAMES[x](), words[x]()]);
+}
+export const letGo = (id: string) => keep(slotOf(id));
 
 export interface FormDeps { rule?: RuleView; view: RulesView; now(): number; /** Its button, and whether it holds something, may have changed. */ changed(): void }
 export function mountForm({ rule, view, now, changed }: FormDeps) {
@@ -41,7 +52,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 	const touched = () => adding ? Boolean(oneLine(f.means)) || JSON.stringify(f) !== JSON.stringify(valuesOf()) : FIELDS.some((x) => part(f, x) !== part(start, x));
 	/** Something he did: it is kept, and the button may say otherwise now. */
 	const touch = () => {
-		kept.at((s) => (touched() ? s.setItem(slot, JSON.stringify({ base, now: f })) : s.removeItem(slot)));
+		keep(slot, touched() ? { base, now: f } : undefined);
 		changed();
 	};
 	const tally = () => ((n) => ((count.textContent = `${n}/${LINE}`), count.toggleAttribute("data-over", n > LINE)))([...oneLine(f.means)].length);
@@ -115,7 +126,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		return hc("section", "ru-ask", h("header", null, pill, h("small", null, m.ru_unsaved())), h("h3", null, m.ru_both()), h("p", null, [change && how(change), m.ru_which()].filter(Boolean).join(" ")),
 			...[...asks].map(([x, a]) => {
 				const choose = (which: Ask["pick"]) => () => ((a.pick = which), put(x, which === "mine" ? a.mine : valuesOf(base)), touch());
-				return h("div", { role: "radiogroup", "aria-label": { means: m.ru_means, scope: m.tb_scope, end: m.ru_end, except: m.ru_except }[x]() }, asks.size > 1 && h("small", null, { means: m.ru_means, scope: m.tb_scope, end: m.ru_end, except: m.ru_except }[x]()),
+				return h("div", { role: "radiogroup", "aria-label": NAMES[x]() }, asks.size > 1 && h("small", null, NAMES[x]()),
 					pick("radio", `ask-${x}`, wordsOf(x, a.mine), a.pick === "mine", choose("mine"), m.ru_mine(), `ask-${x}:mine`), pick("radio", `ask-${x}`, wordsOf(x, valuesOf(base)), a.pick === "theirs", choose("theirs"), m.ru_theirs(), `ask-${x}:theirs`));
 			}));
 	}
@@ -155,8 +166,21 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 			const all: Required<RuleEdit> = { means: oneLine(f.means), scope: f.scope, except: f.except.map(oneLine).filter(Boolean), end: endValue(f) };
 			return { rev: base.rev, ...Object.fromEntries(FIELDS.filter((x) => part(f, x) !== part(start, x)).map((x) => [x, all[x]])) };
 		},
-		/** Whether the entry says now what he asked for: a save whose answer was lost. */
-		done: (r: RuleView) => FIELDS.every((x) => part(f, x) === part(start, x) || part(f, x) === part(valuesOf(r), x)),
+		/** What a save takes along: whether he has written on since, and whether an entry says what was sent (a save whose answer was lost). */
+		mark() {
+			const [sent, from] = [structuredClone(f), start];
+			return { same: () => JSON.stringify(sent) === JSON.stringify(f), done: (r: RuleView) => FIELDS.every((x) => part(sent, x) === part(from, x) || part(sent, x) === part(valuesOf(r), x)) };
+		},
+		/** It was saved while he wrote on: his words now stand against the entry as it came back. The line he writes in is left alone. */
+		rebase(r: RuleView) {
+			const theirs = valuesOf(r), old = FIELDS.filter((x) => part(f, x) === part(start, x) && part(theirs, x) !== part(f, x));
+			for (const x of old) put(x, theirs);
+			[base, start, asks] = [r, theirs, new Map()];
+			touch();
+			if (old.length) build();
+		},
+		/** The entry he added is there, and he wrote on: that goes on as a change to it. */
+		moveTo: (r: RuleView) => (keep(slotOf(r.id), { base: r, now: f }), keep(slot)),
 		/** The entry changed elsewhere: what is there now becomes what his changes stand against. False when it has ended, and takes no change. */
 		merge(r: RuleView, c?: RuleChange): boolean {
 			if (!live(r)) return false;
@@ -173,7 +197,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 			return true;
 		},
 		asking: () => asks.size > 0,
-		drop: () => void kept.at((s) => s.removeItem(slot)),
+		drop: () => keep(slot),
 	};
 }
 export type Form = ReturnType<typeof mountForm>;

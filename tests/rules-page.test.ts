@@ -476,8 +476,93 @@ test("what he wrote outlives a refusal, a lost answer, the page and an entry tha
 	assert.equal(line(w).value, "Mine", "kept in the tab");
 	w.server.answer("rules/R12/lift", { rev: 1 });
 	await w.press(m.ru_save());
-	assert.equal(w.text(".ru-note"), m.ru_over({ text: "Mine" }));
 	assert.equal(w.all(".ru-form").length, 0);
+	assert.match(w.text(".ru-note"), says(m.ru_over()));
+	assert.match(w.text(".ru-note"), /Mine/);
+	await w.read("R14");
+	assert.equal(w.all(".ru-note").length, 0);
+	await w.read("R12");
+	assert.match(w.text(".ru-note"), /Mine/, "it stays until he lets it go");
+	await w.press(m.ru_over_drop());
+	assert.equal(w.all(".ru-note").length, 0);
+});
+test("an entry that ended while he changed it shows every field he changed, not the line he left alone", async (t) => {
+	const w = await world(t), means = w.rule("R12").means;
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	w.part(".ru-plus").click();
+	w.part('[data-focus="except:3"]').type("My own exception");
+	w.server.answer("rules/R12/lift", { rev: 1 });
+	await w.press(m.ru_save());
+	assert.match(w.text(".ru-note"), /My own exception/);
+	assert.doesNotMatch(w.text(".ru-note"), says(means));
+});
+/** The answer to the next act waits until it is let go. */
+const slow = (w: Awaited<ReturnType<typeof world>>) => {
+	const real = w.server.answer.bind(w.server);
+	return (then: () => void) => void (w.it.reply = (c) => { if (!c.body) return undefined; const got = real(c.path, c.body); then(); w.it.reply = undefined; return got; });
+};
+test("what he types while a save is under way stays in the open form, on the entry as it came back", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	slow(w)(() => line(w).type("Mine and more"));
+	await w.press(m.ru_save());
+	assert.deepEqual([w.rule("R12").means, line(w).value, w.text(".ru-note")], ["Mine", "Mine and more", m.ru_saved_on()]);
+	await w.press(m.ru_save());
+	assert.deepEqual(w.acts().at(-1)!.body, { rev: w.rule("R12").rev - 1, means: "Mine and more" });
+	assert.equal(w.all(".ru-form").length, 0);
+});
+test("what he types while a new one is being added goes on as a change to it: there is one entry", async (t) => {
+	const w = await world(t), n = w.server.view.rules.length;
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	slow(w)(() => line(w).type("Mine and more"));
+	await w.press(m.ru_add_go());
+	assert.equal(line(w).value, "Mine and more");
+	await w.press(m.ru_save());
+	assert.deepEqual([w.server.view.rules.length, w.acts().map((c) => c.path.split("/").length), w.acts().at(-1)!.body!.means], [n + 1, [1, 3], "Mine and more"]);
+});
+test("a lost save that did arrive is told as done, though he has typed on", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	w.it.reply = (c) => ((c.body && w.server.answer(c.path, c.body)), null);
+	await w.press(m.ru_save());
+	line(w).type("Mine and more");
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.deepEqual([w.text(".ru-note"), line(w).value], [m.ru_saved_on(), "Mine and more"]);
+});
+test("a lost add says that it may still come, and does not ask for a second press", async (t) => {
+	const w = await world(t);
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	w.it.reply = () => null;
+	await w.press(m.ru_add_go());
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.equal(w.text(".ru-note"), m.ru_not_added());
+	assert.equal(line(w).value, "Mine");
+});
+for (const width of ["wide", "phone"] as const) test(`a result is told on its own entry; elsewhere the list names it (${width})`, async (t) => {
+	const w = await world(t, { width }), means = w.rule("R12").means;
+	await w.read("R12");
+	w.it.reply = () => null;
+	await w.press(m.ru_lift());
+	if (width === "phone") await w.press(m.ru_all());
+	else await w.read("R14");
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.equal(w.all(".ru-note").length, 0);
+	const line = m.ru_of({ means, text: m.ru_not_done() });
+	assert.ok(w.buttons().includes(line), w.buttons().join(" | "));
+	await w.press(line);
+	assert.equal(w.text(".ru-top h2"), means);
+	assert.equal(w.text(".ru-note"), m.ru_not_done());
+	assert.equal(w.buttons().includes(line), false);
 });
 test("取消 drops what he wrote, and nothing is sent", async (t) => {
 	const w = await world(t);

@@ -5,7 +5,7 @@ import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { type Answer, get, post } from "./post.ts";
 import { fold, psheet } from "./psheet.ts";
-import { type Form, mountForm } from "./ruleform.ts";
+import { type Form, leftOf, letGo, mountForm } from "./ruleform.ts";
 import { clock, type Ending, listed, live, readRule, rowParts } from "./ruleread.ts";
 import { m } from "./sentences.ts";
 
@@ -22,7 +22,8 @@ const POLL = 10_000;
 /** How long the buttons take no press after others stood in their place, and which do: those that send or lead to it. */
 const DEAF = 500, ACTS = /^(act:|save|cancel|yes|no$|add)/;
 type Group = "rules" | "prefs" | "ended";
-interface Note { text: string; alert?: true; more?: string; act?: [words: string, press: () => void] }
+/** `id`: the entry it is of, `new` for the one he adds. It is told there; elsewhere a line in the list names the entry. */
+interface Note { id?: string; text: string; alert?: true; more?: string; act?: [words: string, press: () => void] }
 /** The old sessions he said 先不要 about, for as long as the page is loaded. */
 let waved = "";
 
@@ -95,7 +96,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	function settle(v: RulesView) {
 		const it = lost!;
 		lost = note = undefined;
-		it.done(v) ? it.then() : (note = { text: m.ru_not_done(), alert: true });
+		it.done(v) ? it.then() : (note = { id: it.id ?? "new", text: it.id === undefined ? m.ru_not_added() : m.ru_not_done(), alert: true });
 	}
 	const absorb = (r: unknown) => {
 		if (!r || !view) return;
@@ -106,6 +107,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	/** Sends one act: once, and never again by itself. `then` runs when it is done, now or when a lost answer turns out so. */
 	async function send(path: string, body: Record<string, unknown>, o: { id?: string; done(v: RulesView): boolean; then(answer?: Answer): void; stale?(r: RuleView, c?: RuleChange): void }) {
 		if (busy || failed || !view) return;
+		const of = o.id ?? "new";
 		[busy, note, lost] = [true, undefined, undefined];
 		++asking; // a read from before the act says nothing of it
 		draw();
@@ -114,7 +116,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		busy = false;
 		if (!a) {
 			lost = o;
-			note = { text: m.ru_no_reply(), alert: true };
+			note = { id: of, text: m.ru_no_reply(), alert: true };
 			draw();
 			return void refresh();
 		}
@@ -127,13 +129,13 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		const { rule, changed, clash } = a.body as { rule?: RuleView; changed?: RuleChange; clash?: string };
 		if (a.status === 409 && clash !== undefined) {
 			const other = rec(clash);
-			note = { alert: true, text: other ? m.ru_clash({ id: other.id, means: other.means }) : m.ru_clash_some(), ...(other && { act: [m.ru_clash_see(), () => show(other.id)] }) };
+			note = { id: of, alert: true, text: other ? m.ru_clash({ id: other.id, means: other.means }) : m.ru_clash_some(), ...(other && { act: [m.ru_clash_see(), () => show(other.id)] }) };
 		} else if (a.status === 409 && rule) {
 			absorb(rule);
-			o.stale ? o.stale(rule, changed) : (note = { text: m.ru_moved(), alert: true });
+			o.stale ? o.stale(rule, changed) : (note = { id: of, text: m.ru_moved(), alert: true });
 		} else {
 			const reason = typeof a.body.reason === "string" ? a.body.reason : "";
-			note = { alert: true, text: a.status === 403 ? m.ru_not_here() : a.status === 404 ? m.ru_gone() : m.ru_refused(), ...(a.status !== 403 && a.status !== 404 && reason && { more: `${m.ade_raw()} · ${reason}` }) };
+			note = { id: of, alert: true, text: a.status === 403 ? m.ru_not_here() : a.status === 404 ? m.ru_gone() : m.ru_refused(), ...(a.status !== 403 && a.status !== 404 && reason && { more: `${m.ade_raw()} · ${reason}` }) };
 		}
 		draw();
 		void refresh();
@@ -143,7 +145,9 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	const levelled = () => ([sure, note] = [false, undefined]);
 	function show(id: string) {
 		if (level() === "list") listTop = list.scrollTop;
+		const told = note?.id === id ? note : undefined;
 		levelled();
+		note = told;
 		[open, form] = [id, undefined];
 		if (places.ended.includes(id)) unfolded = true;
 		pane.scrollTop = 0;
@@ -163,11 +167,14 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 			},
 		});
 	}
+	const begin = (rule?: RuleView) => mountForm({ rule, view: view!, now, changed: () => ((note = undefined), drawHead(), drawActs()) });
 	function edit(rule?: RuleView) {
 		if (!view) return;
 		if (level() === "list") listTop = list.scrollTop;
+		const told = !rule && note?.id === "new" ? note : undefined;
 		levelled();
-		form = mountForm({ rule, view, now, changed: () => ((note = undefined), drawHead(), drawActs()) });
+		note = told;
+		form = begin(rule);
 		pane.scrollTop = 0;
 		draw(narrow() && rule ? "head" : "means");
 	}
@@ -176,21 +183,25 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		if (!mine || busy || failed) return;
 		const wrong = mine.wrong(), id = mine.id;
 		if (wrong) return (note = { text: wrong, alert: true }), draw("means"), formNote.scrollIntoView({ block: "nearest" });
-		const line = mine.line(), had = new Set(view!.rules.map((r) => r.id)), body = mine.body() as unknown as Record<string, unknown>, end = () => (mine.drop(), form === mine && (form = undefined));
+		const line = mine.line(), sent = mine.mark(), had = new Set(view!.rules.map((r) => r.id)), body = mine.body() as unknown as Record<string, unknown>, end = () => (mine.drop(), form === mine && (form = undefined));
 		if (id !== undefined && Object.keys(body).length === 1) return end(), draw("title"); // nothing changed
 		void send(id === undefined ? "rules" : `rules/${encodeURIComponent(id)}/edit`, body, {
 			id,
-			done: (v) => (id === undefined ? v.rules.some((r) => !had.has(r.id) && r.means === line) : ((r) => Boolean(r && live(r) && mine.done(r)))(v.rules.find((r) => r.id === id))),
-			then: () => {
-				end();
-				if (id !== undefined) return;
+			done: (v) => (id === undefined ? v.rules.some((r) => !had.has(r.id) && r.means === line) : ((r) => Boolean(r && live(r) && sent.done(r)))(v.rules.find((r) => r.id === id))),
+			then: (a) => {
+				const got = id === undefined ? (rec((a?.body.rule as RuleView | undefined)?.id) ?? view!.rules.find((r) => !had.has(r.id) && r.means === line)) : rec(id), on = got && !sent.same(), here = form === mine;
+				if (!on) end();
+				else if (id !== undefined) mine.rebase(got);
+				else (mine.moveTo(got), here && (form = begin(got)));
+				if (on) note = { id: got.id, text: m.ru_saved_on(), alert: true };
+				if (id !== undefined || !got) return;
 				// His own new entry stands on top of its group: the one row his press puts among the others.
-				const mineNow = view!.rules.find((r) => !had.has(r.id) && r.means === line);
-				if (mineNow) (places[groupOf(mineNow)].unshift(mineNow.id), (open = compact.matches ? undefined : mineNow.id));
+				places[groupOf(got)].unshift(got.id);
+				if (here) open = compact.matches && !on ? undefined : got.id;
 			},
 			stale: (r, c) => {
-				if (!mine.merge(r, c)) return end(), void (note = { text: m.ru_over({ text: line }), alert: true });
-				note = mine.asking() ? undefined : { text: m.ru_merged(), alert: true };
+				if (!mine.merge(r, c)) return void (form === mine && (form = undefined)); // what he wrote stands on the ended entry (`left`)
+				note = mine.asking() ? undefined : { id, text: m.ru_merged(), alert: true };
 				pane.scrollTop = 0;
 			},
 		});
@@ -241,7 +252,15 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	};
 	const again = () => button(m.ade_retry(), "again", () => void refresh(), { cls: "ru-solid" });
 	const offline = () => failed && view && card(m.ru_unread_off(), m.ru_off({ time: clock(read!) }), { icon: true, acts: [again()] });
-	const noted = () => note && h("div", { class: "ru-card ru-note", role: note.alert ? "alert" : "status" }, h("p", null, note.text), note.more && h("small", null, note.more), note.act && hc("div", "ru-acts", button(note.act[0], "see", note.act[1])));
+	/** Whether what he has open is what the note is of. */
+	const here = () => !note || note.id === undefined || (form ? (form.id ?? "new") === note.id : !(compact.matches && open === undefined) && at() === note.id);
+	const elsewhere = () => note && !here() && ((id, r) => button(m.ru_of({ means: r?.means ?? m.ru_add(), text: note.text }), "told", () => (r ? show(id) : edit()), { cls: "ru-held" }))(note.id!, rec(note.id));
+	/** What he changed of an entry that has ended meanwhile. */
+	function left(r: RuleView) {
+		const his = view && !live(r) ? leftOf(r.id, view, now()) : [];
+		return his.length > 0 && h("div", { class: "ru-card ru-note", role: "status" }, h("p", null, m.ru_over()), ...his.map(([name, words]) => h("p", null, h("small", null, name), " ", words)), hc("div", "ru-acts", button(m.ru_over_drop(), "letgo", () => (letGo(r.id), draw("title")))));
+	}
+	const noted = () => note && here() && h("div", { class: "ru-card ru-note", role: note.alert ? "alert" : "status" }, h("p", null, note.text), note.more && h("small", null, note.more), note.act && hc("div", "ru-acts", button(note.act[0], "see", note.act[1])));
 	const addButton = () => view?.mayAdd && button(m.ru_add(), "add", () => edit(), { off: Boolean(failed) });
 	function old() {
 		const olds = view!.oldSessions, key = olds.map((o) => o.session).sort().join(" ");
@@ -272,7 +291,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		put(turn, "aria-expanded", String(unfolded));
 		put(turn, "data-focus", "ended");
 		turn.onclick = () => ((unfolded = !unfolded), draw("ended"));
-		list.replaceChildren(...nodes(offline(), old(), n > 0 && button(m.ru_held({ n }), "held", () => (place(), draw("title")), { cls: "ru-held" }),
+		list.replaceChildren(...nodes(offline(), old(), elsewhere(), n > 0 && button(m.ru_held({ n }), "held", () => (place(), draw("title")), { cls: "ru-held" }),
 			section("rules", m.ru_short()), section("prefs", m.ru_prefs()), places.ended.length > 0 && hc("section", "ru-group ru-past", turn, ...(unfolded ? places.ended.map(row) : []))));
 		list.scrollTop = top;
 	}
@@ -311,7 +330,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 			if (pane.children[pane.children.length - 3] !== form.el || pane.contains(formHead) === narrow()) (pane.replaceChildren(...kids), form.fit()); // in place while he types: a composition would end
 			return;
 		}
-		const warn = hc("div", "ru-said", compact.matches && offline(), noted());
+		const warn = hc("div", "ru-said", compact.matches && offline(), noted(), r && left(r));
 		if (!view || !r || (compact.matches && open === undefined)) return pane.replaceChildren();
 		if (!there(r.id)) pane.replaceChildren(...nodes(hc("div", "ru-top", h("h2", { tabindex: "-1", "data-focus": "title" }, r.means)), warn, hc("div", "ru-card", h("p", null, m.ru_is_deleted()))));
 		else pane.replaceChildren(...nodes(...readRule(r, view, now(), { just: just.get(r.id), acts: wideActs, note: warn.children.length > 0 && warn })));
