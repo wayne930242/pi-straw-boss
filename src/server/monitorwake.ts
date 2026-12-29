@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { closeoutPath, readCloseout } from "../closeout.ts";
 import { CONFIRM_MS } from "../dead.ts";
 import type { Revived, ReviveRequest } from "../opener.ts";
-import { type DeadRow, diedText, type Ledger, ReviveBusy, ReviveRefused, rowName, updateLedger } from "../revive.ts";
+import { deathKey, type DeadRow, diedText, type Ledger, readLedger, ReviveBusy, ReviveRefused, rowLine, rowName, sessionNotes, updateLedger } from "../revive.ts";
 import { line } from "../safetext.ts";
 
 // The one death the code reopens by itself (docs/specs/2026-11-23-tower-revive.md §12, card Q4060): a main that died while a monitor of it ran, once that monitor's result waits for it. pi-todo-monitor keeps the
@@ -63,9 +63,27 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 	/** By session file, when each runner that the last look saw lost was first seen so. */
 	const lost = new Map<string, Map<string, number>>();
 
+	const because = (why: string) => line(why).slice(0, 400).replace(/\.$/, "");
+	/** Its work is done, or it was cut off while it closed for good: nothing of it is asked. */
+	const over = (row: DeadRow) => {
+		const closed = readCloseout(closeoutPath(d.stateDir, row.file));
+		return Boolean(row.record.wrapped || (closed && closed.taken?.how !== "reopen"));
+	};
+	/** One question to pi-todo-monitor for the results that wait for a dead main. `unsure`: all there is reads as a lost runner for less than a minute, so the next look says. */
+	async function waiting(row: DeadRow, session = row.session): Promise<MonitorResult[] | "unsure"> {
+		const found = (await d.results!(session).catch(() => undefined)) ?? [], now = d.now();
+		// pi-todo-monitor's own rule: just after the computer wakes, a live runner reads as lost until its next heartbeat.
+		const before = lost.get(row.file), missing = new Map(found.filter((r) => r.ended === "lost").map((r) => [r.waitId, before?.get(r.waitId) ?? now]));
+		if (missing.size) lost.set(row.file, missing);
+		else lost.delete(row.file);
+		const results = found.filter((r) => r.ended !== "lost" || now - missing.get(r.waitId)! >= CONFIRM_MS);
+		return found.length && !results.length ? "unsure" : results;
+	}
+	const told = (ledger: Ledger, results: MonitorResult[]) => results.every((r) => ledger.detections.some((x) => x.results?.includes(r.waitId)));
+
 	/** Tells the tower that a result waits in a main sb does not reopen, once per result. */
-	function tell(workspace: string, row: DeadRow, results: MonitorResult[], why: string): void {
-		const queued = d.notice(workspace, `${diedText(row, d.now())} A result waits for it: ${listed(results)}. sb did not reopen it by itself: ${line(why).slice(0, 400).replace(/\.$/, "")}.`, `main_died:${row.key}:result`);
+	function tell(workspace: string, row: DeadRow, results: MonitorResult[], why: string, text = `${diedText(row, d.now())} A result waits for it: ${listed(results)}. sb did not reopen it by itself: ${because(why)}.`): void {
+		const queued = d.notice(workspace, text, `main_died:${row.key}:result`);
 		d.log("main-result-waits", { workspace, session: row.session, queued });
 		if (!queued) return; // the next look tries again
 		updateLedger(d.stateDir, row.file, d.now(), (l) => {
@@ -98,18 +116,11 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 		async look(workspace: string, row: DeadRow, ledger: Ledger, loop: boolean): Promise<boolean> {
 			if (!d.results || !d.reopen) return false;
 			if (opening.has(row.file)) return true;
-			// Its work is done, its pane was closed (as childdead.ts: a crash leaves the pane), or it was cut off while it closed for good: never reopened, so nothing is asked.
-			const closed = readCloseout(closeoutPath(d.stateDir, row.file));
-			if (row.record.wrapped || !row.stands || (closed && closed.taken?.how !== "reopen")) return false;
-			const found = (await d.results(row.session).catch(() => undefined)) ?? [], now = d.now();
-			// pi-todo-monitor's own rule: just after the computer wakes, a live runner reads as lost until its next heartbeat.
-			const before = lost.get(row.file), missing = new Map(found.filter((r) => r.ended === "lost").map((r) => [r.waitId, before?.get(r.waitId) ?? now]));
-			if (missing.size) lost.set(row.file, missing);
-			else lost.delete(row.file);
-			if (!found.length) return false;
-			const results = found.filter((r) => r.ended !== "lost" || now - missing.get(r.waitId)! >= CONFIRM_MS);
-			if (!results.length) return true;
-			if (results.every((r) => ledger.detections.some((x) => x.results?.includes(r.waitId)))) return false; // told already, at this death or an earlier one
+			// Its pane was closed (as childdead.ts: a crash leaves the pane): never reopened, so nothing is asked.
+			if (!row.stands || over(row)) return false;
+			const results = await waiting(row);
+			if (results === "unsure") return true;
+			if (told(ledger, results)) return false; // none, or told already, at this death or an earlier one
 			const no = refused.get(row.file), why = loop ? "it died within 10 minutes of its last revive" : no && no.key === row.key ? no.why : undefined;
 			refused.delete(row.file);
 			if (why) tell(workspace, row, results, why);
@@ -117,6 +128,20 @@ export function createMonitorWake(d: MonitorWakeDeps) {
 				.catch((cause) => d.log("main-wake-failed", { workspace, session: row.session, why: line((cause as Error).message).slice(0, 200) })) // a notice the disk refused: nobody awaits this, and a rejection nobody takes ends the server
 				.finally(() => opening.delete(row.file)));
 			return true;
+		},
+		/**
+		 * One look at a main that died and that sb may not revive (`fileRefusal`): never reopened, and with no result waiting only listed, as ever. Its tower hears of a waiting result once per death: no other notice
+		 * shows it. A pane closed in Herdr is told of too, since nothing is reopened.
+		 */
+		async barred(workspace: string, row: DeadRow, was: NonNullable<DeadRow["barred"]>): Promise<void> {
+			const key = deathKey(row.file);
+			if (!d.results || !key || over(row)) return;
+			const ledger = readLedger(d.stateDir, row.file, row.session);
+			if (ledger.detections.some((x) => x.key === key && x.results)) return;
+			const results = await waiting(row, was.session);
+			if (results === "unsure" || told(ledger, results)) return;
+			const { name, duty } = sessionNotes(row.file), dead = { ...row, key, verdict: was, ...(name ? { name } : {}), ...(duty ? { kind: duty } : {}) }, why = row.verdict.reason;
+			tell(workspace, dead, results, why, `main_died: ${rowLine(dead, d.now())}. A result waits for it: ${listed(results)}. sb does not reopen it, and boss_revive_main refuses it too: ${because(why)}. It gets the result when its session is opened by hand: tell the boss, with the command pi --session ${JSON.stringify(line(row.file))}.`);
 		},
 		/** Resolves once the reopens under way have ended. */
 		settled: async () => { while (opening.size) await Promise.all(opening.values()); },

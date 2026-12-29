@@ -7,7 +7,7 @@ import { putAway } from "./waitparking.ts";
 // | state     | evidence                                                                                          | the tower                                                 |
 // |-----------|---------------------------------------------------------------------------------------------------|-----------------------------------------------------------|
 // | closed    | no role record: a close on purpose forgets it                                                     | never                                                     |
-// | invalid   | the record or its session file fails the checks of revive.ts (`fileRefusal`)                      | never; the reason is listed                               |
+// | invalid   | the record or its session file fails the checks of revive.ts (`fileRefusal`)                      | never; the reason is listed, and a monitor's result that waits in it is told once (monitorwake.ts `barred`) |
 // | live      | a pane runs the file, the broker lists the session id, or the file moved in the last 60 s          | no                                                        |
 // | handed    | the record says the main handed over to a successor (boss_handover), whatever ended it after   | never; its successor holds its work                       |
 // | parked    | it is put away until its wait ends (waitparking.ts `putAway`)                                       | the sweep reopens it; a tower wakes it by hand (`away.ts`) |

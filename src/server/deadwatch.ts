@@ -69,15 +69,20 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				last.set(workspace, found.filter((r) => !putAway(r.record) && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
 					if (putAway(r.record)) continue;
-					if (r.verdict.state === "restoring" && !d.recovering()) {
+					const { state } = r.barred ?? r.verdict;
+					if (state === "restoring" && !d.recovering()) {
 						// Seen dead but not confirmed yet: this look counts.
 						const was = seen.get(r.file);
 						seen.set(r.file, was ? { first: was.first, looks: was.looks + 1 } : { first: now, looks: 1 });
 						dying.add(r.file);
 						continue;
 					}
-					if (r.verdict.state !== "dead") continue;
+					if (state !== "dead") continue;
 					dying.add(r.file);
+					if (r.barred) {
+						await wakes.barred(workspace, r, r.barred);
+						continue;
+					}
 					if (!r.key) continue;
 					const ledger = readLedger(d.stateDir, r.file, r.session);
 					// The crash-loop guard: a session that died within 10 minutes of a revive is listed, not raised; and one whose revive failed in the last 24 h is the boss's (RVR-F003), whatever its death's key.

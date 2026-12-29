@@ -224,6 +224,8 @@ export interface DeadRow {
 	file: string;
 	record: RoleRecord & { file: string };
 	verdict: DeadVerdict;
+	/** An `invalid` row by `fileRefusal`, but for a subagent's file (its parent's): what it would be without the refusal, and the id pi ran it under. Nothing revives it; the sweep tells of a result that waits in it. */
+	barred?: DeadVerdict & { session: string };
 	/** A parked role says where the old pane was, not where this id is now. */
 	originalPane?: boolean;
 	/** The pane it ran in is still there, in the same tab and terminal: a crash or a kill leaves it at its shell, a pane or tab closed in Herdr takes it along. */
@@ -271,14 +273,16 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const invalid = mtimeMs === undefined ? undefined : fileRefusal(file, { root: d.root, ...(d.checkout ? { checkout: d.checkout } : {}) });
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file);
-		const verdict = classify({ now: d.now, record, ...(invalid ? { invalid } : {}), ...(mtimeMs !== undefined ? { mtimeMs } : {}), held: !!held, listed: !!listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) });
+		const facts = { now: d.now, record, ...(mtimeMs !== undefined ? { mtimeMs } : {}), held: !!held, listed: !!listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) };
+		const verdict = classify({ ...facts, ...(invalid ? { invalid } : {}) }), ran = invalid && !existsSync(`${file}${POLICY}`) ? sessionHeader(file)?.id ?? session : undefined;
+		const barred = ran && { ...classify({ ...facts, listed: !!listed || sessions.some((s) => s.id === ran) }), session: ran };
 		const away = putAway(record), notes = !d.allNotes && away ? { name: away.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
 		try { board = (JSON.parse(readFileSync(join(d.stateDir, "capacity", `${session}.json`), "utf8")) as { line?: { now?: unknown } }).line?.now as string | undefined; } catch { /* none */ }
 		const stands = ps.some((p) => p.pane_id === record.pane && p.tab_id === record.tab && (!record.terminal || !p.terminal_id || p.terminal_id === record.terminal));
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
-			session, file, record, verdict, ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
+			session, file, record, verdict, ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
 		};
