@@ -10,6 +10,6 @@ export const shortened = (selector: string) => selector.replace(/(^|,)(\s*)\[dat
 export const adeScope = () => ({
 	postcssPlugin: "sb-ade-scope",
 	Once(root: Root) {
-		if (/\/gui\/ade(talk)?\.css$/.test((root.source?.input.file ?? "").replaceAll("\\", "/"))) root.walkRules((rule) => void (rule.selector = shortened(rule.selector)));
+		if (/\/gui\/(themes\/[^/]+\/)?ade(talk)?\.css$/.test((root.source?.input.file ?? "").replaceAll("\\", "/"))) root.walkRules((rule) => void (rule.selector = shortened(rule.selector)));
 	},
 });

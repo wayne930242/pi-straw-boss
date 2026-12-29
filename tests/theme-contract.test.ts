@@ -14,7 +14,8 @@ const sheets = (dir: string) => readdirSync(join(root, dir), { recursive: true, 
 
 const gui = (file: string) => readFileSync(join(root, "gui", file), "utf8");
 const standard = rulesOf(gui("style.css"));
-const skins = sheets("gui/themes").map(file => `themes/${file}`);
+/** What a theme may dress. `ade.css` in a built-in theme's folder is ADE's own sheet for it: ADE's parts are no part of the contract. */
+const skins = sheets("gui/themes").filter(file => !file.endsWith("/ade.css")).map(file => `themes/${file}`);
 const palette = (css: ReturnType<typeof rulesOf>, selector: string) => new Map(css.filter(r => r.parts.includes(selector)).flatMap(r => declarations(r.body)));
 const subset = (required: readonly string[], actual: readonly string[], label: string) => {
 	for (const name of required) assert.ok(actual.includes(name), `${label}: missing ${name}`);
