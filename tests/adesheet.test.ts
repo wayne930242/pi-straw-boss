@@ -191,9 +191,10 @@ test("nothing folds where there is no line: the settings page, a wide window, an
 
 test("a dialog waits with its change until an input method has ended its composition", async () => {
 	reset();
-	const d = put(new Dialog());
+	const d = put(new Dialog()), field = new El("textarea");
+	d.append(field);
 	sheets.raise(d as unknown as HTMLDialogElement);
-	const tell = (type: string) => { for (const on of page.on[type] ?? []) (on as (e: unknown) => void)({ type }); };
+	const tell = (type: string) => { for (const on of page.on[type] ?? []) (on as (e: unknown) => void)({ type, target: field }); };
 	assert.ok(page.on.compositionstart, "it listens");
 	tell("compositionstart");
 	phone = false;
@@ -202,6 +203,14 @@ test("a dialog waits with its change until an input method has ended its composi
 	tell("compositionend");
 	await Promise.resolve();
 	assert.equal(d.modal, true);
+	phone = true;
+	sheets.refit();
+	closes();
+	tell("compositionstart");
+	d.replaceChildren();
+	phone = false;
+	sheets.refit();
+	assert.equal(d.modal, true, "a box that left the page mid-word never says its composition ended");
 });
 
 test("Escape shuts a raised dialog, but not the one that ends an input method's composition", () => {
@@ -255,6 +264,8 @@ test("lines put aside stand one under the other, and every sheet begins below th
 	const over = rules.find((r) => r.parts.some((p) => /\.shell:not\(\[data-tools\]\) > \.banner$/.test(p)))?.body ?? "";
 	assert.ok(Number(/z-index: (\d+)/.exec(over)?.[1]) > 15, "a phone's conversation, at 15 in style.css, does not cover the banner");
 	assert.match(over, /background: color-mix\(in srgb, var\(--idle\) 16%, var\(--bg\)\)/, "and nothing shows through it");
+	const low = rules.find((r) => /\.term-root:not\(\[hidden\]\)[^]*\.ade-plain:not\(\[hidden\]\)[^]*\) \.banner$/.test(r.selector))?.body ?? "";
+	assert.match(low, /margin-top: 44px/, "over a terminal it leaves the row that tells the terminal's state in sight");
 	assert.match(rows[2]!.selector, /:not\(:has\(\.shell\[data-tools\]\)\)/, "the toolbox hides the tiles' line, so it keeps no room for it");
 	const moved = rules.find((r) => /margin-top: calc\(var\(--ade-top\) - var\(--ade-from\)\)/.test(r.body))!.selector;
 	for (const under of [".chat-root", ".term-root", ".ade-shell", ".tb-mid", ".tb-read"]) assert.ok(moved.includes(under), `${under} begins below them`);
