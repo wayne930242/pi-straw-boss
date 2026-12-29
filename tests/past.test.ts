@@ -225,6 +225,17 @@ test('memory facts are undated and outside any dated window', async t => {
 	assert.equal(search(9999),'No matching past entries.');
 });
 
+test('recency resolves the same words, not fewer words in the current project', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const dir = join(sw.stateDir,'past'); mkdirSync(dir,{recursive:true});
+	const full = { ...row('apple sweet plum pear'), uid:'full', project:'away' };
+	const newer = { ...row('sweet plum pear'), uid:'part', at:full.at+86400000 };
+	const rest = Array.from({length:18},(_,i)=>({...row('apple'),uid:`other${i}`}));
+	writeFileSync(join(dir,'2026-12.jsonl'),[full,newer,...rest].map(x=>JSON.stringify(x)).join('\n')+'\n');
+	const out=findPast(sw.stateDir,sw.env,{query:'apple sweet plum pear'},'fruit',newer.at);
+	assert.match(out.split('\n')[0]!,/apple sweet plum pear/);
+});
+
 test('a similarly relevant later decision outranks the shorter superseded one', async t => {
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const dir = join(sw.stateDir,'past'); mkdirSync(dir,{recursive:true});

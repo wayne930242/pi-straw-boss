@@ -81,9 +81,9 @@ export function rank(docs: Document[], q: Query, own: string, now: number) {
 		// Group near-equal relevance before comparing dates: a short superseded decision
 		// must not outrank its replacement. Buckets keep this ordering transitive.
 		const score = Math.round(20 * (h.score / total + (doc.project === project ? .10 : 0) + (doc.kind === 'memory' ? .08 : 0)));
-		found.push({doc,score,index:h.index,complete:h.count === words.length,weak:h.score < total*.6 || h.count*2 < words.length});
+		found.push({doc,score,index:h.index,matched:h.count,weak:h.score < total*.6 || h.count*2 < words.length});
 	}
-	return found.sort((a,b) => b.score-a.score || b.doc.at-a.doc.at || a.doc.body.length-b.doc.body.length);
+	return found.sort((a,b) => b.score-a.score || b.matched-a.matched || b.doc.at-a.doc.at || a.doc.body.length-b.doc.body.length);
 }
 export function render(found: ReturnType<typeof rank>, limit = 5) {
 	// Reserve each source's header before sharing the remaining bytes among the snippets.
@@ -166,7 +166,7 @@ export function findPast(state:string, env:NodeJS.ProcessEnv, q:Query, own:strin
 		if (rows.size >= limit) {
 			const hits = rank([...rows.values()].map(asDoc),q,own,now);
 			// A common word may fill five slots before we reach the month containing a ticket.
-			if (hits.length >= limit && hits.slice(0,limit).every(h => h.complete)) break;
+			if (hits.length >= limit && hits.slice(0,limit).every(h => h.matched === words.length)) break;
 		}
 	}
 	return render(rank(docs.concat([...rows.values()].map(asDoc)),q,own,now),limit);
