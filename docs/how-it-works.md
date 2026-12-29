@@ -3653,7 +3653,7 @@ Going back to an older build and then forward again: the older server reads a va
 
 The server writes it into every page it serves as `<meta name="sb-view" content="auto|standard|geek|raven|storybook|quiet">`, so a device that follows the server paints the default on its first frame (no flash, and nothing to set in the desk window or an installed app), puts `view` in each stream's `hello`, and sends a `view` event to the open streams when it changes, so an open page switches at once with no reload (a stream that missed the event hears it in the hello of its reconnect). A device on Auto follows it, labelled **Follow server (Geek)** on the settings page; a device that chose Standard or Geek keeps its choice, and the default is never stored on a device.
 
-With the default on `auto` each device is back to its own screen's contrast preference. `gui.json` carries the default as an optional `view` (`standard`, `geek`, `raven`, `storybook`, or `quiet`, never `zen`; absent for `auto`) for a shell that paints its window before the page loads. Under `forced-colors` the system's colours take over and the state shapes get an outline; the QR code and the terminal keep their own colours. `calm.ts` runs no timer in Geek or Quiet.
+With the default on `auto` each device is back to its own screen's contrast preference. `gui.json` carries the default as an optional `view` (`standard`, `geek`, `raven`, `storybook`, or `quiet`, never `zen`; absent for `auto`) for a shell that paints its window before the page loads. Under `forced-colors` the system's colours take over and the state shapes get an outline; the QR code and the terminal keep their own colours. `calm.ts` runs no timer in Geek or Quiet, except in ADE.
 
 </details>
 

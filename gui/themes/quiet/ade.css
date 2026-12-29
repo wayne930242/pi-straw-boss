@@ -28,18 +28,19 @@ html[data-mode="ade"][data-view="quiet"] {
 	[data-look="solid"] > .ade-ico[data-icon="need"]::before { --i: 13; }
 
 	/* The outline: corners as they are drawn, edges stretched along their length alone. --p is how far the brush has come round it, clockwise from the top left. */
-	:is(.ade-row, .ade-ask, .wait-card)::after, .ade-needs-count::before { --drawn: conic-gradient(from var(--from, 276deg), #000 calc(var(--p) * 1turn), #0000 0); }
+	:is(.ade-row, .ade-ask, .wait-card)::after, .ade-needs-count::before { --drawn: conic-gradient(from var(--from, 276deg), #000 calc(var(--p, 1) * 1turn), #0000 0); }
 	:is(.ade-row, .ade-ask, .wait-card)::after {
 		position: absolute; inset: -4px; pointer-events: none; background: color-mix(in srgb, var(--dim) 78%, var(--ade-open));
 		mask: var(--drawn), var(--outline);
 		mask-composite: intersect, add, add, add, add, add, add, add, add, add;
 	}
-	:is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current])::after, .ade-ask:not(:has(.ask[data-over]))::after, .wait-card:not([data-folded="true"], [data-pressed="true"])::after { content: ""; }
+	:is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current])::after, .ade-tail > .ade-ask:not(:has(.ask[data-over]))::after, .ade-tail .wait-card:not([data-folded="true"], [data-pressed="true"])::after { content: ""; }
 	.ade-ask:not(:has(.ask[data-over])), .ade-tail .wait-card:not([data-folded="true"], [data-pressed="true"]) { border-color: transparent; }
 	.ade-tail :is(.ade-ask, .wait-card)::after { --from: 300deg; background: color-mix(in srgb, var(--amber) 72%, var(--bg)); }
 	:is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current]) { border-radius: 9px; }
-	.ade-top { margin-inline: -3px; padding: 3px; } /* room for the outline, which this box would cut */
-	.ade-rows { padding-bottom: 4px; }
+	.ade-top { margin-inline: -4px; padding: 4px; } /* room for the outline, which this box would cut */
+	.ade-rows { margin-top: 4px; padding-block: 4px; }
+	:is(.ade-top, .ade-rows) { scroll-padding-block: 4px; }
 
 	/* The ring round the count, empty while nobody waits; the dab between two projects. The grounds differ already, so the lines between them go. */
 	.ade-needs-count { position: relative; width: 24px; text-align: center; }
