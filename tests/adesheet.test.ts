@@ -252,7 +252,7 @@ test("lines put aside stand one under the other, and every sheet begins below th
 	assert.equal(new Set(rows.map((r) => /--aside-\d/.exec(r!.body)![0])).size, kinds.length, "a room of its own");
 	for (const r of rows) assert.ok(top.includes(/--aside-\d/.exec(r!.body)![0]), "all of it is above the sheets");
 	for (const under of [".banner", '.ade-state[data-say="late"]', "#session-view > .lost"]) assert.ok(rules.some((r) => r.parts.some((p) => p.endsWith(under)) && /top: [^;]*--ade-top/.test(r.body)), `${under} stands below them`);
-	const moved = rules.find((r) => /margin-top: calc\(var\(--ade-top\) - var\(--ade-h\)\)/.test(r.body))!.selector;
+	const moved = rules.find((r) => /margin-top: calc\(var\(--ade-top\) - var\(--ade-from\)\)/.test(r.body))!.selector;
 	for (const under of [".chat-root", ".term-root", ".ade-shell", ".tb-mid", ".tb-read"]) assert.ok(moved.includes(under), `${under} begins below them`);
 	const sheet = rules.filter((r) => r.parts.some((p) => /\.psheet\.psheet(:is\(.*\))?$/.test(p))).map((r) => r.body).join(";");
 	assert.match(sheet, /max-height: calc\([^;]*--ade-top/);

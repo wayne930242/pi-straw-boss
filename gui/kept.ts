@@ -16,14 +16,14 @@ const NONE = '.composer, .term-sink, #set-device, .link-trust, .wait-card[data-p
 const changed: Set<HTMLInputElement>[] = [];
 /** What was typed in `el` has been used (sent, or he answered another way), though it stays in its fields: it holds nothing until he types again. */
 export const used = (el: HTMLElement) => changed.forEach((fields) => fields.forEach((f) => el.contains(f) && fields.delete(f)));
-/** Whether `el` holds an answer begun that a reload would lose: a picked option, or a field he changed (a form's in a log too, inside its shadow root). What is off was answered or is over. */
-export function begunIn(el: HTMLElement): () => boolean {
+/** Whether `el`, or a part of it, holds an answer begun that a reload would lose: a picked option, or a field he changed (a form's in a log too, inside its shadow root). What is off was answered or is over. */
+export function begunIn(el: HTMLElement): (part?: HTMLElement) => boolean {
 	const fields = new Set<HTMLInputElement>();
 	changed.push(fields);
 	el.addEventListener("input", (e) => void fields.add((e.composedPath?.()[0] ?? e.target) as HTMLInputElement));
-	return () => {
+	return (part = el) => {
 		for (const f of fields) if (!f.isConnected) fields.delete(f);
-		return [...fields].some((f) => !f.disabled && !f.closest(NONE) && (/^(checkbox|radio)$/.test(f.type) ? f.checked !== f.defaultChecked : f.value.trim() !== "")) || [...el.querySelectorAll<HTMLButtonElement>('.ask-opt[aria-checked="true"]')].some((b) => !b.disabled && !b.closest(NONE));
+		return [...fields].some((f) => (part === el || part.contains(f)) && !f.disabled && !f.closest(NONE) && (/^(checkbox|radio)$/.test(f.type) ? f.checked !== f.defaultChecked : f.value.trim() !== "")) || [...part.querySelectorAll<HTMLButtonElement>('.ask-opt[aria-checked="true"]')].some((b) => !b.disabled && !b.closest(NONE));
 	};
 }
 /** The same for all of Dashboard: the dialogs, the views and tiles of the stage, the Link notices, and the return panel, which is over once closed. */

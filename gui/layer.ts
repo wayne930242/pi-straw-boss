@@ -10,7 +10,7 @@ import { rankOf, unitOf } from "./alerts.ts";
 import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
-import { m } from "./sentences.ts"; import { inAde, narrow } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
+import { m } from "./sentences.ts"; import { inAde, narrow, onNarrow } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
@@ -205,14 +205,15 @@ export function mountPanels(deps: PanelDeps) {
 	});
 
 	let shown = 0;
-	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it
+	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it, but for one he typed in: a phone puts that aside, and on a wider window it stays
+	const begun = begunIn(row), tileOf = (id: string) => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(id)}"]`);
+	/** Whether they show: a line put aside is one on a phone alone. */
+	const stand = () => { const on = !(narrow() && row.hasAttribute("data-aside")); steps.forEach((say) => say(on)); };
 	const step = (list: Tile[]) => {
 		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
-		for (const { id } of list) if (!steps.has(id)) {
-			const say = sheet(() => (narrow() && fold(row)) || tiles.close(id));
-			steps.set(id, say);
-			say(!row.hasAttribute("data-aside"));
-		}
+		for (const { id } of list) if (!steps.has(id))
+			steps.set(id, sheet(() => { const el = tileOf(id); el && begun(el) ? fold(row) || stand() : tiles.close(id); }));
+		stand();
 	};
 	const fit = () => row.classList.toggle("tabbed", tiles.tiles.length > 1 && work.clientWidth < 460 + tiles.tiles.length * 400);
 	const tiles = createTiles({
@@ -247,10 +248,11 @@ export function mountPanels(deps: PanelDeps) {
 				fit();
 			}
 		},
-		enter: (t) => (fold(row, false), requestAnimationFrame(() => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(t.id)}"]`)?.focus())),
+		enter: (t) => (fold(row, false), requestAnimationFrame(() => tileOf(t.id)?.focus())),
 	});
 	// ADE's sheet of them on a phone: a form he typed in is put aside by a swipe, never lost.
-	psheet(row, { shut: () => tiles.active && tiles.close(tiles.active), tab: "more", open: () => tiles.tiles.length > 0, holds: begunIn(row), aside: (folded) => steps.forEach((say) => say(!folded)) });
+	psheet(row, { shut: () => tiles.active && tiles.close(tiles.active), tab: "more", open: () => tiles.tiles.length > 0, holds: () => begun(), aside: stand });
+	onNarrow(stand);
 	// fit() needs only the work's width, so it watches a gauge as wide and no height: the work's height changes inside the map's packing report.
 	new ResizeObserver(fit).observe(work.appendChild(Object.assign(document.createElement("i"), { className: "gauge" })));
 	const terminal = mountTerminals({ tiles, post: to, stream: deps.stream, pad: (t) => keypad({ ...t, away: () => !can(locate(deps.net?.(), t.key)?.base, "input"), enterConfirms: () => document.documentElement.dataset.view === "zen" }) }); // in Zen Enter confirms the pad's confirm (confirmbar.ts)

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 // Paraglide writes each message out with its own choice of the language, some 45 bytes that repeat for every message in what a page loads. The build replaces that choice by a call of the shared one (gui/saidin.ts). Paraglide's files stay as they
-// are, for the tests and the type check, and a message of another shape than these two goes out as it was written.
+// are, for the tests and the type check. A message of another shape than these two stops the build: a new Paraglide writes them differently, and this has to learn it.
 
 const CHOICE = String.raw`const locale = experimentalStaticLocale \?\? options\.locale \?\? getLocale\(\)\s*if \(locale === "zh-TW"\) return `;
 const NOTE = String.raw`(?:/\*\* @type \{LocalizedString\} \*/ )?`, TEXT = String.raw`("(?:[^"\\\n]|\\.)*")`;
@@ -17,5 +17,10 @@ export function shortMessage(code: string, from = SHARED): string | undefined {
 export const shortMessages = () => ({
 	name: "sb-messages-short",
 	apply: "build" as const,
-	transform: (code: string, id: string) => (/\/gui\/paraglide\/messages\/(?!_)[^/]+\.js$/.test(id.replaceAll("\\", "/")) ? shortMessage(code) : undefined),
+	transform(code: string, id: string) {
+		if (!/\/gui\/paraglide\/messages\/(?!_)[^/]+\.js$/.test(id.replaceAll("\\", "/"))) return;
+		const short = shortMessage(code);
+		if (short === undefined) throw new Error(`${id}: Paraglide wrote this message in a shape scripts/messages-short.ts does not know`);
+		return short;
+	},
 });

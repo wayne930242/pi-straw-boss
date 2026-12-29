@@ -11,7 +11,7 @@ const guard = <T>(run: () => T) => { if (refuse) throw new Error("no storage"); 
 Object.assign(globalThis, {
 	HTMLButtonElement: El, requestAnimationFrame: (run: () => void) => run(),
 	sessionStorage: { getItem: (k: string) => guard(() => kept.get(k) ?? null), setItem: (k: string, v: string) => guard(() => void kept.set(k, v)), removeItem: (k: string) => guard(() => void kept.delete(k)) },
-	fetch: async () => ({ ok: true, status: 200, json: async () => ({ path: "/h/alpha", home: "/h", sep: "/", parent: "/h", dirs: [], truncated: false }) }),
+	fetch: async () => ({ ok: true, status: 200, json: async () => ({ path: "/h/alpha", home: "/h", sep: "/", parent: "/h", dirs: [], places: [], recent: [], roots: [], truncated: false }) }),
 });
 Object.assign(globalThis.document, { querySelector: () => ({ content: "CSRF" }) });
 const { spawnTile } = await import("../gui/spawn.ts");

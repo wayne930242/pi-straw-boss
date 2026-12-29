@@ -1,6 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { mountRest } from "./aderest.ts";
-import { sheet } from "./backstack.ts";
+import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
@@ -151,6 +151,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
+			if (on && menu.hidden) again();
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
 			refit();
