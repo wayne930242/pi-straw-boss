@@ -1,0 +1,366 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { bob, remoteMessage } from "./link/remote-world.ts";
+import { until } from "./fakes.ts";
+import { changeRules, pressRule } from "../src/server/ruleops.ts";
+import { RuleWorld, type Talker } from "./rules-world.ts";
+
+// What ends a rule of the boss, and what cannot bring it back (docs/specs/2026-12-29-rules.md, His words): the review of slice 1, F001, F004, F005, F007 and F008. The sentences are the reviewer's.
+
+let w: RuleWorld;
+beforeEach(() => { w = new RuleWorld(); });
+afterEach(() => w.stopAll());
+const TICKETS = { action: "add", quote: "先不開新票", means: "先不開新票", acts: ["ticket.create"] }, WORK = { action: "add", quote: "先不派工", means: "先不派工", acts: ["work.start"] };
+const main = async (id = "main-1", at = "A") => { const m = await w.main(id, { pane: `w${at}:p1`, tab: `w${at}:t1` }); await m.a.promote(); return m; };
+const says = async (m: Talker, text: string) => { w.now += 60_000; await m.says(text); };
+const answers = async (m: Talker, question: string, answer: string) => { w.now += 60_000; await m.answers(question, answer); };
+const lift = (m: Talker, id = "R1") => m.rule({ action: "lift", id });
+/** A main that holds R1 against new tickets. */
+const banned = async (more: object[] = []) => { const m = await main(); for (const r of [TICKETS, ...more] as { quote: string }[]) { await says(m, r.quote); await m.rule(r as never); } return m; };
+
+test("F004: a ban stated as a tab's first words stands by itself; a bare yes still does not", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	assert.match(await m.rule(TICKETS), /Recorded R1/);
+	const other = await main("main-2", "B");
+	await says(other, "好，就這樣");
+	await assert.rejects(other.rule({ ...WORK, quote: "好，就這樣" }), /says nothing without the question/);
+});
+
+test("F001: an ended ban does not come back from words he said before its end, in this tab or another; his own undo of the lift brings it back", async () => {
+	const m = await main(), other = await main("main-2", "B");
+	await says(other, "這週都先不要開新票");
+	await says(m, "先不開新票。做到一半的先收完。");
+	await m.rule({ ...TICKETS, quote: "先不開新票。" });
+	await says(m, "可以開票了");
+	await lift(m);
+	await assert.rejects(m.rule({ ...TICKETS, quote: "先不開新票。做到一半的先收完。" }), /R1 .*ended .*new words/s);
+	await assert.rejects(other.rule({ ...TICKETS, quote: "這週都先不要開新票" }), /R1 .*ended .*new words/s);
+	assert.equal(w.file()!.rules.length, 1);
+	await m.a.command("rule undo R1");
+	assert.deepEqual([w.rule("R1").ended, w.rule("R1").past?.[0]?.why, w.rule("R1").quote], [undefined, "lifted", "先不開新票。"], "back in force with its id, words and history");
+	assert.ok(await m.block("team_work", { action: "create", title: "x" }));
+	await assert.rejects(lift(m), /No line he typed ends R1/, "the words of the lift he took back do not lift again");
+	await m.a.command("rule undo R1");
+	assert.equal(w.rule("R1").ended?.why, "undone");
+	await assert.rejects(other.rule({ ...TICKETS, quote: "這週都先不要開新票" }), /R1 .*ended/s);
+	await says(other, "還是先不開新票好了");
+	assert.match(await other.rule({ ...TICKETS, quote: "還是先不開新票好了" }), /Recorded R2/);
+	assert.match(await says2(m, "rule undo R1"), /R1/);
+	assert.equal(w.rule("R1").ended?.why, "undone", "a rule he never stated stays gone");
+});
+const says2 = async (m: Talker, line: string) => (await m.a.command(line), m.a.notices.at(-1)!.text);
+
+test("undo of a lift is refused while another stop covers the same act there", async () => {
+	const m = await banned();
+	await says(m, "可以開票了"); await lift(m);
+	await says(m, "還是先不開新票好了");
+	await m.rule({ ...TICKETS, quote: "還是先不開新票好了" });
+	assert.match(await says2(m, "rule undo R1"), /R2/);
+	assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+
+test("each entry says when and how it last changed, in his words where there are some", async () => {
+	const m = await banned();
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "先不開新票" });
+	await says(m, "可以開票了"); await lift(m);
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "可以開票了" });
+	w.now += 1000;
+	await m.a.command("rule undo R1");
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "command" });
+});
+
+test("F007: his line names the scope and, for a short answer, the question; the line of a lift names the way back", async () => {
+	const m = await main(), last = () => m.a.notices.at(-1)!.text;
+	await answers(m, "部署到測試站可以嗎？", "可以");
+	await m.rule({ action: "add", quote: "可以", means: "全部專案都不開新票", acts: ["ticket.create"] });
+	assert.ok(/部署到測試站可以嗎？/.test(last()) && /every session|所有分頁/.test(last()), last());
+	await m.a.command("rule undo R1");
+	await says(m, "這個專案先不派工，等我回來");
+	await m.rule({ ...WORK, quote: "這個專案先不派工，等我回來", scope: { projects: [w.r.ttt], mains: ["main-1"] } });
+	assert.ok(last().includes("ttt") && last().includes("main-1 main"), last());
+	await says(m, "R2 解除"); await lift(m, "R2");
+	assert.match(last(), /\/boss rule undo R2/);
+});
+
+test("F008: a main nobody knows and a folder that is not there are refused with the ones that fit; a unique board name counts", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await assert.rejects(m.rule({ ...TICKETS, scope: { mains: ["sb lead"] } }), /sb lead.*main-1 main/s);
+	w.board("m-5", "sb lead"); w.board("m-6", "Twin"); w.board("m-7", "twin");
+	await assert.rejects(m.rule({ ...TICKETS, scope: { mains: ["twin"] } }), /2 mains are named twin.*m-6.*m-7|2 mains are named twin.*m-7.*m-6/s);
+	await assert.rejects(m.rule({ ...TICKETS, scope: { projects: ["/nope/at/all"] } }), /\/nope\/at\/all/);
+	await assert.rejects(m.rule({ ...TICKETS, scope: { paths: [join(w.r.ttt, "nope")] } }), /nope/);
+	assert.equal(w.file()?.rules.length ?? 0, 0);
+	await m.rule({ ...TICKETS, scope: { mains: ["main-1 main", "SB lead"] } });
+	assert.deepEqual([w.rule("R1").scope.mains, w.rule("R1").mainNames], [["main-1", "m-5"], ["main-1 main", "sb lead"]]);
+});
+
+test("F009: a teammate's turn records and lifts nothing", async () => {
+	const m = await banned();
+	await says(m, "可以開票了");
+	await m.a.fire("message_start", { message: remoteMessage(bob) });
+	await assert.rejects(lift(m), /teammate/);
+	await assert.rejects(m.rule({ ...WORK, quote: "可以開票了" }), /teammate/);
+	assert.equal(w.rule("R1").ended, undefined);
+});
+
+test("F011: a ban he states again before the old one expires holds after it", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await m.rule({ ...TICKETS, until: new Date(w.now + 10 * 60_000).toISOString() });
+	await says(m, "新票還是先不要開，等我回來");
+	w.now += 20 * 60_000;
+	assert.match(await m.rule({ ...TICKETS, quote: "新票還是先不要開，等我回來" }), /Recorded R2/);
+	const other = await main("main-2", "B");
+	assert.equal(typeof (await other.block("team_work", { action: "create", title: "x" })), "string");
+});
+
+test("a ban he took back in the same tab before anyone recorded it is not recorded from the older words", async () => {
+	const m = await main();
+	await says(m, "先不開新票");
+	await says(m, "可以開票了");
+	await assert.rejects(m.rule(TICKETS), /took it back.*可以開票了/s);
+	await says(m, "先不開新票");
+	assert.match(await m.rule(TICKETS), /Recorded R1/, "the same words, said again");
+});
+
+
+/** The card his main asks for, once its dialog is drawn. */
+async function asking(m: Talker, more: object = {}) {
+	const done = m.rule({ action: "ask", id: "R1", ...more }), n = m.a.dialogs.length;
+	await until(() => m.a.dialogs.length > n && !m.a.dialogs.at(-1)!.settled, "the card is drawn");
+	const d = m.a.dialogs.at(-1)!, options = d.second as string[];
+	return { done, d, options, pick: async (start: string) => (d.settle(options.find((o) => o.startsWith(start))), await done) };
+}
+const CREATE = { action: "create", title: "x" };
+
+test("a whole typed line lifts; anything beside it is refused in one line with the one call to make", async () => {
+	const m = await banned();
+	await says(m, "可以開票，標題先給我看");
+	await assert.rejects(lift(m), (e: Error) => /No line he typed ends R1 .*Call boss_rule \{"action":"ask","id":"R1"\}: sb asks him\.$/.test(e.message) && !e.message.includes("\n"));
+	await says(m, "好，可以開票了！");
+	assert.match(await lift(m), /lifted everywhere/);
+	assert.deepEqual([w.rule("R1").ended!.said!.via, w.rule("R1").changed!.words], ["typed", "好，可以開票了！"]);
+});
+
+test("F015: no answer to an agent's own question lifts, whatever it says", async () => {
+	const m = await banned();
+	for (const [q, a] of [["R1 要解除嗎？", "解除"], ["「先不開新票」要解除嗎？", "R1 解除"], ["「先不開新票」還在生效。測試站的維護模式要解除嗎？", "解除"], ["可以開票嗎？", "可以開票"]] as const) {
+		await answers(m, q, a);
+		await assert.rejects(lift(m), /"action":"ask"/, a);
+	}
+	assert.equal(w.rule("R1").ended, undefined);
+});
+
+test("sb's own card: its words are the rule's, his press ends the rule in every tab, and the card and the tower have nothing left to do", async () => {
+	w.openTower();
+	const other = await main("main-2", "B"), m = await banned();
+	const c = await asking(m, { question: "部署可以嗎？", options: ["解除"] });
+	assert.ok(c.d.title.includes("先不開新票") && c.d.title.includes("R1") && !c.d.title.includes("部署"), c.d.title);
+	assert.deepEqual(c.options.map((o) => o.slice(0, 2)).slice(0, 2), ["1)", "2)"]);
+	assert.equal(c.options.filter((o) => /^\d\)/.test(o)).length, 2);
+	assert.match(await c.pick("1)"), /He ended R1, everywhere/);
+	assert.equal(await other.block("team_work", CREATE), undefined);
+	assert.deepEqual([w.cards()[0]!.state, w.events], ["resolved", []]);
+	await m.a.command("rule undo R1");
+	assert.ok(await other.block("team_work", CREATE), "and his undo brings it back");
+});
+
+test("keeping it on the card keeps the ban and outranks an older line; words typed there reach the agent and lift nothing (F016, F017)", async () => {
+	w.openTower();
+	const m = await banned();
+	await says(m, "可以開票");
+	w.now += 60_000;
+	assert.match(await (await asking(m)).pick("2)"), /R1 stands/);
+	await assert.rejects(lift(m), /No line he typed/, "he kept it after that line");
+	const c = await asking(m);
+	c.d.settle(c.options.find((o) => /^Reply|^回覆/.test(o)));
+	assert.match(await c.done, /replied to the tower: "typed"[\s\S]*R1 stands[\s\S]*not a lift/);
+	assert.equal(w.rule("R1").ended, undefined);
+});
+
+test("a part the caller names is the third option: it passes by itself, the ban stands for the rest", async () => {
+	w.openTower();
+	const m = await banned();
+	const c = await asking(m, { scope: { projects: [w.r.sb] } });
+	assert.match(c.options[2]!, /^3\) .*pi-straw-boss/);
+	assert.match(await c.pick("3)"), /R1 stands, and lets this through: pi-straw-boss/);
+	assert.ok(await m.block("team_work", CREATE));
+	m.a.cwd = w.r.sb;
+	assert.equal(await m.block("team_work", CREATE), undefined);
+});
+
+test("one open card per rule on this computer: a second tab gets the same one, the page's press ends both, and a lift by command closes it", async () => {
+	w.openTower();
+	const other = await main("main-2", "B"), m = await banned();
+	const a = await asking(m), b = await asking(other);
+	assert.equal(w.cards().length, 1);
+	const pressed = await w.press("wA", { op: "press", id: w.cards()[0]!.id, act: "choose", option: 0 }, "phone");
+	assert.equal(pressed.status, 200);
+	assert.deepEqual([w.rule("R1").ended!.why, w.rule("R1").changed!.how], ["lifted", "phone"]);
+	assert.match(w.sent.join("\n"), /^main-1: /, "its raiser is told");
+	assert.match(await b.pick("2)"), /He ended R1/, "a later press changes nothing");
+	a.d.settle(undefined);
+	assert.match(await a.done, /He ended R1/);
+	await m.a.command("rule undo R1");
+	void (await asking(m)).done.catch(() => {});
+	await m.a.command("rule lift R1");
+	assert.deepEqual(w.cards().map((e) => e.state), ["resolved", "resolved"]);
+	m.a.dialogs.at(-1)!.settle(undefined);
+});
+
+test("nobody at the pane: the card stays for the page and the phone; with no tower at all he is asked to type the command", async () => {
+	const m = await banned();
+	await assert.rejects(m.rule({ action: "ask", id: "R1" }), /No tower runs here.*\/boss rule lift R1/);
+	w.openTower();
+	(m.a as unknown as { ctx: { hasUI: boolean } }).ctx.hasUI = false;
+	assert.match(await m.rule({ action: "ask", id: "R1" }), /not shown here.*R1 stands/s);
+	assert.equal(w.cards()[0]!.state, "open");
+});
+
+test("F017: a ban said again, here, in another tab, or recorded a second time, outranks the older line", async () => {
+	const other = await main("main-2", "B"), m = await banned();
+	await says(m, "可以開票");
+	await says(other, "還是先不開新票");
+	await assert.rejects(lift(m), /a later line of his speaks of it again/);
+	await says(m, "可以開票");
+	await says(m, "這週不要再開票");
+	assert.match(await m.rule({ ...TICKETS, quote: "這週不要再開票" }), /R1 says this already.*noted/);
+	await assert.rejects(lift(m), /No line he typed/);
+	assert.equal(w.file()!.rules.length, 1);
+	await says(m, "可以開票");
+	assert.match(await lift(m), /lifted/);
+});
+
+test("F018: a form for one act ends a ban on two for that act alone; his undo puts it back", async () => {
+	const m = await main();
+	await says(m, "先停一下，不開新票也不派工");
+	await m.rule({ action: "add", quote: "先停一下，不開新票也不派工", means: "不開新票也不派工", acts: ["ticket.create", "work.start"] });
+	await says(m, "可以派工了");
+	assert.match(await lift(m), /R1 goes on, for new tickets alone/);
+	assert.ok(await m.block("team_work", CREATE));
+	assert.equal(await m.block("team_work", { action: "start", ticket: "KEY-1" }), undefined);
+	await assert.rejects(m.rule({ action: "add", quote: "先停一下，不開新票也不派工", means: "先不派工", acts: ["work.start"] }), /new words/);
+	await m.a.command("rule undo R1");
+	assert.deepEqual([w.rule("R1").acts, w.rule("R1").ended], [["ticket.create", "work.start"], undefined]);
+	assert.ok(await m.block("team_work", { action: "start", ticket: "KEY-1" }));
+	await assert.rejects(lift(m), /No line he typed/);
+});
+
+test("an undo that another ban stands in the way of changes nothing", async () => {
+	const m = await main();
+	await says(m, "先停一下，不開新票也不派工");
+	await m.rule({ action: "add", quote: "先停一下，不開新票也不派工", means: "不開新票也不派工", acts: ["ticket.create", "work.start"] });
+	await says(m, "可以派工了"); await lift(m);
+	await says(m, WORK.quote); await m.rule(WORK);
+	const before = JSON.stringify(w.file());
+	assert.match(await says2(m, "rule undo R1"), /R2/);
+	assert.equal(JSON.stringify(w.file()), before);
+});
+
+test("two bans a form fits: refused with both ids; the line with the id says which", async () => {
+	const m = await main();
+	await says(m, "先不開新票"); await m.rule({ ...TICKETS, scope: { projects: [w.r.ttt] } });
+	await says(m, "sb 也先不開新票"); await m.rule({ ...TICKETS, quote: "sb 也先不開新票", scope: { projects: [w.r.sb] } });
+	await says(m, "可以開票了");
+	await assert.rejects(lift(m), /fit R1 and R2/);
+	await says(m, "解除 R1、R2");
+	await lift(m); assert.match(await lift(m, "R2"), /lifted/);
+});
+
+test("a card open when its session ends is taken down, and stays for the page", async () => {
+	w.openTower();
+	const m = await banned(), c = await asking(m);
+	await m.a.fire("session_shutdown", { reason: "reload" });
+	assert.match(await c.done, /R1 stands/);
+	assert.deepEqual([c.d.settled, w.cards()[0]!.state], [true, "open"]);
+});
+
+test("R4-F001: a rule recorded with replaces stands beside a ban and never ends or narrows it; both hold, and undo of a lift is not in the way of the other", async () => {
+	const other = await main("main-2", "B"), m = await banned(), blocked = async () => assert.ok(await other.block("team_work", { action: "create", title: "x" }));
+	const lines = [["開票的規定寫在哪份文件？", {}], ["這張票的標題太長了", { kind: "preference" }], ["先把測試修好，就可以開票", {}], ["先不開新票，只到等一下", { acts: ["ticket.create"], until: new Date(w.now + 20 * 60_000).toISOString() }], ["先不開新票，只限 MP-1", { acts: ["ticket.create"], scope: { tickets: ["MP-1"] } }]] as const;
+	for (const [quote, more] of lines) {
+		await says(m, quote);
+		assert.match(await m.rule({ action: "add", quote, means: quote, replaces: "R1", ...more }), /^Recorded R\d.*R1 stays in force.*boss_rule \{"action":"ask","id":"R1"\}/, quote);
+		assert.equal(w.rule("R1").ended, undefined, quote);
+		await blocked();
+	}
+	await answers(m, "「先不開新票」要改成只限 ttt 嗎？", "先不開新票，只限 ttt");
+	await m.rule({ ...TICKETS, quote: "先不開新票，只限 ttt", scope: { projects: [w.r.ttt] }, replaces: "R1" });
+	assert.deepEqual([w.rule("R1").ended, w.rule("R1").replacedBy, w.file()!.rules.filter((r) => r.replaces).length], [undefined, undefined, 0]);
+	w.now += 30 * 60_000;
+	await blocked();
+	await m.a.command("rule lift R1");
+	assert.equal(w.rule("R1").ended?.why, "lifted");
+	await m.a.command("rule undo R1");
+	assert.equal(w.rule("R1").ended, undefined, "the narrower ban beside it did not take its place");
+});
+
+test("replaces still ends a rule or preference that stops nothing", async () => {
+	const m = await main();
+	await says(m, "測試只跑單一檔案就好");
+	await m.rule({ action: "add", kind: "preference", quote: "測試只跑單一檔案就好", means: "測試只跑單一檔案" });
+	await says(m, "測試改成整套都跑");
+	assert.match(await m.rule({ action: "add", kind: "preference", quote: "測試改成整套都跑", means: "測試整套都跑", replaces: "R1" }), /Recorded R2/);
+	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").replacedBy, w.rule("R2").replaces], ["replaced", "R2", "R1"]);
+});
+
+test("R4-F002: a card he left for a day, for 8 days, or in a tower that closed is closed, and a new one is put to him", async () => {
+	w.openTower();
+	const m = await banned();
+	let c = await asking(m);
+	for (const hours of [25, 8 * 24]) {
+		c.d.settle(undefined);
+		await c.done;
+		const before = w.cards().at(-1)!.id;
+		w.now += hours * 3_600_000;
+		c = await asking(m);
+		const open = w.cards().filter((e) => e.state === "open");
+		assert.equal(open.length, 1, `${hours} h`);
+		assert.notEqual(open[0]!.id, before, `${hours} h`);
+	}
+	c.d.settle(undefined);
+	await c.done;
+	w.moveTower();
+	c = await asking(m);
+	assert.deepEqual([w.cards("wA").filter((e) => e.state === "open").length, w.cards("wB").filter((e) => e.state === "open").length], [0, 1]);
+	assert.match(await c.pick("1)"), /He ended R1, everywhere/);
+});
+
+test("R4-F003: the part he let through on the card is checked by code alone: no agent declares it, and the refusal does not offer it", async () => {
+	w.openTower();
+	const m = await banned();
+	await (await asking(m, { scope: { projects: [w.r.sb] } })).pick("3)");
+	await assert.rejects(m.rule({ action: "except", id: "R1", exception: 1, for: "x", why: "y" }), /Exception 1 .*by itself.*"action":"ask"/);
+	const why = (await m.block("team_work", CREATE))!;
+	assert.doesNotMatch(why, /"action":"except"/);
+	assert.match(why, /Keep it on your todo list/);
+	changeRules(w.stateDir, (f) => void (f.rules[0]!.uses = [{ id: "u1", at: w.now, session: "main-1", exception: 1, for: "x", why: "y" }]));
+	assert.ok(await m.block("team_work", CREATE), "a use an older sb recorded opens nothing");
+});
+
+test("R4-F004: any later line that names the act's thing and is no open form cancels the older form", async () => {
+	const m = await banned([WORK]);
+	for (const [id, open, later] of [["R2", "可以派工", ["暫停派工", "先不要派", "先停派工", "先別接工作"]], ["R1", "可以開票", ["禁止開票", "先不要建票", "票先不要開", "新票先別開", "先停止開新票", "R1 先留著"]]] as const) for (const line of later) {
+		await says(m, open);
+		await says(m, line);
+		await assert.rejects(lift(m, id), new RegExp(`No line he typed ends ${id}`), line);
+	}
+	await says(m, "可以開票");
+	await says(m, "先不派工");
+	await says(m, "好，可以派工了");
+	assert.match(await lift(m), /R1 is lifted/, "a line about the other act is no matter");
+	assert.match(await lift(m, "R2"), /R2 is lifted/);
+});
+
+test("R4-F006: a press on a part with a long name goes through, and a second one adds nothing twice", async () => {
+	w.openTower();
+	const m = await banned(), tickets = Array.from({ length: 14 }, (_, i) => `PROJECT-${1000 + i}`), c = await asking(m, { scope: { tickets } });
+	assert.ok(c.options[2]!.includes("…"), c.options[2]);
+	assert.match(await c.pick("3)"), /lets this through/);
+	assert.deepEqual([w.cards()[0]!.state, w.rule("R1").except?.map((e) => e.scope)], ["resolved", [{ tickets }]]);
+	pressRule(w.slot, w.now, w.cards()[0]!.rule!, 2, "gui", undefined, "x");
+	assert.equal(w.rule("R1").except!.length, 1);
+});

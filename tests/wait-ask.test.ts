@@ -43,7 +43,7 @@ type Dialog = { kind: "select" | "input" | "confirm"; title: string; options?: s
 const HOLD = Symbol("hold");
 type Step = string | RegExp | typeof HOLD | ((d: Dialog) => unknown) | undefined | boolean;
 
-function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; auto?: boolean; refusal?: string; unattended?: boolean; hereFails?: boolean; head?: boolean; onClear?: () => void } = {}) {
+function harness(over: { /** From the second read on, the server never answers. */ mute?: boolean; scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; auto?: boolean; refusal?: string; unattended?: boolean; hereFails?: boolean; head?: boolean; onClear?: () => void } = {}) {
 	const slot = { dir: mkdtempSync(join(tmpdir(), "psb-waitask-")) } as Slot, told: string[] = [], dialogs: Dialog[] = [], sent: Request[] = [], asked: Request[] = [], events: string[] = [], notices: string[] = [], ticks: (() => void)[] = [];
 	let hereOpen = false, script: Step[] = [], auto = over.auto === true, clock = NOW, stops = 0;
 	const here: Here = async (fn) => {
@@ -78,6 +78,7 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 			// The server's own rule for a device with no boss at it (main.ts asks it before the list is read or a card pressed).
 			const no = askRefused(request, () => over.unattended === true);
 			if (no) return { ok: false, error: no };
+			if (over.mute && request.cmd === "boss-waits" && asked.filter((r) => r.cmd === "boss-waits").length > 1) return new Promise(() => {});
 			if (request.cmd === "boss-waits") return { ok: true, ...waitList({ slot, now: () => clock, locale: "en", auto: () => ({ on: auto }) }, [{ workspace: "wA", label: "Alpha" }, { workspace: "wB", label: "Beta" }], over.head ? {} : undefined, typeof request.workspace === "string" ? request.workspace : undefined) };
 			if (request.cmd === "tower-memory" && (request.json as { op?: string; clear?: boolean }).clear === true) over.onClear?.();
 			if (request.cmd === "tower-memory" && (request.json as { op?: string }).op === "wait-notice") return { ok: true, ...(await lateNotice({ slot, now: () => clock, log: { line() {}, hide() {} }, locale: "en", live: async () => true, send: async (to, text) => (notices.push(`${to}: ${text}`), { status: "sent" }), boss: () => {}, autoOn: () => auto }, String(request.workspace), request.json as Record<string, unknown>, "ask")) };
@@ -705,4 +706,15 @@ test("RV-F001: two pressed cards, the stop lands during card 2's clear: the rais
 	n.plant("wA", { id: "W2", card: card(CHOICE) as never });
 	await n.callWith(new AbortController().signal, { ids: ["W1", "W2"] }, (d) => d.options!.find((o) => o.includes("Deploy")), (d) => d.options!.find((o) => o.includes("Deploy")));
 	assert.deepEqual(n.notices, []);
+});
+
+test("a server that never answers the look does not hold the turn: the quiet limit ends the dialog all the same", async () => {
+	const h = harness({ mute: true });
+	h.plant("wA", { id: "W1", card: card(CHOICE) as never });
+	const done = h.text({ ids: ["W1"] }, HOLD);
+	await settle();
+	await h.look(); // this read stays open
+	h.advance(60_000);
+	await h.look();
+	assert.match(await done, /^W1: no answer \(the dialog stood 60 s with no key\)/);
 });

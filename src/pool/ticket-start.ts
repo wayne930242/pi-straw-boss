@@ -6,6 +6,7 @@ import type { Ask } from "../host.ts";
 import type { Kit } from "../state.ts";
 import { admitPoints, deviceRoom } from "../workercap.ts";
 import { boundRefusal } from "./bound.ts";
+import { itemStop, ruleStop, ticketKey } from "../rules/gate.ts";
 import { importClaim } from "./claim-import.ts";
 import type { Item, ItemSource } from "./rule.ts";
 import { storeOf, movesDir, newUid, readItem, readItems, poolKey, updateItem } from "./store.ts";
@@ -76,6 +77,8 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
  const {guiDir:dir,pi,cfg}=kit,session=kit.me(),key=poolKey(cwd).key;
  const old=await ticketOwner(dir,key,ticket);
  if(readItems(dir,key).some(i=>i.away?.give&&['sending','sent'].includes(i.state)&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase()))throw Error(`${ticket} is already given to a box.`);
+ const {project}=poolKey(cwd),stop=old?.session!==session&&ruleStop(dir,'work.start',{projects:[project],path:cwd,role:'main',ticket,sessions:[session],now:cfg.now(),key:ticketKey(ticket)});
+ if(stop)throw Error(stop);
  const back=!old&&readItems(dir,key).find(i=>i.state==='open'&&!i.away&&i.device?.give&&String(i.task.metadata?.ticket).toLowerCase()===ticket.toLowerCase());
  if(back){
   const out=await post({subject:back.task.subject,description:back.task.description??''});
@@ -118,6 +121,8 @@ export async function giveTicket<T extends {text:string}>(kit:Kit,ask:Ask|undefi
 /** Definite refusals may advance the queue. Once a write might have taken, neither the ticket nor the choice of work is rolled back. */
 export async function startTicket(it: Bound, side: StartSide): Promise<Refusal | Awaited<ReturnType<typeof importClaim>>> {
 	const { kit: { guiDir: dir, pi, cfg }, session, cwd, key } = side, ticket = it.source.id;
+	const stop = itemStop(dir, it, cfg.now(), session, true);
+	if (stop) return { refusal: stop };
 	const held = reserveTicket(dir, { session, cwd, ticket, now: cfg.now() });
 	if ("refusal" in held) return held;
 	const uid = newUid(), device = deviceRoom(dir, () => session, side.attended);

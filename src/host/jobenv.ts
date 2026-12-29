@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { autoSlots, heavySlots } from "../heavy.ts";
 import { CAP_VARS, MIN_OF } from "../heavycaps.ts";
 import { isName } from "../train/spec.ts";
-import { SESSION_PROJECT } from "../turnmark.ts";
+import { SESSION_PROJECT, TOP_SESSION } from "../turnmark.ts";
 
 interface Capacity { heavySlots?: unknown; jobThreads?: unknown }
 const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
@@ -41,6 +41,9 @@ export function admittedExports(command: string, now = Date.now()): string | und
 
 /** The launching session's project, for the resource lines: a subagent's entries are of its main's project, wherever it works. */
 export const projectExports = (env: NodeJS.ProcessEnv = process.env): string | undefined => (isName(env[SESSION_PROJECT]) ? `export ${SESSION_PROJECT}='${env[SESSION_PROJECT]}'` : undefined);
+
+/** The top main's session, for the boss's rules (rules/hook.ts). */
+export const topExports = (env: NodeJS.ProcessEnv = process.env): string | undefined => (/^[\w-]{1,128}$/.test(env[TOP_SESSION] ?? "") ? `export ${TOP_SESSION}='${env[TOP_SESSION]}'` : undefined);
 
 export function jobExports(threads: number): string | undefined {
 	if (!whole(threads) || threads === 0) return undefined;

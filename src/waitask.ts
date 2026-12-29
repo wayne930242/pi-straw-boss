@@ -1,3 +1,4 @@
+import { noteSaid } from "./rules/said.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { asBoss } from "./autoscope.ts";
@@ -51,6 +52,8 @@ export interface WaitAskDeps {
 	shown?(wait: { workspace: string; id: string } | undefined): Promise<void>;
 	/** Where the cards he left unanswered are kept (owncards.ts); the tool's own when absent. */
 	left?: Map<string, number>;
+	/** The boss answered a card here, in his own words: the witness of a rule (rules/said.ts). */
+	said?(text: string, question: string): void;
 	/** A card was settled (owncards.ts): the session's rows of open questions are read again. */
 	settled?(): Promise<void>;
 }
@@ -208,11 +211,14 @@ export function createWaitAsk(d: WaitAskDeps) {
 			const end = (why: { line: string; stop?: string }) => void (cut ??= why, ac.abort());
 			const stopped = () => end({ line: `${id}: not answered (the turn was stopped).`, stop: "the turn was stopped" });
 			const autoStarted = () => end({ line: `${id}: ${cancelledText(d.auto.since?.(), WAIT_ASK, kind())}`, stop: "auto mode started" });
-			const look = async () => {
+			/** The ends that hang on no answer of the server: a read that never returns holds no turn. */
+			const limits = () => {
 				if (d.auto.on()) return autoStarted();
 				// A dialog no key touched for `QUIET_MS` (the boss is not at the screen) ends: the turn is not held for ever, and the tower's events go on. The card stays open.
 				if (selecting && d.now() - opened >= QUIET_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the dialog stood ${Math.round((d.now() - opened) / 1000)} s with no key); ${STAYS}`, stop: "the dialog stood quiet" }));
 				if (d.now() - began >= CAP_MS) return (left.set(key, d.now()), end({ line: `${id}: no answer (the card stood ${Math.round((d.now() - began) / 60_000)} min open); ${STAYS}`, stop: "the dialog stood quiet" }));
+			};
+			const look = async () => {
 				// A server that does not answer changes nothing: the dialog stays, and a press that lost the race is refused by the server.
 				const fresh = await list().catch(() => undefined);
 				if (!fresh) return;
@@ -233,15 +239,18 @@ export function createWaitAsk(d: WaitAskDeps) {
 			if (signal?.aborted) stopped();
 			signal?.addEventListener("abort", stopped, { once: true });
 			await d.shown?.({ workspace: row.tower.workspace, id: row.wait.id }).catch(() => {});
-			const unwatch = watchDialog(d.every, () => void (!looking && !cut && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))));
+			const unwatch = watchDialog(d.every, () => void (!cut && (limits(), !cut) && !looking && ((looking = true), look().catch(() => {}).finally(() => (looking = false)))));
 			try {
 				for (;;) {
 					const done: CardEnd = await card({ drafts, lang: d.lang, tell: d.tell, ask: q => d.ask(asker ? { ...q, asker } : q), memory, ui: shown, workspaces: none, tabs: none, focus: async () => {} }, listed.auto, row.tower, row.wait, { ask: true, ...(remaining.length > 1 ? { next: true } : {}) }, { ...terminalOnlyOpts(), signal: ac.signal }, question ? tabsOf(remaining, at) : undefined);
 					if (done.kind === "pressed") {
+						const c = row.wait.card, words = done.json.act === "choose" ? c?.options?.[Number(done.json.option)]?.label : done.json.act === "decline" ? done.json.reason : undefined;
+						if (typeof words === "string") d.said?.(words, c?.do ?? row.wait.text);
 						const mine = !!own && raisedBy(own, row);
 						if (mine) pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id });
 						return { line: `${id}: ${pressedLine(row, done.json, mine)}` };
 					}
+					if (done.kind === "replied") d.said?.(done.text, row.wait.card?.do ?? row.wait.text);
 					if (done.kind === "replied") return { line: `${id}: the boss replied to the tower: "${done.text}"${done.marked ? "" : " (the wait was not marked answered: the memory no longer has it as a wait for him)"}` };
 					if (done.kind === "refused") return { line: `${id}: ${/already|no longer|not a wait/.test(done.why) ? "answered elsewhere first" : "the press was refused"}: ${done.why}` };
 					if (cut) return cut;
@@ -298,15 +307,28 @@ function pressedLine(row: Row, json: Record<string, unknown>, raiser: boolean): 
 	}
 }
 
+type MainAsk = { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] } & Pick<WaitAskDeps, "left" | "settled">;
+const mainDeps = ({ cfg, s, me, tell, guiDir }: Kit, o: MainAsk): Omit<WaitAskDeps, "scope" | "refusal"> => ({
+	said: (text, about) => noteSaid(guiDir, me(), { at: cfg.now(), via: "answer", text, about }),
+	collect: o.collect, lang: localeOf(cfg.env, guiDir), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
+	ask: async (request) => (o.ask ? o.ask(request.cmd === "boss-waits" ? { ...request, history: true } : request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
+});
+/** Shows him one card here, whoever raised it: sb's own question about a rule (rules/tool.ts). */
+export function cardHere(kit: Kit, o: MainAsk) {
+	const { pi, me, guiDir } = kit, over = new AbortController();
+	pi.on("session_shutdown", () => over.abort()); // a reload or a new session leaves no dialog waiting
+	return async (at: { workspace: string; id: string }, signal: AbortSignal | undefined, ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<string> =>
+		(await createWaitAsk({ ...mainDeps(kit, o), scope: () => ({ kind: "tower", workspace: at.workspace }), command: () => ({ by: me(), from: rotatedFrom(guiDir, me()), verify: () => {} }), refusal: () => undefined })({ ids: [at.id] }, signal ? AbortSignal.any([signal, over.signal]) : over.signal, { hasUI: ctx.hasUI, ui: waitUi(pi, ctx) })).text;
+}
 /** `boss_wait_ask` of a joined session (tools.ts): only a tab's main agent asks, only the cards it raised, and its own result is the answer (no `wait_card` follows). */
-export function mainWaitAsk(kit: Kit, o: { collect?: AutoCollect; ask?: Ask; here: Here; auto: WaitAskDeps["auto"] } & Pick<WaitAskDeps, "left" | "settled">): void {
-	const { pi, cfg, s, me, role, tell, guiDir } = kit;
+export function mainWaitAsk(kit: Kit, o: MainAsk): void {
+	const { pi, s, me, role, guiDir } = kit;
 	registerWaitAsk(pi, {
+		...mainDeps(kit, o),
 		command: () => s.command?.held() ? { by: me(), from: rotatedFrom(guiDir, me()), verify: text => { s.command!.quote(text, true); } } : undefined,
 		writeBack: ctx => syncWaitAnswers(kit, o.ask, ctx),
-		collect: o.collect, lang: localeOf(cfg.env, guiDir), scope: () => s.command?.held() ? { kind: "all" } : ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }), auto: o.auto, here: o.here, ...(o.left ? { left: o.left } : {}), ...(o.settled ? { settled: o.settled } : {}), now: cfg.now, every: cfg.face?.every ?? every, tell,
+		scope: () => s.command?.held() ? { kind: "all" } : ({ kind: "raised", by: me(), from: rotatedFrom(guiDir, me()) }),
 		refusal: () => (role() !== "main" ? "Only a tab's main agent has sb ask the boss its wait cards again (the ones it raised); a chatter's go through its main, and a train's stay with the tower." : s.remoteOrigin ? "A teammate's turn does not ask the boss of this computer." : undefined),
-		ask: async (request) => (o.ask ? o.ask(request.cmd === "boss-waits" ? { ...request, history: true } : request, { start: "never" }) : { ok: false, error: "The sb server is not available in this session." }),
 	});
 }
 

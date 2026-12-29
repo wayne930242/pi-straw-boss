@@ -77,7 +77,7 @@ export function launch(c: Computer, parent: string, o: { id: string; name: strin
 		setActiveTools: (names: string[]) => void (state.active = names.filter((name) => registry.has(name))),
 		appendEntry: () => {},
 	};
-	const ctx = { hasPendingMessages: () => false, abort: () => {}, shutdown: () => {}, sessionManager: { getEntries: () => [] } };
+	const ctx = { hasPendingMessages: () => false, abort: () => {}, shutdown: () => {}, sessionManager: { getEntries: () => [], getSessionId: () => env.PI_SUBAGENT_ID ?? "child" } };
 	for (const name of ["read", "bash", "write", "edit", "grep", "find", "ls", "show_doc", "caller_ping"]) register({ name }); // pi's own tools and the other extensions'
 	createStrawBoss({ env })(pi as never);
 	const fire = async (type: string, event: Record<string, unknown> = {}) => { for (const handler of handlers.get(type) ?? []) await handler({ type, ...event }, ctx); };
