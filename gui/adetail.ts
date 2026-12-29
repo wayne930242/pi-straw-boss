@@ -125,7 +125,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			const kid = x !== u, said = stopOf(x, kid, at);
 			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: said.waits ? undefined : notes.get(said.id), off: said.waits || !live };
 		});
-		const due = Math.min(...(fault && u ? [u] : free).map((x) => (x.rest?.why !== "stopped" ? Infinity : fault ? restTurns(x.rest, at) : nextMinute(x.rest.end!, at))));
+		const due = Math.min(...(fault && u ? [u] : free).map((x) => (x.rest?.why !== "stopped" ? Infinity : Math.min(restTurns(x.rest, at), fault ? Infinity : nextMinute(x.rest.end!, at)))));
 		if (due < Infinity) turn = setTimeout(() => on && tail.isConnected && (drawStop(now), drawHalts(now)), due - at); // it stops, or a minute passes, with no snapshot
 		(turn as unknown as { unref?(): void } | undefined)?.unref?.();
 		const sig = JSON.stringify(cards.map(({ said, x, ...rest }) => [said.id, said.say(""), x.name, rest]));
