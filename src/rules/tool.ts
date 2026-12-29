@@ -61,7 +61,7 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 				}
 				if (got.was) return reply(`These words are ${r.id} already: ${ruleLine(r)}`, details);
 				// sb itself shows him what was taken from his words, where he said them.
-				if (action === "add") return tell(w.made(r) + (r.replaces ? w.replaced(r) : "")), reply(`Recorded ${r.id}: ${ruleLine(r)}${r.about ? ` With the question he answered: 「${r.about}」.` : ""} sb showed him this line and tells the sessions in scope at their next run: message nobody about it.`, details);
+				if (action === "add") return tell(w.made(r) + (r.replaces ? w.replaced(r) : "")), reply(`Recorded ${r.id}: ${ruleLine(r)}${r.about ? ` With the question he answered: 「${r.about}」.` : ""} sb showed him this line and tells the sessions in scope at their next run: message nobody about it.${got.beside ? ` ${String(got.beside)} stays in force beside it; only he ends or narrows it: boss_rule {"action":"ask","id":"${String(got.beside)}"}.` : ""}`, details);
 				if (got.opened) return tell(w.opened(r)), reply(`${r.id} goes on, for ${actWords(r.acts)} alone: his words opened the rest.`, details);
 				if (action === "lift") return tell(w.lifted(r)), reply(`${r.id} is lifted everywhere. The sessions in scope read it at their next run: message nobody about it.`, details);
 				return tell(w.used(r)), reply(`Declared for ${r.id}: one act of this session passes in the next 10 minutes. He was shown it. Call again now.`, details);

@@ -30,14 +30,14 @@ function spend(stateDir: string, file: string, key: string, now: number): boolea
 		return true;
 	} catch { return spentOn(file) === key; } // spent, or no disk: read which
 }
-/** A ticket is made with a priority sb can see, so an urgent one is never declared there; a start does not show it. */
-const usable = (r: Rule, act: Act, at: ActAt): Use[] => (at.key === undefined ? [] : (r.uses ?? []).filter((u) => u.session === at.sessions?.[0] && at.now - u.at < USE_MS && !(act === "ticket.create" && r.except?.[u.exception - 1]?.urgent)));
+/** A ticket is made with a priority sb can see, so an urgent one is never declared there; a start does not show it. What he let through on the card is checked by its scope, never declared. */
+const usable = (r: Rule, act: Act, at: ActAt): Use[] => (at.key === undefined ? [] : (r.uses ?? []).filter((u) => u.session === at.sessions?.[0] && at.now - u.at < USE_MS && ((e) => !e?.scope && !(act === "ticket.create" && e?.urgent))(r.except?.[u.exception - 1])));
 
 /** The refusal, which names the way out the reader has: only a main and a tower can declare an exception. */
 function stopText(r: Rule, at: ActAt): string {
 	const where = namesOf(r), ex = exceptions(r), who = at.key === undefined ? "unnamed" : at.role === "main" || at.role === "tower" ? "main" : "other";
 	const asked = r.about ? `He was asked 「${r.about}」 and said 「${r.quote}」.` : `He said 「${r.quote}」.`;
-	const out = who === "other" ? "Report it to your main: only a main declares an exception." : who === "unnamed" ? "It waits for the end of the rule: only an urgent priority passes here, or his own word." : `${ex ? `If one applies: boss_rule {"action":"except","id":"${r.id}","exception":<number>,"for":"<title>","why":"<why it is one>"}, then call again. Else k` : "K"}eep it on your todo list.`;
+	const out = who === "other" ? "Report it to your main: only a main declares an exception." : who === "unnamed" ? "It waits for the end of the rule: only an urgent priority passes here, or his own word." : `${r.except?.some((e) => !e.scope) ? `If one applies: boss_rule {"action":"except","id":"${r.id}","exception":<number>,"for":"<title>","why":"<why it is one>"}, then call again. Else k` : "K"}eep it on your todo list.`;
 	return `sb: the boss's rule ${r.id} 「${r.means}」 stops ${actWords(r.acts)}${where ? ` in ${where}` : ""} since ${stamp(r.since)}, until ${r.end.at !== undefined ? `${stamp(r.end.at)} or ` : ""}he lifts it. ${asked}${ex ? ` Exceptions: ${ex}.` : ""} ${out}`;
 }
 /** Why these acts of one call may not happen, or none. A declared exception is spent only when every act may pass. */

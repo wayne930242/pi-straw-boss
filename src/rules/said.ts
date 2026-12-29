@@ -16,9 +16,9 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/giu, IN_URL = /(\b[a-z][\w+.-]*:\/\/[^\s:/@]*):[^\s@/]+@/giu;
-/** A name that says a secret follows, whatever stands before it (`CLIENT_SECRET`), and the value. */
-const NAMED = /((?:[\w-]*(?:password|passwd|passphrase|pwd|secret|token|(?:api|access|private|secret)[_-]?key|[_-]pass)|\bpass(?!\s*[=:]\s*\d+\b)|密碼|口令|金鑰|密鑰)["']?\s*[=:：]\s*)(?:"[^"\n]+"|'[^'\n]+'|[^\s;,"'&，。；]+)/giu;
+const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/giu, IN_URL = /(\b[a-z][\w+.-]{0,31}:\/\/[^\s:/@]*):[^\s@/]+@/giu;
+/** A name that says a secret follows, as the end of a longer one too (`CLIENT_SECRET`), and the value. No open-ended prefix: it made a long unbroken run cost its square. */
+const NAMED = /((?:password|passwd|passphrase|pwd|secret|token|(?:api|access|private|secret)[ _-]?key|[_-]pass|\bpass(?!\s*[=:]\s*\d+\b)|密碼|口令|金鑰|密鑰)["']?\s*[=:：]\s*)(?:"[^"\n]+"|'[^'\n]+'|[^\s;,"'&，。；]+)/giu;
 /** The board's token shapes, without its plain hash and its loose name and value, which are judged here. */
 const TOKENS = SECRET.filter((re) => !/^\\b(?:\[0-9a-fA-F\]|\(\?:pass)/.test(re.source));
 const mixed = (t: string) => /[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t);
@@ -45,7 +45,7 @@ function prune(file: string, now: number): void {
 /** A row that cannot be written is no witness; it never stops what he did. */
 export function noteSaid(stateDir: string, session: string, row: Omit<SaidRow, "id">): void {
 	if (!ID.test(session)) return;
-	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about: asked, ...rest } = row, text = mask(row.text), about = asked && mask(asked);
+	const dir = saidDir(stateDir), file = join(dir, `${session}.jsonl`), { about: asked, ...rest } = row, text = mask(row.text) /* before the cut: half a secret has no shape */, about = asked && mask(asked);
 	if (!text.trim()) return;
 	try {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });

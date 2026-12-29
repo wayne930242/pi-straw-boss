@@ -77,7 +77,7 @@ test("a lift needs a whole typed line; one from another tab lifts it, a second l
 	await assert.rejects(m.rule(BAN), /needs new words/);
 });
 
-test("a rule that overlaps one in force is refused by name, unless his words replace it", async () => {
+test("a ban that overlaps one in force is refused by name, or stands beside it", async () => {
 	const m = await told();
 	await m.rule({ ...BAN, scope: { projects: [join(w.r.ttt, "apps")] } });
 	assert.deepEqual(w.rule("R1").scope.projects, [w.r.ttt], "a folder counts as its main checkout");
@@ -86,10 +86,10 @@ test("a rule that overlaps one in force is refused by name, unless his words rep
 	const wider = { action: "add", quote: "所有專案都先不要開新票，直到週五", means: "全部先不開新票", acts: ["ticket.create"], until: "2026-12-26" };
 	await assert.rejects(m.rule(wider), /R1 already stops this there/);
 	assert.match(await m.rule({ ...wider, replaces: "R1" }), /Recorded R2/);
-	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").replacedBy, w.rule("R2").replaces], ["replaced", "R2", "R1"]);
-	assert.doesNotMatch(await m.rule({ action: "list" }), /R1 /);
+	assert.deepEqual([w.rule("R1").ended, w.rule("R2").replaces], [undefined, undefined]);
+	assert.match(await m.rule({ action: "list" }), /R1 .*\nR2 /);
 	w.now = Date.parse("2026-12-28T00:00:00Z");
-	assert.match(await m.rule({ action: "list" }), /No rule in force/, "a date ends it with nobody acting");
+	assert.doesNotMatch(await m.rule({ action: "list" }), /R2 /, "a date ends it with nobody acting");
 	assert.match(await m.rule({ action: "list", all: true }), /R2 .*expired/);
 });
 
@@ -186,9 +186,17 @@ test("F013: a ban whose message or question names a commit is recorded, and one 
 });
 
 test("F020: a name that says a secret follows hides its value, in either language, as do a password in a link and long hex keys; a commit's hash and a session's id stay", () => {
-	const hex = "0123456789abcdef".repeat(4), secrets = ["CLIENT_SECRET=hunterhunter", "密碼：天天開心", "口令: opensesame", "金鑰：abcDEF", "password: hunter", "DB_PASS=letters", "postgres://user:pwpw@db.test/x", hex.slice(0, 32), hex, hex.slice(0, 32).toUpperCase(), '"api_key": "a b c"', "密碼:abc，先不開新票"];
+	const hex = "0123456789abcdef".repeat(4), secrets = ["CLIENT_SECRET=hunterhunter", "密碼：天天開心", "口令: opensesame", "金鑰：abcDEF", "password: hunter", "DB_PASS=letters", "postgres://user:pwpw@db.test/x", hex.slice(0, 32), hex, hex.slice(0, 32).toUpperCase(), '"api_key": "a b c"', "密碼:abc，先不開新票", "API key: hunter", "private key: hunter"];
 	for (const t of secrets) assert.notEqual(mask(t), t, t);
 	assert.doesNotMatch(secrets.map(mask).join("\n"), /hunter|開心|sesame|abcDEF|letters|pwpw|0123456789|a b c/i);
 	assert.equal(mask("密碼:abc，先不開新票"), "密碼:…，先不開新票", "the rest of his line stays");
 	for (const t of [hex.slice(0, 40), "abd3fbb7d520", "01a2a126-2056-766d-956e-8fc236181b7a", "pass: 64", "https://example.com:8080/a", "密碼頁面壞了", "先不開新票"]) assert.equal(mask(t), t, t);
+});
+
+test("R4-F005: a long unbroken run is masked in linear time, and a secret across the cut leaves no half", () => {
+	const time = (n: number) => { const text = "a-b.c_1".repeat(n / 7), from = process.cpuUsage(); mask(text); const { user, system } = process.cpuUsage(from); return (user + system) / 1000; };
+	time(7_000);
+	assert.ok(time(700_000) < 2_000, "a hundredth of the quadratic cost");
+	noteSaid(w.stateDir, "s2", { at: 1, via: "typed", text: `${"字".repeat(19_990)} ghp_abcdefghijklmnop0123456789` });
+	assert.doesNotMatch(readSaid(w.stateDir, "s2")[0]!.text, /ghp_/);
 });

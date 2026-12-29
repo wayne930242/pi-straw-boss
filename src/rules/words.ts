@@ -13,6 +13,7 @@ function where(r: Rule, all: string, names: [project: string, folder: string, ti
 	return [...part(names[0], s.projects?.map((p) => basename(p))), ...part(names[1], s.paths), ...part(names[2], s.tickets), ...part("", s.roles?.map((x) => roles[x] ?? x)), ...part(names[3], r.mainNames ?? s.mains)].join(sep) || all;
 }
 const whereEn = (r: Rule) => where(r, "every session", ["project", "folder", "ticket", "only"], ROLES_EN, ", "), whereZh = (r: Rule) => where(r, "所有分頁", ["專案", "資料夾", "工單", "只限"], ROLES_ZH, "、");
+/** Short enough for a press's outcome (MEM.outcome in towermemory.ts), whatever stands around it. */
 const clip = (t: string) => { const c = Array.from(t.replace(/\s+/g, " ")); return c.length > 60 ? `${c.slice(0, 59).join("")}…` : c.join(""); };
 const WORDS = {
 	en: {
@@ -26,7 +27,7 @@ const WORDS = {
 		opened: (r: Rule) => `Rule ${r.id} goes on, for ${r.acts?.includes("work.start") ? "starting work" : "new tickets"} alone: ${r.means}. /boss rule undo ${r.id} puts the rest back.`,
 		card: (r: Rule, at: string, part?: string) => ({
 			happened: `On ${at} you said 「${clip(r.quote)}」. An agent asks whether it still holds.`, do: `End the rule 「${r.means}」 (${r.id}, ${whereEn(r)}, since ${at})?`,
-			options: [{ label: "End it for all", then: `${r.id} ends in every session. /boss rule undo ${r.id} puts it back.` }, { label: "Keep it", then: "The rule stays as it is." }, ...(part ? [{ label: `Only allow ${part}`, then: `The rule stays, and ${part} may go on.` }] : [])],
+			options: [{ label: "End it for all", then: `${r.id} ends in every session. /boss rule undo ${r.id} puts it back.` }, { label: "Keep it", then: "The rule stays as it is." }, ...(part ? [{ label: `Only allow ${clip(part)}`, then: `The rule stays, and ${part} may go on.` }] : [])],
 		}),
 		restored: (r: Rule) => `Rule ${r.id} is in force again: ${r.means}.`,
 		clash: (r: Rule, other: string) => `${r.id} stays lifted: ${other} already stops the same thing there. Lift ${other} first.`,
@@ -49,7 +50,7 @@ const WORDS = {
 		opened: (r: Rule) => `規定 ${r.id} 繼續生效，現在只擋${r.acts?.includes("work.start") ? "開始工作" : "開新票"}：${r.means}。打 /boss rule undo ${r.id} 可恢復其餘部分。`,
 		card: (r: Rule, at: string, part?: string) => ({
 			happened: `你在 ${at} 說過「${clip(r.quote)}」。有智慧體來問這條規定還要不要。`, do: `要解除「${r.means}」這條規定嗎？（${r.id}，範圍：${whereZh(r)}，${at} 起）`,
-			options: [{ label: "全部解除", then: `${r.id} 在所有分頁失效；打 /boss rule undo ${r.id} 可恢復。` }, { label: "繼續維持", then: "規定照舊。" }, ...(part ? [{ label: `只放行 ${part}`, then: `規定照舊，只有 ${part} 可以做。` }] : [])],
+			options: [{ label: "全部解除", then: `${r.id} 在所有分頁失效；打 /boss rule undo ${r.id} 可恢復。` }, { label: "繼續維持", then: "規定照舊。" }, ...(part ? [{ label: `只放行 ${clip(part)}`, then: `規定照舊，只有 ${part} 可以做。` }] : [])],
 		}),
 		restored: (r: Rule) => `規定 ${r.id} 恢復生效：${r.means}。`,
 		clash: (r: Rule, other: string) => `${r.id} 維持解除：${other} 已經在擋同一件事。要恢復它，先解除 ${other}。`,

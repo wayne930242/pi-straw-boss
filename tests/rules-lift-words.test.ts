@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { liftOf, restates } from "../src/rules/lift.ts";
+import { cancels, liftOf } from "../src/rules/lift.ts";
 import type { Rule } from "../src/rules/record.ts";
 
 // Which typed lines end a ban by themselves (docs/specs/2026-12-29-rules.md, Lifting): a closed list of whole lines. Every other sentence, right or wrong, costs him one press on sb's card. OTHERS holds the made-up
@@ -18,7 +18,10 @@ test("a form ends its own act alone, and 都可以開 only a rule that stands al
 	assert.deepEqual([liftOf(BOTH, [], "都可以開"), liftOf(BOTH, [WORK], "都可以開"), liftOf(R1, [WORK], "可以開票")], [{ all: true }, { fits: [WORK] }, { all: true }]);
 	assert.equal(liftOf({ ...R1, effect: "note", acts: undefined }, [], "可以開票"), undefined);
 });
-test("a ban said again is seen in its own words or a word of its act", () => {
-	assert.deepEqual(["還是先不開新票", "這週不要再開票", "先停開新票", "別再開票"].filter((l) => !restates(R1, l)), []);
-	assert.deepEqual(["可以開票", "這張票先放著", "部署好了"].filter((l) => restates(R1, l)), []);
+test("a later line cancels an open form when it names the act's thing, the ban or its id, and is no open form", () => {
+	const ticket = ["ticket.create"], work = ["work.start"];
+	assert.deepEqual(["還是先不開新票", "先停開新票", "禁止開票", "先不要建票", "票先不要開", "先停止開新票", "這張票先放著", "別再開單", "R1 先不要解除"].filter((l) => !cancels(R1, ticket, l)), []);
+	assert.deepEqual(["暫停派工", "先不要派", "先停派工", "先停工", "先別接工作", "先不要開始新工作"].filter((l) => !cancels(WORK, work, l)), []);
+	assert.deepEqual(["可以開票", "好，恢復開票吧", "R1 解除", "部署好了", "先不派工"].filter((l) => cancels(R1, ticket, l)), []);
+	assert.equal(cancels(BOTH, ticket, "先不派工"), false, "the line about the other act");
 });

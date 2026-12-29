@@ -236,8 +236,8 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 				next.entry.response = { text, at: p.at, where: via };
 			}
 			if (next.entry.rule && p.act === "choose") {
+				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now); // first: when it is refused, the rule is untouched
 				d.rulePress?.(next.entry.rule, p.option!, via, next.card?.from?.id, `card:${workspace}:${next.entry.id}`);
-				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now);
 			}
 			return next;
 		}, undefined, byOf(via)).value;
