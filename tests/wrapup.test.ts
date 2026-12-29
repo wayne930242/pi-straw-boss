@@ -110,7 +110,7 @@ test('CH4-F001: explicit wrap after show_doc and a final question still checks u
 for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn', 'failed reminder', 'new draft', 'reload', 'park:false']) test(`CH4: accepted wrap: ${outcome}`, async () => {
 	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
 	const { a } = await mainRig(); auto(true, 1);
-	const editor = a.terminalEditor();
+	const editor = a.terminalEditor(); if (outcome === 'new draft') await a.fire('session_start', { reason: 'reload' }); // pi listens to the keys from there
 	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused');
 	a.idle = false; await a.fire('agent_start');
 	const wrap = () => a.tool('boss_wrap', { summary: 'Done.' });
@@ -133,12 +133,14 @@ for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn
 	if (outcome === 'park:false') { assert.equal(refused().length, 0); assert.equal(a.stopped, false); return; }
 	if (outcome === 'new draft') {
 		await until(() => world.broker.delivered.some(d => d.message.includes('wrapped up')), 'milestone sent');
-		editor.key('x', 'new draft');
+		editor.key('x', 'new draft'); await new Promise(r => setTimeout(r, 120)); assert.equal(a.stopped, false); assert.equal(refused().length, 0);
+		editor.key('\x7f', '');
 	}
 	await until(() => a.stopped || refused().length > 0, 'a request closes or gives the model a reason');
-	const closes = outcome === 'retry' || outcome === 'pending wrap';
+	const closes = outcome === 'retry' || outcome === 'pending wrap' || outcome === 'new draft';
 	assert.equal(a.stopped, closes);
 	assert.equal(refused().length, closes ? 0 : 1);
+	if (outcome === 'new draft') assert.equal(world.broker.delivered.filter(d => d.message.includes('wrapped up')).length, 1, 'the milestone goes out once');
 	if (outcome === 'broadcast') assert.match(String(refused()[0]!.content), /message from another session/);
 	if (outcome === 'approval withdrawn') assert.match(String(refused()[0]!.content), /Automatic approval changed/);
 	if (outcome === 'failed reminder') assert.match(String(refused()[0]!.content), /without a normal answer/);

@@ -11,6 +11,7 @@ import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
+import { createHandClose } from "./handclose.ts";
 import { createMonitorWake, type MonitorWakeDeps } from "./monitorwake.ts";
 import { type DeadRow, diedText, failedIn, gatherDead, LOOP_MS, readLedger, updateLedger } from "../revive.ts";
 
@@ -47,12 +48,14 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	const last = new Map<string, DeadRow[]>();
 	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
 	const wakes = createMonitorWake(d);
+	const hand = createHandClose({ ...d, refuses: async (session, links) => (d.parking?.refuses ? d.parking.refuses(session, links) : 'nothing here can reopen it') });
 	let busy = false;
 	async function sweep(): Promise<void> {
 		if (busy) return;
 		busy = true;
 		try {
 			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
+			if (d.parking && !d.recovering()) await hand.look();
 			const served = await d.workspaces(), early = new Set<string>();
 			const core = d.run.core, beforeList = d.now();
 			let present: Set<string> | undefined;
@@ -85,6 +88,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 					await checkParked(d, found, pending, false, room);
 				}
 			}
+			hand.looked([...rows.values()].flat().flatMap(r => r.verdict.state === 'live' ? [r.file] : []));
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
 				await checkParked(d, found, pending, true, room);
@@ -164,6 +168,6 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			});
 		}
 	}
-	return { sweep, checksSettled: checks.settled, settled: wakes.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
+	return { sweep, closed: hand.closed, closesSettled: hand.settled, checksSettled: checks.settled, settled: wakes.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
 }
 export type DeadWatch = ReturnType<typeof createDeadWatch>;

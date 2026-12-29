@@ -375,6 +375,7 @@ export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: st
 		...(park.advice ? [line(park.advice)] : []),
 		...(park.hand && park.closed === undefined ? ['That settles none of your waits: leave the todos that wait as they are. If nothing here needs you, end this turn.'] : []),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
+		...(park.byHim ? ['The boss closed the tab himself while every open todo waited, so sb put it away. A turn he cut short was not finished.'] : []),
 		...loopLines(park.loops ?? [], park.joinedAt ?? now),
 		'Monitors and event loops did not restart; time loops did. Recheck the wait and your todos. This wake grants no permission to push, deploy, open or take any other restricted step.',
 		...(held ? [held] : []),
