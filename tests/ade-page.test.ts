@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
-import { rulesOf } from "./css-rules.ts";
+import { rulesOf, scopedRulesOf } from "./css-rules.ts";
 import { popped } from "../gui/backstack.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import type { Mark } from "../src/netdata.ts";
@@ -485,4 +485,13 @@ test("ADE-F009: the phone's bar is hidden until there is a net to name its butto
 	assert.equal(w.bar().hidden, true);
 	w.seen({ bases: [base("harbor", [unit("billing")])] });
 	assert.deepEqual([w.bar().hidden, w.bar().children.every((x) => x.textContent)], [false, true]);
+});
+
+test("the tower's button is a target of its own: 28 px high at least, 44 by 44 on a phone, in a column of its own at the heading row's right, past the fold arrow", () => {
+	const rules = scopedRulesOf(css("ade.css")), of = (part: string, phone: boolean) => rules.filter((r) => r.parts.includes(part) && r.conditions.some((c) => c.includes("max-width: 640px")) === phone).map((r) => r.body).join(";");
+	const button = 'html[data-mode="ade"] .ade-row > .ade-tower';
+	assert.match(of(button, false), /grid-area: 1 \/ 4;.*height: 28px;/);
+	assert.match(of(button, true), /min-width: 44px; height: 44px;/);
+	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"]', false), /grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
+	assert.match(of('html[data-mode="ade"] .ade-row[data-kind="project"] > .ade-turn', false), /grid-area: 1 \/ 3;/);
 });
