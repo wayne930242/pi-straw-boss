@@ -5385,7 +5385,7 @@ A rule or preference the boss states in one tab holds in every tab it covers, un
 - Any other rule, and a preference, is text. Each session in scope reads the present list at its next run or tool result; nobody idle is woken.
 - An urgent exception passes by the ticket's priority. Any other exception he named is declared by the agent for one act, and he sees it.
 - `/boss rule` lists what is in force, `/boss rule lift R1` ends one everywhere, and `/boss rule undo R1` takes back one he never stated, or a lift an agent recorded by mistake.
-- A plain sentence such as 「可以開票了」 ends the ban it is about. When it fits several rules, the agent asks him once which.
+- A plain sentence such as 「可以開票了」 ends the ban it is about. One about a single ticket, a kind of ticket or a later time does not: the agent then asks him in one card, and his press ends the ban or keeps it. When a sentence fits several rules, the agent asks him once which.
 
 Not stopped: a script that creates tickets inside, a ticket made in the browser, Linear's own tool, and work on another device. A tower's own runs are stopped too, but cannot record a rule.
 
