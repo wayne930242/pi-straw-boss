@@ -36,7 +36,7 @@ html[data-mode="ade"][data-view="quiet"] {
 		mask-composite: intersect, add, add, add, add, add, add, add, add, add;
 	}
 	:is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current])::after, .ade-tail > .ade-ask:not(:has(.ask[data-over]))::after, .ade-tail .wait-card:not([data-folded="true"], [data-pressed="true"])::after { content: ""; }
-	.ade-ask:not(:has(.ask[data-over])), .ade-tail .wait-card:not([data-folded="true"], [data-pressed="true"]) { border-color: transparent; }
+	.ru-ask, .ade-ask:not(:has(.ask[data-over])), .ade-tail .wait-card:not([data-folded="true"], [data-pressed="true"]) { border-color: transparent; }
 	.ade-tail :is(.ade-ask, .wait-card)::after { --from: 300deg; background: color-mix(in srgb, var(--amber) 72%, var(--bg)); }
 	:is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current]) { border-radius: 9px; }
 	.ade-top { margin-inline: -4px; padding: 4px; } /* room for the outline, which this box would cut */

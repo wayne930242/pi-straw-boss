@@ -14,12 +14,12 @@ html:not([data-mode="ade"]) .ru-page { display: none; }
 	& button { padding: 0; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
 	& :is(button, input, textarea):focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
 	& button[aria-disabled="true"] { color: var(--ade-off); cursor: default; }
-	& :is(h2, h3) { padding: 0; color: var(--text); letter-spacing: 0; text-transform: none; text-shadow: none; }
 	& :is(h2, h3):focus { outline: 0; }
 	& small, & time { font-size: var(--ru-s); font-variant-numeric: tabular-nums; }
 	& small { color: var(--dim); }
 	& .ade-ico { flex: none; }
 }
+html[data-mode="ade"] .ru-page :is(h2, h3) { margin: 0; padding: 0; color: var(--text); letter-spacing: 0; text-transform: none; text-shadow: none; } /* over what a phone sheet of ADE gives its headings */
 html[data-mode="ade"] .ade-rule[aria-current] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 
 /* The list. */
@@ -114,7 +114,7 @@ html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6
 .ru-page .ru-plus { min-height: 34px; margin-top: 4px; padding: 0 12px 0 8px; color: var(--dim); font-size: 14px; }
 .ru-plus::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; background: linear-gradient(var(--dim) 0 0) 50% / 100% 1.5px no-repeat, linear-gradient(var(--dim) 0 0) 50% / 1.5px 100% no-repeat; vertical-align: -1px; }
 /* Changed elsewhere too: the card that asks him, as a question's is. */
-.ru-ask { position: relative; display: grid; gap: 8px; padding: 14px; border: 1px solid var(--need-line, var(--amber)); border-radius: 11px; background: var(--surface-0); }
+.ru-ask { position: relative; display: grid; gap: 8px; padding: 14px; border: 1px solid var(--amber); border-radius: 11px; background: var(--surface-0); }
 .ru-ask::after { content: ""; position: absolute; inset: -4px; background: color-mix(in srgb, var(--amber) 72%, var(--bg)); mask: var(--outline, var(--ru-clear)); pointer-events: none; }
 html[data-mode="ade"] .ru-ask > header { display: flex; align-items: center; justify-content: space-between; padding: 0; }
 html[data-mode="ade"] .ru-ask > h3 { font: 700 17px/26px var(--serif, var(--sans)); }
