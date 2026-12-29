@@ -153,6 +153,44 @@ for (const [late, end] of [["offline", "back"], ["lost", "back"], ["starting", "
 	if (end === "never") assert.ok(asked <= 61);
 });
 
+test("a start whose handlers each get a context of their own still joins", async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null }, extensions: pi => {
+		const on = pi.on as (type: string, handler: (event: unknown, ctx: object) => unknown) => void;
+		Object.assign(pi, { on: (type: string, handler: (event: unknown, ctx: object) => unknown) => on(type, (event, ctx) => handler(event, Object.create(ctx) as object)) });
+	} });
+	a.file = f.file; a.terminalEditor(); await a.start();
+	assert.ok(!a.stopped); assert.ok(w.broker.registrations.length);
+});
+
+for (const reason of ["new", "resume", "reload"]) test(`/${reason} during the core wait leaves no late start handlers or join`, async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	const { pane } = await moveHost(f.d, id), row = f.server.rows.get(pane.slice(5))!;
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd }, towerRuns: { enabled: false } }));
+	row.state = "lost";
+	const deps = { stateDir: f.cwd, server: null }, nextId = reason === "reload" ? id : "next";
+	let context: object, switched = false;
+	const old = w.agent({ id, pane: source, tab: "wA:t1", ui: true, extensions: pi => pi.on("session_start", (_, ctx) => { context = ctx; }),
+		deps: { ...deps, sleep: async ms => {
+			if (ms !== 1000 || switched) return;
+			switched = true;
+			await old.stop(reason);
+			// Pi invalidates the old context after shutdown. Also exercise the gap before invalidation.
+			if (reason !== "resume") for (const key of Object.keys(context)) Object.defineProperty(context, key, { get() { throw new Error(`ended context: ${key}`); } });
+			row.state = "ended";
+			w.herdr.pane(source).tokens.sb_open_main = "1";
+			const next = w.agent({ id: nextId, pane: source, env: { STRAW_BOSS_ROLE: "main" }, ui: true, deps });
+			if (reason === "reload") next.file = f.file;
+			next.terminalEditor(); await next.fire("session_start", { reason }); await w.quiet();
+		} } });
+	old.file = f.file; old.terminalEditor(); await old.start();
+	assert.ok(switched);
+	assert.deepEqual(w.broker.registrations.filter(r => r.namespace.startsWith("straw-boss/tab/")).map(r => r.id), [nextId]);
+	assert.equal(w.herdr.pane(source).tokens.sb_role, "main");
+	if (reason !== "reload") assert.equal(f.read().pane, pane);
+});
+
 test("a power loss that undoes end cannot let the old core main join or replace its Herdr successor", async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id), original = await f.row(pane);

@@ -219,6 +219,43 @@ for (const recovering of [true, false]) test(`lost and partial looks never confi
 	assert.equal(notices.length, 0); now += 61_000; await watch.sweep(); await watch.sweep();
 	assert.equal(notices.length, 1); assert.match(notices[0]!, /in place/); assert.doesNotMatch(notices[0]!, /new tab/);
 });
+for (const hold of ["lost", "starting", "ending", "missing list", "never", "partial", "stale", "running twin"] as const) test(`barred core main: ${hold} never counts towards a death`, async t => {
+	const f = await fixture(t), ran = session.replace(/d1ad$/, "beef"), notices: string[] = [], asked: string[] = [];
+	writeFileSync(f.file, JSON.stringify({ type: "session", id: ran, cwd: f.dir }) + "\n");
+	utimesSync(f.file, 1, f.at / 1000);
+	delete f.row.labels.file;
+	f.row.resume!.argv = ["pi", "--session", ran];
+	const run = f.env.run;
+	let back = async () => {}, now = Date.now(), waiting = true;
+	f.row.state = "stuck";
+	if (hold === "running twin") {
+		f.server.rows.set("another", { ...f.row, id: "another", state: "running" });
+	} else if (hold === "missing list") f.env.run = f.base;
+	else if (hold === "partial") back = await f.server.silence(f.row);
+	else if (hold === "never" || hold === "stale") {
+		if (hold === "stale") await f.look();
+		await f.server.away(); back = f.server.back;
+	} else if (hold === "ending") { f.row.state = "running"; f.row.ending = true; }
+	else f.row.state = hold;
+	const watch = createDeadWatch({ ...f.env, get run() { return f.env.run; }, root: f.env.sessionsRoot, now: () => now, recovering: () => false,
+		workspaces: async () => [{ workspace: "wA" }], notice: (_, text) => !!notices.push(text), log: event => assert.notEqual(event, "dead-sweep-failed"),
+		results: async id => { asked.push(id); return waiting ? [{ waitId: "monitor:one", monitorId: "3", ended: "completed", at: f.at }] : []; }, reopen: fail });
+	const look = async () => { await watch.sweep(); now += 61_000; };
+	await look(); await look();
+	assert.deepEqual([asked, notices], [[], []]);
+	await back(); f.env.run = run; f.server.rows.clear();
+	if (["lost", "ending", "partial", "running twin"].includes(hold)) f.server.rows.set(id, { ...f.row, ending: false, state: "stuck" });
+	await look();
+	assert.deepEqual([asked, notices], [[], []], "first certain look");
+	waiting = hold !== "lost" && hold !== "never";
+	await look();
+	assert.deepEqual(asked, [ran]);
+	assert.equal(notices.length, waiting ? 1 : 0);
+	waiting = true;
+	await look(); await look();
+	assert.equal(notices.length, 1);
+	assert.match(notices[0]!, /^main_died: .*A result waits for it: monitor #3 .*header id/);
+});
 for (const how of ["crash", "park", "missing"]) test(`${how}: a complete list with no surviving row permits an ordinary open`, async t => {
 	const f = await fixture(t), { env, file, at } = f, run = env.run;
 	if (how === "missing") f.server.rows.clear(); else f.row.state = "ended";

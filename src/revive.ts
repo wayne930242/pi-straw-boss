@@ -283,13 +283,15 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
 		const seen = d.seen?.(file), own = inCore(record.pane);
 		const here = ps.coreRows?.find(r => r.pane === record.pane);
+		// Before the file label arrives a copy may name only the id pi read from the header.
+		const ran = invalid && !existsSync(`${file}${POLICY}`) ? sessionHeader(file)?.id ?? session : undefined;
 		// A stuck copy cannot restart itself. Only its own main can ask for an in-place restore.
-		const twin = ps.coreRows?.find(r => r !== here && sameSession(r, file, session) && (ps.coreRead !== "ok" || (own && r.on_loss !== "tell") || claims(r)));
+		const twin = ps.coreRows?.find(r => r !== here && (sameSession(r, file, session) || (ran && r.session === ran)) && (ps.coreRead !== "ok" || (own && r.on_loss !== "tell") || claims(r)));
 		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) || twin?.state === "ending" ? "waiting"
 			: twin ? "running" : !own ? undefined : !here ? "ended"
 			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";
 		const facts = { now: d.now, record, core, mtimeMs, held: !!held, listed: !!listed, recovering: !own && Boolean(d.recovering), seen };
-		const verdict = classify({ ...facts, invalid }), ran = invalid && !existsSync(`${file}${POLICY}`) ? sessionHeader(file)?.id ?? session : undefined;
+		const verdict = classify({ ...facts, invalid });
 		const barred = ran && { ...classify({ ...facts, listed: !!listed || sessions.some((s) => s.id === ran) }), session: ran };
 		const away = putAway(record), notes = !d.allNotes && away ? { name: away.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
