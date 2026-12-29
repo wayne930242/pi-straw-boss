@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Pane } from "../src/herdr.ts";
+import { writeMark } from "../src/stragglerrecord.ts";
 import { scriptReads, subagents, subagentsOfAll } from "../src/netdata.ts";
 
 test("an empty first lookup defers the reading; ties follow reading order, not lookup order", t => {
@@ -46,6 +47,8 @@ test("RD3-F003: a worker Herdr reopened after a clean stop runs, as its pane say
 	assert.deepEqual(row("session_shutdown", [main, kid]), [["working", false]]);
 	assert.deepEqual(row("agent_end", [main, kid]), [["done", true]]);
 	assert.deepEqual(row("session_shutdown", [main]), [["done", true]]);
+	writeMark(file, { run: "kid", launcher: "main", pane: "p2", terminal: "t", at: "t", main: true });
+	assert.deepEqual(row("session_shutdown", [main, kid]), [["done", true]], "RD3-F006: the boss made it a main");
 });
 
 test("coordination selects current launches and orders the original rows, without observation dependencies", async () => {

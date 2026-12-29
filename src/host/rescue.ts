@@ -120,8 +120,7 @@ export function createRescue(d: RescueDeps) {
 		// One that lies there longer is read by nobody any more; what it reported is the last message of the session that is resumed.
 		const left = leftAt(`${path}.exit`);
 		if (left !== undefined && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && ["offered", "watching", "adopting"].includes(e.state)))) {
-			if (d.now() - left >= EXIT_MS) rmSync(`${path}.exit`, { force: true });
-			else return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
+			if (d.now() - left < EXIT_MS) return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
 		}
 		const all = await panes(d.run).catch(() => d.run.core ? undefined : [] as Pane[]);
 		const unknown = { block: true, reason: "sb: cannot confirm this file is free in core and the broker; do not resume it yet." } as const;
@@ -155,6 +154,7 @@ export function createRescue(d: RescueDeps) {
 			if (!d.active()) return NO_CONTROL;
 			if (!gone) return { block: true, reason: `sb: pane ${holder.pane_id} was asked to close and is still open after 5 s; two pis on one file corrupt it, so do not resume it yet.` };
 		}
+		if (left !== undefined && d.now() - left >= EXIT_MS) rmSync(`${path}.exit`, { force: true }); // only a call that goes through
 		return undefined;
 	}
 

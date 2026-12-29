@@ -1,3 +1,4 @@
+import { readMark } from "./stragglerrecord.ts";
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ChildLaunch, displayedChildren } from "./coordination/domain/child-attribution.ts";
@@ -255,10 +256,10 @@ function localCandidates(file: string, all: Pane[], now: number, displaySurfaces
 		})
 		.map(({ id, path, at, found, pane, resumeAt }) => {
 			const activity = (json(path) ?? {}) as Record<string, unknown>, launch = found?.launch;
-			// A pi that was only stopped writes `done` too. With its pane open again (a Herdr restart), the pane says how it stands.
+			// A pi that was only stopped writes `done` too. With its pane open again (a Herdr restart), the pane says how it stands, unless the boss made it a main.
 			const { mark, ended, finished } = childActivity({
 				pi: pane?.agent === "pi" ? markOf(pane.agent_status) : undefined,
-				recorded: activity.phase === "done" && !(pane?.agent === "pi" && activity.latestEvent === "session_shutdown") ? "completion" : activity.phase === "waiting" ? "question" : undefined,
+				recorded: activity.phase === "done" && !(pane?.agent === "pi" && activity.latestEvent === "session_shutdown" && !((m) => m?.main && m.run === id)(readMark(launch?.session ?? ""))) ? "completion" : activity.phase === "waiting" ? "question" : undefined,
 				persistent: launch?.persistent ?? false, transferred: !!only,
 			});
 			// Only a pi pane's session file is the child's transcript; a reused pane running another agent is not read.

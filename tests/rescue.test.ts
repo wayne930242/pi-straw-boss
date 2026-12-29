@@ -181,6 +181,12 @@ test("a rescue called between a reopened worker's own report and the look that r
 	assert.equal(await w.make().call({ sessionPath: s }), undefined, "read: free to resume");
 	updateRecord(w.main, (r) => void (r.runs.r9!.state = "offered"));
 	w.clock.advance(6 * 60_000);
+	assert.equal((await w.make({ importRefusal: () => "not yet" }).call({ sessionPath: s }))?.block, true);
+	const holder = w.herdr.addPane("wA:p7", "wA:t1", "pi");
+	Object.assign(holder, { agent_session: { value: s } });
+	assert.equal((await w.make().call({ sessionPath: s }))?.block, true);
+	assert.equal(existsSync(`${s}.exit`), true, "RD3-F005: a refused call removes nothing");
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id !== "wA:p7");
 	assert.equal(await w.make().call({ sessionPath: s }), undefined, "RD3-F002: nobody read it for minutes");
 	assert.equal(existsSync(`${s}.exit`), false, "and the new run does not take it for its own end");
 	w.close();
