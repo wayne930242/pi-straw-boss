@@ -238,7 +238,7 @@ export function createTowerIdentity(core: TowersCore) {
 		if (!l.seated) return;
 		// A live foreign holder keeps the workspace: this service steps back and waits for it (a hand-over whose reply was lost leaves the resident running and publishing its own token).
 		const foreign = await core.hub.residentOf(l);
-		if (foreign) return void (await yieldTo(l, foreign));
+		if (foreign) return void (await yieldTo(l, foreign.id));
 		// The head's pane is always first in the net view; a tower's key depends on its place in Herdr's order.
 		const own: Record<string, string | null> = isHeadL(l) ? { sb_order: HEAD_ORDER } : await netTokens(run, place(l), "tower", l.record.name, now(), cfg.world).then((net) => net.own, () => ({}));
 		const key = JSON.stringify(own);
@@ -264,8 +264,7 @@ export function createTowerIdentity(core: TowersCore) {
 	const yieldTo = async (l: Live, holder: string) => {
 		if (l.stopped || services.get(l.record.workspace) !== l) return;
 		log.line("tower-yield", { workspace: l.record.workspace, resident: holder });
-		await release(l);
-		services.set(l.record.workspace, core.hub.adopt(l.record));
+		await core.hub.readopt(l);
 	};
 	return { release, publish, register, retryWaits, dropWaits, answeredWait: unsent.answered, keptWait: unsent.has };
 }

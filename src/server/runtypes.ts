@@ -288,6 +288,8 @@ export interface Svc {
 	queueBlocked?: "evidence" | "exit";
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
+	/** The pane this hold stands for (what ran in it held the service, whether a notice could name it or not); unset for a hold with another reason (a crash loop, a queue that cannot be verified). The hold goes with that pane (runstart.ts `paneHoldOver`). */
+	heldPane?: string;
 	/** Windows: the last local start failed without pi starting, so the pane is not known to be empty, whatever `paneBusy` says (the program may not have been found: the process table did not answer, a nested shell, another Herdr code). Only a read of the process table that succeeds and finds no program clears it (`proveEmpty`); `paneBusy` empty never does. */
 	paneUnproven?: true | "unreadable";
 	/** `proveEmpty` is reading the process table for this service. */

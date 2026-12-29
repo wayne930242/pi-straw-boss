@@ -69,6 +69,9 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		get locate() { return locate; },
 		get lose() { return lose; },
 		get untab() { return untab; },
+		get follow() { return follow; },
+		get readopt() { return readopt; },
+		get settled() { return settled; },
 		get register() { return register; },
 		get prove() { return prove; },
 		get herdrChanged() { return herdrChanged; },
@@ -102,7 +105,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 	const { release, publish, register, retryWaits, dropWaits, answeredWait, keptWait } = createTowerIdentity(core);
-	const { proven, renew, stow, unstow, untab, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
+	const { proven, renew, stow, unstow, untab, follow, readopt, settled, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless } = createTowerStart(core, closePane);
 
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -114,6 +117,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		answer: (l, opened) => ({ ...answer(l, opened), tab: l.record.tab, pane: l.record.pane }),
 	});
 	const ensureHead = async () => {
+		await settled(HEAD_KEY); // a head service that moves or ends is no head that is missing
 		const got = await head.ensure();
 		if (got.opened) noteHead("head tower opened");
 		return got;
@@ -234,13 +238,21 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		recovering: () => core.o.enabled() && (!core.n.loadedAll || now() < core.n.recoverUntil),
 		ensure,
 		async close(workspace) {
-			const l = services.get(workspace);
+			let l: Live | undefined = services.get(workspace), shut: string | undefined;
 			if (!l) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
+			const { id } = l.record;
+			core.quits.set(workspace, ++core.n.quits);
 			// The standing pane is closed only while it is proven the tower's own (a new Herdr may have given its id to a pane of the boss's); an unproven one is left, and the service ends all the same.
 			// The pane alone, never the tab (boss 2026-11-27): a split of the boss's there stays, the panes of its ally runs close with their runs (`lose` ends them), and Herdr closes the tab its last pane leaves.
-			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await closePane(l.record.pane).catch(() => {});
-			await lose(l, "closed by the boss");
-			return { workspace, id: l.record.id };
+			// The service may move meanwhile (its own closed pane seen as a lost tab, a tab found or made): the one that stands then is the one that ends, and its pane goes too.
+			while (l && !tabless(l) && l.record.pane !== shut) {
+				l = await settled(workspace);
+				shut = l?.record.pane;
+				if (l && !tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await closePane(l.record.pane).catch(() => {});
+				l = services.get(workspace);
+			}
+			if (l) await lose(l, "closed by the boss"); // else it ended meanwhile (its workspace closed, another Quit tower)
+			return { workspace, id };
 		},
 		openMain: ({ workspace, localRun, request, sender, label, role }) => need(workspace).open!({ request, sender, ...(localRun ? { localRun } : {}), ...(label ? { label } : {}), ...(role ? { role } : {}) }),
 		closeMain: async ({ workspace, query }) => forgetClosed(workspace, await need(workspace).control!.closeMain(query)),
@@ -289,9 +301,12 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			const target = (await workspaces(run)).find(w => w.workspace_id === ws);
 			if (!target || isSub(target) || isHead(target) || target.tokens?.tower !== holder) throw new Error("The parent workspace has no live tower");
 			if (holder === towerId(slot, ws)) {
-				while (opening.has(ws)) await opening.get(ws);
-				const l = services.get(ws);
-				if (l && !l.stopped && l.state === "live" && l.record.id === holder) {
+				let l: Live | undefined;
+				do {
+					while (opening.has(ws)) await opening.get(ws);
+					l = await settled(ws);
+				} while (opening.has(ws));
+				if (l && l.state === "live" && l.record.id === holder) {
 					if (l.record.tab) return l.record.tab;
 					if (headless()) {
 						const pending = openHeadless(target, l, undefined, true).finally(() => opening.delete(ws));

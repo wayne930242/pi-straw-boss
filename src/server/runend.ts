@@ -161,6 +161,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			svc.crashes = [...svc.crashes.filter((x) => x > cutoff), now()];
 			if (svc.crashes.length >= LOOP_MAX || svc.recovery) {
 				svc.state = "held";
+				svc.heldPane = a.paneBlocked ? a.rec.pane : undefined;
 				recoveryOf(svc, a.paneBlocked ? undefined : { ...nextHold(now(), svc.recovery), run: a.rec.id });
 				reportHealth(svc, a.rec.id, "held");
 				const retryAt = svc.recovery?.due;

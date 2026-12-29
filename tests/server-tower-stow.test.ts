@@ -461,3 +461,374 @@ test("a tab that is lost again right after it was made is not made over and over
 	await nthRun();
 	assert.equal(tabs(), after + 1, "a minute later the tab is made again, and they are worked");
 });
+
+// The first review of the lost tab (loss-F001 to F008): what a hold, a server start, an ask and Quit tower make of a service whose tab is lost or that is moving.
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const status = () => world.expose!.runs.status("wA");
+const towerTabs = () => world.herdr.tabs.filter((t) => t.workspace_id === "wA" && t.label === TOWER_LABEL).map((t) => t.tab_id);
+const identities = () => world.clients.filter((c) => c.sessionId === "sb-tower-wa" && c.connected);
+const minuteOver = () => until(() => !world.expose!.recovering(), "the minute after the start to end");
+const busyPane = () => Object.assign(new Error("herdr agent start failed"), { stderr: JSON.stringify({ error: { code: "agent_pane_busy", message: "agent target pane is not an available shell" } }) });
+/** A tower whose pane never closes by itself, past the minute after the start. */
+const standing = async () => {
+	world.stowTimers = { intervalMs: 20, idleMs: 3_600_000 };
+	world.herdr.shellPids = true;
+	const got = await setup();
+	await minuteOver();
+	return got;
+};
+const untabbed = () => until(() => readService(world.slot, "wA")?.pane === "" && identities().some((c) => c.registered?.herdrPaneId === ""), "the service to stand with no pane");
+/** The next leave of the tower's identity from the broker waits for `go`. */
+const slowLeave = () => {
+	let go!: () => void, take!: () => void;
+	const gate = new Promise<void>((r) => (go = r)), begun = new Promise<void>((r) => (take = r));
+	for (const c of identities()) {
+		const leave = c.disconnect.bind(c);
+		c.disconnect = async () => (take(), await gate, leave());
+	}
+	return { begun, go };
+};
+/** Quit tower came last: no service, no identity, no record, no tower tab, and it stays so. */
+const towerQuit = async () => {
+	await pause(300);
+	assert.equal(readService(world.slot, "wA"), undefined, "no record");
+	assert.equal(world.expose!.stateOf("wA"), undefined, "no service");
+	assert.deepEqual(identities(), [], "no identity");
+	assert.deepEqual(towerTabs(), [], "no tower tab");
+	assert.equal(world.herdr.workspace("wA").tokens.tower, undefined);
+	assert.notEqual(world.herdr.workspace("wA").tokens.sb_tower_quit, undefined, "the quit is on record");
+};
+
+// Three failed starts hold a tower; a pi of the boss's in the pane holds it at the first, so there is no start that fails only then.
+for (const [what, foreground, starts] of [["a program of the boss's", { name: "vim", argv0: "vim", pid: 7777, cmdline: "vim x" }, 3], ["a nested shell, which no notice names,", { name: "bash", argv0: "bash", pid: 7777, cmdline: "bash" }, 3], ["a pi he started by hand", { name: "pi", argv0: "pi", pid: 7777, cmdline: "pi" }, 1]] as const) {
+	for (const late of starts > 1 ? [false, true] : [false]) test(`loss-F001: a tower held because ${what} ran in the standing pane is held no longer once ${late ? "that tab is lost, also when the start that holds it fails only then" : "that tab is lost"}`, async () => {
+		const { s, pane, tab } = await standing();
+		const real = world.herdr.onAgentStart;
+		world.herdr.pane(pane).processes = [foreground];
+		let tries = 0;
+		world.herdr.onAgentStart = () => {
+			if (late && ++tries === starts) lostTab(tab, pane);
+			if (tries >= starts) world.herdr.onAgentStart = real;
+			throw busyPane();
+		};
+		await ask(s, { cmd: "tower-event", workspace: "wA", text: "look at the build" });
+		if (!late) {
+			await until(() => status()?.state === "held" && !status()?.run, "the service to be held");
+			world.herdr.onAgentStart = real;
+			lostTab(tab, pane);
+		}
+		const id = await nthRun();
+		assert.notEqual(world.pis.get(id)!.pane, pane);
+		assert.deepEqual(status()!.notices.filter((n) => n.id === "start" || n.id === "loop"), [], "no notice names a pane that is gone");
+		towerStands();
+	});
+}
+
+test("loss-F001: a hold for another reason stays when the tab is lost: a crash loop waits out its time", async () => {
+	const { s, pane, tab } = await standing();
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "look at the build" });
+	for (let n = 1; status()?.state !== "held"; n++) {
+		const id = await nthRun(n), pi = world.pis.get(id)!;
+		assert.equal((await ask(s, { cmd: "claim", runId: id, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` })).ok, true);
+		exit(id);
+		await until(() => readRun(world.slot, "wA", id)?.outcome === "crashed", `run ${n} to end as a crash`);
+		Object.assign(world.herdr.pane(pane), { agent: undefined, processes: [] });
+	}
+	const runs = world.pis.size, notices = status()!.notices.map((n) => n.id);
+	assert.ok(notices.includes("loop"));
+	lostTab(tab, pane);
+	await untabbed();
+	await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await pause(200);
+	assert.equal(status()?.state, "held");
+	assert.deepEqual(status()!.notices.map((n) => n.id), notices);
+	assert.equal(world.pis.size, runs, "and no run starts");
+});
+
+/** The server stops, `down` happens, and the next one starts with a Herdr that does not answer until the tower waits for it. */
+const restarted = async (s: Running, down: () => void, over: Record<string, unknown> = {}) => {
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	down();
+	world.herdr.failReads = true;
+	const base = world.options();
+	const next = await world.start({ ...base.options, pid: base.pid, client: base.client, towers: { ...base.options.towers, ...over } });
+	await until(() => logged("tower-waiting"), "the service to wait for an answer");
+	world.herdr.failReads = false;
+	return next;
+};
+const dropTab = (tab: string) => {
+	world.herdr.tabs = world.herdr.tabs.filter((t) => t.tab_id !== tab);
+	world.herdr.panes = world.herdr.panes.filter((p) => p.tab_id !== tab);
+};
+
+for (const back of [false, true]) test(`loss-F002: a server start whose first read of Herdr fails ends no tower whose tab ${back ? "is still being restored" : "was lost while the server was down"}`, async () => {
+	const { s, pane, tab } = await standing();
+	const t = world.herdr.tabs.find((x) => x.tab_id === tab)!, p = world.herdr.pane(pane);
+	const next = await restarted(s, () => dropTab(tab), { recoverMs: 600 });
+	if (back) {
+		await until(() => identities().length || logged("tower-closed"), "the identity to register");
+		(world.herdr.tabs.push(t), world.herdr.panes.push(p));
+	}
+	await until(() => !world.expose!.recovering(), "the minute after the start to end");
+	await until(() => readService(world.slot, "wA")?.pane === (back ? pane : ""), "the look to decide");
+	await until(() => identities().length === 1, "the identity to stand");
+	towerStands();
+	await next.handle.ready;
+	await ask(next, { cmd: "tower-event", workspace: "wA", text: "still there?" });
+	await nthRun();
+});
+
+test("loss-F002: a holder of the workspace whom no session list confirms is no resident that closed its tab", async () => {
+	const { s, tab } = await standing();
+	let lists = 0;
+	await restarted(s, () => {
+		dropTab(tab);
+		world.herdr.workspace("wA").tokens.tower = "old-tower"; // left by a resident tower that is no more
+	}, { sessions: async () => { if (lists++ < 3) throw new Error("pi-intercom is not connected"); return []; } });
+	await minuteOver();
+	await until(() => readService(world.slot, "wA")?.pane === "" || logged("tower-closed"), "the look to decide");
+	await until(() => world.herdr.workspace("wA").tokens.tower === "sb-tower-wa", "the token to be the tower's again");
+	towerStands();
+});
+
+test("loss-F002: a resident tower that quit with its tab ends the service only when the minute is over: a tab that comes back in it is followed", async () => {
+	const { s, tab } = await standing();
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	world.herdr.workspace("wA").tokens.tower = "old-tower";
+	world.sessions = [{ id: "old-tower", name: "tower · Alpha" }];
+	const base = world.options();
+	await world.start({ ...base.options, pid: base.pid, client: base.client, towers: { ...base.options.towers, recoverMs: 1500 } });
+	await until(() => logged("tower-waiting"), "the service to wait for the resident");
+	world.sessions = [];
+	delete world.herdr.workspace("wA").tokens.tower;
+	dropTab(tab);
+	await pause(200);
+	assert.ok(world.expose!.recovering());
+	assert.ok(readService(world.slot, "wA"), "nothing ends in the minute");
+	world.herdr.addTab("wA:t55", TOWER_LABEL, "wA:p55", "shell");
+	await until(() => identities().length === 1 && world.herdr.workspace("wA").tokens.tower === "sb-tower-wa", "the service to take the workspace");
+	assert.equal(readService(world.slot, "wA")?.pane, "wA:p55");
+	towerStands();
+});
+
+test("loss-F002: a live tower that steps back because Herdr did not answer is not ended for a tab lost meanwhile", async () => {
+	world.refreshMs = 60;
+	world.stowTimers = { intervalMs: 20, idleMs: 3_600_000 };
+	world.herdr.addPane("wA:p1", "wA:t1", "shell");
+	const base = world.options();
+	const s = await world.start({ ...base.options, pid: base.pid, client: base.client, towers: { ...base.options.towers, recoverPollMs: 20 } });
+	await s.handle.ready;
+	const tab = String((await ask(s, { cmd: "ensure-tower", workspace: "wA" })).tab);
+	await until(() => world.herdr.workspace("wA").tokens.tower === "sb-tower-wa", "the tower to stand");
+	await minuteOver();
+	await pause(60); // the looks of the minute after the start are over too: only the service itself asks for one
+	world.herdr.failReads = true;
+	await until(() => logged("tower-yield"), "the refresh to step back from a holder it cannot rule out");
+	dropTab(tab);
+	world.herdr.failReads = false;
+	await until(() => readService(world.slot, "wA")?.pane === "" || logged("tower-closed"), "the look to decide");
+	await until(() => identities().length === 1, "the identity to stand");
+	towerStands();
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "still there?" });
+	await nthRun();
+});
+
+for (const back of [true, false]) test(`loss-F003: an ensure-tower in the minute after a Herdr restart ${back ? "follows the tab Herdr restored under other ids" : "makes no tab while the tower's own may still come back, and it is followed when it does"}`, async () => {
+	world.stowTimers = { intervalMs: 20, idleMs: 3_600_000 };
+	world.herdr.addPane("wA:p1", "wA:t1", "shell");
+	const base = world.options();
+	const s = await world.start({ ...base.options, pid: base.pid, client: base.client, towers: { ...base.options.towers, recoverMs: 1000, recoverPollMs: 100_000 } });
+	await s.handle.ready;
+	const { tab } = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await until(() => world.herdr.workspace("wA").tokens.tower === "sb-tower-wa", "the tower to stand");
+	dropTab(String(tab));
+	world.herdr.restart(false);
+	world.expose!.runs.herdrLost();
+	const restored = () => world.herdr.addTab("wA:t55", TOWER_LABEL, "wA:p55", "shell");
+	if (back) restored();
+	const got = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	assert.equal(got.ok, true, JSON.stringify(got));
+	assert.deepEqual([got.id, got.opened, got.pane, got.tab], back ? ["sb-tower-wa", false, "wA:p55", "wA:t55"] : ["sb-tower-wa", false, "", ""]);
+	if (!back) restored();
+	world.takeovers.forEach((cb) => cb());
+	await until(() => readService(world.slot, "wA")?.pane === "wA:p55" && world.herdr.workspace("wA").tokens.tower === "sb-tower-wa", "the record to follow");
+	assert.deepEqual(towerTabs(), ["wA:t55"], "one tower tab");
+	assert.ok(!quitWritten());
+	towerStands();
+});
+
+for (const [when, idle] of [["after its tab was lost", false], ["after the idle close", true]] as const) test(`loss-F004: an ensure-tower that comes while the identity leaves ${when} waits for it and opens one tab`, async () => {
+	let got: { s: Running; pane: string; tab: string };
+	if (idle) {
+		updateMemory(world.slot, "wA", Date.now(), (m) => void m.entries.push(card("W1")));
+		got = await setup();
+		await minuteOver();
+		await promptIn(got.s, got.pane);
+	} else got = await standing();
+	const { s, pane, tab } = got, before = world.herdr.commands("tab", "create").length, leave = slowLeave();
+	if (idle) updateMemory(world.slot, "wA", Date.now(), (m) => void (m.entries.find((e) => e.id === "W1")!.state = "resolved"));
+	else lostTab(tab, pane);
+	await leave.begun;
+	world.herdr.paneReportHook = () => pause(40);
+	const asked = ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await Promise.race([until(() => world.herdr.commands("tab", "create").length > before, "a tab"), pause(100)]).catch(() => {});
+	leave.go();
+	const again = await asked;
+	assert.equal(again.ok, true, JSON.stringify(again));
+	assert.ok(again.pane, "the ask is answered with the pane");
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "one more thing" });
+	const id = await nthRun();
+	assert.equal(world.pis.get(id)!.pane, again.pane);
+	assert.equal(readService(world.slot, "wA")?.pane, again.pane);
+	assert.equal(world.herdr.commands("tab", "create").length, before + 1, "one tab");
+	assert.deepEqual(towerTabs(), [again.tab]);
+	towerStands();
+});
+
+test("loss-F004: an ensure-tower right after Quit tower waits until the old service has left, and its new tower stands", async () => {
+	const { s } = await standing(), leave = slowLeave();
+	const quit = ask(s, { cmd: "close-tower", workspace: "wA" });
+	await leave.begun;
+	const asked = ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await pause(100);
+	leave.go();
+	assert.equal((await quit).ok, true);
+	const again = await asked;
+	assert.equal(again.ok, true, JSON.stringify(again));
+	await pause(200);
+	assert.equal(readService(world.slot, "wA")?.pane, again.pane, "the end of the old service took nothing of the new one's");
+	assert.equal(world.herdr.workspace("wA").tokens.tower, "sb-tower-wa");
+	assert.equal(world.herdr.workspace("wA").tokens.sb_tower_quit, undefined);
+	assert.deepEqual(towerTabs(), [again.tab]);
+	assert.equal(identities().length, 1);
+});
+
+test("loss-F005: Quit tower while the identity of a lost tab leaves is not undone", async () => {
+	const { s, pane, tab } = await standing(), leave = slowLeave();
+	lostTab(tab, pane);
+	await leave.begun;
+	const quit = ask(s, { cmd: "close-tower", workspace: "wA" });
+	await pause(50);
+	leave.go();
+	assert.equal((await quit).ok, true);
+	await towerQuit();
+});
+
+for (const stage of ["is marked", "is given to the service"] as const) test(`loss-F005: Quit tower while a new tab ${stage} is not undone, and the tab goes`, async () => {
+	const { s, pane, tab } = await standing();
+	lostTab(tab, pane);
+	await untabbed();
+	const leave = slowLeave();
+	let marked!: () => void, mark!: () => void;
+	const marking = new Promise<void>((r) => (marked = r)), gate = new Promise<void>((r) => (mark = r));
+	if (stage === "is marked") world.herdr.paneReportHook = () => (marked(), gate);
+	await ask(s, { cmd: "tower-event", workspace: "wA", text: "one more thing" });
+	await (stage === "is marked" ? marking : leave.begun);
+	const quit = ask(s, { cmd: "close-tower", workspace: "wA" });
+	await pause(50);
+	leave.go();
+	assert.equal((await quit).ok, true);
+	mark(); // the quit is over when the tab is ready: what is written now would bring the tower back at the next server start
+	await towerQuit();
+	assert.equal(world.pis.size, 0);
+});
+
+test("loss-F005: Quit tower whose own close of the pane is seen as a lost tab ends the service that went on without it", async () => {
+	slowHerdr();
+	const { s, pane } = await standing(), close = hold("pane close", "answer");
+	const quit = ask(s, { cmd: "close-tower", workspace: "wA" });
+	await close.taken;
+	assert.ok(world.herdr.closed.includes(pane));
+	await untabbed();
+	close.go();
+	assert.equal((await quit).ok, true);
+	await towerQuit();
+});
+
+test("loss-F005: Quit tower wins over an ensure-tower under way, which makes no tower after it", async () => {
+	slowHerdr();
+	const { s, pane, tab } = await standing();
+	await looked();
+	dropTab(tab);
+	const list = hold("pane list --workspace wA", "answer"), asked = ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	await list.taken;
+	assert.equal((await ask(s, { cmd: "close-tower", workspace: "wA" })).ok, true);
+	list.go();
+	const again = await asked;
+	assert.equal(again.ok, false, JSON.stringify(again));
+	assert.match(String(again.error), /closed/);
+	assert.notEqual(again.pane, pane);
+	await towerQuit();
+});
+
+test("loss-F005: a service whose runs are turned off while its identity leaves does not come back", async () => {
+	world.refreshMs = 60;
+	const { pane, tab } = await standing(), leave = slowLeave();
+	lostTab(tab, pane);
+	await leave.begun;
+	world.setFlag(false);
+	await until(() => logged("tower-retired"), "the service to retire");
+	leave.go();
+	await pause(200);
+	assert.equal(world.expose!.stateOf("wA"), undefined);
+	assert.deepEqual(identities(), []);
+});
+
+test("a resident tower that hands over its pane where the tower's own tab is lost seats the service there; no quit is written", async () => {
+	const { s, tab } = await standing();
+	await looked();
+	dropTab(tab);
+	world.herdr.addTab("wA:t5", "work", "wA:p5", "shell");
+	const got = await ask(s, { cmd: "ensure-tower", workspace: "wA", pane: "wA:p5" });
+	assert.equal(got.pane, "wA:p5", JSON.stringify(got));
+	await until(() => identities().some((c) => c.registered?.herdrPaneId === "wA:p5"), "the identity to register with the pane");
+	assert.equal(readService(world.slot, "wA")?.pane, "wA:p5");
+	assert.deepEqual(towerTabs(), ["wA:t5"]);
+	assert.ok(!quitWritten(), "a guard that reads the token in between would turn the mains into chatters");
+	towerStands();
+});
+
+/** A tower whose tab was lost again right after it was made: no run, ally run or card makes one for a minute of the clock. */
+const barredTower = async (wake: (s: Running) => unknown) => {
+	const clock = (world.towerClock = fakeClock());
+	world.stowTimers = { intervalMs: 20, idleMs: 3_600_000 };
+	const { s, pane, tab } = await setup();
+	clock.advance(1000); // past the minute after the start (150 ms here)
+	const handle = world.herdr["handle"].bind(world.herdr);
+	let broken = true;
+	world.herdr["handle"] = (self: string, args: string[]) => {
+		const out = handle(self, args);
+		if (broken && args[0] === "tab" && args[1] === "create") {
+			const made = (JSON.parse(out) as { result: { tab: { tab_id: string }; root_pane: { pane_id: string } } }).result;
+			setTimeout(() => lostTab(made.tab.tab_id, made.root_pane.pane_id), 15);
+		}
+		return out;
+	};
+	lostTab(tab, pane);
+	await wake(s);
+	await until(() => readFileSync(join(world.slot.dir, "server.log"), "utf8").includes("againIn=60"), "the second loss to be told, with the wait");
+	broken = false;
+	return { s, clock, tabs: () => world.herdr.commands("tab", "create").length };
+};
+
+test("loss-F007: a teammate's message that met the wait of a tab lost twice gets its tab when the minute is over", async () => {
+	const { clock, tabs } = await barredTower(() => (world.ally.add("m1", "a".repeat(26), "hello from afar"), world.expose!.allyWaiting("sb-tower-wa")));
+	const before = tabs();
+	await pause(300);
+	assert.equal(tabs(), before, "no tab for now");
+	clock.advance(60_000);
+	await until(() => logged("run-start"), "the ally run to start");
+	assert.equal(tabs(), before + 1);
+	towerStands();
+});
+
+test("loss-F008: an ensure-tower does not wait out the minute of a tab lost twice", async () => {
+	const { s, tabs } = await barredTower((r) => ask(r, { cmd: "tower-event", workspace: "wA", text: "still there?" }));
+	const before = tabs(), again = await ask(s, { cmd: "ensure-tower", workspace: "wA" });
+	assert.ok(again.pane, JSON.stringify(again));
+	assert.equal(tabs(), before + 1);
+	await nthRun();
+	towerStands();
+});

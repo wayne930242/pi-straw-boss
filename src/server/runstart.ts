@@ -45,6 +45,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 	 */
 	const poke = (svc: Svc) => {
 		pokeAlly(svc);
+		paneHoldOver(svc);
 		if (c.n.stopped || svc.run || svc.state === "held" || !c.o.enabled()) return;
 		if (svc.refusedAt !== undefined && now() - svc.refusedAt < t.refuse) return;
 		const waiting = waitingOf(svc);
@@ -61,6 +62,12 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 		// A wake longer than the short wait (a milestone's hold) is read off the clock too when its timer fires: one that fires early is set again, so the hold is the clock's (a test's own), not the timer's.
 		svc.wake = setTimeout(() => ((svc.wake = undefined), now() < heldUntil(svc) || (due - at > t.wake && now() < due) ? poke(svc) : ((svc.watched = false), void begin(svc).catch((cause: Error) => (error("run-begin", cause.message), (svc.state = "standing"))))), ((svc.watched ||= held > at) && (held > at || due - at > t.wake)) ? Math.min(due - at, t.watch) : due - at);
 		svc.wake.unref();
+	};
+	/** A service held for what ran in a pane it no longer stands in (its tab was lost, or it stands in another one) is held no longer. Asked at every poke, so a start that fails only after the pane went holds nothing either. */
+	const paneHoldOver = (svc: Svc) => {
+		if (svc.state !== "held" || svc.queueBlocked || svc.heldPane === undefined || svc.heldPane === svc.ref.record().pane) return;
+		log.line("run-hold-over", { workspace: svc.ref.workspace, pane: svc.heldPane });
+		Object.assign(svc, { state: "standing", heldPane: undefined, paneBusy: undefined, busyPids: undefined, paneUnproven: undefined, crashes: [], notices: svc.notices.filter((n) => n.id !== "loop" && n.id !== "start") } satisfies Partial<Svc>);
 	};
 	const release = () => {
 		for (const svc of [...blocked]) (blocked.delete(svc), poke(svc));
@@ -148,7 +155,8 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 		svc.proving = true;
 		// The pane is not marked fresh before the read: the unstarted run left it unmarked, the look's proof sets no mark (RV13-F002), and a give-back here would clear what is known of a prompt that polls (RV14-F001).
 		try {
-			const scan = await scanBelow(svc.ref.record().pane, newId()).catch(() => undefined), found = scan?.programs;
+			const pane = svc.ref.record().pane, scan = await scanBelow(pane, newId()).catch(() => undefined), found = scan?.programs;
+			if (svc.ref.record().pane !== pane) return; // the pane went, or was made again, while it was read
 			if (c.n.stopped || retryGate({ win, run: Boolean(svc.run), queued: waitingOf(svc).length > 0, wasBusy: false }) !== "prove") return; // a run is about to take the pane: its start decides (the gate's rule, asked again after the read)
 			const proof = tableGate(found, scan?.prompt === true);
 			if (proof === "unreadable") {
@@ -159,7 +167,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 			if (proof === "program") {
 				svc.paneBusy = busy;
 				svc.busyPids = (found ?? []).flatMap((p) => (typeof p.pid === "number" ? [p.pid] : []));
-				svc.state = "held";
+				(svc.state = "held", svc.heldPane = pane);
 				return void noticeOf(svc, { id: "start", level: "warning", kind: "start", text: `The tower types nothing in the standing pane: ${busyText(busy)}` });
 			}
 			svc.paneUnproven = undefined;
@@ -242,7 +250,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 				svc.busyPids = busy.length ? programs.flatMap((p) => (typeof p.pid === "number" ? [p.pid] : [])) : undefined;
 				// A busy refusal launched nothing. Leave a foreground pi alone; the standing pane's free check retries the queued event.
 				if (active.unstarted && herdrCode(cause) === "agent_pane_busy" && programs.some(p => /^pi(?:\.exe)?$/i.test(programName(p)) || /^pi(?:\.exe)?$/i.test(p.name ?? ""))) {
-					svc.state = "held";
+					(svc.state = "held", svc.heldPane = rec.pane);
 					noticeOf(svc, { id: "start", level: "warning", kind: "start", text: busyText(busy) });
 					return void (await c.hub.finish(active, "quit", "standing pane occupied by pi", true));
 				}
