@@ -451,6 +451,25 @@ test("the card of a stop comes, and counts its minutes, by the page's own timer"
 	}
 });
 
+test("the card waits for sb's own reminder as the list does, and comes the moment that is over", () => {
+	const timers = new Map<number, { fn(): void; ms: number }>(), was = [globalThis.setTimeout, globalThis.clearTimeout, Date.now] as const;
+	let at = Date.now(), n = 0;
+	const u = halt("h14", 7), over = at + 80_000;
+	Object.assign(u.rest!, { end: at - 7 * 60_000 - 5000, nudgeUntil: over });
+	try {
+		const w = halted();
+		Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => (timers.set(++n, { fn, ms }), n), clearTimeout: (id: number) => void timers.delete(id) });
+		Date.now = () => at;
+		w.update(u);
+		assert.equal(w.cards().length, 0);
+		for (let i = 0; i < 3 && !w.cards().length; i++) for (const [id, t] of [...timers]) (timers.delete(id), (at += t.ms), t.fn());
+		assert.deepEqual([w.cards().length, at], [1, over]);
+	} finally {
+		Object.assign(globalThis, { setTimeout: was[0], clearTimeout: was[1] });
+		Date.now = was[2];
+	}
+});
+
 test("what the end of the log tells the view: the newest answer, and that a compaction came after it", () => {
 	const w = log([says("a", "x")]);
 	assert.deepEqual([w.chat.last().answer?.id, w.chat.last().compacted], ["a", false]);
