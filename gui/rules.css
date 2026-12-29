@@ -101,7 +101,9 @@ html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6
 .ru-pick { padding: 5px 13px; cursor: pointer; }
 .ru-pick:has(:checked) { border-color: var(--text); background: var(--ade-open); }
 .ru-pick > :checked + span { font-weight: 600; }
-.ru-pick > :is([type="radio"], [type="checkbox"]) { flex: none; width: 14px; height: 14px; accent-color: var(--text); }
+.ru-pick > :is([type="radio"], [type="checkbox"]) { flex: none; width: 14px; height: 14px; appearance: none; border: 1px solid var(--dim); border-radius: 3px; }
+.ru-pick > [type="radio"] { border-radius: 50%; }
+.ru-pick > :checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--ade-open); }
 .ru-pick > small { margin-left: 6px; font-size: 13px; }
 .ru-pick > [type="date"] { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color-scheme: light dark; }
 .ru-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -184,6 +186,8 @@ html[data-mode="ade"] .ru-none > h2 { font: 700 17px/26px var(--serif, var(--san
 	.ru-page :is(.ru-box, .ru-select) { min-height: 46px; font-size: 16px; }
 	.ru-pick, .ru-ex { min-height: 44px; font-size: 15px; }
 	.ru-page .ru-ex > input, .ru-page .ru-box > textarea { font-size: 16px; }
+	.ru-box { padding-block: 0; }
+	.ru-page .ru-box > textarea { padding-block: 10px; }
 	.ru-pick { flex-wrap: wrap; gap: 0 10px; }
 	.ru-pick > span { flex: 1; }
 	.ru-pick > small { flex: 1 0 100%; margin-left: 24px; line-height: 18px; }

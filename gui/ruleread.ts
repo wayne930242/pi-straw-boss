@@ -8,14 +8,15 @@ import { m } from "./sentences.ts";
 
 /** An entry as this page draws it. `odd`: its record has something this page does not know, so its words alone stand and nothing can be done to it. */
 export type Entry = RuleView & { odd?: true };
-const has = (x: unknown, shape: Record<string, "string" | "number"> = {}) => typeof x === "object" && x !== null && Object.entries(shape).every(([k, t]) => typeof (x as Record<string, unknown>)[k] === t);
+/** Whether it is an object that holds each of these names as a string, and each of those as a number. */
+const has = (x: unknown, strings = "", numbers = "") => typeof x === "object" && x !== null && [[strings, "string"], [numbers, "number"]].every(([names, type]) => names!.split(" ").every((k) => !k || typeof (x as Record<string, unknown>)[k] === type));
 const texts = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === "string");
 const text = (x: unknown) => (typeof x === "string" ? x : "");
 export function entryOf(raw: unknown, i = 0): Entry {
 	const r = (raw ?? {}) as RuleView;
-	if (has(r, { id: "string", rev: "number", quote: "string", means: "string", since: "number" }) && /^(rule|preference)$/.test(r.kind) && /^(stop|note|allow)$/.test(r.effect) && /^(in-force|expired|met|lifted|replaced|undone)$/.test(r.state)
-		&& has(r.scope, { words: "string" }) && [r.scope.keys, r.except, r.stops, r.may].every(texts) && has(r.by, { name: "string" }) && has(r.said, { at: "number", name: "string" }) && (!r.ended || has(r.ended, { at: "number" }))
-		&& has(r.end) && ("word" in r.end || has(r.end, { at: "number" }) || has(r.end, { link: "string", label: "string" })) && [r.uses?.declared, r.uses?.checked].every((u) => Array.isArray(u) && u.every((x) => has(x, { at: "number", name: "string", except: "string", what: "string" })))) return r;
+	if (has(r, "id quote means", "rev since") && /^(rule|preference)$/.test(r.kind) && /^(stop|note|allow)$/.test(r.effect) && /^(in-force|expired|met|lifted|replaced|undone)$/.test(r.state)
+		&& has(r.scope, "words") && [r.scope.keys, r.except, r.stops, r.may].every(texts) && has(r.by, "name") && has(r.said, "name", "at") && (!r.ended || has(r.ended, "", "at"))
+		&& has(r.end) && ("word" in r.end || has(r.end, "", "at") || has(r.end, "link label")) && [r.uses?.declared, r.uses?.checked].every((u) => Array.isArray(u) && u.every((x) => has(x, "name except what", "at")))) return r;
 	return { id: text(r.id) || `?${i}`, rev: 0, kind: "rule", effect: "note", quote: text(r.quote), means: text(r.means) || text(r.quote) || m.ru_odd(), scope: { keys: [], words: "" }, except: [], since: 0, end: { word: true }, state: "in-force", by: { name: "" }, said: { at: 0, name: "" }, stops: [], uses: { declared: [], checked: [] }, may: [], ...(r.unseen && { unseen: true }), odd: true };
 }
 export function viewOf(body: Record<string, unknown>): RulesView {
@@ -29,7 +30,7 @@ export const dayOf = (at: number, now: number) => ((d) => `${d.getFullYear() ===
 const when = (at: number, now: number) => `${dayOf(at, now)} ${clock(at)}`;
 /** The last day of an end: one that comes at midnight closes the day before. */
 const lastDay = (at: number, now: number) => (clock(at) === "00:00" ? dayOf(at - 1, now) : /^23:59$/.test(clock(at)) ? dayOf(at, now) : when(at, now));
-const chinese = () => getLocale() === "zh-TW";
+export const chinese = () => getLocale() === "zh-TW";
 /** Several names as one reads them: with 或, with 和, or only parted. */
 export const listed = (names: string[], how: "or" | "and" | "" = "") => (how ? new Intl.ListFormat(getLocale(), { type: how === "or" ? "disjunction" : "conjunction" }).format(names) : names.join(chinese() ? "、" : ", "));
 

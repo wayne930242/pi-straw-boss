@@ -1,7 +1,7 @@
 import type { RuleAdd, RuleChange, RuleEdit, RuleEnd, RulesView, RuleView } from "../src/contracts/rules.ts";
 import { drawState, iconSlot } from "./adestate.ts";
 import { h, hc, type Kid, tap } from "./dom.ts";
-import { clock, endWords, listed, live } from "./ruleread.ts";
+import { chinese, clock, endWords, listed, live } from "./ruleread.ts";
 import { m } from "./sentences.ts";
 
 // The form of the page of his rules (rules.ts): 修改 on an entry, and 自己加一條. What he writes is kept in the tab at each change, so leaving the page, a new build or an answer that never came loses none of it; only 取消 and a save that arrived drop it.
@@ -127,7 +127,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		pill.setAttribute("data-look", "solid");
 		pill.append(ico, m.ru_choose());
 		drawState(pill, ico, "need");
-		return hc("section", "ru-ask", h("header", null, pill, h("small", null, m.ru_unsaved())), h("h3", null, m.ru_both()), h("p", null, [change && how(change), m.ru_which()].filter(Boolean).join(" ")),
+		return hc("section", "ru-ask", h("header", null, pill, h("small", null, m.ru_unsaved())), h("h3", null, m.ru_both()), h("p", null, [change && how(change), m.ru_which()].filter(Boolean).join(chinese() ? "" : " ")),
 			...[...asks].map(([x, a]) => {
 				const choose = (which: Ask["pick"]) => () => ((a.pick = which), put(x, which === "mine" ? a.mine : valuesOf(base)), touch());
 				return h("div", { role: "radiogroup", "aria-label": NAMES[x]() }, asks.size > 1 && h("small", null, NAMES[x]()),
