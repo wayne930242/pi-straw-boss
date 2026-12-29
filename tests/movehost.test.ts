@@ -153,6 +153,17 @@ for (const [late, end] of [["offline", "back"], ["lost", "back"], ["starting", "
 	if (end === "never") assert.ok(asked <= 61);
 });
 
+test("a start whose handlers each get a context of their own still joins", async t => {
+	const f = await world(t), w = new World(); t.after(() => w.stopAll());
+	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
+	const a = w.agent({ id, pane: source, tab: "wA:t1", ui: true, deps: { stateDir: f.cwd, server: null }, extensions: pi => {
+		const on = pi.on as (type: string, handler: (event: unknown, ctx: object) => unknown) => void;
+		Object.assign(pi, { on: (type: string, handler: (event: unknown, ctx: object) => unknown) => on(type, (event, ctx) => handler(event, Object.create(ctx) as object)) });
+	} });
+	a.file = f.file; a.terminalEditor(); await a.start();
+	assert.ok(!a.stopped); assert.ok(w.broker.registrations.length);
+});
+
 for (const reason of ["new", "resume", "reload"]) test(`/${reason} during the core wait leaves no late start handlers or join`, async t => {
 	const f = await world(t), w = new World(); t.after(() => w.stopAll());
 	const { pane } = await moveHost(f.d, id), row = f.server.rows.get(pane.slice(5))!;
