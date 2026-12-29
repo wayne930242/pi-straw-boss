@@ -6,7 +6,7 @@ import { afterEach, test, type TestContext } from "node:test";
 import { TOWER_LABEL } from "../src/herdr.ts";
 import { REARM_TEXT } from "../src/revive.ts";
 import { ARM_MESSAGE } from "../src/idlewake.ts";
-import { HOST_STATE_KEY, setHostState } from "../src/host/state.ts";
+import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
 import { readRecord } from "../src/stragglerrecord.ts";
 import { until, World, type Agent } from "./fakes.ts";
 
@@ -586,7 +586,7 @@ function worker(o: { policy?: object | null; note?: boolean; surface?: string; s
 		const agent = world.agent({ id, pane: "wA:p5", env: { PI_CODING_AGENT_DIR: agentDir }, deps: { nudgeMs: 20, now: () => Date.now() + skew } });
 		agent.file = file;
 		await agent.fire("session_start", { reason });
-		await world.quiet();
+		await (hostState()?.state === "active" ? until(() => told(agent).length, "it is told that it is a worker") : world.quiet()); // a look at a subagent that still works asks Herdr again and again: never quiet
 		return agent;
 	};
 	return { file, folder, launcher, open, says, later: (ms: number) => void (skew += ms), exit: () => existsSync(`${file}.exit`) };
