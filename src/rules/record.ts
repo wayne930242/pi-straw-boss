@@ -12,7 +12,7 @@ export type Act = (typeof ACTS)[number];
 export type SaidVia = "typed" | "answer" | "form" | "own";
 export interface Said { via: SaidVia; at: number; session: string; name?: string; /** The witness row (said.ts), or the question card. */ row?: string }
 export interface Scope { projects?: string[]; paths?: string[]; roles?: string[]; tickets?: string[]; mains?: string[] }
-export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true; /** What he let through on sb's card: an act in it passes by itself. */ scope?: Scope }
+export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true; /** What he let through on sb's card: an act in it passes by itself. */ scope?: Scope; /** Number of typed partial lifts before this press, for undo even on equal timestamps. */ afterOpenings?: number }
 export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string }
 /** `how`, as the page names it: `said` (an agent recorded his words) or `command` (he typed `/boss rule`) here; `page`, `phone` and `sb` come with the page. */
 export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string }
@@ -49,6 +49,8 @@ export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 export const SCOPE_FIELDS = ["projects", "paths", "roles", "tickets", "mains"] as const;
+/** The order of the names in a part does not change what it covers. */
+export const scopeKey = (scope?: Scope): string => JSON.stringify(SCOPE_FIELDS.map(k => [...new Set(scope?.[k])].sort()));
 const texts = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string"), maybe = (v: unknown, ok: (v: unknown) => boolean) => v === undefined || ok(v), all = (ok: (v: Json) => boolean) => (v: unknown) => Array.isArray(v) && v.every((x) => isObject(x) && ok(x));
 /** Whether this sb knows the shape of a record. One from a newer sb, or damaged, blocks nobody here and is told to nobody; it stays in the file and the lists name it (`odd`). */
 export const understood = (r: Json): boolean => typeof r.id === "string" && typeof r.quote === "string" && typeof r.means === "string" && typeof r.since === "number" && (r.kind === "rule" || r.kind === "preference") && (r.effect === "stop" || r.effect === "note")

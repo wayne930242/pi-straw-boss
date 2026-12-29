@@ -9,7 +9,7 @@ import { quoted } from "../quoted.ts";
 import { readRecords } from "../roles.ts";
 import { rotatedFrom } from "../rotationmarks.ts";
 import { cancels, concerns, liftOf, shares } from "../rules/lift.ts";
-import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, stamp, understood } from "../rules/record.ts";
+import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, scopeKey, stamp, understood } from "../rules/record.ts";
 import { mask, readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
 import { askCard, closeCards, KEEP, LIFT } from "./rulecard.ts";
@@ -177,8 +177,9 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
 		const back = acts && takenBack(rows, row, acts);
 		if (back) no(`He took it back at ${stamp(back.at)}: 「${clean(back.text, 120)}」. A new rule needs new words of his.`);
+		const repeat = acts && known(f).find((r) => r.effect === "stop" && inForce(r, now) && row.at > r.said.at && r.end.at === end.at && scopeKey(r.scope) === scopeKey(scope) && JSON.stringify([r.acts, r.except ?? []]) === JSON.stringify([acts, except ?? []]));
+		if (repeat) return { rule: Object.assign(repeat, { again: Math.max(repeat.again ?? 0, row.at) }), again: true };
 		const clash = acts && !beside && clashOf(f, now, { acts, scope });
-		if (clash && row.at > clash.said.at && JSON.stringify([clash.scope, clash.acts]) === JSON.stringify([scope, acts])) return { rule: Object.assign(clash, { again: Math.max(clash.again ?? 0, row.at) }), again: true };
 		if (clash) no(`${clash.id} already stops this there: ${ruleLine(clash)} Leave it. If his words ban more than it does, add them with replaces: "${clash.id}": both then hold.`);
 		const rule: Rule = {
 			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(mainNames ? { mainNames } : {}), ...(except ? { except } : {}),
@@ -222,7 +223,10 @@ export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: Rule
 		if (option === KEEP) return void (r.again = now);
 		Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: via === "phone" ? "phone" : via === "gui" ? "page" : "command" } satisfies Change });
 		if (option === LIFT) r.ended = { at: now, why: "lifted", said: { via: "answer", at: now, session: by ?? "", row, quote: "sb's card" } };
-		else if (asked.scope && asked.text && !r.except?.some((e) => JSON.stringify(e.scope) === JSON.stringify(asked.scope))) r.except = [...(r.except ?? []), { text: asked.text, scope: asked.scope }];
+		else if (asked.scope && asked.text) {
+			r.again = now;
+			if (!r.except?.some((e) => e.scope && scopeKey(e.scope) === scopeKey(asked.scope))) r.except = [...(r.except ?? []), { text: asked.text, scope: asked.scope, afterOpenings: r.opened?.length ?? 0 }];
+		}
 	});
 }
 function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
@@ -251,6 +255,12 @@ function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
 			r.past = [...(r.past ?? []), { ...r.ended, back: now }];
 			delete r.ended;
 			return { rule: Object.assign(r, { rev: r.rev + 1, changed }), restored: true };
+		}
+		const last = r.except?.at(-1);
+		if (act === "undo" && inForce(r, now) && last?.scope && (last.afterOpenings ?? 0) === (r.opened?.length ?? 0)) {
+			r.except!.pop();
+			if (!r.except!.length) delete r.except;
+			return { rule: Object.assign(r, { rev: r.rev + 1, changed, again: now }), restored: true };
 		}
 		if (act === "undo" && r.opened?.length && inForce(r, now)) {
 			const back = r.opened.at(-1)!, acts = [...r.acts!, ...back.acts].sort(), clash = clashOf(f, now, { acts: back.acts, scope: r.scope }, r, back.at);

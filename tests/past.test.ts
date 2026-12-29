@@ -272,6 +272,14 @@ test('a similarly relevant later decision outranks the shorter superseded one', 
 	assert.match(findPast(sw.stateDir,sw.env,{query:'orchard policy'},'fruit',after.at).split('\n')[0]!,/approve/);
 });
 
+test('G07: rule card results preserve choices, including the whole lift, not ordinary rule replies', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const rule = (text:string) => message({role:'toolResult',toolName:'boss_rule',details:{id:'R1',rev:1},content:[{type:'text',text}]});
+	session(sw,'main',[main,rule('W1: the boss chose "Keep" (then: hold); the tower was told.\nR1 stands.'),rule('He ended R1, everywhere. The sessions in scope read it at their next run: message nobody about it.'),rule('Recorded R1: W2: the boss chose "Wrong"')]);
+	await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
+	assert.deepEqual(readPast(sw.stateDir).map(x=>x.text).sort(),['He ended R1, everywhere.', 'Keep']);
+});
+
 test('legacy wait results keep the actual question and need answers come from the server, not its acknowledgement', async t => {
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const waits = message({role:'toolResult', toolName:'board_read', details:{ waits:[{card:'W3',do:'Which field?'}] }});

@@ -15,7 +15,7 @@ async function* entries(path: string, measure: boolean) {
 			const head = row.subarray(0, 512);
 			if (head.includes('"type":"message"')) {
 				if (head.includes('"role":"toolResult"')) {
-					if (!head.includes('"boss_wrap"') && !head.includes('"ask_user_question"') && !head.includes('"boss_wait_ask"') && !head.includes('"call_tower"') && !head.includes('"board_read"') && !(head.includes('"todo"') && row.includes('«'))) continue;
+					if (!head.includes('"boss_wrap"') && !head.includes('"ask_user_question"') && !head.includes('"boss_wait_ask"') && !head.includes('"boss_rule"') && !head.includes('"call_tower"') && !head.includes('"board_read"') && !(head.includes('"todo"') && row.includes('«'))) continue;
 				} else if (!head.includes('"role":"assistant"') || !row.includes('"boss_wrap"') && !row.includes('"call_tower"') && !row.includes('"show_doc"') && !(measure && row.includes('"memory_search"'))) continue;
 			}
 			if (!head.includes('"session"') && !head.includes('"session_info"') && !head.includes('"customType"') && !head.includes('"message"')) continue;
@@ -90,6 +90,15 @@ export async function transcript(path: string, measureSince?: number) {
 			}
 			if (m.toolName === 'board_read' || m.toolName === 'call_tower' || m.toolName === 'boss_wait_ask' || m.toolName === 'todo') rememberCards(cards,m.details,textOf(m.content));
 			if (m.toolName === 'boss_wait_ask') for (const row of waitLines(source,id,textOf(m.content),cards)) keep(row);
+			if (m.toolName === 'boss_rule' && object(m.details) && /^R\d+$/.test(string(m.details.id))) {
+				const rule = string(m.details.id), first = textOf(m.content).split('\n', 1)[0]!, end = `He ended ${rule}, everywhere.`;
+				// Older results replaced the card line with the outcome when he ended the rule.
+				if (first.startsWith(end)) keep(answered(source,id,rule,end));
+				else {
+					const card = /^(W\d+): /.exec(first)?.[1];
+					if (card) for (const row of waitLines(source,id,first,new Map([[card,rule]]))) keep(row);
+				}
+			}
 			if (m.toolName === 'ask_user_question') for (const row of dialogLines(source,id,m.details)) keep(row);
 		}
 	}
