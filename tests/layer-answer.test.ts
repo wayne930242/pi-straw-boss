@@ -266,11 +266,26 @@ test("in ADE a form he typed in outlives Back: put aside on a phone, still there
 		for (const on of turned) on();
 		await rest();
 		assert.deepEqual(now(), [1, true, 0], "a line again, which takes no step");
+		phone = false;
+		for (const on of turned) on();
+		await rest();
+		page.body.dataset.route = "settings";
+		layer.turn();
+		await rest();
+		assert.deepEqual(now(), [1, true, 0], "the settings page has no line for it, so Back leaves that page instead of being taken again and again");
+		delete page.body.dataset.route;
+		layer.turn();
+		await rest();
+		assert.deepEqual(now(), [1, true, 1], "and it has its step again behind it");
+		phone = true;
+		for (const on of turned) on();
+		await rest();
 		type("");
 		layer.tiles.close("open-base");
 		await rest();
 		assert.deepEqual(now(), [0, false, 0]);
 	} finally {
+		delete page.body.dataset.route;
 		delete (document as { documentElement?: unknown }).documentElement;
 		sessionGlobals();
 	}

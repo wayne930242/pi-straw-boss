@@ -257,7 +257,19 @@ test("in ADE on a phone the card is a sheet: Back puts it aside, its step going 
 		(r.cards()[0]!.byClass("psheet-grab")!.onclick as () => void)();
 		await rest();
 		assert.deepEqual([r.cards()[0]!.hasAttribute("data-aside"), h.sheets()], [false, 1], "a press on its line brings it back, a step of Back again");
+		page.root.dataset.route = "settings";
+		r.slot.turn();
+		await rest();
+		assert.equal(h.sheets(), 0, "the settings page has no line for it, so Back leaves that page");
+		r.slot.follow(N);
+		await rest();
+		assert.equal(h.sheets(), 0, "whatever the net says meanwhile");
+		delete page.root.dataset.route;
+		r.slot.turn();
+		await rest();
+		assert.deepEqual([r.cards()[0]!.hasAttribute("data-aside"), h.sheets()], [false, 1]);
 	} finally {
+		delete page.root.dataset.route;
 		r.done();
 		delete (document as { documentElement?: unknown }).documentElement;
 	}

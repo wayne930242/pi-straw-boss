@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf } from "./agent.ts";
+import { onSettings } from "./adelimits.ts";
 import { phoneSheet } from "./backstack.ts";
 import { can } from "./boxmodel.ts";
 import { fold, psheet } from "./psheet.ts";
@@ -28,7 +29,7 @@ interface Shown { el: HTMLElement; asker: string; from?: HTMLElement; folded?: b
 export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation }: SlotDeps) {
 	let card: Shown | undefined, last: Net | undefined;
 	const nameOf = (asker: string) => locate(last, asker)?.u.name ?? asker;
-	const step = phoneSheet(() => card && fold(card.el)); // in ADE on a phone the card is a sheet over the page: Back puts it aside, as a swipe does
+	const steps = phoneSheet(() => card && fold(card.el)), step = (on: boolean) => steps(on && !onSettings()); // in ADE on a phone the card is a sheet over the page: Back puts it aside, as a swipe does
 	function end(restore = true) {
 		const c = card;
 		card = undefined;

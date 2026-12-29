@@ -18,6 +18,8 @@ export const inAde = () => globalThis.document?.documentElement?.dataset.mode ==
 const NARROW = "(max-width: 640px)";
 /** The window is a phone's: ADE's one-column layout (ade.css). */
 export const narrow = () => globalThis.matchMedia?.(NARROW).matches ?? false;
+/** The settings page has no line to put a sheet aside on, so what cannot simply be shut takes no step of Back there: Back would be taken again and again. */
+export const onSettings = () => globalThis.document?.body?.dataset?.route === "settings";
 /** Runs `turned` each time the window becomes a phone's or stops being one, until the function it gives is called. */
 export function onNarrow(turned: () => void): () => void {
 	const query = globalThis.matchMedia?.(NARROW);

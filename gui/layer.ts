@@ -10,7 +10,7 @@ import { rankOf, unitOf } from "./alerts.ts";
 import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
-import { m } from "./sentences.ts"; import { inAde, narrow, onNarrow } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
+import { m } from "./sentences.ts"; import { inAde, narrow, onNarrow, onSettings } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
@@ -208,7 +208,7 @@ export function mountPanels(deps: PanelDeps) {
 	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it, but for one he typed in: a phone puts that aside, and on a wider window it stays
 	const begun = begunIn(row), tileOf = (id: string) => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(id)}"]`);
 	/** Whether they show: a line put aside is one on a phone alone. */
-	const stand = () => { const on = !(narrow() && row.hasAttribute("data-aside")); steps.forEach((say) => say(on)); };
+	const stand = () => { const on = !onSettings() && !(narrow() && row.hasAttribute("data-aside")); steps.forEach((say) => say(on)); };
 	const step = (list: Tile[]) => {
 		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
 		for (const { id } of list) if (!steps.has(id))
@@ -264,8 +264,8 @@ export function mountPanels(deps: PanelDeps) {
 		terminal,
 		/** A step an accepted answer left (terminalthen.ts): its card in the dock. */
 		step: slot.step,
-		/** The page shows another route: the card is its agent's (ADE). */
-		turn: slot.turn,
+		/** The page shows another route: the card is its agent's (ADE), and a tile has no step of Back on the settings page. */
+		turn: () => (stand(), slot.turn()),
 		/** The terminals as Zen's layer uses them (zenterm.ts). */
 		kit,
 		/** A page key (hotkeys.ts): Space is the HUD alert button's click, F the top dialog's ⤢ (a phone hides it). False when it had nothing to do. */
