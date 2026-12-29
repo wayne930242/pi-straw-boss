@@ -265,12 +265,12 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		const turns = [turnsAt(net, at), ...listing.top.flatMap((l) => (l.since === undefined ? [] : [nextMinute(l.since, at)]))], next = Math.min(...turns);
 		clearTimeout(clock);
 		if (next < Infinity) clock = later(() => el.hidden || redraw(), Math.min(next - at, 2 ** 31 - 1)); // more than a timer holds would run at once
-		const say = query && !listing.top.length && !listing.rows.length ? m.ade_none() : "";
+		const some = listing.top.length > 0, say = query && !some && !listing.rows.length ? m.ade_none() : "";
 		none.hidden = !say;
 		write(none, say);
-		needs.hidden = Boolean(query) && !listing.top.length; // a search that finds nobody up here says nothing about who waits
-		heading.hidden = !listing.top.length;
-		quiet.hidden = Boolean(listing.top.length);
+		needs.hidden = Boolean(query) && !some; // a search that finds nobody up here says nothing about who waits
+		heading.hidden = !some;
+		quiet.hidden = some;
 		const count = String(listing.need), rest = listing.more ? m.ade_needs_more({ n: listing.more }) : all && !query && listing.need > NEEDS ? m.ade_needs_less() : "";
 		if (write(tally, count)) heading.append(tally); // put in again: a theme draws its ring anew
 		more.hidden = !rest;

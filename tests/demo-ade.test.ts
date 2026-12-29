@@ -55,7 +55,7 @@ test("?ade&rest shows every state the list tells apart, and more than five that 
 	adeFromUrl(net, () => {}, "?ade&rest");
 	learn(net);
 	const { top, need, known } = linesOf(net, { flips: new Set(), query: "", at: Date.now() });
-	assert.deepEqual([...new Set(known.flatMap((l) => l.state ?? []))].sort(), ["busy", "done", "error", "idle", "line", "need", "stopped", "unknown", "wait", "wake", "watch"]);
+	assert.deepEqual([...new Set(known.flatMap((l) => l.state ?? []))].sort(), ["busy", "done", "error", "idle", "line", "need", "stopped", "term", "unknown", "wait", "wake", "watch"]);
 	assert.ok(need > 5 && top.length === 5, `${need} need him`);
 	const rows = linesOf(net, { flips: new Set(), query: "", at: Date.now(), all: true }).top;
 	for (const l of rows) assert.ok(l.since !== undefined && (l.state === "error" ? !l.told : l.told), `${l.name} says how long, and what unless it failed`);
