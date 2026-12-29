@@ -137,6 +137,32 @@ test('pi ended by him marks a list that only waits; /new, a signal and a list wi
 		noteSignal(undefined); await world.stopAll(); world = new World();
 	}
 });
+test('closing a core view leaves its pi alone, but quitting that pi puts the main away and wakes it on time', async () => {
+	const pane = 'core:weekly', view = rig(undefined, { pane }); await view.sweep();
+	await view.closed('tab_closed', { tab_id: 'wA:t40' }); assert.equal(view.read()?.park, undefined);
+	const quit = rig(undefined, { pane, ended: { at: Date.now(), reason: 'quit', waits: true } }); quit.dies();
+	const run = quit.d.run;
+	quit.d.run = async args => args[0] === 'pane' && args[1] === 'list' ? JSON.stringify({ result: { panes: [], coreRead: 'ok', coreRows: [] } }) : run(args);
+	quit.restart(); await quit.sweep(); assert.equal(quit.read()?.park?.byHim, true);
+	await quit.sweep(7 * hour); assert.equal(quit.calls.length, 1);
+});
+test('a command center that quits releases its seat without leaving a return mark', async () => {
+	const w = await parkRig(world), take = w.a.tool('boss_duty', { command: true, reason: 'take questions' });
+	await until(() => w.a.dialogs.length, 'the command confirm'); w.a.dialogs[0]!.settle(true); await take;
+	await w.a.stop('quit'); assert.equal(loadRecord(w.role)?.ended?.waits, undefined);
+});
+test('a train confirmed open at quit can land before the very first look', async () => {
+	const link = 'train:2026-12-26-a', w = await parkRig(world, link); await w.a.stop('quit');
+	const ended = loadRecord(w.role)!.ended!; assert.deepEqual(ended.openLinks, [link]);
+	const server = rig({ waitsOn: link }, { ended }); server.dies();
+	server.d.parking!.refuses = async (_, links) => links.includes(link) ? 'already settled' : undefined;
+	await server.sweep(); assert.equal(server.read()?.park?.byHim, true);
+});
+test('a todo already done at quit leaves no return mark for a later look', async () => {
+	const w = await parkRig(world, 'todo:t_abcdefghij');
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	await w.a.stop('quit'); assert.deepEqual(loadRecord(w.role)?.ended, { at: w.now, reason: 'quit' });
+});
 test('a new main in the tab he quit in keeps the waits of the one before, until the server has put that away', async () => {
 	const w = await parkRig(world, 'timer', 6); w.a.transcript.push(answer('Noted.')); await w.a.stop('quit'); const old = loadRecord(w.role)!; assert.equal(old.ended?.waits, true);
 	const next = async (id: string) => { const b = world.agent({ id, name: id, pane: 'wA:p1', tab: 'wA:t1', ui: true }); b.file = join(w.root, `${id}.jsonl`); await b.start(); await b.call('boss_promote'); assert.equal(loadRecord(recordPath(w.dir, b.file))?.role, 'main'); return b; };

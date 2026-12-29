@@ -30,7 +30,7 @@ export interface HandCloseDeps {
 }
 type Main = RoleRecord & { file: string };
 /** A main that may be put away, and that no close, handover or move has spoken for. A pi in core outlives the pane that shows it. */
-const free = (r: RoleRecord | undefined) => r?.role === 'main' && !inCore(r.pane) && !r.handedOver && !r.wrapped && !r.park && !r.moving && (!r.duty || r.duty === 'coordinator') && !r.openedBy?.startsWith('link:') && (!r.ended || r.ended.reason === 'signal' || !!r.ended.waits);
+const free = (r: RoleRecord | undefined) => r?.role === 'main' && !r.handedOver && !r.wrapped && !r.park && !r.moving && (!r.duty || r.duty === 'coordinator') && !r.openedBy?.startsWith('link:') && (!r.ended || r.ended.reason === 'signal' || !!r.ended.waits);
 
 export function createHandClose(d: HandCloseDeps) {
 	/** The files whose pi the last look found running. */
@@ -53,7 +53,10 @@ export function createHandClose(d: HandCloseDeps) {
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
 			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), loops = loopWaits(undefined, session, at), list = waiting(found ?? [], at, false, undefined, loops);
-			if (loops.stays || !list.open.length || list.keep.length || list.ready.length || await d.refuses(session, list.links, at)) return false;
+			// Still check shared waits, but a link confirmed open at quit may already have landed by this look.
+			const open = record.ended?.openLinks;
+			const unchecked = Array.isArray(open) ? list.links.filter(link => !open.includes(link)) : list.links;
+			if (loops.stays || !list.open.length || list.keep.length || list.ready.length || await d.refuses(session, unchecked, at)) return false;
 			parkRole(dir, file, record.pane, at, {
 				session, name: sessionNotes(file).name ?? cap?.line?.who ?? session.slice(0, 8), ...(header.cwd && { cwd: header.cwd }), why: waitName(list), until: Math.max(Date.parse(deadline(list, at)), at + MIN),
 				links: list.links, tickets: list.tickets, ...(list.loops.length && { loops: list.loops }), ...(cap?.waits && { waits: cap.waits }), byHim: true,
@@ -72,7 +75,7 @@ export function createHandClose(d: HandCloseDeps) {
 		closed({ event, data }: { event: string; data: Record<string, unknown> }) {
 			const kind = event.replace('.', '_'), pane = kind === 'pane_closed' && data.pane_id, tab = kind === 'tab_closed' && data.tab_id;
 			if (!pane && !tab || d.recovering()) return;
-			const at = d.now(), was = alive, mine = readRecords(d.stateDir).map(r => r.record).filter(r => (pane ? r.pane === pane : r.tab === tab) && free(r));
+			const at = d.now(), was = alive, mine = readRecords(d.stateDir).map(r => r.record).filter(r => (pane ? r.pane === pane : r.tab === tab) && !inCore(r.pane) && free(r));
 			if (!mine.length) return;
 			const work = (async () => {
 				const listed = new Set((await d.sessions().catch(() => [])).map(s => s.id));

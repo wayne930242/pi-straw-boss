@@ -163,12 +163,21 @@ for (const how of ['/model', '!ls', '/boss'] as const) test(`${how} sent while i
 	if (how === '/model') { w.editor.key('down', ''); await w.minute(READ_MS - 5000); assert.equal(w.a.stopped, false, 'he moves in the picker'); }
 	await w.minute(); await w.parked();
 });
+test('a shell command with no execution entry gives up the close after thirty minutes', async () => {
+	const w = await turn(); w.editor.key('x', '!ls'); await w.wrap(); await w.answer(); w.editor('!ls');
+	await w.a.fire('user_bash', { command: 'ls', cwd: w.cwd }); await w.minute(DRAFT_MS - 1);
+	assert.match(w.pane(), /your command/); await w.minute(1); assert.equal(w.a.stopped, false);
+	assert.equal(w.pane(), ''); assert.match(w.refused().join(''), /30 minutes/);
+});
 test('a command in the last second before the quit holds the close too, also of a finished tab', async () => {
 	const w = await turn(); await w.wrap(); w.a.transcript.push(said({ role: 'assistant', content: 'Noted.', stopReason: 'stop' })); w.a.idle = true; await w.a.fire('agent_settled'); await until(() => loadRecord(w.role)?.park, 'about to quit');
 	w.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.park, undefined); assert.deepEqual(w.refused(), []); await w.minute(); await w.parked(); await reset();
 	const f = await turn(); f.ledger.commit([]); const call = f.wrap({ summary: 'Done.' }); await until(() => f.a.dialogs.length, 'the wrap asks him'); f.a.dialogs[0]!.settle(true); await call;
 	f.a.transcript.push(said({ role: 'assistant', content: 'Done.', stopReason: 'stop' })); f.a.idle = true; await f.a.fire('agent_settled'); await until(() => f.a.entries.some(e => (e.data as { wrapped?: number })?.wrapped), 'the milestone went out');
-	f.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(f.a.stopped, false); assert.deepEqual(f.refused(), []); await f.minute(); await until(() => f.a.stopped, 'wrapped');
+	f.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(f.a.stopped, false); assert.deepEqual(f.refused(), []);
+	f.a.idle = false; await f.a.fire('agent_start'); await f.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-cards', content: 'x' } });
+	await f.answer('Nothing to do.'); await f.minute(); await until(() => f.a.stopped, 'wrapped');
+	assert.equal(world.broker.delivered.filter(m => m.message.includes('wrapped up')).length, 1, 'only one milestone despite the notice');
 });
 test('sb’s own notice delays a close he asked for and never cancels it, also in the last second', async () => {
 	for (const type of ['straw-boss-claims', 'straw-boss-cards', 'straw-boss-wrap', 'straw-boss-arm']) for (const last of [false, true]) {

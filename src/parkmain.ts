@@ -58,7 +58,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const { s, pi, role, cfg, guiDir, me } = kit;
 	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined;
 	const line = closeLine(kit);
-	let ctx: ExtensionContext | undefined, off: (() => void) | undefined, commands = 0, bash: { command: string; from: number } | undefined;
+	let ctx: ExtensionContext | undefined, off: (() => void) | undefined, commands = 0, bash: { command: string; from: number; since: number } | undefined;
 	const wrote = () => { lastBoss = cfg.now(); };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
 	const slash = () => {
@@ -110,7 +110,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		pending = undefined; generation++;
 	});
 	// Pi writes an entry when a command ends, and none when its folder is gone: that one never started.
-	pi.on('user_bash', e => { wrote(); if (!e.cwd || existsSync(e.cwd)) bash = { command: e.command, from: s.branch().length }; if (asked()) ran(); else cancel(undefined, cancelledBy('a command the boss ran')); });
+	pi.on('user_bash', e => { wrote(); if (!e.cwd || existsSync(e.cwd)) bash = { command: e.command, from: s.branch().length, since: cfg.now() }; if (asked()) ran(); else cancel(undefined, cancelledBy('a command the boss ran')); });
 	const barrier = (automatic: boolean) => {
 		if (bash) {
 			const done = (s.branch().slice(bash.from) as { message?: { role?: string; command?: string; timestamp?: number } }[]).find(e => e.message?.role === 'bashExecution' && e.message.command === bash?.command);
@@ -222,7 +222,14 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	/** What held an accepted close may be over: try again. The minute look does this too. */
 	const again = () => {
 		if (pending?.state !== 'asked' || !ctx?.isIdle() || ctx.hasPendingMessages()) return false;
-		if (asked() && barrier(false) === 'command') return true;
+		if (asked() && barrier(false) === 'command') {
+			// A missing shell and a long-running command both leave no entry. Never quit over either.
+			if (bash && cfg.now() - bash.since >= DRAFT_MS) {
+				bash = undefined;
+				cancel(undefined, 'no shell command result after 30 minutes', undefined, line.noResult());
+			}
+			return true;
+		}
 		if (pending.heard === 'now' && cfg.now() - lastBoss < READ_MS && barrier(false) === 'unanswered') return true; // his message is on its way to its turn
 		settle(ctx); return true;
 	};
@@ -355,7 +362,25 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return { ids: waits.open.flatMap(t => ready.has(t.id) ? [] : [t.id]), ...(waits.keep.length && { say: await unclearRefusal(waits, guiDir, me(), cfg.now()) }) };
 	};
 	/** Whether a tab he ends himself is put away: each wait can be followed, no loop needs this program and no subagent works. */
-	const allWait = (self: string) => waitsOnly(self) && !loops(self).stays && !runningChildren()?.length;
+	const allWait = async (self: string) => {
+		if (s.command?.heldAtQuit() || !waitsOnly(self) || loops(self).stays || runningChildren()?.length) return false;
+		const { links } = list(undefined, self);
+		if (!links.length) return true;
+		// One settled link makes this a plain quit. Keep the open set so a landing even a moment later can wake it.
+		const facts = await d.ask?.({ cmd: 'park-links', sessions: [self], links }, { start: 'never' }).catch(() => undefined);
+		if (facts?.ok && facts.bossWait === true) return facts.refusal ? false : links;
+		// With no server, check the records on disk. Leave unknowns to its next look.
+		try {
+			const { parkResolver } = await import('./server/waitresolve.ts');
+			const resolve = parkResolver(guiDir, cfg.now(), []), open: string[] = [];
+			for (const link of links) {
+				const fact = await resolve(link);
+				if (fact.state !== 'open') return false;
+				if (fact.knownOpen) open.push(link);
+			}
+			return open;
+		} catch { return true; }
+	};
 	async function request(c: ExtensionContext, input: unknown, { automatic = false, one, summary }: { automatic?: boolean; one?: true; summary?: string } = {}) {
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');

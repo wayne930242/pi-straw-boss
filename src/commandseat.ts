@@ -95,11 +95,14 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 		const record = seat.read();
 		if ((record.heir ?? record.holder) === me()) try { take(true); } catch (error) { tell(`Cannot restore the command center: ${(error as Error).message}`, "warning"); }
 	};
+	// The session records a quit after the seat's shutdown handler releases the lock.
+	let heldAtQuit = false;
+	pi.on('session_shutdown', e => { heldAtQuit = e.reason === 'quit' && held(); });
 	onSeatShutdown(pi, seat, () => rotating, () => !!release, pass, leave);
 	// A successor can start its first turn before the predecessor has committed the handover.
 	for (const event of ["before_agent_start", "agent_settled", "tool_result"] as const) pi.on(event as "agent_settled", () => { if (!release && (s.saved.handoverFrom || event === "before_agent_start")) resume(); });
 	return {
-		held, resume, pass, typed,
+		held, heldAtQuit: () => heldAtQuit, resume, pass, typed,
 		forwardWith(send: Reach["post"]) { post = send; },
 		start(text: { text: string; at?: number } | undefined, message: unknown) {
 			clear();

@@ -31,7 +31,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * How a session with a record ended without a close on purpose (docs/specs/2026-11-23-tower-revive.md §2): `quit` is a /quit, Ctrl-D, or another session of the same pi (/new, /resume, /fork), `signal` a SIGHUP or SIGTERM
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
-export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[]; /** He ended pi while every open todo waited: the server puts the main away (server/handclose.ts). */ waits?: true }
+export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[]; /** He ended pi while every open todo waited: the server puts the main away (server/handclose.ts). */ waits?: true; openLinks?: readonly string[] }
 export interface Moving {
 	from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string;
 	/** A start may have reached the host. The containing record names its pane. */
@@ -234,10 +234,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		 * The session ended without a close on purpose (session.ts, `session_shutdown`): its record, if it has one, keeps how (`Ended`). A tower's revive reads it (dead.ts): a quit is no death. Written in place, nothing else changed,
 		 * so a Herdr restore that follows still finds the record as `held` reads it.
 		 */
-		markEnded(reason: Ended["reason"], waits = false) {
+		markEnded(reason: Ended["reason"], waits: boolean | readonly string[] = false) {
 			if (!s.file) return;
 			try {
-				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason, ...(waits && { waits: true as const }) } });
+				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason, ...(waits && { waits: true as const }), ...(Array.isArray(waits) && waits.length && { openLinks: waits }) } });
 			} catch { /* a mark that is not written leaves the session looking dead: the tower run that hears of it decides */ }
 		},
 	};

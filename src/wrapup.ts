@@ -260,7 +260,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		finally { wrapping = false; }
 	}
 	// RV-F001: a turn after the wrap's is new work: the main is no longer done, and the mark goes.
-	pi.on("agent_start", () => { if (!s.closing?.quitRequested) dropWrapped({ pi, s, guiDir }); });
+	pi.on("agent_start", () => { if (!s.closing?.quitRequested && parking.requested() !== 'wrap') dropWrapped({ pi, s, guiDir }); });
 	// boss_close_wrapped is registered with the net tools and active only for a standing main (as sb_ward follows its role, wardtool.ts).
 	pi.on("before_agent_start", () => {
 		if (!closer) return;
