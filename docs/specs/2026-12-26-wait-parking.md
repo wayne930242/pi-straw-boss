@@ -101,7 +101,12 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
    If pi restarts first, sb reports the unfinished request without repeating it.
    A normal stop counts even without words.
    A failed or interrupted turn cancels the request and tells the main that it did not park.
-   New input or `park: false` cancels it until pi commits to quitting.
+   New input or `park: false` cancels it until pi commits to quitting. The word to the main names what cancelled it and the sender.
+   A wake of the session's own monitors or loops (`pi-loop-monitor`) does not cancel a pause or a wrap that was accepted (2026-12-29: a finished tab was accepted three times and cancelled each time by a wake hours old).
+   The request stands while that turn runs and is tried again when it settles with a normal answer, for any number of queued wakes. The checks at the close decide, so a wake that made new work keeps the tab.
+   The role update sb may send with such a turn does not cancel either. When pi says only that something is queued, the message that starts decides.
+   Once the close has begun, any message cancels it as before. A pause by sb itself is cancelled by a wake and tried again after the idle time.
+   Asked again while it stands, `boss_wrap` answers that it stands.
    After that, incoming text wakes the session: pi keeps a started message in the transcript, and sb saves input it intercepted before the message started.
    Above 100,000 context tokens, a pause the main asked for tries one compaction before closing. Failure does not cancel the pause. A pause by sb itself spends no model call.
    Recheck the blockers, atomically record `ended.reason: parked` and the wait in the existing role file, then close only this pane.
