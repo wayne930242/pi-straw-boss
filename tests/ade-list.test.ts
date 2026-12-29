@@ -13,6 +13,7 @@ import { barOf, draftOf, joinDraft } from "../gui/composer.ts";
 import { shownName } from "../gui/adelimits.ts";
 import { learn } from "../gui/agent.ts";
 import { whenOf } from "../gui/aderest.ts";
+import { sync } from "../gui/render.ts";
 import { m } from "../gui/sentences.ts";
 import type { Rest } from "../src/rest.ts";
 import { groupUnits as shared } from "../gui/grouping.ts";
@@ -766,4 +767,16 @@ test("drawn: the tower's button follows the name, says tower, project and state,
 	assert.deepEqual(seen, ["HARBOR"]);
 	w.list.draw(known({ bases: [base("harbor", [unit("billing")])] }), undefined);
 	assert.equal(row().querySelector(".ade-tower"), null);
+});
+
+test("a row that goes moves none of the rows after it: one put in again would draw its stroke again", () => {
+	const list = new El("div"), make = () => new El("a") as unknown as HTMLElement, draw = (...ids: string[]) => sync(list as unknown as Element, ids.map((id) => ({ id })), make, () => {});
+	draw("a", "b", "open", "c");
+	const moved: string[] = [], put = list.insertBefore;
+	list.insertBefore = function (this: El, node, ref) { return moved.push(node.dataset.key!), put.call(this, node, ref) as typeof node; } as typeof put;
+	draw("b", "open", "c");
+	assert.deepEqual(moved, []);
+	draw("b", "new", "open", "c");
+	assert.deepEqual(moved, ["new"]);
+	assert.deepEqual(list.children.filter((x) => !x.classList.contains("leaving")).map((x) => x.dataset.key), ["b", "new", "open", "c"]);
 });

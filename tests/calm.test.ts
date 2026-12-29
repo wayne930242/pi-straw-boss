@@ -29,7 +29,7 @@ function page() {
 		now = end;
 	};
 	return {
-		root, attrs, advance, pending: () => timers.size, input: () => (listeners.pointermove ?? []).forEach((fn) => fn()),
+		root, attrs, advance, pending: () => timers.size, input: (type = "pointermove") => (listeners[type] ?? []).forEach((fn) => fn()),
 		done: () => (saved.forEach(([k, v]) => (v === undefined ? delete g[k] : (g[k] = v))), (Date.now = realNow)),
 	};
 }
@@ -76,6 +76,21 @@ test("Quiet has nothing to rest on the Dashboard, but in ADE its one turning mar
 		} finally {
 			p.done();
 		}
+	}
+});
+
+test("a tap that goes from Quiet's Dashboard to ADE starts the calm clock: the press comes before the mode, the click after it", () => {
+	const p = page();
+	try {
+		Object.assign(p.root.dataset, { view: "quiet", mode: "dashboard" });
+		mountCalm(p.root);
+		p.input("pointerdown");
+		p.root.dataset.mode = "ade";
+		p.input("click");
+		p.advance(31_000);
+		assert.ok(p.attrs.has("data-calm"));
+	} finally {
+		p.done();
 	}
 });
 

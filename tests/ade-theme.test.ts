@@ -217,3 +217,11 @@ test("the ink can be seen: 3 to 1 or more for each outline, the dab and the ring
 		for (const [what, line, ground] of [["the open row", open, hex("--surface-1")], ["the open row, on the list", open, hex("--sunken")], ["the dab", dab, hex("--sunken")], ["the empty ring", dab, hex("--surface-0")], ["a question", asks, hex("--bg")], ["a question, on its card", asks, hex("--surface-0")], ["the count", hex("--amber"), hex("--surface-0")]] as const) assert.ok(contrast(line, ground) >= 3, `${name}: ${what} ${contrast(line, ground).toFixed(2)}`);
 	}
 });
+
+test("the ink's outlines stay where they belong: round a card in the conversation alone, inside the boxes that scroll, and whole where --p is unknown", () => {
+	const text = readFileSync(new URL("../gui/themes/quiet/ade.css", import.meta.url), "utf8");
+	for (const [, sel] of text.matchAll(/([^\n{}]*::after) \{ content: ""; \}/g)) assert.doesNotMatch(sel!, /(^|, )\.(wait-card|ade-ask)/, "a card elsewhere has no place of its own to hold the outline");
+	const out = Number(/position: absolute; inset: -(\d+)px/.exec(text)![1]);
+	for (const box of [/\.ade-top \{ margin-inline: -(\d+)px; padding: (\d+)px; \}/, /\.ade-rows \{ margin-top: (\d+)px; padding-block: (\d+)px;/]) assert.ok(Number(box.exec(text)?.[2]) >= out, `${box}`);
+	assert.doesNotMatch(text, /var\(--p\)/);
+});
