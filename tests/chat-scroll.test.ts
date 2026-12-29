@@ -564,11 +564,41 @@ test("where the browser holds his place, an older page and an entry past the cap
 	}
 }));
 
-test("older entries are asked for two screens before the top, so he does not run into it and wait", async () => {
-	const margins: (string | undefined)[] = [], g = globalThis as unknown as Record<string, unknown>, was = g.IntersectionObserver;
-	g.IntersectionObserver = class { constructor(_: unknown, o: { rootMargin?: string }) { margins.push(o.rootMargin); } observe() {} disconnect() {} };
+/** What a log's sentries are made with, and how often each is asked to look. */
+async function sentriesOf(older: () => Promise<{ items: Item[]; before?: string }>, run: (look: (() => void)[], asked: number[], chat: ReturnType<typeof mountChat>) => unknown) {
+	const margins: (string | undefined)[] = [], look: (() => void)[] = [], asked: number[] = [], g = globalThis as unknown as Record<string, unknown>, was = g.IntersectionObserver;
+	g.IntersectionObserver = class { n = asked.push(0) - 1; constructor(on: (seen: { isIntersecting: boolean }[]) => void, o: { rootMargin?: string }) { margins.push(o.rootMargin); look.push(() => on([{ isIntersecting: true }])); } observe() { asked[this.n]!++; } disconnect() {} };
 	try {
-		mountChat(new El("div") as never, { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined }, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
+		const chat = mountChat(new El("div") as never, { older, latest: async () => ({ items: [] }), entry: async () => undefined }, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
+		await run(look, asked, chat);
 	} finally { g.IntersectionObserver = was; }
-	assert.equal(margins[0], "200% 0px 0px");
+	return margins[0];
+}
+
+test("where the browser holds his place, older entries are asked for two screens before the top, so he does not run into it and wait; where it does not, only at the top, since the offset written then would stop his fling", async () => {
+	const none = async () => ({ items: [] });
+	await anchoring(async () => assert.equal(await sentriesOf(none, () => {}), "200% 0px 0px"));
+	assert.equal(await sentriesOf(none, () => {}), "0px");
+});
+
+test("F002: once an older page is in, the sentries look again after the browser has moved the log, and one page is asked for each time; at the start of the history they need not", () => anchoring(async () => {
+	const pages = [{ items: [user(2)], before: "u2" }, { items: [user(1)] }];
+	let n = 0;
+	await sentriesOf(async () => pages[n++]!, async (look, asked, chat) => {
+		const settled = () => new Promise((done) => setImmediate(done));
+		Object.defineProperty(chat.log, "clientHeight", { get: () => VIEW }); // on the screen, its top in reach by its geometry
+		chat.apply({ key: "a1", reset: true, items: [user(3)], before: "u3" });
+		look[0]!();
+		await settled();
+		assert.deepEqual([n, asked[0]], [1, 1]);
+		look[0]!();
+		await settled();
+		assert.deepEqual([n, asked[0]], [2, 1]);
+	});
+}));
+
+test("F001: an entry that gets one before it keeps its own style: a margin that changed on it would make the browser let go of his place for that page", () => {
+	const rules = rulesOf(readFileSync(new URL("../gui/style.css", import.meta.url), "utf8"));
+	assert.deepEqual(rules.filter((r) => /\+ \.tx[^ >]*$/.test(r.selector)).flatMap((r) => declarations(r.body)), []);
+	assert.deepEqual(rules.filter((r) => /^\.tx\.(in|you):has\(\+ \.tx\.\1\)$/.test(r.selector)).map((r) => declarations(r.body)), [[["margin-bottom", "-4px"]], [["margin-bottom", "-4px"]]]);
 });
