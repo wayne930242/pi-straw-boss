@@ -599,6 +599,6 @@ test("F002: once an older page is in, the sentries look again after the browser 
 
 test("F001: an entry that gets one before it keeps its own style: a margin that changed on it would make the browser let go of his place for that page", () => {
 	const rules = rulesOf(readFileSync(new URL("../gui/style.css", import.meta.url), "utf8"));
-	assert.deepEqual(rules.filter((r) => /\+ \.tx[^ >]*$/.test(r.selector)).flatMap((r) => declarations(r.body)), []);
+	assert.deepEqual(rules.filter((r) => /\+ \.tx[^ >)]*$/.test(r.selector)).flatMap((r) => declarations(r.body)), []);
 	assert.deepEqual(rules.filter((r) => /^\.tx\.(in|you):has\(\+ \.tx\.\1\)$/.test(r.selector)).map((r) => declarations(r.body)), [[["margin-bottom", "-4px"]], [["margin-bottom", "-4px"]]]);
 });
