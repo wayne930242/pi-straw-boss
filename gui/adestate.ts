@@ -7,7 +7,7 @@ import type { Rest, Reason } from "../src/rest.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import type { Put } from "./adeaway.ts";
-import { restWords, stopId, watchedBy, whenOf } from "./aderest.ts";
+import { restWords, watchedBy, whenOf } from "./aderest.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { h } from "./dom.ts";
@@ -136,6 +136,8 @@ export function attend(units: Facts[], here: string | undefined, at: number, f: 
 }
 /** The stops he has taken note of (`noteStop`, adetail.ts): such a one is out of 要你處理 for as long as it lasts. This browser keeps them, read at each use since another tab writes them too; `noted` has those of a browser that keeps nothing. */
 export const noted = new Set<string>();
+/** The same stop is dated by its last message after a reload, a little before the end of its turn; a later stop always ends later. */
+const seen = (r: Facts) => [...noted, ...prefs.get("adeStops").split(" ")].some((x) => x.startsWith(`${r.key}/`) && Number(x.slice(r.key.length + 1)) >= r.rest!.end!);
 /** `say`: the word the header and 要你處理 show. `badge`: what a row under a project shows beside its icon, if anything. `full`: all of it, for a title and a link's name. `told`: the second line of one that stands in 要你處理. `since`: how long it has been so. */
 export interface Told { state: State; say: string; badge?: string; full?: string; told?: string; since?: number }
 /** When the minutes of `since` next change. */
@@ -171,7 +173,7 @@ export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number
 	const left = r.mark === "unknown" ? 0 : (r.todo?.total ?? 0) - (r.todo?.done ?? 0), untold = () => is("unknown", left > 0 ? { say: m.ade_left({ n: String(left) }), full: [m.ade_why_unknown(), m.ade_left({ n: String(left) }), r.todo!.now].filter(Boolean).join(" · ") } : {});
 	if (why) {
 		const state = RESTS[r.rest!.why]!;
-		if (state === "stopped" && [...noted, ...prefs.get("adeStops").split(" ")].includes(stopId(r))) return is("idle", { say: why.say, full: why.full, since: r.rest!.end });
+		if (state === "stopped" && seen(r)) return is("idle", { say: why.say, full: why.full, since: r.rest!.end });
 		return is(state, { say: why.say, full: why.full, ...(why.badge ? { badge: why.badge } : {}), ...(state === "stopped" ? { told: m.ade_can_go({ n: String(r.rest!.n ?? 0) }), since: r.rest!.end } : {}) });
 	}
 	if (r.rest && UNTOLD.has(r.rest.why)) return untold();

@@ -59,9 +59,11 @@ export function stopOf(u: At, kid: boolean, at: number) {
 	const id = stopId(u), sent = asked.get(id), time = whenOf(u.rest!.end!, at), n = String(u.rest!.n ?? 0);
 	return { id, waits: Boolean(sent && at < sent.at + STOP_MS), timed: !sent && !kid, label: kid ? m.ade_why_go_kid({ name: u.name }) : m.ade_why_go(), say: (span: string) => (sent ? (sent.unsure ? m.unsure() : m.ade_why_sent({ time: whenOf(sent.at, at) })) : kid ? m.ade_why_kid_more({ name: u.name, time, n }) : m.ade_why_stopped_more({ time, span, n })) };
 }
-/** Asks one that stopped to go on. `notes`: what a refusal said, by stop; `draw` runs when it is sent and when the answer is there. */
+/** Asks one that stopped to go on, once for each stop wherever he presses. `notes`: what a refusal said, by stop; `draw` runs when it is sent and when the answer is there, and the page draws the button that stands elsewhere (`sb-seen`, main.ts). */
 export async function goOn(post: SessionPost, id: string, notes: Map<string, string>, draw: () => void, now: () => number = Date.now) {
-	asked.set(id, { at: now() }), notes.delete(id), draw();
+	const was = asked.get(id), all = () => (draw(), document.dispatchEvent(new Event("sb-seen")));
+	if (was && now() < was.at + STOP_MS) return draw();
+	asked.set(id, { at: now() }), notes.delete(id), all();
 	const r = await post("input", { text: RETRY_TEXT, as: "send", clean: true, confirmed: false }).catch(() => undefined);
 	if (!r || r.status === 504) (asked.get(id) ?? { at: 0 }).unsure = true;
 	else if (!r.ok) {
@@ -69,7 +71,7 @@ export async function goOn(post: SessionPost, id: string, notes: Map<string, str
 		const why = ({ draft: m.cmd_draft, covered: m.cmd_covered, unread: m.cmd_unread, working: m.ade_retry_working } as Record<string, () => string>)[String(r.body.error)];
 		notes.set(id, why?.() ?? String(r.body.reason ?? m.refused({ status: r.status })));
 	}
-	draw();
+	all();
 }
 
 export interface RestDeps { post(key: string): SessionPost; now?(): number }

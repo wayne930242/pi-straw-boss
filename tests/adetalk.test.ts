@@ -277,7 +277,6 @@ const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, subject: `task ${
 function halted(reply: { ok: boolean; status: number; body: Record<string, unknown> } | Error = { ok: true, status: 200, body: {} }) {
 	mode("ade");
 	localStorage.removeItem("sb.ade.stops");
-	(document as { dispatchEvent?: unknown }).dispatchEvent ??= () => true;
 	const w = log([says("a", "Which of the two do you want?")]), ask = new El("div"), home = new El("div"), posts: [string, string, Record<string, unknown>][] = [];
 	new El("div").append(ask, home);
 	const tail = mountTail({ chat: w.chat, ask: ask as never, home: home as never, post: (key: string) => async (action: string, body: Record<string, unknown>) => { posts.push([key, action, body]); if (reply instanceof Error) throw reply; return reply; }, retry: async () => "went", terminal() {} } as never);

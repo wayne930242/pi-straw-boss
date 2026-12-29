@@ -56,6 +56,7 @@ function noteStop(u: Pick<NonNullable<RestState["u"]>, "key" | "rest">) {
 	prefs.set("adeStops", [...prefs.get("adeStops").split(" ").filter((x) => x && !x.startsWith(`${u.key}/`)), id].slice(-STOPS).join(" "));
 	document.dispatchEvent(new Event("sb-seen")); // main.ts draws the list and the header again
 }
+const halted = (x: NonNullable<RestState["u"]>, waits: ReadonlyMap<string, Asking>, at: number) => stateOf({ ...x, tower: x.role === "tower" }, waits, at).state === "stopped";
 
 export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) {
 	const waits = h("div", { class: "ade-waits" }), stop = h("div", { class: "ade-stop" }), halts = h("div", { class: "ade-waits" }), tail = h("div", { class: "ade-tail" }, waits, stop, halts);
@@ -89,8 +90,15 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			kept.card.update(wait, live);
 		}
 	}
-	function drawStop({ key, fault, ready, control, model }: TailState) {
-		const id = `${key}/${fault?.id}`, tried = tries.get(id), sig = fault ? JSON.stringify([id, tried, ready, control, Boolean(model)]) : "";
+	/** 知道了 was pressed: his place is not lost with the card or the button. */
+	function takeNote(x: NonNullable<RestState["u"]>) {
+		const mine = tail.contains(document.activeElement);
+		noteStop(x), drawStop(now), drawHalts(now);
+		if (mine) ([...halts.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.disabled) ?? chat.log).focus({ preventScroll: true });
+	}
+	function drawStop({ net, u, key, fault, ready, control, model }: TailState, waits: ReadonlyMap<string, Asking> | undefined = net && waitsOf(net, Date.now())) {
+		const halt = fault && u && waits && halted(u, waits, Date.now()); // the list calls it 停住了: this card takes it out of there too
+		const id = `${key}/${fault?.id}`, tried = tries.get(id), sig = fault ? JSON.stringify([id, tried, ready, control, Boolean(model), halt]) : "";
 		if (sig === drawn) return; // the button he is on stays
 		drawn = sig;
 		if (!fault) return stop.replaceChildren();
@@ -102,16 +110,16 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			void retry().then((went) => (went === "refused" ? ((again.disabled = false), tries.delete(id)) : tries.set(id, went === "unsure" ? "unsure" : "sent"), on && drawStop(now)));
 		};
 		stop.replaceChildren(h("section", { class: "ade-error" }, h("b", { class: "ade-tag" }, m.ade_tag_error()), h("h3", null, title), h("p", null, todo), fault.error ? h("p", { class: "ade-raw" }, h("span", null, m.ade_raw()), h("code", null, fault.error)) : null, tried === "unsure" && h("p", { role: "status" }, m.unsure()),
-			h("div", { class: "ask-acts" }, ready && tried !== "unsure" && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal))));
+			h("div", { class: "ask-acts" }, ready && tried !== "unsure" && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal), halt && quiet(m.tb_ok(), () => takeNote(now.u!)))));
 	}
 	/** What each refusal of 請它接著做 said, the cards drawn, and what writes the minutes of each. */
 	const notes = new Map<string, string>();
-	let halted = "[]", minutes: (() => void)[] = [], turn: ReturnType<typeof setTimeout> | undefined;
+	let shown = "[]", minutes: (() => void)[] = [], turn: ReturnType<typeof setTimeout> | undefined;
 	/** One card for each that stopped, the agent or a subagent of it, and only when nothing else here asks for him. */
 	function drawHalts({ net, u, todos, fault, live }: TailState, waits: ReadonlyMap<string, Asking> | undefined = net && waitsOf(net, Date.now())) {
 		clearTimeout(turn);
 		const at = Date.now(), free: NonNullable<RestState["u"]>[] = waits && u && !fault && u.mark !== "working" && !waits.has(u.key) ? [u, ...(u.subs ?? [])] : [];
-		const cards = free.filter((x) => stateOf({ ...x, tower: x.role === "tower" }, waits!, at).state === "stopped").map((x) => {
+		const cards = free.filter((x) => halted(x, waits!, at)).map((x) => {
 			const kid = x !== u, said = stopOf(x, kid, at);
 			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: notes.get(said.id), off: said.waits || !live };
 		});
@@ -119,8 +127,8 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 		if (ends.length) turn = setTimeout(() => on && tail.isConnected && drawHalts(now), Math.min(...ends) - at); // it stops, or a minute passes, with no snapshot
 		(turn as unknown as { unref?(): void } | undefined)?.unref?.();
 		const sig = JSON.stringify(cards.map(({ said, x, ...rest }) => [said.id, said.say(""), x.name, rest]));
-		if (sig === halted) return minutes.forEach((write) => write()); // the button he is on stays
-		(halted = sig), (minutes = []);
+		if (sig === shown) return minutes.forEach((write) => write()); // the button he is on stays
+		(shown = sig), (minutes = []);
 		const focus = document.activeElement as HTMLElement | null, held = focus && halts.contains(focus) ? focus.dataset.rest : undefined;
 		halts.replaceChildren(...cards.map(({ x, kid, said, can, note, off }) => {
 			const ico = iconSlot(), pill = h("span", { class: "ade-is", "data-look": STATES.stopped.loud! }, ico, h("b", null, m.ade_why_stopped())), words = h("p", null), go = h("button", { type: "button", class: "ask-send", "data-rest": said.id }, said.label), ok = h("button", { type: "button", class: "ask-cancel", "data-rest": `${said.id} ok` }, m.tb_ok());
@@ -129,11 +137,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			write(), minutes.push(write);
 			go.disabled = off;
 			go.onclick = () => void (go.disabled || goOn(post(x.key), said.id, notes, () => on && drawHalts(now)));
-			ok.onclick = () => {
-				const mine = halts.contains(document.activeElement);
-				(noteStop(x), drawHalts(now));
-				if (mine && !halts.children.length) chat.log.focus({ preventScroll: true }); // his place is not lost with the card
-			};
+			ok.onclick = () => takeNote(x);
 			const el = h("section", { class: "ade-error ade-halt" }, h("header", { class: "ade-asked" }, pill), words, can.length > 0 && h("ul", null, ...can.slice(0, NAMED).map((t) => h("li", null, t)), can.length > NAMED && h("li", null, m.ade_why_more({ n: String(can.length - NAMED) }))), !kid && h("p", null, m.ade_stop_reply()), note !== undefined && h("p", { role: "status" }, note), h("div", { class: "ask-acts" }, go, ok));
 			el.style.setProperty("--ade-state", `var(${STATES.stopped.token})`);
 			return el;
@@ -150,7 +154,7 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			}
 			if (!on) return;
 			const waits = s.net && waitsOf(s.net, Date.now());
-			drawWaits(s.net, s.key, s.live), drawStop(s), drawHalts(s, waits), drawAsked(s.net, s.key, waits);
+			drawWaits(s.net, s.key, s.live), drawStop(s, waits), drawHalts(s, waits), drawAsked(s.net, s.key, waits);
 		},
 	};
 }
