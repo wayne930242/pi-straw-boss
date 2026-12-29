@@ -87,7 +87,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	});
 	// Only a row of the group says how long: elsewhere the time is not shown, and a minute that passes writes nothing there.
 	const untimed = ({ since: _, badge, ...l }: Line): Line => (l.state ? { ...l, say: badge, full: l.full ?? l.say } : l), rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects, ...last].map(untimed);
-	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
+	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows, ...rows.flatMap((l) => l.tower ?? [])] };
 }
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */

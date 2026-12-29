@@ -1,3 +1,5 @@
+import { noun } from "./nouns.ts";
+
 // ADE's few numbers and fixed words, in one place so that a change of mind is one line (docs/specs/2026-12-24-ade.md, section 4), and the one question the shared parts ask: whether the page is in ADE.
 
 /** The tokens show beside the compact button from this part of the point where pi compacts by itself. */
@@ -13,8 +15,8 @@ export const DIFF_LINES = 20;
 /** What "try again" sends after an error, as a message of his: the agent reads it, so it is not translated. */
 export const RETRY_TEXT = "請接著做";
 
-/** A name as ADE shows it, without a leading 「main · 」 or 「tower · 」. The session keeps its name; one that would be left empty shows whole. */
-export const bare = (name: string) => name.replace(/^(main|tower) · /, "") || name;
+/** A name as ADE shows it: without a leading 「main · 」, and a tower's 「tower · 」 in the page's words, so it never reads as its project or as the main of the same name. The session keeps its name; one that would be left empty shows whole. */
+export const bare = (name: string) => name.replace(/^main · /, "").replace(/^tower · /, () => `${noun("role_tower")} · `) || name;
 /** A list line's name as it is drawn. One that says `called` is named by the list itself (a tower · its project) and stays whole. */
 export const shownName = (l: { name: string }) => ("called" in l ? l.name : bare(l.name));
 
