@@ -607,6 +607,7 @@ test("a new rule can take exceptions, and a preference none", async (t) => {
 	assert.deepEqual([w.acts()[0]!.body!.except, w.server.view.rules.at(-1)!.except], [["A security hole"], ["A security hole"]]);
 	await w.press(m.ru_add());
 	await w.press(m.ru_except_add());
+	w.part(".ru-ex input").type("Typed before");
 	w.pick("kind:preference");
 	assert.equal(w.all(".ru-ex, .ru-plus").length, 0);
 	line(w).type("Short answers");
@@ -730,6 +731,188 @@ test("a 5xx is no refusal: it may have arrived", async (t) => {
 	w.it.reply = () => ({ status: 503, body: { reason: "raw" } });
 	await w.press(m.ru_lift());
 	assert.equal(w.text(".ru-read .ru-note"), m.ru_no_reply());
+});
+
+// ---------- the second review ----------
+/** Answers the next act by the demo's server, and does something of his before the answer is there. */
+const meanwhile = (w: Awaited<ReturnType<typeof world>>, his: () => void, reply?: Reply | null) => void (w.it.reply = (c) => { if (!c.body) return undefined; w.it.reply = undefined; const got = reply === undefined ? w.server.answer(c.path, c.body) : reply; his(); return got; });
+test("a double press over an entry that changed elsewhere does nothing more: he sees the question, or the newest, first", async (t) => {
+	for (const what of ["both", "apart", "lift"] as const) await t.test(what, async (t) => {
+		const w = await world(t, { state: "changed", width: "phone" });
+		await w.read("R12");
+		if (what === "lift") await w.press(m.ru_lift());
+		else {
+			await w.press(m.ru_edit());
+			if (what === "both") line(w).type("Mine");
+			else (await w.press(m.ru_except_add()), w.part(".ru-ex input").type("Mine too"));
+			await w.press(m.ru_save());
+		}
+		await w.again();
+		assert.equal(w.acts().length, 1);
+		assert.equal(w.all(".ru-ask").length, what === "both" ? 1 : 0);
+		if (what === "lift") await w.press(m.ru_lift());
+		else await w.press(what === "both" ? m.ru_save_line() : m.ru_save());
+		assert.equal(w.acts().length, 2);
+	});
+});
+test("a read that brings a newer entry under his finger gets no press meant for the old one", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.read("R12");
+	Object.assign(w.rule("R12"), { rev: 2, means: "Theirs" });
+	w.server.view.rev++;
+	await w.later(10_000);
+	await w.again();
+	assert.equal(w.acts().length, 0);
+	await w.press(m.ru_lift());
+	assert.equal(w.acts().length, 1);
+});
+test("規定 pressed on a wide window while its page is open leaves the page and his form as they are", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	await (w.part(".ade-rule") as unknown as { onclick(): Promise<void> }).onclick();
+	await tick();
+	assert.equal(line(w).value, "Mine");
+});
+for (const width of ["wide", "phone"] as const) test(`a refusal that comes while he reads another entry stays told until he has seen it (${width})`, async (t) => {
+	const w = await world(t, { width }), told = m.ru_of({ means: w.rule("R12").means, text: m.ru_refused() }), away = () => { if (width === "phone") w.all(".ru-up")[0]!.click(); w.row("R14").click(); };
+	await w.read("R12");
+	meanwhile(w, away, { status: 400, body: {} });
+	await w.press(m.ru_lift());
+	await w.press(m.ru_edit());
+	line(w).type("Of another entry");
+	await w.press(m.cancel());
+	if (width === "phone") await w.press(m.ru_all());
+	assert.ok(w.buttons().includes(told), w.buttons().join(" | "));
+	await w.press(told);
+	assert.equal(w.text(".ru-note"), m.ru_refused());
+	if (width === "phone") await w.press(m.ru_all());
+	else await w.read("R14");
+	assert.ok(!w.buttons().includes(told), "seen");
+});
+test("a save he walked away from that met a newer entry is told, and his next save asks him", async (t) => {
+	const w = await world(t, { state: "changed" });
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	meanwhile(w, () => w.row("R14").click());
+	await w.press(m.ru_save());
+	assert.match(w.text(".ru-held"), says(m.ru_moved()));
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	await w.press(m.ru_save());
+	assert.deepEqual([w.all(".ru-ask").length, w.rule("R12").means === "Mine"], [1, false]);
+	await w.press(m.tb_back()); // the question left open
+	await w.opened();
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	await w.press(m.ru_save());
+	assert.deepEqual([w.all(".ru-ask").length, w.rule("R12").means === "Mine"], [1, false], "asked again");
+});
+test("a save he walked away from whose entry ended is told, and his words stand there", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	w.server.answer("rules/R12/lift", { rev: 1 });
+	meanwhile(w, () => w.row("R14").click());
+	await w.press(m.ru_save());
+	assert.equal(w.all(".ru-held").length, 1);
+	w.part(".ru-held").click();
+	await tick();
+	assert.match(w.text(".ru-read"), /Mine/);
+});
+test("a form opened again while its add is unknown is the same one: his later words go on as a change, and there is one entry", async (t) => {
+	const w = await world(t), n = w.server.view.rules.length;
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	w.it.reply = (c) => { if (!c.body) return null; w.server.answer(c.path, c.body); w.row("R14").click(); return null; };
+	await w.press(m.ru_add_go());
+	w.part(".ru-held").click();
+	await tick();
+	line(w).type("Mine and more");
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.deepEqual([w.text(".ru-note"), line(w).value], [m.ru_saved_on(), "Mine and more"]);
+	await w.press(m.ru_save());
+	assert.deepEqual(w.server.view.rules.slice(n).map((r) => r.means), ["Mine and more"]);
+});
+test("取消 while an add is unknown drops the words for good; what he writes then is his own", async (t) => {
+	const w = await world(t);
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	w.it.reply = (c) => (c.body && w.server.answer(c.path, c.body), null);
+	await w.press(m.ru_add_go());
+	await w.press(m.cancel());
+	w.all(".ade-rule")[0]!.click();
+	const add = () => w.all(".ru-btn").find((b) => b.textContent === m.ru_add())!;
+	add().removeAttribute("aria-disabled"); // sb has not answered yet; the form alone is of interest
+	at.now += 600;
+	add().click();
+	await tick();
+	assert.equal(line(w).value, "");
+	line(w).type("Another");
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.match(kept.get("sb-rules:new") ?? "", /Another/);
+	assert.equal(line(w).value, "Another");
+});
+test("不用留了 takes no second press", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	w.server.answer("rules/R12/lift", { rev: 1 });
+	await w.press(m.ru_save());
+	await w.press(m.ru_all());
+	await w.read("R12");
+	w.all(".ru-btn").find((b) => b.textContent === m.ru_over_drop())!.click();
+	assert.equal(kept.size, 1);
+	await w.press(m.ru_over_drop());
+	assert.equal(kept.size, 0);
+});
+test("a scope he did not touch never goes out, though the projects on the board changed since", async (t) => {
+	const w = await world(t), scopes = w.server.view.scopes, board = async (these: typeof scopes) => { w.server.view.scopes = these; w.server.view.rev++; await w.later(10_000); };
+	await board(scopes.filter((s) => s.key !== "web"));
+	await w.read("R14");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	await w.read("R12");
+	await board(scopes);
+	await w.read("R14");
+	await w.press(m.ru_edit());
+	await w.press(m.ru_save());
+	assert.deepEqual(w.acts()[0]!.body, { rev: 1, means: "Mine" });
+});
+test("an add that sb answers with an entry already there has one row", async (t) => {
+	const w = await world(t);
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	w.it.reply = (c) => (c.body ? { status: 200, body: { rule: structuredClone(w.rule("R12")) as never } } : undefined);
+	await w.press(m.ru_add_go());
+	assert.equal(w.all('[data-rule="R12"]').length, 1);
+	assert.equal(w.text(".ru-top h2"), w.rule("R12").means, "found by the id in the answer");
+});
+test("a lost add is told on an empty list too", async (t) => {
+	const w = await world(t, { state: "empty" });
+	await w.press(m.ru_add());
+	line(w).type("Mine");
+	w.it.reply = () => null;
+	await w.press(m.ru_add_go());
+	w.ade.escape();
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.match(w.text(".ru-held"), says(m.ru_not_added()));
+});
+test("a clash that comes while he is elsewhere names its entry", async (t) => {
+	const w = await world(t), means = w.rule("R8").means;
+	w.part(".ru-turn").click();
+	await w.read("R8");
+	meanwhile(w, () => w.row("R14").click());
+	await w.press(m.ru_restore());
+	assert.match(w.text(".ru-held"), says(means));
+	assert.equal(w.all(".ru-note").length, 0);
 });
 
 // ---------- a record this page cannot read ----------

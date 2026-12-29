@@ -23,7 +23,7 @@ export function ruleDoor(load: LoadRules, stand: PageDeps["stand"], focus: () =>
 	}
 	const gone = (rev?: number, back?: boolean) => ((page = undefined), (known = rev ?? known), count && draw(), back && focus());
 	el.onclick = async () => {
-		if (page || note === m.loading()) return page && (shutSheets(), page.unfold()); // 更多 would stand over it
+		if (page || note === m.loading()) return page && narrow() && (shutSheets(), page.unfold()); // 更多 would stand over it
 		note = m.loading();
 		draw();
 		try {

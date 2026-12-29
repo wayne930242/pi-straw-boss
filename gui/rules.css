@@ -48,6 +48,7 @@ html[data-mode="ade"] .ru-page .ru-new::before { animation: none !important; } /
 .ru-turn[aria-expanded="true"] > span::before { transform: rotate(90deg); }
 .ru-past::before { content: none; }
 .ru-page .ru-held { position: sticky; bottom: 0; width: calc(100% - 24px); margin: 0 12px 8px; background: var(--ade-open); }
+.ru-held:has(+ .ru-held) { bottom: 52px; }
 
 /* What he reads, in the order he reads it. */
 .ru-read > * + * { margin-top: 14px; }
@@ -101,7 +102,7 @@ html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6
 .ru-pick { padding: 5px 13px; cursor: pointer; }
 .ru-pick:has(:checked) { border-color: var(--text); background: var(--ade-open); }
 .ru-pick > :checked + span { font-weight: 600; }
-.ru-pick > :is([type="radio"], [type="checkbox"]) { flex: none; width: 14px; height: 14px; appearance: none; border: 1px solid var(--dim); border-radius: 3px; }
+.ru-pick > input:not([type="date"]) { flex: none; width: 14px; height: 14px; appearance: none; border: 1px solid var(--dim); border-radius: 3px; }
 .ru-pick > [type="radio"] { border-radius: 50%; }
 .ru-pick > :checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--ade-open); }
 .ru-pick > small { margin-left: 6px; font-size: 13px; }

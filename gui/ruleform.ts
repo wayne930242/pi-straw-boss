@@ -48,13 +48,14 @@ export const letGo = (id: string) => keep(slotOf(id));
 export interface FormDeps { rule?: RuleView; view: RulesView; now(): number; /** Its button, and whether it holds something, may have changed. */ changed(): void }
 export function mountForm({ rule, view, now, changed }: FormDeps) {
 	const valuesOf = (r?: RuleView) => valuesIn(view, r), slot = slotOf(rule?.id), left = kept.read(slot), adding = !rule;
-	let base = left?.now && (adding || left.base) ? left.base : rule, f = left?.now ?? valuesOf(rule), start = valuesOf(base), open: "scope" | "end" | undefined;
+	let base = left?.now && (adding || left.base) ? left.base : rule, f = left?.now ?? valuesOf(rule), start = valuesOf(base), open: "scope" | "end" | undefined, before = base;
+	if (f.scope[0]?.[0] === "=") f.scope = start.scope;
 	let asks = new Map<Field, Ask>(), fresh = new Set<Field>(), change: RuleChange | undefined;
 	const el = hc("div", "ru-form"), means = h("textarea", { rows: "1", autocomplete: "off", "data-focus": "means", "aria-label": adding ? m.ru_what() : m.ru_means() }), count = h("small", null);
 	const touched = () => adding ? Boolean(oneLine(f.means)) || JSON.stringify(f) !== JSON.stringify(valuesOf()) : FIELDS.some((x) => part(f, x) !== part(start, x));
 	/** Something he did: it is kept, and the button may say otherwise now. */
 	const touch = () => {
-		keep(slot, touched() ? { base, now: f } : undefined);
+		keep(slot, touched() ? { base: asks.size ? before : base, now: f } : undefined);
 		changed();
 	};
 	const tally = () => ((n) => ((count.textContent = `${n}/${LINE}`), count.toggleAttribute("data-over", n > LINE)))([...oneLine(f.means)].length);
@@ -187,6 +188,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		merge(r: RuleView, c?: RuleChange): boolean {
 			if (!live(r)) return false;
 			const theirs = valuesOf(r), mine = f, was = start;
+			before = base;
 			[asks, fresh, change] = [new Map(), new Set(), c ?? r.changed];
 			for (const x of FIELDS) {
 				if (part(theirs, x) === part(was, x)) continue;
