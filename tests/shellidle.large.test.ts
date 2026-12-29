@@ -31,7 +31,8 @@ const CASES: [name: string, typed: string[], runs: string | undefined][] = [
 	["at its prompt", [], undefined], ["a text not sent", ["echo hello"], undefined], ["after a command", ["ls\\r"], undefined],
 	["a program in front", ["sleep 780\\r"], "sleep"], ["in the background", ["sleep 781 &\\r"], "sleep"], ["stopped", ["sleep 782\\r", "\\x1a"], "sleep"], ["disowned", ["sleep 783 & disown\\r"], "sleep"],
 	["an orphan of a subshell", ["(sleep 784 &)\\r"], "sleep"], ["an orphan with nohup", ["(nohup sleep 785 >/dev/null 2>&1 &)\\r"], "sleep"],
-	["exec", ["exec sleep 786\\r"], "sleep"], ["a loop of the shell's own", ["while :; do :; done\\r"], "itself"], ["read", ["read x\\r"], "itself"], ["a shell in the shell", ["/bin/sh\\r"], "anything"],
+	["exec", ["exec sleep 786\\r"], "sleep"], ["a loop of the shell's own", ["while :; do :; done\\r"], "itself"], ["read", ["read x\\r"], "itself"], ["a question that takes one key, as a sourced script asks", ["ONE_KEY\\r"], "itself"], ["a loop let go, with no helper of the prompt there", ["(while :; do :; done &)\\r"], "itself"],
+	["a shell in the shell", ["/bin/sh\\r"], "anything"],
 ];
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -51,7 +52,7 @@ for (const sh of ["/bin/zsh", "/bin/bash"].filter((file) => existsSync(file))) f
 	};
 	await settles((x) => x === undefined, "its prompt");
 	for (const [i, keys] of typed.entries()) {
-		child.stdin.write(`${keys}\n`);
+		child.stdin.write(`${keys.replace("ONE_KEY", sh.endsWith("zsh") ? "read -k1" : "read -n1")}\n`);
 		if (i < typed.length - 1) await settles((x) => x === "sleep", "before the last key");
 	}
 	if (typed.length && runs === undefined) await pause(300);

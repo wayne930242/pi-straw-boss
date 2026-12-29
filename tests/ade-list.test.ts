@@ -835,6 +835,16 @@ test("one press closes it with no question: the row says so while it goes, a sec
 	assert.deepEqual(w.opened, []);
 });
 
+test("Enter held down on the cross opens nothing in the row that has the focus then; pressed anew it does", async () => {
+	const w = terms(shells(3, 0, 1)), key = (on: El, repeat: boolean) => { let stopped = false; on.bubble("keydown", { key: "Enter", repeat, target: on, preventDefault: () => (stopped = true) }); return stopped; };
+	w.button("shell 1")!.focus();
+	w.button("shell 1")!.click();
+	await w.answer({ closed: ["harbor-p1"], stayed: [] });
+	const next = page.activeElement as unknown as El;
+	assert.equal(next, w.row("shell 2").querySelector(".ade-go"));
+	assert.deepEqual([key(next, true), key(next, false)], [true, false]);
+});
+
 test("the last row closed gives the focus to the one before", async () => {
 	const w = terms(shells(1, 0));
 	w.button("shell 0")!.focus();

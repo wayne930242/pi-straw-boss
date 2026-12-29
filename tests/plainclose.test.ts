@@ -31,6 +31,8 @@ const cases: [string, TtyReading | undefined, string | undefined][] = [
 	["a loop of the shell's own: nothing else runs, but its line editor is off", reading([shell()], false), "zsh"],
 	["another group in front, with nothing in it to see", reading([shell({ tpgid: 300 })]), "zsh"],
 	["the prompt's helpers: gitstatusd and copies of the shell, let go", reading([shell(), proc(200, "gitstatusd-darwi", { ppid: 201, pgid: 201 }), proc(201, "zsh", { ppid: 1 }), proc(202, "zsh", { ppid: 1, pgid: 201 })]), undefined],
+	["a loop of the shell let go, on a terminal without gitstatusd: only a prompt that has one leaves copies of the shell", reading([shell(), proc(201, "zsh", { ppid: 1 })]), "zsh"],
+	["beside gitstatusd such a copy in a group of its own is the prompt's", reading([shell(), proc(200, "gitstatusd-darwi", { ppid: 201, pgid: 201 }), proc(201, "zsh", { ppid: 1 }), proc(210, "zsh", { ppid: 1 })]), undefined],
 	["a helper's group with a program in it is none", reading([shell(), proc(201, "zsh", { ppid: 1 }), proc(202, "make", { ppid: 201, pgid: 201 })]), "make"],
 	["a copy of the shell that still hangs on it", reading([shell(), proc(200, "zsh")]), "zsh"],
 	["the program is named, not the shell that waits for it", reading([shell(), proc(200, "bash"), proc(201, "npm", { ppid: 200, pgid: 200 })]), "npm"],
@@ -134,6 +136,18 @@ test("a shell whose pid is no longer there (Herdr was started again) is asked fo
 	await gone.look(w.plain.refs());
 	await gone.look(w.plain.refs());
 	assert.equal(w.calls.length, n + 4);
+});
+
+test("a shell Herdr could not name once is asked for again", async () => {
+	const w = world(2), pids = [undefined, 1];
+	let asked = 0;
+	const late = createPlainClose({ call: async () => ({ process_info: { shell_pid: pids[Math.min(asked++, 1)] } }), read: async (shells) => ({ procs: shells.map((pid) => proc(pid, "zsh", { tpgid: pid })), raw: new Set([TTY]) }), get: () => undefined });
+	w.rows();
+	const [first] = w.plain.refs();
+	await late.look([first!]);
+	assert.equal(late.idle(first!), false);
+	await late.look([first!]);
+	assert.equal(late.idle(first!), true);
 });
 
 test("the last pane of a project is never offered and never closed: Herdr would close the project with it", async () => {
