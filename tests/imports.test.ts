@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -79,7 +80,6 @@ test("only the fast check may omit artifact checks, and only without dist/gui", 
 test("NOTICE.md carries the notices of what the block chunk bundles, with the version and licence text of each", guiArtifactTest, () => {
 	const notice = readFileSync(join(root, "NOTICE.md"), "utf8");
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { devDependencies: Record<string, string> };
-	const shipped = (name: string) => JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")) as { version: string };
 	const chunk = readdirSync(join(root, "dist/gui/assets")).find((name) => /^blockschunk-.*\.js$/.test(name));
 	assert.ok(chunk, "the build has a block chunk");
 	assert.match(notice, /## pi-better-show/);
@@ -88,9 +88,10 @@ test("NOTICE.md carries the notices of what the block chunk bundles, with the ve
 	assert.match(notice, /yaml\]\(https:\/\/github\.com\/eemeli\/yaml\) library \d+\.\d+\.\d+/);
 	assert.match(notice, /ISC License, Copyright Eemeli Aro/);
 	assert.match(notice, /Permission to use, copy, modify, and\/or distribute this software for any purpose/);
-	const yaml = JSON.parse(readFileSync(join(root, "node_modules/pi-better-show/node_modules/yaml/package.json"), "utf8")) as { version: string };
-	assert.ok(notice.includes(`library ${yaml.version}`), "the bundled yaml's version (the package's own copy)");
-	void shipped;
+	// npm can hoist yaml when the extension and pi-better-show pin the same version.
+	const fromShow = createRequire(join(root, "node_modules/pi-better-show/package.json"));
+	const yaml = fromShow("yaml/package.json") as { version: string };
+	assert.ok(notice.includes(`library ${yaml.version}`), "the version of yaml resolved by pi-better-show");
 });
 
 test("no file in src or gui passes 1,100 lines (docs/specs/2026-11-30-file-split.md)", () => {
