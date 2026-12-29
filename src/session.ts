@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { where } from "./where.ts";
 import type { ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
@@ -12,7 +13,7 @@ import { mainName } from "./closeoutrule.ts";
 import { retainCarRole, wakeParked } from './roles.ts';
 import type { Digest } from "./digest.ts";
 import type { Guard } from "./guard.ts";
-import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, workspaces } from "./herdr.ts";
+import { isHead, isSub, type Place, panes, place, report, tabs, TOWER_LABEL, waitFor, type Workspace, workspaces } from "./herdr.ts";
 import type { createHost } from "./host.ts";
 import type { IntegrationWatch } from "./integration.ts";
 import type { Membership } from "./membership.ts";
@@ -30,7 +31,7 @@ import { createPreflight } from "./preflight.ts";
 import { inherited, RESULT } from "./inherit.ts";
 import { childRevive } from "./childrevive.ts";
 import { keyOf, REARM_TEXT, REVIVE_TOKEN, sessionsDir } from "./revive.ts";
-import { barText, markWorker, tendWorker, WORKER, type Worker, workerOf, workerText } from "./reopened.ts";
+import { barText, markWorker, monitorDue, stayText, tendWorker, WORKER, type Worker, workerOf, workerText } from "./reopened.ts";
 import { armSignals, signalSeen } from "./signalseen.ts";
 import { restored } from "./restored.ts";
 import { moveText } from "./sbcore/move-text.ts";
@@ -52,7 +53,7 @@ import { registerPlanHint } from "./planhint.ts";
 import { registerStandingHint } from "./standinghint.ts";
 import { ENTRY, type Kit } from "./state.ts";
 import { ARM_MESSAGE } from "./idlewake.ts";
-import { isSessionRole, TRAIN, TRAIN_EVENT, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
+import { isSessionRole, TRAIN, TRAIN_EVENT, trainFromToken, trainInTab, trainLabel, trainToken } from "./trainrole.ts";
 import { herdrAfterExit, type ExitClose } from "./terminal/herdr.ts";
 /** The custom message that tells a new main it runs on another model than was wanted. */
 const MODEL_MESSAGE = "straw-boss-model";
@@ -97,7 +98,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	// A session in a sub workspace (a linked git worktree) acts like a subagent: it never joins. Only a definitive answer bars it for good;
 	// a Herdr that could not answer (it is slow under load) leaves the session unplaced, and the check is asked again (`begin`).
 	let placed: Place | undefined; // where Herdr says this session runs, as the sub workspace check found it
-	type Verdict = { bar?: { text: string; level: "info" } } | { failed: string } | { tower: true } | { worker: Worker; here: Place };
+	type Verdict = { bar?: { text: string; level: "info" } } | { failed: string } | { tower: true } | { worker: Worker; here: Place; alone: boolean };
 	type Once = (what: string, text: string, level: "info" | "warning" | "error") => void;
 	/** `tell`, each `what` once per start: a check that is asked again does not repeat its warning. */
 	const onceOf = (): Once => {
@@ -120,17 +121,21 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		once("tower-claim", `Straw Boss: this session's ${entry ? "saved entry" : "role record"} says it was a tower, but ${shared ? "its pane shares the tower tab with another agent's pane" : `Herdr lists its pane in ${shown(label)}, not in a tower tab`}, so it starts as a member: a file alone gives no role`, "warning");
 		return false;
 	};
+	/** Why no session of the workspace `id` can join the net, if so. */
+	const barOf = (all: Workspace[], id: string): { text: string; level: "info" } | undefined => {
+		const sub = all.find((w) => w.workspace_id === id);
+		if (sub && isHead(sub)) return { text: "This is the head tower's workspace, so a session typed here cannot join the net; the head tower is its own", level: "info" };
+		return sub && isSub(sub) ? { text: `${sub.label} is a sub workspace, so this session cannot join the net; the main agent of its parent workspace represents it`, level: "info" } : undefined;
+	};
 	const barReason = async (once: Once): Promise<Verdict> => {
 		try {
 			const here = (placed = await place(run)), { workspaceId } = here;
 			if (!here.terminalId) once("terminal", "Straw Boss: this Herdr reports no terminal_id for the pane, so a main of this session cannot come back after a Herdr restore (roles.ts)", "warning");
-			const all = await workspaces(run);
+			const bar = barOf(await workspaces(run), workspaceId);
 			// A role it was opened with, or one it recorded, says it is no worker, or no longer one.
 			const worker = !env.STRAW_BOSS_ROLE && s.file && !roles.claimed(here) ? workerOf({ sessions: sessionsDir(env), stateDir: guiDir, file: s.file, pane: here.paneId, terminal: here.terminalId, now: cfg.now() }) : undefined;
-			if (worker) return { worker, here };
-			const sub = all.find((w) => w.workspace_id === workspaceId);
-			if (sub && isHead(sub)) return { bar: { text: "This is the head tower's workspace, so a session typed here cannot join the net; the head tower is its own", level: "info" } };
-			if (sub && isSub(sub)) return { bar: { text: `${sub.label} is a sub workspace, so this session cannot join the net; the main agent of its parent workspace represents it`, level: "info" } };
+			if (worker) return { worker, here, alone: Boolean(bar) };
+			if (bar) return { bar };
 			return (await towerProof(here, once)) ? { tower: true } : {};
 		} catch (error) {
 			return { failed: (error as Error).message };
@@ -349,19 +354,26 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 					if (start === started && !keepRestored) [s.restored, s.restoredOpener] = [false, undefined];
 				}));
 		/** A reopened worker: it never joins, so nothing of a main's reaches it. Told once per terminal; the mark goes first, for its launcher reads that. */
-		const asWorker = (worker: Worker, here: Place) => {
-			const file = s.file!, seat = () => ({ file, pane: here.paneId, terminal: here.terminalId, now: cfg.now() });
+		const asWorker = (worker: Worker, here: Place, alone: boolean) => {
+			const file = s.file!, id = log.getSessionId(), seat = () => ({ file, pane: here.paneId, terminal: here.terminalId, now: cfg.now() });
 			try { markWorker(worker, seat()); } catch (error) { tell(`Straw Boss: could not mark this worker for its main: ${(error as Error).message}`, "warning"); }
-			[s.barred, s.trainSettled] = [barText(worker), true];
-			s.worker = { denied: worker.denied, release: () => {
+			[s.barred, s.trainSettled] = [barText(worker, alone), true];
+			s.worker = { denied: worker.denied, release: async () => {
+				// Asked before anything changes: a refusal after it would leave neither a worker nor a main.
+				const now = await place(run), bar = barOf(await workspaces(run), now.workspaceId), train = bar ? undefined : await trainInTab(run, now.workspaceId, now.tabId);
+				if (bar || train) return stayText(worker, bar?.text ?? `A train (${trainLabel(train!.code)}) runs in this tab, so it has no main agent`);
+				if (!live() || s.closing) return stayText(worker, "This session is ending");
+				if (!s.worker) return undefined; // a second /boss came first
 				markWorker(worker, seat(), true);
 				tend = s.worker = undefined;
 				[s.barred, s.recheck] = [CHECKING, async () => void (await answer())]; // the join asks again, now as any session
 			} };
 			tell(s.barred, "info");
 			if (worker.fresh) pi.sendMessage({ customType: WORKER, content: workerText(worker), display: true, details: { run: worker.run } }, { deliverAs: "steer" });
+			// Its own subagents that a restart brought back are in no registry: the straggler look knows them.
+			const waits = () => hostState()?.state === "pending" || (hostOwnsRuns() && Boolean(strays?.waits()));
 			tend = tendWorker(worker, file, {
-				resting: () => live() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !hostChildren(log).length && !s.ui?.getEditorText?.()?.trim(),
+				resting: () => live() && !s.closing && ctx.isIdle() && !ctx.hasPendingMessages() && !hostChildren(log).length && !waits() && !monitorDue(join(homedir(), ".pi", "loops"), id, cfg.now()) && !s.ui?.getEditorText?.()?.trim(),
 				end: () => void closeSelf?.(false),
 			});
 			void strays?.start();
@@ -382,7 +394,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 					// The claim is proven: the tower starts now, as one started with the variable does at once. It never joins (membership.ts refuses a tower's join).
 					if ("tower" in verdict) return ((s.isTower = true), asTower(), false);
 					s.recheck = undefined;
-					if ("worker" in verdict) return (asWorker(verdict.worker, verdict.here), false);
+					if ("worker" in verdict) return (asWorker(verdict.worker, verdict.here, verdict.alone), false);
 					s.barred = verdict.bar?.text;
 					void strays?.start();
 					if (verdict.bar) return (tell(verdict.bar.text, verdict.bar.level), (s.trainSettled = true), false); // a session that never joins is no train

@@ -10,7 +10,8 @@ import { plain } from "./safetext.ts";
 // | closed-out | the record has it `closed-out` and this session is the reopened main or the named adopter: classified again below, the close-out's own cancel and park entry not counted, offered without two looks | — |
 // | ended      | an end of the run in the lineage's transcripts                                                                          | nothing                         |
 // | parked     | the park record names its session file                                                                                  | nothing; /boss unpark owns it   |
-// | handled    | the record has it offered (and no `.exit` since), delivered, rescued, skipped or stale                                   | nothing                         |
+// | handled    | the record has it offered (and no `.exit` since, nor taken), delivered, rescued, skipped or stale                       | nothing                         |
+// | taken      | reopened, and the boss made it a main (`WorkerMark` `main`, for this run)                                               | told that no report comes       |
 // | refused    | persistent, a policy owner other than public, or a session that never started                                           | records skipped                 |
 // | stale      | last activity older than 24 h                                                                                           | records stale                   |
 // | superseded | a later run on the same file, or an assistant message newer than the run's activity by over 60 s that is not its reopened self's | records skipped, listed         |
@@ -24,7 +25,7 @@ import { plain } from "./safetext.ts";
 // | straggler  | none of the above                                                                                                      | offered                         |
 // | looping    | a straggler, restored or idle-own run whose file had two rescues in the last hour that each stopped within 10 minutes | offered with no call            |
 
-export type StragglerState = "tracked" | "closed-out" | "ended" | "parked" | "handled" | "refused" | "stale" | "superseded" | "reported" | "running" | "restored" | "idle-own" | "foreign" | "confirming" | "straggler" | "looping";
+export type StragglerState = "tracked" | "closed-out" | "ended" | "parked" | "handled" | "taken" | "refused" | "stale" | "superseded" | "reported" | "running" | "restored" | "idle-own" | "foreign" | "confirming" | "straggler" | "looping";
 /** The three states whose notice line carries the rescue call. */
 export const CALLED: readonly StragglerState[] = ["straggler", "restored", "idle-own"];
 /** How far apart two rescues may stop to count for the loop rule, and how long a loop holds. */
@@ -51,6 +52,8 @@ export interface RunFacts {
 	persistent?: boolean;
 	/** Its reopened pi's own sb knows it as this run (`WorkerMark`): what its session holds since is its own work. */
 	worker?: { terminal: string };
+	/** That mark says the boss made it a main. */
+	taken?: true;
 	/** Its session ends in an answer that ended its turn (cut.ts `turnEnded`). */
 	turnEnded?: true;
 	/** The policy sidecar's owner; anything but `public` (or none) refuses. */
@@ -113,7 +116,8 @@ function rows(f: RunFacts): Verdict {
 	if (f.closedOut === "other") return { state: "handled", reason: "a close-out stopped it, and this session neither reopened nor adopted that main" };
 	if (f.ended === "own" || (f.ended === "closeout" && !mine)) return { state: "ended", reason: "its end is in the transcript" };
 	if (f.parked) return { state: "parked", reason: "the park record holds it" }; // an adopter's caller does not count the closed main's park record (SR-F010)
-	if (f.handled && f.handled !== "closed-out" && f.handled !== "watching" && f.handled !== "adopting" && !(f.handled === "offered" && f.exit)) return { state: "handled", reason: `it was ${f.handled} already` };
+	if (f.handled && f.handled !== "closed-out" && f.handled !== "watching" && f.handled !== "adopting" && !(f.handled === "offered" && (f.exit || f.taken))) return { state: "handled", reason: `it was ${f.handled} already` };
+	if (f.taken) return { state: "taken", reason: "the boss made it a main" };
 	if (f.persistent) return { state: "refused", reason: "a persistent specialist" };
 	if (f.owner !== undefined && f.owner !== "public") return { state: "refused", reason: `its session is not public (${f.owner})` };
 	if (!f.started) return { state: "refused", reason: "its session never started" };
@@ -177,6 +181,8 @@ export function noticeText(runs: readonly NoticeRun[], extra: string[] = []): { 
 	const running = of("running");
 	if (running.length) parts.push(`Still running in their panes, watched by Straw Boss; their reports come here: ${running.map((r) => `${name(r)}${r.pane ? ` (pane ${r.pane})` : ""}`).join(", ")}.`);
 	for (const r of of("foreign")) parts.push(`Run by someone else in ${r.pane ? `pane ${r.pane}` : "a pi the broker lists"}, not offered while that pi runs: ${name(r)}. Its result reaches nobody; ask the boss whether to quit that pi.`);
+	const taken = of("taken");
+	if (taken.length) parts.push([`The boss made ${taken.length === 1 ? "a worker of yours a main of its own: expect no report from it" : "workers of yours mains of their own: expect no report from them"}, do not resume or close ${taken.length === 1 ? "it" : "them"}, and update the todo.`, ...taken.map((r) => `- ${name(r)} (run ${r.id.slice(0, 8)}${r.pane ? `, pane ${r.pane}` : ""}): its work so far stands in its session file ${r.session}`)].join("\n"));
 	const superseded = of("superseded");
 	if (superseded.length) parts.push(`Continued elsewhere after it stopped, not offered: ${superseded.map((r) => `${name(r)}${r.continuedAt ? ` (its session went on at ${new Date(r.continuedAt).toISOString()})` : ""}`).join(", ")}.`);
 	parts.push(...extra);

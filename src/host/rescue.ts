@@ -2,7 +2,7 @@ import { coreClaims, coreHolder, incomplete, sameSession } from "../sbcore/facts
 import { inCore } from "../sbcore/ids.ts";
 import { idOfName, sessionHeader } from "../revive.ts";
 import type { Session } from "../intercom/session.ts";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type HerdrRun, type Pane, panes, type Sleep, waitFor } from "../herdr.ts";
 import { artifacts } from "../netdata.ts";
@@ -87,6 +87,7 @@ export function createRescue(d: RescueDeps) {
 		const shape = await shapeOf(d.run, p.pane_id, r.script, d.windows);
 		if (shape === "script") return !r.autoExit;
 		const mark = readMark(r.session);
+		if (mark?.main && mark.run === id) return false; // the boss made it a main
 		return Boolean(reopenedIn({ surface: r.surface, noted: rec.notes[id], panes: [{ pane: p.pane_id, ...(p.terminal_id ? { terminal: p.terminal_id } : {}), shape }], ...(mark?.run === id ? { worker: { terminal: mark.terminal } } : {}) }));
 	}
 
@@ -100,6 +101,8 @@ export function createRescue(d: RescueDeps) {
 		if (own && loopRule(rescuesOf(lineage(), path, d.tracked(), reportedIn(d.entries?.() ?? [])), d.now())) return { block: true, reason: LOOP_REFUSAL };
 		const refused = d.importRefusal?.(path);
 		if (refused) return { block: true, reason: refused };
+		// A reopened worker that ended by itself meanwhile: until the look reads its `.exit` (stragglers.ts), a new run on this file would take that for its own end.
+		if (existsSync(`${path}.exit`) && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && e.pane && ["offered", "watching", "adopting"].includes(e.state)))) return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
 		const all = await panes(d.run).catch(() => d.run.core ? undefined : [] as Pane[]);
 		const unknown = { block: true, reason: "sb: cannot confirm this file is free in core and the broker; do not resume it yet." } as const;
 		if (!all) return unknown;

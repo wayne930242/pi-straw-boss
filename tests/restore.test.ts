@@ -7,7 +7,7 @@ import { TOWER_LABEL } from "../src/herdr.ts";
 import { REARM_TEXT } from "../src/revive.ts";
 import { ARM_MESSAGE } from "../src/idlewake.ts";
 import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
-import { readRecord } from "../src/stragglerrecord.ts";
+import { readRecord, writeMark } from "../src/stragglerrecord.ts";
 import { until, World, type Agent } from "./fakes.ts";
 
 // Herdr's restore (`herdr server stop`, then a new server with resume_agents_on_restore): every pane comes back with its pi resumed into the same session
@@ -604,12 +604,19 @@ function scout(w: ReturnType<typeof worker>, note = true) {
 	const art = join(w.folder, "artifacts", w.file.split("_").pop()!.replace(".jsonl", "")), file = join(w.folder, "2026-12-29T05-00-00-000Z_s1-dddddddd-eeeeeeee-ffff.jsonl");
 	for (const d of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(art, d), { recursive: true });
 	const pane = Object.assign(world.herdr.addPane("wA:p6", "wA:t2"), { agent_status: "working", agent_session: { value: file }, processes: [{ pid: 6, name: "pi", argv0: "pi", argv: ["pi"] }] });
-	const says = (stopReason: string, content: object) => writeFileSync(file, `${JSON.stringify({ type: "message", timestamp: new Date().toISOString(), message: { role: "assistant", stopReason, content: [content] } })}\n`, { flag: "a" });
-	says("toolUse", { type: "toolCall", id: "c", name: "bash", arguments: {} });
+	const says = (stopReason: string, content: object, ago = 0) => writeFileSync(file, `${JSON.stringify({ type: "message", timestamp: new Date(Date.now() - ago).toISOString(), message: { role: "assistant", stopReason, content: [content] } })}\n`, { flag: "a" });
+	says("toolUse", { type: "toolCall", id: "c", name: "bash", arguments: {} }, 121_000);
 	writeFileSync(join(art, "subagent-scripts", "scout-s1.sh"), `# Session: ${file}\n# Surface: wA:p6\nPI_SUBAGENT_NAME='scout' PI_SUBAGENT_SESSION='${file}' PI_SUBAGENT_ID='s1' PI_SUBAGENT_AUTO_EXIT=1 pi\n`);
 	writeFileSync(join(art, "subagent-activity", "s1.json"), JSON.stringify({ updatedAt: Date.now() - 120_000, ...SHUTDOWN }));
 	if (note) writeFileSync(join(art, "straw-boss-stragglers.json"), JSON.stringify({ v: 1, runs: {}, notes: { s1: { pane: "wA:p6", terminal: pane.terminal_id } }, rescues: {} }));
-	return { file, pane, says };
+	/** What its own sb leaves as it ends itself: its mark, its `.exit`, a closed pane. */
+	const ends = (text: string) => {
+		says("stop", { type: "text", text });
+		writeMark(file, { run: "s1", launcher: "r1", pane: "wA:p6", terminal: pane.terminal_id, at: "t" });
+		writeFileSync(`${file}.exit`, JSON.stringify({ type: "done" }));
+		world.herdr.panes = world.herdr.panes.filter((p) => p !== pane);
+	};
+	return { file, pane, ends };
 }
 const notices = (agent: Agent) => agent.sent.filter((m) => m.customType === "straw-boss-straggler").map((m) => m.content);
 const told = (agent: Agent) => agent.sent.filter((m) => m.customType === "straw-boss-worker");
@@ -728,9 +735,7 @@ test("RC-F003: a reopened worker waits for its own subagent that goes on, reads 
 	await looks();
 	assert.equal(w.exit(), false, "its scout still works");
 	kid.idle = false;
-	s.says("stop", { type: "text", text: "found it" });
-	writeFileSync(`${s.file}.exit`, JSON.stringify({ type: "done" }));
-	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p6");
+	s.ends("found it");
 	await until(() => notices(kid).length === 2, "the scout's report");
 	assert.match(notices(kid)[1]!, /\| found it/);
 	assert.equal(w.exit(), false);

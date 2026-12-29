@@ -31,7 +31,7 @@ export function lineageOf(stateDir: string, file: string, heads: string[] = []):
 }
 
 /** One run a launcher's folder names: its first launch or a resume. */
-export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; /** The activity's latest event (Maestro's `latestEvent`). */ lastEvent?: string; /** Its own recorder saw it finish. */ done?: true; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
+export interface ScanRun { id: string; launcher: string; session: string; name: string; agent?: string; surface?: string; generated?: number; autoExit: boolean; persistent: boolean; activityMs: number; /** The activity's latest event (Maestro's `latestEvent`). */ lastEvent?: string; /** Its own recorder saw it finish. A shutdown writes the same phase for a pi that was only stopped (a restart, a cancel, a closed pane), so that says nothing here. */ done?: true; resume: boolean; /** The script's full path: what a pane's foreground runs when it is this run. */ script: string }
 
 const env = (text: string, key: string) => text.match(new RegExp(`\\b${key}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'") ?? text.match(new RegExp(`\\b${key}=(\\S+)`))?.[1];
 const header = (text: string, key: string) => new RegExp(`^# ${key}: (.+)$`, "m").exec(text)?.[1]?.trim();
@@ -69,7 +69,7 @@ export function runsOf(launcher: string, now: number): ScanRun[] {
 		scanReads.activities++;
 		const act = readJson(join(actDir, `${id}.json`)), updated = act.updatedAt, lastEvent = typeof act.latestEvent === "string" ? act.latestEvent : undefined, generated = Date.parse(header(text, "Generated") ?? "");
 		const surface = header(text, "Surface") ?? env(text, "PI_SUBAGENT_SURFACE"), agent = env(text, "PI_SUBAGENT_AGENT");
-		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), ...(lastEvent ? { lastEvent } : {}), ...(act.phase === "done" ? { done: true as const } : {}), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
+		return [{ id, launcher, session, name: env(text, "PI_SUBAGENT_NAME") ?? header(text, "Subagent (?:launch|resume) script for") ?? id.slice(0, 8), ...(agent ? { agent } : {}), ...(surface ? { surface } : {}), ...(Number.isFinite(generated) ? { generated } : {}), autoExit: env(text, "PI_SUBAGENT_AUTO_EXIT") !== "0", persistent: /\bPI_SUBAGENT_PERSISTENT=1\b/.test(text), ...(lastEvent ? { lastEvent } : {}), ...(act.phase === "done" && lastEvent !== "session_shutdown" ? { done: true as const } : {}), activityMs: typeof updated === "number" && Number.isFinite(updated) ? updated : mtimeMs, resume: resumes.has(id), script: join(scriptDir, own!.name) }];
 	});
 }
 
@@ -116,7 +116,7 @@ export function endsOfFile(file: string, into: Ends = noEnds()): Ends {
 }
 
 /** What a run's session file and its sidecars say: started, the newest assistant message, the mtime, the `.exit` type, the policy. */
-export interface SessionFacts { started: boolean; /** A wrap-up or handover call in its tail, or the boss made it a main: a normal end. */ normalEnd?: true; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string; /** Its reopened pi's own mark. */ mark?: WorkerMark }
+export interface SessionFacts { started: boolean; /** A wrap-up or handover call in its tail: a normal end. */ normalEnd?: true; sessionMs?: number; newestAssistantMs?: number; exit?: string; owner?: string; persistent?: boolean; agent?: string; headerId?: string; cwd?: string; /** Its reopened pi's own mark. */ mark?: WorkerMark }
 const TAIL = 512 * 1024;
 export function sessionFacts(session: string): SessionFacts {
 	scanReads.sessions++;
@@ -152,7 +152,7 @@ export function sessionFacts(session: string): SessionFacts {
 	const mark = readMark(session);
 	return {
 		...(mark ? { mark } : {}),
-		...(normalEnd || mark?.main ? { normalEnd: true as const } : {}), started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
+		...(normalEnd ? { normalEnd: true as const } : {}), started: /"type":"message"/.test(text) || /"type":\s*"message"/.test(text), ...(sessionMs !== undefined ? { sessionMs } : {}), ...(newest ? { newestAssistantMs: newest } : {}),
 		...(typeof exit === "string" && exit ? { exit } : {}), ...(typeof policy.owner === "string" ? { owner: policy.owner } : {}), ...(policy.persistent === true ? { persistent: true } : {}), ...(typeof policy.agent === "string" ? { agent: policy.agent } : {}),
 		...(headerId ? { headerId } : {}), ...(cwd ? { cwd } : {}),
 	};

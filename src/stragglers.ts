@@ -12,7 +12,7 @@ import type { Todo } from "./items.ts";
 import { artifacts } from "./netdata.ts";
 import { CONFIRM_MS, LOOKS } from "./dead.ts";
 import { classifyRun, encoded, newTerminal, type NoticeRun, noticeText, type PaneFact, type Rescue, type RunFacts, type Verdict } from "./straggler.ts";
-import { readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
+import { readMark, readRecord, type RecordState, type RunEntry, type StragglerRecord, updateRecord } from "./stragglerrecord.ts";
 import { createScan, type Ends, idOfFile, lineageOf, runsOf, type ScanRun, sessionFacts } from "./stragglerscan.ts";
 
 // The straggler look (docs/specs/2026-12-01-straggler-rescue.md S2 to S7): the launcher's own Straw Boss scans its lineage once at each session start, then looks again on the 15 s timer at
@@ -51,6 +51,8 @@ export interface StragglerDeps {
 }
 
 type Seen = { first: number; looks: number };
+/** How long a tracked run without launch files is looked for: a loaded Mac starts a child in a minute or more, and its activity file comes only then. */
+const FIND_MS = 10 * 60_000;
 /** One run of the lineage as a close-out sees it. */
 export interface Surveyed { run: ScanRun; verdict: Verdict; panes: PaneFact[] }
 
@@ -68,10 +70,12 @@ export function parkOf(launcher: string): { files: Set<string>; unasked: number 
 export const itemOf = (todos: Todo[] | undefined, id: string, me: string) => ((t) => (t ? (t.uid ?? `${me.slice(0, 8)}#${t.id}`) : undefined))(todos?.find((x) => x.runs?.includes(id) || x.agent === id));
 
 export function stragglers(d: StragglerDeps) {
-	const scan = createScan(), looked = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
+	const scan = createScan(), looked = new Map<string, number>(), rests = new Set<string>(), open = new Map<string, ScanRun>(), seen = new Map<string, Seen>(), pending = new Map<string, Seen>();
 	let all: ScanRun[] = [], files: string[] = [], placed = false, scanned = false, busy = false, stopped = false, failed = false, heldLine = "";
 
 	const active = () => !stopped && d.active();
+	/** Whether the launch files of a tracked run that were not there yet are still looked for. */
+	const sought = (id: string) => d.now() - (looked.get(id) ?? d.now()) < FIND_MS;
 	const live = (f: string, ps: Pane[] & CoreFacts, ss: Session[]) => ps.some(p => p.agent_session?.value === f) || ss.some(s => s.id === idOfFile(f)) || (ps.coreRead !== undefined && !!coreHolder(ps, f, idOfFile(f)));
 	const addFiles = (more: string[]) => {
 		const now = d.now();
@@ -103,12 +107,12 @@ export function stragglers(d: StragglerDeps) {
 
 	/** The terminal of each tracked run's pane, noted once: the proof, later, that a pane in another terminal was restored. */
 	function noteTerminals(own: string, kids: HostChild[], ps: Pane[]): void {
-		// A kid's launch record may be in any folder of the lineage (a rotated predecessor's): each folder is read again only for a kid not seen before (SR-F008).
+		// A kid's launch record may be in any folder of the lineage (a rotated predecessor's): each folder is read again only for a kid not found yet (SR-F008).
 		const launcherOf = (id: string) => all.find((x) => x.id === id);
-		const missing = kids.filter((k) => !launcherOf(k.id) && !looked.has(k.id));
+		const missing = kids.filter((k) => !launcherOf(k.id) && sought(k.id));
 		if (missing.length) {
-			for (const k of missing) looked.add(k.id);
 			const now = d.now();
+			for (const k of missing) if (!looked.has(k.id)) looked.set(k.id, now);
 			for (const f of files.length ? files : [own]) for (const r of runsOf(f, now)) if (!launcherOf(r.id)) all.push(r);
 		}
 		for (const k of kids) {
@@ -123,7 +127,7 @@ export function stragglers(d: StragglerDeps) {
 		const own = active() && d.file();
 		if (busy || failed || !own) return; // after a failed send nothing more is written or told (SR-F006)
 		const kids = d.children();
-		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : !looked.has(k.id)))(all.find((x) => x.id === k.id)));
+		const unnoted = kids.some((k) => ((r) => (r ? !readRecord(r.launcher).notes[k.id] : sought(k.id)))(all.find((x) => x.id === k.id)));
 		if (!open.size && !pending.size && !unnoted) return;
 		busy = true;
 		try {
@@ -147,8 +151,8 @@ export function stragglers(d: StragglerDeps) {
 				const entry = rec(r.launcher).runs[r.id], facts = await factsOf(r, entry, { now, ends, ps, ss, trackedIds, trackedFiles, parks, rec });
 				if (!active()) return void (scanned = false); // rescan even the earlier rows removed from open but not yet told
 				if (!facts) continue;
-				let v = classifyRun(facts);
-				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, heldCount++);
+				let v = classifyRun(facts), held = false;
+				if (holdPark && !v.closedOut && (v.state === "straggler" || v.state === "restored" || v.state === "idle-own")) (v = { state: "confirming", reason: "held while the park waits" }, held = true, heldCount++);
 				// The pi Herdr just started may still be booting, or go on by itself at a monitor's wake or a message: how it rests is judged once it was seen so for a minute.
 				if ((v.state === "restored" && !v.closedOut) || (v.state === "foreign" && facts.panes.some((pane) => newTerminal({ ...facts, pane })))) {
 					const was = seen.get(r.id);
@@ -158,6 +162,8 @@ export function stragglers(d: StragglerDeps) {
 					const was = seen.get(r.id);
 					seen.set(r.id, { first: was?.first ?? now, looks: (was?.looks ?? 0) + 1 });
 				} else seen.delete(r.id);
+				if (v.state === "running" || (v.state === "confirming" && !held) || (v.state === "foreign" && !facts.panes.every((p) => AT_REST.includes(p.status ?? "")))) rests.delete(r.id);
+				else rests.add(r.id);
 				const act = actOn(r, v, entry, facts, todos, me);
 				// An offered pane may go on by itself all the same: its report still comes here.
 				if (v.state === "handled" && entry?.state === "offered" && entry.pane && ps.some((p) => p.pane_id === entry.pane && p.agent_session?.value === r.session)) act.keep = true;
@@ -174,6 +180,7 @@ export function stragglers(d: StragglerDeps) {
 			for (const x of acts) {
 				if (x.tell && !shown.has(x.r.id)) {
 					open.set(x.r.id, x.r);
+					rests.delete(x.r.id);
 					continue;
 				}
 				if (x.write) (changed.get(x.r.launcher) ?? changed.set(x.r.launcher, new Map()).get(x.r.launcher)!).set(x.r.id, x.write);
@@ -209,8 +216,8 @@ export function stragglers(d: StragglerDeps) {
 		const ended = ownEnd ? "own" : c.ends.cancels.has(r.id) ? (entry?.state === "closed-out" ? "closeout" : "own") : undefined;
 		// The cheap rows first (SR-F008): a run tracked, ended, parked or told already reads no session file and asks Herdr nothing.
 		const tracked = c.trackedIds.has(r.id) || c.trackedFiles.has(r.session), parked = (c.parks.get(r.launcher)?.files.has(r.session) ?? false) && !(closedOut === "mine" && r.launcher !== d.file()); // a reopened main's park stays its own; an adopter cannot unpark another main's (SR-F010)
-		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), ...(entry?.state === "offered" && existsSync(`${r.session}.exit`) ? { exit: "done" } : {}), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
-		if (["tracked", "ended", "parked", "handled"].includes(classifyRun(cheap).state)) return cheap;
+		const cheap = { now: c.now, tracked, ...(closedOut ? { closedOut } : {}), ...(ended ? { ended } : {}), parked, ...(entry ? { handled: entry.state } : {}), ...(entry?.state === "offered" && existsSync(`${r.session}.exit`) ? { exit: "done" } : {}), ...takenBy(r), started: true, panes: [], interactive: !r.autoExit, listed: false, seen: { first: c.now, looks: 0 }, rescues: [] } satisfies RunFacts;
+		if (["tracked", "ended", "parked", "handled", "taken"].includes(classifyRun(cheap).state)) return cheap;
 		if (incomplete(c.ps) && inCore(r.surface)) return;
 		const s = sessionFacts(r.session);
 		const onFile = c.ps.filter((p) => p.agent_session?.value === r.session);
@@ -244,6 +251,7 @@ export function stragglers(d: StragglerDeps) {
 			case "tracked": case "ended": case "parked": case "handled": return {};
 			case "refused": return { write: mk("skipped", v.reason) };
 			case "stale": return { write: mk("stale", v.reason) };
+			case "taken": { const pane = readMark(r.session)?.pane; return { write: mk("skipped", v.reason, pane), tell: { ...base, ...(pane ? { pane } : {}) } }; }
 			case "superseded": return { write: mk("skipped", v.reason), tell: { ...base, ...(f.newestAssistantMs ? { continuedAt: f.newestAssistantMs } : {}) } };
 			case "reported": {
 				const exit = readExit(r.session), report = exit.type === "ping" ? `It asked for help:\n${encoded(r.name, exit.message ?? "")}` : encoded(r.name, lastText(r.session));
@@ -293,10 +301,16 @@ export function stragglers(d: StragglerDeps) {
 		start: () => start().catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		poll: () => (placed && !scanned ? start() : look()).catch((error: Error) => d.tell(`Straw Boss: the look at stopped subagent runs failed: ${error.message}`, "warning")),
 		stop: () => void (stopped = true),
+		/** Whether a run of this session may still report here: the start scan is not done, or a run it left open works or was not told yet. One at rest that was told holds nobody. */
+		waits: () => !failed && (!scanned || busy || [...open.keys()].some((id) => !rests.has(id))),
 		/** Whether anything is left to look at (tests). */
 		open: () => open.size + pending.size,
 	};
 }
+
+/** The fact that the boss made this very run a main (reopened.ts): a mark of an earlier run on the same file says nothing of it. */
+const takenBy = (r: ScanRun): { taken?: true } => ((m) => (m?.main && m.run === r.id ? { taken: true } : {}))(readMark(r.session));
+const AT_REST = ["idle", "done"];
 
 function readExit(session: string): { type?: string; message?: string } {
 	try { return JSON.parse(readFileSync(`${session}.exit`, "utf8")); } catch { return {}; }

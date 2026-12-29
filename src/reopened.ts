@@ -30,7 +30,7 @@ export function workerOf(seat: Seat): Worker | undefined {
 }
 function find({ sessions, stateDir, file, pane, terminal, now }: Seat): Worker | undefined {
 	const policy = readJson(`${file}${POLICY}`), mark = readMark(file);
-	if (!pane || !terminal || policy.owner !== "public" || policy.persistent === true || mark?.main) return undefined;
+	if (!pane || !terminal || policy.owner !== "public" || policy.persistent === true) return undefined;
 	const at = { pane, terminal, shape: "plain" as const };
 	for (const project of dirs(sessions)) for (const id of dirs(join(sessions, project, "artifacts"))) {
 		const folder = join(sessions, project), { notes, runs: told } = readRecord(join(folder, `${id}.jsonl`));
@@ -38,7 +38,7 @@ function find({ sessions, stateDir, file, pane, terminal, now }: Seat): Worker |
 		const launcher = noted.length ? dirs(folder).find((n) => n.endsWith(`_${id}.jsonl`)) : undefined;
 		if (!launcher) continue;
 		const own = join(folder, launcher), mine = runsOf(own, now).filter((r) => r.session === file).sort((a, b) => (b.generated ?? b.activityMs) - (a.generated ?? a.activityMs))[0];
-		if (!mine || mine.surface !== pane || !noted.includes(mine.id) || mine.done || mine.persistent || !WAITED.includes(told[mine.id]?.state)) continue;
+		if (!mine || mine.surface !== pane || !noted.includes(mine.id) || mine.done || mine.persistent || (mark?.main && mark.run === mine.id) || !WAITED.includes(told[mine.id]?.state)) continue;
 		const heads = lineageOf(stateDir, id), ends = noEnds();
 		for (const f of new Set([own, ...heads.flatMap((h) => sessionFile(stateDir, h) ?? [])])) endsOfFile(f, ends);
 		if (ends.ids.has(mine.id) || ends.cancels.has(mine.id)) continue;
@@ -56,7 +56,15 @@ export const markWorker = (w: Worker, d: Pick<Seat, "file" | "pane" | "terminal"
 export const workerText = (w: Worker) => `Straw Boss: Herdr restarted and reopened this pane. You are still the worker «${w.name}» of main ${w.main}, not a tab's main agent, whatever an earlier message says. Go on with your task. Your monitors, loops and background processes may be gone: check the current state first. `
 	+ (w.interactive ? "When you are done, write your report as your last message: Straw Boss shows it to your main, which takes you back. " : "The end of your turn is your end, as before: stay in the turn until all you started has returned, then write your report as your last message. Straw Boss brings it to your main and closes this pane. If you need a decision, end with the question: your main answers by resuming you. ")
 	+ "Do not ask the boss about ticket tracking or setup, and do not wrap up, hand over or take other work.";
-export const barText = (w: Worker) => `Herdr reopened this worker: it still is «${w.name}» of main ${w.main}, so it joins no net. /boss makes it this tab's main instead`;
+/** `alone`: no session of this workspace can become a main, so nothing says it could. */
+export const barText = (w: Worker, alone: boolean) => `Herdr reopened this worker: it still is «${w.name}» of main ${w.main}, so it joins no net${alone ? "" : ". /boss makes it this tab's main instead"}`;
+export const stayText = (w: Worker, why: string) => `${why}. This session is still the worker «${w.name}» of main ${w.main}`;
+
+/** Whether a monitor of `session` still runs whose end wakes it (pi-todo-monitor's own loop file): the restart may have spared its runner, and a lost one is told as an end too. */
+export function monitorDue(dir: string, session: string, now: number): boolean {
+	const { loops } = readJson(join(dir, `loops-${session}.json`));
+	return Array.isArray(loops) && loops.some((l) => l?.monitorWaitId && l.status === "active" && l.trigger?.source === "monitor:done" && !(l.expiresAt <= now));
+}
 
 /** Ends a reopened worker once it rested on a finished turn for two looks in a row, so a wake that is on its way still finds it. An interactive one ends only by its main or the boss. */
 export function tendWorker(w: Worker, file: string, d: { resting(): boolean; end(): void }) {

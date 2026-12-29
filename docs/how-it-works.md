@@ -2461,8 +2461,8 @@ A subagent run of sb's host that stopped without reporting while nothing watched
 After a reboot or a Herdr restart, Herdr reopens a subagent's pane by its session file, and the worker often goes on by itself. It stays the worker of the main that launched it ([spec](specs/2026-12-01-straggler-rescue.md), §4a).
 
 - **Its main** gets one line that the worker goes on in its pane and that Straw Boss watches it, then its report. If it comes to rest in the middle of a turn, its main is offered the rescue call after a minute.
-- **The worker** gets one text that says whose worker it is. It joins no net, so it has no main's role, topic, board row, tools or reminders. When its turn ends, it reports and its pane closes, as any finished worker's does. An interactive worker stays open; its main is offered the rescue call together with its last message.
-- **To talk to it as a main instead**, type `/boss` in its pane. That holds for good, and its former main stops waiting for it.
+- **The worker** gets one text that says whose worker it is. It joins no net, so it has no main's role, topic, board row, tools or reminders. When its turn ends, it reports and its pane closes, as any finished worker's does. It first waits for a subagent of its own that still works, and for a monitor whose end wakes it. An interactive worker stays open; its main is offered the rescue call together with its last message.
+- **To talk to it as a main instead**, type `/boss` in its pane. That holds for good, and its former main is told once to expect no report, with the session file its work stands in. In a sub workspace or a train's tab no session can be a main, so it says so and stays the worker.
 
 Straw Boss takes a session for a worker only on its launcher's own records: the session file and pane of a run that has not ended, and a terminal that is not the one noted before the restart. Without that proof the session starts as any other. The worker's mark is `<session>.sb-worker.json`.
 
