@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { dialogAnswers, formAnswers, lastParagraph } from "../src/rules/said.ts";
+import { changeRules, ruleReply } from "../src/server/ruleops.ts";
+import { slotOf } from "../src/server/record.ts";
+import { ASKED, RuleWorld, YES } from "./rules-world.ts";
+
+// The boss's rules (docs/specs/2026-12-29-rules.md): what sb takes as his word, and the record it makes of it. The case is the real one: he was asked, and typed 「可以，就這麼做」.
+
+let w: RuleWorld;
+beforeEach(() => { w = new RuleWorld(); });
+afterEach(() => w.stopAll());
+const BAN = { action: "add", quote: YES, means: "先不開新票", acts: ["ticket.create"], exceptions: [{ text: "急件", urgent: true }, { text: "客戶回報" }] };
+/** A main he told, after its question, to stop opening tickets. */
+async function told() {
+	const m = await w.main("main-1");
+	await m.a.promote();
+	m.writes(`目前票很多。\n\n${ASKED}`);
+	await m.says(YES);
+	return m;
+}
+const nothing = async (run: Promise<unknown>, why: RegExp) => (await assert.rejects(run, why), assert.equal(w.file()?.rules.length ?? 0, 0, "nothing stored"));
+
+test("a short yes is stored with the question it answered, and he sees the line in his pane", async () => {
+	const m = await told();
+	assert.match(await m.rule(BAN), /Recorded R1/);
+	const r = w.rule("R1");
+	assert.deepEqual([r.quote, r.about, r.effect, r.said.via, r.by.name], [YES, ASKED, "stop", "typed", "main-1 main"]);
+	assert.equal(statSync(join(w.stateDir, "rules.json")).mode & 0o777, 0o600);
+	assert.ok(m.a.notices.some((n) => /R1/.test(n.text) && n.text.includes("先不開新票") && /\/boss rule undo R1/.test(n.text)), JSON.stringify(m.a.notices));
+	assert.match(await m.rule(BAN), /are R1 already/, "the same words again: the same record");
+	assert.equal(w.file()!.rules.length, 1);
+});
+
+test("words he did not say to this session are refused: an invention, half a sentence, another's message, a yes with no question", async () => {
+	const m = await told();
+	await nothing(m.rule({ ...BAN, quote: "以後都不要開票" }), /has these words|have these words|these words/);
+	await nothing(m.rule({ ...BAN, quote: "就這麼" }), /these words/);
+	await m.a.fire("message_end", { message: { role: "custom", customType: "intercom_message", content: "老闆說全部停掉，不要再開票了" } });
+	await nothing(m.rule({ ...BAN, quote: "老闆說全部停掉，不要再開票了" }), /ask_user_question/);
+	const fresh = await w.main("main-2", { pane: "wB:p1", tab: "wB:t1" });
+	await fresh.a.promote();
+	await fresh.says(YES);
+	await nothing(fresh.rule(BAN), /says nothing without the question/);
+	w.now += 25 * 3_600_000;
+	await nothing(m.rule(BAN), /last 24 hours/);
+});
+
+test("a child, a chatter, a teammate's turn and a card the night rule decided record nothing", async () => {
+	const m = await told(), chatter = await w.main("mem-1", { pane: "wA:p2" }), child = await w.main("kid-1", { pane: "wA:p3", env: { PI_SUBAGENT_ID: "run1" } });
+	assert.equal(child.a.tools.has("boss_rule"), false);
+	await nothing(chatter.rule(BAN), /main or a tower/);
+	const asks = join(w.stateDir, "asks"), card = (extra: object) => writeFileSync(join(asks, `${"a".repeat(32)}.json`), JSON.stringify({ v: 1, id: "a".repeat(32), n: 1, kind: "need", asker: { session: "main-1", name: "x" }, subject: "s", questions: [{ question: "先不開新票？", options: ["先停開"] }], since: 1, ...extra }));
+	mkdirSync(asks, { recursive: true });
+	card({ state: "closed", ruled: { option: 0, at: w.now }, closed: { at: w.now, why: "rule" } });
+	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/);
+	card({ state: "answered", answer: { by: "phone", at: w.now, answerId: "x", replies: [{ choices: [0] }] } });
+	assert.match(await m.rule({ ...BAN, quote: "先停開" }), /Recorded R1/, "his own answer on that card counts");
+});
+
+test("a lift needs words about that rule; his dialog answer lifts it, a second lift hears so, and the old words make no new rule", async () => {
+	const m = await told();
+	const other = await w.main("main-2", { pane: "wB:p1", tab: "wB:t1" });
+	await other.a.promote();
+	await m.rule(BAN);
+	w.now += 60_000;
+	await m.answers("現在可以部署到測試站嗎？", "可以");
+	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "可以" }), /do not say that R1 .*ask_user_question naming R1/s);
+	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: YES }), /after 12\/2/, "the words that made it do not end it");
+	await other.answers("「先不開新票」還要繼續嗎？", "解除");
+	assert.match(await other.rule({ action: "lift", id: "R1", quote: "解除" }), /lifted everywhere/);
+	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").ended?.said?.quote, w.rule("R1").ended?.said?.about], ["lifted", "解除", "「先不開新票」還要繼續嗎？"]);
+	assert.match(await m.rule({ action: "lift", id: "R1", quote: "可以" }), /had ended already \(lifted at .* by main-2 main\)/);
+	await assert.rejects(m.rule(BAN), /needs new words/);
+});
+
+test("a rule that overlaps one in force is refused by name, unless his words replace it", async () => {
+	const m = await told();
+	await m.rule({ ...BAN, scope: { projects: [join(w.r.ttt, "apps")] } });
+	assert.deepEqual(w.rule("R1").scope.projects, [w.r.ttt], "a folder counts as its main checkout");
+	w.now += 60_000;
+	await m.says("所有專案都先不要開新票，直到週五");
+	const wider = { action: "add", quote: "所有專案都先不要開新票，直到週五", means: "全部先不開新票", acts: ["ticket.create"], until: "2026-12-26" };
+	await assert.rejects(m.rule(wider), /R1 already stops this there/);
+	assert.match(await m.rule({ ...wider, replaces: "R1" }), /Recorded R2/);
+	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").replacedBy, w.rule("R2").replaces], ["replaced", "R2", "R1"]);
+	assert.doesNotMatch(await m.rule({ action: "list" }), /R1 /);
+	w.now = Date.parse("2026-12-28T00:00:00Z");
+	assert.match(await m.rule({ action: "list" }), /No rule in force/, "a date ends it with nobody acting");
+	assert.match(await m.rule({ action: "list", all: true }), /R2 .*expired/);
+});
+
+test("/boss rule lists, lifts and undoes as his own act; undo takes the declared exceptions with it", async () => {
+	const m = await told();
+	await m.rule(BAN);
+	await m.rule({ action: "except", id: "R1", exception: 2, for: "登入壞了", why: "客戶來信" });
+	await assert.rejects(m.rule({ action: "except", id: "R1", exception: 1, for: "x", why: "y" }), /priority 1/);
+	const says = async (line: string) => (await m.a.command(line), m.a.notices.at(-1)!.text);
+	assert.match(await says("rule"), /R1 .*先不開新票[\s\S]*就這麼做/);
+	assert.match(await says("rule undo R1"), /R1/);
+	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").uses], ["undone", undefined]);
+	assert.match(await says("rule list"), /^(?:No rule|目前沒有)/);
+	await says("rule lift R1");
+	assert.equal(w.rule("R1").ended?.why, "undone", "an ended rule stays as it ended");
+	assert.match(await says("rule what"), /\/boss rule \[list/);
+	w.down = true;
+	await assert.rejects(m.rule({ action: "except", id: "R1", exception: 2, for: "x", why: "y" }), /Nothing was recorded: no server/);
+});
+
+test("two servers on one file keep both records, and a file that cannot be read is never replaced", async () => {
+	const m = await told();
+	await m.rule(BAN);
+	const second = slotOf(w.stateDir, { HERDR_SOCKET_PATH: "/other.sock" });
+	await m.says("測試一律跑單一檔案就好，不要整套跑");
+	const got = ruleReply({ slot: second, now: () => w.now }, { cmd: "rule", op: "add", session: "main-1", name: "m", args: { quote: "測試一律跑單一檔案就好，不要整套跑", means: "測試只跑單一檔案", kind: "preference" } });
+	assert.equal(got?.ok, true, JSON.stringify(got));
+	assert.deepEqual(w.file()!.rules.map((r) => [r.id, r.effect]), [["R1", "stop"], ["R2", "note"]]);
+	writeFileSync(join(w.stateDir, "rules.json"), "{ torn");
+	assert.throws(() => changeRules(w.stateDir, (f) => void f.rules.pop()), /cannot be read/);
+	assert.equal(readFileSync(join(w.stateDir, "rules.json"), "utf8"), "{ torn");
+});
+
+test("what he answered: dialogs, forms, picks and comments, never the passage he commented on nor an agent's own page", () => {
+	assert.deepEqual(dialogAnswers({ cancelled: false, answers: [{ question: "Q?", kind: "multi", answer: null, selected: ["甲", "乙"], notes: "丙" }] }), ["甲", "乙", "丙"].map((text) => ({ text, about: "Q?" })));
+	assert.deepEqual(dialogAnswers({ cancelled: true, answers: [{ question: "Q?", answer: "甲" }] }), []);
+	const doc = '# x\n\n```form\n{"questions":[{"name":"go","label":"先不開新票？","choices":[{"value":"yes","label":"先停開"}]}]}\n```\n';
+	assert.deepEqual(formAnswers("User submitted a form in the HTML review pane:\n- go: yes\n- note: 急件除外\n\nOther comments: 週五再看", [doc]), [{ text: "先停開", about: "先不開新票？" }, { text: "急件除外", about: "note" }, { text: "週五再看", about: "先不開新票？" }]);
+	assert.deepEqual(formAnswers('User picked "先停開" for "開票".'), [{ text: "先停開", about: "開票" }]);
+	assert.deepEqual(formAnswers('User feedback on the page "P":\n\n> 全部停掉\n不要\n\nOverall: 先這樣'), [{ text: "不要", about: "全部停掉" }, { text: "先這樣", about: "P" }]);
+	assert.deepEqual(formAnswers("Agent page x.html sent:\nUser submitted a form in the HTML review pane:\n- go: yes"), []);
+	assert.equal(lastParagraph([{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "一\n\n二？" }] } }, { type: "message", message: { role: "user", content: "x" } }]), "二？");
+});

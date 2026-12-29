@@ -2,6 +2,8 @@ import { lineageOf } from "../pool/lineage.ts";
 import { promotionDue, promotionKey, promotionRecipient } from "../pool/promotion-facts.ts";
 import type { Item } from "../pool/rule.ts";
 import { poolKey, storeOf, ticketsOff } from "../pool/store.ts";
+import { ruleStop } from "../rules/gate.ts";
+import { claimPriority } from "../pool/rank.ts";
 import type { poolSent } from "./poolsent.ts";
 import type { PoolWatchDeps } from "./poolwatch.ts";
 
@@ -25,6 +27,7 @@ export function promotionWatch(d: PoolWatchDeps, journal: ReturnType<typeof pool
 			}
 			const reason = promotionDue(it, now, bound);
 			if (!reason || (off && !it.promotion?.boss) || journal.marks[mark] !== undefined || sending.has(mark)) continue;
+			if (bound && ruleStop(d.stateDir, "ticket.create", { projects: [project], path: project, role: "main", urgent: claimPriority(it) === 1, now })) continue; // asked after the lift
 			const to = promotionRecipient(it, bound, s => lineageOf(d.stateDir, s, memo).at(-1)!, d.live());
 			if (!to && !bound) continue;
 			const call = { action: "promote", item: it.id, ...(!to && { project }) };

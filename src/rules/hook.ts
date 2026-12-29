@@ -1,0 +1,72 @@
+import { createHash } from "node:crypto";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { poolKey } from "../pool/store.ts";
+import { ticketHolder } from "../pool/tickets.ts";
+import type { Kit } from "../state.ts";
+import { commandActs, type Doing } from "./acts.ts";
+import { ruleStop, ticketKey } from "./gate.ts";
+import { type Place, projectOf, readRules, rulesText } from "./record.ts";
+import { registerSaid } from "./said.ts";
+
+// A session's part in the boss's rules (docs/specs/2026-12-29-rules.md): the witness of dialogs and pages, the gate on the calls that make or start tickets, and the rules in force as text at the start of a run. In
+// every session, linked or not, and in every child. An idle session is never woken: it reads a change at its next run.
+
+export const RULES_MESSAGE = "sb-rules";
+const NONE = "No rule or preference of the boss is in force for you now. This replaces any earlier list.";
+type Entry = { type?: string; id?: string; customType?: string; details?: unknown; firstKeptEntryId?: string };
+/** The signature of the last list this session was told that its context still holds: a compaction may have taken it. */
+function toldIn(branch: readonly unknown[]): string | undefined {
+	const entries = branch as readonly Entry[], cut = entries.findLastIndex((e) => e.type === "compaction"), keep = cut < 0 ? 0 : entries.findIndex((e) => e.id !== undefined && e.id === entries[cut]!.firstKeptEntryId);
+	const last = entries.findLastIndex((e) => e.type === "custom_message" && e.customType === RULES_MESSAGE);
+	return last < 0 || last < (keep < 0 ? cut : keep) ? undefined : (entries[last]!.details as { sig?: string } | undefined)?.sig;
+}
+
+export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?: true; repos?(cwd: string): readonly string[]; /** A run for a teammate hears none of the boss's words. */ silent?(): boolean } = {}): void {
+	registerSaid(pi, guiDir, cfg.now);
+	const who = (ctx: ExtensionContext) => [ctx.sessionManager.getSessionId(), ...(d.child && cfg.env.PI_SUBAGENT_PARENT_SESSION ? [cfg.env.PI_SUBAGENT_PARENT_SESSION] : [])];
+	const roleNow = () => (d.child ? "child" : role());
+	let warned = false;
+	const readable = () => {
+		const { problem } = readRules(guiDir);
+		if (problem && !warned) (warned = true, tell(`Straw Boss: the boss's rules cannot be read, so the last good reading stands: ${problem}`, "warning"));
+	};
+	pi.on("tool_call", (event, ctx) => {
+		const p = event.input as Record<string, unknown>, cwd = ctx.cwd ?? cfg.cwd(), name = event.toolName;
+		if (name !== "bash" && name !== "MonitorCreate" && name !== "team_work") return undefined;
+		readable();
+		if (!readRules(guiDir).file.rules.length) return undefined;
+		const doing: Doing[] = name === "team_work"
+			? p.action === "create" ? [{ act: "ticket.create", cwd, ...(p.priority === 1 ? { urgent: true as const } : {}) }] : p.action === "start" ? [{ act: "work.start", cwd, ...(typeof p.ticket === "string" ? { ticket: p.ticket } : {}) }] : []
+			: typeof p.command === "string" ? commandActs(p.command, cwd) : [];
+		const sessions = who(ctx);
+		for (const [i, { act, cwd: at, ticket, urgent }] of doing.entries()) {
+			if (act === "work.start" && ticket && ticketHolder(guiDir, poolKey(at).key, ticket) === sessions[0]) continue; // its own ticket already: nothing starts
+			const stop = ruleStop(guiDir, act, { projects: [projectOf(at)], path: at, role: roleNow(), ...(ticket ? { ticket } : {}), sessions, now: cfg.now(), ...(urgent ? { urgent } : {}), key: act === "work.start" && ticket ? ticketKey(ticket) : `${event.toolCallId}#${i}` });
+			if (stop) return { block: true, reason: stop };
+		}
+		return undefined;
+	});
+	// The present list, when it is not the one this session holds. The branch says what it holds, so a reload tells it nothing twice and a compaction tells it again.
+	let sent: string | undefined;
+	const due = (ctx: ExtensionContext) => {
+		if (d.silent?.()) return undefined;
+		readable();
+		const cwd = ctx.cwd ?? cfg.cwd(), place: Place = { projects: [projectOf(cwd), ...(d.repos?.(cwd) ?? []).map(projectOf)], role: roleNow(), sessions: who(ctx) };
+		const text = rulesText(guiDir, place, cfg.now()), sig = text ? createHash("sha256").update(text).digest("hex").slice(0, 16) : "", told = toldIn(ctx.sessionManager.getBranch());
+		return sig === (told ?? "") || sig === sent ? undefined : { customType: RULES_MESSAGE, content: text || NONE, display: false, details: { sig } };
+	};
+	pi.on("before_agent_start", (_event, ctx) => {
+		sent = undefined;
+		const message = due(ctx);
+		if (!message) return undefined;
+		sent = message.details.sig;
+		return { message };
+	});
+	pi.on("tool_result", (_event, ctx) => {
+		const message = due(ctx);
+		if (!message) return;
+		sent = message.details.sig;
+		pi.sendMessage(message, { deliverAs: "steer" });
+	});
+	for (const event of ["agent_settled", "session_compact", "session_tree", "session_start"] as const) pi.on(event as "agent_settled", () => { sent = undefined; });
+}
