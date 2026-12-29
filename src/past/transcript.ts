@@ -64,8 +64,8 @@ export async function transcript(path: string, measureSince?: number) {
 			if (e.customType === 'straw-boss-cards') rememberCards(cards,e.details,textOf(e.content));
 			if (e.customType === 'intercom_message') for (const answer of needLines(source,e.details)) keep(answer);
 			if (e.customType === 'better-show') {
-				const body = textOf(e.content);
-				for (const answer of formAnswers(body, body.startsWith('User submitted a form') ? shown(docs) : [])) keep(formLine(source,answer));
+				const body = textOf(e.content), submitted = body.startsWith('User submitted a form');
+				for (const answer of formAnswers(body, submitted ? shown(docs) : [])) keep(formLine(source, answer, submitted ? body : undefined));
 			}
 		} else if (e.type === 'message' && object(e.message)) {
 			const m = e.message;

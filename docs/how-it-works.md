@@ -803,7 +803,7 @@ The line sits in the main's capacity file (`line`, with the time it last changed
 A local main or tower can search by ticket or phrase with `find_past`, for example `{"query":"MP-721 checkout","kinds":["todo","wrap"]}`.
 The same search runs from a shell with `sb past MP-721 checkout`.
 It reads completed todos, accepted wrap summaries, imported answers, global and project `MEMORY.md` files and the old daily notes, not the chat history.
-A search returns five matches by default and at most 2 KB in all. Dates are local. A `[weak]` result matches only part of the query.
+A search returns five matches by default and at most 2 KB in all. Dates are local. `MEMORY.md` entries have no date, so a `days` filter leaves them out. A `[weak]` result matches only part of the query.
 A teammate's turn cannot run it.
 
 The primary server saves finished work even if a main closed while the server was down.

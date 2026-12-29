@@ -15,14 +15,17 @@ const day = (at: number) => {
 function document(at: number, kind: Document['kind'], project: string, session: string, body: string): Document {
 	return { at, kind, project, session, body, lower: `${body} ${project} ${session}`.toLowerCase() };
 }
-const asDoc = (r: PastLine) => document(r.at,r.kind,r.project,r.session,[r.title,r.text,r.result,r.ticket,r.app,r.name].filter(Boolean).join(' '));
+function asDoc(r: PastLine) {
+	const parts = r.kind === 'answer' ? [r.text, r.title] : [r.title, r.text];
+	return document(r.at, r.kind, r.project, r.session, [...parts, r.result, r.ticket, r.app, r.name].filter(Boolean).join(' '));
+}
 const facts = new Map<string,{size:number; time:number; docs:Document[]}>();
 function notes(file:string, project:string, name:string, date?:string) {
 	const stat = statSync(file,{throwIfNoEntry:false});
 	if (!stat?.isFile()) return [];
 	const key = JSON.stringify([file,project]), old = facts.get(key);
 	if (old && old.size === stat.size && old.time === stat.mtimeMs) return old.docs;
-	const at = date ? new Date(date+'T00:00:00').getTime() : stat.mtimeMs;
+	const at = date ? new Date(date+'T00:00:00').getTime() : 0; // A file's mtime says nothing about the age of a fact.
 	if (!Number.isFinite(at)) return [];
 	const docs = readFileSync(file,'utf8').split(/\r?\n(?:[ \t]*\r?\n|(?=[-*#] ))/).flatMap(part => {
 		const body = flat(redact(part));
@@ -59,7 +62,7 @@ export function rank(docs: Document[], q: Query, own: string, now: number) {
 	const words = wordsOf(q.query), project = q.project || own;
 	const hits = new Map<Document, { score: number; best: number; index: number; count:number }>();
 	const since = q.days === undefined ? 0 : now - q.days * 86_400_000;
-	const scope = docs.filter(d => d.at >= since && (!q.kinds || q.kinds.includes(d.kind)) && (!q.project || d.project === '-' || d.project === q.project));
+	const scope = docs.filter(d => (q.days === undefined || (d.kind !== 'memory' && d.at >= since)) && (!q.kinds || q.kinds.includes(d.kind)) && (!q.project || d.project === '-' || d.project === q.project));
 	let total = 0;
 	for (const word of words) {
 		const matches = scope.filter(d => d.lower.includes(word));
@@ -75,29 +78,33 @@ export function rank(docs: Document[], q: Query, own: string, now: number) {
 	}
 	const found = [];
 	for (const [doc,h] of hits) {
-		const recent = 1 / (1 + Math.max(0,now-doc.at)/(30*86_400_000));
-		const score = h.score / total + (doc.project === project ? .10 : 0) + .025 * recent + .025 / (1 + doc.body.length/300) + (doc.kind === 'memory' ? .08 : 0);
+		// Group near-equal relevance before comparing dates: a short superseded decision
+		// must not outrank its replacement. Buckets keep this ordering transitive.
+		const score = Math.round(20 * (h.score / total + (doc.project === project ? .10 : 0) + (doc.kind === 'memory' ? .08 : 0)));
 		found.push({doc,score,index:h.index,complete:h.count === words.length,weak:h.score < total*.6 || h.count*2 < words.length});
 	}
-	return found.sort((a,b) => b.score-a.score || b.doc.at-a.doc.at);
+	return found.sort((a,b) => b.score-a.score || b.doc.at-a.doc.at || a.doc.body.length-b.doc.body.length);
 }
 export function render(found: ReturnType<typeof rank>, limit = 5) {
 	// Reserve each source's header before sharing the remaining bytes among the snippets.
-	const picks: { head: string; body: string; index: number }[] = [];
+	const picks: { head: string; body: string; index: number; answer: boolean }[] = [];
 	let left = 2047;
 	for (const {doc:d,index,weak} of found) {
 		if (picks.length >= limit) break;
-		const head = `${picks.length ? '\n' : ''}${day(d.at)} ${d.kind} ${d.project} ${d.session}${weak ? ' [weak]' : ''}: `;
+		const date = d.kind === 'memory' ? '' : `${day(d.at)} `;
+		const head = `${picks.length ? '\n' : ''}${date}${d.kind} ${d.project} ${d.session}${weak ? ' [weak]' : ''}: `;
 		const cost = Buffer.byteLength(head);
 		if (left - cost < 32 * (picks.length + 1)) break;
-		picks.push({head,body:d.body,index}); left -= cost;
+		picks.push({head,body:d.body,index,answer:d.kind === 'answer'}); left -= cost;
 	}
-	return picks.map(({head,body,index}, i) => {
+	return picks.map(({head,body,index,answer}, i) => {
 		let bytes = Math.floor(left / (picks.length - i));
 		const focus = index < body.length ? index : 0;
 		const start = Buffer.byteLength(body.slice(0,focus)) > bytes * .7 || focus > 240 ? Math.max(0,focus-Math.min(100,Math.floor(bytes/8))) : 0;
+		// Even when the matching word is at the end of a long question, show the reply first.
+		const intro = answer && start ? body.slice(0, Math.min(start, Math.floor(bytes/10), 60)).replace(/[\uD800-\uDBFF]$/, '') : '';
 		let snippet = '';
-		for (const ch of (start ? '…' : '') + body.slice(start,start+300).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'')) {
+		for (const ch of intro + (start ? '…' : '') + body.slice(start,start+300-intro.length).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'')) {
 			bytes -= Buffer.byteLength(ch); if (bytes < 0) break; snippet += ch;
 		}
 		left -= Buffer.byteLength(snippet);

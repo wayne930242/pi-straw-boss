@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fieldsOf, stampedBody } from '../headerfields.ts';
 import { answered, object, type Source, string } from './line.ts';
 
-// Same decoder as rules/said.ts on feat/rules-1. Switch to its export when that branch lands.
+// Based on rules/said.ts. History groups the fields of a submission instead of recording isolated answers.
 const str = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
 interface Question { label: string; choices: Map<string, string> }
 function formQuestions(docs: readonly string[]): Map<string, Question> {
@@ -19,8 +19,17 @@ export function formAnswers(message: string, docs: readonly string[] = []): { te
 	const fields = () => rest.join('\n').split(/^- /m).slice(1).flatMap((part) => ((m) => (m ? [[m[1]!, m[2]!.trim()] as const] : []))(/^([^\n]*?): ([\s\S]*)$/.exec(part)));
 	const pick = /^User picked "([\s\S]*?)"(?: for "([\s\S]*)")?\.$/.exec(body), review = /^User reviewed "(.*)":$/.exec(head), page = /^User feedback on the page "(.*)":$/.exec(head);
 	if (head === 'User submitted a form in the HTML review pane:') {
-		const asked = formQuestions(docs);
-		for (const [name,value] of fields()) if (value) out.push({text:asked.get(name)?.choices.get(value) ?? value, about:asked.get(name)?.label ?? name});
+		const asked = formQuestions(docs), entries = fields();
+		// pi-better-show puts the title first, under the reserved name "form".
+		const title = entries[0]?.[0] === 'form' ? entries.shift()![1] : 'Form';
+		const replies: string[] = [];
+		for (const [name, value] of entries) {
+			if (!value || value === '(no answer)') continue;
+			const question = asked.get(name);
+			replies.push(`${question?.label ?? name}: ${question?.choices.get(value) ?? value}`);
+		}
+		if (other?.trim()) replies.push(`Other comments: ${other.trim()}`);
+		return replies.length ? [{ about: title, text: replies.join('; ') }] : [];
 	} else if (pick) out.push({text:pick[1]!, ...(pick[2] ? {about:pick[2]} : {})});
 	else if (review) {
 		for (const [, group, value] of body.matchAll(/^Picked(?: \((.*?)\))?: (.*)$/gm)) out.push({ text: value!, about: group ?? review[1]! });
@@ -29,7 +38,8 @@ export function formAnswers(message: string, docs: readonly string[] = []): { te
 		const lines = part.split('\n'), at = lines.findIndex(l => !l.startsWith('> ')), text = lines.slice(at).join('\n').replace(/^Overall: /, '').trim();
 		if (at >= 0 && text) out.push({ text, about: at ? lines.slice(0, at).map(l => l.slice(2)).join('\n') : page[1]! });
 	} else return [];
-	return other?.trim() ? [...out, { text: other.trim(), ...(out[0]?.about ? { about: out[0].about } : {}) }] : out;
+	if (other?.trim()) out.push({ text: other.trim(), ...(out[0]?.about ? { about: out[0].about } : {}) });
+	return out.filter(a => a.text !== '(no answer)');
 }
 export function shown(paths: string[]) {
 	return [...new Set(paths)].slice(-4).flatMap(path => {

@@ -23,12 +23,22 @@ export const digest = (id: string) => createHash('sha256').update(id).digest('he
 export const keyOf = (r: Pick<PastLine, 'kind' | 'uid'> & Partial<Source & { title: string }>) => JSON.stringify([r.kind, ...(r.uid ? [r.uid] : [r.session, r.title])]);
 export const flat = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const named = SECRET.filter(re => !re.source.includes('[0-9a-fA-F]{32,}'));
+const branch = /^(?:fix|feat|chore|release|docs|train|test|refactor|perf|hotfix|build|ci)\//;
+// A slash inside an opaque value is also a base64 character. Require path syntax,
+// a conventional branch prefix, or the authority and path of a URL (not its query).
+function reference(run: string, offset: number, input: string) {
+	if (/^[a-f\d-]+$/i.test(run) || branch.test(run)) return true;
+	const before = input.slice(0, offset).match(/[^\s<>"'`]*$/)?.[0] ?? '';
+	if (/^https?:\/\/[^?&#]*$/i.test(before + run)) return true;
+	if (before.includes('?') || before.includes('#')) return false;
+	return /^(?:[a-z]:[\\/]|[~.]?\.?\/|\\\\|[\w.-]+\/[^\s]+\.\w{1,8}\b)/i.test(before + run + input.slice(offset + run.length, offset + run.length + 10).split(/\s/)[0]);
+}
 /** The board hides paths and hashes. Here those identify the work, so redact the credential spans instead. */
 export function redact(raw: string) {
 	let s = raw.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '…')
-		.replace(/\b(?:pass(?:word)?|pwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;,"']+)/giu, '…');
+		.replace(/\b(?:pass(?:word)?|pwd|secret|(?:access[_-]|refresh[_-])?token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;,"']+)/giu, '…');
 	for (const re of named) s = s.replace(re, '…');
-	return s.replace(BASE64_RUN, run => /^[a-f\d-]+$/i.test(run) || run.startsWith('/') || /\/.*\//.test(run) || !(/[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run)) ? run : '…');
+	return s.replace(BASE64_RUN, (run, offset: number) => !(/[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run)) || reference(run, offset, s) ? run : '…');
 }
 const clip = (v: string, n: number) => flat(redact(v)).slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
 export function lineOf(value: unknown): PastLine | undefined {
@@ -55,6 +65,7 @@ export function answered(source: Source, id: string, question: string, answer: s
 	if (!answer.trim()) return;
 	return lineOf({ ...source, v: 1, kind: 'answer', title: question, text: answer, uid: digest(id) });
 }
-export function formLine(source: Source, { about, text }: {about?: string; text: string}) {
-	return answered(source, JSON.stringify(['form', about ?? '', text]), about || 'Form', text);
+export function formLine(source: Source, { about, text }: {about?: string; text: string}, submission?: string) {
+	const id = submission === undefined ? ['form', about ?? '', text] : ['form', source.session, submission];
+	return answered(source, JSON.stringify(id), about || 'Form', text);
 }

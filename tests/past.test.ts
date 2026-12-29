@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { run } from '../src/server/cli.ts';
 import { findPast } from '../src/past/find.ts';
 import { pastWriter, readPast } from '../src/past/store.ts';
-import { completed } from '../src/past/line.ts';
+import { completed, redact } from '../src/past/line.ts';
 import { ServerWorld } from './server-world.ts';
 import { until, World } from './fakes.ts';
 
@@ -75,7 +75,7 @@ test('the durable wrap mark may precede a quit with no result; only confirmed di
 	await (await sw.start({ gui: false })).handle.ready;
 	const counts = JSON.parse(await past(sw, 'fill'));
 	assert.deepEqual([counts.wraps, counts.answers], [1, 1]);
-	assert.match(await past(sw, 'yellow'), /Which colour\?.*yellow/);
+	assert.match(await past(sw, 'yellow'), /yellow.*Which colour\?/);
 	assert.doesNotMatch(JSON.stringify(rows(sw.stateDir)), /CANARY/);
 });
 
@@ -174,12 +174,63 @@ test('page captions are not answers; human feedback and labelled forms survive c
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const doc = join(sw.root, 'page.md'); writeFileSync(doc, '```form\n{"questions":[{"name":"q","label":"Which fruit?","choices":[{"label":"Grape","value":"a"}]}]}\n```');
 	const show = message({ role: 'assistant', content: [{ type: 'toolCall', name: 'show_doc', arguments: { paths: [doc] } }] });
-	const filled = form('User submitted a form in the HTML review pane:\n- q: a');
+	const filled = form('User submitted a form in the HTML review pane:\n- form: Order\n- q: a\n- portions: two\n- CANARY: (no answer)\n\nOther comments: Ripe');
 	session(sw, 'main', [main, show, form('User reviewed "CANARY":\nNo feedback on: CANARY'), filled, filled, form('User feedback on the page "Plan":\nOverall: More grapes')]);
 	await (await sw.start({ gui: false })).handle.ready; await past(sw, 'fill');
 	const answers = readPast(sw.stateDir); assert.equal(answers.length, 2); assert.doesNotMatch(JSON.stringify(answers), /CANARY/);
-	assert.ok(answers.some(a => a.title === 'Which fruit?' && a.text === 'Grape'));
+	assert.ok(answers.some(a => a.title === 'Order' && /Which fruit\?: Grape.*portions: two.*Ripe/.test(a.text)));
 	assert.ok(answers.some(a => a.title === 'Plan' && a.text === 'More grapes'));
+});
+
+test('the session and entire submission identify one form, never a field or its title alone', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const submission = (value: string) => form(`User submitted a form in the HTML review pane:\n- form: Review\n- decision: approve\n- scope: ${value}`);
+	session(sw,'one',[main,submission('a'),submission('a'),submission('b'),form('User submitted a form in the HTML review pane:\n- form: Empty\n- no: (no answer)')]);
+	session(sw,'two',[main,submission('a')]);
+	await (await sw.start({gui:false})).handle.ready; await past(sw,'fill'); await past(sw,'fill');
+	assert.deepEqual(readPast(sw.stateDir).map(r=>[r.session,r.title,r.text]).sort(),[
+		['one','Review','decision: approve; scope: a'],['one','Review','decision: approve; scope: b'],['two','Review','decision: approve; scope: a'],
+	]);
+});
+
+test('long questions leave the actual answer first in each snippet, even for a late search word', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const answers = Array.from({length:5},(_,i)=>({question:`${'說明'.repeat(130)}orchard`,answer:`pear-${i}`}));
+	session(sw,'main',[main,result('ask_user_question',{answers})]);
+	await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
+	const out = await past(sw,'orchard'); assert.ok(Buffer.byteLength(out)<=2048);
+	const snippets=out.trim().split('\n'); assert.equal(snippets.length,5);
+	for (const line of snippets) assert.match(line,/main: pear-\d.*orchard/);
+});
+
+test('slashes alone do not exempt mixed keys; paths, ordinary branches, URLs and hashes survive', () => {
+	const part = 'AbcD01234xyzPQRS7190', key = `${part.slice(0,9)}/${part}/${part.slice(0,9)}`;
+	for (const prefix of ['fix/','feat/','release/','chore/','docs/','train/','/tmp/','./src/','../local/','~/','https://example.org/']) {
+		const safe = `${prefix}MP-1234-long-branch-with-a-meaningful-name`;
+		assert.equal(redact(safe),safe);
+	}
+	for(let i=1;i<=18;i++) {
+		const random = `${part.slice(0,i)}/${part}/${part.slice(i+2)}`;
+		assert.equal(redact(`before ${random} after`),'before … after');
+	}
+	assert.equal(redact('0123AbCd'.repeat(5)), '0123AbCd'.repeat(5));
+	assert.doesNotMatch(redact(`https://example.org/path?token=${key}&q=fruit`), /AbcD/);
+});
+
+test('memory facts are undated and outside any dated window', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const notes=join(sw.root,'agent','memory'); mkdirSync(notes,{recursive:true}); writeFileSync(join(notes,'MEMORY.md'),'- durable orchard');
+	const search=(days?:number)=>findPast(sw.stateDir, sw.env, {query:'orchard',days},'fruit',Date.now());
+	assert.match(search(),/^memory - MEMORY.md: - durable orchard/);
+	assert.equal(search(9999),'No matching past entries.');
+});
+
+test('a similarly relevant later decision outranks the shorter superseded one', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const dir = join(sw.stateDir,'past'); mkdirSync(dir,{recursive:true});
+	const before = { ...row('orchard policy'),uid:'old',text:'reject' }, after = {...before,uid:'new',at:before.at+86400000,text:'approve '+ '理由'.repeat(200)};
+	writeFileSync(join(dir,'2026-12.jsonl'),[before,after].map(x=>JSON.stringify(x)).join('\n')+'\n');
+	assert.match(findPast(sw.stateDir,sw.env,{query:'orchard policy'},'fruit',after.at).split('\n')[0]!,/approve/);
 });
 
 test('legacy wait results keep the actual question and need answers come from the server, not its acknowledgement', async t => {

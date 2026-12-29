@@ -3,7 +3,7 @@ title: Find finished work
 ---
 
 To find what happened to a ticket, ask a local main or tower to search for its number, or run `sb past MP-721`.
-Each result gives the local date and identifies the session or file. A `[weak]` result matches only part of the query.
+Each result identifies the session or file. Dates are local. `MEMORY.md` entries have no date, so a `days` filter leaves them out. A `[weak]` result matches only part of the query.
 Teammates cannot use this search in a remote turn.
 
 For a narrower search, call `find_past` with `{"query":"MP-721 checkout","days":14,"kinds":["wrap"]}`.
