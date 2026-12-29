@@ -1,4 +1,5 @@
 import { HEAD_KEY } from "../src/headkey.ts";
+import { inAde } from "./adelimits.ts";
 import type { Mark } from "../src/netdata.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
@@ -20,6 +21,7 @@ import { chainOf, ignored, intent, read as readMove, settles } from "./swipe.ts"
 // for its state. Tapping a row goes to that unit's comms and shuts the drawer, as does a swipe to the left, a tap on the veil, or Escape. It follows the
 // finger while dragged and settles open or shut on release (swipe.ts has the rules). A finished subagent's card swiped to the right is dismissed, by the
 // same rules: it follows the finger and goes once pulled past HALF of its width or flicked. Only the phone layout has it; it stays current with the net.
+// ADE has none of the sideways swipes: its list is a sheet from the bar (psheet.ts).
 
 export { groupUnits, type Group, type Row, type Section } from "./grouping.ts";
 
@@ -126,7 +128,7 @@ export function mountDrawer(off: () => boolean = () => false) {
 	document.addEventListener("touchstart", (e) => {
 		const el = e.target as Element, inside = panel.contains(el) || el === veil;
 		t = undefined;
-		if (!phone() || off() || e.touches.length !== 1 || document.querySelector(MODAL) || (open ? !inside : ignored(chainOf(el), Boolean(getSelection()?.toString())))) return;
+		if (inAde() || !phone() || off() || e.touches.length !== 1 || document.querySelector(MODAL) || (open ? !inside : ignored(chainOf(el), Boolean(getSelection()?.toString())))) return;
 		const p = e.touches[0]!;
 		const card = open ? el.closest<HTMLElement>(".unit[data-dismiss] > .card") ?? undefined : undefined;
 		t = { x0: p.clientX, y0: p.clientY, mode: "wait", was: open, sel: getSelection()?.toString() ?? "", base: x, last: p.clientX, at: performance.now(), v: 0, card };

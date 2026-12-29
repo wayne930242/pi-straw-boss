@@ -1,4 +1,6 @@
+import { phoneSheet } from "./backstack.ts";
 import { h } from "./dom.ts";
+import { psheet } from "./psheet.ts";
 import { m } from "./sentences.ts";
 import type { Target } from "./targets.ts";
 
@@ -26,6 +28,8 @@ export function mountTarget(io: TargetIo) {
 	const list = h("ul", { class: "target-rows", role: "listbox", tabindex: "-1", "aria-label": m.target_list() });
 	const panel = h("div", { class: "target-list", role: "dialog", "aria-label": m.target_list() }, find, list), veil = h("div", { class: "target-veil" }, panel);
 	veil.hidden = true;
+	psheet(panel, { shut: () => void close() });
+	const step = phoneSheet(() => close()); // in ADE on a phone Back shuts it
 	let open = false, active = 0, shown: Target[] = [];
 	const phone = () => io.phone?.() ?? isPhone();
 	function label() {
@@ -60,6 +64,7 @@ export function mountTarget(io: TargetIo) {
 		veil.toggleAttribute("data-phone", small);
 		find.hidden = small && io.rows().length <= FILTER_ROWS;
 		veil.hidden = false;
+		step(true);
 		button.setAttribute("aria-expanded", "true");
 		if (small) (globalThis.document?.activeElement as HTMLElement | null)?.blur?.(); // the keyboard goes away while the list is open
 		(small || find.hidden ? list : find).focus?.();
@@ -68,6 +73,7 @@ export function mountTarget(io: TargetIo) {
 		if (!open) return false;
 		open = false;
 		veil.hidden = true;
+		step(false);
 		find.value = ""; // a word left in it would count as an answer begun (kept.ts)
 		list.replaceChildren(); // its rows are drawn again from the net when it opens
 		button.setAttribute("aria-expanded", "false");

@@ -1,7 +1,9 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { agentOf } from "./agent.ts";
+import { onSettings } from "./adelimits.ts";
 import { phoneSheet } from "./backstack.ts";
 import { can } from "./boxmodel.ts";
+import { fold, psheet } from "./psheet.ts";
 import { locate } from "./scene.ts";
 import { termCard } from "./termcard.ts";
 import type { StepOpen } from "./terminalthen.ts";
@@ -22,18 +24,19 @@ export interface SlotDeps {
 	/** ADE: the session whose conversation is open; none where none is, and none in the other modes. */
 	conversation?(): string | undefined;
 }
-interface Shown { el: HTMLElement; asker: string; from?: HTMLElement; update(name?: string): void; stop(): void; focus(): void }
+interface Shown { el: HTMLElement; asker: string; from?: HTMLElement; folded?: boolean; update(name?: string): void; stop(): void; focus(): void }
 
 export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation }: SlotDeps) {
 	let card: Shown | undefined, last: Net | undefined;
 	const nameOf = (asker: string) => locate(last, asker)?.u.name ?? asker;
-	const step = phoneSheet(() => end()); // in ADE on a phone the card is a sheet over the page: Back shuts it, as its × does
+	const steps = phoneSheet(() => card && fold(card.el)), step = (on: boolean) => steps(on && !onSettings()); // in ADE on a phone the card is a sheet over the page: Back puts it aside, as a swipe does
 	function end(restore = true) {
 		const c = card;
 		card = undefined;
 		if (!c) return;
 		step(false);
 		c.stop();
+		if (c.el.nextElementSibling?.classList.contains("psheet-veil")) c.el.nextElementSibling.remove();
 		c.el.remove();
 		if (restore && !c.el.hidden && c.from?.isConnected && !c.from.closest("[inert]")) c.from.focus(); // one that ends unseen takes him nowhere
 	}
@@ -41,7 +44,7 @@ export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation 
 	function place() {
 		if (!card) return;
 		const on = conversation?.(), away = on !== undefined && agentOf(on) !== agentOf(card.asker);
-		step(!away);
+		step(!away && !card.folded);
 		if (away === card.el.hidden) return;
 		card.el.hidden = away;
 		card.el.toggleAttribute("inert", away);
@@ -69,6 +72,8 @@ export function mountStepSlot({ dock, kit, showTerminal, openPane, conversation 
 			});
 			card = { el: c.el, asker: s.asker, from, update: c.update, stop: c.stop, focus: c.focus };
 			dock.prepend(c.el);
+			// On a phone in ADE, swiped away it is put aside, not closed: its × gives the step up.
+			psheet(c.el, { shut: () => end(), aside: (folded) => step(!(card!.folded = folded)) });
 			place();
 			if (!c.el.hidden) c.focus();
 		},

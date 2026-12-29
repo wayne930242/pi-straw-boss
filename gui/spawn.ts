@@ -11,6 +11,18 @@ import { post } from "./post.ts";
 // beside its main in that folder, so its tile has no picker; the others pick a folder that starts in the base's own and stays inside home; `enter` closes the tile and goes to the session that opened.
 
 interface Base { id: string; label: string }
+/** The box that shows each slot now: a form closed while its agent opens can be open again, with the words still in it. */
+const boxes = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
+/** What he types is kept in the tab, as the message box's draft is (composer.ts), until it is sent: the form can be closed, or the page left. A browser that keeps nothing keeps it in the form alone.
+ * The function it gives drops `sent` once that has arrived, and nothing he wrote since. */
+function kept(slot: string, box: HTMLInputElement | HTMLTextAreaElement) {
+	const at = (run: (s: Storage) => string | null | void) => { try { return run(sessionStorage) ?? ""; } catch { return ""; } };
+	const write = () => void at((s) => (box.value ? s.setItem(slot, box.value) : s.removeItem(slot)));
+	box.addEventListener("input", write);
+	box.value = at((s) => s.getItem(slot));
+	boxes.set(slot, box);
+	return (sent: string) => void (sent && at((s) => s.getItem(slot)) === sent && (at((s) => s.removeItem(slot)), (boxes.get(slot)!.value = "")));
+}
 export type Opening = { kind: "base" } | { kind: "main" | "member"; base: Base; tab?: { id: string; label: string } };
 
 export function spawnTile(o: Opening, enter?: (ws: string, key: string, tile: string) => void): Tile {
@@ -20,7 +32,8 @@ export function spawnTile(o: Opening, enter?: (ws: string, key: string, tile: st
 	return { id, title, closed: () => panel?.close(), body: () => {
 		const go = h("button", { type: "button", class: "go", disabled: "" }, o.kind === "base" ? m.open_base_go() : o.kind === "main" ? m.open_main_go() : m.open_member_go());
 		const prompt = h("textarea", { rows: "3", placeholder: m.first_prompt() }) as HTMLTextAreaElement, name = h("input", { type: "text", maxlength: "64", placeholder: m.base_name(), "aria-label": m.base_name() }) as HTMLInputElement;
-		let dir: string | undefined, home = "", named = false; // the base name follows the folder until it is typed
+		const keep = [kept(`sb-open:${id}`, prompt), kept(`sb-open:${id}:name`, name)];
+		let dir: string | undefined, home = "", named = name.value !== ""; // the base name follows the folder until it is typed
 		name.addEventListener("input", () => (named = true));
 		const picked = folderPicker(base ? { workspace: base.id, ...(tab && { tab: tab.id }) } : {}, (path, root) => {
 			[dir, home, go.disabled] = [path, root, false];
@@ -28,17 +41,17 @@ export function spawnTile(o: Opening, enter?: (ws: string, key: string, tile: st
 		}, () => (o.kind === "base" ? name : prompt).focus());
 		go.onclick = () => {
 			if (dir === undefined) return;
-			const at = dir, text = prompt.value, label = name.value.trim() || leaf(at, home), body = o.kind === "base" ? { dir: at, label: name.value, prompt: text } : { workspace: base!.id, ...(tab && { tab: tab.id }), dir: at, prompt: text };
+			const at = dir, text = prompt.value, typed = [text, name.value], label = name.value.trim() || leaf(at, home), body = o.kind === "base" ? { dir: at, label: name.value, prompt: text } : { workspace: base!.id, ...(tab && { tab: tab.id }), dir: at, prompt: text };
 			// The form gives way to the deploy panel while the unit opens; a failure's Back brings the form back as it was.
 			root.replaceChildren((panel = deployPanel({
 				kind: o.kind, split: o.kind === "member" && Boolean(tab), hasPrompt: Boolean(text.trim()), name: o.kind === "base" ? label : leaf(at, home) || at,
-				open: (deploy) => post(`open/${o.kind}`, { ...body, deploy }),
+				open: (deploy) => post(`open/${o.kind}`, { ...body, deploy }).then((a) => (a.ok && keep.forEach((drop, i) => drop(typed[i]!)), a)), // here, not in `ready`: that is not heard once the tile is closed
 				progress: (deploy) => post("open/progress", { id: deploy }),
 				trust: (body) => post("trust/answer", body),
 				back: () => root.replaceChildren(...form),
 				ready: (opened) => {
-					prompt.value = name.value = "";
-					named = false;
+					[prompt, name].forEach((box, i) => box.value === typed[i] && (box.value = "")); // he may have gone Back from an opening that seemed to fail, and written on
+					named = name.value !== "";
 					root.replaceChildren(...form);
 					if (enter && typeof opened.session === "string") return enter(opened.workspace as string, opened.session, id);
 					note.textContent = o.kind === "base" ? m.opened_base() : o.kind === "main" ? m.opened_main({ base: base!.label }) : m.opened_member({ base: base!.label });

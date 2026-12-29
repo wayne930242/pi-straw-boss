@@ -190,10 +190,12 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 
 On a phone, what you press most is in a bar at the bottom:
 
-- **List** brings the list up from the bottom, and a swipe to the right does too. The number on it counts who needs you.
+- **List** brings the list up from the bottom. The number on it counts who needs you.
 - **Terminal** opens the terminal fitted to the width, with two rows of keys and the rest under **More keys**. The same button, then named **Back to chat**, closes it.
 - **Details** shows the agent's facts.
 - **More** has the agent's commands, then **New agent**, **Toolbox**, the notices and **Settings**.
+
+Every panel comes up from that bar and leaves it free. Swipe down on its top edge, or on its content at the top, to close it. A panel that holds a question or a terminal step folds to one line under the header; tap the line to bring it back. A full-screen picture closes with the same swipe.
 
 While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
 

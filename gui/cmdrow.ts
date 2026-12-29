@@ -5,6 +5,7 @@ import { sheet } from "./backstack.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { prefs } from "./prefs.ts";
+import { psheet } from "./psheet.ts";
 import { m } from "./sentences.ts";
 
 // The command buttons (docs/specs/2026-12-24-ade.md, "2. Command buttons"): the starred commands in one row under the message box, and the list of everything the session offers, from which a star puts one into the row or takes it out.
@@ -76,6 +77,7 @@ export function mountCommands({ ask, press }: RowDeps) {
 	slash.setAttribute("aria-label", m.commands());
 	const items = h("ul", null), said = h("p", { class: "cmd-said", role: "status" }), list = h("div", { class: "cmd-list", role: "dialog", "aria-label": m.commands() }, find, items, said);
 	list.hidden = true;
+	psheet(list, { shut: () => close() });
 	const label = (c: Cmd) => [h("b", null, `/${c.name}`), h("span", null, saidOf(c))];
 	const offOf = (c: Cmd) => state.why ?? ((s) => (s.do === "off" ? s.why : undefined))(stepOf(c, state.working));
 

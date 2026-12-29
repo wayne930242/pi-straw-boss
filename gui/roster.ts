@@ -2,6 +2,7 @@ import type { Net } from "../src/contracts/snapshot.ts";
 import { listed } from "../src/lineforecast.ts";
 import { backShuts } from "./backstack.ts";
 import type { EntryView, HeavyJob, HolderView, LineView, LinesView, WaiterView } from "../src/lineview.ts";
+import { psheet, raise } from "./psheet.ts";
 import { h, type Kid } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { formatRoute } from "./router.ts";
@@ -177,12 +178,13 @@ export function mountRosterSheet(io: RosterIo): RosterSheet {
 	dialog.addEventListener("click", (e) => { const at = e.target as Element | null; if (at === dialog || at?.closest?.("a[data-route]")) dialog.close(); });
 	dialog.addEventListener("close", () => { roster.show(false); if (opener?.isConnected && !opener.closest("[inert]")) opener.focus(); opener = undefined; }); // Safari does not focus a clicked button, so its own restore cannot be trusted
 	document.body.append(dialog);
+	psheet(dialog, { shut: () => dialog.close(), tab: "more" });
 	return {
 		open(from) {
 			roster.show(true);
 			if (dialog.open) return;
 			opener = from;
-			dialog.showModal();
+			raise(dialog);
 			backShuts(dialog);
 			close.focus();
 		},

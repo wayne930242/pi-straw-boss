@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 import { metaTag, themeData } from "../scripts/theme-data.ts";
 import { wireAssets } from "../scripts/vite-wire.ts";
+import { shortMessages } from "../scripts/messages-short.ts";
+import { adeScope } from "../scripts/ade-scope.ts";
 import { themeEdge } from "../scripts/theme-edge.ts";
 import { themes } from "../scripts/vite-themes.ts";
 
@@ -21,11 +23,11 @@ export default defineConfig(({ command }) => {
 		base: "./",
 		// The live server writes <base href> into the page it serves; the dev server does the same so routes like /w/<id>/s/<key> load.
 		// The demo has no server to write it, so its build carries the base it is served under.
-		plugins: [...(demo === undefined ? [wireAssets()] : []), themes(import.meta.dirname), { name: "dev-theme-map", apply: "serve", transformIndexHtml(html) {
+		plugins: [shortMessages(), ...(demo === undefined ? [wireAssets()] : []), themes(import.meta.dirname), { name: "dev-theme-map", apply: "serve", transformIndexHtml(html) {
 			const map = themeData(import.meta.dirname, file => file);
 			return html.replace("</head>", `${metaTag(map)}\n</head>`);
 		} }, { name: "dev-base", apply: demo === undefined ? "serve" : "build", transformIndexHtml: (html: string) => html.replace("<head>", `<head>\n<base href="${demo ?? "/"}">`) }],
-		css: { postcss: { plugins: [themeEdge()] } }, // a theme's rules end at ADE's page
+		css: { postcss: { plugins: [themeEdge(), adeScope()] } }, // a theme's rules end at ADE's page; ADE's own sheets go out with a short scope
 		define: { __LIVE__: JSON.stringify((command === "build" && demo === undefined) || Boolean(live)) },
 		// Sounds stay files, fetched when one first plays, instead of inlined into the map's chunk.
 		build: { outDir: demo === undefined ? "../dist/gui" : "../dist/demo", emptyOutDir: true, sourcemap: false, modulePreload: false, assetsInlineLimit: (file: string) => (file.endsWith(".mp3") ? false : undefined) },

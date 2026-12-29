@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { launchPiSubagent } from "@weihung1017/maestro/adapters/pi/launch";
@@ -71,7 +71,9 @@ test("a real Maestro launch publishes only verified identities and labels, atomi
 	w.rows([parent, one], two);
 	const id = await w.create();
 	assert.deepEqual(w.record().children, [child]);
-	const inode = statSync(path).ino;
+	// Held open: Linux gives the number of a freed inode to the next file at once.
+	const before = openSync(path, "r"), inode = fstatSync(before).ino;
+	t.after(() => closeSync(before));
 	await w.send(id, `PI_SUBAGENT_NAME=${shellQuote("x".repeat(300))} PI_SUBAGENT_AGENT='canary\n' pi " PI_SUBAGENT_NAME='canary' "`);
 	assert.deepEqual(w.record().children, [child, key("two")]);
 	assert.notEqual(statSync(path).ino, inode);
