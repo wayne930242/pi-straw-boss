@@ -1,7 +1,7 @@
 import { registerDeferred } from './deferred.ts';
 import { where } from "./where.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerChild, registerPane, sessionConfig } from "./panesession.ts";
+import { guardPaneStart, registerChild, registerPane, sessionConfig } from "./panesession.ts";
 import { registerDeliverySeen } from "./deliveryseen.ts";
 import { serverAsk } from "./autoask.ts";
 import { createAutoCollect } from "./autocollect.ts";
@@ -94,6 +94,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const roles = createRoles(kit);
 		registerTrainSigns(kit, roles); // before even the bridge: pi awaits each session_start handler
 		registerRotationFence(kit);
+		pi = kit.pi = guardPaneStart(kit);
 		// Closing is this session's own: the GUI asks its bridge, /boss close asks here, and only a session that runs this extension can (not a subagent).
 		let closeSelf: ReturnType<typeof createClosing> | undefined;
 		// Dialogs go to the GUI in the sb server, whose gui.json (in this session's slot of the state directory) names its intercom session; no hub runs in a session.

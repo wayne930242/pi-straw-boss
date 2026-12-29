@@ -2,7 +2,7 @@ import { where } from "./where.ts";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { retryTurns } from "./retryturn.ts";
 import { startBridge } from "./bridge.ts";
 import { registerProgress } from "./activity/progress.ts";
@@ -61,22 +61,24 @@ export function sessionConfig(deps: Deps = {}): Config {
 
 type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload"> & { silent(): boolean; ask: Ask; rotating(): boolean };
 
-/** Common to every pane. The parent's train sign and rotation fence must precede even the bridge. */
-export function registerPane(kit: Kit, parent?: Parent) {
-	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
-	const at = where(env), core = cfg.run.core, id = at.coreId;
-	if (core && at.paneId && !env.PI_SUBAGENT_ID) {
-		let turn = 0;
-		pi.on("session_shutdown", () => { turn++; });
+/** Pi shares one context across an emission and still calls the remaining handlers after shutdown. Guard only sb's later starts. */
+export function guardPaneStart({ pi, cfg, guiDir, s }: Kit): ExtensionAPI {
+	const { env } = cfg, core = cfg.run.core;
+	if (core && where(env).paneId && !env.PI_SUBAGENT_ID) {
+		let current: ExtensionContext | undefined;
+		pi.on("session_shutdown", () => { current = undefined; });
 		pi.on("session_start", async (_, ctx) => {
-			const file = ctx.sessionManager.getSessionFile(), session = ctx.sessionManager.getSessionId(), mine = ++turn, until = cfg.now() + 60_000;
+			current = ctx;
+			s.displaced = false;
+			const file = ctx.sessionManager.getSessionFile(), session = ctx.sessionManager.getSessionId(), until = cfg.now() + 60_000;
 			if (!file) return;
 			const zh = localeOf(env, guiDir) === "zh-TW";
 			// After a login core can settle its row later than Herdr brings this pi back. Until then this one must not join: it could take the role.
-			for (let first = true; ; first = false) {
+			for (let first = true; current === ctx; first = false) {
 				const pane = await runningInCore(guiDir, core, file, session);
-				if (mine !== turn || pane === false) return;
+				if (current !== ctx || pane === false) return;
 				if (pane) {
+					current = undefined;
 					s.displaced = true;
 					ctx.ui.notify(zh ? `這段對話已在核心的 ${pane} 執行。這裡的 pi 將結束。` : `This conversation is already running in ${pane}. This copy of pi will quit.`, "warning");
 					return ctx.shutdown();
@@ -86,7 +88,18 @@ export function registerPane(kit: Kit, parent?: Parent) {
 				await cfg.sleep(1000);
 			}
 		});
+		type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
+		const on = (event: string, handler: Handler) => (pi.on as (event: string, handler: Handler) => () => void)(event,
+			event === "session_start" ? (e, ctx) => current === ctx ? handler(e, ctx) : undefined : handler);
+		return Object.assign(Object.create(pi) as ExtensionAPI, { on });
 	}
+	return pi;
+}
+
+/** Common to every pane. The parent's train sign and rotation fence must precede even the bridge. */
+export function registerPane(kit: Kit, parent?: Parent) {
+	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
+	const at = where(env), core = cfg.run.core, id = at.coreId;
 	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
 		let retryNotice: NodeJS.Timeout | undefined;
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;
