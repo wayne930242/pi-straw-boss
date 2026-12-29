@@ -183,6 +183,7 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 
 - **Needs you** stays at the top of the list: agents waiting for your answer, then those an error stopped, then those that stopped with work left, the longest wait first. A row says what the agent asks, and for how long. With nobody, one line says so.
 - Below it are the projects and their agents, each with an icon and a word for its state. An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. Subagents are folded under the agent that launched them. No row moves while your pointer is on the list.
+- A project's tower is the button at the right of the project's name, with the tower's state. Press it to read the tower's conversation; right-click it, or press and hold, for the tower's menu.
 - Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
 - **Stopped** means that an agent has work it could go on with and nothing will wake it. Press **Stopped** beside its name, then **Ask it to go on**.
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.

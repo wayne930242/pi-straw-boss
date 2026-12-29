@@ -10,6 +10,7 @@ import type { Put } from "./adeaway.ts";
 import { restWords, watchedBy, whenOf } from "./aderest.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
+import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -64,6 +65,8 @@ const SHAPES: Record<State, Shape[]> = {
 	unknown: [ring("5", { "stroke-dasharray": "2.6 2.6" })],
 };
 const SVG = "http://www.w3.org/2000/svg";
+/** Where a state's icon is drawn. */
+export const iconSlot = () => h("span", { class: "ade-ico", "aria-hidden": "true" });
 /** Draws the state's icon into `host`, which a reader does not hear: the word beside it says the same. */
 export function drawIcon(host: HTMLElement, state: State) {
 	if (host.dataset.icon === state) return;

@@ -7,7 +7,7 @@ import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
-import { h } from "./dom.ts";
+import { h, hc, tap } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { m } from "./sentences.ts";
@@ -47,8 +47,8 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	};
 	const phone = mountPhone(shell);
 	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
-	const title = h("h2", null), why = h("p", null), act = h("button", { type: "button", class: "ade-act" }), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
-	const name = h("h2", null), dir = h("small", null), host = h("div", { class: "ade-shell" }), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
+	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
+	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
 	start.hidden = plain.hidden = true;
 	// A phone has the list in the drawer (drawer.ts), pulled out of the edge or by this button.
 	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });

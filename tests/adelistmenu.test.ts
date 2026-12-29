@@ -11,6 +11,7 @@ import { HOLD, holding } from "../gui/ademenu.ts";
 import { stateOf, putFacts } from "../gui/adestate.ts";
 import { learn } from "../gui/agent.ts";
 import { m } from "../gui/sentences.ts";
+import { noun } from "../gui/nouns.ts";
 import { SLOP } from "../gui/swipe.ts";
 import { overwriteGetLocale } from "../gui/paraglide/runtime.js";
 
@@ -28,7 +29,7 @@ const closed = (session: string) => ({ kind: "closed" as const, session, name: s
 /** What a row of the listing offers, by the row's name. */
 function offered(net: Net, name: string, { live = true, flips = [] as string[], query = "" } = {}) {
 	const l = linesOf(net, { flips: new Set(flips), query, at: 0 });
-	const line = [...l.top, ...l.rows].find((x) => x.name === name)!;
+	const line = [...l.top, ...l.rows, ...l.rows.flatMap((x) => x.tower ?? [])].find((x) => x.name === name)!;
 	assert.ok(line, `no row ${name}`);
 	return actsOf(net, line, (s) => wakeAct(net, s, live)).map((a) => a.do);
 }
@@ -50,7 +51,7 @@ test("a remote base that lists no close-unit offers no Quit", () => {
 
 test("a tower and the head tower: the head has no facts, and is closed by its own Close while it exists", () => {
 	const net = known({ bases: [base("harbor", [], { tower: { key: "lead", name: "lead", mark: "idle", control: true, subs: [] } as never })], head: { key: "head-1", name: "head", mark: "idle", state: "live", subs: [] } as never });
-	assert.deepEqual(offered(net, "lead"), ["talk", "term", "info", "copy", "quit"]);
+	assert.deepEqual(offered(net, `${noun("role_tower")} · HARBOR`), ["talk", "term", "info", "copy", "quit"]);
 	const name = linesOf(net, { flips: new Set(), query: "", at: 0 }).rows.find((l) => l.id === "head")!.name;
 	assert.deepEqual(offered(net, name), ["talk", "term", "copy", "quit"]);
 	const quit = actsOf(net, linesOf(net, { flips: new Set(), query: "", at: 0 }).rows.find((l) => l.id === "head")!, () => undefined).at(-1)!;
@@ -90,6 +91,16 @@ test("put away: it is looked back at, and woken only where the foot's button is 
 	assert.deepEqual(offered(net, "asleep", { flips, live: false }), ["talk", "copy"], "the foot's button is off while the stream is down");
 	const l = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((x) => x.name === "gone")!;
 	assert.deepEqual(actsOf(net, l, (x) => wakeAct(net, x, true)).map((a) => [a.do, a.say]), [["talk", m.direct_open()], ["copy", m.ade_copy_name()], ["wake", m.board_away_again()]]);
+});
+
+test("a menu is titled by the name the row shows, and 複製名稱 takes the session's whole name", async (t) => {
+	const w = drawn(known({ bases: [base("harbor", [unit("billing", "working", { name: "main · billing" })])] })), copied: string[] = [], was = globalThis.navigator.clipboard;
+	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
+	w.context("billing");
+	assert.equal(w.menu()!.getAttribute("aria-label"), "billing");
+	w.press(m.ade_copy_name());
+	assert.deepEqual(copied, ["main · billing"]);
 });
 
 test("a long press fires after HOLD ms, and its lifting is swallowed", (t) => {
@@ -208,6 +219,32 @@ test("a small menu stays when the window only grows taller, as when a touch keyb
 	} finally {
 		[g.addEventListener, g.innerWidth, g.innerHeight] = was;
 	}
+});
+
+test("the menu on a tower's button is its agent's, on the rest of the heading row the project's; 複製名稱 takes the session's name; a handover closes it", async (t) => {
+	const towered = (o: Partial<Unit> = {}) => known({ bases: [base("harbor", [unit("billing")], { tower: { name: "tower · Harbor", mark: "idle", key: "t1", control: true, subs: [], ...o } as never })] });
+	const w = drawn(towered()), button = () => w.el.querySelector(".ade-tower")!, copied: string[] = [], was = globalThis.navigator.clipboard;
+	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
+	const onButton = () => button().bubble("contextmenu", { button: 2, clientX: 5, clientY: 5, shiftKey: false, preventDefault() {} });
+	const end = () => w.menu()?.all((x) => x.classes.has("ade-danger"))[0]?.dataset.key;
+	onButton();
+	assert.deepEqual(w.items(), [m.direct_open(), m.terminal(), m.ade_info(), m.ade_copy_name(), m.ade_quit()]);
+	assert.deepEqual([button().getAttribute("data-menu"), w.row("HARBOR").getAttribute("data-menu"), end()], ["", null, "t1"]);
+	w.press(m.ade_copy_name());
+	assert.deepEqual(copied, ["tower · Harbor"]);
+	const went: string[] = [];
+	button().addEventListener("click", () => went.push("tower"));
+	onButton();
+	w.press(m.direct_open());
+	assert.deepEqual(went, ["tower"]);
+	w.context("HARBOR");
+	assert.deepEqual([w.items(), w.row("HARBOR").getAttribute("data-menu")], [[m.ade_new(), m.ade_collapse(), m.ade_copy_name()], ""]);
+	onButton();
+	w.list.draw(towered({ key: "t2", agent: "t1", step: 1, from: "t1" }), undefined);
+	assert.equal(w.menu(), undefined, "another session stands for the tower now");
+	onButton();
+	assert.equal(end(), "t2");
 });
 
 test("the acts press what the page has: the facts after the row, the fold, the ＋ of the project, Quit by quit.ts's own data", () => {
