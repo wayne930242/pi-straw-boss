@@ -2,11 +2,11 @@ import { coreClaims, coreHolder, incomplete, sameSession } from "../sbcore/facts
 import { inCore } from "../sbcore/ids.ts";
 import { idOfName, sessionHeader } from "../revive.ts";
 import type { Session } from "../intercom/session.ts";
-import { existsSync, statSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type HerdrRun, type Pane, panes, type Sleep, waitFor } from "../herdr.ts";
 import { artifacts } from "../netdata.ts";
-import { loopRule, type Rescue, reopenedIn, RESCUE_HEAD } from "../straggler.ts";
+import { loopRule, newTerminal, type Rescue, reopenedIn, RESCUE_HEAD } from "../straggler.ts";
 import { readMark, readRecord, type StragglerRecord, updateRecord } from "../stragglerrecord.ts";
 import { lineageOf, runsOf } from "../stragglerscan.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
@@ -17,7 +17,7 @@ import { shapeOf } from "./run-stop.ts";
 // notice offered for adoption (`restored`, `idle-own`) is closed first, after its proof is checked again; the loop guard; and an adopter's import guard (closeout.ts). After it, the records:
 // every offered run on that file is `rescued`, and the rescuing launcher's record notes the rescue for the loop rule. A resume no `offered` record names passes as it did.
 
-const CLOSE_MS = 5000;
+const CLOSE_MS = 5000, EXIT_MS = 5 * 60_000;
 const IDLE = ["idle", "done"];
 export const NO_CONTROL = { block: true, reason: "This session does not control the subagent host." } as const;
 export const LOOP_REFUSAL = "sb: it stopped twice right after a rescue; launch a new run with its task instead.";
@@ -62,6 +62,8 @@ export const reportedIn = (entries: readonly unknown[]) => (run: string) => entr
 	return x.type === "custom_message" && (x.customType === "subagent_result" || x.customType === "subagent_ping") && x.details?.id === run && x.details.error === undefined && x.details.errorMessage === undefined && (x.details.exitCode === undefined || x.details.exitCode === 0);
 });
 
+const leftAt = (file: string) => { try { return statSync(file).mtimeMs; } catch { return undefined; } };
+
 export function createRescue(d: RescueDeps) {
 	const lineage = () => ((f) => (f ? lineageOf(d.stateDir, f, d.heads?.() ?? []) : []))(d.file());
 	/** The `offered` entry of the lineage that names `pane` on `path`, with the launcher it is in and its run id. */
@@ -78,6 +80,19 @@ export function createRescue(d: RescueDeps) {
 				...runsOf(file, d.now()).filter(r => r.session === path).map(r => r.surface)].filter(Boolean);
 		});
 		return never ? !places.length || places.some(p => !/^(?:w[\w-]+:)?p[\w-]+$/.test(p!)) : places.some(inCore);
+	}
+
+	/** The pane of a run on `path` that Herdr restarted with a pi in it and did not name the session of yet. */
+	async function unnamed(path: string, all: Pane[]): Promise<string | undefined> {
+		for (const file of lineage()) {
+			const { notes } = readRecord(file);
+			for (const r of runsOf(file, d.now())) {
+				const p = r.session === path ? all.find((x) => x.pane_id === r.surface && !x.agent_session?.value) : undefined;
+				if (!p || !newTerminal({ surface: r.surface, noted: notes[r.id], pane: { pane: p.pane_id, terminal: p.terminal_id, shape: "unknown" } })) continue;
+				if ((await shapeOf(d.run, p.pane_id, r.script, d.windows)) === "plain") return p.pane_id;
+			}
+		}
+		return undefined;
 	}
 
 	/** Whether the pane `p` still is the run's adoptable pane: its own restored pane (plain pi alone, a new terminal), or its own script, idle or done. */
@@ -102,7 +117,12 @@ export function createRescue(d: RescueDeps) {
 		const refused = d.importRefusal?.(path);
 		if (refused) return { block: true, reason: refused };
 		// A reopened worker that ended by itself meanwhile: until the look reads its `.exit` (stragglers.ts), a new run on this file would take that for its own end.
-		if (existsSync(`${path}.exit`) && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && ["offered", "watching", "adopting"].includes(e.state)))) return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
+		// One that lies there longer is read by nobody any more; what it reported is the last message of the session that is resumed.
+		const left = leftAt(`${path}.exit`);
+		if (left !== undefined && lineage().some((f) => Object.values(readRecord(f).runs).some((e) => e.file === path && ["offered", "watching", "adopting"].includes(e.state)))) {
+			if (d.now() - left >= EXIT_MS) rmSync(`${path}.exit`, { force: true });
+			else return { block: true, reason: "sb: that run just ended by itself, and its report comes to you within seconds. Read it first; resume the run after it if there is more to do." };
+		}
 		const all = await panes(d.run).catch(() => d.run.core ? undefined : [] as Pane[]);
 		const unknown = { block: true, reason: "sb: cannot confirm this file is free in core and the broker; do not resume it yet." } as const;
 		if (!all) return unknown;
@@ -113,6 +133,10 @@ export function createRescue(d: RescueDeps) {
 			if (incomplete(all) && mayBeCore(path, all.coreRead === "never")) return unknown;
 			if (coreClaims(all)?.some(r => sameSession(r, path, id) && (incomplete(all) || !holders.some(p => p.pane_id === r.pane)))) return unknown;
 			if (!sessions || !id || sessions.some(s => s.id === id && !holders.some(p => p.pane_id === s.herdrLocation?.paneId))) return unknown;
+		}
+		if (!holders.length) {
+			const pane = await unnamed(path, all);
+			if (pane) return { block: true, reason: `sb: Herdr restarted pane ${pane}, a pi runs there, and Herdr does not say yet which session it is: most likely this very run, and two pis on one file corrupt it. Do not resume it now. If it goes on, its report comes to you; else ask again in a minute.` };
 		}
 		if (!d.active()) return NO_CONTROL;
 		const files = holders.length ? lineage() : [];

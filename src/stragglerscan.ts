@@ -36,10 +36,10 @@ export interface ScanRun { id: string; launcher: string; session: string; name: 
 const env = (text: string, key: string) => text.match(new RegExp(`\\b${key}='((?:[^']|'\\\\'')*)'`))?.[1]?.replaceAll("'\\''", "'") ?? text.match(new RegExp(`\\b${key}=(\\S+)`))?.[1];
 const header = (text: string, key: string) => new RegExp(`^# ${key}: (.+)$`, "m").exec(text)?.[1]?.trim();
 
-/** The runs of `launcher`'s artifacts folder whose activity moved in the last 24 h: the activity files older than that are dropped by their mtime before anything else is read. A watched run stays: a reopened worker moves no activity file. */
+/** The runs of `launcher`'s artifacts folder whose activity moved in the last 24 h: the activity files older than that are dropped by their mtime before anything else is read. A watched run stays, and an offered one that left its report since: a reopened worker moves no activity file. */
 export function runsOf(launcher: string, now: number): ScanRun[] {
 	const base = artifacts(launcher), actDir = join(base, "subagent-activity"), scriptDir = join(base, "subagent-scripts");
-	const kept = new Set(Object.entries(readRecord(launcher).runs).flatMap(([id, e]) => (e.state === "watching" ? [id] : [])));
+	const kept = new Set(Object.entries(readRecord(launcher).runs).flatMap(([id, e]) => (e.state === "watching" || (e.state === "offered" && existsSync(`${e.file}.exit`)) ? [id] : [])));
 	let acts: string[] = [], scripts: string[] = [];
 	try { acts = readdirSync(actDir).filter((n) => n.endsWith(".json")); } catch { return []; }
 	const recent = acts.flatMap((n) => {

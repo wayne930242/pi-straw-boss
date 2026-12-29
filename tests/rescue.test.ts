@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -161,6 +161,17 @@ test("SR-F007: a rescue refused by the import guard closes no pane", async () =>
 	w.close();
 });
 
+test("RD3-F001: a pi in the run's restarted pane blocks the rescue before Herdr names its session, a bare shell there does not", async () => {
+	const w = world(), s = w.run("ra"), pane = w.restoredPane(s);
+	Object.assign(pane, { agent_session: undefined });
+	w.offer("ra", s);
+	assert.match((await w.make().call({ sessionPath: s }))!.reason, /does not say yet which session/);
+	Object.assign(pane, { processes: [{ pid: 9, name: "zsh", argv0: "zsh", argv: ["zsh"] }] });
+	assert.equal(await w.make().call({ sessionPath: s }), undefined);
+	assert.deepEqual(w.herdr.closed, []);
+	w.close();
+});
+
 test("a rescue called between a reopened worker's own report and the look that reads it waits: the new run would take that .exit for its own end", async () => {
 	const w = world(), s = w.run("r9");
 	w.offer("r9", s, "wA:p4");
@@ -168,5 +179,9 @@ test("a rescue called between a reopened worker's own report and the look that r
 	assert.match((await w.make().call({ sessionPath: s }))!.reason, /its report comes to you/);
 	updateRecord(w.main, (r) => void (r.runs.r9!.state = "delivered"));
 	assert.equal(await w.make().call({ sessionPath: s }), undefined, "read: free to resume");
+	updateRecord(w.main, (r) => void (r.runs.r9!.state = "offered"));
+	w.clock.advance(6 * 60_000);
+	assert.equal(await w.make().call({ sessionPath: s }), undefined, "RD3-F002: nobody read it for minutes");
+	assert.equal(existsSync(`${s}.exit`), false, "and the new run does not take it for its own end");
 	w.close();
 });
