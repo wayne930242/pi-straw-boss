@@ -905,6 +905,53 @@ test("a lost add is told on an empty list too", async (t) => {
 	await w.later(10_000);
 	assert.match(w.text(".ru-held"), says(m.ru_not_added()));
 });
+test("取消 while a save is unknown holds, also for what he typed after the press", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	w.it.reply = (c) => (c.body && w.server.answer(c.path, c.body), null);
+	await w.press(m.ru_save());
+	line(w).type("Mine and more");
+	await w.press(m.cancel());
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.deepEqual([kept.size, w.texts(".ru-note"), w.texts(".ru-held")], [0, [], []]);
+});
+for (const how of ["409", "no answer", "200, and he typed on"] as const) test(`a save that comes back as a record this page cannot read stops nothing (${how})`, async (t) => {
+	const w = await world(t), thrown: unknown[] = [], on = (e: unknown) => void thrown.push(e);
+	process.on("unhandledRejection", on);
+	t.after(() => process.off("unhandledRejection", on));
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	const odd = { ...structuredClone(w.rule("R12")), rev: 2, effect: "later" as never };
+	w.it.reply = (c) => {
+		if (how === "no answer") return null;
+		if (!c.body) return undefined;
+		if (how === "409") return { status: 409, body: { rule: odd } };
+		line(w).type("Mine and on");
+		return { status: 200, body: { rule: odd } };
+	};
+	await w.press(m.ru_save());
+	Object.assign(w.rule("R12"), odd);
+	w.server.view.rev++;
+	w.it.reply = undefined;
+	await w.later(10_000);
+	const reads = w.calls.length;
+	await w.later(10_000);
+	assert.deepEqual([thrown, w.calls.length > reads], [[], true]);
+	assert.match(kept.get("sb-rules:R12") ?? "", /Mine/);
+});
+test("a refusal he has not seen outlives his next act", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.read("R12");
+	meanwhile(w, () => { w.all(".ru-up")[0]!.click(); w.row("R14").click(); }, { status: 400, body: {} });
+	await w.press(m.ru_lift());
+	await w.press(m.ru_lift());
+	await w.press(m.ru_all());
+	assert.match(w.text(".ru-held"), says(w.rule("R12").means));
+});
 test("a clash that comes while he is elsewhere names its entry", async (t) => {
 	const w = await world(t), means = w.rule("R8").means;
 	w.part(".ru-turn").click();

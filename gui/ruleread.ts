@@ -17,8 +17,8 @@ export function entryOf(raw: unknown, i = 0): Entry {
 	if (has(r, "id quote means", "rev since") && /^(rule|preference)$/.test(r.kind) && /^(stop|note|allow)$/.test(r.effect) && /^(in-force|expired|met|lifted|replaced|undone)$/.test(r.state)
 		&& has(r.scope, "words") && [r.scope.keys, r.except, r.stops, r.may].every(texts) && has(r.by, "name") && has(r.said, "name", "at") && (!r.ended || has(r.ended, "", "at"))
 		&& has(r.end) && ("word" in r.end || has(r.end, "", "at") || has(r.end, "link label")) && [r.uses?.declared, r.uses?.checked].every((u) => Array.isArray(u) && u.every((x) => has(x, "name except what", "at")))) return r;
-	// Only what a list needs to place it: rowParts and readRule go no further with an odd one, and without `may` no act is offered.
-	return { id: text(r.id) || `?${i}`, rev: 0, kind: "rule", state: "in-force", quote: text(r.quote), means: text(r.means) || text(r.quote) || m.ru_odd(), since: 0, may: [] as string[], unseen: r.unseen, odd: true } as unknown as Entry;
+	// What the list needs to place it and a form open on it to stand against: rowParts and readRule go no further with an odd one, and without `may` no act is offered.
+	return { id: text(r.id) || `?${i}`, rev: 0, kind: "rule", state: "in-force", quote: text(r.quote), means: text(r.means) || text(r.quote) || m.ru_odd(), since: 0, scope: { keys: [], words: "" }, except: [], stops: [], end: { word: true }, may: [] as string[], unseen: r.unseen, odd: true } as unknown as Entry;
 }
 export function viewOf(body: Record<string, unknown>): RulesView {
 	const all = (x: unknown) => (Array.isArray(x) ? x : []);

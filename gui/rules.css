@@ -57,24 +57,20 @@ html[data-mode="ade"] .ru-page :is(.ru-top > h2, .ru-read > h2) { font: 700 18px
 .ru-top > .ru-new { margin-top: 2px; }
 .ru-read > .ru-top + .ru-line { gap: 10px; min-height: 20px; margin-top: 4px; }
 .ru-when { display: flex; gap: 14px; color: var(--dim); font-size: var(--ru-s); line-height: 18px; }
-.ru-read > .ru-when + * { margin-top: 6px; }
-.ru-about { color: var(--dim); }
-.ru-read > .ru-about + * { margin-top: 6px; }
+.ru-read > :is(.ru-when, .ru-about) + * { margin-top: 6px; }
 .ru-quote { padding: 7px 14px; border: 0; border-radius: 8px; background: var(--ade-open); color: var(--text); white-space: pre-wrap; }
-.ru-dim, .ru-card p + p { color: var(--dim); }
+.ru-dim, .ru-about, .ru-uses time, .ru-card p + p { color: var(--dim); }
 .ru-page dl > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); padding: 2px 0; font-size: var(--ru-n); line-height: 24px; }
 .ru-page dt { color: var(--dim); font-size: var(--ru-s); }
 .ru-page dd { display: flex; align-items: center; gap: 4px; }
 html[data-mode="ade"] .ru-uses > h3 { margin-bottom: 6px; font: 600 var(--ru-n)/20px var(--sans); }
 .ru-uses > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); padding: 3px 0 7px; font-size: var(--ru-n); line-height: 20px; }
-.ru-uses time { color: var(--dim); }
-.ru-uses small { display: block; }
+.ru-uses small, .ru-card > small { display: block; }
 
 /* A card that says what is so; what he can press. */
 .ru-card { padding: 12px 14px; border-radius: 11px; background: var(--surface-0); line-height: 23px; }
 html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font: 600 15px/24px var(--sans); }
 .ru-card > h3 ~ p { color: var(--dim); font-size: 14px; }
-.ru-card > small { display: block; }
 .ru-list > .ru-card { margin: 0 12px 12px; }
 .ru-said:empty { display: none; }
 .ru-said > * + * { margin-top: 8px; }

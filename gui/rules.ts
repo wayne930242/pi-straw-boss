@@ -108,7 +108,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	async function send(path: string, body: Record<string, unknown>, o: { form?: Form; id?: string; done(v: RulesView): boolean; then(answer?: Answer): void; stale?(r: RuleView, c?: RuleChange): void }) {
 		if (busy || failed || !view) return;
 		const of = o.id ?? "new";
-		[busy, note, lost] = [true, undefined, undefined];
+		[busy, note, lost] = [true, here() ? undefined : note, undefined];
 		++asking; // a read from before the act says nothing of it
 		draw();
 		const a = await said(path, body);
@@ -180,7 +180,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		if (!mine || busy || failed) return;
 		const wrong = mine.wrong(), id = mine.id;
 		if (wrong) return (note = { text: wrong[0], alert: true }), draw(wrong[1]), formNote.scrollIntoView({ block: "nearest" });
-		const line = mine.line(), sent = mine.mark(), had = new Set(view!.rules.map((r) => r.id)), body = mine.body() as unknown as Record<string, unknown>, end = () => ((form && form !== mine && form.id === id) || mine.drop(), form === mine && (form = undefined)); // the slot may be another form's by now
+		const line = mine.line(), sent = mine.mark(), had = new Set(view!.rules.map((r) => r.id)), body = mine.body() as unknown as Record<string, unknown>, end = () => (mine.drop(), form === mine && (form = undefined));
 		if (id !== undefined && Object.keys(body).length === 1) return end(), draw("title"); // nothing changed
 		void send(id === undefined ? "rules" : `rules/${encodeURIComponent(id)}/edit`, body, {
 			id, form: mine,

@@ -50,7 +50,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 	const valuesOf = (r?: RuleView) => valuesIn(view, r), slot = slotOf(rule?.id), left = kept.read(slot), adding = !rule;
 	let base = left?.now && (adding || left.base) ? left.base : rule, f = left?.now ?? valuesOf(rule), start = valuesOf(base), open: "scope" | "end" | undefined, before = base;
 	if (f.scope[0]?.[0] === "=") f.scope = start.scope;
-	let asks = new Map<Field, Ask>(), fresh = new Set<Field>(), change: RuleChange | undefined;
+	let asks = new Map<Field, Ask>(), fresh = new Set<Field>(), change: RuleChange | undefined, dropped = false;
 	const el = hc("div", "ru-form"), means = h("textarea", { rows: "1", autocomplete: "off", "data-focus": "means", "aria-label": adding ? m.ru_what() : m.ru_means() }), count = h("small", null);
 	const touched = () => adding ? Boolean(oneLine(f.means)) || JSON.stringify(f) !== JSON.stringify(valuesOf()) : FIELDS.some((x) => part(f, x) !== part(start, x));
 	/** Something he did: it is kept, and the button may say otherwise now. */
@@ -172,7 +172,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		/** What a save takes along: whether he has written on since, and whether an entry says what was sent (a save whose answer was lost). */
 		mark() {
 			const [sent, from] = [structuredClone(f), start];
-			return { same: () => JSON.stringify(sent) === JSON.stringify(f), done: (r: RuleView) => FIELDS.every((x) => part(sent, x) === part(from, x) || part(sent, x) === part(valuesOf(r), x)) };
+			return { same: () => dropped || JSON.stringify(sent) === JSON.stringify(f), done: (r: RuleView) => FIELDS.every((x) => part(sent, x) === part(from, x) || part(sent, x) === part(valuesOf(r), x)) };
 		},
 		/** It was saved while he wrote on: his words now stand against the entry as it came back. The line he writes in is left alone. */
 		rebase(r: RuleView) {
@@ -201,7 +201,8 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 			return true;
 		},
 		asking: () => asks.size > 0,
-		drop: () => keep(slot),
+		/** His words go, for good: a late answer to this form's save writes nothing, nor clears what a later form put there. */
+		drop: () => void (dropped || keep(slot), (dropped = true)),
 	};
 }
 export type Form = ReturnType<typeof mountForm>;
