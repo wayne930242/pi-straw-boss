@@ -4,7 +4,7 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import { inAde } from "./adelimits.ts";
 import { agentOf } from "./agent.ts";
 import { plainError } from "./adeerror.ts";
-import { goOn, type RestState, sortTodos, spanOf, stopId, stopOf } from "./aderest.ts";
+import { goOn, type RestState, restTurns, sortTodos, spanOf, stopId, stopOf } from "./aderest.ts";
 import { type Asking, drawIcon, iconSlot, nextMinute, noted, raiserOf, STATES, stateOf, waitsOf } from "./adestate.ts";
 import type { SessionPost } from "./answer.ts";
 import { waitActions } from "./asks.ts";
@@ -90,11 +90,11 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			kept.card.update(wait, live);
 		}
 	}
-	/** 知道了 was pressed: his place is not lost with the card or the button. */
+	/** 知道了 was pressed: his place is not lost with the card or the button. It goes to the next card's 知道了, not to a button that sends, since Enter may still be down. */
 	function takeNote(x: NonNullable<RestState["u"]>) {
 		const mine = tail.contains(document.activeElement);
 		noteStop(x), drawStop(now), drawHalts(now);
-		if (mine) ([...halts.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.disabled) ?? chat.log).focus({ preventScroll: true });
+		if (mine) ([...halts.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.dataset.rest!.endsWith(" ok")) ?? chat.log).focus({ preventScroll: true });
 	}
 	function drawStop({ net, u, key, fault, ready, control, model }: TailState, waits: ReadonlyMap<string, Asking> | undefined = net && waitsOf(net, Date.now())) {
 		const halt = fault && u && waits && halted(u, waits, Date.now()); // the list calls it 停住了: this card takes it out of there too
@@ -109,8 +109,10 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 			(again.disabled = true), tries.set(id, "sent"); // once: the card goes when it works again
 			void retry().then((went) => (went === "refused" ? ((again.disabled = false), tries.delete(id)) : tries.set(id, went === "unsure" ? "unsure" : "sent"), on && drawStop(now)));
 		};
+		const focus = document.activeElement, held = stop.contains(focus) ? focus!.textContent : undefined;
 		stop.replaceChildren(h("section", { class: "ade-error" }, h("b", { class: "ade-tag" }, m.ade_tag_error()), h("h3", null, title), h("p", null, todo), fault.error ? h("p", { class: "ade-raw" }, h("span", null, m.ade_raw()), h("code", null, fault.error)) : null, tried === "unsure" && h("p", { role: "status" }, m.unsure()),
 			h("div", { class: "ask-acts" }, ready && tried !== "unsure" && again, ready && model && quiet(m.cmd_model(), model), control && quiet(m.cmd_show_terminal(), terminal), halt && quiet(m.tb_ok(), () => takeNote(now.u!)))));
+		if (held) [...stop.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === held)?.focus({ preventScroll: true });
 	}
 	/** What each refusal of 請它接著做 said, the cards drawn, and what writes the minutes of each. */
 	const notes = new Map<string, string>();
@@ -121,10 +123,10 @@ export function mountTail({ chat, ask, home, post, retry, terminal }: TailDeps) 
 		const at = Date.now(), free: NonNullable<RestState["u"]>[] = waits && u && !fault && u.mark !== "working" && !waits.has(u.key) ? [u, ...(u.subs ?? [])] : [];
 		const cards = free.filter((x) => halted(x, waits!, at)).map((x) => {
 			const kid = x !== u, said = stopOf(x, kid, at);
-			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: notes.get(said.id), off: said.waits || !live };
+			return { x, kid, said, can: kid || !todos ? [] : sortTodos(todos, x.rest, at).can.map((t) => t.subject), note: said.waits ? undefined : notes.get(said.id), off: said.waits || !live };
 		});
-		const ends = free.flatMap((x) => (x.rest?.why === "stopped" ? nextMinute(x.rest.end!, at) : []));
-		if (ends.length) turn = setTimeout(() => on && tail.isConnected && drawHalts(now), Math.min(...ends) - at); // it stops, or a minute passes, with no snapshot
+		const due = Math.min(...(fault && u ? [u] : free).map((x) => (x.rest?.why !== "stopped" ? Infinity : fault ? restTurns(x.rest, at) : nextMinute(x.rest.end!, at))));
+		if (due < Infinity) turn = setTimeout(() => on && tail.isConnected && (drawStop(now), drawHalts(now)), due - at); // it stops, or a minute passes, with no snapshot
 		(turn as unknown as { unref?(): void } | undefined)?.unref?.();
 		const sig = JSON.stringify(cards.map(({ said, x, ...rest }) => [said.id, said.say(""), x.name, rest]));
 		if (sig === shown) return minutes.forEach((write) => write()); // the button he is on stays

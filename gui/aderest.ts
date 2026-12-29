@@ -96,7 +96,7 @@ export function mountRest({ post, now = Date.now }: RestDeps) {
 
 	/** One that stopped: since when, and the button that asks this very one to go on. `kid`: it is under the agent of the sheet. */
 	function stop(u: At, kid: boolean, at: number): Element[] {
-		const { id, waits, timed, label, say } = stopOf(u, kid, at), note = notes.get(id), go = h("button", { type: "button", class: "ade-act", "data-rest": id }, label);
+		const { id, waits, timed, label, say } = stopOf(u, kid, at), note = waits ? "" : notes.get(id), go = h("button", { type: "button", class: "ade-act", "data-rest": id }, label);
 		go.disabled = waits || !state!.live;
 		go.onclick = () => void (go.disabled || goOn(post(u.key), id, notes, draw, now));
 		const more = timed ? elapsed(say, at - u.rest!.end!) : say("");
