@@ -1,5 +1,5 @@
 /**
- * Time Traveling Stream Rules (TTSR), ported from oh-my-pi via pi-anchorloop and weihung-basic-agent.
+ * Time Traveling Stream Rules (TTSR), ported from oh-my-pi. See LICENSE for attribution.
  * The pi extension and the installed package's Node entry for lesson audits share this parser and matcher.
  *
  * - A match in streamed assistant text (or thinking, when scoped) aborts the response, drops

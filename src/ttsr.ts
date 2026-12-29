@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { discoverRules, type LayerView } from "./ttsr-load.ts";
 import { interrupts, render, type Rule, type Source, toolDigest, TtsrManager } from "./ttsr-rules.ts";
 
-// These names belong to the session file, including sessions written by basic and pi-anchorloop.
+// These names belong to the session file. Older TTSR installations wrote them too.
 const ENTRY_TYPE = "ttsr_injection";
 const MESSAGE_TYPE = "ttsr-injection";
 
