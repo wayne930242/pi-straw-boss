@@ -33,17 +33,17 @@ function spend(stateDir: string, r: Rule, u: Use, key: string, now: number): boo
 const usable = (r: Rule, act: Act, at: ActAt) => (at.key === undefined ? [] : (r.uses ?? []).filter((u) => u.session === at.sessions?.[0] && at.now - u.at < USE_MS && !(act === "ticket.create" && r.except?.[u.exception - 1]?.urgent)));
 
 /** The refusal, which names the way out. */
-export function stopText(r: Rule, child = false): string {
+export function stopText(r: Rule, who: "main" | "child" | "unnamed" = "main"): string {
 	const where = namesOf(r.scope), ex = exceptions(r);
 	const asked = r.about ? `He was asked 「${r.about}」 and said 「${r.quote}」.` : `He said 「${r.quote}」.`;
-	const out = child ? "Report it to your main: only a main declares an exception." : `${ex ? `If one applies: boss_rule {"action":"except","id":"${r.id}","exception":<number>,"for":"<title>","why":"<why it is one>"}, then call again. Else k` : "K"}eep it on your todo list.`;
+	const out = who === "child" ? "Report it to your main: only a main declares an exception." : who === "unnamed" ? "It waits for the end of the rule: only an urgent priority passes here, or his own word." : `${ex ? `If one applies: boss_rule {"action":"except","id":"${r.id}","exception":<number>,"for":"<title>","why":"<why it is one>"}, then call again. Else k` : "K"}eep it on your todo list.`;
 	return `sb: the boss's rule ${r.id} 「${r.means}」 stops ${actWords(r.acts)}${where ? ` in ${where}` : ""} since ${stamp(r.since)}, until ${r.end.at !== undefined ? `${stamp(r.end.at)} or ` : ""}he lifts it. ${asked}${ex ? ` Exceptions: ${ex}.` : ""} ${out}`;
 }
 /** Why the act may not happen, or none. */
 export function ruleStop(stateDir: string, act: Act, at: ActAt): string | undefined {
 	const stops = readRules(stateDir).file.rules.filter((r) => r.effect === "stop" && r.acts?.includes(act) && inForce(r, at.now) && fits(stateDir, r.scope, at) && !(at.urgent && r.except?.some((e) => e.urgent)));
 	const closed = stops.find((r) => !usable(r, act, at).length) ?? stops.find((r) => !usable(r, act, at).some((u) => spend(stateDir, r, u, `${act} ${at.key}`, at.now)));
-	return closed && stopText(closed, at.role === "child");
+	return closed && stopText(closed, at.role === "child" ? "child" : at.key === undefined ? "unnamed" : "main");
 }
 /** Why a pool item may not be claimed, offered or dispatched now (to `session`, when it is known). `spend`: the claim itself, which uses up a declared exception. */
 export const itemStop = (stateDir: string, it: Item, now: number, session?: string, spend = false): string | undefined => {

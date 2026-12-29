@@ -46,27 +46,27 @@ export function registerRules({ pi, cfg, guiDir, role, tell }: Kit, d: { child?:
 		}
 		return undefined;
 	});
-	// The present list, when it is not the one this session holds. The branch says what it holds, so a reload tells it nothing twice and a compaction tells it again.
-	let sent: string | undefined;
+	// The present list, when it is not the one this session holds. The transcript says what it holds, so a reload tells it nothing twice and a compaction tells it again; it is read once a run, not at every tool result.
+	let told: string | undefined;
 	const due = (ctx: ExtensionContext) => {
 		if (d.silent?.()) return undefined;
 		readable();
+		told ??= toldIn(ctx.sessionManager.getBranch()) ?? "";
+		if (!told && !readRules(guiDir).file.rules.length) return undefined;
 		const cwd = ctx.cwd ?? cfg.cwd(), place: Place = { projects: [projectOf(cwd), ...(d.repos?.(cwd) ?? []).map(projectOf)], role: roleNow(), sessions: who(ctx) };
-		const text = rulesText(guiDir, place, cfg.now()), sig = text ? createHash("sha256").update(text).digest("hex").slice(0, 16) : "", told = toldIn(ctx.sessionManager.getBranch());
-		return sig === (told ?? "") || sig === sent ? undefined : { customType: RULES_MESSAGE, content: text || NONE, display: false, details: { sig } };
+		const text = rulesText(guiDir, place, cfg.now()), sig = text ? createHash("sha256").update(text).digest("hex").slice(0, 16) : "";
+		if (sig === told) return undefined;
+		told = sig;
+		return { customType: RULES_MESSAGE, content: text || NONE, display: false, details: { sig } };
 	};
 	pi.on("before_agent_start", (_event, ctx) => {
-		sent = undefined;
+		told = undefined;
 		const message = due(ctx);
-		if (!message) return undefined;
-		sent = message.details.sig;
-		return { message };
+		return message && { message };
 	});
 	pi.on("tool_result", (_event, ctx) => {
 		const message = due(ctx);
-		if (!message) return;
-		sent = message.details.sig;
-		pi.sendMessage(message, { deliverAs: "steer" });
+		if (message) pi.sendMessage(message, { deliverAs: "steer" });
 	});
-	for (const event of ["agent_settled", "session_compact", "session_tree", "session_start"] as const) pi.on(event as "agent_settled", () => { sent = undefined; });
+	for (const event of ["session_compact", "session_tree", "session_start"] as const) pi.on(event as "session_compact", () => { told = undefined; });
 }

@@ -7,7 +7,7 @@ import { type Dispatched, newDispatch, withOffer } from "../src/pool/dispatch.ts
 import { runPool } from "../src/pool/cli.ts";
 import { claimItem, poolKey, postItemOnce, readItem, readItems } from "../src/pool/store.ts";
 import { commandActs } from "../src/rules/acts.ts";
-import { NO_RULES, type Rule, rulesText, TEXT_BYTES } from "../src/rules/record.ts";
+import { type Rule, rulesText, TEXT_BYTES } from "../src/rules/record.ts";
 import { ruleStop } from "../src/rules/gate.ts";
 import { changeRules } from "../src/server/ruleops.ts";
 import { dispatchLook, type LookHost } from "../src/server/dispatch.ts";
@@ -146,5 +146,5 @@ test("the text stays under its limit, stops first, and says how many it left out
 	const scoped = fresh({ scope: { tickets: ["MP-7"], roles: ["main"] } });
 	const stop = (o: object) => Boolean(ruleStop(scoped, "work.start", { now: 5, ...o }));
 	assert.deepEqual([stop({ role: "main", ticket: "mp-7" }), stop({ role: "main", ticket: "MP-8" }), stop({ role: "main" }), stop({ role: "child", ticket: "MP-7" })], [true, false, false, false]);
-	assert.equal(NO_RULES().rules.length, 0);
+	assert.match(ruleStop(dir, "work.start", { now: 5 })!, /only an urgent priority passes here/, "nobody to declare an exception: no such way out");
 });

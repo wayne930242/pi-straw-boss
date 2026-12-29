@@ -27,7 +27,7 @@ export function promotionWatch(d: PoolWatchDeps, journal: ReturnType<typeof pool
 			}
 			const reason = promotionDue(it, now, bound);
 			if (!reason || (off && !it.promotion?.boss) || journal.marks[mark] !== undefined || sending.has(mark)) continue;
-			if (bound && ruleStop(d.stateDir, "ticket.create", { projects: [project], path: project, role: "main", urgent: claimPriority(it) === 1, now })) continue; // asked after the lift
+			if (bound && !it.promotion?.boss && ruleStop(d.stateDir, "ticket.create", { projects: [project], path: project, role: "main", urgent: claimPriority(it) === 1, now })) continue; // asked after the lift
 			const to = promotionRecipient(it, bound, s => lineageOf(d.stateDir, s, memo).at(-1)!, d.live());
 			if (!to && !bound) continue;
 			const call = { action: "promote", item: it.id, ...(!to && { project }) };
