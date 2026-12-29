@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { actsOf, holds, type RowAct, type Wake } from "./adeacts.ts";
+import { bare } from "./adelimits.ts";
 import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
@@ -86,7 +87,9 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	});
 	// Only a row of the group says how long: elsewhere the time is not shown, and a minute that passes writes nothing there.
 	const untimed = ({ since: _, badge, ...l }: Line): Line => (l.state ? { ...l, say: badge, full: l.full ?? l.say } : l), rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects, ...last].map(untimed);
-	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
+	// The names as ADE shows them, last: the search above reads the whole ones. The tower's own row is named by what it is already (`called`).
+	const short = (l: Line): Line => ((name) => (name === l.name || l.called !== undefined ? l : { ...l, name, called: l.name }))(bare(l.name));
+	return { top: shown.flatMap((e) => e.block.map((l, i) => short(i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows: rows.map(short), known: [...matched.flatMap((e) => e.block), ...rows].map(short) };
 }
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */

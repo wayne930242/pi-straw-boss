@@ -13,6 +13,9 @@ export const DIFF_LINES = 20;
 /** What "try again" sends after an error, as a message of his: the agent reads it, so it is not translated. */
 export const RETRY_TEXT = "請接著做";
 
+/** A name as ADE shows it, without a leading 「main · 」 or 「tower · 」. The session keeps its name; one that would be left empty shows whole. */
+export const bare = (name: string) => name.replace(/^(main|tower) · /, "") || name;
+
 /** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
 export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";
 const NARROW = "(max-width: 640px)";

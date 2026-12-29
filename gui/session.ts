@@ -3,7 +3,7 @@ import type { Chat, Data, Who } from "./chat.ts";
 import { putAway, wakeFoot } from "./adeaway.ts";
 import { drawHead } from "./adehead.ts";
 import { putFacts } from "./adestate.ts";
-import { inAde, RETRY_TEXT } from "./adelimits.ts";
+import { bare, inAde, RETRY_TEXT } from "./adelimits.ts";
 import { sheet } from "./backstack.ts";
 import type { mountTail } from "./adetail.ts";
 import { answerPost, canAnswer, mountAnswer } from "./answer.ts";
@@ -249,7 +249,8 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 				drawHead(head.querySelector<HTMLElement>(".head-id")!, ade() ? scene.net : undefined, u ? { ...u, tower: u.role === "tower" } : put && putFacts(put), { info: () => fullScreen(true), error: toError });
 				// An ally run's comms are a unit the net lists only on its tower's chip (src/net.ts): the history names it by its device, and the page says what it is.
 				const ally = !u && scene.info?.role === "ally", eventRun = !u && scene.info?.role === "run";
-				text(head, "h2 span", ally ? m.ally_run({ device: scene.info?.name ?? "" }) : eventRun ? m.event_run({ id: scene.info?.name ?? "" }) : (u?.name ?? put?.name ?? scene.info?.name ?? ""));
+				const named = u?.name ?? put?.name ?? scene.info?.name ?? "";
+				text(head, "h2 span", ally ? m.ally_run({ device: scene.info?.name ?? "" }) : eventRun ? m.event_run({ id: scene.info?.name ?? "" }) : ade() ? bare(named) : named);
 				const project = (hit && baseTitle(hit.base)) ?? ((ally || eventRun) ? scene.net?.bases.find((b) => b.id === wsOf(scene))?.label : undefined); // ADE's header names it alone: the facts tell the rest
 				text(head, "p", ade() ? (project ?? put?.project ?? "") : [project, hit?.squad && m.squad_label({ label: hit.squad }), u?.service && statusLine(u.service, mk), ally && noun("role_ally"), eventRun && noun("role_run"), u?.duty && roleWord(u.role, u.duty, u.todo?.graph, u.lead, u.command)].filter(Boolean).join(" · "));
 				fillAllies(view.querySelector<HTMLElement>(".comms-allies")!, hit?.base.id ?? wsOf(scene), u?.service);
