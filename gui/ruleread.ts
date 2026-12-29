@@ -6,6 +6,23 @@ import { m } from "./sentences.ts";
 
 // What the page of his rules and preferences (rules.ts) says of one entry: its row in the list and the whole of it. Everything a rule holds comes from the server and goes in as text.
 
+/** An entry as this page draws it. `odd`: its record has something this page does not know, so its words alone stand and nothing can be done to it. */
+export type Entry = RuleView & { odd?: true };
+const has = (x: unknown, shape: Record<string, "string" | "number"> = {}) => typeof x === "object" && x !== null && Object.entries(shape).every(([k, t]) => typeof (x as Record<string, unknown>)[k] === t);
+const texts = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === "string");
+const text = (x: unknown) => (typeof x === "string" ? x : "");
+export function entryOf(raw: unknown, i = 0): Entry {
+	const r = (raw ?? {}) as RuleView;
+	if (has(r, { id: "string", rev: "number", quote: "string", means: "string", since: "number" }) && /^(rule|preference)$/.test(r.kind) && /^(stop|note|allow)$/.test(r.effect) && /^(in-force|expired|met|lifted|replaced|undone)$/.test(r.state)
+		&& has(r.scope, { words: "string" }) && [r.scope.keys, r.except, r.stops, r.may].every(texts) && has(r.by, { name: "string" }) && has(r.said, { at: "number", name: "string" }) && (!r.ended || has(r.ended, { at: "number" }))
+		&& has(r.end) && ("word" in r.end || has(r.end, { at: "number" }) || has(r.end, { link: "string", label: "string" })) && [r.uses?.declared, r.uses?.checked].every((u) => Array.isArray(u) && u.every((x) => has(x, { at: "number", name: "string", except: "string", what: "string" })))) return r;
+	return { id: text(r.id) || `?${i}`, rev: 0, kind: "rule", effect: "note", quote: text(r.quote), means: text(r.means) || text(r.quote) || m.ru_odd(), scope: { keys: [], words: "" }, except: [], since: 0, end: { word: true }, state: "in-force", by: { name: "" }, said: { at: 0, name: "" }, stops: [], uses: { declared: [], checked: [] }, may: [], ...(r.unseen && { unseen: true }), odd: true };
+}
+export function viewOf(body: Record<string, unknown>): RulesView {
+	const all = (x: unknown) => (Array.isArray(x) ? x : []);
+	return { ...(body as unknown as RulesView), rules: all(body.rules).map(entryOf), scopes: all(body.scopes), stoppable: all(body.stoppable), oldSessions: all(body.oldSessions) };
+}
+
 const two = (n: number) => String(n).padStart(2, "0");
 export const clock = (at: number) => ((d) => `${two(d.getHours())}:${two(d.getMinutes())}`)(new Date(at));
 export const dayOf = (at: number, now: number) => ((d) => `${d.getFullYear() === new Date(now).getFullYear() ? "" : `${d.getFullYear()}/`}${d.getMonth() + 1}/${d.getDate()}`)(new Date(at));
@@ -41,8 +58,9 @@ function endedWords(r: RuleView, just?: Ending) {
 const endedPart = (r: RuleView, now: number, just?: Ending): Kid[] => [just && just !== "undo" && icon("done"), endedWords(r, just), h("time", null, when(r.ended?.at ?? r.changed?.at ?? r.since, now))];
 
 /** What a row says. The whole of the text is in the entry; here it takes two lines at most (rules.css). */
-export function rowParts(r: RuleView, now: number, just?: Ending): Kid[] {
+export function rowParts(r: Entry, now: number, just?: Ending): Kid[] {
 	const line = (...kids: Kid[]) => hc("span", "ru-line", ...kids), over = !live(r) || just;
+	if (r.odd) return [hc("span", "ru-means", r.means), mark(r), line(m.ru_odd())];
 	return [
 		hc("span", "ru-means", r.means), mark(r),
 		over ? line(...endedPart(r, now, just)) : r.kind === "rule" ? line(tag(r), hc("span", "ru-end", ...endPart(r, now)), hc("span", "ru-where", scopeWords(r))) : r.scope.words ? line(m.ru_only({ scope: r.scope.words })) : null,
@@ -67,11 +85,13 @@ function outcome(r: RuleView, v: RulesView, just: Ending) {
 	return hc("div", "ru-card", para("", now), r.may.includes("restore") && para("ru-dim", back));
 }
 /** The whole of an entry, in the order he reads it: what it means, what he said, what it does. `acts` stands under the title on a wide window. */
-export function readRule(r: RuleView, v: RulesView, now: number, { just, acts, note }: { just?: Ending; acts?: Kid; note?: Kid }): Kid[] {
+export function readRule(r: Entry, v: RulesView, now: number, { just, acts, note }: { just?: Ending; acts?: Kid; note?: Kid }): Kid[] {
 	const pref = r.kind === "preference", over = !live(r), uses: [RuleUse, boolean][] = [...r.uses.declared.map((u): [RuleUse, boolean] => [u, false]), ...r.uses.checked.map((u): [RuleUse, boolean] => [u, true])].sort(([a], [b]) => a.at - b.at);
 	const said = (at: number, words: string) => hc("p", "ru-when", h("time", null, when(at, now)), words), quote = (text: string) => hc("blockquote", "ru-quote", text);
+	const top = hc("div", "ru-top", mark(r), h("h2", { tabindex: "-1", "data-focus": "title" }, r.means));
+	if (r.odd) return [top, note, para("ru-dim", m.ru_odd_more()), r.quote && quote(r.quote)];
 	return [
-		hc("div", "ru-top", mark(r), h("h2", { tabindex: "-1", "data-focus": "title" }, r.means)),
+		top,
 		hc("p", "ru-line", ...(over ? endedPart(r, now, just) : pref ? [m.ru_pref()] : [tag(r), h("span", null, sinceWords(r.since, now))])),
 		acts, note, over && just && outcome(r, v, just),
 		said(r.said.at, r.by.him && !r.about ? m.ru_wrote() : r.about ? m.ru_asked({ who: r.said.name }) : m.ru_told({ who: r.said.name })),

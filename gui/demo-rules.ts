@@ -39,7 +39,7 @@ export function demoRulesView(state: RulesState, now: number): RulesView {
 		entry("R14", 6 * DAY, said("結帳頁先做，其他工作往後排", "The checkout page comes first, everything else later"), said("下禮拜就要給客戶看結帳頁", "The customer sees the checkout page next week"), { scope: { keys: ["web"], words: "Web Shop" }, end: { link: "checkout", label: said("結帳頁完成", "the checkout page is done") } }),
 		entry("R13", 6 * DAY + 8 * HOUR, said("月底報表提前做完", "Finish the month-end report early"), said("能比原訂快多少就快多少", "As much sooner as you can"), { scope: { keys: ["orchard"], words: "Orchard" }, end: { at: midnight(now, 3) } }),
 		entry("R9", 11 * DAY, said("審查沒問題的分支可以直接合併", "Branches with a clean review may be merged"), said("都按照建議做", "Do as you recommend"), {
-			effect: "allow", scope: { keys: [], words: said("所有專案", "Every project") }, about: said("審查沒有嚴重問題的分支，要直接合併，還是等你挑？", "Merge branches whose review found nothing serious, or wait for you to pick?"),
+			effect: "allow", scope: { keys: [], words: said("所有專案", "All projects") }, about: said("審查沒有嚴重問題的分支，要直接合併，還是等你挑？", "Merge branches whose review found nothing serious, or wait for you to pick?"),
 		}),
 		pref("R17", 3 * HOUR, said("狀態顯示越簡潔越好", "Keep status lines as short as possible"), said("狀態可以再簡潔一點", "The status could be shorter"), { scope: { keys: ["canal"], words: "Canal Site" }, by: { name: site } }),
 		pref("R3", 16 * DAY, said("要我決定的事，當下就問我", "Ask me at once what I have to decide"), said("要我決定就直接問我", "If I have to decide, just ask me"), { by: { name: site } }),
@@ -68,12 +68,12 @@ export function rulesServer(state: RulesState, now: () => number, changed: (coun
 	let first: number | undefined, trick = state === "changed" || state === "lost";
 	const ok = (rule?: RuleView): Reply => (changed(countOf(view)), { status: 200, body: rule ? { rule } : {} }), touched = (r: RuleView) => Object.assign(r, { rev: r.rev + 1, changed: { at: now(), how: "page" } }) && view.rev++;
 	const live = (r: RuleView) => r.state === "in-force", shares = (a: string[], b: string[]) => a.some((x) => b.includes(x));
-	const words = (keys: string[]) => labels(keys) || said("所有專案", "Every project");
+	const words = (keys: string[]) => labels(keys) || said("所有專案", "All projects");
 	/** The entry was changed elsewhere, by his words to an agent. */
 	function elsewhere(r: RuleView) {
 		touched(r);
 		r.means = said("急件以外都先不開新票", "Open no new tickets but urgent ones");
-		r.changed = { at: now(), how: "said", words: said("急件還是要開", "Urgent ones should still be opened") };
+		r.changed = { at: now(), how: "said", name: r.by.name, words: said("急件還是要開", "Urgent ones should still be opened") };
 		return { status: 409, body: { rule: r, changed: r.changed } };
 	}
 	function act(r: RuleView, what: string, body: Record<string, unknown>): Reply {
@@ -94,9 +94,9 @@ export function rulesServer(state: RulesState, now: () => number, changed: (coun
 		}
 		return ok(r);
 	}
-	function add({ kind, means, scope, acts, end }: RuleAdd): Reply {
+	function add({ kind, means, scope, acts, except, end }: RuleAdd): Reply {
 		const at = now(), id = `R${Math.max(16, ...view.rules.map((r) => Number(r.id.slice(1)))) + 1}`;
-		const rule: RuleView = { id, rev: 1, kind, effect: acts.length ? "stop" : "note", quote: means, means, scope: { keys: scope, words: kind === "preference" && !scope.length ? "" : words(scope) }, except: [], since: at, end: end as RuleEnd, state: "in-force", by: { name: "", him: true }, said: { at, name: "" }, stops: acts, uses: { declared: [], checked: [] }, may: ["lift", "edit"] };
+		const rule: RuleView = { id, rev: 1, kind, effect: acts.length ? "stop" : "note", quote: means, means, scope: { keys: scope, words: kind === "preference" && !scope.length ? "" : words(scope) }, except, since: at, end: end as RuleEnd, state: "in-force", by: { name: "", him: true }, said: { at, name: "" }, stops: acts, uses: { declared: [], checked: [] }, may: ["lift", "edit"] };
 		view.rules.push(rule);
 		view.rev++;
 		return ok(rule);

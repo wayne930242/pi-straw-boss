@@ -69,7 +69,7 @@ async function world(t: TestContext, { state = "list", width = "wide", open = tr
 		await tick();
 	};
 	/** A second press at once: on the button that stands last at the foot by then, or on the one that has the focus. */
-	const again = async (where: "foot" | "focus" = "foot") => { const b = where === "foot" ? part(".ru-foot").children.at(-1)! : (page.focused as El); if (b.tagName.toLowerCase() === "button") (b.focus(), b.click()); await tick(); };
+	const again = async (where: "foot" | "focus" = "foot") => { const b = where === "foot" ? part(".ru-foot").children.at(-1) : (page.focused as El); if (b?.tagName.toLowerCase() === "button") (b.focus(), b.click()); await tick(); };
 	const row = (id: string) => part(`[data-rule="${id}"]`), read = async (id: string) => { row(id).click(); await tick(); };
 	const opened = async () => { part(".ade-rule").click(); await tick(); };
 	if (open) await opened();
@@ -580,7 +580,7 @@ test("自己加一條 sends the line, the projects, the ticked acts and the end;
 	line(w).type("No deploys today");
 	w.pick("act:deploy");
 	await w.press(m.ru_add_go());
-	assert.deepEqual(w.acts(), [{ path: "rules", body: { kind: "rule", means: "No deploys today", scope: [], acts: ["deploy"], end: { word: true } } }]);
+	assert.deepEqual(w.acts(), [{ path: "rules", body: { kind: "rule", means: "No deploys today", scope: [], acts: ["deploy"], except: [], end: { word: true } } }]);
 	assert.deepEqual(w.all(".ru-row").map((x) => x.dataset.rule), ["R17", ...before].map((id, i) => (i ? id : w.server.view.rules.at(-1)!.id)));
 	assert.equal(kept.size, 0);
 });
@@ -593,7 +593,172 @@ test("a preference of his own takes no end and no acts", async (t) => {
 	assert.equal(w.all('[data-focus="act:deploy"]').length, 0);
 	assert.equal(w.all('[data-focus="end"]').length, 0);
 	await w.press(m.ru_add_go());
-	assert.deepEqual(w.acts()[0]!.body, { kind: "preference", means: "Short answers", scope: [], acts: [], end: { word: true } });
+	assert.deepEqual(w.acts()[0]!.body, { kind: "preference", means: "Short answers", scope: [], acts: [], except: [], end: { word: true } });
+});
+
+test("a new rule can take exceptions, and a preference none", async (t) => {
+	const w = await world(t);
+	await w.press(m.ru_add());
+	line(w).type("No deploys today");
+	await w.press(m.ru_except_add());
+	w.part(".ru-ex input").type(" A security hole ");
+	await w.press(m.ru_except_add());
+	await w.press(m.ru_add_go());
+	assert.deepEqual([w.acts()[0]!.body!.except, w.server.view.rules.at(-1)!.except], [["A security hole"], ["A security hole"]]);
+	await w.press(m.ru_add());
+	await w.press(m.ru_except_add());
+	w.pick("kind:preference");
+	assert.equal(w.all(".ru-ex, .ru-plus").length, 0);
+	line(w).type("Short answers");
+	await w.press(m.ru_add_go());
+	assert.deepEqual(w.acts()[1]!.body!.except, []);
+});
+test("the card of a clash names the agent he told", async (t) => {
+	const w = await world(t, { state: "changed" });
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	await w.press(m.ru_save());
+	assert.ok(w.rule("R12").changed!.name);
+	assert.match(w.text(".ru-ask"), says(w.rule("R12").changed!.name!));
+});
+test("a scope no project can say is a choice of its own; 所有專案 can still be picked, and the other picked again", async (t) => {
+	const w = await world(t);
+	w.rule("R14").scope = { keys: [], words: "ticket MP-7139" };
+	await w.later(10_000);
+	await w.read("R14");
+	await w.press(m.ru_edit());
+	const ticked = () => w.all('input[name="scope"]').filter((x) => (x as unknown as { checked: boolean }).checked).map((x) => x.dataset.focus);
+	w.part('[data-focus="scope"]').click();
+	assert.deepEqual(ticked(), ["scope:="]);
+	assert.match(w.part('[data-focus="scope:="]').parent!.textContent, says("ticket MP-7139"));
+	w.pick("scope:web");
+	assert.deepEqual(ticked(), ["scope:web"]);
+	w.pick("scope:=");
+	assert.deepEqual([ticked(), w.text('[data-focus="scope"]')], [["scope:="], "ticket MP-7139"]);
+	w.pick("scope:");
+	await w.press(m.ru_save());
+	assert.deepEqual(w.acts()[0]!.body, { rev: 1, scope: [] });
+});
+test("a day that is over is not sent, and the focus goes to what is wrong", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	w.part('[data-focus="end"]').click();
+	w.pick("end:day");
+	const day = () => w.part('[data-focus="day"]');
+	day().value = "2026-12-28";
+	day().bubble("change");
+	w.part('[data-focus="end"]').click();
+	await w.press(m.ru_save());
+	assert.deepEqual([w.text(".ru-note"), w.acts().length, page.focused!.getAttribute("data-focus")], [m.ru_day_over(), 0, "day"]);
+});
+test("Enter in an exception saves nothing", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	await w.press(m.ru_except_add());
+	const box = w.part(".ru-ex input").type("Mine");
+	(box ?? w.part(".ru-ex input")).bubble("keydown", { key: "Enter", preventDefault() {} });
+	await tick();
+	assert.deepEqual([w.acts().length, w.all(".ru-form").length], [0, 1]);
+});
+test("a press on another row saves nothing, and what he wrote is there when he comes back", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	await w.read("R14");
+	assert.deepEqual([w.acts().length, w.all(".ru-form").length], [0, 0]);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	assert.equal(line(w).value, "Mine");
+});
+test("what he kept is not saved over a newer entry: he is asked", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	await w.press(m.tb_back());
+	Object.assign(w.rule("R12"), { rev: 5, means: "Theirs" });
+	w.server.view.rev++;
+	await w.opened();
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	await w.press(m.ru_save());
+	assert.deepEqual([w.rule("R12").means, w.all(".ru-ask").length], ["Theirs", 1]);
+});
+test("a turned phone keeps the form and what is in it", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	for (const to of ["wide", "compact", "phone"] as const) {
+		w.turn(to);
+		assert.equal(line(w).value, "Mine", to);
+	}
+});
+
+// ---------- each act, once ----------
+const ACT = { lift: ["R12", m.ru_lift, m.ru_lifted], undo: ["R12", m.ru_unsay, m.ru_undone], restore: ["R10", m.ru_restore, undefined], delete: ["R10", m.ru_purge, m.ru_deleted] } as const;
+for (const what of ["lift", "undo", "restore", "delete"] as const) test(`${what}: pressed twice or held it is sent once; lost or a 5xx it claims nothing`, async (t) => {
+	const [id, words, done] = ACT[what], start = async (w: Awaited<ReturnType<typeof world>>) => {
+		if (id === "R10") w.part(".ru-turn").click();
+		await w.read(id);
+		await w.press(words());
+		if (what === "delete") await w.press(m.ru_purge_yes());
+	};
+	const w = await world(t, { width: "phone" });
+	await start(w);
+	await w.again();
+	await w.again("focus");
+	assert.deepEqual(w.acts().map((c) => c.path), [`rules/${id}/${what}`]);
+	for (const reply of [null, { status: 502, body: { rule: { id: "R1" } } }] as (Reply | null)[]) await t.test(reply ? "a 5xx" : "lost", async (t) => {
+		const w = await world(t);
+		w.it.reply = (c) => (c.body ? reply : undefined);
+		await start(w);
+		w.it.reply = undefined;
+		await w.later(10_000);
+		assert.equal(w.text(".ru-note"), m.ru_not_done());
+		if (done) assert.doesNotMatch(w.text(".ru-read .ru-line"), says(done()));
+		else assert.match(w.text(".ru-read .ru-line"), says(m.ru_was_lifted()));
+	});
+});
+test("a 5xx is no refusal: it may have arrived", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	w.it.reply = () => ({ status: 503, body: { reason: "raw" } });
+	await w.press(m.ru_lift());
+	assert.equal(w.text(".ru-read .ru-note"), m.ru_no_reply());
+});
+
+// ---------- a record this page cannot read ----------
+test("an entry with something missing or unknown is a plain row with its words and no act; the others and the reading go on", async (t) => {
+	const w = await world(t), full = (over: object) => ({ ...structuredClone(w.rule("R12")), unseen: undefined, ...over });
+	w.server.view.rules.push(...([
+		{ id: "R90" }, full({ id: "R91", means: "Odd effect", effect: "melt" }), full({ id: "R92", means: "Odd state", state: "asleep" }), full({ id: "R93", means: "No scope", scope: undefined }), full({ id: "R94", means: "No uses", uses: undefined }),
+		full({ id: "R95", means: "Exceptions as objects", except: [{ text: "x" }] }), full({ id: "R96", means: "No end", end: undefined }), full({ id: "R97", means: "No said", said: undefined }), full({ id: "R98", means: "No may", may: undefined }), full({ id: "R99", means: 7, quote: "Only the quote" }), null,
+	] as never[]));
+	for (const part of ["scopes", "stoppable", "oldSessions"] as const) delete (w.server.view as Partial<RulesView>)[part];
+	w.server.view.rev++;
+	await w.later(10_000);
+	await w.press(m.ru_held({ n: 11 }));
+	for (const [id, means] of [["R91", "Odd effect"], ["R92", "Odd state"], ["R93", "No scope"], ["R94", "No uses"], ["R95", "Exceptions as objects"], ["R96", "No end"], ["R97", "No said"], ["R98", "No may"], ["R99", "Only the quote"]] as const) {
+		assert.match(w.row(id).textContent, says(means));
+		assert.match(w.row(id).textContent, says(m.ru_odd()));
+		await w.read(id);
+		assert.equal(w.text(".ru-top h2"), means);
+		assert.match(w.text(".ru-read"), says(m.ru_odd_more()));
+		assert.equal(w.part(".ru-read").querySelectorAll(".ru-btn").filter((b) => !hiddenIn(b)).length, 0, id);
+	}
+	await w.read("R90");
+	assert.match(w.text(".ru-read"), says(m.ru_odd_more()));
+	await w.read("R12");
+	await w.press(m.ru_lift());
+	assert.equal(w.rule("R12").state, "lifted");
+	const reads = w.calls.length;
+	await w.later(10_000);
+	assert.ok(w.calls.length > reads);
 });
 
 // ---------- no answer, nothing there, an older sb ----------
@@ -672,6 +837,49 @@ test("seen is told as he leaves, for the rev he was shown and not for one still 
 	await w.press(m.tb_back());
 	assert.equal(w.acts().length, 1);
 });
+test("after 又多了 n 條 the mark goes up to what he was shown then", async (t) => {
+	const w = await world(t);
+	w.server.view.rules.push({ ...structuredClone(w.rule("R12")), id: "R20", since: at.now, unseen: true });
+	w.server.view.rev = 50;
+	await w.later(10_000);
+	await w.press(m.ru_held({ n: 1 }));
+	await w.press(m.tb_back());
+	assert.deepEqual(w.acts(), [{ path: "rules/seen", body: { rev: 50 } }]);
+});
+test("no row moves for what comes in: the button stands under the rows, and a card on top is made up for in a list he has scrolled", async (t) => {
+	const w = await world(t), make = document.createElement;
+	t.after(() => void (document.createElement = make));
+	document.createElement = ((tag: string) => {
+		const el = make.call(document, tag) as unknown as El;
+		return Object.defineProperty(el, "offsetTop", { get: () => (el.classList.contains("ru-group") && el.parent?.children[0]?.classList.contains("ru-card") ? 120 : 0) });
+	}) as never;
+	w.server.view.rules.push({ ...structuredClone(w.rule("R12")), id: "R20", since: at.now, unseen: true });
+	w.server.view.rev = 50;
+	const list = w.part(".ru-list");
+	list.scrollTop = 200;
+	await w.later(10_000);
+	assert.equal(list.children.at(-1)!.textContent, m.ru_held({ n: 1 }));
+	assert.equal(list.scrollTop, 200);
+	w.it.reply = () => null;
+	await w.later(10_000);
+	assert.ok(list.children[0]!.classList.contains("ru-card"));
+	assert.equal(list.scrollTop, 320);
+	w.it.reply = undefined;
+	await w.later(10_000);
+	assert.equal(list.scrollTop, 200);
+	list.scrollTop = 0;
+	w.it.reply = () => null;
+	await w.later(10_000);
+	assert.equal(list.scrollTop, 0, "at the top the card is seen");
+});
+test("on a phone the list stands where he left it, after 全部 and after 取消", async (t) => {
+	const w = await world(t, { width: "phone" }), list = w.part(".ru-list");
+	for (const leave of [async () => { await w.read("R12"); list.scrollTop = 0; await w.press(m.ru_all()); }, async () => { await w.press(m.ru_add()); list.scrollTop = 0; await w.press(m.cancel()); }]) {
+		list.scrollTop = 150;
+		await leave();
+		assert.equal(list.scrollTop, 150);
+	}
+});
 test("a read that changes nothing draws nothing: the focus and the place in the list stay", async (t) => {
 	const w = await world(t);
 	await w.read("R12");
@@ -730,6 +938,32 @@ test("on a phone Back goes up one level a time, and a form with his words is put
 	assert.deepEqual([w.all(".ru-page").length, h.sheets()], [0, 0]);
 	assert.equal(w.all(".psheet-veil").length, veils);
 });
+test("on a phone × gives the focus back to 更多", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.press(m.close());
+	assert.equal(page.focused!.getAttribute("data-act"), "more");
+});
+test("a page he put aside asks nothing until it is back; the veil over a form with his words saves nothing", async (t) => {
+	const h = fakeHistory(popped);
+	t.after(() => void delete (globalThis as { history?: unknown }).history);
+	const w = await world(t, { width: "phone" });
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	const veil = w.part(".ru-page").nextElementSibling!;
+	veil.bubble("pointerdown");
+	veil.click();
+	await rest();
+	assert.ok(w.part(".ru-page").hasAttribute("data-aside"));
+	const asked = w.calls.length;
+	await w.later(10_000);
+	await w.later(10_000);
+	assert.equal(w.calls.length, asked);
+	assert.ok(fold(w.part(".ru-page") as never, false));
+	await rest();
+	assert.deepEqual([w.calls.length > asked, w.acts().length, line(w).value], [true, 0, "Mine"]);
+	assert.ok(h);
+});
 test("規定和偏好 in 更多 brings a form he put aside back over the page, with 更多 shut", async (t) => {
 	const h = fakeHistory(popped);
 	t.after(() => void delete (globalThis as { history?: unknown }).history);
@@ -760,6 +994,9 @@ test("under 840 px one column shows, with 全部 to go back; turned wide, both d
 });
 
 // ---------- the look, the demo ----------
+test("更多 is not lit by a page he put aside", () => {
+	assert.match(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), /\.ade-sheet:not\(\[hidden\], \.ade-pop, \[data-aside\]\)/);
+});
 test("its sheet draws nothing outside ADE, and takes the brush by name with a plain ground where a theme has none", () => {
 	const css = readFileSync(new URL("../gui/rules.css", import.meta.url), "utf8");
 	assert.match(css, /html:not\(\[data-mode="ade"\]\) \.ru-page \{ display: none; \}/);

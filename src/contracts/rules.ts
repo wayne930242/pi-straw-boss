@@ -6,12 +6,12 @@ export type RuleState = "in-force" | "expired" | "met" | "lifted" | "replaced" |
 export type RuleAct = "lift" | "undo" | "restore" | "edit" | "delete";
 /** When it ends by itself: at a time, once something is done (`label` says what), or not before he says so. */
 export type RuleEnd = { at: number } | { link: string; label: string; state?: string } | { word: true };
-/** `keys` are of `RulesView.scopes`, none for every project; `words` is all of it in his language, with what no key can say (a folder, a ticket, a role). */
+/** `keys` are of `RulesView.scopes`, none for every project (then `words` is empty or says just that); `words` is all of it in his language, with what no key can say (a folder, a ticket, a role). */
 export interface RuleScope { keys: string[]; words: string }
 /** An exception that was used: which one, for what, and why. */
 export interface RuleUse { at: number; name: string; except: string; what: string; why?: string }
-/** `how`: on the page here or on a phone, by a command he typed, by his words that an agent recorded (`words`), or by sb itself (its end came). */
-export interface RuleChange { at: number; how: "page" | "phone" | "command" | "said" | "sb"; words?: string }
+/** `how`: on the page here or on a phone, by a command he typed, by his words that an agent recorded (`words`; `name`: that agent), or by sb itself (its end came). */
+export interface RuleChange { at: number; how: "page" | "phone" | "command" | "said" | "sb"; words?: string; name?: string }
 export interface RuleView {
 	id: string; rev: number;
 	kind: "rule" | "preference"; effect: RuleEffect;
@@ -50,4 +50,4 @@ export interface RulesView {
 export interface RulesCount { rev: number; inForce: number; unseen: number }
 /** What `edit` changes; a field left out stays. `except` is the whole list: a text that was there keeps the check it had. */
 export interface RuleEdit { means?: string; scope?: string[]; except?: string[]; end?: RuleEnd }
-export interface RuleAdd { kind: "rule" | "preference"; means: string; scope: string[]; acts: string[]; end: RuleEnd }
+export interface RuleAdd { kind: "rule" | "preference"; means: string; scope: string[]; acts: string[]; except: string[]; end: RuleEnd }

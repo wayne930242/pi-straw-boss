@@ -47,7 +47,7 @@ html[data-mode="ade"] .ru-page .ru-new::before { animation: none !important; } /
 .ru-turn > span::before, .ru-select::after, .ru-up::before { content: ""; flex: none; display: inline-block; width: 6px; height: 10px; margin: 0 8px 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
 .ru-turn[aria-expanded="true"] > span::before { transform: rotate(90deg); }
 .ru-past::before { content: none; }
-.ru-page .ru-held { width: calc(100% - 24px); margin: 0 12px 8px; }
+.ru-page .ru-held { position: sticky; bottom: 0; width: calc(100% - 24px); margin: 0 12px 8px; background: var(--ade-open); }
 
 /* What he reads, in the order he reads it. */
 .ru-read > * + * { margin-top: 14px; }

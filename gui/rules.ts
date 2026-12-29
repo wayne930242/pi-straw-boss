@@ -6,7 +6,7 @@ import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { type Answer, get, post } from "./post.ts";
 import { fold, psheet } from "./psheet.ts";
 import { type Form, leftOf, letGo, mountForm } from "./ruleform.ts";
-import { clock, type Ending, listed, live, readRule, rowParts } from "./ruleread.ts";
+import { clock, type Ending, type Entry, entryOf, listed, live, readRule, rowParts, viewOf } from "./ruleread.ts";
 import { m } from "./sentences.ts";
 
 // 規定和偏好 in ADE (docs/specs/2026-12-24-ade.md §4, "Rules and preferences"; the reply and the acts: src/contracts/rules.ts): his standing words, each with what it does, to see, change, end and bring back. A chunk of its own with rules.css, loaded when
@@ -36,7 +36,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	/** An act whose answer never came, by what tells that it was done. */
 	let lost: { id?: string; done(v: RulesView): boolean; then(): void } | undefined;
 	/** What he ended on this page, and each entry as it was last seen: one whose record is gone keeps its row until he leaves. */
-	const just = new Map<string, Ending>(), seen = new Map<string, RuleView>();
+	const just = new Map<string, Ending>(), seen = new Map<string, Entry>();
 	let note: Note | undefined, reloaded: string | undefined, timer: ReturnType<typeof setTimeout> | undefined, asking = 0, listTop = 0;
 
 	const head = h("header", null), list = hc("div", "ru-list"), pane = hc("div", "ru-read"), foot = hc("div", "ru-foot");
@@ -74,7 +74,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		clearTimeout(timer);
 		const mine = ++asking, answer = await ask("rules").catch(() => undefined);
 		if (closed || mine !== asking) return;
-		const next = answer?.ok && Array.isArray(answer.body.rules) ? (answer.body as unknown as RulesView) : undefined, was = failed, start = !view;
+		const next = answer?.ok && Array.isArray(answer.body.rules) ? viewOf(answer.body) : undefined, was = failed, start = !view;
 		if (next) {
 			const same = JSON.stringify(next) === JSON.stringify(view), told = lost && !busy;
 			failed = undefined;
@@ -90,7 +90,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	}
 	const watch = () => {
 		clearTimeout(timer);
-		if (!closed) timer = setTimeout(() => (document.hidden || busy ? watch() : void refresh()), POLL);
+		if (!closed) timer = setTimeout(() => (document.hidden || busy || el.hasAttribute("data-aside") ? watch() : void refresh()), POLL);
 	};
 	/** sb answers again: whether the act whose answer was lost has been done. */
 	function settle(v: RulesView) {
@@ -100,7 +100,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	}
 	const absorb = (r: unknown) => {
 		if (!r || !view) return;
-		const next = r as RuleView, known = there(next.id);
+		const next = entryOf(r), known = there(next.id);
 		view = { ...view, rules: known ? view.rules.map((x) => (x.id === next.id ? next : x)) : [...view.rules, next] };
 		seen.set(next.id, next);
 	};
@@ -132,7 +132,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 			note = { id: of, alert: true, text: other ? m.ru_clash({ id: other.id, means: other.means }) : m.ru_clash_some(), ...(other && { act: [m.ru_clash_see(), () => show(other.id)] }) };
 		} else if (a.status === 409 && rule) {
 			absorb(rule);
-			o.stale ? o.stale(rule, changed) : (note = { id: of, text: m.ru_moved(), alert: true });
+			o.stale ? o.stale(entryOf(rule), changed) : (note = { id: of, text: m.ru_moved(), alert: true });
 		} else {
 			const reason = typeof a.body.reason === "string" ? a.body.reason : "";
 			note = { id: of, alert: true, text: a.status === 403 ? m.ru_not_here() : a.status === 404 ? m.ru_gone() : m.ru_refused(), ...(a.status !== 403 && a.status !== 404 && reason && { more: `${m.ade_raw()} · ${reason}` }) };
@@ -182,7 +182,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		const mine = form;
 		if (!mine || busy || failed) return;
 		const wrong = mine.wrong(), id = mine.id;
-		if (wrong) return (note = { text: wrong, alert: true }), draw("means"), formNote.scrollIntoView({ block: "nearest" });
+		if (wrong) return (note = { text: wrong[0], alert: true }), draw(wrong[1]), formNote.scrollIntoView({ block: "nearest" });
 		const line = mine.line(), sent = mine.mark(), had = new Set(view!.rules.map((r) => r.id)), body = mine.body() as unknown as Record<string, unknown>, end = () => (mine.drop(), form === mine && (form = undefined));
 		if (id !== undefined && Object.keys(body).length === 1) return end(), draw("title"); // nothing changed
 		void send(id === undefined ? "rules" : `rules/${encodeURIComponent(id)}/edit`, body, {
@@ -219,7 +219,6 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 			open = undefined;
 			levelled();
 			draw(`row:${from}`);
-			list.scrollTop = listTop;
 			return true;
 		} else return false;
 		levelled();
@@ -281,8 +280,10 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		b.onclick = () => show(id);
 		return b;
 	}
+	/** Where the rows begin: what comes in above them moves none of them in a list he has scrolled. */
+	const rowsAt = () => list.querySelector<HTMLElement>(".ru-group")?.offsetTop ?? 0;
 	function drawList() {
-		const top = list.scrollTop, n = held().length;
+		const top = list.scrollTop, from = rowsAt(), n = held().length;
 		if (!view) return list.replaceChildren(...nodes(failed ? unread() : h("p", { class: "ru-dim", role: "status" }, m.loading())));
 		if (!placed().size && !n) return list.replaceChildren(...nodes(offline(), old(), empty()));
 		const count = (g: Group) => (g === "ended" ? places.ended.filter((id) => there(id) && !live(rec(id)!)).length : view!.rules.filter((r) => groupOf(r) === g).length);
@@ -291,9 +292,10 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		put(turn, "aria-expanded", String(unfolded));
 		put(turn, "data-focus", "ended");
 		turn.onclick = () => ((unfolded = !unfolded), draw("ended"));
-		list.replaceChildren(...nodes(offline(), old(), elsewhere(), n > 0 && button(m.ru_held({ n }), "held", () => (place(), draw("title")), { cls: "ru-held" }),
-			section("rules", m.ru_short()), section("prefs", m.ru_prefs()), places.ended.length > 0 && hc("section", "ru-group ru-past", turn, ...(unfolded ? places.ended.map(row) : []))));
-		list.scrollTop = top;
+		list.replaceChildren(...nodes(offline(), old(),
+			section("rules", m.ru_short()), section("prefs", m.ru_prefs()), places.ended.length > 0 && hc("section", "ru-group ru-past", turn, ...(unfolded ? places.ended.map(row) : [])),
+			elsewhere(), n > 0 && button(m.ru_held({ n }), "held", () => (place(), draw("title")), { cls: "ru-held" }))); // under the rows, and in sight (rules.css)
+		list.scrollTop = top && top + rowsAt() - from;
 	}
 	/** The buttons of what is open: under the title on a wide window, at the sheet's foot on a phone. */
 	function actsOf(): Kid[] {
@@ -352,13 +354,14 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	/** `want`: what the focus goes to; `next` where the pressed button is gone. */
 	function draw(want?: string) {
 		if (closed) return;
-		const active = document.activeElement as HTMLElement | null, inside = Boolean(active && el.contains(active)), was = inside ? active!.dataset.focus : undefined;
+		const active = document.activeElement as HTMLElement | null, inside = Boolean(active && el.contains(active)), was = inside ? active!.dataset.focus : undefined, up = compact.matches && el.dataset.level === "read" && level() === "list";
 		put(el, "data-level", level());
 		el.toggleAttribute("data-solo", !form && (!view || (!placed().size && !held().length)));
 		drawHead();
 		drawList();
 		drawActs();
 		drawRead();
+		if (up) list.scrollTop = listTop; // it was out of sight meanwhile
 		const aim = (id: string | undefined) => (id === undefined ? undefined : [...el.querySelectorAll<HTMLElement>("[data-focus]")].find((x) => x.dataset.focus === id && !x.closest("[hidden]")));
 		if (inside && active!.isConnected && (!want || want === "next")) return;
 		const to = want && want !== "next" ? (aim(want) ?? aim("title") ?? aim("head")) : was !== undefined ? (aim(was) ?? aim("title") ?? aim("head")) : undefined;
@@ -368,7 +371,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	const turned = () => ((sure = false), el.hasAttribute("data-aside") && !narrow() && fold(el, false), draw());
 	compact.addEventListener?.("change", turned);
 	const deaf = onNarrow(turned);
-	psheet(el, { shut: () => leave(true), tab: "more", open: () => el.isConnected, holds: () => Boolean(form?.touched()), aside: (folded) => step(!folded) });
+	psheet(el, { shut: () => leave(true), tab: "more", open: () => el.isConnected, holds: () => Boolean(form?.touched()), aside: (folded) => (step(!folded), folded || void refresh()) });
 	stand(el);
 	step(true);
 	draw("head");

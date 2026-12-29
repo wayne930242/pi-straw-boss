@@ -20,7 +20,9 @@ const dateOf = (at: number) => ((d) => `${d.getFullYear()}-${two(d.getMonth() + 
 /** The day he picks counts whole: it ends as the next one begins. */
 const endOfDay = (day: string) => ((d) => new Date(d[0]!, d[1]! - 1, d[2]! + 1).getTime())(day.split("-").map(Number));
 const endOf = (end: RuleEnd): Values["end"] => ("at" in end ? { mode: "day", day: dateOf(end.at - 1) } : { mode: "link" in end ? "link" : "me", day: "" });
-const valuesOf = (r?: RuleView): Values => (r ? { kind: r.kind, means: r.means, scope: [...r.scope.keys], except: [...r.except], end: endOf(r.end), acts: [...r.stops] } : { kind: "rule", means: "", scope: [], except: [], end: { mode: "me", day: "" }, acts: [] });
+/** A scope no project can say (a ticket, a folder, a role) stands as `=` and its words. */
+const scopeKeys = ({ scope: { keys, words } }: RuleView, view: RulesView) => (words && (keys.length ? keys.some((k) => !view.scopes.some((s) => s.key === k)) : words !== m.tb_every()) ? [`=${words}`] : [...keys]);
+const valuesIn = (view: RulesView, r?: RuleView): Values => (r ? { kind: r.kind, means: r.means, scope: scopeKeys(r, view), except: [...r.except], end: endOf(r.end), acts: [...r.stops] } : { kind: "rule", means: "", scope: [], except: [], end: { mode: "me", day: "" }, acts: [] });
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const part = (v: Values, f: Field) => JSON.stringify(f === "means" ? oneLine(v.means) : f === "scope" ? v.scope.toSorted() : f === "except" ? v.except.map(oneLine).filter(Boolean) : v.end);
 
@@ -39,13 +41,13 @@ export function leftOf(id: string, view: RulesView, now: number): [name: string,
 		means: () => his.means, scope: () => listed(his.scope.map((k) => view.scopes.find((s) => s.key === k)?.label ?? k)) || m.tb_every(), except: () => listed(his.except.map(oneLine).filter(Boolean)) || m.ru_except_none(),
 		end: () => (his.end.mode === "day" && !his.end.day ? m.ru_end_day() : endWords(his.end.mode === "day" ? { at: endOfDay(his.end.day) } : { word: true }, now)),
 	};
-	return FIELDS.filter((x) => part(his, x) !== part(valuesOf(base), x)).map((x) => [NAMES[x](), words[x]()]);
+	return FIELDS.filter((x) => part(his, x) !== part(valuesIn(view, base), x)).map((x) => [NAMES[x](), words[x]()]);
 }
 export const letGo = (id: string) => keep(slotOf(id));
 
 export interface FormDeps { rule?: RuleView; view: RulesView; now(): number; /** Its button, and whether it holds something, may have changed. */ changed(): void }
 export function mountForm({ rule, view, now, changed }: FormDeps) {
-	const slot = slotOf(rule?.id), left = kept.read(slot), adding = !rule;
+	const valuesOf = (r?: RuleView) => valuesIn(view, r), slot = slotOf(rule?.id), left = kept.read(slot), adding = !rule;
 	let base = left?.now && (adding || left.base) ? left.base : rule, f = left?.now ?? valuesOf(rule), start = valuesOf(base), open: "scope" | "end" | undefined;
 	let asks = new Map<Field, Ask>(), fresh = new Set<Field>(), change: RuleChange | undefined;
 	const el = hc("div", "ru-form"), means = h("textarea", { rows: "1", autocomplete: "off", "data-focus": "means", "aria-label": adding ? m.ru_what() : m.ru_means() }), count = h("small", null);
@@ -88,8 +90,10 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 	}
 	const scopeField = () => field(m.tb_scope(), newest("scope"), select("scope", scopeOf(f), () => {
 		const set = (keys: string[], id: string) => ((f.scope = keys), touch(), build(id));
+		const was = start.scope.find((k) => k[0] === "=");
 		return [pick("checkbox", "scope", m.tb_every(), !f.scope.length, () => set([], "scope:"), undefined, "scope:"),
-			...view.scopes.map(({ key, label }) => pick("checkbox", "scope", label, f.scope.includes(key), (on) => set(on ? [...f.scope, key] : f.scope.filter((k) => k !== key), `scope:${key}`), undefined, `scope:${key}`))];
+			...view.scopes.map(({ key, label }) => pick("checkbox", "scope", label, f.scope.includes(key), (on) => set(on ? [...f.scope.filter((k) => k[0] !== "="), key] : f.scope.filter((k) => k !== key), `scope:${key}`), undefined, `scope:${key}`)),
+			was && pick("checkbox", "scope", was.slice(1), f.scope.includes(was), () => set([was], "scope:="), m.ru_end_kept(), "scope:=")];
 	}));
 	const endField = () => field(m.ru_end(), newest("end"), select("end", f.end.mode === "day" && !f.end.day ? m.ru_end_day() : endWords(endValue(f), now()), () => {
 		const set = (mode: Mode) => ((f.end = { mode, day: mode === "day" ? f.end.day || start.end.day : "" }), touch(), build(`end:${mode}`));
@@ -110,14 +114,14 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		const add = tap("ru-plus", m.ru_except_add());
 		add.setAttribute("data-focus", "except");
 		add.onclick = () => (f.except.push(""), build(`except:${f.except.length - 1}`));
-		return field(m.ru_except(), newest("except"), ...rows, add);
+		return adding && !rows.length ? add : field(m.ru_except(), newest("except"), ...rows, add);
 	}
 	function actsField() {
 		const groups = [...new Set(view.stoppable.map((s) => s.group))];
 		return field(m.ru_acts(), m.ru_acts_none(), ...groups.flatMap((g) => [groups.length > 1 && h("small", null, g), hc("div", "ru-pair", ...view.stoppable.filter((s) => s.group === g).map(({ act, label }) => pick("checkbox", "acts", label, f.acts.includes(act), (on) => ((f.acts = on ? [...f.acts, act] : f.acts.filter((a) => a !== act)), touch()), undefined, `act:${act}`)))]));
 	}
 	/** Who changed it meanwhile, as far as the server says. */
-	const how = (c: RuleChange) => ((time) => (c.how === "said" ? m.ru_how_said({ time, words: c.words ?? "" }) : { page: m.ru_how_page, phone: m.ru_how_phone, command: m.ru_how_command, sb: m.ru_how_sb }[c.how]({ time })))(clock(c.at));
+	const how = (c: RuleChange) => ((time) => (c.how === "said" ? m.ru_how_said({ time, who: c.name || "agent", words: c.words ?? "" }) : { page: m.ru_how_page, phone: m.ru_how_phone, command: m.ru_how_command, sb: m.ru_how_sb }[c.how]?.({ time })))(clock(c.at));
 	function card() {
 		const pill = hc("b", "ade-is"), ico = iconSlot();
 		pill.setAttribute("data-look", "solid");
@@ -141,7 +145,7 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 			asks.size > 0 && card(),
 			base && !asks.size && field(m.ru_quote(), m.ru_quote_note(), hc("blockquote", "ru-quote", base.quote)),
 			shown("means") && (adding ? field(m.ru_what(), null, line) : field(m.ru_means(), newest("means", m.ru_means_note()), line)),
-			adding && kinds(), shown("scope") && scopeField(), rule && shown("end") && endField(), rule && !adding && shown("except") && exceptField(), rule && adding && view.stoppable.length > 0 && actsField(),
+			adding && kinds(), shown("scope") && scopeField(), rule && shown("end") && endField(), rule && adding && view.stoppable.length > 0 && actsField(), rule && shown("except") && exceptField(),
 		] as Kid[]).filter((x): x is Node => Boolean(x)));
 		if (focus) [...el.querySelectorAll<HTMLElement>("[data-focus]")].find((x) => x.dataset.focus === focus)?.focus();
 	}
@@ -152,18 +156,16 @@ export function mountForm({ rule, view, now, changed }: FormDeps) {
 		go: () => (adding ? m.ru_add_go() : !asks.size ? m.ru_save() : asks.size === 1 && asks.has("means") ? m.ru_save_line() : m.ru_save_pick()),
 		title: () => (adding ? m.ru_add() : f.kind === "rule" ? m.ru_edit_rule() : m.ru_edit_pref()),
 		line: () => oneLine(f.means),
-		/** What is missing before it can go, in words. */
-		wrong(): string | undefined {
+		/** What is missing before it can go, in words, and where. */
+		wrong(): [words: string, focus: string] | undefined {
 			const n = [...oneLine(f.means)].length, { mode, day } = f.end;
-			if (!n) return m.ru_blank();
-			if (n > LINE) return m.ru_long();
-			if (f.kind === "rule" && mode === "day" && part(f, "end") !== part(start, "end")) return !day ? m.ru_day_none() : endOfDay(day) <= now() ? m.ru_day_over() : undefined;
+			if (!n || n > LINE) return [n ? m.ru_long() : m.ru_blank(), "means"];
+			if (f.kind === "rule" && mode === "day" && part(f, "end") !== part(start, "end") && (!day || endOfDay(day) <= now())) return (open = "end"), build(), [day ? m.ru_day_over() : m.ru_day_none(), "day"];
 		},
 		/** What goes to the server: of an entry only what he changed, against the one he saw. */
 		body(): RuleAdd | (RuleEdit & { rev: number }) {
-			const rule = f.kind === "rule";
-			if (!base) return { kind: f.kind, means: oneLine(f.means), scope: f.scope, acts: rule ? f.acts : [], end: rule ? endValue(f) : { word: true } };
-			const all: Required<RuleEdit> = { means: oneLine(f.means), scope: f.scope, except: f.except.map(oneLine).filter(Boolean), end: endValue(f) };
+			const rule = f.kind === "rule", all: Required<RuleEdit> = { means: oneLine(f.means), scope: f.scope, except: f.except.map(oneLine).filter(Boolean), end: endValue(f) };
+			if (!base) return { kind: f.kind, ...all, ...(rule ? { acts: f.acts } : { acts: [], except: [], end: { word: true } }) };
 			return { rev: base.rev, ...Object.fromEntries(FIELDS.filter((x) => part(f, x) !== part(start, x)).map((x) => [x, all[x]])) };
 		},
 		/** What a save takes along: whether he has written on since, and whether an entry says what was sent (a save whose answer was lost). */
