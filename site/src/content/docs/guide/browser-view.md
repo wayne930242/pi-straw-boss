@@ -163,7 +163,7 @@ Each device picks its view on the settings page: Auto, Standard, Geek, Raven Kee
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
-- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there each state has its own colour, and it is light or dark as your device's own appearance is.
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there it has a few brush strokes, for the states, the agent you look at, a card that waits for your answer and the ring round the count. Each state has its own colour, and it is light or dark as your device's own appearance is.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
