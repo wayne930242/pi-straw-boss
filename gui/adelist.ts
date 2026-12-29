@@ -1,54 +1,67 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { actsOf, holds, type RowAct, type Wake } from "./adeacts.ts";
+import { shownName } from "./adelimits.ts";
+import { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
-import { attend, drawIcon, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf } from "./adestate.ts";
-import { h } from "./dom.ts";
+import { attend, drawIcon, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
+import { copyText } from "./copy.ts";
+import { h, hc, put, tap } from "./dom.ts";
 import { groupUnits, nest, type Row } from "./grouping.ts";
 import { noun } from "./nouns.ts";
-import { aim, sync } from "./render.ts";
+import { choose } from "./quit.ts";
+import { aim, html, sync } from "./render.ts";
 import type { Route } from "./router.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frames 02 and 08): on top, the group of those he has to act on (需要他的 first, then errors, then stopped ones, the longest wait first); under it the agents by project, in the drawer's grouping, one line each, with the state's icon (adestate.ts) and beside it only what no icon can say: the time it goes on, its place in a queue. The word itself is in the row's title and its link's name, and in the header once he is there (the boss, 12/29: 「狀態顯示可以再更簡潔」).
+// A project's tower is no row: it is a button in the heading row, its subagents the project's first rows; it is a row in 要你處理 and in a search.
 // A row stands in one of the two places. Subagents are folded under the agent that launched them, more than three plain terminals under one line. What is over does not stay: a finished subagent leaves the list, and "done" is news that goes once he has seen it (adelimits.ts).
-export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains" | "label"; name: string; state?: State; /** The word it says in 要你處理, a badge under a project, or a project's note. */ say?: string; badge?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; /** How many subagents its shut fold holds. */ kids?: number; route?: Route; /** The plain terminal it opens. */ plain?: string }
+export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains" | "label"; name: string; state?: State; /** The word it says in 要你處理, a badge under a project, or a project's note. */ say?: string; badge?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; /** How many subagents its shut fold holds. */ kids?: number; route?: Route; /** The plain terminal it opens. */ plain?: string; /** A project's tower: the button in its heading row. */ tower?: Line; /** The session's name, where `name` says something else: a search finds it and 複製名稱 takes it. */ called?: string }
 /** `top`: 要你處理; `need` of them, `more` not shown. `rows`: the projects. `known`: every line there is, shown or not. */
 export interface Listing { top: Line[]; need: number; more: number; rows: Line[]; known: Line[] }
 /** This many plain terminals of a project show by themselves. */
 const PLAINS = 3;
 /** So many stand in 要你處理 before the rest are counted. */
 const NEEDS = 5;
+/** A project's tower in its heading row: the tower's glyph (the theme's, where it has one), the state's icon, and a word unless it is idle. */
+const TOWER = '<a class="ade-tower" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 512 512" aria-hidden="true"><use data-icon="tower"/></svg><span class="ade-ico" aria-hidden="true"></span><span></span></a>';
 interface Entry { ws?: string; block: Line[] }
 const rankOf = (l: Line) => STATES[l.state!]?.rank;
 const lifted = (l: Line) => rankOf(l) !== undefined;
 
 /** The lines to draw. `flips`: the folds he turned from how they start (a project open, everything else shut). `query` looks through every fold and the group. `all`: the group shows every one. */
 export function linesOf(net: Net, { flips, query, at, here, read = finishes, all }: { flips: ReadonlySet<string>; query: string; at: number; /** The session on the page. */ here?: string; read?: Finishes; all?: boolean }): Listing {
-	const waits = waitsOf(net, at), told = (r: Row) => stateOf({ ...r, tower: r.role === "tower" }, waits, at, read), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (l: Line) => words.every((w) => l.name.toLowerCase().includes(w));
+	const waits = waitsOf(net, at), told = (r: Row) => stateOf({ ...r, tower: r.role === "tower" }, waits, at, read), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (l: Line) => words.every((w) => (l.called === undefined ? l.name : `${l.name} 塔台 tower ${l.called}`).toLowerCase().includes(w));
 	const mine = (key: string) => (key === here ? { here: true as const } : {});
 	const sections = groupUnits(net).map((s) => ({ ...s, agents: s.groups.flatMap((g) => nest(g.rows)) })), first = new Set<string>(), twice = new Set<string>();
 	for (const { key } of sections.flatMap((s) => s.agents)) (first.has(agentOf(key)) ? twice : first).add(agentOf(key));
 	/** In a handover an agent has two sessions: one stands for it, and the one before is a line under it until its pane is gone. */
 	const before = sections.flatMap((s) => s.agents).filter((a) => twice.has(agentOf(a.key)) && sessionOf(agentOf(a.key))?.key !== a.key);
-	const entries: Entry[] = [], lines: { ws: string; label: string; shut: boolean; rows: Line[] }[] = [];
+	const entries: Entry[] = [], lines: { ws: string; label: string; shut: boolean; tower?: Line; rows: Line[] }[] = [];
 	for (const s of sections) {
 		const agents = s.agents.filter((a) => !before.includes(a)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
+		/** The base's own tower, which `groupUnits` puts first. */
+		const boss = s.groups[0]!.id === "tower" ? s.agents[0] : undefined;
+		let tower: Line | undefined;
 		const rows = agents.flatMap((a): Line[] => {
-			const id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs].filter((c) => words.length || !c.ended || c.key === here || waits.has(c.key) || at < (over(c) ?? Infinity));
+			const up = a === boss, id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs].filter((c) => words.length || !c.ended || c.key === here || waits.has(c.key) || at < (over(c) ?? Infinity));
 			const line = (c: Row): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...(old.some((b) => b.key === c.key) && !waits.has(c.key) ? { state: "closing" as const, say: STATES.closing.word() } : told(c)), ...mine(c.key) });
-			const handed = old.map(line), kids = subs.map(line), open = Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
+			const handed = old.map(line), kids = subs.map(line), open = up || Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
 			// Those he has to act on leave the fold and the project; what stays behind goes wherever the agent goes.
 			for (const l of [...handed, ...kids].filter(lifted)) entries.push({ ws: s.id, block: [{ ...l, sub: undefined }] });
 			const stay = kids.filter((l) => !lifted(l));
-			const own: Line = { id, kind: "agent", name: a.name, route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(stay.length && !words.length ? (open ? { fold: "open" as const } : { fold: "shut" as const, kids: stay.length }) : {}), ...mine(a.key) };
-			const block = [own, ...handed.filter((l) => !lifted(l)), ...(open ? stay : [])];
-			return lifted(own) && found(own) ? (entries.push({ ws: s.id, block }), []) : block; // one the search does not find leaves its subagents in the project
+			const own: Line = { id, kind: "agent", name: up ? `${noun("role_tower")} · ${s.label}` : a.name, ...(up ? { called: a.name } : {}), route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(stay.length && !words.length && !up ? (open ? { fold: "open" as const } : { fold: "shut" as const, kids: stay.length }) : {}), ...mine(a.key) };
+			const under = [...handed.filter((l) => !lifted(l)), ...(open ? stay : [])], above = lifted(own) && found(own);
+			if (above) entries.push({ ws: s.id, block: up ? [own] : [own, ...under] });
+			if (up) return (tower = own), words.length && !lifted(own) ? [own, ...under] : under;
+			return above ? [] : [own, ...under]; // one the search does not find leaves its subagents in the project
 		});
 		const many = !words.length && plains.length > PLAINS, unfolded = many && flips.has(`t:${s.id}`);
 		const terms: Line[] = [...(many ? [{ id: `t:${s.id}`, kind: "plains" as const, name: m.ade_terms({ n: String(plains.length) }), state: "term" as const, fold: unfolded ? ("open" as const) : ("shut" as const) }] : []), ...(many && !unfolded ? [] : plains).map((p): Line => ({ id: `x:${p.id}`, kind: "plain", name: p.name || m.ade_word_term(), state: "term", say: m.ade_word_term(), plain: p.id, ...mine(p.id) }))];
-		lines.push({ ws: s.id, label: s.label, shut, rows: [...rows, ...terms].filter(found) });
+		lines.push({ ws: s.id, label: s.label, shut, tower, rows: [...rows, ...terms].filter(found) });
 	}
 	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...stateOf({ ...head, tower: true }, waits, at, read), ...mine(head.key) };
 	if (top && lifted(top)) entries.push({ block: [top] });
@@ -69,12 +82,12 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	const shown = words.length || all ? matched : matched.filter((e, i) => i < NEEDS || e.block.some((l) => l.here));
 	const projects = lines.flatMap((p): Line[] => {
 		const above = matched.filter((e) => e.ws === p.ws).length, rows = p.shut ? [] : p.rows;
-		if (!rows.length && !(above && !words.length) && !(p.shut && p.rows.length)) return [];
-		return [{ id: `p:${p.ws}`, kind: "project", name: p.label, ...(words.length ? {} : { fold: p.shut ? ("shut" as const) : ("open" as const) }), ...(above ? { say: m.ade_above({ n: String(above) }) } : {}) }, ...rows];
+		if (!rows.length && !(!words.length && (above || p.tower)) && !(p.shut && p.rows.length)) return [];
+		return [{ id: `p:${p.ws}`, kind: "project", name: p.label, tower: p.tower, ...(words.length || !(above || p.rows.length) ? {} : { fold: p.shut ? ("shut" as const) : ("open" as const) }), ...(above ? { say: m.ade_above({ n: String(above) }) } : {}) }, ...rows];
 	});
 	// Only a row of the group says how long: elsewhere the time is not shown, and a minute that passes writes nothing there.
 	const untimed = ({ since: _, badge, ...l }: Line): Line => (l.state ? { ...l, say: badge, full: l.full ?? l.say } : l), rows = [...(top && !lifted(top) && found(top) ? [top] : []), ...projects, ...last].map(untimed);
-	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows] };
+	return { top: shown.flatMap((e) => e.block.map((l, i) => (i ? untimed(l) : l))), need: matched.length, more: matched.length - shown.length, rows, known: [...matched.flatMap((e) => e.block), ...rows, ...rows.flatMap((l) => l.tower ?? [])] };
 }
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
@@ -91,32 +104,32 @@ export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
-export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
+export interface ListDeps { flips: { get(): ReadonlySet<string>; flip(id: string): void }; /** Opens a plain terminal. */ plain(id: string): void; /** 立即喚醒 of one put away. */ away?: Wake; /** The facts of the agent on the page, or the terminal of `key`, once the page is on it. */ show?(what: "term" | "info", key?: string): void; now?(): number; /** Told at each draw: how many need him, and the first of them that is not on the page; a search changes neither. */ drawn?(need: number, next: Line | undefined): void }
 
-export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
-	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = h("button", { type: "button", class: "ade-add" }, "＋"), rows = h("div", { class: "ade-rows" }), none = h("p", { class: "ade-none", role: "status" });
-	const title = h("span", null), tally = h("b", { class: "ade-needs-count" }), heading = h("h3", { class: "ade-needs-head" }, title, tally), top = h("div", { class: "ade-top" }), quiet = h("p", { class: "ade-needs-none" }), more = h("button", { type: "button", class: "ade-needs-more" });
-	const needs = h("section", { class: "ade-needs" }, heading, top, quiet, more), settings = h("a", { class: "ade-set" });
-	const tools = h("button", { type: "button", class: "ade-set ade-tools" }, m.tb_title());
-	const find = h("div", { class: "ade-find" }, box, add), el = h("nav", { class: "ade-list" }, find, none, needs, rows, tools, settings);
+export function mountList({ flips, plain, away = () => undefined, show = () => {}, now = Date.now, drawn }: ListDeps) {
+	const box = h("input", { type: "search", class: "ade-search", autocomplete: "off", spellcheck: "false" }), add = tap("ade-add", "＋"), rows = hc("div", "ade-rows"), none = h("p", { class: "ade-none", role: "status" });
+	const title = h("span", null), tally = hc("b", "ade-needs-count"), heading = hc("h3", "ade-needs-head", title, tally), top = hc("div", "ade-top"), quiet = hc("p", "ade-needs-none"), more = tap("ade-needs-more");
+	const needs = hc("section", "ade-needs", heading, top, quiet, more), settings = hc("a", "ade-set");
+	const tools = tap("ade-set ade-tools", m.tb_title());
+	const find = hc("div", "ade-find", box, add), el = hc("nav", "ade-list", find, none, needs, rows, tools, settings);
 	let net: Net = { bases: [] }, here: string | undefined, listing: Listing = { top: [], need: 0, more: 0, rows: [], known: [] }, clock: ReturnType<typeof setTimeout> | undefined;
 	/** The pointer is over the list; a newer arrangement waits for him to leave; every one of the group is shown; the agent whose row was brought into view, and whether the list had a height. */
 	let under = false, stale = false, all = false, scrolled: string | undefined, sized = false;
 	const make = (l: Line) => {
-		const fold = h("button", { type: "button", class: "ade-turn" }), go = l.route ? h("a", { class: "ade-go" }) : l.kind === "label" ? h("span", { class: "ade-go" }) : h("button", { type: "button", class: "ade-go" });
+		const fold = tap("ade-turn"), go = l.route ? hc("a", "ade-go") : l.kind === "label" ? hc("span", "ade-go") : tap("ade-go");
 		const flip = () => (flips.flip(l.id), redraw(true));
 		fold.onclick = flip;
-		if (!l.route && l.kind !== "label") go.onclick = () => (l.plain ? plain(l.plain) : flip());
-		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, h("b", { class: "ade-word" }), h("span", { class: "ade-told" }), h("span", { class: "ade-kids" }));
-		return h("div", { class: "ade-row", "data-kind": l.kind }, fold, h("span", { class: "ade-ico", "aria-hidden": "true" }), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
+		if (!l.route && l.kind !== "label") go.onclick = () => (l.plain ? plain(l.plain) : (row.dataset.fold || box.value) && flip()); // a project with a tower alone has nothing to fold
+		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, hc("b", "ade-word"), hc("span", "ade-told"), hc("span", "ade-kids"));
+		const row = h("div", { class: "ade-row", "data-kind": l.kind }, fold, iconSlot(), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
+		return row;
 	};
 	/** Only what differs is written: a snapshot that changes one state touches one row. */
 	const fill = (row: HTMLElement, l: Line) => {
 		const [fold, ico, go, line, time] = row.children as unknown as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, title = l.full ? `${l.name} · ${l.full}` : l.name;
-		const put = (on: HTMLElement, name: string, value: string | undefined) => on.getAttribute(name) !== (value ?? null) && (value === undefined ? on.removeAttribute(name) : on.setAttribute(name, value));
+		const [word, told, kids] = line.children as unknown as [HTMLElement, HTMLElement, HTMLElement], within = l.kids ? m.ade_kids({ n: String(l.kids) }) : "", say = l.say ?? "", all = l.full ?? say, name = shownName(l), title = l.full ? `${name} · ${l.full}` : name;
 		const write = (on: HTMLElement, value: string) => void (on.textContent !== value && (on.textContent = value));
-		write(go, l.name);
+		write(go, name);
 		if (go.title !== title) go.title = title;
 		write(word, say);
 		if (word.title !== (l.full ?? "")) word.title = l.full ?? "";
@@ -124,19 +137,52 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 		write(kids, l.kids ? `+${l.kids}` : "");
 		if (kids.title !== within) kids.title = within;
 		write(time, l.since === undefined ? "" : shortSpan(now() - l.since));
-		put(go, "aria-label", all ? `${l.name}, ${all}` : undefined); // the word is told with the link
+		put(go, "aria-label", all ? `${name}, ${all}` : undefined); // the word is told with the link
 		if (row.getAttribute("data-word") !== (l.state ?? null) && l.state) (drawIcon(ico, l.state), row.style.setProperty("--ade-state", `var(${STATES[l.state].token})`));
 		put(row, "data-word", l.state);
 		put(row, "data-sub", l.sub && "");
 		put(row, "data-fold", l.fold);
 		put(fold, "aria-expanded", l.fold && String(l.fold === "open"));
-		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name: l.name }) : [m.ade_unfold({ name: l.name }), within].filter(Boolean).join(", ")));
+		put(fold, "aria-label", l.fold && (l.fold === "open" ? m.ade_fold({ name }) : [m.ade_unfold({ name }), within].filter(Boolean).join(", ")));
 		if (l.kind === "project" || l.kind === "plains") (put(go, "aria-expanded", l.fold && String(l.fold === "open")), put(fold, "tabindex", "-1"));
 		put(go, "aria-current", l.here && "page");
+		put(go, "aria-haspopup", l.kind === "agent" || l.kind === "plain" || l.fold || l.id.startsWith("p:") ? "menu" : undefined);
 		if (l.route) aim(go, l.route);
+		const t = l.tower, button = row.querySelector<HTMLElement>(".ade-tower") ?? (t && row.appendChild(html(TOWER))); // last, after the name in the Tab order; its column is at the row's right
+		if (!t) return void button?.remove();
+		const [, mark, said] = button!.children as unknown as [HTMLElement, HTMLElement, HTMLElement], label = `${t.name}, ${t.full ?? t.say}`;
+		drawIcon(mark, t.state!);
+		button!.style.setProperty("--ade-state", `var(${STATES[t.state!].token})`);
+		write(said, t.state === "idle" ? "" : t.say!);
+		for (const [name, value] of [["data-key", t.id], ["title", label], ["aria-label", label], ["aria-current", t.here && "page"]] as const) put(button!, name, value);
+		aim(button!, t.route!);
 	};
+	/** The line of a row, or of a tower's button. */
+	const lineOf = (on: HTMLElement) => [...listing.top, ...listing.rows, ...listing.rows.flatMap((l) => l.tower ?? [])].find((l) => l.id === on.dataset.key);
+	/** What the menu's acts press: the row as a press would, then what the page has for the rest. Quit and Dismiss are quit.ts's, by the data on their own button. */
+	function press(a: RowAct, l: Line, row: HTMLElement) {
+		const go = () => (row.querySelector<HTMLElement>(".ade-go") ?? row).click(), name = l.called ?? l.name;
+		if (a.do === "talk" || a.do === "open") go();
+		if (a.do === "term" || a.do === "info") (go(), show(a.do, a.key));
+		if (a.do === "copy") void copyText(name).then((ok) => void (ok || choose(name, [])));
+		if (a.do === "fold") (flips.flip(l.id), redraw(true));
+		if (a.do === "wake") a.press!();
+		if (a.do === "add") {
+			const b = h("button", { type: "button" });
+			opener(b, a.base);
+			el.append(b); // in the list, so its press is heard as ＋'s is: main.ts opens, the drawer shuts
+			b.click();
+			b.remove();
+		}
+	}
+	/** What the open menu was opened with. */
+	let given: RowAct[] = [];
+	const menu = rowMenu(el, ".ade-tower, .ade-row", (row) => {
+		const l = lineOf(row);
+		return l && { name: shownName(l), state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
+	}, () => void setTimeout(() => catchUp()));
 	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
-	const held = () => under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
+	const held = () => Boolean(menu.row()) || under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
 	/** While he is in the list no row moves under him: the places stay, and what each says goes on. */
 	const settle = (next: Listing, free: boolean): Listing => {
 		const places = (l: Listing) => JSON.stringify([l.top.map((x) => x.id), l.rows.map((x) => x.id), l.need]);
@@ -152,7 +198,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	const reveal = () => {
 		const agent = here && agentOf(here);
 		if (!agent || agent === scrolled) return;
-		const row = el.querySelector('.ade-row:not(.leaving) .ade-go[aria-current="page"]')?.closest<HTMLElement>(".ade-row");
+		// The last of them: a tower that stands in 要你處理 too brings its project's row.
+		const row = [...el.querySelectorAll<HTMLElement>('.ade-row:not(.leaving) [aria-current="page"]')].at(-1)?.closest<HTMLElement>(".ade-row");
 		if (!row) return;
 		scrolled = agent;
 		row.scrollIntoView({ block: "nearest" });
@@ -160,7 +207,8 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	/** `free`: his own press changed what is shown, so it applies at once. */
 	function redraw(free = false) {
 		const at = now(), query = box.value.trim();
-		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all });
+		const fresh = linesOf(net, { flips: flips.get(), query, at, here, all }), pressed = menu.row(), old = pressed && lineOf(pressed);
+		if (old && !holds(given, actsOf(net, old, away))) menu.close(); // the one it was opened on is gone, another session stands for it, or it may not do that any more
 		listing = settle(fresh, free);
 		sync(top, listing.top, make, fill);
 		sync(rows, listing.rows, make, fill);
@@ -207,7 +255,7 @@ export function mountList({ flips, plain, now = Date.now, drawn }: ListDeps) {
 	}).observe(rows);
 	aim(settings, { view: "settings" });
 	return {
-		el, tools, /** Its foot: the way to the settings. */ settings,
+		el, tools, menu, /** Its foot: the way to the settings. */ settings,
 		draw(next: Net, at: string | undefined) {
 			[net, here] = [next, at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.

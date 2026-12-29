@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import { appLinkPaths, appRepos, gitmodulesPaths, readApps } from "../train/appsconfig.ts";
 import { departedBase } from "../train/departure.ts";
 import { boardPath, endOf as boardEnd, readBoard, readEnd } from "../train/board.ts";
-import { type CarState, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
+import { type CarState, endedWord, endOf, landedWord, type Setter, type StateEntry } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import { TRAIN_KEEP_MS } from "./carkeep.ts";
 import type { Departure } from "./cartodos.ts";
@@ -196,7 +196,7 @@ export class CarLanding {
 	 */
 	async endsReceived(project: string, life: ReceiptLife, receipt: StateEntry, setter: Setter, state: CarState, fields: Record<string, unknown>, head: string, label: string): Promise<void> {
 		const { file } = life, integrator = holderOf(life), ended = endOf(file);
-		if (ended) throw refusal(`sb: car ${label} is already ${ended.state}`);
+		if (ended) throw refusal(endedWord(label, ended));
 		if (integrator !== setter.session) throw refusal(`sb: car ${label} was received by ${receipt.by.name}, not this session: the integrator that received a car ends it`);
 		const booked = this.trainOf(project, String(receipt.train)), code = String(fields.carrier ?? receipt.train);
 		const record = fields.carrier === undefined ? booked : this.trainOf(project, code);

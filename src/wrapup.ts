@@ -9,7 +9,10 @@ import { armWake, idleClock as clockOf, idleWake, idleWakes, type Wake } from ".
 import { engaged, watchEngaged } from "./engaged.ts";
 import { heldHere } from "./hold.ts";
 import { leadWrap } from "./leadwrap.ts";
-import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
+import { AWAY_NUDGE, HELD_NUDGE, NUDGE_TEXT, STOPPED_NUDGE, WORKER_NUDGE, WRAP_DESCRIPTION } from "./moments.ts";
+import { standing, STOP_MS } from "./rest.ts";
+import { tasksOf } from "./restfacts.ts";
+import { bossInput } from "./waitparking.ts";
 import { capTasksOf } from "./capacity.ts";
 import { tidy } from "./tidy.ts";
 import { snapshotOfBranch } from "./todo.ts";
@@ -34,8 +37,21 @@ export const IDLE_MS = 30 * 60_000, WORKER_IDLE_MS = 15 * 60_000, SUMMARY_MAX = 
 
 export const idleClock = (now: () => number, idleMs = IDLE_MS) => clockOf(now, idleMs);
 
+// The next minute look still has a full minute for delivery before ADE shows the stop.
+const EARLY_MS = STOP_MS - 2 * 60_000;
+/** The nudge's own message keeps the free ids across a reload. A status edit or another agent's reply alone is no new work. */
+function sameStop(branch: readonly unknown[], free: string) {
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const e = branch[i] as { type?: string; customType?: string; details?: { stopped?: string } } | undefined;
+		if (bossInput(e)) return false;
+		if (e?.type === "custom_message" && e.customType === WRAP_MESSAGE && e.details?.stopped) return e.details.stopped === free;
+	}
+	return false;
+}
+
 export interface WrapDeps extends ProbeDeps {
 	here: Here;
+	parked?(): boolean;
 	reach: Pick<Reach, "callTower" | "read">;
 	flushMoves(cwd: string): string;
 	questions?(): Promise<string[]>;
@@ -82,7 +98,28 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
-	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), ready, customType: WRAP_MESSAGE, text, underAuto: true });
+	let settled = false;
+	pi.on("agent_settled", () => void (settled = true));
+	const early = async () => {
+		const local = () => s.hasUI && d.attended?.() && !s.remoteOrigin && !d.remote() && !s.isTower && !s.isTrain && !s.stopped && !s.saved.successor && !s.saved.wrapped && !held();
+		if (!d.ask || !local()) return;
+		const branch = s.branch(), free = standing(tasksOf(snapshotOfBranch(branch)) ?? [], cfg.now()).free.map(t => t.id).sort((a, b) => a - b).join(",");
+		if (!free) return;
+		if (sameStop(branch, free)) return false as const;
+		// Left to the half-hour wake: a stop from before this start, or every tab of a restart would wake in one minute; and a turn that failed on his message, which only that wake takes up again.
+		if (!settled || parking.barrier(false) === "unanswered") return;
+		const busy = () => wrapping || parking.requested() || d.parked?.() || drafting() || parking.barrier(false);
+		if (busy()) return false as const;
+		const session = me(), epoch = parking.generation();
+		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
+		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;
+		if ((await probe.nudge()).length || !local() || busy() || epoch !== parking.generation() || session !== me() || waitsInQueue(guiDir, session, s.file, cfg.now())) return false as const;
+		return { content: STOPPED_NUDGE, details: { stopped: free } };
+	};
+	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
+	pi.on("message_start", ({ message }) => {
+		if (bossInput(message.role === "custom" ? { ...message, type: "custom_message" } : { type: "message", message })) nudge.clock.spoke();
+	});
 	const worker = idleWake(cfg.now, { idleMs: WORKER_IDLE_MS, eligible: () => d.duty() === "worker", ready: async () => !(await probe.strict()).length, customType: WRAP_MESSAGE, text: WORKER_NUDGE, underAuto: true, forLink: true });
 	watchEngaged(kit); // the nudge waits for the session to enter sb's workflow (engaged.ts; boss 2026-12-05)
 	// Todos to settle go first, also beside a monitor or a loop (tidy.ts). Without one the wake's own rule decides.
@@ -155,6 +192,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		wrapping = true;
 		try {
 			const pending = parking.requested();
+			if (pending === 'wrap') return reply(parking.standing(), { pending: true });
 			if (pending) throw new Error(`Cancel the pending ${pending} with park:false before wrapping`);
 			await parking.checkBoss();
 			const later = parking.afterAnswer(c);

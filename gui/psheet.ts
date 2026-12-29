@@ -90,6 +90,8 @@ export interface Sheet {
 	shut(): void;
 	/** The bar's button it belongs to. */
 	tab?: "list" | "info" | "more";
+	/** It lies over another sheet: a press on its veil shuts it alone. */
+	over?: boolean;
 	/** Whether it is on the screen, when its box does not say so. */
 	open?(): boolean;
 	/** It holds a question or a step: swiped away it is folded to a line instead of shut; told when that changes. */
@@ -129,7 +131,7 @@ function veilFor(el: HTMLElement) {
 	const veil = h("div", { class: "psheet-veil", hidden: "" });
 	veil.addEventListener("pointerdown", () => (under = openSheets()));
 	veil.addEventListener("click", () => {
-		const over = under.filter((x) => x.hasAttribute("popover"));
+		const over = under.filter((x) => x.hasAttribute("popover") || sheets.get(x)!.over);
 		shutSheets(over.length ? over : under);
 	});
 	// A panel is made a sheet as it is built, before or after it is on the page.

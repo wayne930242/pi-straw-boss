@@ -1,6 +1,6 @@
 import type { Mark } from "../src/netdata.ts";
 import type { Compact } from "../src/contracts/snapshot.ts";
-import { inAde, nearCompact } from "./adelimits.ts";
+import { bare, inAde, nearCompact } from "./adelimits.ts";
 import { goesOn } from "./agent.ts";
 import { type Cmd, compactAsk, endingAsk, mountCommands, offeredBy, stepOf } from "./cmdrow.ts";
 import { h } from "./dom.ts";
@@ -217,7 +217,7 @@ export function barOf(u: Unit): string | undefined {
 }
 
 /** What the empty box says: a tower is woken (or continued, while the boss conversation is live), any other unit is written to. */
-export const placeholderOf = (unit: Unit) => unit.commandHolder ? m.command_who({ name: unit.commandHolder }) : (unit.wakes ? (unit.held ? m.placeholder_held() : unit.allyLive ? m.placeholder_ally() : unit.eventRun ? m.placeholder_event_run() : unit.head ? (unit.conversation ? m.head_continues() : m.head_wakes()) : unit.conversation ? m.placeholder_conversation() : m.placeholder_wake()) : m.placeholder({ name: unit.name }));
+export const placeholderOf = (unit: Unit) => unit.commandHolder ? m.command_who({ name: unit.commandHolder }) : (unit.wakes ? (unit.held ? m.placeholder_held() : unit.allyLive ? m.placeholder_ally() : unit.eventRun ? m.placeholder_event_run() : unit.head ? (unit.conversation ? m.head_continues() : m.head_wakes()) : unit.conversation ? m.placeholder_conversation() : m.placeholder_wake()) : m.placeholder({ name: inAde() ? bare(unit.name) : unit.name }));
 export { wakeOf } from "./sessionfacts.ts";
 
 /** The tallest the visible part has been at this width. */

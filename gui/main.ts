@@ -2,7 +2,7 @@ import "./style.css";
 import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
 import { mountModes } from "./modeswitch.ts";
-import { KEYS } from "./prefs.ts";
+import { KEYS, prefs } from "./prefs.ts";
 import { forcePhase } from "./phase.ts";
 import type { Face } from "../src/views.ts";
 import { ownFace } from "./viewface.ts";
@@ -98,7 +98,7 @@ function showAde() {
 		ade = mountAde({ toolsDemo, loadTools: __LIVE__ ? undefined : async () => {
 			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
-		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
+		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
 		if (inAde()) focus?.refreshDetails();
 	});
@@ -263,6 +263,10 @@ onTheme((shown) => {
 	if (core.latest) core.snapshot(core.latest); // the words and icons are drawn again in the shown view's, a switch back to Standard included (RRB2-F001)
 });
 view.onSide(() => icon(badged, true));
+// A stop he took note of in ADE (adetail.ts `noteStop`), here or in another tab, or asked to go on (aderest.ts `goOn`): all that shows it is drawn again.
+const seen = () => void (core.latest && core.snapshot(core.latest));
+document.addEventListener("sb-seen", seen);
+prefs.on("adeStops", seen);
 showFace();
 onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 // The return panel (autoback.ts, a chunk of its own): it follows every snapshot and opens on the first one after an end of auto mode, whoever ended it; this page's own switch opens it at once.

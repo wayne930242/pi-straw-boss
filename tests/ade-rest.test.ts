@@ -5,7 +5,7 @@ import type { Todo } from "../src/items.ts";
 import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Rest } from "../src/rest.ts";
 import { RETRY_TEXT } from "../gui/adelimits.ts";
-import { mountRest, restWords } from "../gui/aderest.ts";
+import { mountRest, restTurns, restWords } from "../gui/aderest.ts";
 import { readFileSync } from "node:fs";
 import { m } from "../gui/sentences.ts";
 
@@ -120,6 +120,10 @@ test("a turn run sheet shows the line and place, the roster's forecast and the l
 test("the three the list leaves blank are told apart, and another computer's is said to be there", () => {
 	const title = (rest?: Rest, away = false) => ((s) => [s.title(), s.texts("p")[0]])(sheet(unit("a", rest ? { rest } : {}), { away }));
 	assert.deepEqual(title({ why: "stopped", end: NOW - 2 * MIN, n: 1 }), [m.ade_why_just(), m.ade_why_just_more({ time: "14:18", n: "5" })]);
+	const late: Rest = { why: "stopped", end: NOW - 7 * MIN, n: 1, nudgeUntil: NOW + MIN };
+	assert.deepEqual(title(late), [m.ade_why_just(), m.ade_why_just_more({ time: "14:13", n: "8" })]);
+	assert.equal(restTurns(late, NOW), NOW + MIN);
+	assert.equal(restWords(late, undefined, NOW + MIN)?.say, m.ade_why_stopped());
 	assert.deepEqual(title({ why: "none" }), [m.ade_why_none(), m.ade_why_none_more()]);
 	assert.deepEqual(title(), [m.ade_why_unknown(), m.ade_why_unknown_more()]);
 	assert.deepEqual(title(undefined, true), [m.ade_why_unknown(), m.ade_why_away()]);

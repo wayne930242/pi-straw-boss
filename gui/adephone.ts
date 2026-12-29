@@ -1,8 +1,8 @@
-import { narrow } from "./adelimits.ts";
+import { narrow, shownName } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
-import { drawIcon, STATES } from "./adestate.ts";
+import { drawIcon, STATES, iconSlot } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
-import { h } from "./dom.ts";
+import { h, hc, tap } from "./dom.ts";
 import { psheet, shutSheets } from "./psheet.ts";
 import { aim, html } from "./render.ts";
 import { m } from "./sentences.ts";
@@ -24,15 +24,15 @@ const glyph = (name: keyof typeof GLYPHS) => html(`<span class="ade-glyph" data-
 const DOES: Record<string, () => string> = { compact: m.ade_compact_does, reload: m.ade_reload_does };
 
 export function mountPhone(shell: HTMLElement) {
-	const count = h("b", { class: "ade-need-count" }), words = () => h("span", null);
+	const count = hc("b", "ade-need-count"), words = () => h("span", null);
 	const [listWord, termWord, talkWord, infoWord, moreWord] = [words(), words(), words(), words(), words()];
 	const tab = (act: string, ...kids: Node[]) => h("button", { type: "button", "data-act": act }, ...kids);
-	const list = tab("list", glyph("list"), count, listWord), term = tab("term", h("span", { class: "ade-to-term" }, glyph("term"), termWord), h("span", { class: "ade-to-talk" }, glyph("talk"), talkWord));
-	const info = tab("info", glyph("info"), infoWord), more = tab("more", glyph("more"), moreWord), bar = h("nav", { class: "ade-bar" }, list, term, info, more);
+	const list = tab("list", glyph("list"), count, listWord), term = tab("term", hc("span", "ade-to-term", glyph("term"), termWord), hc("span", "ade-to-talk", glyph("talk"), talkWord));
+	const info = tab("info", glyph("info"), infoWord), more = tab("more", glyph("more"), moreWord), bar = hc("nav", "ade-bar", list, term, info, more);
 	count.hidden = bar.hidden = true; // until `draw` gives its buttons their words
 
-	const title = h("h2", null), shutter = h("button", { type: "button", class: "x" }, "×"), own = h("h3", null), commands = h("div", { class: "ade-cmds" }), whole = h("h3", null);
-	const fresh = h("button", { type: "button", class: "ade-item ade-new" }), acts = h("div", { class: "ade-acts" }, fresh);
+	const title = h("h2", null), shutter = tap("x", "×"), own = h("h3", null), commands = hc("div", "ade-cmds"), whole = h("h3", null);
+	const fresh = tap("ade-item ade-new"), acts = hc("div", "ade-acts", fresh);
 	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), own, commands, whole, acts);
 	box.hidden = true;
 	const step = phoneSheet(() => close()); // Back shuts it
@@ -60,7 +60,7 @@ export function mountPhone(shell: HTMLElement) {
 		const row = shell.querySelector(".composer .cmd-buttons"), slash = shell.querySelector<HTMLButtonElement>(".composer .cmd-slash");
 		if (!slash || slash.hidden) return [];
 		const item = (said: string, note: string | undefined, press: () => void, off: boolean) => {
-			const b = h("button", { type: "button", class: "ade-item" }, h("span", null, said), note ? h("small", null, note) : null);
+			const b = tap("ade-item", h("span", null, said), note ? h("small", null, note) : null);
 			if (off) b.setAttribute("aria-disabled", "true");
 			b.onclick = () => run(press);
 			return b;
@@ -90,7 +90,7 @@ export function mountPhone(shell: HTMLElement) {
 	box.addEventListener("click", (e) => (e.target as Element).closest("a[data-route], button[data-open], #roster-open, #lan-wait, #yard-loose") && close());
 	document.addEventListener("click", (e) => (e.target as Element | null)?.closest?.("#link-alerts-pop a[data-route]") && close());
 
-	const icon = h("span", { class: "ade-ico", "aria-hidden": "true" }), who = h("b", null), go = h("span", { class: "ade-next-go" }), next = h("a", { class: "ade-next" }, icon, who, go);
+	const icon = iconSlot(), who = h("b", null), go = hc("span", "ade-next-go"), next = hc("a", "ade-next", icon, who, go);
 	let line: Line | undefined;
 	/** 看下一位 stands over the message box of the conversation on the page, which is mounted anew for every agent. */
 	function place() {
@@ -134,9 +134,9 @@ export function mountPhone(shell: HTMLElement) {
 			if (first?.state && first.route) {
 				drawIcon(icon, first.state);
 				next.style.setProperty("--ade-state", `var(${STATES[first.state].token})`);
-				who.textContent = first.name;
+				who.textContent = shownName(first);
 				go.textContent = m.ade_next();
-				next.setAttribute("aria-label", `${m.ade_next()}：${first.name}`);
+				next.setAttribute("aria-label", `${m.ade_next()}：${shownName(first)}`);
 				aim(next, first.route);
 			}
 			place();

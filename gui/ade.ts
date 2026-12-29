@@ -1,4 +1,5 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import type { Wake } from "./adeacts.ts";
 import { mountRest } from "./aderest.ts";
 import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
@@ -6,7 +7,7 @@ import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
-import { h } from "./dom.ts";
+import { h, hc, tap } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { m } from "./sentences.ts";
@@ -26,14 +27,18 @@ export interface AdeDeps {
 	/** Shows a terminal inside a host until the function it gives is called. */
 	embed(key: string, name: string, host: HTMLElement, end: () => void): Promise<() => void>;
 	/** The sheet with an agent's facts (the dossier). */
-	info: { open(): boolean; close(): void; /** One step out of a document it shows; false when it shows none. */ back?(): boolean };
+	info: { open(): boolean; show?(): void; close(): void; /** One step out of a document it shows; false when it shows none. */ back?(): boolean };
+	/** 立即喚醒 of one put away, as its foot has it. */
+	away?: Wake;
+	/** Shows the terminal of the session the page is on, or is going to. */
+	terminal?(key: string): void;
 	now?(): number;
 }
 export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -41,9 +46,9 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		prefs.set("adeFolds", [...flips].slice(-FOLDS).join(" "));
 	};
 	const phone = mountPhone(shell);
-	const list = mountList({ flips: { get: () => flips, flip }, plain: open, now, drawn: phone.needs });
-	const title = h("h2", null), why = h("p", null), act = h("button", { type: "button", class: "ade-act" }), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
-	const name = h("h2", null), dir = h("small", null), host = h("div", { class: "ade-shell" }), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
+	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
+	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
+	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
 	start.hidden = plain.hidden = true;
 	// A phone has the list in the drawer (drawer.ts), pulled out of the edge or by this button.
 	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });
@@ -155,7 +160,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
 			refit();
-			if (!on) return void (close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
+			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
