@@ -44,7 +44,7 @@ function stopText(r: Rule, at: ActAt): string {
 export function rulesStop(stateDir: string, acts: readonly { act: Act; at: ActAt }[]): string | undefined {
 	const { rules } = readRules(stateDir).file, plan = new Map<string, { r: Rule; at: ActAt; key: string }>();
 	for (const { act, at } of acts) for (const r of rules) {
-		if (r.effect !== "stop" || !r.acts?.includes(act) || !inForce(r, at.now) || !fits(stateDir, r.scope, at) || (at.urgent && r.except?.some((e) => e.urgent))) continue;
+		if (r.effect !== "stop" || !r.acts?.includes(act) || !inForce(r, at.now) || !fits(stateDir, r.scope, at) || r.except?.some((e) => (e.urgent && at.urgent) || (e.scope && fits(stateDir, e.scope, at)))) continue;
 		const key = `${act} ${at.key}`, free = usable(r, act, at).map((u) => join(usesDir(stateDir), `${r.id}-${u.id}`)).find((file) => (plan.get(file)?.key ?? spentOn(file) ?? key) === key);
 		if (!free) return stopText(r, at);
 		plan.set(free, { r, at, key });

@@ -32,8 +32,8 @@ function parentOf(env: NodeJS.ProcessEnv): string | undefined {
 export function registerRules({ pi, cfg, guiDir, role, tell, s }: Kit, d: { child?: true; repos?(cwd: string): readonly string[]; /** A run for a teammate hears none of the boss's words. */ silent?(): boolean } = {}): void {
 	registerSaid(pi, guiDir, cfg.now);
 	const parent = d.child ? parentOf(cfg.env) : undefined, top = d.child ? cfg.env[TOP_SESSION] : undefined;
-	/** The session and the mains it works for: the one that launched it and the one at the top. A worker Herdr reopened has no launch environment, only its launcher (reopened.ts). */
-	const who = (ctx: ExtensionContext) => [...new Set([ctx.sessionManager.getSessionId(), ...[parent, top, s.worker && fileId(s.worker.launcher)].filter((x) => x !== undefined)])];
+	/** The session and the mains it works for: the one that launched it and the one at the top. A worker Herdr reopened has no launch environment, only what its launch script says (reopened.ts). */
+	const who = (ctx: ExtensionContext) => [...new Set([ctx.sessionManager.getSessionId(), ...[parent, top, s.worker && fileId(s.worker.launcher), s.worker?.top].filter((x) => x !== undefined)])];
 	const roleNow = () => (d.child || s.worker ? "child" : role());
 	let warned = false;
 	const readable = () => {

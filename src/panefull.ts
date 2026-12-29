@@ -45,7 +45,7 @@ import { registerSession } from "./session.ts";
 import { createBossPaths } from "./bosspaths.ts";
 import { type Config, createKit, type Deps } from "./state.ts";
 import { createTools } from "./tools.ts";
-import { mainWaitAsk } from "./waitask.ts";
+import { cardHere, mainWaitAsk } from "./waitask.ts";
 import { createTower } from "./tower.ts";
 import { registerTrainGuard, registerTrainSigns, type TrainGuard } from "./trainguard.ts";
 import { carLink, trainCarTool } from "./traincar.ts";
@@ -155,7 +155,8 @@ export function createStrawBoss(deps: Deps = {}) {
 		const dialogs = countDialogs(pi, now); // the dialogs open here, for the idle messages (opendialogs.ts)
 		parkedQuestions(kit, fn => host.here(fn), () => link.attended() && !link.remoteScope() && !dialogs.open(), reach.post, cfg.ask ?? look?.ask);
 		const ownCards = createOwnCards(kit, { dialogs, ask: cfg.ask ?? look?.ask, attended: () => link.attended(), remote: () => Boolean(link.remoteScope()), rows: () => (lately(asks.answered()) ? asks.rows() : undefined), refresh: () => asks.refresh(), ownWake: () => wrap.ownWake() }); // this session's open wait cards (owncards.ts)
-		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, { collect, ask: cfg.ask ?? look?.ask, here: (fn) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled }), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
+		const cardDeps = { collect, ask: cfg.ask ?? look?.ask, here: (fn: Parameters<typeof host.here>[0]) => host.here(fn), auto, left: ownCards.left, settled: ownCards.settled } as Parameters<typeof mainWaitAsk>[1];
+		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, cardDeps), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
 		const netTools = () => (tools.addNetTools(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
@@ -201,7 +202,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		// The boss's rules (docs/specs/2026-12-29-rules.md): the witness of his words, the gate and the text, linked or not; and the tool a main or a tower records them with. After the session's own handlers, which settle the role, and before the slots: a refused call waits for none.
 		const topicRepos = (cwd: string) => (topics.current(cwd)?.repos ?? []).filter((r) => isAbsolute(r));
 		registerRules(kit, { repos: topicRepos, silent: () => runMode.kind === "ally" });
-		const ruleTool = createRuleTool(kit, { ask: cfg.ask ?? look?.ask, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), repos: topicRepos });
+		const ruleTool = createRuleTool(kit, { ask: cfg.ask ?? look?.ask, card: cardHere(kit, cardDeps), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), repos: topicRepos });
 		trainGuard = registerTrainGuard(kit, cars.client, mainDuty);
 		registerHookGuard(kit); // skipped git hooks on an unattended box (hookgrants.ts), before the heavy slots: a refused call never waits for one
 		registerHeavy(kit, priorityProof, runMode); // heavy-job slots, after the train guard: a train's MonitorCreate is a train gate before this sees it; a tower run of its own passes the line, an ally run waits

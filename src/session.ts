@@ -359,7 +359,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			try { markWorker(worker, seat()); } catch (error) { tell(`Straw Boss: could not mark this worker for its main: ${(error as Error).message}`, "warning"); }
 			[s.barred, s.trainSettled] = [barText(worker, alone), true];
 			let releasing = false; // the boss just asked for a main: its end waits for the answer
-			s.worker = { denied: worker.denied, launcher: worker.launcher, release: async () => { releasing = true; try {
+			s.worker = { denied: worker.denied, launcher: worker.launcher, ...(worker.top ? { top: worker.top } : {}), release: async () => { releasing = true; try {
 				// Asked before anything changes: a refusal after it would leave neither a worker nor a main.
 				const now = await place(run), bar = barOf(await workspaces(run), now.workspaceId), train = bar ? undefined : await trainInTab(run, now.workspaceId, now.tabId);
 				if (bar || train) return stayText(worker, bar?.text ?? `A train (${trainLabel(train!.code)}) runs in this tab, so it has no main agent`);

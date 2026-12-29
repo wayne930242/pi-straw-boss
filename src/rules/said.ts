@@ -16,8 +16,10 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, NAMED = /\b(?:pass(?:word)?|pwd|secret|token|api[_-]?key)\s*[=:]\s*["']?([^\s;,"'&]+)["']?|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/giu;
-/** The board's token shapes. Not its plain hash, which names a commit here, nor its loose name-and-value, which NAMED narrows. */
+const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/giu, IN_URL = /(\b[a-z][\w+.-]*:\/\/[^\s:/@]*):[^\s@/]+@/giu;
+/** A name that says a secret follows, whatever stands before it (`CLIENT_SECRET`), and the value. */
+const NAMED = /((?:[\w-]*(?:password|passwd|passphrase|pwd|secret|token|(?:api|access|private|secret)[_-]?key|[_-]pass)|\bpass(?!\s*[=:]\s*\d+\b)|密碼|口令|金鑰|密鑰)["']?\s*[=:：]\s*)(?:"[^"\n]+"|'[^'\n]+'|[^\s;,"'&，。；]+)/giu;
+/** The board's token shapes, without its plain hash and its loose name and value, which are judged here. */
 const TOKENS = SECRET.filter((re) => !/^\\b(?:\[0-9a-fA-F\]|\(\?:pass)/.test(re.source));
 const mixed = (t: string) => /[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t);
 /** A long run of letters of both cases and digits is a key. A time and a session id are none, and a path is judged by each of its names. */
@@ -28,8 +30,9 @@ const unkey = (run: string): string => {
 };
 /** A text with what looks like a secret masked: his words stay, and no rule quotes the rest. */
 export function mask(text: string): string {
-	let out = text.replace(PEM, "…").replace(NAMED, (m, value?: string) => (value === undefined || (value.length >= 6 && /[A-Za-z]/.test(value) && /\d/.test(value)) ? "…" : m));
+	let out = text.replace(PEM, "…").replace(IN_URL, "$1:…@").replace(BEARER, "…").replace(NAMED, "$1…");
 	for (const re of TOKENS) out = out.replace(re, "…");
+	out = out.replace(/\b[0-9a-f]{32,}\b/giu, (hex) => (/^[0-9a-f]{40}$/.test(hex) ? hex : "…")); // a commit's hash names his work
 	return out.replace(BASE64_RUN, unkey);
 }
 /** Takes the rows past their time out of a session's file, whose oldest row is its first. */

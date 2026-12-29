@@ -73,7 +73,7 @@ export interface State {
 	/** Why this session cannot join: it sits in a sub workspace, or Herdr could not say whether it does. */
 	barred: string | undefined;
 	/** Herdr reopened this pane of a subagent, and it still is that worker (reopened.ts): barred until the boss makes it a main (`release`, which answers why it cannot be one here). */
-	worker?: { denied: string[]; /** Its main's session file. */ launcher: string; release(): Promise<string | undefined> };
+	worker?: { denied: string[]; /** Its main's session file. */ launcher: string; /** The main at the top, by session id. */ top?: string; release(): Promise<string | undefined> };
 	/** While the sub workspace check has no definitive answer: asks Herdr again (or joins the one in flight) and settles `barred`. A caller that needs the net waits for it first (membership.ts). */
 	recheck: (() => Promise<void>) | undefined;
 	/** Set at shutdown: a refresh still in flight must not write tokens after they are cleared. */

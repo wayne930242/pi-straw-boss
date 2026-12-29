@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Rule, RulesFile } from "../src/rules/record.ts";
-import { ruleReply } from "../src/server/ruleops.ts";
+import { type Entry, loadMemory } from "../src/server/towermemory.ts";
+import { type ServiceRecord, writeService } from "../src/server/towerstore.ts";
+import { waitList } from "../src/server/waitlist.ts";
+import { type PressDoor, pressRequest } from "../src/server/waitpress.ts";
+import { pressRule, ruleReply } from "../src/server/ruleops.ts";
 import { slotOf } from "../src/server/record.ts";
 import { type Agent, World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
@@ -17,8 +21,16 @@ export class RuleWorld extends World {
 	constructor() {
 		super();
 		const other = this.ask;
-		this.ask = async (request, options) => (request.cmd !== "rule" ? other(request, options) : this.down ? { ok: false, error: "no server" } : ruleReply({ slot: slotOf(this.stateDir, {}), now: () => this.now }, request as never)!);
+		this.ask = async (request, options) => (request.cmd === "boss-waits" ? { ok: true, ...waitList({ slot: this.slot, now: () => this.now, locale: "en" }, [{ workspace: "wA", label: "Alpha" }], undefined, request.workspace as string | undefined) } : request.cmd === "tower-memory" ? { ok: true, ...(await this.press(String(request.workspace), request.json as Record<string, unknown>, "ask")) } : request.answers ? { ok: true, answered: request.answers, queued: "e1" } : request.cmd !== "rule" ? other(request, options) : this.down ? { ok: false, error: "no server" } : ruleReply({ slot: this.slot, now: () => this.now }, request as never)!);
 	}
+	get slot() { return slotOf(this.stateDir, {}); }
+	/** What the raisers were sent, and the tower's events. */
+	sent: string[] = [];
+	events: string[] = [];
+	/** A tower in workspace wA, whose memory holds the cards; the press is the server's own. */
+	openTower() { writeService(this.slot, { workspace: "wA", label: "Alpha", id: "tower-wA", name: "tower", pane: "wA:p9", tab: "wA:t9", created: new Date(this.now).toISOString(), seq: 0 } as ServiceRecord); }
+	cards = (): Entry[] => loadMemory(this.slot, "wA").memory.entries.filter((e) => e.rule);
+	press = (workspace: string, json: Record<string, unknown>, via: PressDoor) => (json.op !== "press" ? Promise.resolve({ status: 200, body: {} }) : pressRequest({ slot: this.slot, now: () => this.now, log: { line() {}, hide() {} } as never, locale: "zh-TW", live: async () => true, send: async (to, text) => (this.sent.push(`${to}: ${text}`), { status: "delivered" }), boss: (text) => void this.events.push(text), rulePress: (...a) => pressRule(this.slot, this.now, ...a) }, workspace, json, via));
 	async main(id: string, o: Partial<Parameters<World["agent"]>[0]> = {}): Promise<Talker> {
 		const a = this.agent({ id, name: `${id} main`, pane: "wA:p1", tab: "wA:t1", ui: true, deps: { now: () => this.now }, ...o });
 		a.cwd = this.r.ttt;

@@ -33,7 +33,7 @@ async function banned(more: object = {}) {
 	return { a, b };
 }
 
-test("the real case: a second tab is refused with his words, an urgent ticket passes, and one lift by a dialog answer opens both and wakes nobody", async () => {
+test("the real case: a second tab is refused with his words, an urgent ticket passes, and one lift by a typed line opens both and wakes nobody", async () => {
 	const { a, b } = await banned();
 	for (const [tool, input] of [["team_work", CREATE], ["bash", { command: "cd /tmp && ttt create -t 'x' -a me" }], ["team_work", { action: "start", ticket: "MP-1" }], ["bash", { command: "ttt claim MP-1" }]] as const) {
 		const why = await b.block(tool, input);
@@ -44,8 +44,8 @@ test("the real case: a second tab is refused with his words, an urgent ticket pa
 	assert.equal(await b.block("bash", { command: "echo 'ttt create'; ttt list" }), undefined);
 	const sent = b.a.sent.length;
 	w.now += 60_000;
-	await a.answers("「先不開新票」要解除嗎？", "解除");
-	await a.rule({ action: "lift", id: "R1", quote: "解除" });
+	await a.says("R1 解除");
+	await a.rule({ action: "lift", id: "R1" });
 	for (const m of [a, b]) assert.equal(await m.block("team_work", CREATE), undefined);
 	assert.equal(b.a.sent.length, sent, "the idle session was sent nothing");
 });
@@ -87,8 +87,8 @@ test("the text comes once, again after a compaction, and once more to say the ru
 	assert.match((await b.begins())!.content, /R1 /);
 	assert.equal(await b.begins(), undefined);
 	w.now += 60_000;
-	await a.answers("R1 要解除嗎？", "解除");
-	await a.rule({ action: "lift", id: "R1", quote: "解除" });
+	await a.says("解除 R1");
+	await a.rule({ action: "lift", id: "R1" });
 	assert.match((await b.begins())!.content, /No rule or preference/);
 	assert.equal(await b.begins(), undefined);
 });
@@ -207,7 +207,7 @@ test("F012: a child's child and a worker Herdr reopened are told and stopped by 
 	const grandchild = await w.main("kid-2", { pane: "wA:k2", env: { PI_SUBAGENT_ID: "kid-2", PI_SUBAGENT_PARENT_SESSION: parent("kid-1"), SB_TOP_SESSION: "main-2" } });
 	assert.ok(await grandchild.block("team_work", CREATE));
 	assert.match((await grandchild.begins())!.content, /R1 /);
-	const pi = { on: (e: string, f: Handler) => void on.set(e, [...(on.get(e) ?? []), f]) }, on = new Map<string, Handler[]>(), env: Record<string, string> = {}, s = { worker: { launcher: parent("main-2") } as { launcher: string } | undefined };
+	const pi = { on: (e: string, f: Handler) => void on.set(e, [...(on.get(e) ?? []), f]) }, on = new Map<string, Handler[]>(), env: Record<string, string> = {}, s = { worker: { launcher: parent("kid-1"), top: "main-2" } as { launcher: string; top?: string } | undefined }; // F019: reopened under another subagent
 	const ctx = { cwd: w.r.ttt, sessionManager: { getSessionId: () => "kid-9", getBranch: () => [] } };
 	registerRules({ pi, cfg: { env, now: () => w.now, cwd: () => w.r.ttt }, guiDir: w.stateDir, role: () => undefined, tell: () => {}, s } as unknown as Kit);
 	const fire = (e: string, event: object = {}) => on.get(e)!.map((f) => f(event, ctx)).find((x) => x !== undefined) as { block?: boolean; reason?: string; message?: { content: string } } | undefined;

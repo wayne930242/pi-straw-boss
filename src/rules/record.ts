@@ -12,7 +12,7 @@ export type Act = (typeof ACTS)[number];
 export type SaidVia = "typed" | "answer" | "form" | "own";
 export interface Said { via: SaidVia; at: number; session: string; name?: string; /** The witness row (said.ts), or the question card. */ row?: string }
 export interface Scope { projects?: string[]; paths?: string[]; roles?: string[]; tickets?: string[]; mains?: string[] }
-export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true }
+export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true; /** What he let through on sb's card: an act in it passes by itself. */ scope?: Scope }
 export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string }
 /** `how`, as the page names it: `said` (an agent recorded his words) or `command` (he typed `/boss rule`) here; `page`, `phone` and `sb` come with the page. */
 export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string }
@@ -29,6 +29,10 @@ export interface Rule {
 	acts?: string[]; scope: Scope; except?: Exception[];
 	since: number; end: { at?: number };
 	ended?: Ended;
+	/** The acts his words opened while the rule goes on with the others, newest last. */
+	opened?: { acts: string[]; at: number }[];
+	/** When he last said it again, or kept it on sb's card: older words do not end it. */
+	again?: number;
 	/** The ends he took back since, and when. */
 	past?: (Ended & { back: number })[];
 	changed?: Change;
@@ -49,7 +53,7 @@ const texts = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "s
 /** Whether this sb knows the shape of a record. One from a newer sb, or damaged, blocks nobody here and is told to nobody; it stays in the file and the lists name it (`odd`). */
 export const understood = (r: Json): boolean => typeof r.id === "string" && typeof r.quote === "string" && typeof r.means === "string" && typeof r.since === "number" && (r.kind === "rule" || r.kind === "preference") && (r.effect === "stop" || r.effect === "note")
 	&& isObject(r.said) && typeof r.said.at === "number" && isObject(r.by) && typeof r.by.name === "string" && isObject(r.end) && maybe(r.end.at, (v) => typeof v === "number") && maybe(r.acts, texts) && maybe(r.mainNames, texts)
-	&& isObject(r.scope) && Object.entries(r.scope).every(([k, v]) => (SCOPE_FIELDS as readonly string[]).includes(k) && texts(v)) && maybe(r.except, all((e) => typeof e.text === "string")) && maybe(r.uses, all((u) => typeof u.id === "string" && typeof u.at === "number" && typeof u.exception === "number")) && maybe(r.ended, isObject) && maybe(r.past, all(() => true));
+	&& isObject(r.scope) && Object.entries(r.scope).every(([k, v]) => (SCOPE_FIELDS as readonly string[]).includes(k) && texts(v)) && maybe(r.except, all((e) => typeof e.text === "string" && maybe(e.scope, isObject))) && maybe(r.uses, all((u) => typeof u.id === "string" && typeof u.at === "number" && typeof u.exception === "number")) && maybe(r.opened, all((o) => texts(o.acts))) && maybe(r.ended, isObject) && maybe(r.past, all(() => true));
 /** Throws when the text is no rules file: the writer must never replace what it could not read. */
 export function parseRules(text: string): RulesFile {
 	const f = JSON.parse(text) as Partial<RulesFile> | null;
@@ -99,7 +103,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** A day and a time of this computer. */
 export const stamp = (at: number) => ((d) => `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`)(new Date(at));
 export const namesOf = ({ scope, mainNames: mains = scope.mains }: Pick<Rule, "scope" | "mainNames">): string => [scope.projects?.map((p) => basename(p)), scope.paths, scope.tickets, scope.roles, mains].flatMap((x) => (x?.length ? [x.join(", ")] : [])).join("; ");
-export const exceptions = (r: Rule): string => (r.except ?? []).map((e, i) => `${i + 1} ${e.text}${e.urgent ? " (sb checks the priority)" : ""}`).join("; ");
+export const exceptions = (r: Rule): string => (r.except ?? []).map((e, i) => `${i + 1} ${e.text}${e.urgent ? " (sb checks the priority)" : e.scope ? " (passes by itself)" : ""}`).join("; ");
 const ACT_WORDS: Record<Act, string> = { "ticket.create": "new tickets", "work.start": "starting tickets and pool work" };
 export const actWords = (acts: readonly string[] | undefined): string => (acts ?? []).map((a) => ACT_WORDS[a as Act] ?? a).join(" and ");
 

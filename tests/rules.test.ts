@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { dialogAnswers, formAnswers, lastParagraph, noteSaid, readSaid, saidDir } from "../src/rules/said.ts";
+import { mask, dialogAnswers, formAnswers, lastParagraph, noteSaid, readSaid, saidDir } from "../src/rules/said.ts";
 import { changeRules, ruleReply } from "../src/server/ruleops.ts";
 import { slotOf } from "../src/server/record.ts";
 import { ASKED, RuleWorld, YES } from "./rules-world.ts";
@@ -62,19 +62,18 @@ test("a child, a chatter, a teammate's turn and a card the night rule decided re
 	assert.match(await m.rule({ ...BAN, quote: "先停開" }), /Recorded R1/, "his own answer on that card counts");
 });
 
-test("a lift needs words about that rule; his dialog answer lifts it, a second lift hears so, and the old words make no new rule", async () => {
+test("a lift needs a whole typed line; one from another tab lifts it, a second lift hears so, and the old words make no new rule", async () => {
 	const m = await told();
 	const other = await w.main("main-2", { pane: "wB:p1", tab: "wB:t1" });
 	await other.a.promote();
 	await m.rule(BAN);
 	w.now += 60_000;
 	await m.answers("現在可以部署到測試站嗎？", "可以");
-	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "可以" }), /do not say that R1 .*ask_user_question: one card that says 「先不開新票」/s);
-	await assert.rejects(m.rule({ action: "lift", id: "R1", quote: YES }), /after 12\/2/, "the words that made it do not end it");
-	await other.answers("「先不開新票」還要繼續嗎？", "解除");
-	assert.match(await other.rule({ action: "lift", id: "R1", quote: "解除" }), /lifted everywhere/);
-	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").ended?.said?.quote, w.rule("R1").ended?.said?.about], ["lifted", "解除", "「先不開新票」還要繼續嗎？"]);
-	assert.match(await m.rule({ action: "lift", id: "R1", quote: "可以" }), /had ended already \(lifted at .* by main-2 main\)/);
+	await assert.rejects(m.rule({ action: "lift", id: "R1" }), /No line he typed ends R1 .*"action":"ask"/s);
+	await other.says("R1 解除了");
+	assert.match(await other.rule({ action: "lift", id: "R1" }), /lifted everywhere/);
+	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").ended?.said?.quote], ["lifted", "R1 解除了"]);
+	assert.match(await m.rule({ action: "lift", id: "R1" }), /had ended already \(lifted at .* by main-2 main\)/);
 	await assert.rejects(m.rule(BAN), /needs new words/);
 });
 
@@ -184,4 +183,12 @@ test("F013: a ban whose message or question names a commit is recorded, and one 
 	assert.match(await m.rule({ action: "add", quote: `先不開新票。等 ${sha} 上線`, means: "先不開新票", acts: ["ticket.create"] }), /Recorded R1/);
 	await m.says("測試一律用 sk-abcdefghijklmnop 這把");
 	await assert.rejects(m.rule({ action: "add", kind: "preference", quote: "測試一律用 sk-abcdefghijklmnop 這把", means: "測試用那把" }), /secret|these words/);
+});
+
+test("F020: a name that says a secret follows hides its value, in either language, as do a password in a link and long hex keys; a commit's hash and a session's id stay", () => {
+	const hex = "0123456789abcdef".repeat(4), secrets = ["CLIENT_SECRET=hunterhunter", "密碼：天天開心", "口令: opensesame", "金鑰：abcDEF", "password: hunter", "DB_PASS=letters", "postgres://user:pwpw@db.test/x", hex.slice(0, 32), hex, hex.slice(0, 32).toUpperCase(), '"api_key": "a b c"', "密碼:abc，先不開新票"];
+	for (const t of secrets) assert.notEqual(mask(t), t, t);
+	assert.doesNotMatch(secrets.map(mask).join("\n"), /hunter|開心|sesame|abcDEF|letters|pwpw|0123456789|a b c/i);
+	assert.equal(mask("密碼:abc，先不開新票"), "密碼:…，先不開新票", "the rest of his line stays");
+	for (const t of [hex.slice(0, 40), "abd3fbb7d520", "01a2a126-2056-766d-956e-8fc236181b7a", "pass: 64", "https://example.com:8080/a", "密碼頁面壞了", "先不開新票"]) assert.equal(mask(t), t, t);
 });
