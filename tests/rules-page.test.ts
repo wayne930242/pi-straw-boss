@@ -63,14 +63,17 @@ async function world(t: TestContext, { state = "list", width = "wide", open = tr
 	const press = async (words: string) => {
 		const b = all("button").filter((x) => x.closest(".ru-page") && !hiddenIn(x) && (x.textContent === words || x.getAttribute("aria-label") === words))[0];
 		assert.ok(b, `no button «${words}» among ${buttons().join(" | ")}`);
+		at.now += 600; // he reads what stands there before he presses it
 		b.focus();
 		b.click();
 		await tick();
 	};
+	/** A second press at once: on the button that stands last at the foot by then, or on the one that has the focus. */
+	const again = async (where: "foot" | "focus" = "foot") => { const b = where === "foot" ? part(".ru-foot").children.at(-1)! : (page.focused as El); if (b.tagName.toLowerCase() === "button") (b.focus(), b.click()); await tick(); };
 	const row = (id: string) => part(`[data-rule="${id}"]`), read = async (id: string) => { row(id).click(); await tick(); };
 	const opened = async () => { part(".ade-rule").click(); await tick(); };
 	if (open) await opened();
-	const world = { ...w, it, ade, net, shell, server, calls, draw, all, part, texts, text, buttons, press, row, read, opened,
+	const world = { ...w, it, ade, net, shell, server, calls, draw, all, part, texts, text, buttons, press, again, row, read, opened,
 		acts: () => calls.filter((c) => c.body), rule: (id: string) => server.view.rules.find((r) => r.id === id)!,
 		pick: (focus: string, on = true) => { const input = part(`[data-focus="${focus}"]`); Object.assign(input, { checked: on }); input.bubble("change"); },
 		later: async (ms: number) => { at.now += ms; t.mock.timers.tick(ms); await tick(); },
@@ -84,6 +87,48 @@ const hiddenIn = (el: El) => { for (let x: El | undefined = el; x; x = x.parent)
 const inForce = (v: RulesView, kind: RuleView["kind"]) => v.rules.filter((r) => r.kind === kind && r.state === "in-force").length;
 const GROUP = ".ru-group h3 small";
 test.beforeEach(() => void (at.now = START));
+
+// ---------- one press, one act ----------
+for (const [name, id, words, sent] of [["儲存", "R12", m.ru_edit, ["rules/R12/edit"]], ["解除", "R12", m.ru_lift, ["rules/R12/lift"]], ["刪掉紀錄", "R11", m.ru_purge, []]] as const) test(`${name} pressed twice at once does one act: the button that takes its place is deaf for a moment, then it works`, async (t) => {
+	const w = await world(t, { width: "phone" });
+	if (id === "R11") w.part(".ru-turn").click();
+	await w.read(id);
+	await w.press(words());
+	if (name === "儲存") (w.part(".ru-box textarea").type("Mine"), await w.press(m.ru_save()));
+	await w.again();
+	await w.again();
+	assert.deepEqual(w.acts().map((c) => c.path), sent);
+	const last = w.part(".ru-foot").children.at(-1)!.textContent;
+	await w.press(last);
+	assert.equal(w.acts().length + w.all(".ru-form").length, sent.length + 1, `«${last}» works again`);
+});
+test("Enter held on 解除 lifts and no more: the focus goes to the title, not to 恢復, also when the entry ended elsewhere", async (t) => {
+	const w = await world(t);
+	await w.read("R12");
+	await w.press(m.ru_lift());
+	assert.equal(page.focused!.getAttribute("data-focus"), "title");
+	let stopped = false;
+	w.part(".ru-page").bubble("keydown", { key: "Enter", repeat: true, preventDefault: () => (stopped = true) });
+	assert.equal(stopped, true);
+	await w.read("R14");
+	w.all(".ru-btn").find((b) => b.textContent === m.ru_lift())!.focus();
+	Object.assign(w.rule("R14"), { rev: 9, state: "lifted", ended: { at: at.now }, may: ["delete", "restore"] });
+	w.server.view.rev++;
+	await w.later(10_000);
+	assert.equal(page.focused!.getAttribute("data-focus"), "title");
+});
+test("a snapshot that stops counting rules while the page is open shuts it and is drawn", async (t) => {
+	const w = await world(t), rules = w.net.rules;
+	delete w.net.rules;
+	w.draw();
+	assert.deepEqual([w.all(".ru-page").length, w.all(".ade-rule").length], [0, 0]);
+	w.net.rules = rules;
+});
+test("a visit that could not read the list leaves the number of new ones", async (t) => {
+	const w = await world(t, { state: "unread" });
+	w.ade.escape();
+	assert.equal(w.text(".ade-rule"), `${m.ru_short()}1`);
+});
 
 // ---------- the way in ----------
 test("規定 is first in the list's foot while the snapshot counts rules; an older server's shows none", async (t) => {
@@ -290,6 +335,7 @@ test("a second press while the first is under way sends nothing", async (t) => {
 	const w = await world(t);
 	await w.read("R12");
 	const lift = w.all(".ru-btn").find((b) => b.textContent === m.ru_lift())!;
+	at.now += 600;
 	lift.click();
 	lift.click();
 	w.all(".ru-btn").find((b) => b.textContent === m.ru_lift())!.click();
@@ -598,6 +644,25 @@ test("on a phone Back goes up one level a time, and a form with his words is put
 	await rest();
 	assert.deepEqual([w.all(".ru-page").length, h.sheets()], [0, 0]);
 	assert.equal(w.all(".psheet-veil").length, veils);
+});
+test("規定和偏好 in 更多 brings a form he put aside back over the page, with 更多 shut", async (t) => {
+	const h = fakeHistory(popped);
+	t.after(() => void delete (globalThis as { history?: unknown }).history);
+	const w = await world(t, { width: "phone" });
+	await rest();
+	await w.read("R12");
+	await w.press(m.ru_edit());
+	line(w).type("Mine");
+	h.history.back();
+	await rest();
+	assert.ok(w.part(".ru-page").hasAttribute("data-aside"));
+	w.part('.ade-bar [data-act="more"]').click();
+	await rest();
+	const more = w.part(".ade-rule").closest(".psheet")!;
+	assert.equal(more.hidden, false);
+	await w.opened();
+	await rest();
+	assert.deepEqual([w.part(".ru-page").hasAttribute("data-aside"), more.hidden, h.sheets(), line(w).value], [false, true, 1, "Mine"]);
 });
 test("under 840 px one column shows, with 全部 to go back; turned wide, both do", async (t) => {
 	const w = await world(t, { width: "compact" });

@@ -19,6 +19,8 @@ const fromServer: Ask = (path, body) => (body ? post(path, body) : get(path));
 export interface PageDeps { /** Puts it where it belongs. */ stand(page: HTMLElement): void; /** The page is off: `rev` is what he has been shown up to, `back` whether the focus is to go back to the button. */ gone(rev?: number, back?: boolean): void; now?(): number; ask?: Ask }
 
 const POLL = 10_000;
+/** How long the buttons take no press after others stood in their place, and which do: those that send or lead to it. */
+const DEAF = 500, ACTS = /^(act:|save|cancel|yes|no$|add)/;
 type Group = "rules" | "prefs" | "ended";
 interface Note { text: string; alert?: true; more?: string; act?: [words: string, press: () => void] }
 /** The old sessions he said 先不要 about, for as long as the page is loaded. */
@@ -229,7 +231,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		const b = tap(`ru-btn ${o.cls ?? ""}`.trim(), words);
 		put(b, "data-focus", focus);
 		if (o.off || busy) put(b, "aria-disabled", "true");
-		b.onclick = () => void (b.getAttribute("aria-disabled") === "true" || press());
+		b.onclick = () => void (b.getAttribute("aria-disabled") === "true" || (ACTS.test(focus) && Math.abs(now() - turnedAt) < DEAF) || press());
 		return b;
 	};
 	const card = (title: string, text: string, o: { icon?: true; acts?: Kid[] } = {}) => {
@@ -290,8 +292,11 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		return mine.map((a, i) => button(names[a](), `act:${a}`, () => (a === "edit" ? edit(r) : act(r, a)), { cls: i === mine.length - 1 && a !== "delete" ? "ru-solid" : "", off }));
 	}
 	const wideActs = hc("div", "ru-acts");
+	/** The buttons he sees, and since when: one that takes another's place would get the second press of a double one. */
+	let stands = "", turnedAt = 0;
 	function drawActs() {
-		const acts = nodes(...actsOf()), low = narrow();
+		const acts = nodes(...actsOf()), low = narrow(), these = acts.map((x) => (x as HTMLElement).dataset?.focus).join();
+		if (stands !== these) [stands, turnedAt] = [these, now()];
 		foot.hidden = !low || !acts.length;
 		wideActs.hidden = low || !acts.length;
 		(low ? foot : wideActs).replaceChildren(...acts);
@@ -337,9 +342,10 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		drawRead();
 		const aim = (id: string | undefined) => (id === undefined ? undefined : [...el.querySelectorAll<HTMLElement>("[data-focus]")].find((x) => x.dataset.focus === id && !x.closest("[hidden]")));
 		if (inside && active!.isConnected && (!want || want === "next")) return;
-		const to = want && want !== "next" ? (aim(want) ?? aim("title") ?? aim("head")) : was !== undefined ? (aim(was) ?? aim("act:restore") ?? aim("title") ?? aim("head")) : undefined;
+		const to = want && want !== "next" ? (aim(want) ?? aim("title") ?? aim("head")) : was !== undefined ? (aim(was) ?? aim("title") ?? aim("head")) : undefined;
 		to?.focus({ preventScroll: !want?.startsWith("row:") });
 	}
+	el.addEventListener("keydown", (e) => e.repeat && e.key === "Enter" && e.preventDefault()); // held down it would press what has the focus by then
 	const turned = () => ((sure = false), el.hasAttribute("data-aside") && !narrow() && fold(el, false), draw());
 	compact.addEventListener?.("change", turned);
 	const deaf = onNarrow(turned);

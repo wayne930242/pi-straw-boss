@@ -1,6 +1,7 @@
 import type { RulesCount } from "../src/contracts/rules.ts";
 import { narrow } from "./adelimits.ts";
 import { h, hc, put, tap } from "./dom.ts";
+import { shutSheets } from "./psheet.ts";
 import type { mountRules, PageDeps, RulesPage } from "./rules.ts";
 import { m } from "./sentences.ts";
 
@@ -11,24 +12,24 @@ export type LoadRules = () => Promise<typeof mountRules>;
 export function ruleDoor(load: LoadRules, stand: PageDeps["stand"], focus: () => void) {
 	const el = tap("ade-set ade-tools ade-item ade-rule");
 	el.style.justifyContent = "start"; // on a phone the number is beside the words
-	/** `known`: the rev he has opened the page on or left it with; the number is of what came after. */
-	let page: RulesPage | undefined, note = "", count: RulesCount | undefined, known = -1, drawn = "";
+	/** `known`: the rev he was shown by the time he left; `opened`: the one he has the page open since. The number is of what came after. */
+	let page: RulesPage | undefined, note = "", count: RulesCount | undefined, known = -1, opened = -1, drawn = "";
 	function draw() {
-		const low = narrow(), n = count!.rev > known ? count!.unseen : 0, say = note || (n ? m.ru_unseen({ n }) : ""), name = low ? m.ru_title() : m.ru_short();
+		const low = narrow(), n = count!.rev > Math.max(known, page ? opened : -1) ? count!.unseen : 0, say = note || (n ? m.ru_unseen({ n }) : ""), name = low ? m.ru_title() : m.ru_short();
 		put(el, "aria-current", page && "page");
 		if (drawn === (drawn = name + say)) return; // a theme draws the number's ring anew each time it is put in
 		el.replaceChildren(name, note || low ? h("small", null, say) : n ? hc("b", "ade-needs-count", String(n)) : "");
 		put(el, "aria-label", `${m.ru_title()} ${say}`);
 	}
-	const gone = (rev?: number, back?: boolean) => ((page = undefined), (known = rev ?? known), draw(), back && focus());
+	const gone = (rev?: number, back?: boolean) => ((page = undefined), (known = rev ?? known), count && draw(), back && focus());
 	el.onclick = async () => {
-		if (page || note === m.loading()) return page?.unfold();
+		if (page || note === m.loading()) return page && (shutSheets(), page.unfold()); // 更多 would stand over it
 		note = m.loading();
 		draw();
 		try {
 			const mount = await load();
 			note = "";
-			if (el.isConnected) (known = count!.rev), (page = mount({ stand, gone }));
+			if (el.isConnected) (opened = count!.rev), (page = mount({ stand, gone }));
 		} catch {
 			note = m.ade_retry();
 		}
