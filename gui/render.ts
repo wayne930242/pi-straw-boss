@@ -101,6 +101,7 @@ export function keyed(el: HTMLElement, key: string): HTMLElement {
 export function sync<T extends { id: string }>(parent: Element, items: T[], make: (item: T) => HTMLElement, fill: (el: HTMLElement, item: T) => void) {
 	const live = new Map<string, HTMLElement>();
 	for (const el of parent.children) if (!el.classList.contains("leaving") && (el as HTMLElement).dataset.key) live.set((el as HTMLElement).dataset.key!, el as HTMLElement);
+	const stay = new Set(items.map((item) => item.id)), goes = (el: Element) => el.classList.contains("leaving") || el.classList.contains("psheet-veil") || (live.get((el as HTMLElement).dataset.key!) === el && !stay.has((el as HTMLElement).dataset.key!)); // passed over, so that the rows after one that goes stay in their place: a row put in again starts its animations again; a sheet's veil stands beside it (psheet.ts)
 	let cursor = parent.firstElementChild;
 	for (const item of items) {
 		let el = live.get(item.id);
@@ -110,7 +111,7 @@ export function sync<T extends { id: string }>(parent: Element, items: T[], make
 			setTimeout(() => el!.classList.remove("enter"), 600);
 		}
 		live.delete(item.id);
-		while (cursor?.classList.contains("leaving") || cursor?.classList.contains("psheet-veil")) cursor = cursor.nextElementSibling; // a sheet's veil stands beside it (psheet.ts)
+		while (cursor && goes(cursor)) cursor = cursor.nextElementSibling;
 		if (el === cursor) cursor = cursor.nextElementSibling;
 		else parent.insertBefore(el, cursor);
 		fill(el, item);

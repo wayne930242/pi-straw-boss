@@ -1,6 +1,6 @@
 // Where a theme ends (docs/specs/2026-12-24-ade.md §4: "layout goes in ade.css, colours in the theme"). A theme's sheet dresses the Dashboard's parts, and ADE lays out the same parts in its own way: without an edge, a theme's columns for the
 // conversation or its panel behind the header land on ADE's (Storybook's did). So the build ends every rule of a theme at ADE's page, whatever the theme and whatever the rule; a theme's author writes nothing for it. Three things go on into ADE:
-// the theme's tokens and other custom properties, what it stops (motion and shadows), and the look of what stands over the page (dialogs, the connection notice). The settings page is no part of ADE: it wears the theme whole.
+// the theme's tokens and other custom properties, what it stops (motion and shadows), and the look of what stands over the page (dialogs, the connection notice). The settings page is no part of ADE: it wears the theme whole. A built-in theme that dresses ADE too says so in a sheet of its own, `ade.css`, which has no edge.
 
 /** ADE's page: what is in the shell or in the phone's drawer. `:where` keeps the weight of the selector it is put on. */
 export const EDGE = ":not(:where([data-mode=ade] body:not([data-route=settings]) :is(.shell,.shell *,.drawer,.drawer *)))";
@@ -42,7 +42,7 @@ const goesOn = (parts: Part[]): boolean => parts.every((d) => (d.type === "atrul
 export const themeEdge = () => ({
 	postcssPlugin: "sb-theme-edge",
 	Once(root: Root) {
-		if (!/\/gui\/themes\/[^/]+\/[^/]+\.css$/.test((root.source?.input.file ?? "").replaceAll("\\", "/"))) return;
+		if (!/\/gui\/themes\/[^/]+\/(?!ade\.css$)[^/]+\.css$/.test((root.source?.input.file ?? "").replaceAll("\\", "/"))) return;
 		root.walkRules((rule) => {
 			if (rule.parent?.type === "atrule" && /keyframes$/.test(rule.parent.name ?? "")) return;
 			if (!goesOn(rule.nodes)) rule.selectors = rule.selectors.map(edged);
