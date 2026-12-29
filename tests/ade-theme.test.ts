@@ -6,6 +6,7 @@ import { forcePhase } from "../gui/phase.ts";
 import { mountPick, mountView, type ViewEnv } from "../gui/view.ts";
 import { mountFace, ownFace } from "../gui/viewface.ts";
 import { boot } from "./bootrun.ts";
+import { edged } from "../scripts/theme-edge.ts";
 import { contrast, declarations, mix, rulesOf, scopedRulesOf } from "./css-rules.ts";
 import { manifests } from "./theme-fixture.ts";
 
@@ -186,4 +187,33 @@ test("ADE has one motion, the working ring beside the open agent's name, and non
 	const moving = scopedRulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8")).filter((r) => declarations(r.body).some(([p, v]) => /^(animation|transition)/.test(p) && !v.startsWith("none")));
 	assert.deepEqual(moving.map((r) => r.conditions.at(-1)), ["@media (prefers-reduced-motion: no-preference)"]);
 	assert.match(moving[0]!.selector, /:not\(\[data-view="geek"\], \[data-calm\]\) \.comms-head \.ade-is\[data-state="busy"\] \.ade-ring$/);
+});
+
+const ink = () => scopedRulesOf(readFileSync(new URL("../gui/themes/quiet/ade.css", import.meta.url), "utf8")), INK = 'html[data-mode="ade"][data-view="quiet"]';
+
+test("the ink is ADE's in Quiet alone, and leaves ADE's own icons and borders to forced colours", () => {
+	const text = readFileSync(new URL("../gui/themes/quiet/ade.css", import.meta.url), "utf8");
+	const [scope, ...more] = ink().filter((r) => !r.conditions.includes("@media (forced-colors: none)") || r.selector === INK);
+	assert.equal(scope!.selector, INK);
+	assert.deepEqual([scope!.conditions, more.map((r) => r.selector)], [["@media all", "@media (forced-colors: none)"], []]);
+	for (const state of ["need", "error", "stopped", "busy", "watch", "wake", "line", "wait", "closing", "done", "idle", "term", "unknown"]) assert.ok(text.includes(`[data-icon=${state}]`), `${state} has a stroke`);
+	assert.equal(edged(`${INK} .ade-row`).includes("ade-row:not"), true, "a theme's other sheets still end at ADE's page");
+});
+
+test("the ink moves only without reduced motion, each stroke once, and the one mark that repeats rests with the page", () => {
+	const text = readFileSync(new URL("../gui/themes/quiet/ade.css", import.meta.url), "utf8"), still = text.indexOf("@media (prefers-reduced-motion: no-preference)");
+	assert.ok(still > 0);
+	assert.doesNotMatch(text.slice(0, still), /animation:|transition:/);
+	const moving = [...text.slice(still).matchAll(/([^\n{}]+)\{ animation: ([^;]+); \}/g)].map(([, sel, how]) => [sel!.trim(), how!]);
+	assert.equal(moving.length, 4);
+	assert.deepEqual(moving.filter(([, how]) => how!.includes("infinite")).map(([sel]) => sel), ['&:not([data-calm]) .comms-head .ade-ico[data-icon="busy"]::before']);
+	assert.ok(moving.every(([, how]) => how!.endsWith("!important")), "Quiet stills all else");
+});
+
+test("the ink can be seen: 3 to 1 or more for each outline, the dab and the ring, in the dark and in the light", () => {
+	for (const name of ["quiet dark", "quiet light"]) {
+		const p = new Map(PALETTES[name]!.flatMap(([file, ...of]) => of.flatMap((selector) => [...set(file, selector)]))), hex = (t: string) => p.get(t)!;
+		const open = mix(hex("--dim"), .78, hex("--surface-1")), dab = mix(hex("--dim"), .8, hex("--sunken")), asks = mix(hex("--amber"), .72, hex("--bg"));
+		for (const [what, line, ground] of [["the open row", open, hex("--surface-1")], ["the open row, on the list", open, hex("--sunken")], ["the dab", dab, hex("--sunken")], ["the empty ring", dab, hex("--surface-0")], ["a question", asks, hex("--bg")], ["a question, on its card", asks, hex("--surface-0")], ["the count", hex("--amber"), hex("--surface-0")]] as const) assert.ok(contrast(line, ground) >= 3, `${name}: ${what} ${contrast(line, ground).toFixed(2)}`);
+	}
 });

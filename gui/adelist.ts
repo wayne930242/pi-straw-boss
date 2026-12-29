@@ -223,7 +223,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		heading.hidden = !listing.top.length;
 		quiet.hidden = Boolean(listing.top.length);
 		const count = String(listing.need), rest = listing.more ? m.ade_needs_more({ n: String(listing.more) }) : all && !query && listing.need > NEEDS ? m.ade_needs_less() : "";
-		if (tally.textContent !== count) tally.textContent = count;
+		if (tally.textContent !== count) (tally.textContent = count), heading.append(tally); // put in again: a theme draws its ring anew
 		more.hidden = !rest;
 		if (more.textContent !== rest) more.textContent = rest;
 		more.setAttribute("aria-expanded", String(all));
