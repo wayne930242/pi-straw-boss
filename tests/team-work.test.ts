@@ -31,7 +31,7 @@ for (const bound of [true, false]) test(`handover before writing a handoff: ${bo
 	const advice = textOf(await m.tool("boss_handover", params));
 	assert.equal(w.herdr.commands("tab", "create").length, 0, "preparation never opens a successor");
 	if (bound) {
-		assert.match(advice, /team_work handoff/);
+		assert.match(advice, /no tracker post is needed/);
 		assert.equal(advice.match(/MP-123/g)?.length, 1);
 	} else assert.doesNotMatch(advice, /team_work|MP-123/);
 	assert.doesNotMatch(advice, /MP-777|MP-888|MP-999/);

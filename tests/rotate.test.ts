@@ -267,7 +267,7 @@ test('a brief cannot be mixed with a file, be empty, or skip ticket reminders', 
 		await assert.rejects(m.tool('boss_rotate', { ...params, brief: value }), /brief/);
 	}
 	await m.call('todo', { action: 'create', subject: 'report', metadata: { ticket: 'MP-123' } });
-	await assert.rejects(m.tool('boss_rotate', params), /team_work handoff.*MP-123/);
+	await assert.rejects(m.tool('boss_rotate', params), /MP-123.*no tracker post is needed/);
 	assert.deepEqual(m.userSent, []);
 });
 
@@ -485,7 +485,7 @@ test("preparing with reason alone shows the reminder and schedules nothing; the 
 	const { m, handoff, runtime } = await main({ teamWork: true });
 	await m.call("todo", { action: "create", tasks: [{ subject: "implement", metadata: { ticket: "MP-123" } }] });
 	const prepared = await m.tool("boss_rotate", { reason: "rotate" });
-	assert.match(textOf(prepared), /team_work handoff.*MP-123/s);
+	assert.match(textOf(prepared), /MP-123.*no tracker post is needed/s);
 	assert.match(textOf(prepared), /brief.*plan.*final decisions.*limits.*next.*todo #/is);
 	assert.doesNotMatch(textOf(prepared), /anchor|last result|last words|replies you owe|write the handoff/i);
 	assert.deepEqual(m.userSent, []);

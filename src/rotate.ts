@@ -66,7 +66,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		if (handoff !== undefined && !regular(handoff)) return `Not rotated: the handoff file ${handoff} does not exist (or is no regular file): write it first`;
 		if (blocking.length) return `Not rotated: ${blocking.join("; ")}. Wait for it to finish before calling boss_rotate again`;
 		const bound = tickets(), unseen = bound.filter((t) => !shown.has(t));
-		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
+		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated yet: check that the handoff names the tickets.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
 		return plan;
 	};
 	/** The old session stays: its model hears why at once, in a message that starts a turn. `back`: its claim of the tab again, when it had stepped down; a session that took the tab meanwhile keeps it. */
