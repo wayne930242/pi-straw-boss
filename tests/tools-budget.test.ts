@@ -74,6 +74,9 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	assert.ok(all <= 10_151, `all of sb's tools hold ${all} characters`);
 	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
 	assert.ok(size(a.tools.get('pool')!) <= 1_171);
+	const past = a.tools.get('find_past');
+	assert.ok(past && !a.active?.includes('find_past'), 'a main can load find_past on demand');
+	assert.ok(Buffer.byteLength(past.description + JSON.stringify(past.parameters)) < 700);
 });
 
 test("the short link tools keep their actions, arguments and approval rules", async () => {

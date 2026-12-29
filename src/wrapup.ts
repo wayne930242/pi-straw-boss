@@ -50,6 +50,7 @@ function sameStop(branch: readonly unknown[], free: string) {
 }
 
 export interface WrapDeps extends ProbeDeps {
+	past?(at: number, summary: string): void;
 	here: Here;
 	parked?(): boolean;
 	reach: Pick<Reach, "callTower" | "read">;
@@ -167,6 +168,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			current();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
 			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
+			d.past?.(s.saved.wrapped, text);
 			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
 			parking.requireReply(alone);

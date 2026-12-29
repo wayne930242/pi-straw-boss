@@ -1,4 +1,5 @@
 import { where } from "./where.ts";
+import { pastTool } from './past/live.ts';
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -364,6 +365,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 				bossDoor !== "pane" || cfg.now() - bossDoorAt >= BOSS_AT_PANE_MS ? "The boss is not at this pane: his last words in this run came from the GUI or another session, or he has not spoken at this pane for 10 minutes. The card stays open for the GUI and /boss wait; a dialog here would wait where he does not look." : undefined),
 		});
 		// The memory of the tower (towermemory.ts) is a local run's, and the head's: the server refuses the tool to an ally run by its kind as well.
+		if (claim!.kind !== 'ally') pastTool(kit, () => mode === 'run' && (claim?.kind === 'local' || claim?.kind === 'head') && !s.remoteOrigin && !link?.remoteScope(), true);
 		if (claim!.kind !== "ally") pi.registerTool({ name: "tower_memory", label: "tower_memory", description: MEMORY_DESCRIPTION, parameters: memoryParameters(), execute: async (id, params) => ({ content: [{ type: "text", text: (await tool("tower_memory", params, id)).text }], details: undefined }) });
 		if (claim!.kind !== "head") pi.registerTool({
 			name: "tower_reply", label: "tower_reply",
