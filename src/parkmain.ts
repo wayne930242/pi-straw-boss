@@ -326,8 +326,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const waits = list();
 		return waits.open.length > 0 && !waits.ready.length;
 	};
-	/** Whether a tab he ends himself is put away: each wait can be followed, and no subagent works. */
-	const allWait = () => waitsOnly() && !list().keep.length && !runningChildren()?.length;
+	/** Whether a tab he ends himself is put away: each wait can be followed, no loop needs this program and no subagent works. */
+	const allWait = () => waitsOnly() && !list().keep.length && !loops().stays && !runningChildren()?.length;
 	async function request(c: ExtensionContext, input: unknown, { automatic = false, one, summary }: { automatic?: boolean; one?: true; summary?: string } = {}) {
 		if (input === false) {
 			if (s.closing?.quitRequested) throw new Error('Too late to cancel: pi is already quitting');

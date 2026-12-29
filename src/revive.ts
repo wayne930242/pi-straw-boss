@@ -227,6 +227,7 @@ const countText = (c: OrphanCount) => {
 };
 
 export interface DeadRow {
+	/** A pane runs its file or the broker lists it: more than `live`, which a file that moved a moment ago is too. */ running?: true;
 	stuck?: boolean;
 	waitingCore?: boolean;
 	session: string;
@@ -300,7 +301,7 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
 			...(core === "stuck" && { stuck: true }), ...(core === "waiting" && { waitingCore: true }),
-			session, file, record, verdict, ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
+			session, file, record, verdict, ...((held || listed) && { running: true as const }), ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
 		};

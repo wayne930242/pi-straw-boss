@@ -69,6 +69,8 @@ Once pi has been asked to quit nothing holds it; what he types then is kept and 
 
 A pane or tab he closes, or a pi he ends, while every open todo waits is put away with those waits (`src/server/handclose.ts`, `byHim` in the record).
 The server reads the todos from the session file with the rules above and asks `park-links` about the links. A wait within the hour is no reason against it: he has closed the tab already.
+The waits are judged as of the moment he closed it, so a time that passed while the Mac slept reopens the tab.
+A subagent that still works or an active event loop leaves it a death or a quit, as before. A monitor's result waits in the session until it opens.
 The welcome says that he closed it and that a turn he cut short was not finished.
 
 | Ending | What the server sees | Result |

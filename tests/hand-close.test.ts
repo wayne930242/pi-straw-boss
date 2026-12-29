@@ -42,7 +42,7 @@ function rig(metadata: object = { waitsOn: 'timer', until: new Date(Date.now() +
 	const gone = () => { data.live = false; pane.agent_session = undefined; };
 	const closed = async (event = 'pane_closed', what: object = { pane_id: 'wA:p40', workspace_id: 'wA' }) => { gone(); watch.closed({ event, data: what as Record<string, unknown> }); await watch.closesSettled(); };
 	/** Its pi ended: a crash, or a kill. */
-	return { root, dir, file, role, session, clock, data, list, sweep, closed, dies: gone, event: (event: string, what: Record<string, unknown>) => { watch.closed({ event, data: what }); return watch.closesSettled(); }, notices, calls, read: () => loadRecord(role), restart: () => { watch = createDeadWatch(d); } };
+	return { d, root, dir, file, role, session, clock, data, list, sweep, closed, dies: gone, event: (event: string, what: Record<string, unknown>) => { watch.closed({ event, data: what }); return watch.closesSettled(); }, notices, calls, read: () => loadRecord(role), restart: () => { watch = createDeadWatch(d); } };
 }
 const dead = async (w: ReturnType<typeof rig>) => { await w.sweep(2 * MIN); await w.sweep(2 * MIN); return w.notices.filter(n => /^main_died/.test(n)).length; };
 
@@ -71,6 +71,7 @@ test('with a todo that does not wait, or no todo at all, a closed tab is the dea
 		const w = rig(); w.list(...tasks); await w.sweep(); await w.closed(); assert.equal(w.read()?.ended, undefined, how); assert.equal(await dead(w), 1, how);
 	}
 	const over = rig(); over.data.refusal = 'car:aabbccd already settled (landed)'; await over.sweep(); await over.closed(); assert.equal(over.read()?.park, undefined); assert.equal(await dead(over), 1, 'its link had ended');
+	const event = rig(); mkdirSync(join(homedir(), '.pi', 'loops'), { recursive: true }); writeFileSync(join(homedir(), '.pi', 'loops', `loops-${event.session}.json`), JSON.stringify({ nextId: 2, loops: [{ ...loop(0), trigger: { type: 'event', source: 'x' } }] })); await event.sweep(); await event.closed(); assert.equal(event.read()?.park, undefined, 'its event loop needs a running pi');
 	const kids = rig(); writeCap(join(kids.dir, 'capacity'), { v: 1, session: kids.session, updated: kids.clock.now, open: 1, doing: [], ready: [], runs: ['r1'] }); await kids.sweep(); await kids.closed(); assert.equal(kids.read()?.park, undefined, 'its subagents still work');
 });
 test('a tab that goes while its pi runs on is put away only once that pi has ended', async () => {
@@ -82,6 +83,7 @@ test('a tab that goes while its pi runs on is put away only once that pi has end
 test('a crash is no wish to put away: neither a pi that died, nor its leftover pane closed after, nor a Herdr that stopped', async () => {
 	const crash = rig(); await crash.sweep(); crash.dies(); assert.equal(await dead(crash), 1); assert.equal(crash.read()?.ended, undefined);
 	const left = rig(); await left.sweep(); left.dies(); await left.sweep(2 * MIN); await left.closed(); assert.equal(left.read()?.ended, undefined, 'dead before he closed what was left'); await left.sweep(2 * MIN); assert.equal(left.notices.length, 1);
+	const fresh = rig(); await fresh.sweep(); fresh.dies(); utimesSync(fresh.file, fresh.clock.now / 1000, fresh.clock.now / 1000); await fresh.sweep(30_000); await fresh.closed(); assert.equal(fresh.read()?.ended, undefined, 'a file that moved a moment ago is no running pi');
 	const killed = rig(undefined, { ended: { at: Date.now() - 20_000, reason: 'signal' } }); killed.dies(); await killed.closed(); assert.equal(killed.read()?.park, undefined, 'a signal ended it before he closed the pane');
 	const exited = rig(); await exited.sweep(); await exited.closed('pane_exited'); assert.equal(exited.read()?.ended, undefined);
 	const stop = rig(); await stop.sweep(); stop.data.recovering = true; await stop.closed(); assert.equal(stop.read()?.ended, undefined, 'while Herdr brings its panes back');
@@ -99,6 +101,17 @@ test('a server that was down when he ended pi puts the tab away at its next look
 		const at = Date.now() - 3 * hour, w = rig(undefined, { ended: { at, reason: 'quit', waits: true } }); w.dies(); w.data.refusal = refusal; w.restart(); await w.sweep();
 		assert.deepEqual(w.read()?.ended, refusal ? { at, reason: 'quit' } : { at, reason: 'parked' }); assert.equal(w.read()?.park?.byHim, refusal ? undefined : true); assert.deepEqual(w.notices, []);
 	}
+});
+
+test('the wait is judged as of the moment he ended pi: a time that passed while the Mac slept reopens the tab, and a link without a date is a wait', async () => {
+	const at = Date.now() - 9 * hour, quit = { ended: { at, reason: 'quit', waits: true } };
+	const slept = rig({ waitsOn: 'timer', until: new Date(at + hour).toISOString() }, quit); slept.dies(); await slept.sweep(); assert.equal(slept.calls.length, 1, 'its time came while nothing ran'); assert.equal(slept.calls[0]?.session, slept.session);
+	const open = rig({ waitsOn: 'car:aabbccd' }, quit); open.dies(); await open.sweep(); assert.equal(open.read()?.park?.until, at + 30 * 24 * hour); assert.deepEqual(open.read()?.park?.links, ['car:aabbccd']);
+});
+test('one record that cannot be put away does not stop the look at the others', async () => {
+	const w = rig(undefined, { ended: { at: Date.now() - hour, reason: 'quit', waits: true } }), failed: string[] = []; w.dies(); w.d.log = (event, f) => void failed.push(`${event}: ${f.why}`);
+	w.d.parking!.refuses = async () => { throw new Error('no answer'); }; w.restart(); await w.sweep(); await w.sweep(MIN);
+	assert.deepEqual(failed, ['hand-close-failed: no answer', 'hand-close-failed: no answer']); assert.equal(w.read()?.ended?.waits, true, 'tried again');
 });
 
 let world = new World();

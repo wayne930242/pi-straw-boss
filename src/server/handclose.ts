@@ -33,11 +33,12 @@ type Main = RoleRecord & { file: string };
 const free = (r: RoleRecord | undefined) => r?.role === 'main' && !inCore(r.pane) && !r.handedOver && !r.wrapped && !r.park && !r.moving && (!r.duty || r.duty === 'coordinator') && !r.openedBy?.startsWith('link:') && (!r.ended || r.ended.reason === 'signal' || !!r.ended.waits);
 
 export function createHandClose(d: HandCloseDeps) {
-	/** The files the last look found live. */
+	/** The files whose pi the last look found running. */
 	let alive: ReadonlySet<string> = new Set();
 	/** What he closed and when, until it is put away or its list says no: Herdr and the broker can take a moment to drop a pi. */
 	const asked = new Map<string, number>(), running = new Set<Promise<unknown>>();
-	/** Puts it away when its list only waits. `false`: it does not, and will not without a change; undefined: it still runs, or it could not be told now. */
+	const failed = (e: unknown) => d.log('hand-close-failed', { why: (e as Error).message.slice(0, 200) });
+	/** Puts it away when its list only waited `at` the moment he ended it; a time that passed since reopens it at once. `false`: it does not, and will not without a change; undefined: it still runs, or it could not be told now. */
 	async function away({ file, at: joined }: Main, at: number): Promise<boolean | undefined> {
 		const dir = d.stateDir, now = d.now(), header = sessionHeader(file), session = header?.id;
 		if (!session) return false;
@@ -51,10 +52,10 @@ export function createHandClose(d: HandCloseDeps) {
 			if (fileRefusal(file, { root: d.root, checkout: served.find(w => w.workspace === record.workspace)?.checkout }) || seatSessions(dir, 'leads').has(session) || commandOwner(dir, now) === session) return false;
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
-			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), list = waiting(found ?? [], now, false, undefined, loopWaits(undefined, session, now));
-			if (!list.open.length || list.keep.length || list.ready.length || await d.refuses(session, list.links)) return false;
+			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), loops = loopWaits(undefined, session, at), list = waiting(found ?? [], at, false, undefined, loops);
+			if (loops.stays || !list.open.length || list.keep.length || list.ready.length || await d.refuses(session, list.links)) return false;
 			parkRole(dir, file, record.pane, at, {
-				session, name: sessionNotes(file).name ?? cap?.line?.who ?? session.slice(0, 8), ...(header.cwd && { cwd: header.cwd }), why: waitName(list), until: Math.max(Date.parse(deadline(list, now)), at + MIN),
+				session, name: sessionNotes(file).name ?? cap?.line?.who ?? session.slice(0, 8), ...(header.cwd && { cwd: header.cwd }), why: waitName(list), until: Math.max(Date.parse(deadline(list, at)), at + MIN),
 				links: list.links, tickets: list.tickets, ...(list.loops.length && { loops: list.loops }), ...(cap?.waits && { waits: cap.waits }), byHim: true,
 			});
 			d.log('main-put-away', { session, by: record.ended?.waits ? 'quit' : 'closed' });
@@ -62,7 +63,9 @@ export function createHandClose(d: HandCloseDeps) {
 		} finally { unlock(); }
 	}
 	const settle = async (r: Main, at: number) => {
-		if (await away(r, at) !== undefined || d.now() - at >= SETTLE_MS) asked.delete(r.file);
+		const over = d.now() - at >= SETTLE_MS;
+		try { if (await away(r, at) !== undefined || over) asked.delete(r.file); }
+		catch (e) { if (over) asked.delete(r.file); failed(e); }
 	};
 	return {
 		/** Herdr's event for a pane or a tab that somebody closed. */
@@ -77,7 +80,7 @@ export function createHandClose(d: HandCloseDeps) {
 					const ran = r.ended ? !!r.ended.waits || at - r.ended.at < SIGNAL_MS : was.has(r.file) || listed.has(sessionHeader(r.file)?.id ?? '');
 					if (ran) { asked.set(r.file, at); await settle(r, at); }
 				}
-			})().catch((e: Error) => d.log('hand-close-failed', { why: e.message.slice(0, 200) })).finally(() => running.delete(work));
+			})().catch(failed).finally(() => running.delete(work));
 			running.add(work);
 		},
 		/** Before each look for the dead: what he closed a moment ago, and the mains whose pi he ended while their todos only waited (session.ts marks them), also from before this server started. */
@@ -85,7 +88,7 @@ export function createHandClose(d: HandCloseDeps) {
 			for (const { record: r } of readRecords(d.stateDir)) {
 				const at = asked.get(r.file);
 				if (at !== undefined) await settle(r, at);
-				else if (r.ended?.waits && free(r) && await away(r, r.ended.at) === false) dropQuitWaits(d.stateDir, r.file, r.ended.at);
+				else if (r.ended?.waits && free(r)) try { if (await away(r, r.ended.at) === false) dropQuitWaits(d.stateDir, r.file, r.ended.at); } catch (e) { failed(e); }
 			}
 		},
 		looked(files: Iterable<string>) { alive = new Set(files); },

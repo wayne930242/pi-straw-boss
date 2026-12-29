@@ -88,7 +88,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 					await checkParked(d, found, pending, false, room);
 				}
 			}
-			hand.looked([...rows.values()].flat().flatMap(r => r.verdict.state === 'live' ? [r.file] : []));
+			hand.looked([...rows.values()].flat().flatMap(r => r.running ? [r.file] : []));
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
 				await checkParked(d, found, pending, true, room);
