@@ -65,6 +65,20 @@ test("in the Geek view calm does nothing: no timer, no data-calm, however long t
 	}
 });
 
+test("Quiet has nothing to rest on the Dashboard, but in ADE its one turning mark rests like any other", () => {
+	for (const mode of ["dashboard", "ade"]) {
+		const p = page();
+		try {
+			Object.assign(p.root.dataset, { view: "quiet", mode });
+			mountCalm(p.root);
+			p.advance(31_000);
+			assert.equal(p.attrs.has("data-calm"), mode === "ade", mode);
+		} finally {
+			p.done();
+		}
+	}
+});
+
 test("leaving the Geek view for Standard on input starts the calm clock again", () => {
 	const p = page();
 	try {
