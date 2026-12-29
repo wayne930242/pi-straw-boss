@@ -702,7 +702,7 @@ test("a project's tower is no row: it is one button in the heading row, with its
 });
 
 test("while the pointer is in the list a tower in 要你處理 goes on saying its state, as its button does", () => {
-	const w = drawn(towered({ mark: "waiting" })), top = () => w.el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row")).map((r) => r.dataset.word), button = () => w.el.querySelector(".ade-tower")!.querySelector(".ade-ico")!.dataset.icon;
+	const w = drawn(towered({ mark: "waiting" })), top = () => w.el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row") && !x.classes.has("leaving")).map((r) => r.dataset.word), button = () => w.el.querySelector(".ade-tower")!.querySelector(".ade-ico")!.dataset.icon;
 	assert.deepEqual([top(), button()], [["need"], "need"]);
 	w.el.dispatchEvent({ type: "pointerenter" });
 	w.list.draw(towered({ mark: "working" }), undefined);
