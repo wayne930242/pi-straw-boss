@@ -1,9 +1,10 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { mountRest } from "./aderest.ts";
-import { sheet } from "./backstack.ts";
+import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
+import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
 import { h } from "./dom.ts";
 import { createPrefs } from "./prefs.ts";
@@ -50,10 +51,11 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 	menu.onclick = drawer;
 	shell.append(menu, start, plain);
 	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
-	shell.append(phone.veil, phone.sheet, phone.bar); // and on a phone the bar last, where it stands
+	shell.append(phone.sheet, phone.bar); // and on a phone the bar last, where it stands
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
-		const drawn = narrow() && document.querySelector(".drawer");
+		const drawn = narrow() && document.querySelector<HTMLElement>(".drawer");
+		if (drawn) psheet(drawn, { shut: drawer, tab: "list", open: () => drawn.classList.contains("on") });
 		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
 	};
 
@@ -72,6 +74,7 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
 		phone.close();
 		if (on && panel && !panel.inert) drawer();
+		refit();
 		phoned(list.el);
 		footed(on);
 		if (on && net) show();
@@ -148,8 +151,10 @@ export function mountAde({ shell, store, go, embed, info, toolsDemo, loadTools =
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
+			if (on && menu.hidden) again();
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
+			refit();
 			if (!on) return void (close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;

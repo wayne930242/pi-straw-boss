@@ -47,8 +47,8 @@ export function mountDossier(host: HTMLElement, scene: Readonly<Scene>, { openTi
 	function draw({ key, hit, u, mk: last, state, name }: Subject) {
 		if (sheet.shows() && !ade?.()) sheet.reset();
 		const mk = liveMark(u, state, last); // a closed channel keeps no spinner or tool
-		if (!host.firstElementChild) (host.append(html(DOSSIER())), (host.querySelector<HTMLElement>(".d-x")!.onclick = () => fullScreen(false)));
-		const root = host.firstElementChild as HTMLElement, { net, info, model, ctx } = scene, ws = wsOf(scene);
+		if (!host.querySelector(".dossier-in")) (host.append(html(DOSSIER())), (host.querySelector<HTMLElement>(".d-x")!.onclick = () => fullScreen(false)));
+		const root = host.querySelector<HTMLElement>(".dossier-in")!, { net, info, model, ctx } = scene, ws = wsOf(scene);
 		mark(root, mk);
 		fillPlate(root.querySelector(".plate")!, u?.role ?? info?.role ?? "member", mk, undefined, u?.duty);
 		const ally = !u && info?.role === "ally", eventRun = !u && info?.role === "run"; // an ally or event run's comms: a unit only its tower's chip lists (src/net.ts)

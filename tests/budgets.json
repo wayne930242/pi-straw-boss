@@ -3,60 +3,60 @@
     "ceiling": 16000,
     "raw": 15396,
     "gz": 2887,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "raven": {
     "ceiling": 512000,
     "raw": 481028,
-    "gz": 43914,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "gz": 43920,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "storybook": {
     "ceiling": 512000,
     "raw": 340391,
-    "gz": 24697,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "gz": 24703,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "quiet": {
     "ceiling": 16000,
     "raw": 4263,
     "gz": 1510,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "zen": {
     "ceiling": 180000,
-    "raw": 153962,
-    "gz": 46784,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "raw": 150270,
+    "gz": 46312,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 176886,
-    "gz": 62738,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "raw": 160962,
+    "gz": 60608,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "chat": {
     "ceiling": 710000,
-    "raw": 703591,
-    "gz": 262871,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "raw": 648992,
+    "gz": 258229,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 199470,
     "gz": 40761,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "loaded": {
     "ceiling": 13000,
-    "raw": 12264,
-    "gz": 5560,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "raw": 11029,
+    "gz": 5420,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   },
   "ade": {
     "ceiling": 100500,
-    "raw": 100268,
-    "gz": 29426,
-    "sha": "bd2f4446aefc260e54c2382e2b309e1fa989eefc"
+    "raw": 92526,
+    "gz": 29164,
+    "sha": "83953b72733468d3c65294957adc1dad23dad409"
   }
 }

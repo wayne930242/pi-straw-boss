@@ -1,8 +1,11 @@
 import { HEAD_KEY } from "../src/headkey.ts";
 import type { BossWait, Net } from "../src/contracts/snapshot.ts";
 import { clockOf } from "./auto.ts";
+import { onSettings } from "./adelimits.ts";
+import { phoneSheet } from "./backstack.ts";
 import { h, nodes } from "./dom.ts";
 import { type Answer, post } from "./post.ts";
+import { fold, psheet, raise } from "./psheet.ts";
 import { m } from "./sentences.ts";
 
 // The return panel (docs/specs/2026-11-09-auto-mode.md, section 8, point 3): when the boss is back, one panel with what auto mode left. The parked waits come first, as the same cards the tower's rows draw (pressable): the boss's
@@ -66,6 +69,7 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 	host.setAttribute("aria-labelledby", "auto-back-title");
 	host.setAttribute("tabindex", "-1");
 	host.hidden = true;
+	const steps = phoneSheet(() => fold(host)), step = (on: boolean) => steps(on && !onSettings()); // in ADE on a phone Back puts it aside, as a swipe does; the settings page has no line to put it on
 
 	async function open(report: BackReport): Promise<void> {
 		shown = report;
@@ -106,14 +110,17 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 			list(m.back_still({ n: String(report.stillWaiting.length) }, o), report.stillWaiting.map((l) => lineText(l, o))),
 			list(m.back_boxes({ n: String(report.boxes.length) }, o), report.boxes.map((b) => `${b.box}: ${b.gist}`)),
 			report.foreign.length ? h("p", { class: "auto-back-foreign" }, m.back_foreign({ n: String(report.foreign.length) }, o)) : null);
-		const fill = () => host.replaceChildren(...nodes(
+		fold(host, false); // a new list opens whole
+		const fill = () => (host.replaceChildren(...nodes(
 			h("h2", { class: "auto-back-title", id: "auto-back-title" }, m.back_title({}, o)),
 			h("p", { class: "auto-back-when" }, m.back_when({ from: clockOf(report.since), until: clockOf(report.until) }, o),
 				report.sleptMs ? m.back_sleep({ hours: Math.floor(Math.round(report.sleptMs / 60_000) / 60), minutes: Math.round(report.sleptMs / 60_000) % 60 }, o) : ""),
 			returned.length ? h("section", { class: "auto-back-returned" }, h("h3", null, m.back_returned({ n: String(returned.length) }, o)), h("ul", null, ...returned.map((row) => h("li", null, `${row.id} · ${row.tower}: ${row.text} — ${wentTo(row)}`)))) : null,
 			drawn ? h("section", { class: "auto-back-parked" }, heading, cardList, said) : returned.length ? null : h("p", { class: "auto-back-none" }, m.back_none({}, o)),
 			settled + absent.length ? settledLine : null,
-			rest, h("div", { class: "auto-back-acts" }, close)));
+			rest, h("div", { class: "auto-back-acts" }, close))),
+			// On a phone in ADE it is a sheet that holds questions: swiped away it is put aside, and only its own button records that he has seen it.
+			psheet(host, { shut: () => closePanel(), aside: (folded) => step(!folded) }));
 		fill();
 		arrived = (net) => {
 			const rows = absent, had = drawn;
@@ -124,17 +131,19 @@ export function mountBack(host: HTMLElement, d: BackDeps) {
 			if (!had) fill(); // with a card already there the new ones only join the list: a redraw would take the focus from what he is typing
 		};
 		host.hidden = false;
-		(host as HTMLDialogElement).showModal?.();
+		raise(host as HTMLDialogElement);
+		step(true);
 		host.focus(); // the panel itself takes the focus when it opens, not its first card
 	}
 	function closePanel() {
 		seen();
+		step(false);
 		host.hidden = true;
 		(host as HTMLDialogElement).close?.();
 	}
 	/** This device has been shown the list: the close button, and Esc (the dialog's own `close`), both record it. */
 	function seen() { if (shown) d.store.set(shown.until); }
-	host.addEventListener("close", seen);
+	host.addEventListener("close", () => (seen(), step(false)));
 	/** Reads the last list and opens it when this device has not been shown it, it is recent, and auto mode is not on again (`force`: this page just ended it, and its snapshot has not said so yet). */
 	async function check(force = false): Promise<void> {
 		if (!force && d.net()?.auto?.on) return;

@@ -5,6 +5,8 @@ import { inAde, narrow, onNarrow } from "./adelimits.ts";
 // k-th sheet's entry over it says `sheets: k`, with the route's address and depth. The other modes take no step.
 
 interface Sheet { close(): void }
+/** Every sheet that is open, in the other modes too, which take no step. */
+const up = new Set<Sheet>();
 let shown: Sheet[] = [], writes: (() => void)[] = [], flying: "own" | "route" | undefined, due = false;
 
 const level = () => (history.state as { sheets?: number } | null)?.sheets ?? 0;
@@ -32,6 +34,7 @@ const soon = () => void (due || ((due = true), queueMicrotask(settle)));
 export function sheet(close: () => void) {
 	const me: Sheet = { close };
 	return (on: boolean) => {
+		on ? up.add(me) : up.delete(me);
 		const was = shown.includes(me), is = on && inAde();
 		if (was === is) return;
 		shown = is ? [...shown, me] : shown.filter((s) => s !== me);
@@ -69,6 +72,11 @@ export function write(run: () => void) {
 }
 /** One route back, past the sheets' steps. */
 export const back = () => write(() => travel(-1, "route"));
+/** ADE is shown again: what stayed open in another mode has its step again. */
+export function again() {
+	shown = [...shown, ...[...up].filter((s) => !shown.includes(s))];
+	if (shown.length) soon();
+}
 /** Comes back to a page that was loaded on a sheet's step: nothing is open on it. */
 export const start = () => settle();
 /** The history moved: `own` for this module's step back, `sheet` for one that concerns the sheets alone, `route` for a move between pages. */
@@ -79,6 +87,7 @@ export function popped(): "own" | "sheet" | "route" {
 	if (flew === "route") return (soon(), "route");
 	const at = level(), gone = shown.slice(at);
 	shown = shown.slice(0, at);
+	for (const s of gone) up.delete(s);
 	for (const s of gone.reverse()) s.close();
 	soon(); // Forward onto a sheet that is gone goes back over it
 	return gone.length || at ? "sheet" : "route";
