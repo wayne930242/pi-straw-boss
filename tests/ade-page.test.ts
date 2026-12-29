@@ -9,6 +9,7 @@ import type { Mark } from "../src/netdata.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { learn, sessionOf } from "../gui/agent.ts";
+import { noun } from "../gui/nouns.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { formatRoute, type Route } from "../gui/router.ts";
 
@@ -54,7 +55,7 @@ test("following an agent through a handover changes no address: the row and the 
 	assert.equal(w.shell.all((x) => x.classes.has("ade-go") && x.getAttribute("aria-current") === "page")[0]!.textContent, "s2");
 });
 
-test("the header's name leaves out a leading main · or tower · in ADE alone", async () => {
+test("the header's name leaves out a leading main · in ADE alone, and says a tower in the page's words", async () => {
 	const { mountSession } = await import("../gui/session.ts"), { subject } = await import("../gui/scene.ts");
 	await import("../gui/chat.ts"); // the view fetches it when it opens
 	const shown: string[] = [];
@@ -72,7 +73,7 @@ test("the header's name leaves out a leading main · or tower · in ADE alone", 
 		session.draw(subject(sc)!);
 		shown.push(title.textContent);
 	}
-	assert.deepEqual(shown, ["billing", "Harbor", "main · billing"]);
+	assert.deepEqual(shown, ["billing", `${noun("role_tower")} · Harbor`, "main · billing"]);
 });
 
 test("an address of an agent nobody knows goes to one that is here", () => {

@@ -134,14 +134,14 @@ test("more than three plain terminals are one line until it is opened", () => {
 	assert.equal(tail("t:harbor").length, 5);
 });
 
-// Names leave out a leading 「main · 」 and 「tower · 」 (the boss's picture, 12/29): what is drawn, never the session's name.
-test("a row shows its name without a leading main · or tower ·, and so does 看下一位; a search finds the whole name, and one that would be empty keeps it", () => {
+// Names leave out a leading 「main · 」 (the boss's picture, 12/29), and a leading 「tower · 」 is said in the page's words, so a tower never reads as its project or as the main of the same name: what is drawn, never the session's name.
+test("a row shows its name without a leading main ·, and a second tower's as 塔台 ·; so does 看下一位; a search finds the whole name, and one that would be empty keeps it", () => {
 	const names = ["main · billing", "tower · scout", "main · ", "the main · road"], net = known({ bases: [base("harbor", names.map((name, i) => unit(`u${i}`, i ? "working" : "waiting", { name })))] });
 	const next: string[] = [], list = mountList({ flips: { get: () => new Set(), flip() {} }, plain() {}, drawn: (_, l) => next.push(shownName(l!)) });
 	page.body.replaceChildren(list.el as never);
 	list.draw(net, undefined);
 	const all = (list.el as unknown as typeof page.body).all((x) => x.classes.has("ade-go")), go = all[0]!;
-	assert.deepEqual(all.map((x) => x.textContent), ["billing", "HARBOR", "scout", "main · ", "the main · road"]);
+	assert.deepEqual(all.map((x) => x.textContent), ["billing", "HARBOR", towerName("scout"), "main · ", "the main · road"]);
 	assert.deepEqual([next.at(-1), go.title, go.getAttribute("aria-label")!.split(", ")[0]], ["billing", "billing", "billing"]);
 	assert.deepEqual(linesOf(net, { ...none, query: "main · billing" }).top.map((l) => [l.name, shownName(l)]), [["main · billing", "billing"]], "the line keeps the session's name");
 	assert.equal(shownName({ name: "tower · HARBOR", called: "boss seat" } as never), "tower · HARBOR", "one the list named itself stays whole");
@@ -699,6 +699,16 @@ test("a project's tower is no row: it is one button in the heading row, with its
 	assert.deepEqual(below(towered({ mark: "working" }, [])), ["# HARBOR"], "nothing to fold");
 	assert.equal(heading(towered({ mark: "working" }, [])).tower!.state, "busy");
 	assert.equal(heading(known({ bases: [base("harbor", [unit("billing")])] })).tower, undefined);
+});
+
+test("while the pointer is in the list a tower in 要你處理 goes on saying its state, as its button does", () => {
+	const w = drawn(towered({ mark: "waiting" })), top = () => w.el.querySelector(".ade-top")!.all((x) => x.classes.has("ade-row")).map((r) => r.dataset.word), button = () => w.el.querySelector(".ade-tower")!.querySelector(".ade-ico")!.dataset.icon;
+	assert.deepEqual([top(), button()], [["need"], "need"]);
+	w.el.dispatchEvent({ type: "pointerenter" });
+	w.list.draw(towered({ mark: "working" }), undefined);
+	assert.deepEqual([top(), button()], [["busy"], "busy"], "answered elsewhere: no row goes on waiting for him");
+	w.el.dispatchEvent({ type: "pointerleave" });
+	assert.deepEqual(top(), []);
 });
 
 test("a tower that needs him, has failed or has stopped stands in 要你處理 as tower · project, and its button stays and says the same", () => {
