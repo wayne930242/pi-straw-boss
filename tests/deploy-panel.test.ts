@@ -124,6 +124,12 @@ test("an open without a first message shows no delivery step, and a split member
 	assert.match(setup({ kind: "base" }).panel.cls("deploy-title").text, /Deploying base/);
 });
 
+test("the opening panel shows why a main opened in Herdr", async () => {
+	const p = setup({ kind: "main" }), notice = "No compatible core answered, so the main opened in Herdr.";
+	p.answer(ok({ notice })); await p.clock.advance(500);
+	assert.ok(p.panel.cls("deploy-note").text.includes(notice));
+});
+
 test("a finished open completes the steps, flashes ready in silence (a finish plays no clip; boss, 2026-11-24), and goes on to the unit after the finish", async () => {
 	const p = setup();
 	p.serve({ steps: [step("create", "done"), step("start", "done"), step("join", "done"), step("deliver", "active", 800)], finished: false });

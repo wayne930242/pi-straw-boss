@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { type CliDeps, parseArgs, run, UsageError } from "../src/server/cli.ts";
 import { protectedSet, serverPids } from "../src/server/procs.ts";
+import { startProcs } from "../src/server/procsops.ts";
 import { callControl } from "../src/server/socket.ts";
 import type { Proc } from "../src/procs/table.ts";
 import { ServerWorld, until } from "./server-world.ts";
@@ -19,6 +20,20 @@ let world: ServerWorld;
 beforeEach(() => void (world = new ServerWorld()));
 afterEach(() => world.close());
 const ask = (cmd: Record<string, unknown>) => callControl(world.record()!.socket, world.record()!.secret, cmd as { cmd: string }).then((r) => r.reply!);
+
+for (const coreRead of ["never", "stale", "partial", "ok", undefined]) test(`only the folder reap needs complete panes: ${coreRead}`, async t => {
+	const dir = world.slot.dir, tree = join(dir, "tree"), stops: (() => void)[] = [], reaped: number[] = [];
+	mkdirSync(tree, { recursive: true }); t.after(() => stops.forEach(stop => stop()));
+	const table = [P(100, 1), P(101, 100), P(950, 1)]; // 950 detached from a main not in the last list
+	const reg = startProcs({ dir, stateDir: dir, env: {}, platform: "darwin", pid: 10, now: Date.now, log() {}, stops, leaving: () => true,
+		events: () => () => {}, run: async () => JSON.stringify({ result: { panes: [], workspaces: [], coreRead } }),
+		over: { read: async () => table, startOf: pid => table.find(p => p.pid === pid)?.started, markers: async () => new Map(), protect: async () => [],
+			checkout: cwd => cwd === tree ? { kind: "linked", root: tree, gitdir: dir } : { kind: "none" }, real: path => path, inode: () => "1",
+			cwds: async () => new Map([[950, { path: tree, inode: "1" }]]),
+			reap: async refs => { reaped.push(...refs.map(p => p.pid)); return { termed: refs.length, killed: 0, groups: 0, skipped: 0, left: [] }; } } });
+	await reg.hello({ pid: 100, id: "worker", started: "t100", cwd: tree }); await reg.tick(); reg.bye("worker"); await reg.settled();
+	assert.deepEqual(reaped.sort(), coreRead && coreRead !== "ok" ? [101] : [101, 950]);
+});
 
 test("a worker's hello, bye, and the list go through the socket; the owner is kept across a server restart", async () => {
 	const table = [P(100, 1), P(101, 100)];

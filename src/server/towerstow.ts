@@ -216,7 +216,7 @@ export function createStow<L>(o: StowPort<L>) {
 			if (idle.why !== "recent") since.set(ws, { pane: record.pane, at });
 			return;
 		}
-		const all = await panes(run, ws).catch(() => undefined);
+		const all = await panes(run.herdr ?? run, ws).catch(() => undefined); // Herdr's own: a main in core holds no workspace open
 		if (!all) return;
 		const pane = all.find((p) => p.pane_id === record.pane), here = o.prompt(ws);
 		const v = paneGate({ ...(pane ? { pane } : {}), inTab: pane ? all.filter((p) => p.tab_id === pane.tab_id).length : 0, inWorkspace: all.length, parked: here?.parked === true, prompt: here?.prompt === true, draft: here?.draft === true, foreground: pane ? foregroundOf(await processInfo(record.pane), ws, here?.pid) : "unknown" });

@@ -199,11 +199,11 @@ export const serverLacksBounded = async (ask: Ask) => ((asked) => !asked.ok && a
 export interface PaneIo { out(text: string): void; err(text: string): void; env: NodeJS.ProcessEnv; run: HerdrRun; over?: Partial<PaneDeps> }
 export async function runPane(ctx: Ctx, flags: Record<string, string | true>, { out, err, env, run, over }: PaneIo): Promise<number> {
 	const checkout = typeof flags.checkout === "string" ? resolve(flags.checkout) : undefined;
-	const here = where(env).paneId;
+	const here = where(env).sbPane;
 	const d: PaneDeps = {
 		run, sleep: (ms) => ctx.sleep(ms), now: ctx.now, read: () => readTable(), cwds: (pids) => readCwds(pids), reap: (refs) => realReap(refs, { groups: false }), real: physical, checkout: (path) => checkoutOf(path),
 		reviving: (p) => revivingAt(ctx.slot.stateDir, ctx.now(), p), socket: herdrSocket(env), self: process.pid, platform: ctx.platform,
-		protect: (table) => protectedSet(table, { run: (args) => run(args), stateDir: ctx.slot.stateDir, agentDir: env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: process.pid }),
+		protect: (table) => protectedSet(table, { run, stateDir: ctx.slot.stateDir, agentDir: env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: process.pid }),
 		reapCheckout: (root, caller) => askBounded((request) => askProcs(ctx, request), root, caller), oldServer: () => serverLacksBounded((request) => askProcs(ctx, request)), ...(here ? { here } : {}), ...(process.getuid ? { uid: process.getuid() } : {}), ...over,
 	};
 	let closed: PaneClosed;

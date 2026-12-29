@@ -321,7 +321,7 @@ export function createBossOpen({ s, tell }: Kit, { record, post, why, confirm, h
 			const reply = await post(r, `open/${kind}`, { ...body, deploy }, OPEN_MS);
 			stop.abort();
 			void watching;
-			if (reply.status === 200) return tell(t().opened(kindWord, name, reply.body.session));
+			if (reply.status === 200) return tell([t().opened(kindWord, name, reply.body.session), reply.body.notice].filter(Boolean).join("\n"));
 			if (reply.status === 0) return tell(t().openTimeout, "warning");
 			// The page words the create step by kind: the base, a tab, or a split pane.
 			const create = kind === "base" ? "createBase" : kind === "member" && !dir ? "createPane" : "createTab", failed = typeof reply.body.step === "string" ? reply.body.step : "create";

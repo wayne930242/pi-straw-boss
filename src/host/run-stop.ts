@@ -44,7 +44,7 @@ export async function stopRun(d: StopDeps, r: CloseoutRun & { stop: Stop }): Pro
 			if (!d.active()) return false;
 			const gone = await waitFor(d.sleep, async () => !(await panes(d.run).catch(() => [])).some((p) => p.pane_id === r.pane), 5000, 250);
 			r.outcome = gone ? outcomeText("close-pane", true) : outcomeText("close-pane", `pane ${r.pane} was still open after 5 s`);
-		} else r.outcome = outcomeText("none", true, r.state === "foreign" ? r.pane : undefined);
+		} else r.outcome = r.state === "confirming" ? "not confirmed" : outcomeText("none", true, r.state === "foreign" ? r.pane : undefined);
 	} catch (error) {
 		r.outcome = outcomeText(r.stop, (error as Error).message);
 	}

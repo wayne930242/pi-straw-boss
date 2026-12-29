@@ -46,6 +46,10 @@ export async function fakeCore(home: string) {
 		}
 		const row = rows.get(id);
 		if (!row) return send(s, { error: "unknown session" });
+		if (op === "restore" && row.state === "stuck" && row.resume) {
+			update({ ...row, state: "running", pid: ++pid, started: pid, life: { restored: true, reopen: null, losses: [] } }, "restored");
+			return send(s, { id });
+		}
 		if (op === "end") {
 			const ending = { ...row, ending: true, resume: null, life: { ...row.life, reopen: row.resume } };
 			const finish = () => update({ ...ending, state: "ended" });

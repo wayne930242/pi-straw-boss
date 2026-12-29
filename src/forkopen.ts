@@ -1,3 +1,4 @@
+import { inCore } from "./sbcore/ids.ts";
 import { statSync } from "node:fs";
 import { advanceFork, type Fork, forksDir, handoffPath, readFork, stepAt, uncovered } from "./fork.ts";
 import { claimHeld, forkClaim, forkPresence, originalMove, sameClaim, sameFork } from "./forkproof.ts";
@@ -62,7 +63,8 @@ export async function claimOpen(env: OpenerEnv, f: Fork, turn: { end?: () => voi
 			if ((await look()).live) throw new OpenLimitError("The fork's session joined meanwhile; finish in its pane");
 		},
 		async launched(pane: string) {
-			const target = (await panes(env.run)).find(p => p.pane_id === pane);
+			// A core reservation has no terminal until open. Its id is already final.
+			const target = inCore(pane) ? { terminal_id: undefined } : (await panes(env.run)).find(p => p.pane_id === pane);
 			if (!target) throw new OpenLimitError("The fork's new pane is gone before launch");
 			const launch = { launchPane: pane, launchTerminal: target.terminal_id };
 			if (!advanceFork(dir, f.id, f.step, launch, now => ours(now) && sameFork(f, now))) throw new OpenLimitError("The fork changed before launch");

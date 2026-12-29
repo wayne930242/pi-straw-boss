@@ -1,3 +1,4 @@
+import { paneRows, type CoreFacts } from "./sbcore/facts.ts";
 import { type HerdrRun, type HerdrApi, type HerdrCall, HerdrError, type Sleep, type Place, type Workspace, type Pane, type HerdrTab, STANDIN_AGENT, STANDIN_SOURCE } from "./herdrmodel.ts";
 export * from "./herdrmodel.ts";
 import { where } from "./where.ts";
@@ -62,8 +63,8 @@ export const workspaces = async (run: HerdrRun): Promise<Workspace[]> => (await 
 /** The tabs of one workspace in Herdr's tab order. */
 export const tabs = async (run: HerdrRun, workspace: string): Promise<HerdrTab[]> => (await result(run, ["tab", "list", "--workspace", workspace])).tabs;
 
-export async function panes(run: HerdrRun, workspace?: string): Promise<Pane[]> {
-	return (await result(run, ["pane", "list", ...(workspace ? ["--workspace", workspace] : [])])).panes;
+export async function panes(run: HerdrRun, workspace?: string): Promise<Pane[] & CoreFacts> {
+	return paneRows(await result(run, ["pane", "list", ...(workspace ? ["--workspace", workspace] : [])]));
 }
 
 /** The requests that only read: one that times out or whose connection closes before an answer is asked once more, after `RETRY_MS`. Anything else is sent once, since a second send could do it twice (0.77.3: at a load of 30 to 55 about half the first tries failed). */
@@ -160,7 +161,7 @@ export const socketRun = (run: HerdrRun, call: HerdrCall, pane = where(process.e
 };
 
 /** Every pane and workspace as one reading, with the tabs of one workspace when it is asked for. */
-export interface World { panes: Pane[]; workspaces: Workspace[]; tabs: HerdrTab[] }
+export interface World { panes: Pane[] & CoreFacts; workspaces: Workspace[]; tabs: HerdrTab[] }
 export type HerdrWorld = (tabsOf?: string) => Promise<World>;
 /** The world from the listings, asked together. */
 export const worldOf = (run: HerdrRun): HerdrWorld => async (tabsOf) => {
@@ -175,7 +176,7 @@ export const worldOf = (run: HerdrRun): HerdrWorld => async (tabsOf) => {
 export const herdrWorld = (call: HerdrCall): HerdrWorld => async (tabsOf) => {
 	const { snapshot } = (await call("session.snapshot", {})) as { snapshot?: { panes?: Pane[]; workspaces?: Workspace[]; tabs?: HerdrTab[] } };
 	if (!Array.isArray(snapshot?.panes) || !Array.isArray(snapshot.workspaces) || !Array.isArray(snapshot.tabs)) throw new Error("herdr session.snapshot returned no panes, workspaces, or tabs");
-	return { panes: snapshot.panes, workspaces: snapshot.workspaces, tabs: tabsOf ? snapshot.tabs.filter((t) => t.workspace_id === tabsOf) : [] };
+	return { panes: paneRows({ ...snapshot, panes: snapshot.panes }), workspaces: snapshot.workspaces, tabs: tabsOf ? snapshot.tabs.filter((t) => t.workspace_id === tabsOf) : [] };
 };
 
 /** Writes display-and-discovery tokens (null clears one). Herdr takes the positional id before the options. */
@@ -195,8 +196,9 @@ export async function waitFor<T>(sleep: Sleep, check: () => T | Promise<T>, ms: 
 }
 
 /** A new tab in `dir` that does not take focus, with `env` (NAME=value) in its panes. */
-export async function createTab(run: HerdrRun, workspace: string, dir: string, env: string[], label?: string) {
-	const created = await result(run, ["tab", "create", "--workspace", workspace, ...(label ? ["--label", label] : []), "--cwd", dir, "--no-focus", ...env.flatMap((e) => ["--env", e])]);
+export async function createTab(run: HerdrRun, workspace: string, dir: string, env: string[], label?: string, coreResumeId?: string) {
+	if (coreResumeId && !run.core) throw new HerdrError("not_sent", "Core is not configured for this session");
+	const created = await result(run, ["tab", "create", ...(coreResumeId ? ["--sb-resume-id", coreResumeId] : []), "--workspace", workspace, ...(label ? ["--label", label] : []), "--cwd", dir, "--no-focus", ...env.flatMap((e) => ["--env", e])]);
 	return { tabId: created.tab.tab_id as string, paneId: created.root_pane.pane_id as string };
 }
 

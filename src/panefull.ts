@@ -88,7 +88,7 @@ export function createStrawBoss(deps: Deps = {}) {
 	const cfg = sessionConfig(deps), { env, run, now } = cfg;
 	return function strawBoss(pi: ExtensionAPI): void {
 		if (env.PI_SUBAGENT_ID) registerChild(pi, cfg);
-		if (!where(env).paneId) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
+		if (!where(env).sbPane) return void (env.STRAW_BOSS_RUN_NONCE && headlessRun(pi, cfg));
 		if (env.PI_SUBAGENT_ID) return;
 		const kit = createKit(pi, cfg), { s, guiDir } = kit;
 		const roles = createRoles(kit);
@@ -217,4 +217,5 @@ function headlessRun(pi: ExtensionAPI, cfg: Config): void {
 	registerHeavy(kit, undefined, createRunMode(kit, look, cfg.runSide, link)); // after the run mode, whose refusals come first: a tower run's heavy commands pass the line and count, an ally run's wait (heavyguard.ts)
 }
 
-export default createStrawBoss();
+// Pi can reuse this module across sessions. Pick the host from this invocation's environment.
+export default function full(pi: ExtensionAPI) { createStrawBoss()(pi); }

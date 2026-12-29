@@ -1,3 +1,4 @@
+import { inCore } from "../sbcore/ids.ts";
 import { type HerdrApi, type HerdrWorld, isStandin, type Pane, releaseStandin, reportStandin, type Sleep, STANDIN_HEAD } from "../herdr.ts";
 import type { Locale } from "../locale.ts";
 import { alive as pidAlive } from "../remote.ts";
@@ -175,7 +176,7 @@ export function promptCommand(cli: string, stateDir: string, workspace: string):
 
 export function createStanding(o: StandingOptions) {
 	const t: StandingTimers = { ...STANDING, ...o.timers };
-	const { run, api, world, sleep, now, log } = o;
+	const { run, api, sleep, now, log } = o;
 	const wait = o.wait ?? { now, sleep };
 	const alive = o.alive ?? pidAlive;
 	const groups = (o.platform ?? process.platform) !== "win32";
@@ -272,7 +273,7 @@ export function createStanding(o: StandingOptions) {
 			fresh: () => m.fresh,
 			...(o.once?.() ? { once: () => ({ made: m.made, polled: m.polled === true, now: now(), windowMs: ONCE_MS }) } : {}),
 			read: async () => {
-				const [info, again] = await Promise.all([processInfo(paneId), world().then((w) => w.panes.find((p) => p.pane_id === paneId), () => undefined)]);
+				const [info, again] = await Promise.all([processInfo(paneId), o.world().then(w => w.panes.find(p => p.pane_id === paneId), () => undefined)]);
 				seat = again;
 				return info;
 			},
@@ -363,7 +364,7 @@ export function createStanding(o: StandingOptions) {
 		if (stopped || !mines.size) return;
 		let panes: Pane[];
 		try {
-			panes = (await world()).panes;
+			panes = (await o.world()).panes;
 		} catch {
 			return; // Herdr does not answer: nothing is known
 		}
@@ -380,6 +381,7 @@ export function createStanding(o: StandingOptions) {
 	return {
 		/** `fresh`: the pane was just made, so it is known to be a shell nobody has used. */
 		attach(target: StandingTarget, fresh = false) {
+			if (inCore(target.pane())) { mines.delete(target.workspace); return; }
 			const m = mines.get(target.workspace);
 			if (m) m.target = target;
 			else mines.set(target.workspace, { target, leaving: false, misses: 0, parked: false, typings: 0, fresh, noStart: false, lost: false, failures: 0, giveUp: false, busyClear: 0, ...(fresh ? { made: now() } : {}) });
@@ -440,10 +442,12 @@ export function createStanding(o: StandingOptions) {
 			for (let attempt = 0; attempt < 2 && present(m); attempt++) {
 				for (const end = now() + t.leaveMs; present(m) && now() < end; ) await sleep(25);
 				if (!present(m) || attempt) break;
-				const info = await processInfo(m.target.pane());
+				const pane = m.target.pane();
+				if (inCore(pane)) return;
+				const info = await processInfo(pane);
 				if (!info?.foreground_processes?.some((p) => p.pid === m.seen?.pid)) break;
 				log.line("prompt-interrupt", { workspace, pid: m.seen?.pid });
-				await run(["pane", "send-keys", m.target.pane(), "ctrl+c"]).catch(() => {});
+				await run(["pane", "send-keys", pane, "ctrl+c"]).catch(() => {});
 			}
 			// The prompt announcing it leaves is not its process gone: Herdr admits `agent start` a few ms after the exit, while zsh does not read yet, and the command's Enter is lost (the pane then sits on an unexecuted line until Herdr's 30 s start timeout). Windows lists no such window.
 			if (!groups) {

@@ -2359,6 +2359,45 @@ The listings (`pane list`, `workspace list`, `tab list --workspace`) are request
 
 ## The subagent host
 
+**Core trial (off by default).** `/boss core on` and `/boss core off` choose the host for new mains in the current project, including handovers from its linked worktrees.
+`core.newAgents` sets the default (`"herdr"` or `"core"`); `core.exceptProjects` lists the main checkout paths that use the other host.
+`/boss core on all` and `/boss core off all` set the default and clear the exceptions.
+For a new main in core, sb reserves an id before launch and sends the program, workspace and tokens to `sbcore` in one `open`.
+The main's workers run their launch scripts in the same group and tab, with `on_loss: "tell"`; core does not restart a worker.
+Trains, towers, tower runs and standing panes stay in Herdr.
+Only a request known not to have left sb can fall back to Herdr, and only for a new main.
+A main keeps its host across a park or revive.
+Core restores a crashed main from its resume command; if core stops retrying, `boss_revive_main` requests `restore` in place.
+After an automatic restart the tower hears once, and a main interrupted mid-turn gets one reminder after it takes its role back.
+When the tower requested the restore, a delivered handoff takes the place of that reminder.
+If delivery fails, the main gets its own reminder.
+A main that stopped before its first message has no conversation to resume.
+
+The Herdr tab marked `sb_view` runs `sbcore attach` and takes no part in the net.
+A main in core holds no Herdr workspace open, and Herdr closes one with its last pane. So parking and the tower's idle close count Herdr's own panes. Before a main, a tower closed by hand or a dead agent pane takes the last one, sb opens the view of a main that core still runs there (`src/sbcore/view.ts`, `holdsOpen`, `keepWorkspace`).
+The core row keeps the viewing terminal id so a sweep or a request to show it can renew a lost mark without mistaking a reused pane id for the old view.
+Closing the tab does not end the main, and only `/boss core show` brings the view back.
+`/boss core` shows the host setting, version, count and attach commands; `/boss core install` asks before running the configured binary.
+`/boss core off` leaves existing agents alone.
+
+`/boss core move [id]` moves a running main between Herdr and core without changing the project setting.
+The sb server checks the main's own editor, queue, open questions, child agents, monitors and loops, including those that survive a reload.
+Under the conversation's revive lock it verifies the file and process against the broker and both hosts, then records `moving` in the role record.
+It sends SIGTERM to a Herdr pi or `end` to core, then waits for the process, broker entry and old pane’s claim on the file to disappear.
+If the first 15-second check does not confirm shutdown, the server keeps `moving` and checks again later.
+It records the new pane before launching pi on the original file and checks that the same conversation joined as main.
+A successful move does not count as a revive.
+Only the old Herdr terminal with a lone shell in an unsplit tab is closed.
+
+After a restart the server checks for a pending launch before trying the original host again.
+An uncertain launch never authorizes a second copy.
+The server starts no new copy after 4 minutes and the usual death check resumes after 5 minutes.
+It logs each attempt and queues one notice for the workspace’s tower if the move ends without a confirmed main.
+A receipt in `core-notices/` identifies a core row that must be ended again if power loss undoes `end` after the move to Herdr.
+In the other direction, a pi restored in Herdr quits before joining if its role record names a running copy of the same conversation on a complete core list.
+While core cannot answer or is still bringing its row back, that pi waits up to one minute before it joins.
+A workspace without a tower on the sb server refuses the move, because nobody else would hear of a failure.
+
 Every subagent starts with thread limits for its builds and tests, including on Windows. Mains and towers get none. On a 14-core machine with 48 GiB of RAM, the default is four threads per job. Projects can read `SB_JOB_THREADS` or set a tool’s own variable; the launch script preserves existing values. Set `capacity.jobThreads` to 0 to omit the exports.
 
 pi-straw-boss hosts subagents itself, on the Maestro engine (`@weihung1017/maestro`, installed from npm at version 0.2.0), in a simple mode: one task per child, in a Herdr split pane, its result back as a message. A plain `pi install npm:pi-straw-boss` brings it; dispatch needs only Herdr. A `worker` starts at nice 10 on macOS and Linux (its launch script renices itself before pi starts, so what the worker runs inherits it): under contention the sb server, the broker, the towers and the sessions you type in are served first. `capacity.workerNice` in `config.json` sets it (0 to 19; 0 turns it off); Windows, other agents, and a renice that fails keep normal priority.

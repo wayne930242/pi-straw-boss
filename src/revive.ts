@@ -3,7 +3,9 @@ import type { DatedLoop } from './parkloops.ts';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { classify, type DeadState, type DeadVerdict } from "./dead.ts";
+import { claims, incomplete, sameSession, type CoreFacts } from "./sbcore/facts.ts";
+import { inCore } from "./sbcore/ids.ts";
+import { classify, type DeadFacts, type DeadState, type DeadVerdict } from "./dead.ts";
 import { type CoordinatorDuty, isCoordinatorDuty, isLongLived, type MainKind } from "./duty.ts";
 import { type HerdrRun, type Pane, panes, type Session } from "./herdr.ts";
 import { integratorOf } from "./integrator.ts";
@@ -169,7 +171,7 @@ export function noteMissed(stateDir: string, file: string, now: number, from: st
 }
 
 /** The lock that keeps a pi tower and the server's tower from reviving one file at once: created with `wx`, and taken over only when it is older than 5 minutes (a revive waits 60 s at most for its pi). */
-export function takeLock(stateDir: string, file: string, now: number): () => void {
+export function takeLock(stateDir: string, file: string, now: number, recoveringMove?: (pid: number) => boolean): () => void {
 	mkdirSync(reviveDir(stateDir), { recursive: true, mode: 0o700 });
 	const path = `${ledgerPath(stateDir, file)}.lock`;
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -180,7 +182,12 @@ export function takeLock(stateDir: string, file: string, now: number): () => voi
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			let age = 0;
 			try { age = now - statSync(path).mtimeMs; } catch { continue; }
-			if (age < 5 * 60_000) break;
+			if (age < 5 * 60_000) {
+				if (!recoveringMove) break;
+				let owner: number;
+				try { owner = Number(readFileSync(path, "utf8")); } catch { continue; }
+				if (!Number.isSafeInteger(owner) || owner <= 1 || owner === process.pid || recoveringMove(owner)) break;
+			}
 			rmSync(path, { force: true });
 		}
 	}
@@ -220,6 +227,8 @@ const countText = (c: OrphanCount) => {
 };
 
 export interface DeadRow {
+	stuck?: boolean;
+	waitingCore?: boolean;
 	session: string;
 	file: string;
 	record: RoleRecord & { file: string };
@@ -258,7 +267,7 @@ export interface GatherDeps {
 	/** Read the name and kind of every row's session file (a call that names one by name), not only of the rows that are not live (the sweep). */
 	allNotes?: boolean;
 	/** The panes and sessions read once by the caller, when it has them. */
-	panes?: Pane[];
+	panes?: Pane[] & CoreFacts;
 	sessionList?: Session[];
 }
 /** The mains and trains with a role record (of one workspace), classified (dead.ts). Towers are left out: one comes back by itself. */
@@ -272,9 +281,15 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		try { mtimeMs = statSync(file).mtimeMs; } catch { /* gone */ }
 		const invalid = mtimeMs === undefined ? undefined : fileRefusal(file, { root: d.root, ...(d.checkout ? { checkout: d.checkout } : {}) });
 		const held = ps.find(p => p.agent_session?.value === file), listed = sessions.find(s => s.id === session);
-		const seen = d.seen?.(file);
-		const facts = { now: d.now, record, ...(mtimeMs !== undefined ? { mtimeMs } : {}), held: !!held, listed: !!listed, recovering: Boolean(d.recovering), ...(seen ? { seen } : {}) };
-		const verdict = classify({ ...facts, ...(invalid ? { invalid } : {}) }), ran = invalid && !existsSync(`${file}${POLICY}`) ? sessionHeader(file)?.id ?? session : undefined;
+		const seen = d.seen?.(file), own = inCore(record.pane);
+		const here = ps.coreRows?.find(r => r.pane === record.pane);
+		// A stuck copy cannot restart itself. Only its own main can ask for an in-place restore.
+		const twin = ps.coreRows?.find(r => r !== here && sameSession(r, file, session) && (ps.coreRead !== "ok" || (own && r.on_loss !== "tell") || claims(r)));
+		const core: DeadFacts["core"] = (own && !ps.coreRead) || ((own || twin) && incomplete(ps)) || twin?.state === "ending" ? "waiting"
+			: twin ? "running" : !own ? undefined : !here ? "ended"
+			: here.state === "running" || here.state === "stuck" ? here.state : "waiting";
+		const facts = { now: d.now, record, core, mtimeMs, held: !!held, listed: !!listed, recovering: !own && Boolean(d.recovering), seen };
+		const verdict = classify({ ...facts, invalid }), ran = invalid && !existsSync(`${file}${POLICY}`) ? sessionHeader(file)?.id ?? session : undefined;
 		const barred = ran && { ...classify({ ...facts, listed: !!listed || sessions.some((s) => s.id === ran) }), session: ran };
 		const away = putAway(record), notes = !d.allNotes && away ? { name: away.park.name } : d.allNotes || verdict.state === "dead" || verdict.state === "quit" || verdict.state === "restoring" ? sessionNotes(file) : {};
 		let board: string | undefined;
@@ -282,6 +297,7 @@ export async function gatherDead(d: GatherDeps): Promise<DeadRow[]> {
 		const stands = ps.some((p) => p.pane_id === record.pane && p.tab_id === record.tab && (!record.terminal || !p.terminal_id || p.terminal_id === record.terminal));
 		const kind = notes.duty ?? record.duty, train = record.role === "train" ? record.train : undefined;
 		return {
+			...(core === "stuck" && { stuck: true }), ...(core === "waiting" && { waitingCore: true }),
 			session, file, record, verdict, ...(barred ? { barred } : {}), ...(away && { originalPane: (listed?.herdrLocation?.paneId ?? held?.pane_id) === record.pane }), ...(stands ? { stands } : {}), ...(notes.name ? { name: notes.name } : {}), ...(kind ? { kind } : {}), ...(record.openedBy ? { openedBy: record.openedBy } : {}), ...(train ? { train } : {}),
 			...(typeof board === "string" ? { board: line(board).slice(0, 120) } : {}), ...(mtimeMs !== undefined ? { ageMs: d.now - mtimeMs } : {}),
 			...(verdict.state === "dead" || verdict.state === "quit" ? { key: deathKey(file), orphans: countOrphans(file) } : {}),
@@ -318,7 +334,7 @@ export const revivedText = (d: { tab: string; main: string; name?: string; kind?
 
 /** The `main_died` notice a confirmed death puts on the tower's queue (§3): code-written facts only. */
 export const diedText = (r: DeadRow, now: number) =>
-	`main_died: ${rowLine(r, now)}. Decide whether to revive it: boss_revive_main {action: "revive", session: "${r.session}", reason}. It comes back as the same session in a new tab, with its role, kind, name, board, todos, and waits; ${r.orphans && (r.orphans.finished || r.orphans.pings || r.orphans.open) ? "it picks up its subagents itself. " : ""}Leave it when the boss closed it on purpose or its work is done, and say why in your handoff note.`;
+	`main_died: ${rowLine(r, now)}. Decide whether to revive it: boss_revive_main {action: "revive", session: "${r.session}", reason}. It comes back as the same session ${r.stuck ? "in place" : "in a new tab"}, with its role, kind, name, board, todos, and waits; ${r.orphans && (r.orphans.finished || r.orphans.pings || r.orphans.open) ? "it picks up its subagents itself. " : ""}Leave it when the boss closed it on purpose or its work is done, and say why in your handoff note.`;
 
 /** States a run may revive. A `quit` one only when a request names it (the tool's description says so). */
 export const REVIVABLE: readonly DeadState[] = ["dead", "quit"];

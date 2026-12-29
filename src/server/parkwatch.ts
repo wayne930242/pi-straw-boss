@@ -118,7 +118,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 	let resolve: ReturnType<typeof parkResolver> | undefined;
 	for (const r of rows) {
 		const away = putAway(r.record);
-		if (!away) continue;
+		if (r.waitingCore || !away) continue;
 		const { file, session } = r, { workspace } = away, since = away.ended.at;
 		const edit = (fn: (p: Parked) => Parked | undefined) => changePark(dir, file, since, fn);
 		const announce = (p: Parked) => {

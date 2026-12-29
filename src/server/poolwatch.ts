@@ -1,3 +1,6 @@
+import { coreClient, listGate, partial } from "../sbcore/client.ts";
+import { coreSettings } from "../sbcore/config.ts";
+import { paneId } from "../sbcore/ids.ts";
 import { isDispatched, type Offer, pendingOffer, releasesOnClose, voidLine, withOutcome } from "../pool/dispatch.ts";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -144,6 +147,18 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		}
 	}
 	async function lease(key: string, it: Item, now: number): Promise<void> {
+		const claim = it.claim!;
+		if (claim.corePane && claim.opening !== undefined && now >= claim.opening && claim.imported === undefined && !d.live().has(claim.by)) {
+			const settings = coreSettings(d);
+			const list = settings && await listGate(settings.home).optional(() => coreClient(settings.home).list(1000));
+			if (!list || partial(list) || list.sessions.some(s => paneId(s.id) === claim.corePane && s.state !== "ended")) {
+				if (claim.coreTold) return;
+				const text = `Pool item ${it.id} is still claimed: ${claim.corePane} did not join and may be running. Check the pane. Only after confirming nothing is running there, run this command if you have a shell, or ask the boss or a main to run it: cli.mjs pool return --item ${it.id} --claim ${claim.n} --nothing-running-in ${claim.corePane}`;
+				if (await d.tellTower(claim.coreWorkspace, text, `pool_core:${it.id}:${claim.n}`))
+					updateItem(d.stateDir, key, it.id, claim.n, x => ({ ...x, claim: { ...x.claim!, coreTold: true } }));
+				return;
+			}
+		}
 		const n = it.claim!.n, carried = it.claim!.cars ?? [], place = placeOf(it.claim!, carried);
 		// Asked before its holder: from the receipt on the work is the train's, whoever is here.
 		if(it.from?.give){

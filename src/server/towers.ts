@@ -1,5 +1,6 @@
 import type { Live, Towers, TowerRow, TowersOptions } from "./towertypes.ts";
 import { headModel, isHead, isSub, towerModel, workspaces } from "../herdr.ts";
+import { keepWorkspace } from "../sbcore/view.ts";
 import { herdrOperations } from "../terminal/herdr.ts";
 import type { ClosePane } from "../terminal/operations.ts";
 import { subagentsOfAll } from "../netdata.ts";
@@ -205,7 +206,10 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			l = services.get(workspace);
 			if (!l || l.stopped) break; // a server that stops adopts none again: nothing is left to wait for
 			shut = l.record.pane;
-			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) if (await proven(l)) await closePane(l.record.pane).catch(() => {});
+			if (!tabless(l) && (l.seated || (await prove(l)) === "ours")) {
+				await keepWorkspace(core.o.cfg.run, { env: core.o.env, stateDir: slot.stateDir }, workspace, l.record.pane).catch(() => {});
+				if (await proven(l)) await closePane(l.record.pane).catch(() => {});
+			}
 			l = services.get(workspace);
 		}
 		if (l) await lose(l, "closed by the boss"); // else it ended meanwhile (its workspace closed, another Quit tower)

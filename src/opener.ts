@@ -2,7 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { trainDoor } from "./train/door.ts";
 import { recordRetry, type Retry, UnconfirmedRetry } from "./train/retry.ts";
 import { requestKey } from "./train/preflight.ts";
-import { createTab, report, panes, startPi, type HerdrRun, type Pane, type Session, type Sleep, workspaces } from "./herdr.ts";
+import { inCore } from "./sbcore/ids.ts";
+import { newMainTab } from "./sbcore/newmain.ts";
+import { panes, HerdrError, type HerdrRun, type Pane, type Session, type Sleep, workspaces } from "./herdr.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
 import { ForwardAsBefore, INTEGRATOR, integMark, integratorHandoff, integratorOf, keptIntegrators, ledgerProjects, liveIntegrator, MAX_OPENED_INTEGRATORS } from "./integrator.ts";
@@ -34,7 +36,7 @@ import { forkPanes, forksDir, readFork } from "./fork.ts";
 import { forkHeld } from "./forktext.ts";
 import { claimOpen, forkPlan } from "./forkopen.ts";
 import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest, releaseOpening } from "./pool/open.ts";
-import { findItem, poolEnabled, poolKey } from "./pool/store.ts";
+import { findItem, poolEnabled, poolKey, updateItem } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // Opening a main: start pi in a new, unfocused tab of this workspace. STRAW_BOSS_ROLE=main promotes it at join; never type into an existing pane.
@@ -326,14 +328,36 @@ export function opener(env: OpenerEnv) {
 		const departed = departure?.file; // drop the snapshot again when the open fails
 		const begun = pool !== undefined && pooledAt ? claimNote({ guiDir: env.stateDir!, now: Date.now(), me: pooledAt.id, sessions: () => env.sessions() }, pooledAt.item.task, dir) : undefined; // read while its pi starts, so the open waits for nothing more
 		if (opening) await opening.beforeTab();
-		const { tabId, paneId } = await createTab(run, workspace.workspace_id, launchDir, [`STRAW_BOSS_ROLE=${train ? TRAIN : "main"}`], label).catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
+		const tab = await newMainTab(run, workspace.workspace_id, launchDir, label, env.stateDir, train ? TRAIN : "main").catch((error) => (untake?.(), unpool(), dropDeparture(departed), Promise.reject(error)));
+		let uncertain: HerdrError | undefined, absent = false;
 		try {
-			// The marker counts toward the limits at once; sb_open_main authorises exactly one pi in this shell to promote itself (it consumes the token).
-			await report(run, "pane", paneId, { sb_opened_by: integ ? integMark(integ) : sender.id, sb_open_main: "1", ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) });
-			if (opening) await opening.launched(paneId);
+			const tokens = { sb_opened_by: integ ? integMark(integ) : sender.id, ...(train ? { sb_train: trainToken(train) } : {}), ...(openDuty ? { sb_open_duty: openDuty } : {}) };
+			const prepare = async (paneId: string) => {
+				if (opening) await opening.launched(paneId);
+				if (!pooledAt || (!inCore(paneId) && !tab.notice)) return;
+				// Persist before sending. A proven non-send releases the core hold before Herdr starts.
+				const saved = updateItem(env.stateDir!, pooledAt.key, pooledAt.item.id, pooledAt.n, it => {
+					if (it.claim?.by !== pooledAt.id) return;
+					const { corePane, coreWorkspace, ...claim } = it.claim;
+					return { ...it, claim: inCore(paneId) ? { ...claim, corePane: paneId, coreWorkspace: workspace.workspace_id } : claim };
+				});
+				if (!saved) throw new Error("pool claim changed before core launch");
+			};
 			const reserved = plan ? recordFork() : undefined, launch = { model: worker?.model ?? model, thinking, thinkingBias: pooledAt?.item.dispatch?.opened?.thinkingBias ?? thinkingBias, pick };
-			const decision = reserved?.pick ?? prior?.pick ?? (role === undefined ? launchPick(launch) : undefined), flags = mainFlags(decision ?? launch), line = decision && explain(decision);
-			await startPi(run, sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, paneId, ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...flags, ...(plan ? ["--session-id", plan.fork.id] : adopted ? ["--session-id", adopted.id] : pooledAt ? ["--session-id", pooledAt.id] : [])]);
+			const decision = reserved?.pick ?? prior?.pick ?? (role === undefined ? launchPick(launch) : undefined), flags = mainFlags(decision ?? launch);
+			await tab.start(sleep, `${train ? TRAIN : integ ? "integ" : "main"}-${randomUUID().slice(0, 8)}`, ["--name", train || integ ? label! : worker ? `worker · ${worker.label}` : `main · ${label ?? workspace.label}`, ...flags, ...(plan ? ["--session-id", plan.fork.id] : adopted ? ["--session-id", adopted.id] : pooledAt ? ["--session-id", pooledAt.id] : [])], tokens, prepare).catch(async error => {
+				const { paneId } = tab;
+				if (!(error instanceof HerdrError && error.code === "open_unknown")) throw error;
+				uncertain = error;
+				// A late commit may still appear for 15 s after the last lost reply.
+				await sleep(15_000);
+				const list = await panes(run);
+				if (!list.some(p => p.pane_id === paneId)) {
+					absent = list.coreRead === "ok" && !list.coreRows?.some(r => r.pane === paneId);
+					throw error;
+				}
+			});
+			const { tabId, paneId } = tab, line = [decision && explain(decision), tab.notice].filter(Boolean).join("\n");
 			// The pi is the tab's main (or the train) once it has published its role, and an integrator once it has published its kind too; only then does it get the request, so its first prompt is its own role's.
 			const wanted = train ? TRAIN : "main";
 			const main = await waitPastTrust(sleep, async () => {
@@ -361,12 +385,22 @@ export function opener(env: OpenerEnv) {
 			else await deliver();
 			return opened;
 		} catch (error) {
+			const { paneId } = tab;
 			if (error instanceof UnconfirmedRetry && error.sent) throw error;
+			if (uncertain && !absent) { untake?.(paneId); throw uncertain; }
+			// Release the claim only after a core pane is known gone. A close timeout is not proof.
+			if (inCore(paneId) && !absent && !(error instanceof HerdrError && ["not_sent", "open_withdrawn", "core_error"].includes(error.code))) {
+				try { await terminal.closePane(paneId); }
+				catch (close) {
+					untake?.(paneId);
+					throw new Error(`${(error as Error).message}; ${(close as Error).message}`, { cause: error });
+				}
+			}
 			untake?.(); // an adopt that fails leaves the closed main's work for another try
 			unpool(); // a pool item whose main did not open goes back to the pool
 			dropDeparture(departed);
 			// Nothing was handed over, so no work is lost with the pane it made; it closes alone, never the tab: a split the boss made there during the waits stays, and Herdr closes the tab its last pane leaves.
-			await terminal.closePane(paneId).catch(() => {});
+			if (!inCore(paneId)) await terminal.closePane(paneId).catch(() => {});
 			throw error;
 		}
 	};

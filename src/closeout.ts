@@ -5,6 +5,7 @@ import { CLOSEOUT_MS, type CloseoutMain, type CloseoutRecord, type CloseoutRun, 
 import { OpenLimitError } from "./openlimits.ts";
 import { execFileExe } from "./exe.mjs";
 import type { Pane, Session } from "./herdr.ts";
+import { coreHolder } from "./sbcore/facts.ts";
 import { ReviveRefused, takeLock } from "./revive.ts";
 import { type HostChild, markClosedOut } from "./host/park.ts";
 import { type StopDeps, stopRun } from "./host/run-stop.ts";
@@ -134,6 +135,12 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 		});
 		close = mine;
 	});
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName === "todo" && !event.isError && event.input.action === "import") {
+			const sm = ctx.sessionManager;
+			adoption(guiDir, () => sm.getSessionFile(), () => sm.getBranch(), cfg.now).imported();
+		}
+	});
 	pi.on("session_shutdown", () => void (close = undefined));
 	return async () => close?.run() ?? "none";
 }
@@ -146,7 +153,7 @@ export function mainCloseout(kit: Kit, sessions: () => Promise<Session[]>): () =
 export function reopenClosed(stateDir: string, session: string, workspace: string, ps: Pane[], ss: Session[], by: string, here: { label?: string; existing?: Set<string> } = {}): { key: string; undo(): void } | undefined {
 	const q = session.trim(), hit = listCloseouts(stateDir).find((c) => c.record.main.session === q || (q.length >= 8 && c.record.main.session.startsWith(q)) || c.record.main.name === q);
 	if (!hit) return undefined;
-	const { file } = hit.record.main, now = Date.now(), live = ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit.record.main.session);
+	const { file } = hit.record.main, now = Date.now(), live = stillHeld(hit.record, ps, ss);
 	const refusal = reopenRefusal(hit.record, { now, workspace, live, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: here.existing !== undefined && !here.existing.has(hit.record.main.workspace) });
 	if (refusal) throw new ReviveRefused(`it is closed-out, and ${refusal}`);
 	const role = hit.record.role as RoleRecord | null;
@@ -190,21 +197,33 @@ export const closedOutLines = (stateDir: string, workspace: string, now: number)
 export const adoptText = (r: CloseoutRecord, request: string) =>
 	`You adopt the work of main «${r.main.name.replace(/\n/g, " ")}», which was closed with unfinished subagent runs. First, before any other todo call, copy its todos: todo ${JSON.stringify({ action: "import", session: r.main.file })}. Straw Boss then tells you its stopped runs, each with the one call that rescues it; make each call exactly as given, its message included. The closed main's tower notice follows, verbatim.\nRequest, verbatim:\n${request}`;
 
+function stillHeld(r: CloseoutRecord, ps: Pane[], ss: Session[]) {
+	const { file, session } = r.main;
+	return ps.some(p => p.agent_session?.value === file) || ss.some(s => s.id === session) || !!coreHolder(ps, file, session, (r.role as { pane?: string } | null)?.pane);
+}
+
 /** An adopt the opener may run: the closed main's record admitted (closeoutrule.ts `adoptRefusal`), and the session id the new main is reserved under. A refusal throws. */
 export function adoptPlan(stateDir: string | undefined, adopt: string, sender: string, workspace: string, ps: Pane[], ss: Session[], here: { label?: string; existing?: Set<string> } = {}): { path: string; record: CloseoutRecord; id: string } {
-	const hit = stateDir ? closeoutOf(stateDir, adopt.trim()) : undefined, file = hit?.record.main.file;
-	const refusal = adoptRefusal(hit?.record, { now: Date.now(), workspace, live: Boolean(file) && (ps.some((p) => p.agent_session?.value === file) || ss.some((x) => x.id === hit!.record.main.session)), sender, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: Boolean(hit) && here.existing !== undefined && !here.existing.has(hit!.record.main.workspace) });
+	const hit = stateDir ? closeoutOf(stateDir, adopt.trim()) : undefined;
+	const refusal = adoptRefusal(hit?.record, { now: Date.now(), workspace, live: !!hit && stillHeld(hit.record, ps, ss), sender, ...(here.label !== undefined ? { label: here.label } : {}), homeGone: Boolean(hit) && here.existing !== undefined && !here.existing.has(hit!.record.main.workspace) });
 	if (refusal) throw new OpenLimitError(`No main adopts ${adopt.slice(0, 40)}: ${refusal}`);
 	return { path: hit!.path, record: hit!.record, id: randomUUID() };
 }
 /** Writes `taken` for the adopter under the record's lock, before its pi starts; the undo takes it back for an open that fails. */
-export function takeForAdopt(plan: { path: string; id: string }): () => void {
+export function takeForAdopt(plan: { path: string; id: string }): (unconfirmed?: string) => void {
 	const at = Date.now();
 	changeCloseout(plan.path, (r) => {
 		if (!r || r.taken) throw new OpenLimitError(`its work was taken already${r?.taken ? ` (${r.taken.how})` : ""}`);
 		writeCloseout(plan.path, { ...r, taken: { how: "adopt", by: plan.id, at } });
 	});
-	return () => { try { changeCloseout(plan.path, (r) => r?.taken?.by === plan.id && writeCloseout(plan.path, { ...r, taken: undefined })); } catch { /* left taken */ } };
+	return pane => {
+		try {
+			changeCloseout(plan.path, r => {
+				if (r?.taken?.by !== plan.id) return;
+				writeCloseout(plan.path, { ...r, taken: pane ? { ...r.taken, failedOpen: { pane, at: Date.now() } } : undefined });
+			});
+		} catch { /* leave taken rather than release a possibly live adopter */ }
+	};
 }
 
 /** Whether a branch holds a task imported from the closed main (`origin.session` its id or its file): an adopter's import is done then, runs with no todo included (SR-F003). */
@@ -229,6 +248,13 @@ export function adoption(stateDir: string, file: () => string | undefined, entri
 	const adopted = () => listCloseouts(stateDir).filter((c) => c.record.taken?.how === "adopt" && c.record.taken.by === id());
 	let since: number | undefined;
 	return {
+		imported() {
+			for (const { path, record } of adopted()) if (record.taken?.failedOpen && importedFrom(entries(), record.main)) {
+				changeCloseout(path, r => {
+					if (r?.taken?.failedOpen && r.taken.by === id()) writeCloseout(path, { ...r, taken: { ...r.taken, failedOpen: undefined } });
+				});
+			}
+		},
 		heads: () => adopted().map((c) => c.record.main.file),
 		mine: (key: string) => ((r) => Boolean(r) && ((r!.main.file === file() && (!r!.taken || r!.taken.how === "reopen")) || (r!.taken?.how === "adopt" && r!.taken.by === id())))(readCloseout(join(closeoutsDir(stateDir), `${key}.json`))), // the closed main's own file only while no adopter took it (SR-F011)
 		hold: (runs: { session: string }[]): "hold" | string | undefined => {

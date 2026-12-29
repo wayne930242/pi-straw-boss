@@ -126,6 +126,7 @@ function bytesOf(req: IncomingMessage, max: number): Promise<Buffer | Reply> {
 /** Herdr's refusal as the page sees it; its own code is kept. */
 function refused(error: unknown): Reply {
 	const code = error instanceof HerdrError ? error.code : "herdr_error";
+	if (code === "partial_input") return no(409, code, "The text is already in the editor. Check the terminal before pressing a key; do not send the text again.");
 	if (code === "timeout") return no(504, code, "Herdr did not confirm it in time. Check the terminal before sending again.");
 	if (["agent_blocked", "agent_not_found", "agent_not_ready", "pane_not_found"].includes(code)) return no(409, code, code === "agent_blocked" ? "It is waiting on a dialog; answer it in the terminal." : "The pane no longer runs this session.");
 	return no(502, code, (error as Error).message);

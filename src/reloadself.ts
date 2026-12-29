@@ -17,7 +17,7 @@ export const RELOAD_COMMAND = "boss-reload";
 /** A record older than this is not this reload's. */
 const RECORD_MS = 10 * 60_000;
 
-export interface ReloadAsk { pass: string; armed: boolean; deadline?: number; note?: string; noteOnly?: boolean }
+export interface ReloadAsk { pass: string; armed: boolean; deadline?: number; note?: string; noteOnly?: boolean; movePid?: number }
 /** What the bridge reads of its session at the moment of the ask. */
 export interface InProcess { busy: boolean; queued: boolean; dialog: boolean; /** The editor's text; undefined when it cannot be read. */ editor: string | undefined; monitors: number }
 /** What the bridge tells the hub of this session's sb, with every list it relays. */
@@ -73,6 +73,15 @@ export function createReloadSelf(kit: Kit, d: { refusal?(): string | undefined; 
 		},
 	});
 	async function ask(a: ReloadAsk, f: InProcess): Promise<{ accepted: boolean; reason?: string }> {
+		// A move only probes. Older bridges receive noteOnly and refuse without scheduling a reload.
+		if (a.noteOnly && a.movePid !== undefined) {
+			if (a.movePid !== process.pid || !s.isMain || s.isTower || s.isTrain || s.duty === "worker" || d.refusal?.()) return { accepted: false, reason: "main" };
+			// A question keeps its turn open: name it, or the boss waits for an idle that never comes.
+			const why = blocked() || scheduled || reloading || s.closing || s.rotating ? "busy"
+				: f.dialog ? "question" : f.busy || f.queued ? "busy" : f.editor !== "" ? "editor" : f.monitors ? "monitor"
+				: loops(undefined, false, 0) ? "loop" : await kids().catch(() => 1) ? "subagents" : undefined;
+			return why ? { accepted: false, reason: why } : { accepted: true };
+		}
 		if (a.noteOnly) return (a.note && kit.tell(a.note), { accepted: false, reason: "note" });
 		const no = blocked() ?? d.refusal?.() ?? (s.isTower ? "a tower loads the new code with its next run" : undefined);
 		if (no) return { accepted: false, reason: no };
