@@ -5,6 +5,7 @@ import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
+import { type LoadRules, ruleDoor } from "./ruledoor.ts";
 import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
 import { h, hc, tap } from "./dom.ts";
@@ -20,6 +21,7 @@ interface Tools { el: HTMLElement; box?: ReturnType<Mount> }
 export interface AdeDeps {
 	loadTools?(): Promise<Mount>;
 	toolsDemo?: boolean;
+	loadRules?: LoadRules;
 	shell: HTMLElement;
 	store: Pick<Storage, "getItem" | "setItem">;
 	/** Goes to a route in place of the history entry shown. */
@@ -38,7 +40,7 @@ export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules = async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -82,7 +84,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		refit();
 		phoned(list.el);
 		footed(on);
-		if (on && net) show();
+		if (on && net) (rules.draw(net.rules, list.tools), show());
 	});
 
 	// The conversation stays mounted at its own route, including any unfinished message.
@@ -99,8 +101,11 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		if (focus) (list.el.closest(".drawer") ? phone.more : list.tools).focus();
 	}
 	list.tools.onclick = () => openTools();
+	const rules = ruleDoor(loadRules, (page) => (phone.close(), close(), info.close(), show(), menu.after(page)), () => (narrow() ? phone.more : rules.el).focus());
+	list.el.addEventListener("click", (e) => (e.target as Element).closest?.("a[data-route]") && rules.page()?.away()); // the agent under the page too, whose address is there already
 	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
+		rules.page()?.leave();
 		phone.close();
 		const panel = list.el.closest<HTMLElement>(".drawer");
 		if (panel && !panel.inert) drawer();
@@ -130,6 +135,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		if (list.el.closest(".drawer")) drawer(); // shuts it: the terminal is behind it
 		if (!p || term?.id === id) return;
 		close();
+		rules.page()?.away();
 		info.close(); // the sheet tells of the agent, not of this terminal
 		const mine = (term = { id, under: route } as NonNullable<typeof term>);
 		plainStep(true);
@@ -155,10 +161,11 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		mountRest, openTools,
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
-			if (!on || (tools && formatRoute(route) !== formatRoute(to))) leave(false);
+			if (!on || formatRoute(route) !== formatRoute(to)) (leave(false), rules.page()?.away());
 			if (on && menu.hidden) again();
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
+			if (on) rules.draw(snap?.rules, list.tools);
 			refit();
 			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
@@ -175,7 +182,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
 			if (tools) { if (!tools.box?.back()) leave(); return true; }
-			if (phone.close()) return true;
+			if (phone.close() || rules.page()?.escape()) return true;
 			if (!info.open()) return false;
 			if (info.back?.()) return true;
 			info.close();

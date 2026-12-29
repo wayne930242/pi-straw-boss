@@ -21,6 +21,7 @@ html[data-mode="ade"][data-view="quiet"] {
 			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 160'%3E%3Cpath d='M160 133c-20 0-44 3-58 0-15-3-35-15-47-28-11-13-18-30-20-48-3-18-4-36-4-57 1-14-22-14-22 0-1 19-3 40 1 61 4 22 17 41 34 56 16 14 36 27 55 30 20 4 42 0 61 0 8 0 8-14 0-14z'/%3E%3C/svg%3E") left 2px bottom 2px / 16px no-repeat,
 			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 1000' preserveAspectRatio='none'%3E%3Cpath d='M31 1000c0-111-4-222-5-333-1-111-2-223-2-334 0-111 2-222 3-333 0-8-14-8-14 0 0 111-1 222-2 333-1 111-3 223-2 334 0 111-1 222 0 333 0 14 23 14 22 0z'/%3E%3C/svg%3E") left 2px bottom 17.5px / 4px calc(100% - 35px) no-repeat,
 			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-20 -20 180 180'%3E%3Cpath d='M27 160c-1-18-3-37-2-53 2-16 7-33 14-48 8-14 19-27 33-38 13-11 27-21 42-29 1-1 0-2 0-2-16 8-35 11-49 22-15 11-30 24-39 40-9 17-14 36-15 54-1 18 2 37 2 54 0 8 14 8 14 0z'/%3E%3C/svg%3E") 0 0 / 18px no-repeat;
+	--serif: Palatino, "Palatino Linotype", "Songti TC", "Noto Serif TC", "PingFang TC", "Microsoft JhengHei", sans-serif; /* rules.css takes it, and the drawings above, too */
 	.ade-ico[data-icon] > svg { display: none; }
 	.ade-ico[data-icon]::before, .ade-ico[data-icon="busy"]::after { content: ""; grid-area: 1 / 1; width: 16px; height: 16px; background: currentColor; mask: var(--strip) calc(var(--i) * -16px) 0 / auto 16px; }
 	[data-icon=need] { --i: 0; } [data-icon=error] { --i: 1; } [data-icon=stopped] { --i: 2; } [data-icon=busy] { --i: 3; } [data-icon=watch] { --i: 4; } [data-icon=wake] { --i: 5; } [data-icon=line] { --i: 6; } :is([data-icon=wait], [data-icon=closing]) { --i: 7; } [data-icon=done] { --i: 8; } [data-icon=idle] { --i: 9; } [data-icon=term] { --i: 10; } [data-icon=unknown] { --i: 11; }
@@ -54,7 +55,7 @@ html[data-mode="ade"][data-view="quiet"] {
 	.ade-list::before, .ade-list::after { background: none; }
 	.ade-needs, .comms-head { border-color: transparent; }
 
-	.ade-needs-head, .ade-row[data-kind="project"] > .ade-go, .head-id h2, .ade-tail :is(.ask-q, .wc-do), .ade-start > h2 { font-family: Palatino, "Palatino Linotype", "Songti TC", "Noto Serif TC", "PingFang TC", "Microsoft JhengHei", sans-serif; font-weight: 700; }
+	.ade-needs-head, .ade-row[data-kind="project"] > .ade-go, .head-id h2, .ade-tail :is(.ask-q, .wc-do), .ade-start > h2 { font-family: var(--serif); font-weight: 700; }
 	@media (min-width: 641px) {
 		.ade-needs-head, .ade-row[data-kind="project"] > .ade-go { font-size: 14px; }
 		.head-id h2 { font-size: 16px; }

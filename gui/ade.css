@@ -11,7 +11,7 @@ html[data-mode="ade"]:has(> body:not([data-route="settings"])) { overscroll-beha
 html[data-mode="ade"] :is(#session-view, .comms-in, .dossier) { animation: none; }
 
 /* The list: the search, the group of those he has to act on, the projects (they alone scroll, and the group too once it outgrows its half), and the foot. Sizes and mixes are frame 08's and 02's (docs/specs/2026-12-24-ade.md §4). */
-html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - var(--ade-lw)); display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto; background: var(--sunken); }
+html[data-mode="ade"] .ade-list { position: fixed; z-index: 2; inset: 0 auto 0 0; width: var(--ade-w); padding: var(--ade-h) 0 8px calc(var(--ade-w) - var(--ade-lw)); display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto; background: var(--sunken); }
 html[data-mode="ade"] .ade-list::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); } /* the divider between the list and the conversation */
 html[data-mode="ade"] .ade-list::before { content: ""; grid-area: 5 / 1 / 6 / -1; align-self: start; height: 1px; margin: 0 16px; background: var(--line); } /* over the foot */
 /* What is not shown; `.leaving`: a fold shuts at once. */
@@ -89,12 +89,14 @@ html[data-mode="ade"] :is(.ade-rows, .ade-top) > .ade-row:has(> [aria-current]) 
 html[data-mode="ade"] .ade-row > [aria-current] { color: var(--text); font-weight: 600; }
 html[data-mode="ade"] :is(.ade-row, .ade-add, .ade-set, .ade-list > .roster-btn, .ade-needs-more):active { background: var(--line); }
 html[data-mode="ade"] .ade-set { align-self: start; justify-self: start; margin: 4px 0 0 8px; padding: 0 8px; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); text-decoration: none; }
-html[data-mode="ade"] .ade-tools { grid-area: 5 / 1; }
+html[data-mode="ade"] .ade-tools { grid-area: 5 / 2; }
+html[data-mode="ade"] .ade-rule { grid-area: 5 / 1; }
+html[data-mode="ade"] .ade-rule > * { display: inline-block; margin-left: 6px; color: var(--text); }
 /* A terminal where nothing runs closes by this. The place is kept while it is not there, so no row changes. */
 html[data-mode="ade"] .ade-shut { grid-area: 1 / 5; position: relative; z-index: 1; min-width: 28px; height: 28px; margin-right: -8px; padding: 0 6px; }
 html[data-mode="ade"] .ade-shut:hover { color: var(--text); }
 html[data-mode="ade"] .ade-shut:disabled { visibility: hidden; }
-html[data-mode="ade"] .ade-set:not(.ade-tools) { grid-area: 5 / 2; }
+html[data-mode="ade"] .ade-set:not(.ade-tools) { grid-area: 5 / 3; }
 html[data-mode="ade"] :is(.ade-list, .ade-start, .ade-plain, .comms-head, .dossier) :is(a, button, input):focus-visible { outline: 2px solid var(--dim); outline-offset: 2px; }
 html[data-mode="ade"] :is(.ade-rows, .ade-top, .ade-needs) > :is(a, button):focus-visible, html[data-mode="ade"] .ade-row > :is(.ade-turn, .ade-tower, .ade-shut):focus-visible { outline-offset: -2px; }
 html[data-mode="ade"] .ade-row:has(> .ade-go:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
@@ -102,7 +104,7 @@ html[data-mode="ade"] .ade-list .ade-row > .ade-go:focus-visible { outline: none
 html[data-mode="ade"] .ade-list .ade-search:focus-visible { outline-offset: -1px; } /* on its border: one ring */
 /* The foot is one line (frame 02): 工具箱, 設定, then the notices that stand nowhere else (a phone that asks to pair, a team's alert), moved there from the header (ade.ts), and the button of the lines' roster (排隊清冊): plain words
    like the settings; only the number of turns that wait for him is loud. */
-html[data-mode="ade"] .ade-list > .alert-row { grid-area: 5 / 3; align-self: start; order: 0; flex-wrap: wrap; gap: 0; min-width: 0; margin: 4px 0 0; }
+html[data-mode="ade"] .ade-list > .alert-row { grid-area: 5 / 4; align-self: start; order: 0; flex-wrap: wrap; gap: 0; min-width: 0; margin: 4px 0 0; }
 html[data-mode="ade"] :is(.ade-list > .alert-row > button, .ade-list > .roster-btn) { min-height: 0; padding: 0 8px; border: 0; border-radius: 6px; color: var(--dim); font: 12px/28px var(--sans); letter-spacing: normal; text-transform: none; }
 html[data-mode="ade"] .ade-list > .alert-row > button { margin: 0; background: none; cursor: pointer; }
 html[data-mode="ade"] .ade-list > .alert-row > #lan-wait { color: var(--text); }
@@ -110,7 +112,7 @@ html[data-mode="ade"] :is(.ade-list, .ade-sheet) .alert-row .tog::before { conte
 html[data-mode="ade"] :is(.ade-list, .ade-sheet) .alert-row .link-ade { display: inline; }
 html[data-mode="ade"] .link-ade > b { font-weight: inherit; }
 html[data-mode="ade"] .link-ade > i { margin-left: 4px; font-style: normal; }
-html[data-mode="ade"] .ade-list > .roster-btn { grid-area: 5 / 4; align-self: start; justify-self: start; margin: 4px 0 0 4px; }
+html[data-mode="ade"] .ade-list > .roster-btn { grid-area: 5 / 5; align-self: start; justify-self: start; margin: 4px 0 0 4px; }
 html[data-mode="ade"] .ade-list > .roster-btn .roster-need { padding: 0; background: none; color: var(--amber); font: 600 12px/28px var(--sans); }
 
 /* The middle: today's session view. */
@@ -295,7 +297,7 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	/* Lit: what is open. */
 	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden], .ade-pop), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles:not([data-aside]) :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	/* A pairing request or a turn in the roster waits in the sheet of 更多: a dot says so. */
-	html[data-mode="ade"] body:has(.ade-sheet #lan-wait:not([hidden])) .ade-bar > [data-act="more"]::after, html[data-mode="ade"] body:has(.ade-sheet .roster-need:not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+	html[data-mode="ade"] body:has(.ade-sheet :is(#lan-wait, .roster-need):not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
 	html[data-mode="ade"] .ade-bar > button:disabled, html[data-mode="ade"] body:has(#dossier[hidden]) .ade-bar > [data-act="info"], html[data-mode="ade"] body:has(.comms-head .modes[hidden]) .ade-bar > [data-act="term"], html[data-mode="ade"] .ade-sheet .ade-item[aria-disabled="true"] { color: var(--ade-off); }
 
 	/* The list: 要你處理 first, the search and ＋ under the thumb. Its foot is in 更多. It slides by the drawer's own measure (drawer.ts). */

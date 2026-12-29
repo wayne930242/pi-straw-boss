@@ -53,13 +53,14 @@ const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("ph
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
 const toolsSample = __LIVE__ ? null : new URLSearchParams(location.search).get("toolbox"), toolsDemo = toolsSample !== null;
 let loadedSample = __LIVE__ ? null : new URLSearchParams(location.search).get("loaded");
-const demoStore = new Map<string, string>([[KEYS.mode, toolsDemo || loadedSample !== null ? "ade" : "1"]]);
+const adeDemo = toolsDemo || loadedSample !== null || (!__LIVE__ && new URLSearchParams(location.search).has("rules")); // these open in ADE, whatever this device has chosen
+const demoStore = new Map<string, string>([[KEYS.mode, adeDemo ? "ade" : "1"]]);
 if (loadedSample !== null) demoStore.set(KEYS.adeAgent, "ade/loaded");
-if (toolsDemo || loadedSample !== null) {
+if (adeDemo) {
 	demoStore.set(KEYS.viewAde, phaseDemo === "day" ? "storybook" : "quiet");
 	demoStore.set(KEYS.toolboxStarted, "0");
 }
-const env = zenDemo || toolsDemo || loadedSample !== null ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
+const env = zenDemo || adeDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
 /** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
 let own = () => ownFace({ mode: mode.now(), settings: false });

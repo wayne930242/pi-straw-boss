@@ -1,0 +1,197 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* 規定和偏好 (rules.ts; docs/specs/2026-12-24-ade.md §4): a chunk of its own, over ADE's page. On a wide window the list and what he reads stand where the conversation is; on a phone it is a sheet of ADE's (psheet.ts, ade.css), with its buttons at its foot.
+   Its brush strokes are the ones Quiet's ade.css draws, taken by their names; a theme without them has plain grounds and borders. */
+html:not([data-mode="ade"]) .ru-page { display: none; }
+.ru-page {
+	--ru-s: 12px; --ru-n: 13px; --ru-ink: color-mix(in srgb, var(--dim) 80%, var(--sunken)); --ru-clear: linear-gradient(#0000 0 0);
+	color: var(--text); font: 15px/25px var(--sans); overflow-wrap: anywhere;
+	& *, & *::before, & *::after { box-sizing: border-box; min-width: 0; margin: 0; }
+	& [hidden] { display: none; }
+	& :is(button, input, textarea) { font: inherit; color: inherit; }
+	& button { padding: 0; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+	& :is(button, input, textarea):focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
+	& button[aria-disabled="true"] { color: var(--ade-off); cursor: default; }
+	& :is(h2, h3) { padding: 0; color: var(--text); letter-spacing: 0; text-transform: none; text-shadow: none; }
+	& :is(h2, h3):focus { outline: 0; }
+	& small, & time { font-size: var(--ru-s); font-variant-numeric: tabular-nums; }
+	& small { color: var(--dim); }
+	& .ade-ico { flex: none; }
+}
+html[data-mode="ade"] .ade-rule[aria-current] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+
+/* The list. */
+.ru-group { position: relative; padding-bottom: 12px; }
+html[data-mode="ade"] .ru-group > h3 { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 12px; font: 600 15px/20px var(--sans); }
+.ru-group + .ru-group::before { content: ""; position: absolute; top: -6px; left: 12px; width: 48px; height: 5px; background: var(--ru-ink); mask: var(--dab, var(--ru-clear)) 0 0 / 48px 5px no-repeat; }
+.ru-page .ru-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; width: 100%; padding: 7px 12px; border-radius: 9px; font: 14px/22px var(--sans); }
+.ru-row:not(:has(.ru-line)) { padding-block: 6px; }
+.ru-row:hover, .ru-turn:hover { background: var(--ade-hover); }
+.ru-row > .ru-line { grid-column: 1 / -1; }
+.ru-row[aria-current] { background: var(--ade-open); }
+.ru-row[aria-current]::after { content: ""; position: absolute; inset: -4px; background: color-mix(in srgb, var(--dim) 78%, var(--ade-open)); mask: var(--outline, var(--ru-clear)); pointer-events: none; }
+.ru-means { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.ru-row:is([data-new], [aria-current]) > .ru-means { font-weight: 600; }
+.ru-row[data-over] > .ru-means { color: var(--dim); }
+.ru-line { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: var(--ru-s); line-height: 18px; }
+.ru-end { flex: none; display: inline-flex; align-items: center; gap: 3px; max-width: 60%; }
+.ru-row .ru-line > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ru-line > .ade-ico { margin-right: -8px; }
+.ru-row > .ru-line + .ru-line { color: var(--text); }
+.ru-tag { flex: none; padding: 0 8px; border: 1px solid var(--dim); border-radius: 12px; color: var(--text); font-weight: 600; font-size: var(--ru-s); line-height: calc(var(--ru-s) + 5px); }
+html[data-mode="ade"] .ru-new { flex: none; min-width: 24px; color: var(--text); font: 600 12px/24px var(--sans); text-align: center; }
+html[data-mode="ade"] .ru-page .ru-new::before { animation: none !important; } /* the list is drawn anew under him */
+.ru-page .ru-turn { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+.ru-turn > span::before, .ru-select::after, .ru-up::before { content: ""; flex: none; display: inline-block; width: 6px; height: 10px; margin: 0 8px 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+.ru-turn[aria-expanded="true"] > span::before { transform: rotate(90deg); }
+.ru-past::before { content: none; }
+.ru-page .ru-held { width: calc(100% - 24px); margin: 0 12px 8px; }
+
+/* What he reads, in the order he reads it. */
+.ru-read > * + * { margin-top: 14px; }
+.ru-top { display: flex; align-items: flex-start; gap: 10px; }
+html[data-mode="ade"] .ru-page :is(.ru-top > h2, .ru-read > h2) { font: 700 18px/28px var(--serif, var(--sans)); }
+.ru-top > .ru-new { margin-top: 2px; }
+.ru-read > .ru-top + .ru-line { gap: 10px; min-height: 20px; margin-top: 4px; }
+.ru-when { display: flex; gap: 14px; color: var(--dim); font-size: var(--ru-s); line-height: 18px; }
+.ru-read > .ru-when + * { margin-top: 6px; }
+.ru-about { color: var(--dim); }
+.ru-read > .ru-about + * { margin-top: 6px; }
+.ru-quote { padding: 7px 14px; border: 0; border-radius: 8px; background: var(--ade-open); color: var(--text); white-space: pre-wrap; }
+.ru-dim, .ru-card p + p { color: var(--dim); }
+.ru-page dl > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); padding: 2px 0; font-size: var(--ru-n); line-height: 24px; }
+.ru-page dt { color: var(--dim); font-size: var(--ru-s); }
+.ru-page dd { display: flex; align-items: center; gap: 4px; }
+html[data-mode="ade"] .ru-uses > h3 { margin-bottom: 6px; font: 600 var(--ru-n)/20px var(--sans); }
+.ru-uses > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); padding: 3px 0 7px; font-size: var(--ru-n); line-height: 20px; }
+.ru-uses time { color: var(--dim); }
+.ru-uses small { display: block; }
+
+/* A card that says what is so; what he can press. */
+.ru-card { padding: 12px 14px; border-radius: 11px; background: var(--surface-0); line-height: 23px; }
+html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font: 600 15px/24px var(--sans); }
+.ru-card > h3 ~ p { color: var(--dim); font-size: 14px; }
+.ru-card > small { display: block; }
+.ru-list > .ru-card { margin: 0 12px 12px; }
+.ru-said:empty { display: none; }
+.ru-said > * + * { margin-top: 8px; }
+.ru-note { border: 1px solid var(--line); }
+.ru-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ru-card > .ru-acts { margin-top: 10px; }
+.ru-page .ru-btn { min-height: 32px; padding: 0 16px; border: 1px solid var(--line); font-size: 13px; line-height: 20px; text-align: center; }
+.ru-btn:not([aria-disabled="true"]):hover { border-color: var(--ade-off); }
+.ru-page .ru-btn:not([aria-disabled="true"]):active { background: var(--line); }
+.ru-page .ru-solid { border-color: transparent; background: var(--ade-open); font-weight: 600; }
+.ru-page .ru-go:not([aria-disabled="true"]) { border-color: transparent; background: var(--text); color: var(--bg); font-weight: 600; }
+.ru-sure { font-size: 14px; }
+
+/* The form. */
+.ru-form { display: grid; gap: 18px; }
+.ru-label { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; color: var(--dim); font-size: 13px; line-height: 20px; }
+.ru-box, .ru-page .ru-select, .ru-ex, .ru-pick { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; line-height: 24px; }
+.ru-box { flex-wrap: wrap; justify-content: flex-end; padding: 5px 12px 5px 0; background: var(--bg); }
+.ru-box:focus-within { border-color: var(--text); }
+.ru-page .ru-box > textarea { flex: 1 1 200px; display: block; padding: 0 0 0 13px; border: 0; outline: 0; background: none; resize: none; overflow: hidden; field-sizing: content; }
+.ru-box > [data-over] { color: var(--err); font-weight: 600; }
+.ru-page .ru-select { justify-content: space-between; padding: 5px 13px; background: var(--bg); }
+.ru-select::after { margin: 0 2px; transform: rotate(90deg); }
+.ru-choices { display: grid; gap: 6px; }
+.ru-pick { padding: 5px 13px; cursor: pointer; }
+.ru-pick:has(:checked) { border-color: var(--text); background: var(--ade-open); }
+.ru-pick > :checked + span { font-weight: 600; }
+.ru-pick > :is([type="radio"], [type="checkbox"]) { flex: none; width: 14px; height: 14px; accent-color: var(--text); }
+.ru-pick > small { margin-left: 6px; font-size: 13px; }
+.ru-pick > [type="date"] { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color-scheme: light dark; }
+.ru-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ru-ex { padding-left: 13px; }
+.ru-ex + .ru-ex { margin-top: 6px; }
+.ru-ex > :first-child { flex: 1; }
+.ru-ex > input { align-self: stretch; padding: 0; border: 0; outline: 0; background: none; }
+.ru-ex:focus-within:has(> input) { border-color: var(--text); }
+.ru-page .ru-x { flex: none; width: 34px; height: 34px; font-size: 18px; text-align: center; }
+.ru-page .ru-plus { min-height: 34px; margin-top: 4px; padding: 0 12px 0 8px; color: var(--dim); font-size: 14px; }
+.ru-plus::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; background: linear-gradient(var(--dim) 0 0) 50% / 100% 1.5px no-repeat, linear-gradient(var(--dim) 0 0) 50% / 1.5px 100% no-repeat; vertical-align: -1px; }
+/* Changed elsewhere too: the card that asks him, as a question's is. */
+.ru-ask { position: relative; display: grid; gap: 8px; padding: 14px; border: 1px solid var(--need-line, var(--amber)); border-radius: 11px; background: var(--surface-0); }
+.ru-ask::after { content: ""; position: absolute; inset: -4px; background: color-mix(in srgb, var(--amber) 72%, var(--bg)); mask: var(--outline, var(--ru-clear)); pointer-events: none; }
+html[data-mode="ade"] .ru-ask > header { display: flex; align-items: center; justify-content: space-between; padding: 0; }
+html[data-mode="ade"] .ru-ask > h3 { font: 700 17px/26px var(--serif, var(--sans)); }
+.ru-ask > p { color: var(--dim); font-size: 14px; line-height: 23px; }
+.ru-ask > div { display: grid; gap: 8px; }
+.ru-ask .ru-pick { flex-wrap: wrap; gap: 0 10px; padding-block: 8px; }
+.ru-ask .ru-pick > span { flex: 1; }
+.ru-ask .ru-pick > small { flex: 1 0 100%; margin-left: 24px; }
+
+/* Nothing yet, or nothing to be read. */
+.ru-none > * + * { margin-top: 12px; }
+html[data-mode="ade"] .ru-none > h2 { font: 700 17px/26px var(--serif, var(--sans)); }
+.ru-none > p { color: var(--dim); line-height: 26px; }
+.ru-circle { display: block; width: 120px; height: 120px; background: var(--ru-ink); mask: var(--ring, var(--ru-clear)); mask-size: 120px; }
+
+@media (min-width: 641px) {
+	html[data-mode="ade"] .ru-page.ade-sheet { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); display: grid; grid-template: var(--ade-h) minmax(0, 1fr) / 440px minmax(0, 1fr); background: var(--bg); }
+	html[data-mode="ade"] .shell:has(> .ru-page) #session-view { visibility: hidden; }
+	.ru-page > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 20px; }
+	html[data-mode="ade"] .ru-page > header > h2 { flex: 1; font: 700 17px/24px var(--serif, var(--sans)); }
+	.ru-page > header > .ru-btn { min-height: 28px; }
+	.ru-list, .ru-read { overflow-y: auto; overscroll-behavior: contain; }
+	.ru-list { margin-top: 8px; padding: 4px 8px 24px; }
+	.ru-read { margin-top: 8px; padding: 10px 40px 32px; border-left: 1px solid var(--line); }
+	.ru-read > * { max-width: 600px; }
+	.ru-group > h3 > span { font-family: var(--serif, inherit); }
+	.ru-page[data-solo] > .ru-list { grid-column: 1 / -1; }
+	.ru-page[data-solo] > .ru-read { display: none; }
+	.ru-none { width: min(560px, 100% - 48px); margin: 18vh 0 0 max(24px, 50% - 360px); }
+	.ru-page > .ru-foot { display: none; }
+}
+@media (min-width: 641px) and (max-width: 839px) {
+	html[data-mode="ade"] .ru-page.ade-sheet { grid-template-columns: minmax(0, 1fr); }
+	.ru-read { padding-inline: 20px; border-left: 0; }
+}
+@media (max-width: 839px) {
+	.ru-page[data-level="list"] > .ru-read, .ru-page[data-level="read"] > .ru-list { display: none; }
+}
+.ru-page .ru-up { display: flex; align-items: center; min-height: 32px; margin-right: auto; padding: 0 10px 0 4px; color: var(--dim); font-size: 15px; }
+.ru-up::before { transform: rotate(180deg); }
+@media (max-width: 640px) {
+	.ru-page { --ru-s: 13px; --ru-n: 14px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .ru-page.psheet.psheet:not([data-aside]) { height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); padding: 0; overflow: hidden; }
+	html[data-mode="ade"] .ru-page > header { padding: 0 8px 0 16px; }
+	html[data-mode="ade"] .ru-page > header > h2 { font: 600 17px/24px var(--sans); }
+	.ru-page .ru-up { min-height: 44px; margin-left: -12px; }
+	html[data-mode="ade"] .ru-page > :is(.ru-list, .ru-read) { flex: 1 1 0; min-height: 0; padding: 4px 16px 20px; overflow-y: auto; overscroll-behavior: contain; }
+	html[data-mode="ade"] .ru-group > h3 { height: 38px; padding: 0; }
+	.ru-group + .ru-group::before { left: 0; }
+	.ru-page .ru-row { width: calc(100% + 16px); margin-inline: -8px; padding: 9px 8px 3px; font-size: 16px; line-height: 24px; }
+	.ru-page .ru-row:not(:has(.ru-line)) { padding-block: 11px; }
+	.ru-row > .ru-line { min-height: 26px; }
+	.ru-row > .ru-line + .ru-line { min-height: 20px; margin-bottom: 4px; }
+	.ru-page .ru-turn { height: 44px; padding: 0; font-size: 15px; }
+	.ru-page .ru-held { width: 100%; margin: 0 0 8px; }
+	.ru-list > .ru-card { margin-inline: 0; }
+	.ru-page dl > div { grid-template-columns: 78px minmax(0, 1fr); }
+	.ru-uses > div { grid-template-columns: 90px minmax(0, 1fr); }
+	html[data-mode="ade"] .ru-page :is(.ru-top > h2, .ru-read > h2) { font: 700 18px/28px var(--sans); }
+	.ru-page .ru-btn { min-height: 44px; font-size: 15px; }
+	.ru-foot { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); }
+	.ru-page .ru-foot > .ru-btn { min-height: 48px; }
+	.ru-foot > :is(.ru-btn:last-child, .ru-sure) { flex: 1; }
+	.ru-foot > .ru-sure ~ .ru-btn { flex: none; }
+	.ru-foot > :is(.ru-solid, .ru-go) { font-size: 16px; }
+	.ru-form { gap: 12px; }
+	.ru-page :is(.ru-box, .ru-select) { min-height: 46px; font-size: 16px; }
+	.ru-pick, .ru-ex { min-height: 44px; font-size: 15px; }
+	.ru-page .ru-ex > input, .ru-page .ru-box > textarea { font-size: 16px; }
+	.ru-pick { flex-wrap: wrap; gap: 0 10px; }
+	.ru-pick > span { flex: 1; }
+	.ru-pick > small { flex: 1 0 100%; margin-left: 24px; line-height: 18px; }
+	.ru-page .ru-x { width: 44px; height: 44px; }
+	.ru-page .ru-plus { min-height: 44px; font-size: 15px; }
+	/* Put aside: a line of its own under the others', and what stands under the header begins below it (ade.css has the rest). */
+	html[data-mode="ade"]:has(.ru-page[data-aside]) { --ade-top: calc(var(--ade-from) + var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px) + var(--aside-4, 0px) + 44px); }
+	html[data-mode="ade"] .ru-page.psheet { --above: calc(var(--aside-1, 0px) + var(--aside-2, 0px) + var(--aside-3, 0px) + var(--aside-4, 0px)); }
+}
+}
+}
