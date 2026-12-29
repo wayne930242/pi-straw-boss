@@ -380,7 +380,7 @@ test("F003: 知道了 on one of two leaves the focus on the other's card, and on
 		(ok as unknown as HTMLElement).focus();
 		ok.click();
 		assert.equal(w.cards().length, left);
-		assert.equal(document.activeElement as unknown, left ? w.button(m.ade_why_go_kid({ name: "k3-name" })) : w.chat.log);
+		assert.equal(document.activeElement as unknown, left ? w.button(m.tb_ok()) : w.chat.log, "never on a button that sends: Enter may still be down");
 	}
 });
 
@@ -392,6 +392,41 @@ test("an error whose agent the list calls stopped can be taken note of on its ow
 	w.cls("ade-error")[0]!.find((el) => el.tag === "button" && el.textContent === m.tb_ok())[0]!.click();
 	assert.equal(localStorage.getItem("sb.ade.stops"), `h11/${u.rest.end}`);
 	assert.deepEqual([w.cls("ade-error").length, says2().includes(m.tb_ok()), says2().includes(m.ade_retry())], [1, false, true]);
+});
+
+test("知道了 comes to an error's card by time alone, and the button he is on keeps the focus", () => {
+	const timers = new Map<number, { fn(): void; ms: number }>(), was = [globalThis.setTimeout, globalThis.clearTimeout, Date.now] as const;
+	let at = Date.now(), n = 0;
+	const u = halt("h12", 4), fault = says("e", "", { stop: "error", error: "529" });
+	try {
+		const w = halted(), on = (say: string) => w.cls("ade-error")[0]!.find((el) => el.tag === "button" && el.textContent === say)[0];
+		Object.assign(globalThis, { setTimeout: (fn: () => void, ms: number) => (timers.set(++n, { fn, ms }), n), clearTimeout: (id: number) => void timers.delete(id) });
+		Date.now = () => at;
+		w.update(u, { fault });
+		(on(m.ade_retry()) as unknown as HTMLElement).focus();
+		assert.deepEqual([on(m.tb_ok()), timers.size], [undefined, 1]);
+		for (const [id, t] of [...timers]) (timers.delete(id), (at += t.ms), t.fn());
+		assert.ok(on(m.tb_ok()));
+		assert.equal(document.activeElement as unknown, on(m.ade_retry()));
+	} finally {
+		Object.assign(globalThis, { setTimeout: was[0], clearTimeout: was[1] });
+		Date.now = was[2];
+	}
+});
+
+test("a refusal on the card goes once the facts have sent it", async () => {
+	const w = halted({ ok: false, status: 409, body: { error: "draft" } }), u = halt("h13", 9);
+	w.update(u);
+	w.button(m.ade_why_go())!.click();
+	await settle();
+	assert.ok(w.cards()[0]!.textContent.includes(m.cmd_draft()));
+	const rest = mountRest({ post: () => async () => ({ ok: true, status: 200, body: {} }) as never });
+	rest.update({ net: standing(u), u, todos: null, live: true } as never);
+	(rest.el as unknown as El).find((x) => x.tag === "button")[0]!.click();
+	await settle();
+	rest.update({ live: true } as never);
+	w.update(u);
+	assert.equal(w.cards()[0]!.textContent.includes(m.cmd_draft()), false);
 });
 
 test("the card of a stop comes, and counts its minutes, by the page's own timer", () => {
