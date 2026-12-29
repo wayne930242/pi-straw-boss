@@ -38,14 +38,14 @@ export function demoSkills(): ToolboxSkill[] {
 		["mail", "Email", "Searches mail and drafts replies.", "收發郵件", "搜尋郵件、讀信、寄信、管理草稿"],
 		["review", "Review a draft", "Checks a draft before publication.", "檢查文稿", "檢查文章裡的錯字和引文"],
 		["cloud", "Cloud computing", "Runs larger calculations.", "用雲端電腦算", "需要大量計算時用雲端電腦"],
-		["coordinate", "Coordinate work", "Splits work among agents.", "分配工作", "把工作分給幾位智慧體"],
+		["coordinate", "Coordinate work", "Splits work among agents.", "分配工作", "把工作分給幾位 agent"],
 	].map(([name, en, line, zh, text]) => ({ id: name, name, description: name === "ego-browser" ? "Use a browser to navigate, fill forms, click buttons and capture screenshots." : line,
 		folder: `skills/${name}`, on: name !== "review", scope: "user", words: words(en, line, zh, text) }));
 }
 export function demoRules(): ToolboxRule[] {
 	return [
 		["AGENTS.md", "Shared rules", "Language, delegation and when to ask.", "共用約定", "用什麼語言、怎麼分工、哪些事要先問你"],
-		["briefing.md", "Delegate work", "What to include in a brief.", "交辦工作", "把工作交給另一位智慧體時怎麼寫"],
+		["briefing.md", "Delegate work", "What to include in a brief.", "交辦工作", "把工作交給另一位 agent 時怎麼寫"],
 		["browser.md", "Browser", "Which browser to use and what to close.", "瀏覽器", "用哪個瀏覽器、用完要關掉什麼"],
 		["clean-architecture.md", "Code structure", "How to organise a change.", "程式架構", "設計或重整程式時怎麼分層"],
 		["dependencies.md", "Dependencies", "What to check before adding a package.", "套件", "加新套件前要先看什麼"],

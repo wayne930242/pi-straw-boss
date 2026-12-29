@@ -176,7 +176,7 @@ test("delta: linked role hides the same shipped name and its unusable picker", a
 for (const name of ["pi-timeout", "network-map"]) test(`delta: pi's final install line for ${name} is not a network error`, () => {
 	assert.equal(installError(new Error(`build failed\nnpm install ${name}@1.0.0 failed with code 1`)).error, "install");
 });
-for (const [name, en, zh] of [["pi-open-tui", "Gives pi's terminal a clearer header, footer and editor.", "讓 pi 的終端機畫面更清楚"], ["pi-prose-watch", "Tells the agent once when its writing sounds machine-made.", "文章讀起來像機器寫的，會提醒智慧體一次"]]) test(`delta: ${name} describes what it actually does`, () => {
+for (const [name, en, zh] of [["pi-open-tui", "Gives pi's terminal a clearer header, footer and editor.", "讓 pi 的終端機畫面更清楚"], ["pi-prose-watch", "Tells the agent once when its writing sounds machine-made.", "文章讀起來像機器寫的，會提醒 agent 一次"]]) test(`delta: ${name} describes what it actually does`, () => {
 	const p = purpose(name, ""); assert.ok(p.by === "sb"); assert.deepEqual([p.en, p.zh], [en, zh]);
 });
 

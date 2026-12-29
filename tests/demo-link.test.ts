@@ -49,7 +49,7 @@ test("local Teams has the host policy, two rosters but no double-counted teammat
 	assert.equal(answered?.state === "active" && answered.pending, 0);
 });
 
-for (const [hostname, lang, reason] of [["demo.example", "en", "The demo cannot stop a main agent."], ["127.0.0.1", "zh-TW", "示範版無法停止主智慧體。"]] as const) {
+for (const [hostname, lang, reason] of [["demo.example", "en", "The demo cannot stop a main agent."], ["127.0.0.1", "zh-TW", "示範版無法停止主 agent。"]] as const) {
 	test(`the ${lang} demo refuses Stop without calling it a team setting or changing the main`, async (t) => {
 		const net = visit(t, "?ally=mains", hostname);
 		document.documentElement.lang = lang;

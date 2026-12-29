@@ -5,7 +5,7 @@ import { m } from "./sentences.ts";
 export const localWords = (words?: Words) => getLocale() === "zh-TW" ? words?.zh : words?.en;
 const say = (en: string, zh: string) => getLocale() === "zh-TW" ? zh : en;
 const packages = new Map<string, [string, string]>([
-	["pi-claude-bridge", ["Use Claude", "使用 Claude"]], ["pi-intercom", ["Talk to another agent", "和其他智慧體說話"]],
+	["pi-claude-bridge", ["Use Claude", "使用 Claude"]], ["pi-intercom", ["Talk to another agent", "和其他 agent 說話"]],
 	["@sherif-fanous/pi-catppuccin", ["Terminal colours", "終端機配色"]], ["pi-open-tui", ["Terminal look", "終端機畫面"]],
 	["@latentminds/pi-quotas", ["Check model quota", "查看剩餘額度"]], ["pi-jev-picks", ["Choose thinking time", "決定要想多久"]],
 	["pi-prose-watch", ["Check the writing", "檢查文句"]], ["pi-auto-tab-name", ["Name tabs", "替分頁取名"]],
@@ -34,7 +34,7 @@ export const roles = new Map<string, Role>([
 	["scout", { tasks: ["recon", "docs"], zh: ["找程式碼", "先看現有的程式和寫法，回報重點", "先查現有的程式碼，找出相關檔案和慣用寫法，回報給指派工作的人。"], en: ["Find code", "Finds relevant code and conventions.", "Traces how the existing code works and reports where a change would fit."] }],
 	["planner", { tasks: ["architecture"], zh: ["規劃", "動手前寫好做法和步驟", "先看過程式和需求，寫下做法、步驟和檢查方式。"], en: ["Plan", "Works out the steps before implementation.", "Reads the request and the code, then writes a plan with steps and checks."] }],
 	["designer", { tasks: ["architecture"], zh: ["畫畫面", "先畫出畫面給你看，再交給別人做", "先畫出畫面和操作方式，等你看過再交給別人做。"], en: ["Design screens", "Draws screens for you to check first.", "Shows you how a screen will look and work before anyone builds it."] }],
-	["worker", { tasks: ["coding", "complex-coding"], zh: ["寫程式", "照說好的做法改程式、修錯、補測試", "照說好的做法改程式、修錯、補測試。你說話的那位智慧體會把工作交給它。"], en: ["Write code", "Changes code, fixes bugs and adds tests.", "The agent you talk to hands it the plan. It changes the code, fixes bugs and adds tests."] }],
+	["worker", { tasks: ["coding", "complex-coding"], zh: ["寫程式", "照說好的做法改程式、修錯、補測試", "照說好的做法改程式、修錯、補測試。你說話的那位 agent 會把工作交給它。"], en: ["Write code", "Changes code, fixes bugs and adds tests.", "The agent you talk to hands it the plan. It changes the code, fixes bugs and adds tests."] }],
 	["isolated", { tasks: ["coding", "complex-coding"], zh: ["獨立實作", "不看你的共用約定，只看專案的約定", "照專案裡的約定做事，不載入你的共用約定和技能。"], en: ["Work in isolation", "Uses project instructions, not personal ones.", "Works from the project’s instructions without loading your personal instructions or skills."] }],
 	["reviewer", { tasks: ["review"], zh: ["審查", "看改動有沒有錯、安不安全", "獨立檢查改過的程式，說明哪裡可能出錯、怎麼重現。"], en: ["Review", "Checks changes for bugs and risks.", "Reviews the change independently and explains how to reproduce each problem."] }],
 	["adversarial-reviewer", { tasks: ["review"], zh: ["挑毛病", "帶幾位審查者一起找漏洞", "請幾位審查者各自挑毛病，再整理哪些問題確實會發生。"], en: ["Challenge a change", "Asks several reviewers to look for flaws.", "Compares independent reviews and reports which problems hold up."] }],

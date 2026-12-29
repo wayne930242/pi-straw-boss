@@ -1,19 +1,19 @@
 ---
 title: 圖示
-description: 瀏覽器檢視裡的哪個圖示、Herdr 側邊欄裡的哪個標記，代表哪個角色與哪種智慧體。
+description: 瀏覽器檢視裡的哪個圖示、Herdr 側邊欄裡的哪個標記，代表哪個角色與哪種 agent。
 ---
 
 import NetIcon from "../../../../components/NetIcon.astro";
 import NerdGlyph from "../../../../components/NerdGlyph.astro";
 
-網裡的每個智慧體都帶著一個標記，說明它是誰。
+網裡的每個 agent 都帶著一個標記，說明它是誰。
 [瀏覽器檢視](/pi-straw-boss/docs/zh-tw/guide/browser-view/)把它畫成圖示；Herdr（側邊欄的[網檢視](/pi-straw-boss/docs/zh-tw/guide/herdr-plugins/#側邊欄的網檢視)、塔台的儀表板與分頁標籤）把它畫成 Nerd Font 字形或一段簡短文字。
 
 用一條規則決定標記：
 
 - 塔台、主塔台與火車，一律顯示自己的標記（在 Herdr 裡，塔台與主塔台的標記在它們的分頁上）。
-- 已知[種類](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)的主智慧體或子智慧體，顯示它種類的標記。主智慧體用 `boss_duty` 工具自己設定種類（沒設定就是 `coordinator`），子智慧體的種類來自派工時交給 Straw Boss `subagent` 的角色。
-- 其他智慧體顯示它所在位置的一般標記：主智慧體、聊天者或子智慧體。
+- 已知[種類](/pi-straw-boss/docs/zh-tw/guide/concepts/#種類)的主 agent 或子 agent，顯示它種類的標記。主 agent 用 `boss_duty` 工具自己設定種類（沒設定就是 `coordinator`），子 agent 的種類來自派工時交給 Straw Boss `subagent` 的角色。
+- 其他 agent 顯示它所在位置的一般標記：主 agent、聊天者或子 agent。
 
 在瀏覽器檢視裡，圖示的顏色跟著單位的即時狀態（工作中、等你、閒置等）變化；圖案本身不隨狀態改變。
 
@@ -22,13 +22,13 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 | 瀏覽器圖示 | 誰 | Herdr 標記 |
 | :---: | --- | --- |
 | <NetIcon id="crown" /> | **主塔台**：每台電腦一座，接收你跨工作區的指示 | <NerdGlyph cp="F01A5" /> 分頁上的皇冠（nf-md-crown，U+F01A5） |
-| <NetIcon id="tower" /> | **塔台**：每個工作區一座，協調該區的主智慧體 | <NerdGlyph cp="F043B" /> 分頁上的無線電塔（nf-md-radio_tower，U+F043B）；列上沒有標記 |
-| <NetIcon id="main" /> | 沒有回報種類的**主智慧體** | <NerdGlyph cp="F005" /> 星號（U+F005） |
-| <NetIcon id="member" /> | **聊天者**：分頁裡不是主智慧體的 pi | <NerdGlyph cp="F007" /> 人形（U+F007） |
-| <NetIcon id="subagent" /> | 種類不明的**子智慧體** | `[sub] <啟動者名稱>`，啟動者是派出它的 session |
+| <NetIcon id="tower" /> | **塔台**：每個工作區一座，協調該區的主 agent | <NerdGlyph cp="F043B" /> 分頁上的無線電塔（nf-md-radio_tower，U+F043B）；列上沒有標記 |
+| <NetIcon id="main" /> | 沒有回報種類的**主 agent** | <NerdGlyph cp="F005" /> 星號（U+F005） |
+| <NetIcon id="member" /> | **聊天者**：分頁裡不是主 agent 的 pi | <NerdGlyph cp="F007" /> 人形（U+F007） |
+| <NetIcon id="subagent" /> | 種類不明的**子 agent** | `[sub] <啟動者名稱>`，啟動者是派出它的 session |
 | <NetIcon id="train" /> | **火車**：負責一列[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)的 session | <NerdGlyph cp="F238" /> 火車（U+F238）加上火車的短代碼，例如 `1106m` |
 
-## 主智慧體的種類
+## 主 agent 的種類
 
 | 瀏覽器圖示 | 種類 | 做什麼 | Herdr 標記 |
 | :---: | --- | --- | --- |
@@ -37,7 +37,7 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 | <NetIcon id="releaser" /> | `releaser`（發布者） | 確認可發布的版本，執行獲准的[客戶部署](/pi-straw-boss/docs/zh-tw/guide/releaser/) | <NerdGlyph cp="F135" /> 火箭（U+F135） |
 | <NetIcon id="standing" /> | `standing`，瀏覽器檢視標為**值守** | 負責某個系統或機器，沒有終點 | <NerdGlyph cp="F09FF" /> 燈塔（nf-md-lighthouse，U+F09FF）；專案統籌後面多一顆星（U+F005） |
 
-## 子智慧體的種類
+## 子 agent 的種類
 
 | 瀏覽器圖示 | 種類 | 角色名稱 | Herdr 標記 |
 | :---: | --- | --- | --- |
@@ -46,7 +46,7 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 | <NetIcon id="planner" /> | `planner`（規劃） | `planner` | <NerdGlyph cp="F1353" /> 鉛筆加尺（nf-md-pencil_ruler，U+F1353） |
 | <NetIcon id="reviewer" /> | `reviewer`（審查） | `reader`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer` | <NerdGlyph cp="F0349" /> 放大鏡（nf-md-magnify，U+F0349） |
 
-用其他角色名稱啟動的子智慧體，顯示一般的子智慧體標記。
+用其他角色名稱啟動的子 agent，顯示一般的子 agent 標記。
 
 ## 瀏覽器檢視裡的其他圖示
 
@@ -75,6 +75,6 @@ import NerdGlyph from "../../../../components/NerdGlyph.astro";
 ## 補充
 
 - 在終端機裡，Herdr 的標記需要 [Nerd Font](https://www.nerdfonts.com/)；沒有的話會顯示成空方框。本頁用 Nerd Fonts 3.5.1 的 Symbols Nerd Font Mono 畫出它們，這些字形也是依這個版本核對的。
-- 每個種類的瀏覽器圖示與 Herdr 字形畫的是同一樣東西（舵輪、扳手等），只有整合員例外：瀏覽器是兩支匯合的箭頭，Herdr 是程式分支。一般的位置標記在兩邊不同：主智慧體在瀏覽器是機器人頭盔、在 Herdr 是星號；聊天者在瀏覽器是兵卒、在 Herdr 是人形。
-- **鴉閣**檢視為各個位置畫了自己的圖示（主智慧體是戴兜帽的眷屬、聊天者是狼、子智慧體是蝙蝠等），火車與各種類則沿用上面的圖示。完整清單與圖示出處見 [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md)。
+- 每個種類的瀏覽器圖示與 Herdr 字形畫的是同一樣東西（舵輪、扳手等），只有整合員例外：瀏覽器是兩支匯合的箭頭，Herdr 是程式分支。一般的位置標記在兩邊不同：主 agent 在瀏覽器是機器人頭盔、在 Herdr 是星號；聊天者在瀏覽器是兵卒、在 Herdr 是人形。
+- **鴉閣**檢視為各個位置畫了自己的圖示（主 agent 是戴兜帽的眷屬、聊天者是狼、子 agent 是蝙蝠等），火車與各種類則沿用上面的圖示。完整清單與圖示出處見 [gui/ICONS.md](https://github.com/wayne930242/pi-straw-boss/blob/main/gui/ICONS.md)。
 - Herdr 標記背後的 token，見[側邊欄網檢視](/pi-straw-boss/docs/zh-tw/reference/how-it-works/sidebar-net-view/)。

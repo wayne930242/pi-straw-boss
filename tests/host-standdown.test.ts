@@ -66,7 +66,7 @@ for (const [lang, scope, source] of [["en", "user", "npm:pi-herdr-agents@1.2.3"]
 		assert.equal(w.notices.length, 0);
 		const text = String(stderr.mock.calls[0]!.arguments[0]);
 		assert.ok(text.includes(`pi remove ${scope === "project" ? `'${source}' --local` : source}`));
-		assert.match(text, lang === "en" ? /now hosts subagents.*then ask the standing main for a reload pass$/ : /現在負責執行子代理.*再請常駐主智慧體啟動一輪重載$/);
+		assert.match(text, lang === "en" ? /now hosts subagents.*then ask the standing main for a reload pass$/ : /現在負責執行子 agent.*再請常駐主 agent 啟動一輪重載$/);
 		t.diagnostic(text);
 	});
 }
