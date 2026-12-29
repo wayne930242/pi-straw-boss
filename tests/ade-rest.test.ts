@@ -123,7 +123,7 @@ test("the three the list leaves blank are told apart, and another computer's is 
 	const late: Rest = { why: "stopped", end: NOW - 7 * MIN, n: 1, nudgeUntil: NOW + MIN };
 	assert.deepEqual(title(late), [m.ade_why_just(), m.ade_why_just_more({ time: "14:13", n: "8" })]);
 	assert.equal(restTurns(late, NOW), NOW + MIN);
-	assert.equal(restWords(late, undefined, NOW + MIN)?.stopped, true);
+	assert.equal(restWords(late, undefined, NOW + MIN)?.say, m.ade_why_stopped());
 	assert.deepEqual(title({ why: "none" }), [m.ade_why_none(), m.ade_why_none_more()]);
 	assert.deepEqual(title(), [m.ade_why_unknown(), m.ade_why_unknown_more()]);
 	assert.deepEqual(title(undefined, true), [m.ade_why_unknown(), m.ade_why_away()]);

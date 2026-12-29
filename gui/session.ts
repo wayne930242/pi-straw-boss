@@ -305,7 +305,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			if (typing && composer!.box.disabled) writing = cut = true;
 			else if (cut && !adeNow) writing = cut = false;
 			const fault = last?.answer?.stop === "error" && !last.compacted && !last.followed && !["working", "commanding", "waiting"].includes(mk) ? last.answer : undefined, ready = Boolean(composer?.ready());
-			tail?.update({ net: scene.net, key: u?.key ?? put?.session, live: online() && can(hit?.base, "input"), fault, ready, control: Boolean(u?.control), model: composer?.commands().find((c) => c.name === "model")?.run });
+			tail?.update({ net: scene.net, key: u?.key ?? put?.session, u, todos: scene.info?.todos, live: online() && can(hit?.base, "input"), fault, ready, control: Boolean(u?.control), model: composer?.commands().find((c) => c.name === "model")?.run });
 			asker?.update(u?.pending, canAnswer(mk, Boolean(u?.control), online() && can(hit?.base, "input")), can(hit?.base, "input") ? undefined : m.box_answer_blocked()); // its dialog above the composer, answerable or not; an away box's says why, as Zen's and the dock's do
 			fillState(isHead);
 		},
