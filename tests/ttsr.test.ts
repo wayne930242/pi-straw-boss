@@ -73,9 +73,9 @@ function world(t: TestContext) {
 	return { root, cwd, agent, user, local, checkout, file, rule, session };
 }
 
-test("only a named child sees its rule; main is not a bare child; absent and empty lists differ", async t => {
+test("only a named child sees its rule; main is not a bare child; absent lists apply to all", async t => {
 	const w = world(t);
-	for (const [name, agents] of Object.entries({ everyone: "", nobody: "agents: []", review: "agents: [reviewer]", both: "agents:\n  - reviewer\n  - worker", parent: "agents: [main]" })) w.rule(w.user, name, agents);
+	for (const [name, agents] of Object.entries({ everyone: "", review: "agents: [reviewer]", both: "agents:\n  - reviewer\n  - worker", parent: "agents: [main]" })) w.rule(w.user, name, agents);
 	for (const [role, expected] of [["reviewer", ["both", "everyone", "review"]], ["worker", ["both", "everyone"]], ["main", ["everyone", "parent"]], [null, ["everyone"]]] as const) {
 		const s = w.session(role);
 		await s.start();
@@ -89,14 +89,35 @@ test("only a named child sees its rule; main is not a bare child; absent and emp
 
 test("role lists in flow and block form select the same children with quotes, comments, and CRLF", async t => {
 	const w = world(t);
-	for (const [i, fields] of ["agents: [reviewer, 'worker'] # both", 'agents:\n- "reviewer" # first\n- worker', "agents:\r\n  - worker\r\n  - reviewer"].entries()) {
+	for (const [i, fields] of ["agents: [reviewer, 'worker'] # both", 'agents:\n- "reviewer" # first\n- worker', "agents:\r\n  - worker\r\n  - reviewer", "agents: [reviewer,\n  worker]", "paths: [**/*.{ts,js}]\nagents: [reviewer, worker]"].entries()) {
 		w.rule(w.user, `select${i}`, fields);
 	}
 	for (const role of ["reviewer", "worker", "main", null]) {
 		const s = w.session(role);
 		await s.start();
 		assert.deepEqual(s.notices, []);
-		assert.equal((await s.tool())?.reason.match(/<rule /g)?.length ?? 0, role === "worker" || role === "reviewer" ? 3 : 0);
+		assert.equal((await s.tool())?.reason.match(/<rule /g)?.length ?? 0, role === "worker" || role === "reviewer" ? 5 : 0);
+	}
+});
+
+test("a malformed, empty or hidden agents field warns without turning a guard off for any role", async t => {
+	const w = world(t);
+	const cases = [
+		"agents: []", "agents:", "agents: worker", "agents: [worker, 1]", "agents: [worker", "agents: ['']",
+		"agents:\n  - reviewer\n  - false", "agents: [worker]\nagents: [reviewer]", "agents:\n  role: worker",
+		'junk\nagents: [reviewer]', 'description: "open\nagents: [reviewer]', 'description: Use this: always\nagents: [reviewer]',
+	];
+	for (const [i, fields] of cases.entries()) w.rule(w.local, `guard${i}`, fields);
+	for (const role of ["reviewer", "worker", "main", null]) {
+		const s = w.session(role);
+		await s.start();
+		assert.equal(s.notices.length, 1);
+		const list = await s.list();
+		const blocked = await s.tool();
+		for (const [i, fields] of cases.entries()) {
+			assert.ok(list.includes(`guard${i}: agents must be a nonempty list of role names; applies to everyone`), fields);
+			assert.ok(blocked?.reason.includes(`<rule name="guard${i}" blocking>`), fields);
+		}
 	}
 });
 

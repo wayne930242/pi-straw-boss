@@ -12,6 +12,7 @@
  */
 
 import { basename, matchesGlob } from "node:path";
+import { isScalar, isSeq, parseDocument } from "yaml";
 
 export type Source = "text" | "thinking" | "tool";
 type InterruptMode = "always" | "prose-only" | "tool-only" | "never";
@@ -71,6 +72,25 @@ function parseScalar(raw: string): string {
 	return value;
 }
 
+const AGENTS_KEY = /^(?:agents|"agents"|'agents')\s*:/m;
+
+// Match pi-layers' YAML list semantics without requiring valid YAML for legacy regexes and globs.
+// An empty array marks an invalid limit, including a key swallowed by an earlier syntax error.
+function roleList(header: string): string[] | undefined {
+	if (!AGENTS_KEY.test(header)) return undefined;
+	const doc = parseDocument(header);
+	const roles = doc.get("agents");
+	if (!isSeq(roles) || !roles.range) return [];
+	const [start, , end] = roles.range;
+	if (doc.errors.some(({ code, pos }) => code === "DUPLICATE_KEY" || (pos[0] >= start && pos[0] <= end))) return [];
+	const names: string[] = [];
+	for (const entry of roles.items) {
+		if (!isScalar(entry) || typeof entry.value !== "string" || !entry.value.trim()) return [];
+		names.push(entry.value.trim());
+	}
+	return names;
+}
+
 /**
  * Parse the frontmatter subset rule files use: `key: scalar`, `key: [a, b]`, and `key:`
  * followed by `- item` lines. Returns undefined when the file has no frontmatter.
@@ -78,19 +98,26 @@ function parseScalar(raw: string): string {
 export function parseFrontmatter(source: string): { data: Record<string, string | string[]>; body: string } | undefined {
 	const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(source);
 	if (!match) return undefined;
-	const data: Record<string, string | string[]> = {};
+	const agents = roleList(match[1]);
+	const data: Record<string, string | string[]> = agents ? { agents } : {};
 	let listKey: string | undefined;
 	for (const line of match[1].split(/\r?\n/)) {
 		if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-		const item = /^\s*-\s+(.*)$/.exec(line);
-		if (item && listKey) {
-			(data[listKey] as string[]).push(parseScalar(listKey === "agents" ? agentValue(item[1]) : item[1]));
+		if (AGENTS_KEY.test(line)) {
+			listKey = "agents";
 			continue;
 		}
 		const pair = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
-		if (!pair) throw new Error(`unparseable frontmatter line: ${line}`);
+		if (!pair) {
+			// The YAML reader already handled all continuation lines of the role list.
+			if (listKey === "agents") continue;
+			const item = /^\s*-\s+(.*)$/.exec(line);
+			if (item && listKey) (data[listKey] as string[]).push(parseScalar(item[1]));
+			else if (agents?.length !== 0) throw new Error(`unparseable frontmatter line: ${line}`);
+			continue;
+		}
 		const [, key, rawValue] = pair;
-		const value = key === "agents" ? agentValue(rawValue) : rawValue.trim();
+		const value = rawValue.trim();
 		listKey = undefined;
 		if (value === "") {
 			data[key] = [];
@@ -102,11 +129,6 @@ export function parseFrontmatter(source: string): { data: Record<string, string 
 		}
 	}
 	return { data, body: source.slice(match[0].length) };
-}
-
-// A trailing comment on a role list is not a role. Keep hashes in regexes and shell fixtures literal.
-function agentValue(raw: string): string {
-	return raw.replace(/(?:^|\s+)#.*$/, "").trim();
 }
 
 function toList(value: string | string[] | undefined): string[] {
@@ -187,6 +209,8 @@ export function buildRule(path: string, source: string, warnings: string[]): Rul
 		warnings.push(`${name}: ${unsupported.join(", ")} not supported; rule skipped`);
 		return undefined;
 	}
+	const agents = toList(data.agents);
+	if (data.agents !== undefined && !agents.length) warnings.push(`${name}: agents must be a nonempty list of role names; applies to everyone`);
 	const conditions: RegExp[] = [];
 	for (const pattern of rawConditions) {
 		try {
@@ -213,7 +237,7 @@ export function buildRule(path: string, source: string, warnings: string[]): Rul
 		path,
 		content: body,
 		conditions,
-		...(data.agents === undefined ? {} : { agents: toList(data.agents) }),
+		...(agents.length ? { agents } : {}),
 		scope,
 		globs: toList(data.globs).flatMap(splitScopeTokens),
 		interruptMode: interruptMode as InterruptMode,

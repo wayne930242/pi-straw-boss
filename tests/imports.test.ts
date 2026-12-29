@@ -31,13 +31,14 @@ test("the module loads, its factory runs, and outside Herdr it registers nothing
 	assert.deepEqual(registered, []);
 });
 
-test("the manifest ships only src, the built GUI and server bundles, prompts, the role pack (roles/), the subagent host's skill (skills/), README, NOTICE (the QR encoder's and pi-herdr-agents' MIT notices), the Maestro host's config example, and LICENSE, has only tsx, the Maestro engine, the work store, Jev picks and the shell parser as runtime dependencies, builds the bundles before packing and the page before testing, and points at a real entry", () => {
+test("the manifest ships only src, the built GUI and server bundles, prompts, the role pack (roles/), the subagent host's skill (skills/), README, NOTICE (the QR encoder's and pi-herdr-agents' MIT notices), the Maestro host's config example, and LICENSE, has only tsx, the Maestro engine, the work store, Jev picks and the shell and YAML parsers as runtime dependencies, builds the bundles before packing and the page before testing, and points at a real entry", () => {
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	assert.deepEqual(manifest.files, ["src", "dist/gui", "dist/server", "orca-plugin", "prompts", "roles", "skills", "README.md", "NOTICE.md", "config.json.example", "LICENSE"]);
 	assert.deepEqual(manifest.pi.skills, ["./skills"], "the subagent host's operating skill");
 	// tsx: the server loads pi-intercom's TypeScript client through it (docs/specs/2026-10-26-sb-backend.md, Process model). @weihung1017/maestro: the subagent engine src/host/ hosts, an exact npm release.
 	// @weihung1017/work-store: the pool's records, shared with ttt (docs/specs/2026-12-11-work-store.md), an exact npm release.
-	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@weihung1017/maestro", "@weihung1017/work-store", "pi-jev-picks", "tsx", "unbash"]);
+	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@weihung1017/maestro", "@weihung1017/work-store", "pi-jev-picks", "tsx", "unbash", "yaml"]);
+	assert.match(manifest.dependencies.yaml, /^\d+\.\d+\.\d+$/, "the TTSR role-list parser is pinned to an exact npm release");
 	assert.match(manifest.dependencies["pi-jev-picks"], /^\d+\.\d+\.\d+$/, "Jev picks is pinned to an exact npm release");
 	assert.match(manifest.dependencies["@weihung1017/maestro"], /^\d+\.\d+\.\d+$/, "Maestro is pinned to an exact npm release");
 	assert.match(manifest.dependencies["@weihung1017/work-store"], /^\d+\.\d+\.\d+$/, "the work store is pinned to an exact npm release");

@@ -60,10 +60,6 @@ export function discoverRules(pi: ExtensionAPI, cwd: string, view?: LayerView): 
 		const rule = buildRule(path, text, warnings);
 		if (!rule) continue;
 		if (rule.agents) {
-			if (!rule.agents.length) {
-				warnings.push(`${rule.name}: empty agents list; rule skipped`);
-				continue;
-			}
 			known ??= knownAgents(pi, cwd, user);
 			for (const name of new Set(rule.agents)) if (!known.has(name)) warnings.push(`${rule.name}: unknown agent "${name}"`);
 			if (!role || !rule.agents.includes(role)) continue;

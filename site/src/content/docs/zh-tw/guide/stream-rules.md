@@ -24,6 +24,7 @@ Review the release without publishing the demo.
   `agents: [reviewer, worker]` 指定審查者和工人，`agents: [main]` 則涵蓋所有非子工作階段。
   沒有角色的子智慧體只套用不限角色的規則。
   找不到角色定義時，`/ttsr` 會在 `Problems` 列出角色名稱。
+  若 `agents` 空白或格式有誤，TTSR 會提出警告，規則仍適用於所有角色。
 - 同名規則以第一份符合角色的檔案為準。
   pi 先查工作目錄的 `.pi/rules`，再從專案往外查 pi-layers 公布的可信任規則目錄，最後查 `~/.pi/agent/rules`。
   沒有 pi-layers 時，只查頭尾兩個目錄。

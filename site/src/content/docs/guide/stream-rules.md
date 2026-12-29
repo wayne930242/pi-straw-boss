@@ -23,7 +23,8 @@ Stream rules (TTSR) run in pi even outside a tower or with the sb server down.
 - Omit `agents` to apply the rule to everyone.
   Use `agents: [reviewer, worker]` for two roles, or `agents: [main]` for any session that is not a child.
   A child without a role gets only unrestricted rules.
-  An unknown role name appears under `Problems` in `/ttsr`.
+  `/ttsr` lists unknown role names under `Problems`.
+  If `agents` is empty or malformed, TTSR warns and applies the rule to everyone.
 - For the same rule name, the first matching file wins: `.pi/rules` in the working folder, the trusted folders pi-layers reports from the checkout outwards, then `~/.pi/agent/rules`.
   Without pi-layers, pi checks just the first and last folders.
   Rule names are filenames without `.md` or `.mdc`.
