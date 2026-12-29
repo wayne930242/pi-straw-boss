@@ -30,15 +30,18 @@ export function formAnswers(message: string, docs: readonly string[] = []): { te
 		}
 		if (other?.trim()) replies.push(`Other comments: ${other.trim()}`);
 		return replies.length ? [{ about: title, text: replies.join('; ') }] : [];
-	} else if (pick) out.push({text:pick[1]!, ...(pick[2] ? {about:pick[2]} : {})});
+	}
+	const title = review?.[1] || page?.[1] || pick?.[2] || 'Pick';
+	const about = (item?: string) => item ? `${title}: ${item}` : title;
+	if (pick) out.push({ text: pick[1]!, about: title });
 	else if (review) {
-		for (const [, group, value] of body.matchAll(/^Picked(?: \((.*?)\))?: (.*)$/gm)) out.push({ text: value!, about: group ?? review[1]! });
-		for (const [item, comment] of fields()) if (comment) out.push({ text:comment, about:item });
+		for (const [, group, value] of body.matchAll(/^Picked(?: \((.*?)\))?: (.*)$/gm)) out.push({ text: value!, about: about(group) });
+		for (const [item, comment] of fields()) if (comment) out.push({ text: comment, about: about(item) });
 	} else if (page) for (const part of rest.join('\n').trim().split(/\n\n(?=> |Overall: )/)) {
 		const lines = part.split('\n'), at = lines.findIndex(l => !l.startsWith('> ')), text = lines.slice(at).join('\n').replace(/^Overall: /, '').trim();
-		if (at >= 0 && text) out.push({ text, about: at ? lines.slice(0, at).map(l => l.slice(2)).join('\n') : page[1]! });
+		if (at >= 0 && text) out.push({ text, about: about(lines.slice(0, at).map(l => l.slice(2)).join('\n')) });
 	} else return [];
-	if (other?.trim()) out.push({ text: other.trim(), ...(out[0]?.about ? { about: out[0].about } : {}) });
+	if (other?.trim()) out.push({ text: other.trim(), about: title });
 	return out.filter(a => a.text !== '(no answer)');
 }
 export function shown(paths: string[]) {

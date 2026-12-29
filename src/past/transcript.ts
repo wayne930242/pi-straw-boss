@@ -65,7 +65,8 @@ export async function transcript(path: string, measureSince?: number) {
 			if (e.customType === 'intercom_message') for (const answer of needLines(source,e.details)) keep(answer);
 			if (e.customType === 'better-show') {
 				const body = textOf(e.content), submitted = body.startsWith('User submitted a form');
-				for (const answer of formAnswers(body, submitted ? shown(docs) : [])) keep(formLine(source, answer, submitted ? body : undefined));
+				const answers = formAnswers(body, submitted ? shown(docs) : []);
+				for (const [i, answer] of answers.entries()) keep(formLine(source, answer, body, submitted ? undefined : i));
 			}
 		} else if (e.type === 'message' && object(e.message)) {
 			const m = e.message;

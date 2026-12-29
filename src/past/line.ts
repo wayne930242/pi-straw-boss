@@ -23,7 +23,7 @@ export const digest = (id: string) => createHash('sha256').update(id).digest('he
 export const keyOf = (r: Pick<PastLine, 'kind' | 'uid'> & Partial<Source & { title: string }>) => JSON.stringify([r.kind, ...(r.uid ? [r.uid] : [r.session, r.title])]);
 export const flat = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const named = SECRET.filter(re => !re.source.includes('[0-9a-fA-F]{32,}'));
-const branch = /^(?:fix|feat|chore|release|docs|train|test|refactor|perf|hotfix|build|ci)\//;
+const branch = /^(?:fix|feat|chore|release|docs|train|agent|test|refactor|perf|hotfix|build|ci)\//;
 // A slash inside an opaque value is also a base64 character. Require path syntax,
 // a conventional branch prefix, or the authority and path of a URL (not its query).
 function reference(run: string, offset: number, input: string) {
@@ -60,12 +60,13 @@ export function completed(source: Source, task: unknown) {
 export function wrapped(source: Source, summary: string) {
 	return lineOf({ ...source, v: 1, kind: 'wrap', title: source.name || 'Wrap', text: summary, uid: digest(`${source.session}:${source.at}`) });
 }
-/** Shared with the live witness: dialog id is toolCallId:questionIndex; form id uses decoded content. */
+/** Shared with the live witness: dialog id is toolCallId:questionIndex. */
 export function answered(source: Source, id: string, question: string, answer: string) {
 	if (!answer.trim()) return;
 	return lineOf({ ...source, v: 1, kind: 'answer', title: question, text: answer, uid: digest(id) });
 }
-export function formLine(source: Source, { about, text }: {about?: string; text: string}, submission?: string) {
-	const id = submission === undefined ? ['form', about ?? '', text] : ['form', source.session, submission];
+/** A submitted form is one line. Other messages can contain multiple identical comments. */
+export function formLine(source: Source, { about, text }: {about?: string; text: string}, message: string, index?: number) {
+	const id = ['form', source.session, message, ...(index === undefined ? [] : [index])];
 	return answered(source, JSON.stringify(id), about || 'Form', text);
 }

@@ -182,6 +182,23 @@ test('page captions are not answers; human feedback and labelled forms survive c
 	assert.ok(answers.some(a => a.title === 'Plan' && a.text === 'More grapes'));
 });
 
+test('review and page titles identify the feedback; only identical submissions in the same session collapse', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const review = form('User reviewed "Orchard":\nPicked (Fruit): pear\n- Tree: ok\n\nOther comments: ok');
+	const overall = form('User reviewed "Orchard":\n\nOther comments: ok');
+	const pick = form('User picked "ok" for "Delivery".');
+	const page = form('User feedback on the page "Plan":\n> Costs\nok\n\n> Costs\nok\n\nOverall: ok');
+	for (const id of ['one', 'two']) session(sw, id, [main, review, overall, pick, page, review, pick, page]);
+	await (await sw.start({ gui: false })).handle.ready; await past(sw, 'fill');
+	for (const id of ['one', 'two']) {
+		const answers = readPast(sw.stateDir).filter(r => r.session === id);
+		assert.deepEqual(answers.map(r => [r.title, r.text]).sort(), [
+			['Orchard: Fruit', 'pear'], ['Orchard: Tree', 'ok'], ['Orchard', 'ok'], ['Orchard', 'ok'],
+			['Delivery', 'ok'], ['Plan: Costs', 'ok'], ['Plan: Costs', 'ok'], ['Plan', 'ok'],
+		].sort());
+	}
+});
+
 test('the session and entire submission identify one form, never a field or its title alone', async t => {
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const submission = (value: string) => form(`User submitted a form in the HTML review pane:\n- form: Review\n- decision: approve\n- scope: ${value}`);
@@ -205,7 +222,7 @@ test('long questions leave the actual answer first in each snippet, even for a l
 
 test('slashes alone do not exempt mixed keys; paths, ordinary branches, URLs and hashes survive', () => {
 	const part = 'AbcD01234xyzPQRS7190', key = `${part.slice(0,9)}/${part}/${part.slice(0,9)}`;
-	for (const prefix of ['fix/','feat/','release/','chore/','docs/','train/','/tmp/','./src/','../local/','~/','https://example.org/']) {
+	for (const prefix of ['fix/','feat/','release/','chore/','docs/','train/','agent/','/tmp/','./src/','../local/','~/','https://example.org/']) {
 		const safe = `${prefix}MP-1234-long-branch-with-a-meaningful-name`;
 		assert.equal(redact(safe),safe);
 	}
@@ -223,6 +240,17 @@ test('memory facts are undated and outside any dated window', async t => {
 	const search=(days?:number)=>findPast(sw.stateDir, sw.env, {query:'orchard',days},'fruit',Date.now());
 	assert.match(search(),/^memory - MEMORY.md: - durable orchard/);
 	assert.equal(search(9999),'No matching past entries.');
+});
+
+test('a slightly better matched memory rule survives five newer project hits', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const notes = join(sw.root, 'agent', 'memory'), dir = join(sw.stateDir, 'past');
+	mkdirSync(notes, { recursive: true }); mkdirSync(dir, { recursive: true });
+	writeFileSync(join(notes, 'MEMORY.md'), Array.from({ length: 5 }, (_, i) => `- orchard rule ${i}`).join('\n'));
+	const data = Array.from({ length: 6 }, (_, i) => JSON.stringify({ ...row('planting'), uid: `plant${i}` }));
+	writeFileSync(join(dir, '2026-12.jsonl'), data.join('\n') + '\n');
+	const out = findPast(sw.stateDir, sw.env, { query: 'orchard planting' }, 'fruit', src.at);
+	assert.match(out, /^memory - MEMORY\.md \[weak\]: - orchard rule/);
 });
 
 test('recency resolves the same words, not fewer words in the current project', async t => {

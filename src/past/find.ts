@@ -80,7 +80,7 @@ export function rank(docs: Document[], q: Query, own: string, now: number) {
 	for (const [doc,h] of hits) {
 		// Group near-equal relevance before comparing dates: a short superseded decision
 		// must not outrank its replacement. Buckets keep this ordering transitive.
-		const score = Math.round(20 * (h.score / total + (doc.project === project ? .10 : 0) + (doc.kind === 'memory' ? .08 : 0)));
+		const score = Math.round(100 * (h.score / total + (doc.project === project ? .10 : 0) + (doc.kind === 'memory' ? .08 : 0)));
 		found.push({doc,score,index:h.index,matched:h.count,weak:h.score < total*.6 || h.count*2 < words.length});
 	}
 	return found.sort((a,b) => b.score-a.score || b.matched-a.matched || b.doc.at-a.doc.at || a.doc.body.length-b.doc.body.length);
