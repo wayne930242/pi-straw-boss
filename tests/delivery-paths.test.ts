@@ -55,7 +55,7 @@ test("MIDRUN4-F001, MIDRUN5 (I5): what a teammate's message says reaches the ser
  */
 const KINDS: Record<string, readonly ("read" | "act" | "send" | "link")[]> = {
 	"main-open-facts": ["read"], // the run's internal preflight, not a tool registered with pi
-	boss_status: ["read"], tower_list: ["read"], board_read: ["read"], boss_server: ["read", "act"], tower_memory: ["read", "act"], boss_close_main: ["read", "act"], boss_revive_main: ["read", "act"], link_request: ["act"], ally_escalate: ["act"],
+	find_past: ["read"], boss_status: ["read"], tower_list: ["read"], board_read: ["read"], boss_server: ["read", "act"], tower_memory: ["read", "act"], boss_close_main: ["read", "act"], boss_revive_main: ["read", "act"], link_request: ["act"], ally_escalate: ["act"],
 	call_tower: ["send"], tower_reply: ["send"], tower_send: ["send", "link"], boss_open_main: ["act", "send"],
 	tower_done: ["act"], boss_wait_ask: ["act"], boss_auto: ["act"], ledger_sweep: ["act"],
 	tower_topic: ["act"], // a main's topic file (docs/specs/2026-11-30-topic-mains.md), no message

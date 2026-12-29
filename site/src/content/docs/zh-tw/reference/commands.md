@@ -33,6 +33,7 @@ sb 的通知若請智慧體呼叫其中一項工具，就會一併載入，不�
 
 | 工具 | 誰有 | 做什麼 |
 | --- | --- | --- |
+| `find_past` | 本機主智慧體與塔台 | 用 `query` [查過去的工作](/pi-straw-boss/docs/zh-tw/guide/past/)，可加 `kinds`、`project`、`days` 和 `limit`。 |
 | `boss_promote` | 所在分頁沒有主智慧體也沒有列車的聊天者 | 成為這個分頁的主智慧體；分頁已有存活的主智慧體時會被拒絕。聊天者第一次呼叫 `subagent` 或第一次建立待辦（`todo` 或 `flow`）時，也會這樣升任。`topic {name, scope, repos}` 提議它的主題，由塔台記下（[主智慧體的主題](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#主智慧體的主題)）。 |
 | `call_peer` | 聊天者、任何種類的主智慧體、列車（從它的回合開始啟用） | 指揮中心可以用 `quote` 把你這回合的原話傳給指定的主智慧體。收件人會看到原話和時間，另列轉交者的留言。一般訊息也有標頭；sb 在呼叫當下找出對方：對象若已交接，就送到接班者；按專案角色找人時，送到當下擔任該角色的主智慧體。`to`：`command`（這台電腦的指揮中心，只轉交原分頁沒辦法親自問你的問題）、`sender`（最後寫給你的人）、`caller`（開啟你的人：開啟者、接班者的舊 main、整合員的塔台、列車的整合員）、`main`（你分頁的主智慧體；要找本機其他仍在線上的主智慧體，`of` 可填完整名稱、待辦項目鍵、分頁 ID 或標籤，也可填 `board_read` 的 `local` 清單裡的 `session`。可填完整的工作階段 ID，或取前 8 碼以上，直到能辨認唯一的收件人）、`integrator`（目前工作目錄所屬專案唯一的整合員）、`releaser`（目前擔任該專案發布者的主智慧體）、`lead`（目前擔任該專案統籌的值守主智慧體；沒有統籌時，sb 不傳送訊息，並提示改用 `call_tower`）。發布者要詢問整合員時，必須仍擔任該專案的發布者，且 sb 須確認整合員同屬該專案。若找不到收件人或無法確定是哪一位，sb 不傳送訊息，最多列出五位在線的主智慧體。短 ID 若與其他工作階段的前幾碼、名稱或分頁標籤相同，請改用完整的工作階段 ID。`ask: true` 會標上 `reply=expected`，回覆以 intercom 訊息送來。主智慧體不帶 `of` 呼叫 `main` 會被拒絕（那就是自己）；塔台用 `tower_send`／`tower_reply`。 |
 | `boss_watch` | 分頁的主智慧體與火車（塔台執行開啟時） | 請 sb server 盯著網裡的一個單位（`key`、`quiet`、`idle`、`until`、`stop`；不給鍵就列出你的盯守），需要處理時才叫醒你。一般進度列在清單裡，下次通知一併附上；設 `everyChange: true` 則進度更新也通知：每個盯守每分鐘最多一則、只送最新狀態、每小時 12 則，你在工作時等這一輪結束再送。見[用 boss_watch 盯著一件事](/pi-straw-boss/docs/zh-tw/guide/concepts/#用-boss_watch-盯著一件事)。 |
@@ -242,6 +243,7 @@ pi 自己的指令，例如 `/compact` 和 `/model`，在 session 的輸入框�
 
 | 指令 | 做什麼 |
 | --- | --- |
+| `cli.mjs past QUERY`、`cli.mjs past fill [--dry-run]` | 查過去的工作，或從主智慧體的工作階段補登紀錄。加 `--dry-run` 只統計筆數。 |
 | `cli.mjs attention` | 直接讀取 `attention.json`，不連擁有者的控制 socket。輸出的 JSON 以 `active`、`clear` 或 `unknown` 表示狀態；快照過期或不存在時為 `unknown`。 |
 | `cli.mjs status [--url]`、`cli.mjs logs` | server 的狀態與它的 log。`status` 不印出瀏覽器頁面的存取 token；`--url` 會加上含 token 的網址，所以不要把它放進智慧體的輸出。 |
 | `cli.mjs tower-inventory` | 列出 pi 預設工作階段目錄裡，這台 server 保留的塔台紀錄仍指向的檔案。輸出的 JSON 按檔案分組，可看出哪些執行共用一份檔案。不讀取對話內容，也不改動檔案。 |

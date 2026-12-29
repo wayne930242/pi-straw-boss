@@ -46,6 +46,7 @@ import { runSkylink } from "../skylink/client.ts";
 import { runReload } from "./reloadcli.ts";
 import { readInput, runAuto } from "./autocli.ts";
 import { runQueue } from "./queuecli.ts";
+import { runPast } from '../past/cli.ts';
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` handles both server lifecycle (`run --detached` is internal) and offline commands such as `tower-inventory`.
@@ -117,6 +118,7 @@ export function parseArgs(argv: string[]): Args {
 }
 
 export interface CliDeps {
+	cwd?: string;
 	env?: NodeJS.ProcessEnv;
 	/** Replaces the context requesters work in (clock, spawn, liveness); the slot and package are filled in. */
 	ctx?: Partial<Ctx>;
@@ -183,6 +185,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
 	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
+	if (argv[0] === 'past') return runPast(argv.slice(1), { env, cwd: deps.cwd ?? process.cwd(), state: deps.stateDir ?? stateDirOf(env), out, err, ask: askAs('cli past') });
 	if (argv[0] === "reload") return runReload(argv.slice(1), { env, lang: localeOf(env, deps.stateDir ?? stateDirOf(env)), out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
 	if (argv[0] === "auto") return runAuto(argv.slice(1), { env, out, err, ask: askAs("cli auto"), input: () => readInput(deps.stdin ?? process.stdin) }); // the round before he rests (autocli.ts): a main's plan and need cards
 	if (argv[0] === "pool") {
