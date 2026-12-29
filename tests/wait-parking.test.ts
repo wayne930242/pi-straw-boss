@@ -353,6 +353,26 @@ test('cancel an accepted pause with new input or an explicit withdrawal', async 
 	assert.equal(notices().length, 1); assert.match(String(notices()[0]!.content), /Not parked/);
 	assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.ended, undefined);
 });
+/** A pause accepted in a turn that still runs, and the turns that wakes of its own monitors start after it (2026-12-29). */
+async function pausedTurn() {
+	const w = await rig('timer', 6), { a } = w; a.idle = false; await a.fire('agent_start'); await w.ask();
+	const settle = async ({ more = false, stop = 'stop' } = {}) => { a.transcript.push(said({ role: 'assistant', content: 'Noted.', stopReason: stop })); a.idle = !more; await a.fire('agent_settled'); await new Promise(r => setImmediate(r)); await world.quiet(); };
+	const wake = async () => { a.idle = false; await a.fire('agent_start'); await a.fire('message_start', { message: { role: 'custom', customType: 'pi-loop-monitor', content: 'Loop #12 fired', details: { loopId: '12' } } }); };
+	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused').map(m => String(m.content));
+	return { ...w, settle, wake, refused, ended: () => until(() => a.stopped || refused().length > 0, 'parked or refused') };
+}
+test('an accepted pause stands through queued wakes of its own monitors; asked again, it says so', async () => {
+	const w = await pausedTurn(); await w.settle({ more: true });
+	for (const more of [true, true, false]) { await w.wake(); assert.deepEqual(w.refused(), []); assert.match(JSON.stringify(await w.ask()), /already accepted/); await w.settle({ more }); }
+	await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []); await w.a.stop('quit'); assert.equal(loadRecord(w.role)?.ended?.reason, 'parked');
+});
+for (const [how, why] of [['ready work', /ready/], ['his words', /the boss/], ['a failed turn', /without a normal answer/]] as const) test(`${how} after a wake keeps the tab an accepted pause would close`, async () => {
+	const w = await pausedTurn(); await w.settle({ more: true }); await w.wake();
+	if (how === 'ready work') w.ledger.commit([{ id: 1, subject: 'Read the red run', status: 'pending' }]);
+	if (how === 'his words') { await w.settle({ more: true }); await w.a.fire('input', { source: 'interactive', text: 'Wait.' }); await w.wake(); }
+	await w.settle({ stop: how === 'a failed turn' ? 'error' : 'stop' }); await w.ended();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, why); assert.equal(loadRecord(w.role)?.ended, undefined);
+});
 test('a queued local intercom message asks to wake the parked owner but is not copied into the role', async () => {
 	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, 'other.jsonl'), path = recordPath(w.dir, file);
 	writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wA', tab: 'wA:t10', file, at: w.now }));

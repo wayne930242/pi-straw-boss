@@ -114,7 +114,10 @@ for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn
 	a.idle = false; await a.fire('agent_start');
 	const wrap = () => a.tool('boss_wrap', { summary: 'Done.' });
 	assert.match(JSON.stringify(await wrap()), /Wrap accepted/);
-	if (outcome === 'pending wrap') { await assert.rejects(wrap(), /pending wrap/); return; }
+	if (outcome === 'pending wrap') {
+		const again = await wrap();
+		assert.match(textOf(again), /already accepted.*after/); assert.equal((again.details as { pending?: boolean }).pending, true); assert.doesNotMatch(textOf(again), /Cancel the pending/);
+	}
 	if (outcome === 'retry') {
 		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'error' } }); await a.fire('agent_start');
 	}
@@ -132,10 +135,88 @@ for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn
 		editor.key('x', 'new draft');
 	}
 	await until(() => a.stopped || refused().length > 0, 'a request closes or gives the model a reason');
-	assert.equal(a.stopped, outcome === 'retry');
-	assert.equal(refused().length, outcome === 'retry' ? 0 : 1);
+	const closes = outcome === 'retry' || outcome === 'pending wrap';
+	assert.equal(a.stopped, closes);
+	assert.equal(refused().length, closes ? 0 : 1);
+	if (outcome === 'broadcast') assert.match(String(refused()[0]!.content), /message from another session/);
 	if (outcome === 'approval withdrawn') assert.match(String(refused()[0]!.content), /Automatic approval changed/);
 	if (outcome === 'failed reminder') assert.match(String(refused()[0]!.content), /without a normal answer/);
+});
+
+// 2026-12-29: a finished tab was accepted three times, and each time a wake of a monitor that had ended hours before cancelled it.
+const ownWake = (id: string) => ({ role: 'custom', customType: 'pi-loop-monitor', content: `Loop #${id} fired`, details: { loopId: id } });
+const roleNote = { role: 'custom', customType: 'straw-boss', content: '<straw-boss>\nYour kind is now coordinator.\n</straw-boss>', details: { briefed: { name: 'main', duty: 'coordinator' }, base: null } };
+/** A main whose wrap was accepted in a turn that still runs. `settle` ends the turn; with `more`, pi starts the next queued message at once. */
+async function acceptedWrap() {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	a.idle = false; await a.fire('agent_start');
+	assert.match(textOf(await a.tool('boss_wrap', { summary: 'Done.' })), /Wrap accepted/);
+	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused').map(m => String(m.content));
+	const settle = async ({ more = false, stop = 'stop', aborted = false } = {}) => {
+		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: stop } });
+		a.idle = !more; await a.fire('agent_settled', { aborted }); await new Promise(r => setImmediate(r)); await world.quiet();
+	};
+	const begin = async (...messages: object[]) => { a.idle = false; await a.fire('agent_start'); for (const message of messages) await a.fire('message_start', { message }); };
+	const ended = () => until(() => a.stopped || refused().length > 0, 'the tab closes or says why not');
+	const milestones = () => world.broker.delivered.filter(m => m.message.includes('wrapped up')).length;
+	return { a, refused, settle, begin, ended, milestones };
+}
+test('an accepted wrap stands through queued wakes of its own monitors, one after another, and closes once', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true });
+	for (const id of ['12', '13', '14']) {
+		await w.begin(ownWake(id), ...(id === '12' ? [roleNote] : []));
+		assert.deepEqual(w.refused(), [], id); assert.equal(w.a.stopped, false, id); assert.equal(w.milestones(), 0, id);
+		await w.settle({ more: id !== '14' });
+	}
+	await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []); assert.equal(w.milestones(), 1);
+});
+test('a wake that enters the turn of the wrap itself does not cancel it', async () => {
+	const w = await acceptedWrap(); await w.a.fire('message_start', { message: ownWake('12') });
+	await w.settle(); await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []);
+});
+test('messages pi holds back do not cancel the wrap: the one that starts decides', async () => {
+	for (const next of ['wake', 'agent'] as const) {
+		const w = await acceptedWrap(); w.a.pending = true; await w.settle();
+		assert.deepEqual(w.refused(), [], next); assert.equal(w.a.stopped, false, next);
+		w.a.pending = false; await w.begin(next === 'wake' ? ownWake('12') : { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { id: 'b1', name: 'Build\nwatch' } } });
+		await w.settle(); await w.ended();
+		assert.equal(w.a.stopped, next === 'wake', next); if (next === 'agent') assert.match(w.refused()[0]!, /message from Build watch/);
+		await reset();
+	}
+});
+test('an accepted wrap whose queue emptied without a turn closes at the next look', async () => {
+	const looks: (() => Promise<void>)[] = [];
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const a = world.agent({ id: 'main-1', pane: 'wA:p1', tab: 'wA:t1', ui: true, deps: { idleLook: fn => (looks.push(fn), () => {}) } });
+	await a.start(); await a.call('boss_promote'); await settle(); auto(true, 1);
+	a.idle = false; await a.fire('agent_start'); await a.tool('boss_wrap', { summary: 'Done.' });
+	a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop' } });
+	await a.fire('agent_settled'); await new Promise(r => setImmediate(r)); assert.equal(a.stopped, false); // pi still compacts
+	a.idle = true; await looks.at(-1)!(); await until(() => a.stopped, 'closed at the look');
+});
+for (const [work, why] of [['todo', /not completed|#1|todo/i], ['monitor', /monitor/]] as const) test(`a wake whose turn makes a ${work} keeps the tab open and says so`, async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12'));
+	if (work === 'monitor') w.a.emit('monitor:started', { monitorId: '1', command: 'npm test' });
+	else w.a.entries.push({ customType: 'todo/v1', data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: 't_aaaaaaaaaa', subject: 'Fix the red run', status: 'pending' }] } });
+	await w.settle(); await w.ended();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, why); assert.equal(w.milestones(), 0);
+});
+test("the boss's words between two wakes cancel the wrap, and the next wake does not bring it back", async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12')); await w.settle({ more: true });
+	await w.a.fire('input', { source: 'interactive', text: 'Fix the footer first.' }); await w.begin({ role: 'user', content: 'Fix the footer first.' });
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the footer first.' } });
+	await w.settle({ more: true }); await w.begin(ownWake('13')); await w.settle();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, /the boss/); assert.equal(w.milestones(), 0);
+});
+for (const how of ['failed', 'aborted'] as const) test(`a wake turn that ${how} cancels the wrap`, async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12'));
+	await w.settle(how === 'failed' ? { stop: 'error' } : { aborted: true }); await w.ended();
+	assert.equal(w.a.stopped, false); assert.match(w.refused()[0]!, /without a normal answer/);
+});
+for (const customType of ['subagent_result', 'straw-boss-cards']) test(`a ${customType} message still cancels the wrap, by name`, async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType, content: 'x' }); await w.settle();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.ok(w.refused()[0]!.includes(customType), w.refused()[0]);
 });
 
 test("a coordinator main idle 30 minutes gets one nudge; its own turn does not count, a new turn does", async () => {

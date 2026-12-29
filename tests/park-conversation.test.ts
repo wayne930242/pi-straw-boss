@@ -14,13 +14,14 @@ import { ledgerOfBranch } from '../src/todo/replay.ts';
 import { World, PROMPT_DIR, type Peer, until } from './fakes.ts';
 
 // Real pi AgentSession, extension, transcript, watchdog process and opener. Only the model and the Herdr and broker transports stay offline.
-for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'check', 'sender cap', 'by hand', 'server restart after join', 'late input', 'late saved message'] as const) test(`real pi: close after the answer or resume once with all messages: ${mode}`, async t => {
+for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'check', 'sender cap', 'by hand', 'server restart after join', 'late input', 'late saved message', 'old wakes', 'old wakes, pause'] as const) test(`real pi: close after the answer or resume once with all messages: ${mode}`, async t => {
 	const world = new World(), { herdr, broker, stateDir } = world;
 	const agentDir = realpathSync(mkdtempSync(join(tmpdir(), 'pi-park-rehearsal-'))), cwd = join(agentDir, 'project'), root = join(agentDir, 'sessions');
 	mkdirSync(cwd); mkdirSync(root);
 	herdr.workspaces[0]!.worktree = { checkout_path: cwd };
 	const opened: { pair: Peer; session: AgentSession }[] = [];
 	let now = Date.now();
+	const wakes: string[] = []; // of monitors that ended long ago: pi-loop-monitor sends one each time the agent settles
 	const tower = world.tower('tower-wA', 'wA:t7', 'wA:p7');
 	await tower.start();
 	herdr.addPane('wA:p1', 'wA:t1');
@@ -41,6 +42,7 @@ for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'chec
 		runtime.registerProvider('faux', { api: faux.api as never, baseUrl: 'http://faux.invalid', apiKey: 'x', streamSimple: faux.streamSimple as never, models: [{ id: 'faux-1', name: 'faux', reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 4000 }] });
 		let shutdown = false;
 		const loader = new DefaultResourceLoader({ cwd, agentDir, noExtensions: true, noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true, extensionFactories: [pi => {
+			pi.on('agent_settled', () => { const content = wakes.shift(); if (content) pi.sendMessage({ customType: 'pi-loop-monitor', content, display: false, details: { loopId: '1' } }, { deliverAs: 'steer', triggerTurn: true }); });
 			pi.events.on('intercom:extension-register', value => broker.register(pair, value as never));
 			pi.events.on('intercom:outbox-request', value => broker.outbox({ ...pair, emit: (key: string, data: unknown) => pi.events.emit(key, data) } as never, value as never));
 			createStrawBoss({ env, stateDir, promptDir: PROMPT_DIR, run: herdr.runFor(pane), api: herdr.api, watch: world.watch, events: herdr.events,
@@ -63,8 +65,9 @@ for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'chec
 	await first.session.prompt('The crate number is ORCHID-781. Remember it for the next shift.');
 	const call = (args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage([fauxToolCall('boss_wrap', args)], { stopReason: 'toolUse' });
 	const failed = fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'provider failed' });
+	const old = ['one', 'two', 'three'].map(n => `Loop ${n} fired`), late = old.map(() => fauxAssistantMessage('An old wake.')), woken = () => first.session.messages.filter(m => m.role === 'custom' && m.customType === 'pi-loop-monitor').length;
 	const dropped = () => first.session.messages.some(m => m.role === 'custom' && /Not (parked|closed|wrapped)/i.test(JSON.stringify(m.content)));
-	if (['wrap', 'save', 'leave', 'failed wrap', 'interrupted'].includes(mode)) {
+	if (['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'old wakes'].includes(mode)) {
 		first.manager.appendCustomEntry('todo/v1', { v: 1, sessionId: first.id, nextId: 1, tasks: [] });
 		const count = () => broker.delivered.filter(m => m.message.includes('wrapped up')).length;
 		let early = false;
@@ -72,14 +75,16 @@ for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'chec
 			early = first.shutdown() || count() > 0;
 			if (mode === 'interrupted') await first.session.extensionRunner.emitInput('Wait, fix the footer.', undefined, 'interactive');
 			return mode === 'failed wrap' ? failed : fauxAssistantMessage([]);
-		}]);
+		}, ...(mode === 'old wakes' ? late : [])]);
+		if (mode === 'old wakes') wakes.push(...old);
 		await first.session.prompt('Wrap up now.');
 		assert.match(JSON.stringify(first.session.messages.filter(m => m.role === 'toolResult')), /after.*answer/i);
 		assert.equal(early, false);
 		if (mode === 'interrupted' || mode === 'failed wrap') {
 			if (mode === 'failed wrap') await until(dropped, 'model sees the cancellation');
 			await world.quiet(); assert.equal(count(), 0); assert.equal(first.shutdown(), false);
-		} else { await until(first.shutdown, 'quit after the normal stop'); assert.equal(count(), 1); }
+		} else { await until(() => first.shutdown() || dropped(), 'quit after the normal stop'); assert.equal(dropped(), false); assert.equal(first.shutdown(), true); assert.equal(count(), 1); }
+		if (mode === 'old wakes') assert.equal(woken(), 3);
 		return;
 	}
 	first.manager.appendCustomEntry('todo/v1', { v: 1, sessionId: first.id, nextId: 2, tasks: [{ id: 1, subject: 'Build window', status: 'pending', metadata: { until: due } }] });
@@ -91,10 +96,12 @@ for (const mode of ['wrap', 'save', 'leave', 'failed wrap', 'interrupted', 'chec
 		assert.equal(first.shutdown(), false);
 		assert.equal(loadRecord(recordPath(stateDir, first.manager.getSessionFile()!))?.park, undefined);
 	}
-	first.faux.setResponses([call({ park }), fauxAssistantMessage(mode === 'sender cap' ? [] : 'Waiting.')]);
+	first.faux.setResponses([call({ park }), fauxAssistantMessage(mode === 'sender cap' ? [] : 'Waiting.'), ...(mode === 'old wakes, pause' ? late : [])]);
+	if (mode === 'old wakes, pause') wakes.push(...old);
 	await first.session.prompt('Pause for CI.');
 	const result = JSON.stringify(first.session.messages.filter(m => m.role === 'toolResult'));
 	assert.match(result, /Parking accepted/);
+	if (mode === 'old wakes, pause') { await until(() => first.shutdown() || dropped(), 'parked or refused'); assert.equal(dropped(), false); assert.equal(woken(), 3); }
 	await until(first.shutdown, 'pi shutdown after settle');
 	const file = first.manager.getSessionFile()!, role = recordPath(stateDir, file);
 	if (mode === 'late input') await first.session.extensionRunner.emitInput('Please verify box LARCH.', undefined, 'interactive');
