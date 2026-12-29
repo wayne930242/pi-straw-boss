@@ -13,6 +13,8 @@ description: pi-straw-boss 給智慧體的每個工具，以及每個 /boss 指�
 `/boss` 指令只屬於老闆親自輸入：塔台 run、隊友 run 或已配對裝置的輸入框都不能輸入，除非某一列另有說明。
 `/boss` 與 `boss_promote` 在子工作區裡無法使用。
 
+`/ttsr` 列出目前角色適用的[串流規則](/pi-straw-boss/docs/zh-tw/guide/stream-rules/)和規則檔的問題，在 Herdr 之外也能用。
+
 用 `tool_search {query:"boss_fork"}` 按名稱載入工具，下一回合就能呼叫。
 `boss_fork`、`boss_rotate`、`boss_duty`、`sb_ward`、`sb_doctor`、`link_request` 和 `link_job` 要用時才載入，能用哪些仍由角色決定。
 sb 的通知若請智慧體呼叫其中一項工具，就會一併載入，不必再查。

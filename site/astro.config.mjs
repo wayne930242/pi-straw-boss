@@ -75,6 +75,7 @@ export default defineConfig({
 						"guide/orca-plugin",
 						"guide/core",
 						"guide/process-hygiene",
+						"guide/stream-rules",
 					],
 				},
 				{

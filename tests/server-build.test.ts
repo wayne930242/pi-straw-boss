@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 // @ts-expect-error the build script is plain JavaScript
 import { buildServer, FORBIDDEN } from "../scripts/build-server.mjs";
 
@@ -22,6 +22,12 @@ test("the real entries build to main.mjs and cli.mjs with no import of pi's pack
 		await buildServer({ outdir });
 		const files = readdirSync(outdir);
 		assert.ok(files.includes("main.mjs") && files.includes("cli.mjs"), files.join(", "));
+		// Node won't strip TypeScript under node_modules. Basic's lesson audit loads this entry from the installed package.
+		assert.ok(files.includes("ttsr.mjs"), "no plain Node matcher for the rule fixtures");
+		const matcher = await import(pathToFileURL(join(outdir, "ttsr.mjs")).href) as typeof import("../src/ttsr-rules.ts");
+		const rule = matcher.buildRule("check.md", "---\ncondition: demo\n---\nStop.", []);
+		assert.ok(rule);
+		assert.deepEqual(new matcher.TtsrManager([rule]).check("demo", { source: "tool" }), [rule]);
 		for (const file of files) {
 			const text = readFileSync(join(outdir, file), "utf8");
 			for (const name of FORBIDDEN) assert.ok(!text.includes(`"${name}"`), `${file} imports ${name}`);
