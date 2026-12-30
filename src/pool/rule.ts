@@ -44,6 +44,7 @@ export interface Item extends ItemWaits {
 	/** Queue entry retained across a claim or an explicit lift, never an offer exemption. */ queueSince?: number;
 	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;
+	/** Consecutive releases or uncounted returns starting at claim 1. Never reuse a claim number. */ releasedThrough?: number;
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];

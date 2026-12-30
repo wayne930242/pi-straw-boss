@@ -289,6 +289,8 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 		if(it.from?.give)return it.from.ending||it.from.finished||it.from.observed?.copy==='completed'?undefined:{...it,from:{...it.from,ending:o.why,recipient:it.claim?.by}};
 		const ticket = it.task.metadata?.ticket;
 		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
+		// A failed opening cannot have sent a car. A later failure must not erase an earlier real claim.
+		if ((o.release || o.uncounted) && o.n === (it.releasedThrough ?? 0) + 1) it = { ...it, releasedThrough: o.n };
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
 		if (o.after?.length) it = { ...it, ...waitFields([...new Set([...itemWaits(it), ...o.after.map((a) => `item:${a}`)])], it.reached) };
 		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };

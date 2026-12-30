@@ -50,7 +50,7 @@ export interface PoolWatchDeps extends WaitDeps {
 	/** The sessions alive now (the broker's list). */ live(): ReadonlySet<string>;
 	/** A session's folder when it has no topic (the project it is in). */ cwdOf?(session: string): string | undefined;
 	/** pi-todo-ledger's move folder, swept at the first look. */ ledgerMoves?: string;
-	/** While the saved car book cannot be read, a claim whose car rides looks abandoned: no lease ends, no ticket is freed, and no item that was claimed before is offered. */ unread?(): boolean;
+	/** While the saved car book cannot be read, a claim whose car rides looks abandoned: no lease ends, no ticket is freed, and no item with a past work claim is offered. */ unread?(): boolean;
 	budget?(): number | undefined; checkReceived?: ReceivedCheck;
 	autoOn?(): boolean;
 	/** Tower dispatch (docs/specs/2026-12-11-tower-dispatch.md §7): a noWake line to a requester (default `tell`), a tower identity's workspace, a session's name, the requester tower's expect, and the logbook. */
@@ -249,7 +249,7 @@ export function createPoolWatch(d: PoolWatchDeps) {
 		async tick(facts: readonly MainFacts[], caps: readonly MainCap[], dev?: DeviceCap, items?: readonly Item[], round = poolRound(d.stateDir)): Promise<void> {
 			// The lease and the box must agree even if the book recovers while this look awaits delivery.
 			const bookUnread = d.unread?.() ?? false;
-			const held = (it: Item) => bookUnread && it.state === "open" && (it.claims ?? 0) > 0;
+			const held = (it: Item) => bookUnread && it.state === "open" && (it.claims ?? 0) > (it.releasedThrough ?? 0);
 			const initial = items ?? await round.items();
 			await waits.update(caps, initial, round).catch((error: Error) => d.log('wait-error', { text: error.message.slice(0, 200) }));
 			const now = d.now();
