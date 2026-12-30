@@ -19,7 +19,7 @@ import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts'
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
 import { createControl } from '../src/control.ts';
 import { BOSS, BY_HAND, byHisHand, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
-import { World } from './fakes.ts';
+import { until, World } from './fakes.ts';
 
 // The put-away list (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, a look that wakes nobody, a wake by hand, and the tabs that closed by themselves.
 const dirs: string[] = [];
@@ -250,6 +250,33 @@ test('Wake now and board wake start the ordinary sweep without waiting for a min
 		await pending;
 		assert.deepEqual(s.calls.map(c => c.session), [id]);
 	}
+});
+
+/** Sweeps with a launcher that `open`s or throws, on a device that is `red` or not. */
+function presses(w: ReturnType<typeof store>, red: boolean, open: (session: string) => Promise<void> = async () => {}) {
+	const calls: string[] = [], live: string[] = [];
+	const watch = createDeadWatch({ stateDir: w.dir, root: w.root, now: () => at, run: async () => JSON.stringify({ result: { panes: [] } }), sessions: async () => live.map(id => ({ id })), recovering: () => false, workspaces: async () => [{ workspace: 'wA' }], notice: () => true, log() {},
+		parking: { red: () => red, answered: () => false, revive: async (_: string, r: ReviveRequest) => { calls.push(r.session); await open(r.session); live.push(r.session); } } } as unknown as DeadWatchDeps);
+	return { calls, watch, press: (id: string) => { wakeAway(w.dir, id, { by: BOSS }, at); watch.kick(); } };
+}
+test('a press opens its own tab only: on a red device the waiting ones keep their turn of one a minute', async () => {
+	const w = store(), s = presses(w, true), due = [1, 2, 3].map(n => w.park(n, { wakeAt: at - 20 * 60_000 + n, wake: 'due' }).id), his = [11, 12].map(n => w.park(n).id);
+	for (const id of his) { s.press(id); await until(() => s.calls.includes(id), 'his tab opens'); }
+	await new Promise(r => setTimeout(r, 50));
+	assert.deepEqual(s.calls, his);
+	await s.watch.sweep(); assert.deepEqual(s.calls, [...his, due[0]]);
+});
+test('a press during a sweep costs no other tab its second try', async () => {
+	const w = store(), bad = w.park(1, { wake: 'due', wakeAt: at }), a = w.park(2);
+	let go = () => {}; const gate = new Promise<void>(r => (go = r));
+	const s = presses(w, false, async id => { if (id === bad.id) { await gate; throw new Error('Herdr is busy'); } }), first = s.watch.sweep();
+	await until(() => s.calls.length > 0, 'the first try');
+	s.press(a.id); s.press(a.id); go(); await first;
+	await until(() => s.calls.includes(a.id), 'his tab opens');
+	await new Promise(r => setTimeout(r, 50));
+	assert.deepEqual(s.calls, [bad.id, a.id]);
+	const park = loadRecord(recordPath(w.dir, bad.file))!.park!;
+	assert.deepEqual([park.failures, park.failed], [1, undefined]);
 });
 
 test('the page looks and wakes through the server, with his words; a session that is not put away is refused', async () => {

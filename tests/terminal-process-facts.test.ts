@@ -88,6 +88,7 @@ test("stow keeps an unknown or empty foreground but reports malformed JSON as a 
 	const closes: string[] = [];
 	const stow = createStow({
 		closePane: async (id) => { closes.push(id); },
+		pool: () => false,
 		run: async (args) => {
 			calls.push(args);
 			if (args[1] === "list") return JSON.stringify({ result: { panes: [{ pane_id: pane, tab_id: "t" }, { pane_id: "other", tab_id: "u" }] } });

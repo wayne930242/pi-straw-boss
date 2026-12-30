@@ -48,6 +48,14 @@ test('pool names an unused field before acting', async () => {
 	}
 });
 
+test('no form of a post drops a brief silently', async () => {
+	const { checkPoolFields: check } = await import('../src/pool/fields.ts');
+	assert.throws(() => check({ action: 'post', what: 'build', for: 'x', worker: { branch: 'b' }, brief: 'long' }, 'tower'), /worker, brief unused.*move a todo/);
+	assert.throws(() => check({ action: 'post', what: 'build', brief: 'long' }), /brief unused.*move a todo/);
+	assert.throws(() => check({ action: 'post', device: 'auto', what: 'build', worker: { branch: 'b', brief: 'long' } }), /not brief; brief stands beside worker/);
+	check({ action: 'post', what: 'build', for: 'x' }, 'tower'); check({ action: 'post', device: 'auto', what: 'build', worker: { branch: 'b' }, brief: 'long' });
+});
+
 test('blocked named-device work: fresh posts refuse, moves stay here with an explanation',async()=>{
  const r=repos(),{m}=await mainAt('poster',r.sb),key=poolKey(r.sb).key;
  assert.match(text(await m.call('pool',{action:'post',device:'box',what:'timed',until:'2h'})),/blocked.*without device/);assert.equal(readItems(world.stateDir,key).length,0);

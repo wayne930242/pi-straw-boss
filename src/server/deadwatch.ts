@@ -47,23 +47,25 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	const seen = new Map<string, { first: number; looks: number }>();
 	/** What the last sweep found, by workspace: the brief's section. */
 	const last = new Map<string, DeadRow[]>();
-	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
+	const checks = parkChecks(d, () => sweep(), e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
 	const wakes = createMonitorWake(d);
 	const hand = createHandClose({ ...d, refuses: async (session, links, since) => (d.parking?.refuses ? d.parking.refuses(session, links, since) : 'nothing here can reopen it') });
-	let busy = false, requested = false;
+	let busy: 'minute' | 'press' | undefined, next: 'minute' | 'press' | undefined;
 	// A press can arrive after this sweep read the parked records. Coalesce presses, not the minute timer.
 	function kick() {
-		if (busy) requested = true;
-		else void sweep();
+		if (busy) next ??= 'press';
+		else void sweep('press');
 	}
-	async function sweep(): Promise<void> {
-		if (busy) return;
-		busy = true;
+	/** After a `press` only the tabs the boss pressed: the tries and turns of the others are counted by the minute. */
+	async function sweep(why: 'minute' | 'press' = 'minute'): Promise<void> {
+		if (busy) { if (busy === 'press' && why === 'minute') next = 'minute'; return; }
+		busy = why;
+		const minute = why === 'minute', mine = (found: DeadRow[]) => minute ? found : found.filter(r => putAway(r.record)?.park.pressed);
 		try {
-			if (d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
-			if (d.parking && !d.recovering()) await hand.look();
+			if (minute && d.parking && !d.recovering()) wakeVacant(d.stateDir, d.now());
+			if (minute && d.parking && !d.recovering()) await hand.look();
 			const served = await d.workspaces(), early = new Set<string>();
-			const core = d.run.core, beforeList = d.now();
+			const core = minute ? d.run.core : undefined, beforeList = d.now();
 			let present: Set<string> | undefined;
 			if (core) {
 				const list = await listGate(core.home).optional(() => core.list(1000));
@@ -92,13 +94,14 @@ export function createDeadWatch(d: DeadWatchDeps) {
 				const unserved = new Set(parkedRoles(d.stateDir).map(r => r.workspace).filter(ws => !rows.has(ws)));
 				for (const workspace of unserved) {
 					const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace });
-					await checkParked(d, found, pending, false, room);
+					await checkParked(d, mine(found), pending, false, room);
 				}
 			}
-			hand.looked([...rows.values()].flat().flatMap(r => r.running ? [r.file] : []));
+			if (minute) hand.looked([...rows.values()].flat().flatMap(r => r.running ? [r.file] : []));
 			const now = d.now(), dying = new Set<string>();
 			for (const [workspace, found] of rows) {
-				await checkParked(d, found, pending, true, room);
+				await checkParked(d, mine(found), pending, true, room);
+				if (!minute) continue;
 				last.set(workspace, found.filter((r) => !putAway(r.record) && r.verdict.state !== "closed" && r.verdict.state !== "live" && r.verdict.state !== "handed"));
 				for (const r of found) {
 					if (putAway(r.record) || early.has(r.record.pane)) continue;
@@ -133,6 +136,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 					d.log("main-died", { workspace, session: r.session, queued });
 				}
 			}
+			if (!minute) return;
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
 			if (d.parking && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.present?.() ? d.parking.deliver : undefined);
 			await closeouts(served, failed => !!present && failed.at < beforeList && !present.has(failed.pane) && !sessions.some(s => s.id === failed.by));
@@ -140,8 +144,9 @@ export function createDeadWatch(d: DeadWatchDeps) {
 		} catch (cause) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
 		} finally {
-			busy = false;
-			if (requested) { requested = false; void sweep(); }
+			busy = undefined;
+			const then = next; next = undefined;
+			if (then) void sweep(then);
 		}
 	}
 	/**

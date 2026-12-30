@@ -99,7 +99,7 @@ export interface ThreadRow {
 	inReplyTo?: string;
 	text: string;
 }
-/** The thread store keeps the last 20 messages of a device, none older than 7 days, each cut to 4,000 characters. */
+/** The thread store keeps the last 20 messages of a device, none older than 7 days, each whole. */
 export const THREAD_KEEP = 20, THREAD_MAX_AGE_MS = 7 * 24 * 3600_000;
 const DEVICE_ID = /^[a-z2-7]{26}$/;
 

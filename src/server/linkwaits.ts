@@ -39,7 +39,7 @@ import { cardedOf } from "./waitreach.ts";
 // Out (this computer waits): a tower run's `tower_send` with `waitsOn` records the wait it sent for its raiser; the other end's states come back and the raiser is told in a code-written line. The wait closes when its ask is answered, when
 // the other end says done or declined, when the raiser cancels it or is gone for two sweeps, or after 7 days.
 
-export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, APPROVAL_SHOWN = 2000, GONE_SWEEPS = 2;
+export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, /** Kept, and given when one wait is read; a list shows `TEXT_SHOWN`. */ TEXT_KEPT = 100_000, APPROVAL_SHOWN = 2000, GONE_SWEEPS = 2;
 /** The bounds a device holds in a workspace's ledger: open waits on this computer (one more stays in the inbox until one closes) and closed entries kept (the oldest go first). The text is kept as `board_read` shows it. */
 export const OPEN_PER_DEVICE = 25, OPEN_TOTAL_PER_DEVICE = 100, CLOSED_PER_DEVICE = 25;
 type WaitLimit = typeof OPEN_PER_DEVICE | typeof OPEN_TOTAL_PER_DEVICE;
@@ -509,7 +509,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			const old = new Set(mine.filter((e) => !isOpen(e) && !e.report).sort((a, b) => Number(!!b.pendingLine) - Number(!!a.pendingLine) || b.at - a.at).slice(CLOSED_PER_DEVICE));
 			l.entries = l.entries.filter((e) => !old.has(e));
 			const id = l.next++;
-			l.entries.push({ ...w, ...(d.box?.(w.team,w.device) && { boxOrigin: true as const }), text: cut(w.text, TEXT_SHOWN), n: id, dir: "in", since: d.now(), at: d.now(), state: "open" });
+			l.entries.push({ ...w, ...(d.box?.(w.team,w.device) && { boxOrigin: true as const }), text: cut(w.text, TEXT_KEPT), n: id, dir: "in", since: d.now(), at: d.now(), state: "open" });
 			return id;
 		});
 		d.log("link-wait-open", { ws, n, kind: w.kind, device: w.short });
@@ -798,7 +798,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			return waitFolders(d.slot, d.workspaces()).flatMap(ws => readWaits(d.slot, ws).entries.flatMap(w => {
 				const id = boxId(ws, w.n, duty.ws);
 				if (!isOpen(w) || !boxMatter(d,w) || (device && w.device !== device) || (wait && id !== wait)) return [];
-				return [{id, device: w.short, label: restrictLabel(w.label), kind:w.kind, state:w.state, handle:w.handle, since:iso(w.since), what:w.what, ...(wait && {text:cut(w.text,TEXT_SHOWN)})}];
+				return [{id, device: w.short, label: restrictLabel(w.label), kind:w.kind, state:w.state, handle:w.handle, since:iso(w.since), what:w.what, ...(wait && {text:w.text})}];
 			}));
 		},
 		handleOf: handle,
@@ -882,11 +882,11 @@ export function createLinkWaits(d: WaitsDeps) {
 					if (!isOpen(readWaits(d.slot, at).entries.find(e => e.n === w.n) ?? w)) return true;
 					const line = `${restrictLabel(w.label)} (${w.short}): your ${w.kind === "question" ? "question" : "wait"} ${id} (${w.what}) is ${wire.state}. It is closed. Read its report with board_read {only:"waits", wait:"${id}"}.`;
 					if (w.report || w.kind === 'notice' || targets.moved(r.id)) {
-						const closed = set(at, w.n, { state: wire.state, text: cut(item.text, TEXT_SHOWN), pendingLine: { ids: [r.id], text: line } });
+						const closed = set(at, w.n, { state: wire.state, text: cut(item.text, TEXT_KEPT), pendingLine: { ids: [r.id], text: line } });
 						if (closed) await signals.flush(at, closed, targets, await mainsOf(at).catch(() => []));
 						return true;
 					}
-					set(at, w.n, { text: cut(item.text, TEXT_SHOWN), pendingLine: undefined });
+					set(at, w.n, { text: cut(item.text, TEXT_KEPT), pendingLine: undefined });
 					const to = r.id;
 					if (await d.post(at, [to], line, "link_wait_state", { wait: id, peer: peer(w) }).catch(() => false)) {
 						set(at, w.n, { state: wire.state, toldTo: [{ id: to, name: to === r.id ? r.name : to }] });
@@ -1026,7 +1026,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		view(scope: { workspaces?: readonly string[]; teams?: readonly string[]; device?: string; wait?: string }): Record<string, unknown>[] {
 			const wss = scope.workspaces ?? d.workspaces();
 			return wss.flatMap((ws) => readWaits(d.slot, ws).entries.filter((w) => (isOpen(w) || (w.dir === "out" && !!(w.text || (w.answer && !scope.teams)) && scope.wait === `L${w.n}`)) && (!scope.teams || scope.teams.includes(w.team)) && (scope.device === undefined || w.device === scope.device)).map((w) => ({
-				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" || w.text ? { text: cut(w.text, TEXT_SHOWN) } : {}), ...(w.answer && !scope.teams && scope.wait === `L${w.n}` ? { answer: w.answer } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : w.unresolved || w.pendingLine ? { reason: 'unresolved recipient' } : {}),
+				id: `L${w.n}`, dir: w.dir, kind: w.kind, device: w.short, label: restrictLabel(w.label), owner: w.owner, what: w.what, ...(w.dir === "in" || w.text ? { text: scope.wait === `L${w.n}` ? w.text : cut(w.text, TEXT_SHOWN) } : {}), ...(w.answer && !scope.teams && scope.wait === `L${w.n}` ? { answer: w.answer } : {}), since: iso(w.since), state: w.state, ...(w.state === "held" ? { reason: fullReason(w.heldLimit ?? OPEN_PER_DEVICE) } : w.unresolved || w.pendingLine ? { reason: 'unresolved recipient' } : {}),
 				...(w.toldTo?.length ? { toldTo: w.toldTo.map((m) => m.name) } : {}), ...(w.claimedBy ? { claimedBy: w.claimedBy.name } : {}), ...(w.heldBy ? { heldBy: w.heldBy } : {}), ...(w.raiser ? { raiser: w.raiser.name } : {}), ...(w.card ? { card: w.card } : {}), ...(w.handle ? { handle: w.handle } : {}), ...(w.re !== undefined ? { re: `L${w.re}` } : {}), ...(w.noteOn ? { noteOn: w.noteOn } : {}),
 			})));
 		},

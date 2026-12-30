@@ -142,7 +142,8 @@ export interface StowPort<L> extends ProcessSource {
 	/** A boss is at this device (no `unattended` box): only there does a headless viewer come back. */
 	attended(): boolean;
 	status(workspace: string): ServiceStatus | undefined;
-	pool?(l: L): boolean;
+	/** Its workspace waits for a pool launch, whose worker needs the tower. */
+	pool(l: L): boolean;
 	queued(workspace: string): number;
 	soon(workspace: string, ms: number): boolean;
 	cards(l: L): number;
@@ -168,7 +169,7 @@ export function createStow<L>(o: StowPort<L>) {
 	const processInfo = (pane: string) => readProcesses(pane, "missing-on-rejection");
 	const idleOf = (l: L, at: number) => {
 		const ws = o.record(l).workspace, status = o.status(ws), from = since.get(ws);
-		return idleGate({ head: o.head(l), ready: o.ready(l), cards: o.cards(l), state: status?.state, pool: o.pool?.(l), run: Boolean(status?.run) || (status?.allyRuns.length ?? 0) > 0, queued: o.queued(ws), soon: o.soon(ws, t.idleMs), idleFor: from ? at - from.at : 0, idleMs: t.idleMs });
+		return idleGate({ head: o.head(l), ready: o.ready(l), cards: o.cards(l), state: status?.state, pool: o.pool(l), run: Boolean(status?.run) || (status?.allyRuns.length ?? 0) > 0, queued: o.queued(ws), soon: o.soon(ws, t.idleMs), idleFor: from ? at - from.at : 0, idleMs: t.idleMs });
 	};
 	const wants = (l: L) => reopenGate({ headless: o.headless(), stowed: o.record(l).stowed === true, attended: o.attended() });
 	const said1 = (ws: string, why: Keep) => {
