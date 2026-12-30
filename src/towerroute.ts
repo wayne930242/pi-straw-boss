@@ -6,6 +6,7 @@ export interface Reply { status: number; body: unknown }
  * (retry the crash loop, deliver a parked event again or drop it), and a tower with no live run has no terminal for keys or a mirror (409 `standing`).
  */
 export interface TowerPanel {
+	sweepParked?(): void;
 	has(workspace: string): boolean;
 	live(workspace: string): boolean;
 	/** `door`: written on this computer's own page (with headless runs a run may then show the boss a card). */

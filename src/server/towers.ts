@@ -305,6 +305,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			if (sweep) void revoker.sweep(true);
 		},
 		owns: (id) => [...services.values()].some((l) => l.record.id === id),
+		sweepParked: core.deadWatch.kick,
 		reportDeaths:()=>listed().flatMap(t=>core.deadWatch.rows(t.workspace)),
 		reviveReport:async(ws,session,delegate,key)=>{
 			const service=services.get(ws);

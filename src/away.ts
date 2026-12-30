@@ -147,8 +147,9 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		forgetClosed(dir, session);
 	}
 	const red = redNow(dir, now), label = line(name), held = free ? critical : red;
-	const when = free && critical ? 'Memory is critically short, so nothing opens now; it reopens as soon as that passes.' : !red ? 'It reopens within a minute or two.'
-		: free ? 'It reopens within a minute or two, though the device is red; only critically short memory can hold it back, and the board then says so.' : `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.`;
+	const when = free && critical ? 'Memory is critically short, so nothing opens now; it reopens as soon as that passes.'
+		: his ? 'The server checks now; only critically short memory can hold it back, and the board then says so.'
+		: !red || free ? 'It reopens within a minute or two.' : `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.`;
 	return { session, name, status: held ? 'waiting for room' : already ? 'already asked' : 'asked',
 		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${when} Its waits stay as they were.` };
 }

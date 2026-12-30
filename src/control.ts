@@ -280,6 +280,7 @@ export function createControl({ stateDir, rules, loaded, toolbox, auto, asks, bo
 			if (typeof session !== 'string' || !session || text !== undefined && (typeof text !== 'string' || text.length > 2000)) return no(400, 'bad_request', 'Name the session, and up to 2,000 characters of what to do there.');
 			try {
 				const done = key === 'look' ? lookAway(stateDir, session, Date.now()) : wakeAway(stateDir, session, { by: BOSS, ...(typeof text === 'string' && { words: text }) }, Date.now());
+				if (done && key === 'wake') tower?.sweepParked?.();
 				return !done ? no(409, 'refused', 'That session is not parked.') : 'text' in done ? { status: 200, body: { accepted: true, status: done.status } } : { status: 200, body: { look: done } };
 			} catch (error) {
 				if (error instanceof ReviveRefused) return no(409, 'refused', error.message);

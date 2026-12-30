@@ -137,7 +137,10 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 				if (line === "asks") return tell(asks ? await asks.text() : "The open questions are kept by the sb server, which this session has none of.");
 				if (line === "board" || line === "board log") return tell(line === "board" ? boardCommand({ dir: join(guiDir, "board"), now: cfg.now(), net: await reach.read() }) : bookText(guiDir, cfg.now()));
 				const put = /^board (away|show|wake)(?:\s+(.*))?$/s.exec(line);
-				if (put && (put[1] === "away" || put[2])) return tell(put[1] === "away" ? awayText(guiDir, cfg.now(), new Set((await reach.read()).sessions.map((x) => x.id)), put[2]) : awayCommand(guiDir, put[1] as "show" | "wake", put[2]!, cfg.now()));
+				if (put && (put[1] === "away" || put[2])) return tell(put[1] === "away" ? awayText(guiDir, cfg.now(), new Set((await reach.read()).sessions.map((x) => x.id)), put[2]) : awayCommand(guiDir, put[1] as "show" | "wake", put[2]!, cfg.now(), () => {
+					// The request is already durable; the minute sweep remains the fallback during a server restart.
+					void server?.ask({ cmd: 'sweep-parked' }, { start: 'never' }).catch(() => {});
+				}));
 				if (/^pool(?:\s|$)/.test(line)) return tell(bossPool(line.slice(4), guiDir, ctx.cwd ?? process.cwd(), cfg.now())); // the work pool as the boss (pool/boss.ts)
 				if (/^hooks(?:\s|$)/.test(line)) return tell(bossHooks(line.slice(5), { stateDir: cfg.stateDir ?? guiDir, cwd: ctx.cwd ?? process.cwd(), now: cfg.now(), attended: attendedOf(kit)() })); // hook grants on an unattended box (hookgrants.ts)
 				if (/^rule(?:\s|$)/.test(line)) return await runRuleCommand(line.slice(4), { stateDir: guiDir, lang: localeOf(cfg.env, guiDir), now: cfg.now, interactive: ctx.hasUI, session: kit.me(), name: pi.getSessionName() || s.ownName, ask: cfg.ask ?? server?.ask, tell });

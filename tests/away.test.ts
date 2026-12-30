@@ -10,7 +10,7 @@ import { netSource } from '../src/net.ts';
 import { writeCap } from '../src/capacity.ts';
 import { classify } from '../src/dead.ts';
 import type { ReviveRequest } from '../src/opener.ts';
-import { awayText, shortTime } from '../src/parkboard.ts';
+import { awayCommand, awayText, shortTime } from '../src/parkboard.ts';
 import { type DeadRow, parkWelcome, readLedger } from '../src/revive.ts';
 import { poolKey, postItem, updateItem } from '../src/pool/store.ts';
 import { changePark, loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
@@ -172,7 +172,7 @@ test('a red device: a tower’s wake says that it waits for room; his own press 
 	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
 	changePark(w.dir, file, at, p => ({ ...p, red: true }));
 	const his = wakeAway(w.dir, id, { by: BOSS }, at)!, park = loadRecord(recordPath(w.dir, file))!.park!;
-	assert.equal(his.status, 'already asked'); assert.doesNotMatch(his.text, /10 minutes/); assert.match(his.text, /within a minute or two, though the device is red; only critically short memory/);
+	assert.equal(his.status, 'already asked'); assert.doesNotMatch(his.text, /10 minutes/); assert.match(his.text, /checks now; only critically short memory/);
 	assert.deepEqual([park.pressed, park.red, awayOf(w.dir, at).room], [true, undefined, 0]);
 	changePark(w.dir, file, at, p => ({ ...p, critical: true })); assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /Memory is critically short, so nothing opens now/);
 	const late = w.closed(5); wakeAway(w.dir, late.id, { by: BOSS }, at); assert.equal(loadRecord(recordPath(w.dir, late.file))!.park!.pressed, true, 'a finished tab too');
@@ -231,6 +231,25 @@ test('put away is one status: neither quit, dead nor stale, whatever the age of 
 	const w = store(), { file } = w.park(1), record = loadRecord(recordPath(w.dir, file));
 	assert.equal(classify({ now: at + 9 * DAY, record, mtimeMs: at, held: false, listed: false, recovering: false }).state, 'parked');
 	assert.equal(classify({ now: at + 9 * DAY, record, mtimeMs: at, held: true, listed: false, recovering: false }).state, 'live');
+});
+
+test('Wake now and board wake start the ordinary sweep without waiting for a minute tick', async () => {
+	for (const page of [true, false]) {
+		const w = store(), s = sweeper(w), { id } = w.park(1);
+		let pending: Promise<void> | undefined;
+		const sweepParked = () => { pending = s.sweep(); };
+		if (page) {
+			const control = createControl({ stateDir: w.dir, tower: { sweepParked }, csrf: 'x' } as never);
+			const post = (op: string, session: string) => control.run(['board', op, ''], { session }, { remote: false, secure: false } as never);
+			await post('look', id); await post('wake', 'nobody'); assert.equal(pending, undefined);
+			await post('wake', id);
+		} else {
+			awayCommand(w.dir, 'show', id, at, sweepParked); awayCommand(w.dir, 'wake', 'nobody', at, sweepParked); assert.equal(pending, undefined);
+			awayCommand(w.dir, 'wake', id, at, sweepParked);
+		}
+		await pending;
+		assert.deepEqual(s.calls.map(c => c.session), [id]);
+	}
 });
 
 test('the page looks and wakes through the server, with his words; a session that is not put away is refused', async () => {

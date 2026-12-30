@@ -607,6 +607,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			// `via: "ask"` is the press of a dialog sb drew for an agent's `boss_wait_ask` (waitask.ts); the GUI's door is its own route's, never a client's word (`doorOf`).
 			case "tower-memory": return workspace && typeof request.json === "object" && request.json !== null ? answer(async (t) => ({ ...(await t.memory(workspace, request.json as Record<string, unknown>, doorOf(request.via))) })) : Promise.resolve({ ok: false, error: "tower-memory needs a workspace and a request" });
 			// The boss's open wait cards, every tower's and the head's or one's (waitlist.ts): `/boss wait` and the tower prompt's picker. A run's token never gets here (rungate.ts).
+			case "sweep-parked": return answer(async t => { t.sweepParked?.(); return {}; });
 			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own), request.history === true) }));
 			case "lead-open": return answer(async t => {
 				const owner = await cars?.book.sessionOf(request.secret);

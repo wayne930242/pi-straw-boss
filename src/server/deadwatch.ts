@@ -50,7 +50,12 @@ export function createDeadWatch(d: DeadWatchDeps) {
 	const checks = parkChecks(d, sweep, e => d.log('park-check-failed', { why: e.message.slice(0, 200) }));
 	const wakes = createMonitorWake(d);
 	const hand = createHandClose({ ...d, refuses: async (session, links, since) => (d.parking?.refuses ? d.parking.refuses(session, links, since) : 'nothing here can reopen it') });
-	let busy = false;
+	let busy = false, requested = false;
+	// A press can arrive after this sweep read the parked records. Coalesce presses, not the minute timer.
+	function kick() {
+		if (busy) requested = true;
+		else void sweep();
+	}
 	async function sweep(): Promise<void> {
 		if (busy) return;
 		busy = true;
@@ -136,6 +141,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			d.log("dead-sweep-failed", { why: (cause as Error).message.slice(0, 200) });
 		} finally {
 			busy = false;
+			if (requested) { requested = false; void sweep(); }
 		}
 	}
 	/**
@@ -170,6 +176,6 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			});
 		}
 	}
-	return { sweep, closed: hand.closed, closesSettled: hand.settled, checksSettled: checks.settled, settled: wakes.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
+	return { sweep, kick, closed: hand.closed, closesSettled: hand.settled, checksSettled: checks.settled, settled: wakes.settled, rows: (workspace: string): DeadRow[] => last.get(workspace) ?? [], ledgerDir: join(d.stateDir, "revive") };
 }
 export type DeadWatch = ReturnType<typeof createDeadWatch>;
