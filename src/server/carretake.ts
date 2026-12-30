@@ -17,7 +17,7 @@ export function testsOnly(raw: string): boolean {
 }
 
 /** Only the book holds a checked handover. Never read it from a saved car file. */
-export interface ReceiptLife { file: CarFile; handover?: { session: string; path: readonly string[]; forward: Forward } }
+export interface ReceiptLife { file: CarFile; handover?: { session: string; path: readonly string[]; /** A landed train needs the holder, not a new forward. */ forward?: Forward } }
 export const holderOf = (life: ReceiptLife) => life.handover?.session ?? life.file.states[0]?.by.session;
 
 /** The app and head a slip block is kept under. */

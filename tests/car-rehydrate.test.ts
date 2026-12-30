@@ -617,6 +617,27 @@ test("R2-F005: a later head does not send back a car whose train still runs afte
 	assert.deepEqual(book.viewOf("acme", "web", SHA_A)!.file.states.map((x) => x.state), ["received", "landed"]);
 });
 
+test('a landed train keeps the receipt handover without inventing a forward for an unusable slip', async () => {
+	for (const slip of [undefined, 'not a slip']) {
+		const { w, book } = await restarted(0, false), at = new Date(w.now()).toISOString();
+		const { look, client } = takeover(w);
+		await w.opened();
+		book.trainOf('acme', CODE)!.integrator = NEXT;
+		book.heldCars().find(u => u.file.car.head === SHA_A)!.slip = slip;
+		writeBoard(w.stateDir, { v: 1, project: 'acme', app: 'web', code: CODE, writer: { session: NEXT, pid: 1, started: at }, updated: at, round: 1,
+			cars: [{ head: SHA_A, tickets: ['T-15'], branch: 'fix/t-15', coordinator: COORD, departs: 'next', accept: 'none' }],
+			steps: [{ id: 1, kind: 'land', name: 'land', status: 'completed', round: 1, outcome: 'passed' }] } as never);
+		await look.tick();
+		assert.ok(book.deploymentReceipts('acme', CODE, NEXT, []).some(c => c.head === SHA_A));
+		assert.equal(book.forwardOf(SHA_A, NEXT), undefined);
+		const receipt = (await client.read('acme')).find(v => v.file.car.head === SHA_A);
+		assert.ok(receipt && !receipt.inherited);
+		w.merged(repo(w).pushed);
+		await w.train.set({ state: 'landed', car: { head: SHA_A }, fields: { version: '1', commit: repo(w).pushed } });
+		assert.deepEqual(book.viewOf('acme', 'web', SHA_A)?.file.states.map(s => s.by.session), [INTEG, TRAIN]);
+	}
+});
+
 test("R3-F002, R3-F004: a car held on an open train that lands is taken back although its slip no longer passes the check, or is not there, and the train sets it landed", async () => {
 	for (const slip of ["refused", "gone"]) {
 		const { w, book } = await restarted(0, false), at = new Date(w.now()).toISOString();

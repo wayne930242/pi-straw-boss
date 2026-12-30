@@ -403,7 +403,7 @@ export class CarBook {
 		if (!isName(req.project)) throw refusal("sb: cars-read needs a project (a path-safe name)");
 		// An integrator or a train of 0.186.0 waits for the word of a state that was recorded: it reads one that settled without the sender as escalated.
 		const noticeOf = (n: NoticeRecord) => { const out = structuredClone(n); if (req.recorded !== true) for (const s of Object.values(out.states)) if (!s.escalatedAt && (s.recordedAt ?? s.waivedAt)) s.escalatedAt = s.recordedAt ?? s.waivedAt; return out; };
-		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: noticeOf(h.notice) } : {}), ...(h.handover?.session === setter.session && !endOf(h.file) ? { inherited: structuredClone(h.handover.forward) } : again.has(h.file) ? { inherited: again.get(h.file)! } : {}) });
+		const project = req.project, view = (h: Held): CarView => ({ file: structuredClone(h.file), ...(h.notice ? { notice: noticeOf(h.notice) } : {}), ...(h.handover?.session === setter.session && h.handover.forward && !endOf(h.file) ? { inherited: structuredClone(h.handover.forward) } : again.has(h.file) ? { inherited: again.get(h.file)! } : {}) });
 		let again: ReadonlyMap<CarFile, Forward> = new Map();
 		if (setter.role === "train") {
 			if (project !== train!.project) throw refusal(`sb: this train works for project ${train!.project}, not ${project}`);
