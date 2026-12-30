@@ -117,8 +117,8 @@ export class TowerInbox {
 				if (took !== false) continue;
 			}
 			if (item.reply) {
-				// An answer to an ask a local tower made for a main goes to that main, as peer data. A main that is gone (not live, or no longer its tab's main) hands it to the wait router, which tells another main of the workspace or the
-				// boss's list (C2, docs/specs/2026-11-21-box-mac-waits.md §4); only a build with no router hands it to an ally run, which is told who asked. A live main keeps the offer, again every 30 s, until the ask's 24 hours end.
+				// An answer to an ask a local tower made for a main goes to that main, as peer data. A main that is gone (not live, or no longer its tab's main) hands it to the wait router, which looks again and
+				// tells it, a standing main, or the tower (C2, docs/specs/2026-11-21-box-mac-waits.md §4); only a build with no router hands it to an ally run, which is told who asked. A live main keeps the offer, again every 30 s, until the ask's 24 hours end.
 				const main = net.sessions.find((s) => s.id === item.reply!.main), mainPane = main && net.panes.find((p) => p.pane_id === main.herdrLocation?.paneId);
 				const live = !!main && mainPane?.tokens?.sb_role === "main", was = this.offered.get(id), first = live && was?.tower === main.id ? (was.first ?? was.at) : this.c.now();
 				const over = live && !this.c.o.waits && this.c.now() - first >= REPLY_OFFER_MS, expired = this.c.now() - item.received >= REPLY_HOLD_MS;

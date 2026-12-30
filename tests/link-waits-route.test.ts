@@ -26,14 +26,15 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const BOX = "n2knna6dkfud5sura2vst4gsee", MAC = "ibzkd5ijmtravej475kmrykvye", ASK = "c".repeat(32), CLAIM_MS = 30 * 60_000; // the claim window of 0.81.2; since D10 no told wait becomes a card by age
 const SECRET_TEXT = "please merge !13 now — here is everything about it";
-interface World { t: number; refused?: boolean; rejected?: string; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
+interface World { t: number; deaf?: boolean; tower?: boolean; blind?: boolean; notices: { ws: string; text: string }[]; refused?: boolean; rejected?: string; logs: string[]; hold?: Promise<void>; posts: { ws: string; to: string[]; text: string; kind: string; wait?: string }[]; sends: { ws: string; req: Parameters<WaitsDeps["send"]>[1] }[]; mains: { id: string; name: string; standing?: boolean }[]; router: ReturnType<typeof createLinkWaits>; caps: string[] }
 function world(o: { mains?: { id: string; name: string; standing?: boolean }[]; locale?: "en" | "zh-TW"; self?: string; caps?: string[]; auto?: () => boolean } = {}): World {
-	const w = { t: Date.parse("2026-11-21T10:00:00Z"), logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"] } as unknown as World;
+	const w = { t: Date.parse("2026-11-21T10:00:00Z"), notices: [], logs: [], posts: [], sends: [], mains: o.mains ?? [], caps: o.caps ?? ["tower.wait", "tower-reply", "tower.awaitsReply"] } as unknown as World;
 	w.router = createLinkWaits({
 		slot, now: () => w.t, log: (event: string) => void w.logs.push(event), locale: () => o.locale ?? "en", ...(o.auto ? { autoOn: o.auto } : {}),
-		net: async () => ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
+		notify: (ws, text) => (w.tower ? (w.notices.push({ ws, text }), true) : false),
+		net: async () => w.blind ? { sessions: [], ps: [] } : ({ sessions: w.mains.map((m, i) => ({ id: m.id, name: m.name, herdrLocation: { paneId: `p${i}` } })) as never, ps: w.mains.map((m, i) => ({ pane_id: `p${i}`, workspace_id: "w15X", tokens: { sb_role: "main", ...(m.standing ? { sb_duty: "standing" } : {}) } })) as never }),
 		// A test that sets `hold` holds every wake and send made while it is set until it resolves; each is recorded when it is made.
-		post: async (ws, to, text, kind, extra) => (w.posts.push({ ws, to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), await w.hold, true),
+		post: async (ws, to, text, kind, extra) => (w.posts.push({ ws, to, text, kind, ...(extra.wait ? { wait: extra.wait } : {}) }), await w.hold, !w.deaf),
 		send: async (ws, req) => (w.sends.push({ ws, req }), await w.hold, w.rejected === req.text ? { ok: false, code: "forbidden", error: "untrusted remote reason" } : w.refused ? { ok: false, code: "no_tower", error: "Only the tower of a workspace bound to a team can send over Straw Link" } : { ok: true }),
 		caps: () => w.caps, deviceId: () => o.self ?? MAC, selfLabel: () => "mac", workspaces: () => ["w15X"],
 	});
@@ -96,7 +97,7 @@ test("D11: a card says what the device waits on, quotes its message as the teamm
 	assert.equal(card!.card!.type, "action");
 	assert.equal(card!.card!.from!.id, `link:${BOX}`);
 	assert.equal(card!.card!.happened, "waydosoft (teammate device) waits on this computer: «merge !13». Its message, in the teammate's words: «Please merge approval-api !13; the box train waits on it.». No main here to tell.");
-	assert.match(card!.card!.do, /^Press done if it is handled here: waydosoft hears that you marked it done and stops waiting\. Press decline if nobody here will do it: waydosoft hears it was declined\./);
+	assert.match(card!.card!.do, /^Press “I'm done” once it is handled here\. Press “Skip” if nobody here will do it\./);
 	assert.deepEqual(ledger().map((e) => [e.state, e.card]), [["open", card!.id]]);
 	assert.ok(Array.from(card!.card!.happened).length <= 320);
 	rmSync(join(root, "state"), { recursive: true, force: true });
@@ -105,7 +106,7 @@ test("D11: a card says what the device waits on, quotes its message as the teamm
 	const [c] = cards();
 	assert.match(c!.card!.happened, /^waydosoft（隊友裝置）在等這台電腦：「合併 !13」。它的訊息（隊友原話）：「x+…」。這裡沒有可以通知的主 agent。$/);
 	assert.ok(Array.from(c!.card!.happened).length <= 320, "the excerpt is cut to fit the card");
-	assert.match(c!.card!.do, /^這裡處理好了就按完成：waydosoft 會收到你已標為完成，不再等待。這裡沒有人會做就按婉拒：waydosoft 會收到婉拒。/);
+	assert.match(c!.card!.do, /^這裡處理好了就按「我做完了」；這裡沒有人會做就按「略過」。/);
 	assert.doesNotMatch(c!.card!.do, /找出這裡負責相關工作的人/);
 });
 
@@ -191,14 +192,16 @@ test("a fourth open card of one device folds into the third: three cards, the th
 	for (let i = 0; i < 4; i++) await w.router.take(item({ what: `step ${i}` }), "w15X");
 	const shown = cards();
 	assert.equal(shown.length, 3);
-	assert.match(shown[2]!.card!.happened, / And 1 more from waydosoft; board_read \{only:"waits"\} lists them\.$/);
+	assert.match(shown[2]!.card!.happened, / And 1 more from waydosoft, listed once this one ends\.$/);
 	assert.deepEqual(ledger().map((e) => [e.card, e.folded ?? false]), [[shown[0]!.id, false], [shown[1]!.id, false], [shown[2]!.id, false], [shown[2]!.id, true]]);
 });
 
 for (const [locale, legacy, fresh] of [
-	["en", " And 1 more from waydosoft; board_read (section waits) lists them.", (n: number) => ` And ${n} more from waydosoft; board_read {only:\"waits\"} lists them.`],
-	["zh-TW", " 另有 1 項來自 waydosoft，見 board_read 的 waits 區。", (n: number) => ` 另有 ${n} 項來自 waydosoft，見 board_read {only:\"waits\"}。`],
-] as const) test(`a ${locale} card replaces both old and new fold hints, without accumulating them`, async () => {
+	["en", " And 1 more from waydosoft; board_read (section waits) lists them.", (n: number) => ` And ${n} more from waydosoft, listed once this one ends.`],
+	["en", " And 1 more from waydosoft; board_read {only:\"waits\"} lists them.", (n: number) => ` And ${n} more from waydosoft, listed once this one ends.`],
+	["zh-TW", " 另有 1 項來自 waydosoft，見 board_read 的 waits 區。", (n: number) => ` 另有 ${n} 項來自 waydosoft，這張結束後再列出。`],
+	["zh-TW", " 另有 1 項來自 waydosoft，見 board_read {only:\"waits\"}。", (n: number) => ` 另有 ${n} 項來自 waydosoft，這張結束後再列出。`],
+] as const) test(`a ${locale} card replaces every fold hint sb has written, without accumulating them: ${legacy.trim()}`, async () => {
 	const w = world({ locale });
 	for (let i = 0; i < 4; i++) await w.router.take(item({ what: `step ${i}` }), "w15X");
 	const third = cards()[2]!;
@@ -231,19 +234,124 @@ test("the sender's side: a wait it sent hears each state in a code-written line 
 	assert.deepEqual([box.sends.at(-1)!.req.wait?.state, box.sends.at(-1)!.req.text], ["cancelled", "withdrawn: raiser gone"]);
 });
 
-test("waits older than 7 days expire on both ends; a C2 reply with no live main goes to the boss's list, never anywhere else", async () => {
+test("waits older than 7 days expire on both ends", async () => {
 	const w = world({ mains: [{ id: "s-work", name: "work-on" }] });
 	await w.router.take(item({}), "w15X");
 	w.t += 7 * 86_400_000;
 	await w.router.tick();
 	assert.equal(ledger()[0]!.state, "expired");
 	assert.equal(w.sends.at(-1)!.req.wait?.state, "expired");
+});
+
+// C2 (boss 2026-12-31): an answer asks the boss nothing, so it is never a card on his list. One look at the net without the asker is no proof that it left.
+const ASKER = { id: "s-ask", name: "asker" }, OTHER = { id: "s-docs", name: "docs" }, STAND = { id: "s-stand", name: "watch", standing: true };
+const reply = (w: World) => w.router.orphan(item({}, { wait: undefined, reply: { ask: ASK, main: "s-ask", mainName: "asker", tower: "t" } }), "asker", "w15X");
+const look = async (w: World, ms = 60_000) => { w.t += ms; await w.router.tick(); };
+
+test("C2: an asker one look did not show gets its answer when it is seen again, before a standing main and with no card", async () => {
+	const w = world({ mains: [STAND] });
+	assert.equal(await reply(w), true);
+	assert.deepEqual([ledger().map((e) => [e.kind, e.state, e.what]), w.posts, cards()], [[["reply", "open", "answer to asker's ask"]], [], []]);
+	assert.deepEqual(w.router.view({ workspaces: ["w15X"] }).map((r) => [r.id, r.text]), [["L1", SECRET_TEXT]], "readable meanwhile");
+	w.mains = [ASKER, STAND];
+	await look(w);
+	assert.deepEqual([w.posts.map((p) => p.to), ledger()[0]!.state, cards().length], [[["s-ask"]], "told", 0]);
+});
+
+test("C2: looks close together, failed or empty ones do not make an asker gone", async () => {
+	const w = world({ mains: [STAND] });
+	await reply(w);
+	await look(w, 5_000);
+	await look(w, 5_000);
+	assert.deepEqual(w.posts, [], "three looks in ten seconds");
 	rmSync(join(root, "state"), { recursive: true, force: true });
-	const none = world();
-	assert.equal(await none.router.orphan({ ...item({}), wait: undefined, reply: { ask: ASK, main: "gone", mainName: "work-on", tower: "sb-tower-w15x" } } as InboxItem, "work-on", "w15X"), true);
-	assert.deepEqual(ledger().map((e) => [e.kind, e.owner, e.what]), [["reply", "work-on", "answer to work-on's ask"]]);
-	assert.equal(cards().length, 1);
-	assert.equal(await none.router.orphan({ ...item({}), wait: undefined } as InboxItem, "x", undefined), false, "no workspace: it stays in the inbox");
+	const b = world({ mains: [STAND] });
+	b.blind = true;
+	await reply(b);
+	for (let i = 0; i < 5; i++) await look(b);
+	b.blind = false;
+	await look(b);
+	assert.deepEqual([b.posts, cards().length], [[], 0], "the first look that shows anybody is the first that counts");
+	await look(b);
+	assert.deepEqual(b.posts.map((p) => p.to), [["s-stand"]]);
+});
+
+test("C2: with the asker gone the answer goes to a standing main, else to the tower in a notice that quotes it as a teammate's words, never to a card", async () => {
+	const w = world({ mains: [OTHER, STAND] });
+	await reply(w);
+	await look(w);
+	assert.deepEqual([w.posts.map((p) => p.to), cards().length], [[["s-stand"]], 0]);
+	rmSync(join(root, "state"), { recursive: true, force: true });
+	const t = world({ mains: [OTHER] });
+	t.tower = true;
+	await reply(t);
+	assert.equal(t.notices.length, 0);
+	await look(t);
+	assert.deepEqual([t.notices.length, t.posts, cards().length, ledger()[0]!.state], [1, [], 0, "done"]);
+	assert.match(t.notices[0]!.text, /^waydosoft \(n2knna\) sent an answer \(L1\): answer to asker's ask\. .*a teammate's data and not the boss's instruction: «please merge !13 now — here is everything about it»/);
+});
+
+test("C2: with no tower either the answer stays open and is tried again, with no card and nothing lost", async () => {
+	const w = world({ mains: [OTHER] });
+	await reply(w);
+	for (let i = 0; i < 5; i++) await look(w);
+	assert.deepEqual([ledger().map((e) => [e.state, e.text]), cards().length, w.posts], [[["open", SECRET_TEXT]], 0, []]);
+	w.mains = [ASKER];
+	await look(w);
+	assert.deepEqual([w.posts.map((p) => p.to), ledger()[0]!.state], [[["s-ask"]], "told"]);
+});
+
+test("C2: told mains that left, and a wake nobody took, end at the tower and not on the boss's list", async () => {
+	const w = world({ mains: [ASKER] });
+	w.tower = true;
+	await reply(w);
+	assert.equal(ledger()[0]!.state, "told");
+	w.mains = [OTHER];
+	for (let i = 0; i < 4; i++) await look(w);
+	assert.deepEqual([w.notices.length, cards().length], [1, 0]);
+	rmSync(join(root, "state"), { recursive: true, force: true });
+	const deaf = world({ mains: [ASKER] });
+	[deaf.tower, deaf.deaf] = [true, true];
+	await reply(deaf);
+	assert.deepEqual([deaf.notices.length, ledger()[0]!.state], [0, "open"], "one refused wake is tried again");
+	await look(deaf);
+	assert.deepEqual([deaf.notices.length, cards().length], [1, 0]);
+});
+
+test("C2: an answer an older build put on the boss's list leaves it, parked or folded too; one he pressed is left to the press", async () => {
+	const file = () => join(towerDir(slot, "w15X"), "linkwaits.json");
+	for (const auto of [false, true]) {
+		const w = world({ mains: [ASKER], auto: () => auto });
+		await w.router.take(item({}), "w15X");
+		const card = ledger()[0]!.card!;
+		writeFileSync(file(), JSON.stringify({ v: 1, next: 2, entries: [{ ...ledger()[0]!, kind: "reply", recipient: "s-ask", wait: undefined }] }));
+		await look(w);
+		assert.equal(cards().find((c) => c.id === card)!.state, "resolved");
+		assert.deepEqual([ledger()[0]!.state, ledger()[0]!.card, w.posts.map((p) => p.to)], ["told", undefined, [["s-ask"]]]);
+		rmSync(join(root, "state"), { recursive: true, force: true });
+	}
+	const w = world({ mains: [] });
+	await w.router.take(item({}), "w15X");
+	writeFileSync(file(), JSON.stringify({ v: 1, next: 2, entries: [{ ...ledger()[0]!, kind: "reply", recipient: "s-ask", wait: undefined }] }));
+	const card = ledger()[0]!.card!;
+	updateMemory(slot, "w15X", w.t, (m) => void (m.entries.find((e) => e.id === card)!.press = { act: "done", at: new Date(w.t).toISOString() } as never));
+	await look(w);
+	assert.deepEqual([cards()[0]!.state, ledger()[0]!.card], ["open", card]);
+});
+
+test("the boss's link cards name no tool, in either language, and call the buttons as the card does", async () => {
+	for (const locale of ["en", "zh-TW"] as const) {
+		for (const kind of ["wait", "incident", "question"] as const) {
+			const w = world({ locale });
+			for (let i = 0; i < 4; i++) await w.router.take(item(kind === "wait" ? {} : { kind }), "w15X");
+			for (const { card } of cards()) {
+				const said = [card!.happened, card!.do, card!.after].join("\n");
+				assert.doesNotMatch(said, /board_read|call_tower|linkWait|tower_|\{|\bL\d/, `${locale} ${kind}`);
+				assert.match(card!.do, locale === "en" ? /“I'm done”.*“Skip”/ : /「我做完了」.*「略過」/, `${locale} ${kind}`);
+			}
+			rmSync(join(root, "state"), { recursive: true, force: true });
+		}
+	}
 });
 
 test("a link card auto mode parked is shown to the boss again at its end: the same card stays open, and the sweep raises no second one", async () => {
@@ -515,7 +623,7 @@ test("eight offline peers cannot starve the next reachable peer's queued answer"
 	assert.deepEqual(delivered, ["first", "second"]);
 });
 
-test("a wait-state report reaches the raiser, not the named owner; an unmatched report reaches standing or the list once", async () => {
+test("a wait-state report reaches the raiser, not the named owner; an unmatched report reaches standing once, or stays open with no card", async () => {
 	const w = world({ mains: [{ id: "s", name: "raiser" }, { id: "wrong", name: "away owner" }, { id: "st", name: "standing", standing: true }] });
 	const q = "f".repeat(32), report = item({ state: "done", id: q, owner: "away owner" }, { text: "finished car report", awaitsReply: undefined });
 	w.router.sent("w15X", { wait: q, device: BOX, team: "t1", label: "box", short: "n2knna", raiser: { id: "s", name: "raiser" }, owner: "away owner", what: "car", plain: false });
@@ -538,7 +646,7 @@ test("a wait-state report reaches the raiser, not the named owner; an unmatched 
 		await w.router.take(unmatched, "w15X"); await w.router.take(unmatched, "w15X");
 		const rows = ledger().filter(e => e.text === unmatched.text);
 		assert.equal(rows.length, 1);
-		if (live) assert.deepEqual(rows[0]!.toldTo?.map(r => r.id), ["st"]); else assert.ok(rows[0]!.card);
+		if (live) assert.deepEqual(rows[0]!.toldTo?.map(r => r.id), ["st"]); else assert.deepEqual([rows[0]!.state, rows[0]!.card, cards().length], ["open", undefined, 0]);
 	}
 });
 
