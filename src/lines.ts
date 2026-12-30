@@ -235,11 +235,11 @@ export function openLine(d: LineDeps) {
 	/** Runs `change` while no other process changes this line; undefined when one is at it now. Everything in it is a few file calls. */
 	// A synchronous line change scans its files repeatedly. Read the parked owners at most once per step.
 	let snapshot: LineOwners | undefined;
-	function step<T>(change: () => T): { done: T } | undefined {
+	function step<T>(change: () => T, readOnly = false): { done: T } | undefined {
 		mine ??= startOf(process.pid);
 		const lock = takeLock(dir, "step", { train: d.line, step: 0, pid: process.pid, ...(mine ? { started: mine } : {}) }, { startOf, birthOf, alive: pidAlive });
 		if (!lock.ok) return undefined;
-		try { snapshot = {}; const done = change(); record(); return { done }; } finally { snapshot = undefined; lock.release(); }
+		try { snapshot = {}; const done = change(); if (!readOnly) record(); return { done }; } finally { snapshot = undefined; lock.release(); }
 	}
 
 	interface Dead { k: number; entry?: Entry; at: number }
@@ -704,6 +704,8 @@ export function openLine(d: LineDeps) {
 	};
 	return {
 		name: d.line, enter, past,
+		/** After publishing a park, fence out an offer writer that read the old owner. A busy step holds the quit. */
+		parkedJoin: (id: string) => step(() => scan(dir).waiters.some(w => w.parked && w.entry.id === id), true)?.done === true,
 		/** What the line holds now, read only. */
 		look: (owners?: LineOwners): LineLook => lookOf(scan(dir, false, owners)),
 		stands,

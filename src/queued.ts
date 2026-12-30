@@ -29,7 +29,7 @@ const lookAt = (stateDir: string, now: number): LineLook[] => {
 };
 
 /** Every place of this computer's queues, each session's nearest first. A queue whose files do not read shows nobody. */
-export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: string[]; todos: Set<string | number>; closing?: boolean } } = {}): Queues {
+export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: string[]; todos: Set<string | number>; published: [string, string][]; closing?: boolean } } = {}): Queues {
 	const by = new Map<string, QueuePlace[]>(), add = (ids: readonly (string | undefined)[], p: QueuePlace) => { for (const id of new Set(ids)) if (id) by.set(id, [...(by.get(id) ?? []), p]); };
 	const quiet = (work: () => void) => { try { work(); } catch { /* it shows nobody: today's judgement stands */ } };
 	// A command's place stands under the session that entered it even after that one handed over; the server moves a joined one itself.
@@ -41,6 +41,7 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		for (const w of l.waiters) if (!w.parted) {
 			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing)) {
 				o.park.places.push(`line ${l.line}`);
+				if (w.parked) o.park.published.push([l.line, w.entry.id]);
 				if (w.entry.todo) o.park.todos.add(w.entry.todo);
 			}
 			else if (!w.kept) entry(w.entry, 'waiting', places.indexOf(w) + 1);
@@ -85,8 +86,10 @@ export function inQueue(stateDir: string, now: number): (ids: Iterable<string | 
 export const waitsInQueue = (stateDir: string, session: string, file: string | undefined, now: number): boolean => inQueue(stateDir, now)([session, ...(file ? launched(file) : [])]);
 /** A joined place or a held launch travels with its own main. Commands, grants and children do not. */
 export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false) {
-	const places: string[] = [], todos = new Set<string | number>(), q = readQueues(stateDir, now, undefined, { park: { session, places, todos, closing } });
-	return { place: places[0], todos, busy: q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
+	const places: string[] = [], todos = new Set<string | number>(), published: [string, string][] = [];
+	const q = readQueues(stateDir, now, undefined, { park: { session, places, todos, published, closing } });
+	const changing = published.some(([line, id]) => !lineOf(stateDir, line, process.env, () => now).parkedJoin(id));
+	return { place: places[0], todos, busy: changing || q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
 }
 /** The run ids of every child a session ever launched: a place names one only while the child is there. */
 const launched = (file: string) => { try { return readdirSync(join(artifacts(file), "subagent-activity")).map((name) => name.replace(/\.json$/, "")); } catch { return []; } };

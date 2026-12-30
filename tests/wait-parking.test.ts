@@ -28,6 +28,7 @@ import { createQueue, createQueueWatch, queueDir } from '../src/capqueue.ts';
 import { lineOf } from '../src/lines.ts';
 import { drop, join as enterLine } from '../src/lineops.ts';
 import { startLines } from '../src/server/linewatch.ts';
+import { parkQueue } from '../src/queued.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -101,6 +102,16 @@ for (const kind of ['launch', 'join'] as const) {
 		assert.ok(w.a.notices.some(n => /offer|grant/.test(n.text)));
 	});
 }
+test('F002: an in-flight line step cannot outlive the final quit check', async () => {
+	const w = await rig(), { line, now } = queuedPlace(w, 'join');
+	line.change(t => {
+		assert.equal(t.look().waiters[0]?.parked, undefined);
+		parkRole(w.dir, w.file, 'wA:p1', now(), { session: id, name: 'main', why: 'queue', links: [], tickets: [], until: now() + 2 * hour });
+		assert.equal(parkQueue(w.dir, id, w.file, now()).busy, true, 'a writer still holds the old snapshot');
+	});
+	assert.equal(parkQueue(w.dir, id, w.file, now()).busy, false);
+});
+
 test('F002: a published park prevents an offer while the old pid still lives', async () => {
 	const w = await rig(), { line, entry } = queuedPlace(w, 'join');
 	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'quit requested');
