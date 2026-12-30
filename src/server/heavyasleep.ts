@@ -42,7 +42,7 @@ export function asleepText({ holder: h, tree, asleepMs, lent }: Omit<Asleep, "to
 export const asleepTell = (d: AsleepDeps): TellAsleep => async (a) => {
 	const reached: string[] = [];
 	const text = a.long
-		? `capacity heavy-long · ${line(a.holder.label)} (holder pid ${a.holder.pid}) has held heavy slot ${a.holder.k} for ${Math.floor(a.long.awakeMs / 60_000)} min awake; ${a.long.waiting} waiting. This is based on holding time alone: sb cannot see command output or tell whether it was redirected. Check progress. sb has not stopped the command or lent its slot.`
+		? `capacity heavy-long · ${line(a.holder.label)} (${a.holder.tree === "marked" ? `run inside its pi session, pid ${a.holder.pid}: ending that pid ends the session` : `holder pid ${a.holder.pid}`}) has held heavy slot ${a.holder.k} for ${Math.floor(a.long.awakeMs / 60_000)} min awake; ${a.long.waiting} waiting. This is based on holding time alone: sb cannot see command output or tell whether it was redirected. Check progress. sb has not stopped the command or lent its slot.`
 		: asleepText(a, await (d.names ?? programNames)(a.tree).catch(() => new Map<number, string>()));
 	for (const id of a.to) if (await d.tell(d.head?.(id) ?? id, text).catch(() => false)) reached.push(id);
 	return reached;

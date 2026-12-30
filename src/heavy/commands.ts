@@ -1,8 +1,16 @@
 import { forEachChild, parse, type CommandArgument, type Function as ShellFunction, type SyntaxNode } from "unbash";
+import { pathAt } from "./local.ts";
 import { consume, type Pipe, shellStreams } from "./streams.ts";
 
 /** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. */
-export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean }
+export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean; /** Found inside a script that existed before the command. */ disk?: true }
+/** Reads an existing script `name` that the segment `text` runs in the folder `cwd`. */
+export interface Local { cwd: string; read(name: string, cwd: string | undefined, text: string): string | undefined }
+/** Where a `cd` leads; none where only the shell knows. */
+function moved(cwd: string | undefined, args: string[]) {
+	const [to = "~", ...rest] = args.filter(a => !/^-[LP-]+$/.test(a));
+	return rest.length || to.startsWith("-") ? undefined : pathAt(cwd, to);
+}
 const value = (w: CommandArgument) => w.type === "Word" ? w.value : `${w.name}=${w.value.type === "Word" ? w.value.value : ""}`;
 const shell = /(?:^|\/)(?:bash|sh|zsh)$/;
 
@@ -26,12 +34,14 @@ function script(argv: string[], stdin: string | undefined, file: (name?: string)
 }
 
 /** Parse, never expand or execute. Only known producer output that reaches a shell is read as source. */
-export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[], byteBudget = source.length + 512 * 1024, local?: (path: string) => string | undefined): Call[] {
+export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[], byteBudget = source.length + 512 * 1024, local?: Local): Call[] {
 	const calls: Call[] = [], streams = shellStreams(), activeSource = new Set<string>();
-	let expansions = 0, remaining = byteBudget;
+	let expansions = 0, remaining = byteBudget, cwd = local?.cwd;
+	/** A subshell, or a shell of its own, leaves the folder as it was. */
+	const apart = <T>(run: () => T): T => { const at = cwd; try { return run(); } finally { cwd = at; } };
 	const charge = (length: number) => { if (++expansions > 512 || (remaining -= length) < 0) throw new Error("shell expansion limit"); };
 	function read(text: string, depth: number, fromDisk = false) {
-		const recover = () => { for (const c of fallback(text)) calls.push(c); };
+		const recover = () => { for (const c of fallback(text)) calls.push(fromDisk ? { ...c, disk: true } : c); };
 		if (activeSource.has(text)) return;
 		if (depth > 0) charge(text.length);
 		if (depth > 8) { recover(); return; }
@@ -46,10 +56,11 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			}
 			if (n.type === "Pipeline") {
 				let output: string | undefined;
-				for (const [i, stage] of n.commands.entries()) output = visit(stage, level + 1, i === 0 ? pipe : { text: output });
+				for (const [i, stage] of n.commands.entries()) output = apart(() => visit(stage, level + 1, i === 0 ? pipe : { text: output }));
 				return output;
 			}
-			if (n.type === "Subshell" || n.type === "BraceGroup") return visit(n.body, level + 1, pipe);
+			if (n.type === "Subshell") return apart(() => visit(n.body, level + 1, pipe));
+			if (n.type === "BraceGroup") return visit(n.body, level + 1, pipe);
 			if (n.type === "Statement") return visit(n.command, level + 1, pipe);
 			if (n.type === "CompoundList" || n.type === "AndOr") {
 				for (const cmd of n.commands) visit(cmd, level + 1, pipe); // same stdin, not a new pipeline between statements
@@ -64,7 +75,9 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			const words = n.name ? [n.name, ...n.args] : [], raw = words.map(value), argv = core(raw), start = raw.length - argv.length;
 			const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
 			const visible = words.slice(start).map((w, i) => i === 0 || (w.type === "Word" && !w.parts?.some(p => p.type !== "Literal" && p.type !== "Glob")) ? value(w) : "");
-			calls.push({ argv, text: visible.join(" "), assignments });
+			calls.push({ argv, text: visible.join(" "), assignments, ...(fromDisk ? { disk: true as const } : {}) });
+			if (argv[0] === "cd") cwd = moved(cwd, argv.slice(1));
+			if (argv[0] === "pushd" || argv[0] === "popd") cwd = undefined;
 			const input = streams.input(n, pipe), stdin = input?.text, fn = functions.get(argv[0] ?? "");
 			if (fn && !active.has(fn)) {
 				charge(fn.body.end - fn.body.pos);
@@ -75,9 +88,9 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 					if (!path || fromDisk || !local || streams.written(path)) return streams.file(path);
 					if (!shell.test(argv[0] ?? "") && !(path.includes("/") && path.endsWith(".sh") && path === argv[0])) return;
 					disk = true;
-					return local(path);
+					return local.read(path, cwd, visible.join(" "));
 				});
-				if (inner) read(inner, depth + 1, disk);
+				if (inner) argv[0] === "eval" || argv[0] === "." || argv[0] === "source" ? read(inner, depth + 1, disk) : apart(() => read(inner, depth + 1, disk));
 				consume(input, argv);
 			}
 			return streams.output(n, argv, words, stdin);

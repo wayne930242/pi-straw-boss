@@ -375,3 +375,10 @@ test("the process table says which processes run or wait for the machine", () =>
 	const row = (stat: string) => parsePs(`  202   201   200   501 ${stat}   123456 Wed Dec 30 10:00:00 2026    0:12.50 /usr/local/bin/node`)[0]!.running;
 	assert.deepEqual(["R+", "Rs", "U", "Us+", "D", "Ds", "S+", "I", "T", "Z"].map(row), [true, true, true, true, true, true, undefined, undefined, undefined, undefined], "U on macOS and D on Linux: it waits for the disk or for memory");
 });
+
+test("a long holder that is a bash call is named as its session, whose pid nobody should end", async () => {
+	const said: string[] = [], tell = asleepTell({ tell: async (_, text) => (said.push(text), true) });
+	const holder = { v: 1 as const, id: "a", pid: 77, session: "s", name: "n", label: "web vitest", class: "test" as const, tier: "normal" as const, head: "x", since: "2026-12-31T00:00:00.000Z", k: 1 };
+	for (const tree of ["marked", undefined] as const) await tell({ holder: { ...holder, ...(tree ? { tree } : {}) }, tree: [], asleepMs: 0, lent: false, long: { awakeMs: 21 * 60_000, waiting: 1 }, to: ["s"] });
+	assert.match(said[0]!, /pi session, pid 77: ending that pid ends the session/); assert.match(said[1]!, /\(holder pid 77\)/);
+});

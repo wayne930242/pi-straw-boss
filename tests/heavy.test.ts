@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { shellCalls } from "../src/heavy/commands.ts";
@@ -109,6 +109,27 @@ test("existing local scripts are parsed one file deep, at most 64 KiB, only when
 	}
 	writeFileSync(file, "npm test\n#".padEnd(65536));
 	assert.equal(classOf(`bash '${file}'`), "test");
+});
+
+test("a local script is read from the folder its command runs in", t => {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), here = join(base, "here"), tree = join(base, "tree");
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	mkdirSync(here); mkdirSync(tree);
+	writeFileSync(join(tree, "run.sh"), "npm test\n"); writeFileSync(join(tree, "dev.sh"), "echo hi\n"); writeFileSync(join(here, "dev.sh"), "npm test\n");
+	const run = (command: string) => heavyOf(command, {}, here)?.program;
+	for (const command of [`cd ${tree} && bash run.sh`, `cd ../tree; ./run.sh`, `(cd ${tree}; sh run.sh)`, `cd "$X"; bash ${tree}/run.sh`, `cd "$X"; cd ${tree}; sh run.sh`, `(cd ${tree}); bash dev.sh`, `cd ${tree} | cat; bash dev.sh`]) assert.equal(run(command), "npm test", command);
+	for (const command of [`cd ${tree} && bash dev.sh`, `cd "$X" && bash dev.sh`, `cd - && bash dev.sh`, `pushd ${tree}; bash dev.sh`]) assert.equal(run(command), undefined, command);
+});
+test("a script that takes its own turn on a line holds no slot while it waits there, and a skip rule speaks for the whole script", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), run = (command: string, skip?: string[]) => heavyOf(command, skip && { skip }, dir)?.program;
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "look.sh"), 'SB="node $HOME/pi-straw-boss/dist/server/cli.mjs"\nif [ "$1" = build ]; then npm run build; exit; fi\n$SB turn run --line mac --est 20s -- bash "$0" build\n');
+	writeFileSync(join(dir, "plain.sh"), "npm test\n");
+	assert.equal(run("bash look.sh"), undefined);
+	assert.equal(run("bash look.sh; npm test"), "npm test", "what stands beside it counts");
+	assert.equal(run("bash plain.sh"), "npm test");
+	assert.equal(run("bash plain.sh", ["plain\\.sh"]), undefined);
+	assert.equal(run("bash plain.sh", ["other\\.sh"]), "npm test");
 });
 
 test("1207zu writes a script, but runs no test", () => {

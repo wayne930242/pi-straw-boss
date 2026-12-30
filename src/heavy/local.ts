@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 
 const limit = 64 * 1024;
 function body(path: string): string | undefined {
@@ -16,12 +17,14 @@ function body(path: string): string | undefined {
 	} catch { return; } // not a readable local text file
 }
 
+/** A literal path as the shell takes it from `cwd`; none for a word the shell expands, or a relative one in a folder only the shell knows. */
+export const pathAt = (cwd: string | undefined, name: string) => !name || /[$`*?\0]/.test(name) ? undefined : /^~(?:\/|$)/.test(name) ? resolve(homedir(), `.${name.slice(1)}`) : isAbsolute(name) ? resolve(name) : cwd && resolve(cwd, name);
 /** One parse, one read per literal path (including misses). Never search PATH or expand a word. */
-export function localScripts(cwd: string) {
+export function localScripts() {
 	const seen = new Map<string, string | undefined>();
-	return (name: string) => {
-		if (!name || /[$`*?\0]/.test(name)) return;
-		const path = resolve(cwd, name);
+	return (cwd: string | undefined, name: string) => {
+		const path = pathAt(cwd, name);
+		if (path === undefined) return;
 		if (!seen.has(path)) seen.set(path, body(path));
 		return seen.get(path);
 	};

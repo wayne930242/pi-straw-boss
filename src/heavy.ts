@@ -139,8 +139,8 @@ const nameIn = (rule: RegExp, name: string) => (rule.test(name) || rule.source.r
  * one `rules.add` matches is a build unless the table says more. */
 export function runners(command: string, rules: HeavyRules = {}, cwd?: string) {
 	const add = compile(rules.add), skip = compile(rules.skip);
-	const local = cwd === undefined ? undefined : localScripts(cwd);
-	let readScript = false;
+	const local = cwd === undefined ? undefined : localScripts();
+	let readScript = false, source = command;
 	const calls = shellCalls(command, core, raw => {
 		// On incomplete syntax keep the old segment match and check raw command boundaries without trusting their quotes.
 		const old = segments(raw), loose = raw.split(/[\n;|&()'"`]+/).map(s => s.trim().split(/\s+/));
@@ -148,13 +148,16 @@ export function runners(command: string, rules: HeavyRules = {}, cwd?: string) {
 		const words = raw.match(/[^\s'"`;|&()]+/g) ?? [];
 		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [], hitOnly: true }); }
 		return calls;
-	}, undefined, local && (path => {
-		const text = local(path);
-		if (text !== undefined) readScript = true;
+	}, undefined, local && { cwd: cwd!, read: (name, at, segment) => {
+		if (skip.some(r => r.test(segment))) return undefined; // the rule speaks for what the script does, too
+		const text = local(at, name);
+		if (text !== undefined) (readScript = true, source += `\n${text}`);
 		return text;
-	}));
-	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
-		if (!argv[0] || inLine(argv, command) || skip.some(r => r.test(text))) return [];
+	} });
+	// A script that takes its own turn on a line waits there: holding a slot meanwhile would stop everybody. The turn's program takes one itself.
+	const lines = calls.some(c => c.disk && inLine(c.argv, source));
+	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text, disk }): Heavy[] => {
+		if (!argv[0] || (disk && lines) || inLine(argv, source) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});

@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Heavy, matched, runners } from "./heavy.ts";
 import { checkFlights } from "./heavy/attempts.ts";
-import { savePlace } from "./heavy/place.ts";
+import { resumePlace, savePlace } from "./heavy/place.ts";
 import { allPassed } from "./heavy/passed.ts";
 import { idsOf, refusalText } from "./heavyhold.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
@@ -20,7 +20,7 @@ import { lineNames, lineOf } from "./lines.ts";
 import { ownTodo, turnMark } from "./turnmark.ts";
 
 // The heavy-slot guard (docs/specs/2026-12-05-load-gate.md §4.1, §4.4), in every session sb loads in: at pi's `tool_call`, a heavy `bash` call waits for a slot inside the handler, which pi awaits before
-// the tool runs (no process is added, Escape ends the wait), and holds it in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
+// the tool runs (no process is added). Escape ends the wait, and so do the user's words and, in a session that has MonitorCreate, two minutes for all calls of one message together: the call then ends without running and keeps its place (heavy/place.ts). It holds the slot in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
 // outlives its call, is rewritten to `cli.mjs heavy run`, which waits and holds the slot for the command's life. A train gate's command is the train guard's (registered before this one) and takes its
 // own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it takes no second slot, and `SB_HEAVY_ID`, by which the server measures its processes (server/slotuse.ts). The boss's own turns and towers pass the line and still count.
 // A hold on heavy work (heavyhold.ts) refuses the `bash` call at once, since nobody can leave one waiting for hours; a `MonitorCreate` waits it out in its wrapper.
@@ -40,7 +40,7 @@ const names = (list: readonly string[]) => (!list.length ? "none" : list.length 
 /** The first line of a result that waited: `sb: waited 3 min 12 s for a heavy slot (red: 1 of 3 slots; ahead: train web #4).` */
 export const waitedLine = (ms: number, a: Waiting) => `sb: waited ${span(ms)} for a heavy slot (${a.count.level}: ${a.count.inForce} of ${a.count.total} slots; ahead: ${names(a.ahead)}).`;
 
-interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefined; events?: { on(event: string, handler: (data: unknown) => void): unknown } }
+interface GuardPi { on: ExtensionAPI["on"]; getActiveTools?(): string[]; getSessionName?(): string | undefined; events?: { on(event: string, handler: (data: unknown) => void): unknown } }
 interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string; getSessionFile?(): string | undefined } }
 export interface HeavyGuardDeps {
 	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean; train?(): boolean;
@@ -84,9 +84,16 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	};
 
 	const waiting = new Set<AbortController>();
+	// pi prepares the calls of one message one after another and gives the model his words only after the last, so all of them share one limit.
+	let message: { until?: number; spoke?: true } = {};
+	pi.on("turn_start", () => void (message = {}));
 	pi.on("input", ({ source }) => {
-		if (source === "interactive" || source === "rpc") for (const wait of waiting) wait.abort();
+		if (source !== "interactive" && source !== "rpc") return;
+		message.spoke = true;
+		for (const wait of waiting) wait.abort();
 	});
+	/** Most subagents have no MonitorCreate: such a call waits as long as it takes. */
+	const canMonitor = () => { try { return pi.getActiveTools?.().includes("MonitorCreate") ?? true; } catch { return true; } };
 
 	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.
 	pi.on("tool_call", async (event, ctx: Ctx) => {
@@ -116,7 +123,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			// still-green sees only the typed text, not other runs inside a local script.
 			const asked = !readScript && ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
 			if (asked && await asked) return undefined;
-			const seen: { first?: Waiting; last?: Waiting } = {}, queuedAt = now(), wait = new AbortController();
+			const seen: { first?: Waiting; last?: Waiting } = {}, wait = new AbortController(), batch = message, monitor = canMonitor();
+			const queuedAt = (holds.length || req.bypass ? undefined : resumePlace(d.stateDir, req.session, input.command, now()).queuedAt) ?? now();
 			const signal = ctx.signal ? AbortSignal.any([ctx.signal, wait.signal]) : wait.signal;
 			if (!holds.length) try {
 				held = await tableOf().take({ ...asks, queuedAt, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, {
@@ -128,9 +136,9 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 						status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`);
 					},
 					sleep: async (ms) => {
-						const deadline = queuedAt + 120_000;
-						await sleep(Math.max(0, Math.min(ms, deadline - now())));
-						if (now() >= deadline) wait.abort();
+						const deadline = monitor ? (batch.until ??= now() + 120_000) : Infinity;
+						if (!batch.spoke) await sleep(Math.max(0, Math.min(ms, deadline - now())));
+						if (batch.spoke || now() >= deadline) wait.abort();
 					},
 				});
 			} catch {
@@ -142,7 +150,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			if (!held && seen.last && wait.signal.aborted && !ctx.signal?.aborted) {
 				flights.end(event.toolCallId);
 				const saved = savePlace(d.stateDir, req.session, input.command, queuedAt, now());
-				return { block: true, reason: `sb: not run: waiting for a heavy slot (${ordinal(seen.last.place)} of ${seen.last.waiting}). This is not a failed run. Start the same command with MonitorCreate; its wrapper waits by itself. ${saved ? "Your place is saved for 10 minutes." : "Could not save your place."}` };
+				return { block: true, reason: `sb: not run: waiting for a heavy slot (${ordinal(seen.last.place)} of ${seen.last.waiting}). This is not a failed run. ${monitor ? "Start the same command with MonitorCreate; its wrapper waits by itself." : "Answer the user first, then start the same command again."} ${saved ? "Your place is saved for 10 minutes." : "Could not save your place."}` };
 			}
 			if (holds.length) {
 				flights.end(event.toolCallId);
