@@ -564,7 +564,7 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	await until(() => existsSync(ran) && readFileSync(ran, "utf8") !== "", "the command, once the slot is free");
 	const body = JSON.parse(readFileSync(join(h.heavyDir, "1.lock"), "utf8"));
 	assert.deepEqual([body.name, body.tier, body.class, body.pid], [`train web #4`, "high", "build", process.pid]);
-	assert.deepEqual([body.gate, body.hears], [true, ["s-train", "s-main"]], "its slot is never lent while it sleeps, and its session and main hear of that");
+	assert.deepEqual([body.gate, body.hears, body.matched], [true, ["s-train", "s-main"], ": /^: heavy$/"], "its slot is never lent while it sleeps, and its session and main hear of that");
 	assert.equal(holderOf(w.lockDir, "gate")?.step, 4, "both are held while the command runs");
 	touch(w.flag);
 	assert.equal(await g.done, 0);

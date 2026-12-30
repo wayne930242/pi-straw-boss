@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { capDir } from "../capacity.ts";
 import type { Holder, Look } from "../heavyslots.ts";
-import { descendants, identOf, type Proc } from "../procs/proc.ts";
+import { worksOutside } from "../heavy/outside.ts";
+import { descendants, identOf, named, type Proc } from "../procs/table.ts";
 import type { ProcsDeps } from "./procs.ts";
 import { awakeStep, heldDuration } from "./awake.ts";
 import type { TellAsleep } from "./heavyasleep.ts";
@@ -16,11 +17,12 @@ import { writeJson } from "./record.ts";
 // the holder's label is the slot table's.
 // A holder that sleeps (§2, "A holder that sleeps"): its whole tree under `ASLEEP_CORES` in every awake minute for `ASLEEP_MS`. Its slot is lent then (heavyslots.ts reads that from the file, written at once when it
 // changes), but not a train gate's, and `tell` says so once in a hold while others need a slot. What cannot be judged is awake: no process seen, one look alone, and programs that come and go between two looks, whose
-// CPU no table shows: one that came since the last look and runs, or one that wants a CPU at two looks in a row, ends the sleep.
+// CPU no table shows: one that came since the last look and runs, or one that wants the machine at two looks in a row, ends the sleep;
+// so does a program whose work runs outside the tree (heavy/outside.ts).
 
 export const USAGE_FILE = "_heavy-usage.json", WRITE_EVERY_MS = 60_000, USE_FRESH_MS = 2 * 60_000, CORES_WINDOW_MS = 60_000, ASLEEP_CORES = 0.05, ASLEEP_MS = 10 * 60_000;
-/** How long until a session that did not hear of a sleeper is tried again. */
-const RETRY_MS = 60_000;
+/** How long until a session that did not hear of a sleeper is tried again: twice as long each time, up to the last. */
+const RETRY_MS = 60_000, RETRY_MAX_MS = 30 * 60_000;
 /** The use of one holder, as `_heavy-usage.json` keeps it. */
 export interface SlotUse { id: string; k: number; label: string; session: string; class: string; tree: "marked" | "process"; awakeMs: number; wallMs: number; cpuS: number; cores: number; rssMb: number; peakRssMb: number; procs: number; peakProcs: number; /** Only while it sleeps: since when (moved on by the time the computer slept), and whether its slot is lent. */ asleep?: { at: number; lent: boolean }; /** The sessions that heard of its sleep in this hold. */ told?: string[] }
 export const usageFileOf = (stateDir: string) => join(capDir(join(stateDir, "board")), USAGE_FILE);
@@ -65,9 +67,9 @@ export interface SlotUseDeps {
 	/** Tells the sessions of a sleeper (heavyasleep.ts). */
 	tell?: TellAsleep;
 }
-interface Rec { holder: Holder; /** `identOf` its process. */ started: string | undefined; awakeMs: number; peakRssMb: number; peakProcs: number; rssMb: number; procs: number; goneCpu: number; live: Map<string, number>; samples: { awake: number; cpu: number }[]; /** The awake time it has slept, and the wall time that began at. */ quietMs: number; quietAt: number; /** Its processes that wanted a CPU at the last look. */ ran: Set<string>; told: Set<string>; /** When the next word may go out; Infinity while one does. */ tellAt: number }
-/** Whether others need a slot: somebody waits that no hold stops, or more run than the slots in force, as beside a sleeper. */
-const needed = (l: Look) => l.waiters.some((w) => w.hold === undefined || !l.holds?.some((h) => h.id === w.hold)) || l.holders.length > l.count.inForce;
+interface Rec { holder: Holder; /** `identOf` its process. */ started: string | undefined; awakeMs: number; peakRssMb: number; peakProcs: number; rssMb: number; procs: number; goneCpu: number; live: Map<string, number>; samples: { awake: number; cpu: number }[]; /** The awake time it has slept, and the wall time that began at. */ quietMs: number; quietAt: number; /** Its processes that wanted the machine at the last look. */ ran: Set<string>; told: Set<string>; /** When the next word may go out; Infinity while one does. */ tellAt: number; /** How often it went out and not all heard. */ tries: number }
+/** Whether others need a slot: somebody waits that no hold stops. */
+const needed = (l: Look) => l.waiters.some((w) => w.hold === undefined || !l.holds?.some((h) => h.id === w.hold));
 
 export function createSlotUse(d: SlotUseDeps) {
 	const recs = new Map<string, Rec>(), done = new Set<string>(), before = toldIn(d.file);
@@ -92,7 +94,7 @@ export function createSlotUse(d: SlotUseDeps) {
 	const rest = (r: Rec, tree: readonly Proc[], had: ReadonlyMap<string, number>, step: number, wall: number) => {
 		const running = tree.filter((p) => p.running).map(keyOf), works = running.some((k) => !had.has(k) || r.ran.has(k));
 		r.ran = new Set(running);
-		r.quietMs = !tree.length || !had.size || works || coresOf(r) >= ASLEEP_CORES ? 0 : r.quietMs + step;
+		r.quietMs = !tree.length || !had.size || works || coresOf(r) >= ASLEEP_CORES || tree.some((p) => worksOutside(named(p))) ? 0 : r.quietMs + step;
 		const at = wall - r.quietMs;
 		if (Math.abs(at - r.quietAt) > 5_000 || !r.quietMs) r.quietAt = at; // two clocks differ by a few ms: what the page shows stands still
 	};
@@ -110,12 +112,13 @@ export function createSlotUse(d: SlotUseDeps) {
 	const say = (r: Rec, tree: readonly Proc[], now: number) => {
 		const to = [...new Set(r.holder.hears ?? [r.holder.session])].filter((id) => !r.told.has(id));
 		if (!d.tell || !d.look || !to.length || now < r.tellAt || !needed(d.look())) return;
-		const first = r.tellAt === 0, { id, k, label, session } = r.holder;
+		const { id, k, label, session } = r.holder;
 		r.tellAt = Infinity;
 		void d.tell({ holder: r.holder, tree, asleepMs: r.quietMs, lent: lends(r), to }).catch((): string[] => []).then((reached) => {
-			r.tellAt = d.now() + RETRY_MS;
+			r.tellAt = d.now() + Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** r.tries);
+			const again = r.tries++ > 0;
 			for (const who of reached) r.told.add(who);
-			if (reached.length || first) d.log(reached.length === to.length ? "heavy-asleep" : "heavy-asleep-untold", { id, slot: k, label, session, asleepMs: Math.round(r.quietMs), lent: lends(r) ? 1 : 0, told: reached.length, of: to.length });
+			if (reached.length || !again) d.log(reached.length === to.length ? "heavy-asleep" : "heavy-asleep-untold", { id, slot: k, label, session, asleepMs: Math.round(r.quietMs), lent: lends(r) ? 1 : 0, told: reached.length, of: to.length });
 			if (reached.length && recs.has(id)) write(d.now());
 		});
 	};
@@ -146,7 +149,7 @@ export function createSlotUse(d: SlotUseDeps) {
 				for (const h of held.values()) {
 					let r = recs.get(h.id);
 					// A holder seen for the first time: its time before this look counts only up to the last step, which the machine was awake for.
-					if (!r) recs.set(h.id, (r = { holder: h, started: started.get(h.pid), awakeMs: first ? 0 : Math.min(step, Math.max(0, at.wall - Date.parse(h.since)) || 0), peakRssMb: 0, peakProcs: 0, rssMb: 0, procs: 0, goneCpu: 0, live: new Map(), samples: [], quietMs: 0, quietAt: at.wall, ran: new Set(), told: new Set(before.get(h.id)), tellAt: 0 }));
+					if (!r) recs.set(h.id, (r = { holder: h, started: started.get(h.pid), awakeMs: first ? 0 : Math.min(step, Math.max(0, at.wall - Date.parse(h.since)) || 0), peakRssMb: 0, peakProcs: 0, rssMb: 0, procs: 0, goneCpu: 0, live: new Map(), samples: [], quietMs: 0, quietAt: at.wall, ran: new Set(), told: new Set(before.get(h.id)), tellAt: 0, tries: 0 }));
 					else { r.started ??= started.get(h.pid); r.awakeMs += step; }
 					const tree = treeOf(table, h, heavy).filter((p) => !p.zombie), now = new Map(tree.map((p) => [keyOf(p), p.cpu])), had = r.live, slept = sleeps(r);
 					for (const [key, cpu] of had) if (!now.has(key)) r.goneCpu += cpu; // a process that left takes the CPU it had used with it: the sum keeps it

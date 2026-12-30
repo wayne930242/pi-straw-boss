@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { boardHeavy, full, type Held, heavyDirOf, heavyLook, type HeavyRequest, openTable, stateReadings } from "../src/heavyslots.ts";
 import { linesView } from "../src/lineview.ts";
 import { parsePs, type Proc } from "../src/procs/table.ts";
-import { asleepTell, shownCommand } from "../src/server/heavyasleep.ts";
+import { asleepTell, programNames } from "../src/server/heavyasleep.ts";
 import { runHeavy } from "../src/server/heavycli.ts";
 import { createSlotUse, readSlotUse, usageFileOf } from "../src/server/slotuse.ts";
 import { lockDirOf } from "../src/server/trainlock.ts";
@@ -22,7 +24,7 @@ const ME = process.pid, OTHER = process.ppid; // the holders' processes: the tab
 function world(o: { slots?: number } = {}) {
 	const base = mkdtempSync(join(ROOT, "ha-"));
 	writeFileSync(join(base, "config.json"), JSON.stringify({ capacity: { heavySlots: o.slots ?? 1 } }));
-	const w = { base, t: T0, mono: 5_000_000, rows: [] as Proc[], marks: new Map<number, string>(), unread: false, told: [] as { to: string; text: string }[], deaf: new Set<string>(), held: [] as Held[] }, now = () => w.t;
+	const w = { base, t: T0, mono: 5_000_000, rows: [] as Proc[], marks: new Map<number, string>(), unread: false, told: [] as { to: string; text: string }[], asked: 0, deaf: new Set<string>(), held: [] as Held[] }, now = () => w.t;
 	cleanup.push(() => { for (const h of w.held) h.release(); rmSync(base, { recursive: true, force: true }); });
 	const dir = heavyDirOf(lockDirOf(base)), table = () => openTable({ dir, ...stateReadings(base, now), now, mono: () => w.mono });
 	const req = (name: string, over: Partial<HeavyRequest> = {}): HeavyRequest => ({ session: `s-${name}`, name, label: `web ${name}`, class: "test", tier: "normal", head: "npm test", pid: ME, ...over });
@@ -30,7 +32,7 @@ function world(o: { slots?: number } = {}) {
 	const ask = (name: string, over: Partial<HeavyRequest> = {}) => { const t = table().ticket(req(name, over)); try { const h = t.try().held; if (h) w.held.push(h); return h; } finally { t.leave(); } };
 	const tell = asleepTell({
 		tell: async (to, text) => (w.deaf.has(to) ? false : (w.told.push({ to, text }), true)),
-		procs: async () => w.rows.map((p) => ({ pid: p.pid, ppid: p.ppid, rssKb: 1024, comm: p.comm, args: `${p.comm} vitest.mjs --token=hunter2hunter2` })), exes: async (rows) => new Map(rows.map((p) => [p.pid, p.comm])),
+		names: async (tree) => (w.asked++, new Map(tree.map((p) => [p.pid, basename(p.comm.split(" ")[0]!)]))),
 	});
 	const server = () => createSlotUse({ file: usageFileOf(base), now, mono: () => w.mono, every: 30_000, holders: () => table().look().holders, still: () => false, log: () => {}, look: () => heavyLook(base, w.t), tell });
 	let use = server();
@@ -180,9 +182,9 @@ test("a missing, stale or unreadable measurement lends nothing", async () => {
 	assert.deepEqual([lent(), ask("next")], [0, undefined], "no file");
 });
 
-test("its session and its main hear of it once in a hold, while others wait, with its processes and its command and no secret; sb ends nothing", async () => {
+test("its session and its main hear of it once in a hold, while others wait, with its program and its processes; sb ends nothing", async () => {
 	const { w, table, ask, pass, step, restart } = world();
-	ask("hung", { hears: ["s-hung", "s-main"], head: "API_TOKEN=abcdef123456 npx vitest run --reporter dot" });
+	ask("hung", { hears: ["s-hung", "s-main"], matched: "vitest" });
 	w.rows = tree();
 	await step(10_000);
 	await pass(12);
@@ -194,10 +196,9 @@ test("its session and its main hear of it once in a hold, while others wait, wit
 	assert.deepEqual(w.told.map((x) => x.to), ["s-hung", "s-main"]);
 	const text = w.told[0]!.text;
 	assert.match(text, /^capacity heavy-asleep · web hung \(hung\) has used no CPU for 12 min while it holds heavy slot 1 and others need one\. Its slot is lent/);
-	assert.match(text, /npx vitest run --reporter dot/);
-	assert.match(text, new RegExp(`- pid 201 · sh · 0 s CPU\\n  - pid 202 · node vitest\\.mjs · 3 s CPU\\n    - pid 203 · node vitest\\.mjs`));
+	assert.match(text, /\nProgram: vitest\n/);
+	assert.match(text, new RegExp(`- pid 201 · sh · 0 s CPU\\n  - pid 202 · node · 3 s CPU\\n    - pid 203 · node`));
 	assert.match(text, new RegExp(`held by pid ${ME}`));
-	assert.doesNotMatch(text, /abcdef123456|hunter2/);
 	assert.match(text, /sb ends nothing/);
 	await pass(3, () => look());
 	restart();
@@ -209,31 +210,84 @@ test("its session and its main hear of it once in a hold, while others wait, wit
 	waits.leave();
 });
 
-test("the command it shows has no value of a variable, of a flag with a secret's name, or of a header, also where the table cut it", () => {
-	const shown: Record<string, string> = {
-		"API_TOKEN=abc123 DB='a b' npx vitest run --reporter=dot src/a.test.ts": "API_TOKEN=… DB=… npx vitest run --reporter=dot src/a.test.ts",
-		"npm test -- --password hunter2 --api-key=k1 -u me:pw": "npm test -- --password … --… -u …",
-		'export PGPASSWORD="two words': "export PGPASSWORD=…",
-		"curl -H 'Authorization: Basic dXNlcg==' x && npm test": "curl -H 'Authorization: …' x && npm test",
-		"psql postgres://me:pw@db/x; make test": "psql …; make test",
-		"node --test tests/keys.test.ts": "node --test tests/keys.test.ts",
-	};
-	for (const [raw, want] of Object.entries(shown)) assert.equal(shownCommand(raw), want);
-});
-
 test("who was not reached is tried again, who was is not told twice; a holder of an older sb names its session alone", async () => {
-	const { w, ask, pass, step } = world();
+	const { w, table, ask, pass, step } = world();
 	ask("hung", { hears: ["s-hung", "s-main"] });
-	ask("tower", { bypass: "tower" }); // two on one slot: somebody runs beside it
+	ask("tower", { bypass: "tower" }); // two on one slot, both asleep
+	ask("boss", { bypass: "boss", pid: OTHER });
+	ask("boss2", { bypass: "boss", pid: OTHER });
+	const waits = table().ticket({ session: "s-next", name: "next", label: "web next", class: "test", tier: "normal", head: "x", pid: ME });
+	waits.try();
 	w.deaf.add("s-main");
 	w.rows = tree();
 	await step(10_000);
-	await pass(12);
+	await pass(12, () => void waits.try());
 	const of = (name: string) => w.told.filter((x) => x.text.includes(`web ${name} `)).map((x) => x.to);
 	assert.deepEqual(of("hung"), ["s-hung"]);
 	w.deaf.clear();
-	await pass(2);
+	await pass(3, () => void waits.try());
 	assert.deepEqual([of("hung"), of("tower")], [["s-hung", "s-main"], ["s-tower"]]);
+	waits.leave();
+});
+
+test("the notice carries no command line, whatever form a secret has in it", async () => {
+	const { w, table, ask, pass, step } = world();
+	const heads = ["bash -c 'DB_PASSWORD=hunter2 npm test'", 'env "PGPASSWORD=hunter2" npm test', 'docker build --build-arg "NPM_TOKEN=hunter2" .', "npm test --user me:hunter2", "mysql -phunter2 x && npm test", "sshpass -p hunter2 npm test", "echo hunter2 | docker login && npm test"];
+	for (const [i, head] of heads.entries()) ask(`h${i}`, { gate: true, matched: "npm test", head, bypass: "tower" }); // gates: none is lent, so the one below waits on
+	w.rows = [P(ME, 1), P(201, ME, { comm: "npm test --token hunter2" })];
+	const waits = table().ticket({ session: "s-next", name: "next", label: "web next", class: "test", tier: "normal", head: "x", pid: ME });
+	await step(10_000);
+	await pass(11, () => void waits.try());
+	assert.equal(w.told.length, heads.length);
+	for (const { text } of w.told) assert.deepEqual([/hunter2|Command/.test(text), /\nProgram: npm test\n/.test(text)], [false, true], text);
+	waits.leave();
+});
+
+test("a process is named by its program's file, not by what it calls itself", { skip: process.platform === "win32" }, async () => {
+	const kid = spawn(process.execPath, ["-e", "process.title = 'hunter2 --x'; console.log('set'); setInterval(() => {}, 1000)", "hunter2"], { stdio: ["ignore", "pipe", "ignore"] });
+	cleanup.push(() => void kid.kill("SIGKILL"));
+	await once(kid.stdout, "data");
+	assert.deepEqual([...(await programNames([P(kid.pid!, ME, { uid: process.getuid!() })]))], [[kid.pid, basename(process.execPath)]]);
+});
+
+test("nobody waits any more: the next one runs on the lent slot, and no word goes out", async () => {
+	const { w, ask, pass, step } = world();
+	ask("hung");
+	w.rows = tree();
+	await step(10_000);
+	await pass(12);
+	assert.ok(ask("next", { pid: OTHER }));
+	await pass(3);
+	assert.deepEqual(w.told, []);
+});
+
+test("a session that cannot be reached is tried less and less often, and still hears", async () => {
+	const { w, table, ask, pass, step } = world();
+	ask("gate", { gate: true });
+	const waits = table().ticket({ session: "s-next", name: "next", label: "web next", class: "test", tier: "normal", head: "x", pid: ME });
+	w.deaf.add("s-gate");
+	w.rows = tree();
+	await step(10_000);
+	await pass(130, () => void waits.try());
+	assert.ok(w.asked >= 6 && w.asked <= 9, `${w.asked} tries in two hours`);
+	w.deaf.clear();
+	await pass(31, () => void waits.try());
+	assert.deepEqual(w.told.map((x) => x.to), ["s-gate"]);
+	waits.leave();
+});
+
+test("a program that works through a process outside the tree is never called asleep", async () => {
+	for (const comm of ["docker", "/Applications/OrbStack.app/Contents/MacOS/xbin/docker", "/opt/jdk/bin/java", "/usr/local/share/dotnet/dotnet"]) {
+		const { w, ask, pass, step, asleep } = world();
+		ask("build");
+		w.rows = [P(ME, 1), P(201, ME, { comm: "/bin/sh" }), P(202, 201, { comm, cpu: 1 })];
+		await step(10_000);
+		await pass(25);
+		assert.deepEqual([asleep(), ask("next")], [[], undefined], comm);
+		w.rows = tree(); // it ended, and what came after it hangs
+		await pass(11);
+		assert.ok(ask("next"), "counted from its end");
+	}
 });
 
 test("a train gate's slot is not lent, and its sleep is told all the same", async () => {
@@ -293,7 +347,7 @@ test("a turn's program that runs on the slot of a sleeper is its one borrower", 
 	assert.ok(x.table().borrow(x.table().look().holders[0]!), "taken over");
 });
 
-test("the process table says which processes run or wait for a CPU", () => {
+test("the process table says which processes run or wait for the machine", () => {
 	const row = (stat: string) => parsePs(`  202   201   200   501 ${stat}   123456 Wed Dec 30 10:00:00 2026    0:12.50 /usr/local/bin/node`)[0]!.running;
-	assert.deepEqual([row("R+"), row("Rs"), row("S+"), row("Z")], [true, true, undefined, undefined]);
+	assert.deepEqual(["R+", "Rs", "U", "Us+", "D", "Ds", "S+", "I", "T", "Z"].map(row), [true, true, true, true, true, true, undefined, undefined, undefined, undefined], "U on macOS and D on Linux: it waits for the disk or for memory");
 });
