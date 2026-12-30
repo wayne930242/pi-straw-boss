@@ -36,6 +36,8 @@ test("page undo restores the replaced preference just like the command", async (
 		later(); await m.says(quote); await m.rule({ action: "add", kind: "preference", quote, means: quote, ...(quote === "改用中文" ? { replaces: "R2" } : {}) });
 	}
 	await post("R3/undo", { rev: 1 }); assert.equal(w.rule("R2").ended, undefined);
+	assert.equal((await post("R3/restore", { rev: w.rule("R3").rev })).status, 200);
+	assert.deepEqual([w.rule("R3").ended, w.rule("R2").ended?.why, w.rule("R2").replacedBy], [undefined, "replaced", "R3"], "RK-F005: one of the two holds, not both");
 });
 test("removing a date starts seven open-ended days", async () => {
 	await told(); await post("R1/edit", { rev: 1, end: { at: w.now + 20 * 86_400_000 } });

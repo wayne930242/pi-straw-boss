@@ -81,7 +81,7 @@ export interface Entry {
 	rule?: RuleAsk;
 }
 /** The rule a card asks about, and the part its third option lets through, as code and in his words. */
-export interface RuleAsk { id: string; review?: { rev: number; until: number }; scope?: import("../rules/record.ts").Scope; text?: string }
+export interface RuleAsk { id: string; review?: { standing: number; until: number }; scope?: import("../rules/record.ts").Scope; text?: string }
 /** What a run asks of the boss: to keep a standing instruction or a decision (`add`, `text`), or to retire one (`retire`, `target` and the entry's `text` as it was). `event` and `cites`: the boss message it came from, shown to the boss as context. */
 export interface Proposal { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; run: string; event?: string; cites?: string; at: string }
 export interface Memory { v: 1; rev: number; next: { S: number; D: number; W: number; P: number }; entries: Entry[]; proposals: Proposal[] }

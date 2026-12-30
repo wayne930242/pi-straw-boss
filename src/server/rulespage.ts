@@ -137,6 +137,9 @@ export function createRulesPage(d: RulesPageDeps) {
 					if (clash) return { reply: { status: 409, body: { error: "clash", clash: clash.id } } };
 					// Older words of his do not end it again: his press here is the newest word on it.
 					r.past = [...(r.past ?? []), { ...r.ended!, back: now }];
+					// Its undo brought back what it had replaced: only one of the two holds.
+					const old = r.ended!.why === "undone" ? known(f).find((x) => x.id === r.replaces && x.effect === "note" && inForce(x, now)) : undefined;
+					if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: r.id, changed: { at: now, how } satisfies Change, ended: { at: now, why: "replaced", said: { via: "own", at: now, session: "", name: "", quote: "" } } satisfies Rule["ended"] });
 					delete r.ended;
 					return { rule: next({ again: now }) };
 				}

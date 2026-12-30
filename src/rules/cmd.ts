@@ -18,5 +18,5 @@ export async function runRuleCommand(args: string, d: { stateDir: string; lang: 
 	const reply = await d.ask?.({ cmd: "rule", op: undo ? "own-undo" : "own-lift", session: d.session, name: d.name, args: { id } }, { start: "auto" });
 	if (!reply?.ok) return d.tell(w.failed(String(reply?.error ?? "no server")), "error");
 	const rule = reply.rule as Rule;
-	d.tell(typeof reply.clash === "string" ? w.clash(rule, reply.clash) : reply.restored ? w.restored(rule) : reply.already ? w.already(rule) : undo ? w.undone(rule) : w.lifted(rule));
+	d.tell(typeof reply.clash === "string" ? w.clash(rule, reply.clash) : reply.restored ? w.restored(rule) : reply.already ? w.already(rule) : undo ? w.undone(rule, reply.back as string | undefined) : w.lifted(rule));
 }

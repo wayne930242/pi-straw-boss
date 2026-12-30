@@ -9,7 +9,7 @@ import { quoted } from "../quoted.ts";
 import { readRecords } from "../roles.ts";
 import { rotatedFrom } from "../rotationmarks.ts";
 import { cancels, concerns, liftOf, shares } from "../rules/lift.ts";
-import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, scopeKey, stamp, understood } from "../rules/record.ts";
+import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, scopeKey, stamp, standingOf, understood } from "../rules/record.ts";
 import { mask, readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
 import { askCard, closeCards, KEEP, LIFT, OPEN } from "./rulecard.ts";
@@ -17,6 +17,7 @@ import type { Slot } from "./record.ts";
 import { Refused as CardRefused, type RuleAsk } from "./towermemory.ts";
 import type { Reply, Request } from "./socket.ts";
 import { ensureDir, writeDurableText } from "./towerstore.ts";
+import { readAuto } from "../autostate.ts";
 import { randomBytes } from "node:crypto";
 
 // The one writer of rules.json (docs/specs/2026-12-29-rules.md): the control-socket command `rule`. An agent's add and lift count only on words a witness saw the boss say (src/rules/said.ts, and the question cards
@@ -144,11 +145,11 @@ function endOf(v: unknown, now: number): Rule["end"] {
 	if (v === undefined || v === "lift") return {};
 	if (typeof v === "string" && v.startsWith("event:")) return { event: clean(text(v.slice(6), "event", 80), 80) };
 	const at = typeof v === "string" ? Date.parse(/^\d{4}-\d\d-\d\d$/.test(v) ? `${v}T23:59:59` : v) : Number.NaN;
-	return !Number.isFinite(at) ? no("until is a day or time: 2026-12-31 or 2026-12-31T18:00") : at <= now ? no("until is in the past") : { at };
+	return !Number.isFinite(at) ? no("until takes a day or time (2026-12-31, 2026-12-31T18:00), event:description or lift") : at <= now ? no("until is in the past") : { at };
 }
 
 export interface RuleOps { slot: Slot; now(): number }
-type Done = { rule: Rule; /** Noted, and still refused with these words. */ refused?: string; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
+type Done = { rule: Rule; /** Noted, and still refused with these words. */ refused?: string; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** What the entry he took back had replaced: in force again. */ back?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
 /** The records this sb understands; the others stay as they are in the file. */
 const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 /** Another stop in force on one of these acts whose scope can meet this one; `after`: recorded since then. */
@@ -180,7 +181,7 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	if (kind === "rule" && !q.until) no("Give until: a date, event:description or lift (open until he lifts it)");
 	const acts = Array.isArray(q.acts) && q.acts.length ? [...new Set(q.acts as unknown[])].map((a) => ((ACTS as readonly unknown[]).includes(a) ? (a as string) : no(`acts takes ${ACTS.join(", ")}; anything else is a rule without acts, which sb only tells the sessions`))).sort() : undefined;
 	if (acts && kind === "preference") no("a preference stops nothing: leave acts out");
-	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), except = exceptOf(q.exceptions), end = endOf(q.until, now);
+	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), except = exceptOf(q.exceptions), end = endOf(kind === "preference" && q.until === "" ? undefined : q.until, now);
 	if ([quote, means, end.event ?? "", ...(except ?? []).map((e) => e.text)].some((t) => mask(t) !== t)) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
 	const rows = wordsOf(o.slot, by.session, now), row = witness(rows, quote);
 	return changeRules(o.slot.stateDir, (f) => {
@@ -192,6 +193,7 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		if (gone) no(`He deleted ${gone.id}, which had ended after these words, at ${stamp(gone.at)}. A new rule needs new words of his.`);
 		const beside = named?.effect === "stop" ? named : undefined, old = beside ? undefined : named; // a ban ends by his own act alone, never by a record of an agent
 		if (named && !inForce(named, now)) no(`${named.id} is not in force: leave replaces out`);
+		if (old && kind === "preference" && !light(old)) no(`${old.id} is a rule, and no preference ends a rule. Leave replaces out, or call ${askCall(old)}: sb asks him.`);
 		if (old && (light(old) ? !later(old, row) : row.at <= Math.max(old.said.at, old.again ?? 0, old.past?.at(-1)?.back ?? 0) || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
 		const edited = acts && known(f).find((r) => r.effect === "stop" && r.edited?.some((x) => x.at >= row.at && meets(x, { acts, scope })));
 		if (edited) no(`He changed what ${edited.id} covers himself after these words. ${ruleLine(edited)} A wider one needs new words of his.`);
@@ -231,8 +233,9 @@ function lift(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		if (light(r)) {
 			const quote = text(q.quote, "quote", WORDS_MAX), row = witness(rows.filter((x) => later(r, x)), quote);
 			if (mask(quote) !== quote) no("A preference never carries a secret");
+			const back = q.action === "withdraw" ? undoReplacement(f, r, now, { at: now, how: "said", by: by.name }) : undefined;
 			if (q.action === "withdraw") eraseRule(f, r, now);
-			return { rule: Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: "said", words: quote, by: by.name } satisfies Change, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote } } satisfies Rule["ended"] }) };
+			return { ...back, rule: Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: "said", words: quote, by: by.name } satisfies Change, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote } } satisfies Rule["ended"] }) };
 		}
 		const others = known(f).filter((x) => x !== r && inForce(x, now)), after = Math.max(r.said.at, r.again ?? 0, r.past?.at(-1)?.back ?? 0, r.opened?.at(-1)?.at ?? 0);
 		const [hit] = rows.filter((x) => x.via === "typed" && x.at > after).flatMap((row) => ((l) => (l ? [{ row, ...l }] : []))(liftOf(r, others, row.text)));
@@ -251,15 +254,17 @@ function ask(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, spoke: (since) => saidSince(o.slot, since).some((x) => x.via === "typed" && (cancels(r, r.acts ?? [], x.text) || concerns(r, x.text) || liftOf(r, [], x.text))), ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
 }
 const WEEK = 7 * 86_400_000;
-const due = (r: Rule, now: number) => r.kind === "rule" && inForce(r, now) && r.end.at === undefined && !r.end.event && r.review?.asked !== r.rev && now - Math.max(r.since, r.review?.kept ?? 0, r.past?.at(-1)?.back ?? 0) >= WEEK;
+const due = (r: Rule, now: number) => r.kind === "rule" && inForce(r, now) && r.end.at === undefined && !r.end.event && r.review?.asked !== standingOf(r) && now - Math.max(standingOf(r), r.since, r.review?.kept ?? 0, r.past?.at(-1)?.back ?? 0) >= WEEK;
 /** Only the primary server schedules. Remember delivery across restarts and after a card lapses. */
 export function reviewOpenRules(slot: Slot, now: number, lang: "en" | "zh-TW"): void {
 	if (!readRules(slot.stateDir).file.rules.some((r) => due(r, now))) return;
+	const auto = readAuto(slot.stateDir);
+	if (auto.kind === "ok" && auto.state.on) return; // a card parked while he is away lapses in a day, and he would never see it
 	const failure = changeRules(slot.stateDir, (file) => {
 		for (const r of known(file)) if (due(r, now)) {
 			try {
-				const card = askCard(slot, { rule: r, lang, now, review: { rev: r.rev, until: now + WEEK } });
-				if (!card.other) r.review = { asked: r.rev };
+				const card = askCard(slot, { rule: r, lang, now, review: { standing: standingOf(r), until: now + WEEK } });
+				if (!card.other) r.review = { asked: standingOf(r) };
 			} catch (error) { return error; } // Commit earlier deliveries even if the queue filled up.
 		}
 	});
@@ -269,7 +274,7 @@ export function reviewOpenRules(slot: Slot, now: number, lang: "en" | "zh-TW"): 
 export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: RuleAsk, option: number, via: string, by: string | undefined, row: string): void {
 	changeRules(slot.stateDir, (f) => {
 		const r = known(f).find((x) => x.id === asked.id);
-		if (asked.review && (!r || !inForce(r, now) || asked.review.rev !== r.rev || r.kind !== "rule" || r.end.at !== undefined || r.end.event)) throw new CardRefused(`${asked.id} changed; read the current rule before choosing`);
+		if (asked.review && (!r || !inForce(r, now) || asked.review.standing !== standingOf(r) || r.kind !== "rule" || r.end.at !== undefined || r.end.event)) throw new CardRefused(`${asked.id} changed; read the current rule before choosing`);
 		if (!r || !inForce(r, now)) return;
 		if (option === KEEP) { r.again = now; r.review = { kept: now }; return; }
 		Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: via === "phone" ? "phone" : via === "gui" ? "page" : "command" } satisfies Change });
@@ -298,9 +303,12 @@ function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		return { rule: r };
 	});
 }
-export function undoReplacement(f: RulesFile, r: Rule, now: number, changed: Change): void {
-	const old = known(f).find((x) => x.id === r.replaces && x.replacedBy === r.id && light(x) && x.ended?.why === "replaced" && !expired(x, now));
-	if (old) { delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed; }
+/** Brings back what `r` replaced, and says which entry that is. */
+export function undoReplacement(f: RulesFile, r: Rule, now: number, changed: Change): { back?: string } {
+	const old = known(f).find((x) => x.id === r.replaces && x.replacedBy === r.id && x.ended?.why === "replaced" && !expired(x, now));
+	if (!old) return {};
+	delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed;
+	return { back: old.id };
 }
 /** `/boss rule lift` and `undo`: the act itself is his. Undo takes back the last thing an agent recorded: a rule he never stated, whose uses then count for nothing, or a lift, after which the rule stands as before. */
 function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
@@ -327,11 +335,12 @@ function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
 			return { rule: Object.assign(r, { rev: r.rev + 1, changed, acts, again: now }), restored: true };
 		}
 		if (r.ended || (act === "lift" && expired(r, now))) return { rule: r, already: true };
+		let back = {};
 		if (act === "undo") {
 			delete r.uses;
-			undoReplacement(f, r, now, changed);
+			back = undoReplacement(f, r, now, changed);
 		}
-		return { rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: act === "undo" ? "undone" : "lifted", by: by.name, said: { via: "own", at: now, session: by.session, name: by.name, quote: `/boss rule ${act} ${r.id}` } } satisfies Rule["ended"] }) };
+		return { ...back, rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: act === "undo" ? "undone" : "lifted", by: by.name, said: { via: "own", at: now, session: by.session, name: by.name, quote: `/boss rule ${act} ${r.id}` } } satisfies Rule["ended"] }) };
 	});
 }
 
@@ -342,7 +351,7 @@ export function ruleReply(o: RuleOps, request: Request): Reply | undefined {
 	if (!session) return { ok: false, error: "rule needs the session" };
 	const by = { session, name: clean(request.name, 80) || session.slice(0, 8) }, q = isObject(request.args) ? request.args : {};
 	/** A card about a rule that ended asks nothing any more. */
-	const done = (d: Done): Reply => { const over = d.rule.ended ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); return { ok: true, ...d }; };
+	const done = (d: Done): Reply => { const over = d.rule.ended || (d.opened && d.rule.review) ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); return { ok: true, ...d }; };
 	try {
 		switch (request.op) {
 			case "add": return done(((d) => (d.refused ? no(d.refused) : d))(add(o, q, by)));

@@ -28,7 +28,7 @@ export interface Rule {
 	means: string;
 	acts?: string[]; scope: Scope; except?: Exception[];
 	since: number; end: { at?: number; event?: string };
-	/** Revision asked about, or when he last chose Keep on the weekly card. */
+	/** The standing (`standingOf`) asked about, or when he last chose Keep on the weekly card. */
 	review?: { asked?: number; kept?: number };
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
@@ -54,6 +54,8 @@ export interface Gone { at: number; id: string; kind: Rule["kind"]; row?: string
 /** `seen`: the rev his page last showed him. `gone`: what he deleted within two days, without a word of it, so the same old words make no new rule. */
 export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[]; seen?: number; gone?: Gone[] }
 
+/** When what he reads about the rule last changed. `rev` also counts a used exception, which changes no word of it. */
+export const standingOf = (r: Rule): number => r.changed?.at ?? r.since;
 export const rulesFile = (stateDir: string) => join(stateDir, "rules.json");
 export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
 type Json = Record<string, unknown>;

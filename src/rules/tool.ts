@@ -9,7 +9,7 @@ import { ruleWords } from "./words.ts";
 // `boss_rule` (docs/specs/2026-12-29-rules.md, The tool): a main or a tower records what the boss ruled, and what he ended. The server checks his words against the witness (src/server/ruleops.ts).
 
 export const RULE_TOOL = "boss_rule";
-export const RULE_DESCRIPTION = "System change: todo/ticket. Temporary: rule (until required; acts stop). Personal: preference. Lasting team practice: project file. add: kind, scope, quote his words, means ≤80. Preference: lift or add with replaces on later quote; withdraw your mistake. Rule: lift or ask by id. except: exception n, for, why.";
+export const RULE_DESCRIPTION = "He states one: add at once. Temporary: rule (until; acts stop). Personal: preference. Team practice: project file. System change: ticket. add: kind, scope, quote, means in his language ≤80. Preference: lift/replaces on later quote; withdraw your mistake. Rule: lift/ask by id (scope: part). except: exception, for, why.";
 const list = (items: TSchema = Type.String()) => Type.Optional(Type.Array(items));
 const one = () => Type.Optional(Type.String());
 export const ruleParameters = () => Type.Object({
@@ -50,9 +50,9 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 				if (!d.ask) throw new Error("No sb server answers this session: nothing was recorded");
 				const got = await d.ask({ cmd: "rule", op: action, session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), args: action === "ask" ? { ...args, workspace: s.at?.workspaceId, role: role(), lang: localeOf(cfg.env, guiDir) } : args }, { start: "auto" });
 				if (!got.ok) throw new Error(`Nothing was recorded: ${String(got.error ?? "the sb server gave no answer")}`);
-				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means };
+				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means }, back = got.back as string | undefined;
 				if (got.already) return reply(`${r.id} had ended already (${r.ended ? `${r.ended.why} at ${stamp(r.ended.at)} by ${r.ended.by ?? "the boss"}` : `expired at ${stamp(r.end.at!)}`}): it stops nothing now.`, details);
-				if (action === "withdraw") return tell(w.withdrawn(r)), reply(`Withdrew ${r.id} and erased its words.`, { id: r.id });
+				if (action === "withdraw") return tell(w.withdrawn(r, back)), reply(`Withdrew ${r.id} and erased its words.${back ? ` ${back} is in force again.` : ""}`, { id: r.id });
 				if (got.again) return reply(`${r.id} says this already: ${ruleLine(r)} That he said it again is noted.`, details);
 				if (action === "ask") {
 					const at = got.card as { workspace: string; id: string; other?: true };
