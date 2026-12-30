@@ -16,11 +16,11 @@ export const ARM_MESSAGE = "straw-boss-arm", ARM_IDLE_MS = 2 * 3600_000;
 /** The idle clock of one main: when its last turn settled, and whether this idle period had its wake (or the boss's no). */
 export function idleClock(now: () => number, idleMs: number) {
 	let since: number | undefined = now(), ended: number | undefined, busy = false, nudged: boolean | "early" = false, nudgeTurn = false;
-	let before: { since?: number; ended?: number; nudged: boolean | 'early' } | undefined, capacity = false;
+	let before: typeof nudged | undefined, capacity = false;
 	return {
 		/** A turn starts: one the wake did not start is new work, and opens a new idle period. */
 		start() {
-			before = { since, ended, nudged }; capacity = false;
+			before = nudged; capacity = false;
 			busy = true;
 			if (nudgeTurn) nudgeTurn = false;
 			else nudged = false;
@@ -28,8 +28,8 @@ export function idleClock(now: () => number, idleMs: number) {
 		/** The turn and its follow-ups ended: idle from now. */
 		settle() {
 			busy = false;
-			if (capacity && before) ({ since, ended, nudged } = before);
-			else ended = since = now();
+			if (capacity && before !== undefined) nudged = before;
+			ended = since = now();
 			before = undefined;
 		},
 		input(notice: boolean) { if (!notice) before = undefined; else capacity = true; },

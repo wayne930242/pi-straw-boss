@@ -17,7 +17,9 @@ const LOOP_EARLY = 5 * 60_000;
 export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
 export interface Check { command: string; cwd: string; minutes: number }
 export interface BossWait { need: string; next: number; card?: string; round?: string; owner?: string; sent?: number }
+export type ParkPlace = { id: string; line: string } | { id: string; launch: string; needs?: number[] };
 export interface Parked {
+	/** Queue identities at publication, before the session's capacity file goes. */ places?: ParkPlace[];
 	boss?: BossWait;
 	/** sb closed the idle tab without the main asking. */ auto?: true;
 	/** He closed the tab or ended pi himself while every todo waited (server/handclose.ts). */ byHim?: true;
@@ -176,7 +178,7 @@ function unanswered(branch: readonly unknown[], automatic: boolean) {
 	return false;
 }
 /** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does; todos that only block each other wait for nothing. */
-export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits, queue?: { place?: string; todos: ReadonlySet<number | string> }) {
+export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits, queue?: { place?: string; places?: ParkPlace[]; todos: ReadonlySet<number | string> }) {
 	const place = queue?.place;
 	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted'), ids = new Set(open.map(t => t.id));
 	const links = new Set<string>(), keep: string[] = [], unclear: number[] = [], ready: number[] = [];
@@ -198,9 +200,10 @@ export function waiting(tasks: readonly Row[], now: number, checked = false, bos
 		if (loop !== undefined) ends(loop - LOOP_EARLY, t);
 	}
 	if (loops?.next !== undefined) ends(loops.next - LOOP_EARLY); // a loop no todo names still has to fire
+	const places = queue?.places;
 	const missing = [ready.length ? `Work ready or due: ${ready.map(id => `#${id}`).join(', ')}. Do it first; if waiting, set waitsOn.` : '', keep.length ? `unclear wait: ${keep.join('; ')}. ${toWrite(open.filter(t => unclear.includes(t.id)))}` : ''].filter(Boolean);
 	const refusal = missing.length ? `Stay open: ${missing.join(' ')} ${baton}` : !open.length && !boss && !place && !loops?.dated.length ? `No waiting-only list: add a waiting todo. ${baton}` : earliest <= now + HOUR ? 'Stay open: a wait or a loop ends within one hour.' : undefined;
-	return { open, first, keep, unclear, ready, earliest, place, loops: loops?.dated ?? [], refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
+	return { open, first, keep, unclear, ready, earliest, place, places, loops: loops?.dated ?? [], refusal, links: [...links], tickets: [...new Set(open.flatMap(ticketsOf))] };
 }
 const baton = 'Prefer a resource line or launch queue, then waitsOn pointing to preceding work (todo:, car:, train:, ticket:, item:, release:, wait:). Only for a fixed hour or no trackable end: timer with until or your time loop (loop:<uuid> in LoopList); say why no baton fits.';
 /** What to write so that sb can follow the waits: the one missing field where that is certain, else the ways a wait can be written. */
@@ -220,7 +223,9 @@ function toWrite(rows: readonly Row[]) {
 }
 /** The board's words for a pause nobody worded: the todo that ends it first, and how many more wait. */
 export const waitName = ({ open, first }: ReturnType<typeof waiting>) => `${first?.subject.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Waiting'}${open.length > 1 ? ` (+${open.length - 1})` : ''}`;
-export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();
+/** A downgraded server knows deadlines but not queue wakes. */
+const limit = (list: ReturnType<typeof waiting>, now: number, other: boolean) => list.place && !other && !Number.isFinite(list.earliest) ? now + DAY : now + 30 * DAY;
+export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, limit(list, now, !!list.links.length))).toISOString();
 export function reminder(list: ReturnType<typeof waiting>, now: number, early = false): string | undefined {
 	if (!list.open.length && !list.place && !list.loops.length || list.earliest <= now + HOUR && !list.ready.length && !list.keep.length) return;
 	return `${early ? '' : 'sb: idle 30 minutes. '}${list.place ? `Your ${list.place} place survives parking. ` : ''}${list.refusal ?? baton} Finish ready work first. Fill missing waits, then park with boss_wrap {summary:"what to watch"}. Keep the todos. Stay open for direct replies or another real reason.`;
@@ -257,7 +262,7 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 	if (!object(input)) throw new Error('park takes {until?, why?, watch?}');
 	const told = list.open.length > 0 || !!list.place || !!list.loops.length, why = input.why ?? (phrase(summary, WHY_MAX) || (list.open.length ? waitName(list) : list.place ?? list.loops[0]?.what));
 	if (typeof why !== 'string' || !why.trim() || why.length > WHY_MAX || /[\r\n]/.test(why)) throw new Error(`park needs why (one line of 1–${WHY_MAX} characters)`);
-	const until = untilOf(input.until === undefined && told ? deadline(list, now) : input.until);
+	const until = input.until === undefined && told ? now + 30 * DAY : untilOf(input.until);
 	if (!until || until > now + 30 * DAY || until <= now + HOUR) throw new Error('park.until must be an ISO time more than one hour and at most 30 days ahead');
 	const links = new Set(list.links), watch = input.watch;
 	let check: Check | undefined;
@@ -270,14 +275,15 @@ export function parkRequest(input: unknown, list: ReturnType<typeof waiting>, no
 		check = checkOf(watch);
 		if (resolve(check.cwd) !== resolve(cwd)) throw new Error('the check must run in this session’s folder');
 	}
-	const b = delegation(input, now), end = Math.min(until, list.earliest);
+	const b = delegation(input, now), end = Math.min(until, list.earliest, limit(list, now, !!(links.size || b || check)));
 	if (b?.todo && !list.open.some(t => t.id === b.todo)) throw new Error('No such waiting todo');
 	const timeOnly = !links.size && !list.place && !b && !check;
 	if (timeOnly && !Number.isFinite(list.earliest)) throw new Error(`No wake condition. ${baton}`);
-	return { session, name, cwd, why: timeOnly ? clockReason(why.trim(), !!list.loops.length) : why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(list.loops.length && { loops: list.loops }), ...(check && { check, next: now }) };
+	return { session, name, cwd, ...(list.places?.length && { places: list.places }), why: timeOnly ? clockReason(why.trim(), !!list.loops.length) : why.trim(), until: end, ...(b && { boss: { need: b.need, next: object(input.boss) && input.boss.askAt !== undefined ? Math.min(b.next, Math.max(now, lastAsk(end))) : b.next, card: b.card } }), tickets: list.tickets, links: [...links], ...(list.loops.length && { loops: list.loops }), ...(check && { check, next: now }) };
 }
 export function validPark(p: unknown, at: number): p is Parked {
 	if (!object(p) || typeof p.session !== 'string' || !p.session || typeof p.name !== 'string' || typeof p.why !== 'string' || typeof p.until !== 'number' || p.until <= at || p.until > at + 30 * DAY) return false;
+	if (p.places !== undefined && (!Array.isArray(p.places) || !p.places.every(q => object(q) && typeof q.id === 'string' && ('launch' in q ? typeof q.launch === 'string' && (q.needs === undefined || Array.isArray(q.needs) && q.needs.every(Number.isSafeInteger)) : typeof q.line === 'string' && /^[a-z0-9-]{1,32}$/.test(q.line))))) return false;
 	if (p.boss !== undefined && (!object(p.boss) || typeof p.boss.need !== 'string' || typeof p.boss.next !== 'number')) return false;
 	if (p.cwd !== undefined && (typeof p.cwd !== 'string' || !isAbsolute(p.cwd))) return false;
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;

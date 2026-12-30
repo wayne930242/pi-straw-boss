@@ -4,6 +4,7 @@ import { changePark, loadRecord, parkedRoles, recordPath } from '../roles.ts';
 import type { ReviveRequest } from '../opener.ts';
 import { openCommand, recovery } from '../away.ts';
 import { deliverPark } from '../parkdelivery.ts';
+import { missingPlace } from '../queued.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
@@ -156,7 +157,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				const header = sessionHeader(file);
 				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
 				const now = d.now();
-				let wake = p.wake, unmet = false;
+				let wake = p.wake ?? (p.places && missingPlace(dir, session, p.places, now)), unmet = false;
 				const ends: string[] = [], advice = new Set<string>();
 				if (!wake && now >= p.until) { wake = 'The wake deadline arrived.'; ends.push('time'); advice.add(ADVICE.time); }
 				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';

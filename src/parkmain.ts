@@ -131,10 +131,11 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	// `self`: at session_shutdown pi-intercom has taken its id back, so `me()` is empty and the caller names the session.
 	const loops = (self = me()) => loopWaits(d.loopsDir, self, cfg.now());
-	const queue = (self = me()) => parkQueue(guiDir, self, s.file, cfg.now());
+	const queue = (self = me()) => parkQueue(guiDir, self, s.file, cfg.now(), false, () => ledgerOfBranch(s.branch()));
 	const list = (input?: unknown, self = me(), q?: ReturnType<typeof queue>) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops(self), q);
 	const requireQueue = (self: string) => {
 		const q = queue(self);
+		if (q.changing) throw new Error(`Stay open: could not confirm your place on ${q.changing} after publishing the park`);
 		if (q.busy) throw new Error('Stay open: a command, offer, launch grant or child needs this session');
 		return q;
 	};
@@ -156,16 +157,19 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
 	/** `alone`: sb parks this tab without the model (byItself), so only what held it back is worth a word; false when nothing did. */
-	const hint = async (c: ExtensionContext, alone: boolean, early = false) => {
+	const hint = async (c: ExtensionContext, mode: 'alone' | 'held' | 'early') => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
-		const waits = list(undefined, me(), queue()), text = waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now(), early) : reminder(waits, cfg.now(), early);
+		const waits = list(undefined, me(), queue()), early = mode === 'early';
+		if (mode === 'held') return waits.keep.length ? `unclear wait: ${waits.keep.join('; ')}.` : undefined;
+		if (!early && waits.open.length && !waits.ready.length && !waits.keep.length) return false;
+		if (!early && waits.ready.length && !waits.keep.length) return `Work ready or due: ${waits.ready.map(id => `#${id}`).join(', ')}.`;
+		const text = waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now(), early) : reminder(waits, cfg.now(), early);
 		if (early) return waits.ready.length || waits.keep.length ? text : undefined;
 		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{${waits.open.length ? '' : `until:"${deadline(waits, cfg.now())}",why:"what to watch",`}boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
 		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
 		if (!text || waits.refusal) return text && text + route;
 		const stay = (why: string) => `${why}. Stay open; do not ask again.${route}`;
-		if (alone && held !== undefined) return stay(held);
-		if (alone && !waits.place && !waits.loops.length) return false;
+		if (held !== undefined) return stay(held);
 		try { await check(c, {}, { unsent: true }); return text + route; }
 		catch (e) { return stay((e as Error).message); }
 	};

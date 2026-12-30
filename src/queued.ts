@@ -2,15 +2,17 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Background, label } from "./activity/facts.ts";
 import { placeWords, queueActivity, type QueuePlace } from "./activity/place.ts";
-import { capDir } from "./capacity.ts";
+import { capDir, capTasksOf } from "./capacity.ts";
+import { launchFacts } from './queue/launch.ts';
 import { isStarting, liveGrant, placeOf, queueDir, readTickets } from "./capqueue.ts";
 import type { HeavyWait } from "./heavy/waits.ts";
 import { heavyDirOf, openTable } from "./heavyslots.ts";
 import { able } from "./lineforecast.ts";
-import { type LineLook, lineNames, lineOf } from "./lines.ts";
+import { type Line, type LineLook, lineNames, lineOf } from "./lines.ts";
 import { artifacts } from "./netdata.ts";
 import { lineageOf } from "./pool/lineage.ts";
 import { lockDirOf } from "./server/trainlock.ts";
+import type { ParkPlace } from './waitparking.ts';
 export { placeWords, type QueuePlace } from "./activity/place.ts";
 
 // Whether a session waits in a queue of this computer (boss 2026-12-25 「等待排隊的 agent 現在會被當成 閒置，這是不對的判斷」, docs/specs/2026-11-28-stale-snooze.md "A session in a queue is not idle"): a resource line, the heavy
@@ -29,7 +31,7 @@ const lookAt = (stateDir: string, now: number): LineLook[] => {
 };
 
 /** Every place of this computer's queues, each session's nearest first. A queue whose files do not read shows nobody. */
-export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: string[]; todos: Set<string | number>; published: [string, string][]; closing?: boolean } } = {}): Queues {
+export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: ParkPlace[]; todos: Set<string | number>; published: [string, string][]; closing?: boolean; ledger?: () => unknown } } = {}): Queues {
 	const by = new Map<string, QueuePlace[]>(), add = (ids: readonly (string | undefined)[], p: QueuePlace) => { for (const id of new Set(ids)) if (id) by.set(id, [...(by.get(id) ?? []), p]); };
 	const quiet = (work: () => void) => { try { work(); } catch { /* it shows nobody: today's judgement stands */ } };
 	// A command's place stands under the session that entered it even after that one handed over; the server moves a joined one itself.
@@ -40,7 +42,7 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		for (const h of l.holders) if (h.entry && !h.gone && !h.lapsed) entry(h.entry, h.entry.state === "offered" ? "offered" : "running");
 		for (const w of l.waiters) if (!w.parted) {
 			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing)) {
-				o.park.places.push(`line ${l.line}`);
+				o.park.places.push({ id: w.entry.id, line: l.line });
 				if (w.parked) o.park.published.push([l.line, w.entry.id]);
 				if (w.entry.todo) o.park.todos.add(w.entry.todo);
 			}
@@ -54,10 +56,16 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		for (const h of holders) add([h.unit ?? h.session, h.session], { queue: "heavy", line: "heavy", at: "running", since: Date.parse(h.since) || now });
 	});
 	quiet(() => {
+		let facts: ReturnType<typeof launchFacts> | undefined;
 		const all = readTickets(queueDir(capDir(join(stateDir, "board"))), now), held = all.filter((t) => {
 			if (t.session !== o.park?.session) return !(liveGrant(t, now) && !t.granted?.untold);
 			if (isStarting(t, now) || liveGrant(t, now)) return true;
-			o.park.places.push(`launch ${t.name}`);
+			if (!facts && o.park.ledger && t.uid) {
+				const snapshot = o.park.ledger();
+				facts = launchFacts(snapshot, capTasksOf(snapshot), t.session);
+			}
+			const needs = facts?.launchTiers?.find(row => row.uid === t.uid && row.id === t.todo)?.needs;
+			o.park.places.push({ id: t.id, launch: t.name, ...(needs && { needs }) });
 			if (t.uid || t.todo) o.park.todos.add(t.uid ?? t.todo!);
 			return false;
 		}); // one that was granted and told is its main's to start
@@ -85,11 +93,28 @@ export function inQueue(stateDir: string, now: number): (ids: Iterable<string | 
 /** Whether a session waits in a queue, by itself or by a child it launched: what it asks of the files before it wakes itself as idle, or asks a child for its report. */
 export const waitsInQueue = (stateDir: string, session: string, file: string | undefined, now: number): boolean => inQueue(stateDir, now)([session, ...(file ? launched(file) : [])]);
 /** A joined place or a held launch travels with its own main. Commands, grants and children do not. */
-export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false) {
-	const places: string[] = [], todos = new Set<string | number>(), published: [string, string][] = [];
-	const q = readQueues(stateDir, now, undefined, { park: { session, places, todos, published, closing } });
-	const changing = published.some(([line, id]) => !lineOf(stateDir, line, process.env, () => now).parkedJoin(id));
-	return { place: places[0], todos, busy: changing || q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
+export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false, ledger?: () => unknown) {
+	const places: ParkPlace[] = [], todos = new Set<string | number>(), published: [string, string][] = [];
+	const q = readQueues(stateDir, now, undefined, { park: { session, places, todos, published, closing, ledger } });
+	const first = places[0], place = first && ('line' in first ? `line ${first.line}` : `launch ${first.launch}`);
+	const changing = published.find(([line, id]) => !lineOf(stateDir, line, process.env, () => now).parkedJoin(id));
+	return { place, places, todos, changing: changing?.[0], busy: !!changing || q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
+}
+
+/** Old queue writers may evict a dead pid without leaving the usual notice. */
+export function missingPlace(stateDir: string, session: string, places: ParkPlace[], now: number) {
+	const tickets = places.some(p => 'launch' in p) ? readTickets(queueDir(capDir(join(stateDir, 'board'))), now) : [];
+	const lines = new Map<string, ReturnType<Line['see']>>();
+	for (const p of places) {
+		if ('launch' in p) {
+			if (!tickets.some(t => t.session === session && t.id === p.id)) return `Your queued launch «${p.launch}» (${p.id}) disappeared. Check before queuing it again.`;
+		} else {
+			if (!lines.has(p.line)) lines.set(p.line, lineOf(stateDir, p.line, process.env, () => now).see());
+			const { look, over } = lines.get(p.line)!;
+			if (![...look.waiters, ...look.holders].some(w => w.entry?.id === p.id && w.entry.session === session) && !over.some(e => e.id === p.id && e.news))
+				return `Your place on ${p.line} (${p.id}) disappeared. Check the line before joining again.`;
+		}
+	}
 }
 /** The run ids of every child a session ever launched: a place names one only while the child is there. */
 const launched = (file: string) => { try { return readdirSync(join(artifacts(file), "subagent-activity")).map((name) => name.replace(/\.json$/, "")); } catch { return []; } };

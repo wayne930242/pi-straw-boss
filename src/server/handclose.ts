@@ -38,6 +38,8 @@ export function createHandClose(d: HandCloseDeps) {
 	let alive: ReadonlySet<string> = new Set();
 	/** What he closed and when, until it is put away or its list says no: Herdr and the broker can take a moment to drop a pi. */
 	const asked = new Map<string, number>(), running = new Set<Promise<unknown>>();
+	// For the next death notice only. Do not copy todo prose into the tower's prompt.
+	const missing = new Map<string, { joined: number; at: number; text: string }>();
 	const failed = (e: unknown) => d.log('hand-close-failed', { why: (e as Error).message.slice(0, 200) });
 	/** Puts it away when its list only waited `at` the moment he ended it; a time that passed since reopens it at once. `false`: it does not, and will not without a change; undefined: it still runs, or it could not be told now. */
 	async function away({ file, at: joined }: Main, at: number): Promise<boolean | undefined> {
@@ -53,11 +55,14 @@ export function createHandClose(d: HandCloseDeps) {
 			if (fileRefusal(file, { root: d.root, checkout: served.find(w => w.workspace === record.workspace)?.checkout }) || seatSessions(dir, 'leads').has(session) || commandRecord(dir).read().holder === session) return false;
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
-			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), loops = loopWaits(undefined, session, at), q = parkQueue(dir, session, file, at, true), list = waiting(found ?? [], at, false, undefined, loops, q);
+			const { found } = await readBackApart(file, s => s, LIST_BYTES), loops = loopWaits(undefined, session, at), q = parkQueue(dir, session, file, at, true, () => found), list = waiting(found?.tasks ?? [], at, false, undefined, loops, q);
 			// Still check shared waits, but a link confirmed open at quit may already have landed by this look.
 			const open = record.ended?.openLinks;
 			const unchecked = Array.isArray(open) ? list.links.filter(link => !open.includes(link)) : list.links;
 			if (list.keep.length || list.ready.length || !list.open.length && !q.place && !list.loops.length) {
+				const ids = (ns: number[]) => ns.map(n => `#${n}`).join(', ');
+				const text = [list.ready.length && `ready or due: ${ids(list.ready)}`, list.unclear.length && `unclear wait: ${ids(list.unclear)}`].filter(Boolean).join('; ');
+				missing.set(file, { joined, at: now, text: text || 'no wake condition' });
 				d.log('hand-close-no-wake', { session, why: list.refusal ?? 'No wake condition' });
 				return false;
 			}
@@ -65,7 +70,7 @@ export function createHandClose(d: HandCloseDeps) {
 			const why = list.open.length ? waitName(list) : q.place ?? 'Time loop';
 			parkRole(dir, file, record.pane, at, {
 				session, name: sessionNotes(file).name ?? cap?.line?.who ?? session.slice(0, 8), ...(header.cwd && { cwd: header.cwd }), why: list.links.length || q.place ? why : clockReason(why, !!list.loops.length), until: Math.max(Date.parse(deadline(list, at)), at + MIN),
-				links: list.links, tickets: list.tickets, ...(list.loops.length && { loops: list.loops }), ...(cap?.waits && { waits: cap.waits }), byHim: true,
+				links: list.links, tickets: list.tickets, ...(list.places?.length && { places: list.places }), ...(list.loops.length && { loops: list.loops }), ...(cap?.waits && { waits: cap.waits }), byHim: true,
 			});
 			d.log('main-put-away', { session, by: record.ended?.waits ? 'quit' : 'closed' });
 			return true;
@@ -100,7 +105,14 @@ export function createHandClose(d: HandCloseDeps) {
 				else if (r.ended?.waits && free(r)) try { if (await away(r, r.ended.at) === false) dropQuitWaits(d.stateDir, r.file, r.ended.at); } catch (e) { failed(e); }
 			}
 		},
-		looked(files: Iterable<string>) { alive = new Set(files); },
+		looked(files: Iterable<string>) {
+			alive = new Set(files);
+			for (const [file, note] of missing) if (alive.has(file) || d.now() - note.at > 60 * MIN) missing.delete(file);
+		},
+		note(file: string, joined: number) {
+			const note = missing.get(file);
+			return note?.joined === joined ? ` Not parked at hand close: ${note.text}.` : '';
+		},
 		async settled() { while (running.size) await Promise.all(running); },
 	};
 }

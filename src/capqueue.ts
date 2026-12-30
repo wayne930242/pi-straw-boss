@@ -125,9 +125,15 @@ export function createQueueWatch(dir: string, stateDir?: string) {
 			};
 			const released = reclaim(dir, (n, id, at) => { const t = readTicket(dir, n, id); return !!t && liveGrant(t, at); }), tickets = stored(dir);
 			// A parked owner is not missing. Keep the grant untold until its pi is back, even across a restart.
-			const parked = new Set(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed).map(r => r.park.session) : []);
+			const parked = new Map(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed).map(r => [r.park.session, r.park] as const) : []);
 			for (const s of [...missing.keys()]) if (o.live.has(s) || parked.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
 			for (const t of tickets) {
+				// The park carries the last ledger reading. Keep ticket writes with the grant writer.
+				const place = parked.get(t.session)?.places?.find(p => p.id === t.id && 'launch' in p);
+				if (place && 'launch' in place && place.needs && String(place.needs) !== String(t.needs ?? [])) {
+					t.needs = place.needs;
+					if (existsSync(file(t.id))) writeJson(dir, `${t.id}.json`, t);
+				}
 				// A main missing from one reading (a /reload, a slow broker) keeps its tickets 5 minutes.
 				if (!parked.has(t.session) && !o.live.has(t.session) && o.now - (missing.get(t.session) ?? (missing.set(t.session, o.now), o.now)) >= QUEUE.goneMs) { drop(t, "main"); continue; }
 				if (t.todo !== undefined && open(t.session)?.has(t.todo) === false) { drop(t, "todo", "its todo is done or was deleted."); continue; }

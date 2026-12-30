@@ -88,17 +88,19 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if ((await probe.nudge(parking.eligible())).length) return false;
+		if (drafting() || (await probe.nudge(parking.eligible())).length) return false;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
 		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
 		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
-		const hint = await parking.hint(ctx, !held());
-		parkHint = hint || undefined;
+		const onHold = held(), hint = await parking.hint(ctx, onHold ? 'held' : 'alone');
+		if (drafting() || onHold !== held()) return false;
+		parkHint = hint ? onHold || due ? `${ordinary()} ${hint}` : hint : undefined;
 		if (parkHint) return true;
 		if (hint === false) return false; // sb parks this tab by itself
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
-	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
+	const ordinary = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
+	const text = () => parkHint ?? ordinary();
 	let settled = false;
 	pi.on("agent_settled", () => void (settled = true));
 	const early = async (ctx: ExtensionContext) => {
@@ -115,7 +117,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
 		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;
 		if ((await probe.nudge()).length || waitsInQueue(guiDir, session, s.file, cfg.now())) return parking.eligible() ? undefined : false as const;
-		const help = await parking.hint(ctx, false, true);
+		const help = await parking.hint(ctx, 'early');
 		if (!local() || busy() || epoch !== parking.generation() || session !== me()) return false as const;
 		return { content: help ? `${STOPPED_NUDGE} ${help}` : STOPPED_NUDGE, details: { stopped: free } };
 	};
