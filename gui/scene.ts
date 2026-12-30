@@ -8,14 +8,14 @@ import type { NetRoute } from "./router.ts";
 // handed it read-only and draw whatever it holds when views.ts calls them.
 
 export interface Scene { route: NetRoute; net?: Net; cards: Record<string, string>; info?: HistoryEvent; model?: string; ctx?: number }
-export const wsOf = (scene: Readonly<Scene>) => (scene.route.view === "map" || scene.route.view === "head" ? "" : scene.route.ws);
+export const wsOf = (scene: Readonly<Scene>) => ("ws" in scene.route ? scene.route.ws : "");
 
-export type Found = { u: Who & { subs: Unit[] }; base: Base; squad?: string; launcher?: Unit };
+export type Found = { u: Who & { subs: Unit[]; commandHolder?: string }; base: Base; squad?: string; launcher?: Unit };
 
 /** The head tower as the comms read a tower: a stand-in base (the net has none for it: no +Main, no Quit tower) with a tower unit whose buttons are `api/head/…` (towermodel.ts `towerRoute`). */
 const headFound = (net: Net | undefined, key: string): Found | undefined => {
 	const head = net?.head;
-	return head?.key === key ? { u: { key, name: head.name, role: "tower", head: true, mark: head.mark, control: true, queued: head.queued, service: head.service, subs: [] }, base: { id: HEAD_KEY, label: head.name, mark: head.mark, tower: null, tabs: [], outposts: [], outside: [] } } : undefined;
+	return head?.key === key ? { u: { key, name: head.name, role: "tower", head: true, commandHolder: head.command ?? undefined, mark: head.mark, control: true, queued: head.queued, service: head.service, subs: [] }, base: { id: HEAD_KEY, label: head.name, mark: head.mark, tower: null, tabs: [], outposts: [], outside: [] } } : undefined;
 };
 /** A unit of a remote base two of a box's sessions show: its base as the session that shows the unit sees it (`box.units`, net.ts), so `can(base, …)` answers for that session. */
 const owned = (hit: Found | undefined, key: string): Found | undefined => {

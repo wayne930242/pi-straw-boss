@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { withPending, type Relayed } from "../src/ask.ts";
+import { backgroundText } from "../src/background.ts";
 import { collect } from "../src/dashboard.ts";
 import { buildNet, type Base, type Unit } from "../src/net.ts";
 import type { Mark } from "../src/netdata.ts";
@@ -16,16 +17,16 @@ const relay: Relayed = {
 	merge: key => ({ callId: key, tool: "dialog" }),
 };
 
-test("a queue position wins the display, not the activity or the source of the note", async () => {
+test("a place in a queue is work: it wins the display, the activity and the note (boss 2026-12-25)", async () => {
 	const queued = unit("q", "idle"), awake = unit("w", "idle"), watching = unit("m", "commanding");
 	const alone = base(queued), busy = base(awake, watching);
 	await withPending({ bases: [alone, busy] }, () => assert.fail("no question"), {
 		...relay, backgroundOf: key => key === "w" ? wake : undefined,
 		monitorsOf: key => key === "q" ? [] : [{ ...running, status: "stale" }, running],
 	}, new Map([queued, awake, watching].map(u => [u.key, heavy])));
-	assert.deepEqual([alone.mark, busy.mark], ["unknown", "working"]);
+	assert.deepEqual([alone.mark, busy.mark], ["working", "working"]);
 	assert.deepEqual([queued, awake, watching].map(u => [u.mark, u.note, u.background, u.monitors?.at(-1)?.at]), [
-		["idle", undefined, heavy, undefined], ["commanding", "waiting on wake for loop check", heavy, 17], ["commanding", "watching a monitor", heavy, 17],
+		["commanding", backgroundText(heavy), heavy, undefined], ["commanding", backgroundText(heavy), heavy, 17], ["commanding", backgroundText(heavy), heavy, 17],
 	]);
 });
 

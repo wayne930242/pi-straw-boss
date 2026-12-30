@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { birthOf } from "../src/procs/birth.ts";
 import { TOWER_LABEL } from "../src/herdr.ts";
 import { eventText } from "../src/runmode.ts";
 import { eventMarker } from "../src/eventmarks.ts";
@@ -80,6 +81,7 @@ test("a run claims with its run id and PID, puts the brief in its role section, 
 	const claim = srv.requests.find((q) => q.cmd === "claim")!;
 	assert.equal(claim.runId, "RUN");
 	assert.equal(claim.pid, process.pid);
+	assert.equal(claim.birth, birthOf(process.pid), "on Linux");
 	assert.equal(claim.pane, "wA:p1");
 	await until(() => seen.length === 2, "two turns");
 	assert.match(seen[0]!, /EVENT-ONE/);

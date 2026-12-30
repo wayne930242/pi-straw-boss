@@ -20,7 +20,7 @@ function fixture(t: TestContext) {
 	const stateDir = mkdtempSync(join(tmpdir(), "sb-net-tick-")), dir = join(stateDir, "board"), cap = capDir(dir);
 	t.after(() => rmSync(stateDir, { recursive: true, force: true }));
 	t.mock.timers.enable({ apis: ["Date"], now: NOW });
-	const writer = { session: "main-1", pid: 321, started: new Date(NOW).toISOString() };
+	const writer = { session: "main-1", pid: 99_999_999, /* no machine runs it: a real one is read twice */ started: new Date(NOW).toISOString() };
 	const car = { tickets: ["T-1"], branch: "fix", head, coordinator: writer.session, departs: "next", accept: "/r/accept.json", accepted: ["e2e"] };
 	const board: Board = { v: 1, project, app, code, updated: writer.started, writer, round: 1, cars: [car], steps: [{ id: 1, name: "test", kind: "full-check", status: "in_progress", round: 1, load: { max: 10 } }] };
 	const boardFile = writeBoard(stateDir, board), carFile = join(carsDir(stateDir, project), carFileName(app, head));

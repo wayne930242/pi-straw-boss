@@ -7,13 +7,14 @@ import { can } from "./boxmodel.ts";
 import { keypad } from "./keypad.ts";
 import { mountTerminals } from "./mirror.ts";
 import { rankOf, unitOf } from "./alerts.ts";
+import { sheet } from "./backstack.ts";
 import { iconRef } from "./icons.ts"; import { prefs } from "./prefs.ts";
 import { type Alert, createStack, tally } from "./overlay.ts";
-import { m } from "./sentences.ts";
+import { m } from "./sentences.ts"; import { inAde, narrow, onNarrow, onSettings } from "./adelimits.ts"; import { dialogsAside } from "./aside.ts";
 import { aim, byId, fillPlate, hang, html, mark, PLATE, say, sync, text } from "./render.ts";
 import { doing, roleWord } from "./unitwords.ts";
 import { roleName } from "./nouns.ts";
-import { placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
+import { fold, psheet } from "./psheet.ts"; import { begunIn, placeIn } from "./kept.ts"; import { locate } from "./scene.ts";
 import { mountStepSlot } from "./stepslot.ts";
 import { type TrustPost, trustPanel, whereOf } from "./trust.ts";
 import { enterWait, waitDialog } from "./waitcard.ts";
@@ -59,7 +60,7 @@ export function createTiles(io: TilesIO) {
 }
 
 /** `post` and `trust` are the demo fixture's stand-ins for the server's session and trust endpoints; `stream` the newest `hello` of the page's stream, as it came. */
-export interface PanelDeps { label(ws: string): string; recent(key: string): Promise<Item[]>; post?(key: string): SessionPost | undefined; trust?: TrustPost; stream(): string; showTerminal(ws: string, key: string): void; /** The newest snapshot, to find the workspace of a wait's raiser by its key (the head's alert is on the head's base, not the raiser's). */ net?(): Net | undefined }
+export interface PanelDeps { label(ws: string): string; recent(key: string): Promise<Item[]>; /** ADE: the session whose conversation is open (stepslot.ts). */ conversation?(): string | undefined; post?(key: string): SessionPost | undefined; trust?: TrustPost; stream(): string; showTerminal(ws: string, key: string): void; /** The newest snapshot, to find the workspace of a wait's raiser by its key (the head's alert is on the head's base, not the raiser's). */ net?(): Net | undefined }
 const dialogEl = () => html(`<section class="dialog" role="dialog" aria-modal="false" tabindex="-1"><header><b class="tag">${m.dialog_alert()}</b><span class="where"></span><button class="zoom" type="button"></button><button class="x" type="button" aria-label="${m.close()}">×</button></header><div class="who">${PLATE}<div><h3></h3><p><em class="role"></em> <span class="state"></span></p></div></div><div class="intel"><h4>${m.last_transmission()}</h4><p class="said">…</p><p class="pending" hidden><b>${m.waiting_on()}</b> <span></span></p></div><div class="ask-root"></div><footer><a class="go">${m.open_comms()}</a><button class="later" type="button">${m.later()}</button><span class="queued"></span></footer></section>`);
 const doneEl = () => html(`<li><a class="done-go">${PLATE}<span><b class="name"></b><small></small></span></a></li>`);
 const tileEl = () => html(`<section class="tile" tabindex="-1"><header><svg><use data-icon="doc"/></svg><b></b><button class="x" type="button" aria-label="${m.close_document()}">×</button></header><div class="tile-body"></div></section>`);
@@ -114,7 +115,7 @@ export function mountPanels(deps: PanelDeps) {
 		text(el, ".tag", a.gone ? m.tag_gone() : ({ waiting: m.tag_question, error: m.tag_error, done: m.tag_finished }[a.mark as "done"] ?? m.tag_update)());
 		text(el, ".queued", queue.length ? m.also_queued({ tally: tally(queue) }) : "");
 		el.querySelector<HTMLElement>(".later")!.hidden = rankOf(a) !== 0; // a finished one is read once opened: nothing to keep for later
-		if (a.trust) return fillTrust(el, a);
+		if (a.trust) return (fillTrust(el, a), psheet(el, { shut: () => {}, aside: () => {} })); // ADE's only dialog: on a phone it is a sheet, put aside and never closed by a swipe
 		if (a.wait) return waitDialog(el, a, deps.label(a.ws), () => el.isConnected && !el.classList.contains("leaving") && (stack.raise(el.dataset.key!), stack.close()), to(unitOf(a)), { away: !can(locate(deps.net?.(), unitOf(a))?.base, "input"), box: Boolean(locate(deps.net?.(), unitOf(a))?.base.box), where: (key) => locate(deps.net?.(), key)?.base.id, secretOpen: () => queue.some((x) => x.key === a.wait?.entry?.card?.from?.key && x.pending?.tool === "secret_drop") });
 		if (!intels.has(a.key)) learn(a);
 		tell(el, a);
@@ -162,7 +163,7 @@ export function mountPanels(deps: PanelDeps) {
 	};
 	const asks = new WeakMap<HTMLElement, ReturnType<typeof mountAnswer>>(), to = (key: string) => answerPost(key, deps.post);
 	const places = new WeakMap<HTMLElement, () => boolean>(), madeDialog = () => ((el) => (places.set(el, placeIn(el.querySelector(".ask-root")!)), el))(dialogEl());
-	const stack = createStack<HTMLElement>({
+	const aside = dialogsAside<HTMLElement>(), stack = createStack<HTMLElement>({
 		render(open, queue) {
 			sync(dock, open.map((a) => ({ ...a, id: a.key })), madeDialog, (el, a) => fill(el, a, open.length - 1 - open.findIndex((o) => o.key === a.key), queue));
 			// The HUD alert holds what needs the user; finished units are in their own list.
@@ -204,9 +205,21 @@ export function mountPanels(deps: PanelDeps) {
 	});
 
 	let shown = 0;
+	const steps = new Map<string, (on: boolean) => void>(); // in ADE a tile covers the conversation, and Back closes it, but for one he typed in: a phone puts that aside, and on a wider window it stays
+	const begun = begunIn(row), tileOf = (id: string) => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(id)}"]`);
+	/** Whether they show: a line put aside is one on a phone alone. */
+	const stand = () => { const on = !onSettings() && !(narrow() && row.hasAttribute("data-aside")); steps.forEach((say) => say(on)); };
+	const step = (list: Tile[]) => {
+		for (const [id, say] of steps) if (!list.some((t) => t.id === id)) (say(false), steps.delete(id));
+		for (const { id } of list) if (!steps.has(id))
+			steps.set(id, sheet(() => { const el = tileOf(id); el && begun(el) ? fold(row) || stand() : tiles.close(id); }));
+		stand();
+	};
 	const fit = () => row.classList.toggle("tabbed", tiles.tiles.length > 1 && work.clientWidth < 460 + tiles.tiles.length * 400);
 	const tiles = createTiles({
 		render(list, active) {
+			if (!list.length) fold(row, false); // the next one opens whole
+			step(list);
 			row.hidden = !list.length;
 			sync(row, list, (t) => {
 				const el = tileEl();
@@ -235,19 +248,24 @@ export function mountPanels(deps: PanelDeps) {
 				fit();
 			}
 		},
-		enter: (t) => requestAnimationFrame(() => row.querySelector<HTMLElement>(`.tile[data-key="${CSS.escape(t.id)}"]`)?.focus()),
+		enter: (t) => (fold(row, false), requestAnimationFrame(() => tileOf(t.id)?.focus())),
 	});
+	// ADE's sheet of them on a phone: a form he typed in is put aside by a swipe, never lost.
+	psheet(row, { shut: () => tiles.active && tiles.close(tiles.active), tab: "more", open: () => tiles.tiles.length > 0, holds: () => begun(), aside: stand });
+	onNarrow(stand);
 	// fit() needs only the work's width, so it watches a gauge as wide and no height: the work's height changes inside the map's packing report.
 	new ResizeObserver(fit).observe(work.appendChild(Object.assign(document.createElement("i"), { className: "gauge" })));
 	const terminal = mountTerminals({ tiles, post: to, stream: deps.stream, pad: (t) => keypad({ ...t, away: () => !can(locate(deps.net?.(), t.key)?.base, "input"), enterConfirms: () => document.documentElement.dataset.view === "zen" }) }); // in Zen Enter confirms the pad's confirm (confirmbar.ts)
 	const kit = { embed: terminal.embed, watch: terminal.watch, post: to, stream: terminal.id };
-	const slot = mountStepSlot({ dock, kit, showTerminal: deps.showTerminal, openPane: (key, name) => terminal.open(key, name, true) }); // the terminal card (stepslot.ts)
+	const slot = mountStepSlot({ dock, kit, showTerminal: deps.showTerminal, openPane: (key, name) => terminal.open(key, name, true), conversation: deps.conversation }); // the terminal card (stepslot.ts)
 	return {
 		tiles,
 		stack,
 		terminal,
 		/** A step an accepted answer left (terminalthen.ts): its card in the dock. */
 		step: slot.step,
+		/** The page shows another route: the card is its agent's (ADE), and a tile has no step of Back on the settings page. */
+		turn: () => (stand(), slot.turn()),
 		/** The terminals as Zen's layer uses them (zenterm.ts). */
 		kit,
 		/** A page key (hotkeys.ts): Space is the HUD alert button's click, F the top dialog's ⤢ (a phone hides it). False when it had nothing to do. */
@@ -265,8 +283,10 @@ export function mountPanels(deps: PanelDeps) {
 		/** A snapshot's alerts: the new ones queue, and the queue drops the ones whose unit moved on. */
 		alerts(fresh: Alert[], now: Map<string, Alert>, net?: Net) {
 			if (net) slot.follow(net);
+			if (inAde()) stack.swap(aside.only((a) => Boolean(a.trust))); // `now` holds the trust questions alone there (pagecore.ts), which says nothing of the other units
 			for (const alert of fresh) void (alert.trust || alert.wait || learn(alert), stack.arrive(alert));
 			stack.prune((key) => now.get(key));
+			if (!inAde()) stack.swap(aside.again);
 			if (net) (terminal.refresh(), stack.redraw()); // the pads follow the box too; a remote base's box going unreachable (or back) greys (or frees) the open dialogs
 		},
 	};

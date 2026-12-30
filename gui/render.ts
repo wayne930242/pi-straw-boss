@@ -61,10 +61,10 @@ export const aim = (a: Element, route: Route | undefined) => {
 	a.setAttribute("href", formatRoute(route) || "./");
 	a.setAttribute("data-route", formatRoute(route));
 };
-/** Hangs a header popover under its button, its right edge on the button's, kept inside the window. Call it on the popover's `toggle`. */
+/** Hangs a header popover under its button, or over a button too far down for that (ADE has it at the list's foot), its right edge on the button's, kept inside the window. Call it on the popover's `toggle`. */
 export const hang = (pop: HTMLElement, button: HTMLElement) => {
 	const at = button.getBoundingClientRect(), width = pop.offsetWidth;
-	pop.style.top = `${at.bottom + 8}px`;
+	pop.style.top = `${at.bottom + 8 + pop.offsetHeight > innerHeight && at.top > innerHeight / 2 ? Math.max(8, at.top - 8 - pop.offsetHeight) : at.bottom + 8}px`;
 	pop.style.left = `${Math.max(8, Math.min(at.right - width, innerWidth - width - 8))}px`;
 };
 /** The round unit token: icon, spinning ring, ping, and state badge. */
@@ -101,6 +101,7 @@ export function keyed(el: HTMLElement, key: string): HTMLElement {
 export function sync<T extends { id: string }>(parent: Element, items: T[], make: (item: T) => HTMLElement, fill: (el: HTMLElement, item: T) => void) {
 	const live = new Map<string, HTMLElement>();
 	for (const el of parent.children) if (!el.classList.contains("leaving") && (el as HTMLElement).dataset.key) live.set((el as HTMLElement).dataset.key!, el as HTMLElement);
+	const stay = new Set(items.map((item) => item.id)), goes = (el: Element) => el.classList.contains("leaving") || el.classList.contains("psheet-veil") || (live.get((el as HTMLElement).dataset.key!) === el && !stay.has((el as HTMLElement).dataset.key!)); // passed over, so that the rows after one that goes stay in their place: a row put in again starts its animations again; a sheet's veil stands beside it (psheet.ts)
 	let cursor = parent.firstElementChild;
 	for (const item of items) {
 		let el = live.get(item.id);
@@ -110,14 +111,14 @@ export function sync<T extends { id: string }>(parent: Element, items: T[], make
 			setTimeout(() => el!.classList.remove("enter"), 600);
 		}
 		live.delete(item.id);
-		while (cursor?.classList.contains("leaving")) cursor = cursor.nextElementSibling;
+		while (cursor && goes(cursor)) cursor = cursor.nextElementSibling;
 		if (el === cursor) cursor = cursor.nextElementSibling;
 		else parent.insertBefore(el, cursor);
 		fill(el, item);
 	}
 	for (const el of live.values()) {
 		el.classList.add("leaving");
-		setTimeout(() => el.remove(), 400);
+		setTimeout(() => (el.nextElementSibling?.classList.contains("psheet-veil") && el.nextElementSibling.remove(), el.remove()), 400);
 	}
 }
 
@@ -156,7 +157,7 @@ export function fillUnit(el: HTMLElement, u: Omit<Unit, "id" | "key" | "control"
 	mark(el, mk);
 	fillPlate(el.querySelector(".plate")!, u.role, mk, u.docs, u.duty, u.asks);
 	text(el, ".name", u.name);
-	text(el, ".role", roleWord(u.role, u.duty, u.todo?.graph, u.lead));
+	text(el, ".role", roleWord(u.role, u.duty, u.todo?.graph, u.lead, u.command));
 	const line = (u.key && !closed(u) && trainNote.get(u.key)) || undefined, noteEl = el.querySelector<HTMLElement>(".note")!;
 	say(el, ".note", note, mk, line);
 	const steer = el.querySelector<HTMLElement>(".steer")!; steer.hidden = !u.steeredAt;

@@ -19,7 +19,7 @@ import { TowerWorld } from "./tower-world.ts";
 // (docs/specs/2026-11-16-wait-cards-flow.md, C; tests/wait-ask.test.ts): it only has sb draw a card's dialog in the terminal, and the boss's keys press.
 
 const NO_RELAY = Symbol.for("pi-straw-boss.no-relay");
-const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "mp3946-print", role: "main" } };
+const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "app12-print", role: "main" } };
 const BRIEF = "You are a run of the tower of workspace Alpha (wA); head tower: Alpha. BRIEF-MARK";
 
 type Digest = { id: string; type: string; do: string; from?: string; parked?: true }[];
@@ -81,7 +81,7 @@ test("local and head runs press a card from their own pane through token-less re
 		assert.ok(srv.withToken().includes("run-poll"), "the run's own requests carry its token");
 		assert.deepEqual([...new Set(srv.withToken())].filter((c) => !["claim", "run-poll", "run-file"].includes(c)), [], "no other request carries it");
 		assert.equal(srv.requests.find((r) => r.cmd === "boss-waits")!.own, over.workspace ?? "wA", "the list names this run's workspace as its own");
-		assert.match(agent.notices.at(-1)!.text, /^W1 done: mp3946-print was told\./);
+		assert.match(agent.notices.at(-1)!.text, /^W1 done: app12-print was told\./);
 		for (const d of agent.dialogs) assert.ok(d.opts && Object.getOwnPropertySymbols(d.opts).includes(NO_RELAY), "terminal-only");
 		const open = srv.requests.filter((r) => r.cmd === "gui-lan-face");
 		assert.deepEqual(open.map((r) => r.open), [true, false], "the here mark opened for the picker and dropped after it");
@@ -98,7 +98,7 @@ test("in a run's pane a press goes on to the next card's dialog, with no list be
 	assert.match(agent.dialogs[2]!.title, /^\[Alpha\] W2\n/, "the second card, not the list");
 	await pick(agent, 2, "All cards");
 	await until(() => agent.dialogs.length > 3, "the list");
-	assert.equal(agent.dialogs[3]!.title, "Waits for you (2)");
+	assert.equal(agent.dialogs[3]!.title, "Waits for you (1)", "the pressed one is listed, not counted");
 	agent.dialogs[3]!.settle(undefined);
 	await done;
 	assert.deepEqual(srv.requests.filter((r) => r.cmd === "tower-memory").map((r) => r.json), [{ op: "press", id: "W1", act: "done" }]);
@@ -163,10 +163,10 @@ test("an ally run refuses /boss wait: the boss is not its sender", async () => {
 
 test("the widget above the editor follows the poll's digest, shows the cards with their raiser and the hint, never in the model's context, and clears when the list is empty", async () => {
 	const srv = fakeServer();
-	srv.digest([{ id: "W2", type: "choice", do: "Deploy now?\x1b[2J", from: "mp3946-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
+	srv.digest([{ id: "W2", type: "choice", do: "Deploy now?\x1b[2J", from: "app12-print", parked: true }, { id: "W1", type: "action", do: "Re-authorize" }]);
 	const agent = await runAgent(srv);
 	await until(() => agent.components.has("straw-waits"), "the widget");
-	assert.deepEqual(agent.components.get("straw-waits")!.render(80), ["waits for you (2)", "  W2 choice · Deploy now?[2J · from mp3946-print · parked", "  W1 action · Re-authorize", "  /boss wait press a wait card"]);
+	assert.deepEqual(agent.components.get("straw-waits")!.render(80), ["waits for you (2)", "  W2 choice · Deploy now?[2J · from app12-print · parked", "  W1 action · Re-authorize", "  /boss wait press a wait card"]);
 	assert.equal(agent.sent.some((m) => /Re-authorize|waits for you/.test(m.content)), false, "a widget is screen only: the model is sent none of it");
 	srv.digest([]);
 	await until(() => !agent.components.has("straw-waits"), "the widget to clear");
@@ -208,7 +208,7 @@ test("an event whose text is /boss wait, and a message another extension sends a
 		assert.deepEqual(invoked, ["true:wait"], "the editor's own input is what dispatches it");
 		// the tools of the run: none presses by itself (the press is the boss's route, refused to a run's token). `boss_wait_ask` only asks sb to draw a card's dialog for the boss's keys.
 		const names = r.session.getAllTools().map((t) => t.name).filter((n) => !["subagent", "subagent_resume", "intercom", "bash", "edit", "find", "grep", "ls", "powershell", "read", "write"].includes(n)).sort();
-		assert.deepEqual(names, ["board_read", "boss_close_main", "boss_open_main", "boss_revive_main", "boss_server", "boss_wait_ask", "call_tower", "link_request", "pool_unplaceable", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic"]);
+		assert.deepEqual(names, ["board_read", "boss_close_main", "boss_open_main", "boss_revive_main", "boss_server", "boss_wait_ask", "call_tower", "find_past", "link_request", "pool", "pool_drop", "pool_unplaceable", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic"]);
 		// tower_line (docs/specs/2026-12-23-baton.md) changes a resource line's files under the state folder's locks/lines/ (linetool.ts): it presses no card.
 		// pool_unplaceable (0.136.0) marks a pool item no main of the workspace can take and tells the head tower once: it presses no card.
 		// tower_topic (docs/specs/2026-11-30-topic-mains.md) writes one main's topic file under the state folder's topics/ (topictower.ts, topic.ts `writeTopic`) and reads nothing of the waits, the memory, or the page: it presses no card.

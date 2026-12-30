@@ -1,11 +1,13 @@
+import { where } from "./where.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg } from "node:os";
 import { evidencePath, unreadEvidence } from "./train/evidencepath.ts";
 import { execFileSyncExe } from "./exe.mjs";
-import { startMs, writerAlive } from "./server/traingate.ts";
+import { dirname, join } from "node:path";
+import { readGate, startMs, writerAlive } from "./server/traingate.ts";
 import { serverCli } from "./server/version.ts";
-import { startOf } from "./startof.ts";
+import { beganOf } from "./startof.ts";
 import { legacyDetails, snapshotScan } from "./todo.ts";
 import { CHANGED_EVENT, GUARD_EVENT, type LedgerChange, READY_EVENT } from "./todoledger.ts";
 import { type Acceptance, acceptanceOf, checkAcceptRef, checkCar, checkEvidence, type EvidenceOptions, manifestBlocks, parseSlip, slipBlocks } from "./train/accept.ts";
@@ -273,8 +275,8 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	const configOf = (ctx: Ctx, app: string, t?: { project: unknown; code: unknown }): AppIntegration => (typeof t?.project === "string" && typeof t.code === "string" ? departedIntegration(env.stateDir, t.project, t.code, app) : undefined) ?? readAppIntegration(appsDir(ctx), app);
 	const manifestCheck = (ctx: Ctx): ManifestCheck => ({ config: (app) => (app ? configOf(ctx, app, env.train()) : { ok: false, refusal: "sb: the manifest names no app, so integration.accept of the app is unknown" }), exists: (path) => existsSync(expand(path, ctx)), isAncestor: (older, newer, app) => isAncestorIn(ctx, app)(older, newer) });
 	const writer = (): Writer => {
-		const pid = env.pid ?? process.pid, said = startOf(pid), at = said ? startMs(said) : Number.NaN;
-		return { session: env.session().id, ...(env.session().pane ? { pane: env.session().pane } : {}), pid, started: Number.isNaN(at) ? created : new Date(at).toISOString() };
+		const pid = env.pid ?? process.pid, { started: said, birth } = beganOf(pid), at = said ? startMs(said) : Number.NaN;
+		return { session: env.session().id, ...(env.session().pane ? { pane: env.session().pane } : {}), pid, started: Number.isNaN(at) ? created : new Date(at).toISOString(), ...(birth ? { birth } : {}) };
 	};
 	const alive = env.alive ?? ((w: Writer) => writerAlive(w));
 	// The skills pi loaded change only when the boss updates them and reloads: read at most once a minute, and again on every call while they are refused.
@@ -351,15 +353,24 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		return sb.spec.check.type === "notice" || (sb.kind === "assemble" && removedTickets(sb).length > 0);
 	};
 
+	function gated(me: TrainId, id: number, kind?: unknown): string | undefined {
+		const path = join(dirname(boardPath(env.stateDir, me.project, me.code)), `gate-${id}.json`);
+		try {
+			if (!lstatSync(path, { throwIfNoEntry: false })) return;
+			if (kind && readGate(path)?.kind === kind) return;
+		} catch { /* An unreadable gate proves neither absence nor a matching kind. */ }
+		return `sb: step #${id} has a gate: keep its kind; never reset to pending or delete it`;
+	}
+
 	async function trainTodo(input: Json, ctx: Ctx, me: TrainId, state: TodoState): Promise<string[]> {
 		const { rows, nextId } = state();
 		if (input.action === "clear") {
-			const started = rows.find((r) => isStep(r) && r.status !== "pending");
+			const started = rows.find((r) => isStep(r) && (r.status !== "pending" || gated(me, r.id)));
 			return started ? [startedWord(started.id, started.status)] : [];
 		}
 		if (input.action === "delete") {
 			const row = typeof input.id === "number" ? rows.find((r) => r.id === input.id) : undefined;
-			return row && isStep(row) && row.status !== "pending" ? [startedWord(row.id, row.status)] : [];
+			return row && isStep(row) && (row.status !== "pending" || gated(me, row.id)) ? [startedWord(row.id, row.status)] : [];
 		}
 		if (input.action !== "create" && input.action !== "update") return [];
 		const effects = todoEffects(input, rows, nextId), batch = input.action === "create" && Array.isArray(input.tasks);
@@ -398,6 +409,11 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	/** The refusals of one todo a call creates or changes, against the list as the call's earlier todos left it. */
 	function step(effect: Effect, shadow: Map<number, Row>, me: TrainId, info: Manifest | undefined, ctx: Ctx, views: CarView[] | undefined, onBase?: OnBase): string[] {
 		const before = shadow.get(effect.id);
+		const proposed = effect.metadata?.sb;
+		if (before && (effect.status === "pending" || effect.status === "deleted" || !isObject(proposed) || proposed.kind !== sbOf(before)?.kind)) {
+			const blocked = gated(me, effect.id);
+			if (blocked) return [blocked];
+		}
 		if (effect.status === "deleted") return before && isStep(before) && before.status !== "pending" ? [startedWord(effect.id, before.status)] : [];
 		const sb = effect.metadata?.sb;
 		if (sb === undefined) return [STEP_REQUIRED];
@@ -502,8 +518,10 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		const config = configOf(ctx, app, train);
 		return config.ok ? config.sizing?.budget !== undefined : config.refusal;
 	}
-	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project: string | undefined, source: "import" | "edit"): string[] {
-		const refusals = validateTrainTodo(sb, { status, id, project });
+	function trainRefusals(sb: unknown, ctx: Ctx, status: string, id: number, project: string | undefined, source: "import" | "edit", handedOver?: unknown): string[] {
+		// sb itself completes a train todo when its train opens, with the receipt beside `metadata`, never a result in it (server/cartodos.ts): a handover carries it as it is.
+		const bySb = source === "import" && status === "completed" && isObject(sb) && isObject(handedOver) && handedOver.to === `train:${String(sb.train)}`;
+		const refusals = validateTrainTodo(sb, { ...(bySb ? {} : { status }), id, project });
 		if (refusals.length || !isObject(sb) || !isObject(sb.spec)) return refusals;
 		const cars = sb.spec.cars as CarRow[], app = String(sb.app), config = configOf(ctx, app, { project: sb.project, code: sb.train });
 		if (!config.ok) return [config.refusal];
@@ -543,7 +561,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			const ticket = car.tickets[0] ?? "?", sent = forwardsFor(forwards, car.head);
 			const own = sent.length === 0 ? [`sb: car ${ticket} has no forward by the tower on this branch: a car slip reaches the integrator as the tower's forward, whose header names its sender (fwd-from)`]
 				: sent.some((f) => f.from === car.coordinator) ? [] : [coordinatorWord(ticket, car.coordinator, sent.at(-1)!.from)];
-			const block = forwardedSlip(forwards, car.head), slip = block ? parseSlip(block) : undefined;
+			const block = forwardedSlip(forwards, car.head, app), slip = block ? parseSlip(block) : undefined;
 			const bad = receiptRisk(slip?.fields.risk, car.head, car.risk, budgeted, currentLife(views, app, car.head)?.file.retained);
 			return [...own, ...(slip?.problems ?? []), ...(bad ? [`sb: car ${ticket}: ${bad}`] : []), ...receivedTold(views, { app, head: car.head, ticket })];
 		});
@@ -575,12 +593,25 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 
 	// ---- monitor calls
 
+	/**
+	 * Why a run would not count, told before it starts: an assemble that removes cars passes only on the sb server's word of them (`passRefusals`), and the evidence of a run lives only as long as this process. Train 2026-12-31-iq ran its
+	 * round 2 to the end while the server refused this session, could not complete the step, and lost the run with its process. Only an answer that refuses counts: a server that does not answer now may answer at the end.
+	 */
+	async function uncounted(input: Json, ctx: Ctx, me: TrainId): Promise<string | undefined> {
+		const id = Number(/#(\d+) /.exec(typeof input.description === "string" ? input.description : "")?.[1]), sb = sbOf(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id));
+		if (sb?.kind !== "assemble" || !removedTickets(sb).length || !env.cars) return undefined;
+		try { await env.cars.read(me.project); return undefined; } catch (error) {
+			return (error as { refused?: unknown }).refused === true ? `sb: a run of step #${id} would not count now: it removes cars, so it passes only with the sb server's word of them, and the server refuses this session (${(error as Error).message}). Start it once train_car and this read work; if they stay refused, tell the tower (call_tower why=blocked)` : undefined;
+		}
+	}
 	function monitorCall(event: Json, input: Json, ctx: Ctx, me: TrainId): string | undefined {
 		if (input.herdrPaneId !== undefined) return "sb: a train's monitor runs a step's command; herdrPaneId is refused";
 		const generic = GENERIC(me.code), found = /^train (\S+) #(\d+) (\S+)$/.exec(typeof input.description === "string" ? input.description.trim() : "");
 		if (!found || (found[1] !== shortCode(me.code) && found[1] !== me.code) || typeof input.command !== "string") return generic;
 		const id = Number(found[2]), { rows } = rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())), row = rows.find((r) => r.id === id), sb = sbOf(row);
 		if (!row || !sb || sb.kind !== found[3]) return generic;
+		const blocked = gated(me, row.id, sb.kind);
+		if (blocked) return blocked;
 		if (row.status !== "in_progress") return `sb: step #${id} is ${row.status}; a monitor starts only for an in_progress step`;
 		const round = rows.flatMap((r) => { const s = sbOf(r); return s && Number.isInteger(s.round) ? [s.round as number] : []; }).reduce((top, r) => Math.max(top, r), 1);
 		const app = typeof sb.app === "string" ? sb.app : "unknown";
@@ -664,7 +695,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 				for (const t of input.append === true ? after.filter((t) => isObject(t) && (t.id as number) >= state().nextId) : after) {
 					if (!isObject(t) || !isObject(t.metadata) || t.metadata.sb === undefined) continue;
 					if (env.duty() !== "integrator") return [NOT_INTEGRATOR];
-					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project, "import");
+					const sb = t.metadata.sb, refusals = trainRefusals(sb, ctx, t.status as string, t.id as number, project, "import", t.handedOver);
 					if (refusals.length) return refusals;
 					if (isObject(sb) && typeof sb.project === "string") (project = sb.project, carried = true);
 				}
@@ -679,12 +710,12 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			return [couldNot(error)];
 		}
 	}
-	function monitorReasons(event: Json, input: Json, ctx: Ctx): string[] {
+	async function monitorReasons(event: Json, input: Json, ctx: Ctx): Promise<string[]> {
 		const me = env.train();
 		try {
 			if (!me && env.pending?.()) return [UNSETTLED];
 			if (!me) return [];
-			const reason = monitorCall(event, input, ctx, me);
+			const reason = await uncounted(input, ctx, me) ?? monitorCall(event, input, ctx, me); // the wait comes first: nothing is awaited between the look for a running monitor and its entry in the book
 			return reason ? [reason] : contractRefusal();
 		} catch (error) {
 			return [couldNot(error)];
@@ -758,7 +789,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		let reasons: string[];
 		// Beside the ledger, a train's steps register their check as sb's runner check before the tool sees the call (train/runnercheck.ts).
 		if (event.toolName === "todo" && ledger && env.train()) { const refused = withRunnerChecks(input, (id) => ((row) => row !== undefined && isStep(row))(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id))); if (refused.length) return { block: true, reason: refused.join("\n") } satisfies Block; }
-		if (event.toolName === "MonitorCreate") reasons = monitorReasons(event, input, ctx);
+		if (event.toolName === "MonitorCreate") reasons = await monitorReasons(event, input, ctx);
 		else if (event.toolName === "todo" && !ledger) reasons = await todoReasons(input, ctx, () => rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())));
 		else return undefined; // beside the ledger, its guard judges the todo call
 		return reasons.length ? ({ block: true, reason: reasons.join("\n") } satisfies Block) : undefined;
@@ -799,7 +830,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	}
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName === "MonitorCreate" && event.isError === true && typeof event.toolCallId === "string") book.failedToStart(event.toolCallId);
-		if (event.toolName !== "todo" || event.isError === true || (!env.train() && !env.isMain())) return;
+		if (event.toolName !== "todo" || event.isError === true || (isObject(event.input) && event.input.action === "help") || (!env.train() && !env.isMain())) return;
 		publish(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch()) ?? (!ledger ? legacyDetails(event.details) : undefined)).rows, ctx);
 	});
 	pi.on("turn_end", (_event, ctx) => {
@@ -842,9 +873,11 @@ export function signsOfTrain(env: NodeJS.ProcessEnv, entries: readonly unknown[]
 /** Takes the signs once per start and holds them in `s.trainSign` (SB4R-F001): the guard reads this copy, so a role record moved away or put back mid-window changes nothing. Registered before every other session_start handler, so the copy exists before any of them awaits. */
 export function registerTrainSigns(kit: Kit, roles: Pick<Roles, "trainOf">): void {
 	const { s, cfg } = kit;
-	(kit.pi as unknown as { on(event: string, handler: (event: unknown, ctx: { sessionManager: { getBranch(): readonly unknown[]; getSessionFile(): string | undefined } }) => unknown): void }).on("session_start", (_event, ctx) => {
+	(kit.pi as unknown as { on(event: string, handler: (event: unknown, ctx: { sessionManager: { getBranch(): readonly unknown[]; getSessionFile(): string | undefined } }) => unknown): void }).on("session_start", (event, ctx) => {
+		s.startedAt = (event as { reason?: string }).reason === "reload" ? undefined : cfg.now(); // here, since the handlers after this one may wait for Herdr
 		s.file = ctx.sessionManager.getSessionFile();
-		s.trainSign = signsOfTrain(cfg.env, ctx.sessionManager.getBranch(), roles.trainOf({ paneId: cfg.env.HERDR_PANE_ID, tabId: cfg.env.HERDR_TAB_ID, workspaceId: cfg.env.HERDR_WORKSPACE_ID }));
+		const { paneId, tabId, workspaceId } = where(cfg.env);
+		s.trainSign = signsOfTrain(cfg.env, ctx.sessionManager.getBranch(), roles.trainOf({ paneId, tabId, workspaceId }));
 	});
 }
 

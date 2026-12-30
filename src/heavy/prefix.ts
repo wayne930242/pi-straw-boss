@@ -28,6 +28,11 @@ export function core(segment: readonly string[]): string[] {
 		else if (head === "npx" || head === "bunx") (w.shift(), dropFlags(w, ["-p", "--package", "-c", "--call"]));
 		else if ((head === "pnpm" && (w[1] === "exec" || w[1] === "dlx")) || (head === "yarn" && w[1] === "dlx")) (w.splice(0, 2), dropFlags(w, ["--package", "-p"]));
 		else if (head === "uv" && w[1] === "run") (w.splice(0, 2), dropFlags(w, ["--with", "--python", "-p", "--project", "--directory", "--package", "--extra", "--group", "--env-file"]));
+		else if (head === "still-green" || (head === "node" && /(?:^|[\\/])still-green[\\/]dist[\\/]cli\.js$/.test(w[1] ?? ""))) {
+			w.splice(0, head === "node" ? 2 : 1);
+			if (w[0] === "why" || w[0] === "report") return []; // they run nothing
+			dropFlags(w, ["--fresh", "--tier"]);
+		}
 		else return w;
 	}
 }

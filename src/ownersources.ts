@@ -10,6 +10,7 @@ import { type Hit, type Live, type OwnerAnswer, ownersOf, type Relation, sameTic
 import { lineageOf } from "./pool/lineage.ts";
 import { poolHits, type PoolHits } from "./pool/owner.ts";
 import { roleFiles } from "./roles.ts";
+import { putAway } from "./waitparking.ts";
 import { readTickets } from "./ticketindex.ts";
 import { bookHits, type CarRead, reconcile, resendHint } from "./owner/rides.ts";
 import { trainHits } from "./owner/trains.ts";
@@ -85,12 +86,15 @@ async function jobs(dir: string, key: string): Promise<Hit[]> {
 }
 type Memo = NonNullable<Parameters<typeof lineageOf>[2]>;
 const KEYED = (n: string) => /^[0-9a-f]{32}\.json$/.test(n);
+/** The heir marks of the handovers under way: the session that hands over, and its successor (carry.ts). */
+export async function heirMarks(s: string): Promise<Map<string, string>> {
+	return new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
+}
 /** The role records, close-outs and heir marks the lineage follows (pool/lineage.ts), read once per request with fs/promises and checked as their sync readers check them (review R-F003, RR-F001). */
 export async function lineageFiles(s: string): Promise<Required<Memo>> {
 	const outs = closeoutsDir(s), records = await roleFiles(s);
 	const closeouts = (await Promise.all((await list(outs, KEYED)).map(async (n) => ((path, r) => (r?.v === 1 && typeof r.at === "number" && typeof r.main?.session === "string" && typeof r.main.file === "string" && Array.isArray(r.runs) && path === closeoutPath(s, r.main.file) ? [{ path, record: r }] : []))(join(outs, n), (await json(join(outs, n))) as CloseoutRecord | undefined)))).flat();
-	const heirs = new Map((await Promise.all((await list(heirsDir(s))).map(async (n) => ((from, to) => (from && typeof to === "string" ? [[from, to] as const] : []))((() => { try { return decodeURIComponent(n.slice(0, -5)); } catch { return ""; } })(), (await json(join(heirsDir(s), n)))?.to)))).flat());
-	return { records, closeouts, heirs };
+	return { records, closeouts, heirs: await heirMarks(s) };
 }
 /** The car book alone, without trainboard observations. */
 export function carHits(c: CarRead, key: string, now = Date.now()): Hit[] {
@@ -112,6 +116,11 @@ export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerD
 	}));
 	const memo = await Promise.race([files, late]), lineage = new Map<string, string[]>(), partial = [...got.filter(([name, h]) => h === undefined || cuts.has(name)).map(([name]) => name), ...(memo ? [] : ["lineage"])]; // late, or cut at its cap
 	const hits = reconcile(got.flatMap(([, h]) => h ?? []));
+	for (const { record } of memo?.records ?? []) {
+		const p = putAway(record, d.now)?.park;
+		if (!p || d.includePool || !p.tickets.some(ticket => ticket.toLowerCase() === q.key)) continue;
+		hits.push({ kind: 'main', relation: 'waiting', match: 'ticket', state: 'parked', session: p.session, name: p.name, workspace: record.workspace, at: record.ended?.at, evidence: [{ source: 'parked' }] });
+	}
 	const resend = resendHint(q.ticket, hits, !d.cars || partial.includes("cars") || partial.includes("trainboard"));
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits, lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(resend ? { resend } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };

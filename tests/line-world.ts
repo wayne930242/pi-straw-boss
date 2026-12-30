@@ -9,16 +9,16 @@ import { fakeClock } from "./fake-clock.ts";
 export const MIN = 60_000, HOUR = 60 * MIN, LINE = "box2";
 const req = (what: string, over: Partial<TurnRequest> = {}): TurnRequest => ({ what, key: what, session: `s-${what}`, est: { low: 10 * MIN, high: 20 * MIN }, cap: 30 * MIN, tier: "normal", head: "", ...over });
 export function world() {
-	const root = mkdtempSync(path(process.env.SB_TEST_ROOT!, "lineops-")), wall = fakeClock(Date.UTC(2026, 11, 24, 1)), gone = new Set<number>(), heirs = new Map<string, string>(), programs = new Set<number>(), /** Pids that another process has now. */ starts = new Map<number, string>(), startOf = (pid: number) => starts.get(pid) ?? "start";
+	const root = mkdtempSync(path(process.env.SB_TEST_ROOT!, "lineops-")), wall = fakeClock(Date.UTC(2026, 11, 24, 1)), gone = new Set<number>(), heirs = new Map<string, string>(), programs = new Set<number>(), /** Pids that another process has now. */ starts = new Map<number, string>(), /** Births (procs/birth.ts), of the pids that a test gives one. */ births = new Map<number, string>(), birthOf = (pid: number) => births.get(pid), startOf = (pid: number) => starts.get(pid) ?? "start";
 	let pid = 100;
 	const owns = (holder: string, session: string) => holder === session || heirs.get(holder) === session;
-	const open = (me = ++pid) => openLine({ root, line: LINE, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf, runs: (p) => programs.has(p.pid), heartbeatMs: 2 ** 30, owns });
+	const open = (me = ++pid) => openLine({ root, line: LINE, now: wall.now, mono: wall.now, pid: me, alive: (p) => !gone.has(p), startOf, birthOf, runs: (p) => programs.has(p.pid), heartbeatMs: 2 ** 30, owns });
 	const line = open(1), change = <T>(work: (t: Table) => T) => line.change(work)!.done;
 	return {
-		root, wall, gone, starts, startOf, heirs, programs, line, change,
+		root, wall, gone, starts, startOf, births, birthOf, heirs, programs, line, change,
 		/** A session: the pi it lives in, and its commands. */
 		session(name: string, at = ++pid) {
-			const by: Caller = { session: name, pid: at, started: "start", name, owns: (h) => owns(h, name) };
+			const birth = births.get(at), by: Caller = { session: name, pid: at, started: "start", ...(birth ? { birth } : {}), name, owns: (h) => owns(h, name) };
 			return {
 				by, pid: at,
 				join: (what: string, over: Partial<TurnRequest> = {}) => { wall.advance(1); return change((t) => join(t, LINE, req(what, { session: name, name, ...over }), by, wall.now())).id; },

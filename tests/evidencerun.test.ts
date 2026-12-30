@@ -9,6 +9,7 @@ import { jobsDir, readRun, readRuns, type RunRecord, runWork, writeRun } from ".
 import type { JobWire } from "../src/link/jobwire.ts";
 import { createApproval } from "../src/server/evidenceapprove.ts";
 import { createProcs } from "../src/jobs/proc.ts";
+import { birthOf } from "../src/procs/birth.ts";
 import { createEvidence, evidenceOwner, fitGzip, type EvidenceDeps } from "../src/server/evidencerun.ts";
 import { until } from "./link/fakes.ts";
 
@@ -55,6 +56,14 @@ const resultOf = async (id: string) => {
 	return sent.find((s) => s.m.id === id && s.m.op === "result")!.m as Extract<JobWire, { op: "result" }>;
 };
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+test('a drain refuses an approved evidence query before it starts',async()=>{
+ const ev=rig(),rec=ask(ev,'echo'),at=Date.now();
+ saveReportMarks(join(stateDir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:'desk',at,until:at+3600000}}});
+ await ev.tick();const answer=sent.find(s=>s.m.id===rec.id)?.m;
+ if(!answer)await resultOf(rec.id);
+ assert.ok(answer?.op==='refused');assert.match(answer.why,/draining until .*Z/);assert.equal(readRun(stateDir,rec.id)?.startedAt,undefined);
+});
 test("the query goes on stdin, the result file carries a header and the rows, mode 600, and the line counts them and names the approver; the audit line has no query text", async () => {
 	const ev = rig(), rec = ask(ev, "echo", "select count(*) from orders;");
 	const m = await resultOf(rec.id);
@@ -163,4 +172,15 @@ test("a standing approval is not put on the boss's list while its standing main 
 	await until(() => told.length === 1, 2000, "the standing main told");
 	await ev.tick();
 	assert.deepEqual([raised.length, readRun(stateDir, rec.id)!.state], [0, "approval"]);
+});
+
+test("the record of a running query names its process's birth, and the look of a server started meanwhile is given it", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	const looked: (string | undefined)[] = [], rec = ask(rig(), "slow");
+	await until(() => Boolean(readRun(stateDir, rec.id)?.started), 5000, "the start time");
+	const { pid, birth } = readRun(stateDir, rec.id)!;
+	assert.equal(birth, birthOf(pid!));
+	await rig({ procs: { ...createProcs(), look: async (recs) => recs.map((r) => (looked.push(r.birth), { state: "unknown" })) } }).tick();
+	assert.ok(birth);
+	assert.deepEqual(looked, [birth]);
+	await resultOf(rec.id);
 });

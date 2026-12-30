@@ -10,7 +10,6 @@ import { computer, launch, thread } from "./thread-world.ts";
 
 for (const tool of ["subagent", "subagent_resume"]) test(`a review result wakes a fresh ${tool} but cannot start its own fallback`, async () => {
 	const c = await computer(), p = c.parent, f = fakePi("review-scope");
-	p.cwd = process.cwd();
 	await p.tool("boss_pair", { worker: "w", reviewer: "r" });
 	const w = launch(c, p.id, { id: "kid-w", name: "w", agent: "worker" });
 	await w.start();

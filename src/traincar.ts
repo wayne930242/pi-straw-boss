@@ -1,15 +1,16 @@
+import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { createReturnWatch, type ReturnWatch } from "./carwait.ts";
 import { bodyOf, fieldsOf } from "./headerfields.ts";
 import type { Reply } from "./server/socket.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
-import { startOf } from "./startof.ts";
+import { birthsFor, startOf } from "./startof.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
 import { parseSlip, slipLines } from "./train/accept.ts";
 import { appsStamp, hasIntegrationApp } from "./train/appsconfig.ts";
-import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
+import { CAR_STATES, type CarState, type CarView, coordinatorWord, forwardsOf, isNotDeployed, type NotDeployed, noticeText, type RestartSection, type TerminalState, unconfirmedWord, validateStateFields } from "./train/cars.ts";
 import { isName, isObject, type Json } from "./train/spec.ts";
 import { type Manifest, rowsOfSnapshot, slipBlocks, type TrainGuard } from "./trainguard.ts";
 import type { TrainId } from "./trainrole.ts";
@@ -31,6 +32,14 @@ const inflightOf = (held: Map<string, string>): Map<string, Promise<string>> => 
 	if (!m) all.set(held, (m = new Map()));
 	return m;
 };
+/** The value this process sends with each try to register, per secret store and session: made once, kept as the secrets are (also over a /reload), so a try whose answer was lost can be told from a request of anybody else (carregistration.ts). */
+const REQUESTS = Symbol.for("pi-straw-boss.cars.requests");
+const requestOf = (held: Map<string, string>, key: string): string => {
+	const all = ((globalThis as { [REQUESTS]?: WeakMap<Map<string, string>, Map<string, string>> })[REQUESTS] ??= new WeakMap());
+	const mine = all.get(held) ?? new Map<string, string>(), value = mine.get(key) ?? randomBytes(32).toString("hex");
+	all.set(held, mine.set(key, value));
+	return value;
+};
 
 export { callServer, type ServerCall };
 
@@ -40,6 +49,8 @@ export interface CarClientDeps {
 	pane(): string | undefined;
 	pid?: number;
 	started?(pid: number): string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test gives `started`. */
+	birth?(pid: number): string | undefined;
 	/** Where the secret is kept (a test gives its own). */
 	held?: Map<string, string>;
 }
@@ -54,7 +65,8 @@ export function createCarClient(d: CarClientDeps) {
 	const inflight = inflightOf(held);
 	/** Drops the secret only while the store still holds the one the server refused: a late refusal of an old secret never erases a newer one (ward-review F011). */
 	const drop = (refused: string) => void (held.get(keyOf()) === refused && held.delete(keyOf()));
-	const failure = (reply: Reply | undefined, what: string) => new Error(reply ? String(reply.error ?? `${what} was refused`) : "sb: the sb server did not answer (is it running?)");
+	/** `refused`: the server answered and said no, so the same call later is refused too unless something changes; without it nobody answered. */
+	const failure = (reply: Reply | undefined, what: string) => Object.assign(new Error(reply ? String(reply.error ?? `${what} was refused`) : "sb: the sb server did not answer (is it running?)"), { refused: reply !== undefined });
 	async function ensure(): Promise<string> {
 		const key = keyOf(), kept = held.get(key);
 		if (kept) return kept;
@@ -63,8 +75,8 @@ export function createCarClient(d: CarClientDeps) {
 		const run = (async () => {
 			const session = d.session(), pane = d.pane();
 			if (!session || !pane) throw new Error("sb: this session has not joined the net yet; try again in a moment");
-			const started = d.started?.(pid) ?? startOf(pid);
-			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), pane });
+			const started = d.started?.(pid) ?? startOf(pid), birth = birthsFor({ startOf: d.started, birthOf: d.birth })(pid);
+			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), pane, request: requestOf(held, key) });
 			if (!reply?.ok || typeof reply.secret !== "string") throw failure(reply, "registering");
 			held.set(key, reply.secret);
 			return reply.secret;
@@ -140,8 +152,8 @@ export interface CarToolDeps {
 	/** The integrator's wait for the notice of a car it returned at receipt or ended after its train was gone (carwait.ts, #13): no step of a train waits for that notice, so the session does. */
 	returns?: Pick<ReturnWatch, "add">;
 }
-export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; carrier?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string }
-const FIELD_KEYS = ["train", "carrier", "departs", "reason", "round", "evidence", "version", "commit"] as const;
+export interface CarParams { car?: string; state: CarState | "restart"; app?: string; head?: string; project?: string; train?: string; carrier?: string; departs?: string; reason?: string; round?: number; evidence?: string; version?: string; commit?: string; notDeployed?: NotDeployed }
+const FIELD_KEYS = ["train", "carrier", "departs", "reason", "round", "evidence", "version", "commit", "notDeployed"] as const;
 
 /** The slip blocks of a forwarded message body: a `car: <app> | tickets: …` that follows the tower's own words starts a block of its own line. */
 function slipsOf(body: string) {
@@ -167,6 +179,7 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const role = deps.role();
 	if (!role) throw new Error("sb: train_car is for a train and for the integrator; this session is neither");
 	if (params.state === "restart") {
+		if (params.notDeployed !== undefined) throw new Error("sb: restart.notDeployed is not a field");
 		if (params.carrier !== undefined) throw new Error("sb: restart.carrier is not a field");
 		return restartList(await deps.client.restart());
 	}
@@ -180,7 +193,9 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 	const fits = (app: string | undefined, head: string | undefined) => (params.app === undefined || app === params.app) && (params.head === undefined || head === params.head);
 	const fields: Json = {};
 	for (const key of FIELD_KEYS) if (params[key] !== undefined) fields[key] = params[key];
-	if (typeof fields.evidence === "string" && !isAbsolute(fields.evidence)) fields.evidence = fields.evidence === "~" || fields.evidence.startsWith("~/") ? join(deps.home, fields.evidence.slice(2)) : resolve(ctx.cwd ?? process.cwd(), fields.evidence);
+	const evidencePath = (p: string) => isAbsolute(p) ? p : p === "~" || p.startsWith("~/") ? join(deps.home, p.slice(2)) : resolve(ctx.cwd ?? process.cwd(), p);
+	if (typeof fields.evidence === "string") fields.evidence = evidencePath(fields.evidence);
+	if (isNotDeployed(fields.notDeployed)) fields.notDeployed = { ...fields.notDeployed, evidence: evidencePath(fields.notDeployed.evidence) };
 	const bad = validateStateFields(state, fields);
 	if (bad.length) throw new Error(bad.join("; "));
 	const entries = ctx.sessionManager.getBranch(), { rows } = rowsOfSnapshot(snapshotOfBranch(entries));
@@ -229,9 +244,9 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 /** `train_car state=restart` (todo #189): the resend list as the server gave it to this session, a list to act on and never a fact. */
 function restartList(section: RestartSection | undefined): { text: string; details: unknown } {
 	if (!section || section.expired) return { text: section ? `${section.note} Ask the tower for anything still open.` : "No car slip the sb server held before its restart names this session.", details: { restart: section ?? [] } };
-	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})`);
+	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})${e.held ? ` | not taken back yet: ${e.held}` : ""}`);
 	const head = `${section.entries.length + (section.omitted ?? 0)} car slips the sb server held before its restart name you, oldest first. ${section.note}`;
-	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order; nothing in this list is a fact."].join("\n"), details: { restart: section } };
+	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order, but not one sb takes back itself; nothing in this list is a fact."].join("\n"), details: { restart: section } };
 }
 
 /** The notice line when the server's answer carries none: what the coordinator is sent, from the fields given. */
@@ -309,9 +324,10 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 				train: Type.Optional(Type.String({ description: "received: the train's code, YYYY-MM-DD-<letters>." })),
 				carrier: Type.Optional(Type.String({ description: "landed, dropped: the code of the train that actually carried this head when it differs from the receipt." })),
 				departs: Type.Optional(Type.String({ description: "received: the departure conditions in words." })),
-				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release or targets, replaces version." })),
+				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release, replaces version." })),
 				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
 				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
+				notDeployed: Type.Optional(Type.Object({ steps: Type.Array(Type.Union([Type.Integer({ minimum: 1 }), Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z]{1,2}#[1-9][0-9]*$" })])), evidence: Type.String() }, { description: "No release: receiving integrator after train exit only. List all mislabeled step IDs (train#id for collisions) and the evidence file." })),
 				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),
 				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit containing the car head on the remote base." })),
 			}),

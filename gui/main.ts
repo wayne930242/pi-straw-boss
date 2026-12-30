@@ -2,8 +2,8 @@ import "./style.css";
 import { domEnv, mountPick, mountView } from "./view.ts";
 import { mountMode } from "./mode.ts";
 import { mountModes } from "./modeswitch.ts";
-import { KEYS } from "./prefs.ts";
-import { forcePhase, phaseNow } from "./phase.ts";
+import { KEYS, prefs } from "./prefs.ts";
+import { forcePhase } from "./phase.ts";
 import type { Face } from "../src/views.ts";
 import { ownFace } from "./viewface.ts";
 import { createPage } from "./pagecore.ts";
@@ -17,6 +17,7 @@ import type { Net, RunDialog } from "../src/contracts/snapshot.ts";
 import type { Data, HistoryEvent } from "./chat.ts";
 import type { Post } from "./composer.ts";
 import type { Alert } from "./alerts.ts";
+import type { Ade } from "./ade.ts";
 import type { Drawer } from "./drawer.ts";
 import type { mountPanels, Tile } from "./layer.ts";
 import { settingsRoute } from "./settingsroute.ts";
@@ -50,15 +51,23 @@ const zenDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("zen"
 // The demo's `&phase=day|night` shows Storybook in that phase whatever the clock says (phase.ts), for screenshots; a live page has no such override (docs/specs/2026-11-26-storybook-theme/spec.md O9).
 const phaseDemo = __LIVE__ ? null : new URLSearchParams(location.search).get("phase");
 if (phaseDemo === "day" || phaseDemo === "night") forcePhase(phaseDemo);
-const demoStore = new Map<string, string>([[KEYS.mode, "1"]]);
-const env = zenDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
+const toolsSample = __LIVE__ ? null : new URLSearchParams(location.search).get("toolbox"), toolsDemo = toolsSample !== null;
+let loadedSample = __LIVE__ ? null : new URLSearchParams(location.search).get("loaded");
+const adeDemo = toolsDemo || loadedSample !== null || (!__LIVE__ && new URLSearchParams(location.search).has("rules")); // these open in ADE, whatever this device has chosen
+const demoStore = new Map<string, string>([[KEYS.mode, adeDemo ? "ade" : "1"]]);
+if (loadedSample !== null) demoStore.set(KEYS.adeAgent, "ade/loaded");
+if (adeDemo) {
+	demoStore.set(KEYS.viewAde, phaseDemo === "day" ? "storybook" : "quiet");
+	demoStore.set(KEYS.toolboxStarted, "0");
+}
+const env = zenDemo || adeDemo ? { ...domEnv(), storage: { getItem: (key: string) => demoStore.get(key) ?? localStorage.getItem(key), setItem: (key: string, value: string) => void demoStore.set(key, value) } } : domEnv();
 const mode = mountMode(env.storage);
 /** The mode's own look, when the page shows one: the mode alone says until the core knows the route (pagecore.ts `own`). */
 let own = () => ownFace({ mode: mode.now(), settings: false });
-const view = mountView(env, () => own());
+const view = mountView(env, () => own(), undefined, mode.now);
 startI18n();
 mountMenus();
-mountPick(document.getElementById("view-pick")!, view, followLabel);
+const litView = mountPick(document.getElementById("view-pick")!, view, followLabel);
 const page = mountPage(), timeline = mountTimeline(document.getElementById("timeline") as HTMLDetailsElement);
 const el = (id: string) => document.getElementById(id)!;
 const modes = mountModes(el("mode-switch"), { root: document.documentElement, now: mode.now, said: el("mode-said"), pick: (name) => core.pickMode(name) });
@@ -73,10 +82,26 @@ let focus: Focus | undefined, loading: Promise<Focus> | undefined;
 const withFocus = (call: (f: Focus) => void) => (focus ? call(focus) : void loading?.then(call));
 function loadFocus() {
 	loading ??= import("./views.ts").then(({ mountFocus }) => {
-		focus = mountFocus({ data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online });
+		focus = mountFocus({ reading: fixture?.reading, tools: target => void ade?.openTools(target), follow: (route) => router.go(route, true), data, restart: () => stream.restart(), openTile, embedTerminal: (key, name, host) => embed(key, name, host, { keys: false }), online: core.online, ade: inAde, rest: () => ade?.mountRest });
 		focus.show(netOf(core.current), netOf(core.current));
 		if (core.latest) focus.net(core.latest);
 		return focus;
+	});
+}
+
+// ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
+const inAde = () => mode.now() === "ade";
+let ade: Ade | undefined, adeLoading: Promise<void> | undefined;
+function showAde() {
+	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
+	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
+		const facts = el("dossier").classList; // ADE's sheet
+		ade = mountAde({ toolsDemo, loadTools: __LIVE__ ? undefined : async () => {
+			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
+			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
+		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
+		showAde();
+		if (inAde()) focus?.refreshDetails();
 	});
 }
 
@@ -97,11 +122,17 @@ const withPanels = (call: (p: Panels) => void) => {
 		post: (key) => fixture && ((action, body) => fixture.data(key).post!(action as Parameters<Post>[0], body)), trust: fixture && fixture.trust,
 		stream: () => hello,
 		showTerminal: (ws, key) => core.openSession(ws, key, { mode: "term" }),
+		conversation,
 		net: () => core.latest,
 	})));
 	void panelsLoading.then(call);
 };
 const openTile = (tile: Tile, take?: boolean) => withPanels((p) => p.tiles.open(tile, take));
+/** ADE: the session whose conversation is open. */
+function conversation() {
+	const r = inAde() ? core.drawn() : undefined;
+	return r?.view === "session" ? r.key : r?.view === "head" ? core.latest?.head?.key : undefined;
+}
 
 // The Zen layer (zen.ts, with the pure model in zenmodel.ts) is a chunk of its own, fetched the first time the page shows Zen (pagecore.ts says when it does).
 type Zen = ReturnType<typeof mountZen>;
@@ -148,7 +179,7 @@ function icon(n: number, again = false) {
 	if (!tabIcon || !plain || (n === badged && !again)) return;
 	badged = n;
 	const requested = plain;
-	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), phaseNow()))));
+	void requested.then((svg) => svg && requested === plain && n === badged && (tabIcon.href = iconHref(svg, n, badgeOf(themeMap, view.face(), view.phase()))));
 }
 const frame = mapFrame(el), phone = matchMedia("(max-width: 640px)");
 phone.addEventListener("change", moreActs);
@@ -167,20 +198,22 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	moreNews();
 	roster?.net(net);
 	drawer?.net(net);
+	if (core.current.view === "agent") drawer?.route(core.drawn()); // its session can be another one now
 	yard?.net(net);
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
 	timeline.net(net);
 	withFocus((f) => f.net(net));
+	showAde();
 }
 
 /** A route change: show its view (the focus chunk plays the entrance). */
 function navigate(next: Route, before: Route) {
 	const from = next.view === "workspace" && before.view === "map" ? document.querySelector(`#bases [data-key="${CSS.escape(next.ws)}"]`)?.getBoundingClientRect() : undefined;
-	const slot = next.view === "head" ? "session" : next.view; // the head page is the session view, on the head's key
+	const slot = next.view === "head" || next.view === "agent" ? "session" : next.view; // both are the session view, on a key the net gives
 	document.body.dataset.route = slot;
 	moreActs();
-	drawer?.route(next);
-	if (next.view === "workspace" || next.view === "session" || next.view === "head") loadFocus();
+	drawer?.route(core.drawn());
+	if (slot === "workspace" || slot === "session") loadFocus();
 	el("map").hidden = next.view !== "map";
 	el("settings-view").hidden = next.view !== "settings"; // the settings page has a header of its own
 	el("crumbs").hidden = next.view === "settings";
@@ -197,15 +230,17 @@ function navigate(next: Route, before: Route) {
 		}
 		settings.show(next.section);
 	} else if (before.view === "settings") settings.hide();
+	panels?.turn();
+	showAde();
 }
 
-const leaveSettings = () => (depthOf(window.history.state) > 0 ? window.history.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
+const leaveSettings = () => (depthOf(window.history.state) > 0 ? router.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({
 	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
-	panels: () => panels, withPanels, withFocus, go: (route) => router.go(route), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
+	panels: () => panels, withPanels, withFocus, ade: () => ade, go: (route, instead) => router.go(route, instead), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
 own = core.own;
 // A face's theme (stylesheet, sprite, nouns) loads the first time the page shows it; its parts take effect, and the tab takes its icon with the badge in its colours (themes/registry.ts).
@@ -213,7 +248,9 @@ own = core.own;
 const idle = (run: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(() => run()) : setTimeout(run, 200));
 let faceShown: Face | undefined;
 function showFace() {
-	const face = view.face(), theme = view.view();
+	const face = view.face(), theme = view.view(), ade = mode.now() === "ade", name = el("view-label");
+	litView(); // the settings page changes the theme of the mode he came from, and names it
+	[name.dataset.m, name.textContent] = ade ? ["view_of_ade", m.view_of_ade()] : ["view_of_dashboard", m.view_of_dashboard()];
 	if (face === "zen" && isTheme(theme)) idle(() => void loadTheme(theme).catch(() => undefined)); // fetched once (registry.ts); its parts take effect on leaving
 	if (face === faceShown) return;
 	faceShown = face;
@@ -226,6 +263,11 @@ onTheme((shown) => {
 	icon(badged, true);
 	if (core.latest) core.snapshot(core.latest); // the words and icons are drawn again in the shown view's, a switch back to Standard included (RRB2-F001)
 });
+view.onSide(() => icon(badged, true));
+// A stop he took note of in ADE (adetail.ts `noteStop`), here or in another tab, or asked to go on (aderest.ts `goOn`): all that shows it is drawn again.
+const seen = () => void (core.latest && core.snapshot(core.latest));
+document.addEventListener("sb-seen", seen);
+prefs.on("adeStops", seen);
 showFace();
 onStep(core.openStep); // the step an accepted answer left (terminalthen.ts)
 // The return panel (autoback.ts, a chunk of its own): it follows every snapshot and opens on the first one after an end of auto mode, whoever ended it; this page's own switch opens it at once.
@@ -239,7 +281,7 @@ el("roster-open").addEventListener("click", () => void Promise.all([import("./ro
 	roster ??= mountRosterSheet({ post, choose });
 	if (core.latest) roster.net(core.latest);
 	if (el("bar-pop").matches(":popover-open")) el("bar-pop").hidePopover();
-	roster.open(phone.matches ? el("bar-more") : el("roster-open"));
+	roster.open(phone.matches && !inAde() ? el("bar-more") : el("roster-open")); // in ADE it stands in the list (ade.ts)
 }));
 const linkBar = mountLinkBar(allowed.server, core.news);
 const linkHome = mountLinkHome(el("link-home"), el("link-wait"), () => openSection("teams"), allowed.server);
@@ -288,6 +330,13 @@ function forward(kind: "history" | "cards", raw: string) {
 		const value = JSON.parse(raw);
 		if (kind === "history") zen?.history(value as HistoryEvent);
 		withFocus((f) => (kind === "history" ? f.history(value as HistoryEvent) : f.cards(value)));
+		if (!__LIVE__ && loadedSample !== null && kind === "history") {
+			const sample = loadedSample; loadedSample = null;
+			withFocus(f => {
+				f.details(true);
+				if (sample !== "info" && sample !== "11a") el("dossier").querySelector<HTMLButtonElement>(".load-open")?.click();
+			});
+		}
 	} catch {} // the next event replaces it
 }
 
@@ -387,10 +436,10 @@ if (phoneOk) void import("./lanwait.ts").then(({ mountLanWait }) => mountLanWait
 // The phone's quick-switch drawer (drawer.ts, swipe.ts): its own chunk, fetched where there is a touch screen or a narrow window, now or once the window narrows.
 let drawer: Drawer | undefined;
 const touchy = matchMedia("(pointer: coarse), (max-width: 640px)");
-const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(core.noDrawer)), core.latest && drawer.net(core.latest), drawer.route(core.current)));
+const loadDrawer = () => void import("./drawer.ts").then(({ mountDrawer }) => ((drawer ??= mountDrawer(() => core.noDrawer())), core.latest && drawer.net(core.latest), drawer.route(core.drawn()), showAde()));
 if (touchy.matches) loadDrawer();
 else touchy.addEventListener("change", () => touchy.matches && !drawer && loadDrawer(), { once: true });
-mountQuit({ route: () => netOf(core.current), net: () => core.latest, go: (route) => router.go(route) });
+mountQuit({ route: () => netOf(core.drawn()), net: () => core.latest, go: (route) => router.go(route) });
 // The opening buttons on the map and in a base (data-open with data-ws and data-tab) open their tile, read against the newest net.
 document.addEventListener("click", (event) => {
 	const button = (event.target as Element | null)?.closest?.<HTMLElement>("button[data-open]");

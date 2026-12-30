@@ -6,6 +6,7 @@ import { sessionRoster } from "./coordination/session-roster.ts";
 import { type Duty, isCoordinatorDuty, isWorkerDuty } from "./duty.ts";
 import { ARROW, headOf, type HerdrRun, type HerdrWorld, isHead, isSub, KIND_MARK, MARK, parentOf, type Session, TOWER_LABEL, worldOf } from "./herdr.ts";
 import { commanding, type Mark, markOf, type Row, sessionMark, subagentsOfAll } from "./netdata.ts";
+import { inQueue } from "./queued.ts";
 
 // The tower's monitoring screen: a widget above the editor, never focused, animated only while something is working and the tower's tab is on screen.
 //
@@ -22,7 +23,7 @@ export interface Snapshot { title: string; mark: Mark; head: boolean; rows: Row[
 export type Tone = "accent" | "warning" | "muted" | "success" | "dim" | "error" | "border" | "title" | "tower" | "main" | "member";
 export type Paint = (tone: Tone, text: string) => string;
 /** `world` reads the panes and workspaces; without it they are listed through `run`. */
-export interface Sources { run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; workspaceId: string; tabId?: string; now?: number; gui?(): Promise<string | undefined> }
+export interface Sources { run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; workspaceId: string; tabId?: string; /** Where the queues are (queued.ts): who waits in one is not idle. */ stateDir?: string; now?: number; gui?(): Promise<string | undefined> }
 
 const KEY = "straw-boss-dashboard";
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -67,15 +68,16 @@ export function render({ title, mark, head, rows, gui, checking }: Snapshot, fra
  * One reading of the world as rows: this tower's own net in detail (each tab's joined sessions with their subagents, then its
  * sub workspaces), and one summary line for every other tower. Other workspaces' sessions, and sessions that did not join, are not listed.
  */
-export async function collect({ run, world = worldOf(run), sessions, workspaceId, tabId, now = Date.now(), gui }: Sources): Promise<Snapshot> {
+export async function collect({ run, world = worldOf(run), sessions, workspaceId, tabId, stateDir, now = Date.now(), gui }: Sources): Promise<Snapshot> {
 	// The GUI line is read alongside the rest and handed on as `pending`: on Windows its start time can take seconds, and the rows must not wait for it.
 	const pending = gui?.().catch(() => undefined);
 	const [live, { panes: ps, workspaces: all }] = await Promise.all([sessions(), world()]);
 	const head = headOf(all);
 	const mine = all.find((w) => w.workspace_id === workspaceId);
 	const { joined, paneOf } = sessionRoster(live, ps, { workspaceId });
+	const waits = stateDir ? inQueue(stateDir, now) : () => false;
 	const sessionRow = (s: Session, role: string, kids: Row[], duty?: Duty): Row => {
-		const mark = commanding(sessionMark(s, paneOf(s)), kids.map((k) => k.mark));
+		const own = sessionMark(s, paneOf(s)), mark = commanding(own, kids.map((k) => k.mark), own === "idle" && waits([s.id, ...kids.map((k) => k.id)]));
 		return { group: "net", depth: 1, mark, text: s.name ?? s.id, kind: role, ...(duty ? { duty } : {}), note: { working: s.status, waiting: "waiting on a question" }[mark as "working"] };
 	};
 	const rows: Row[] = [], childrenOf = subagentsOfAll(ps, now); // a session file resumed by another session shows once

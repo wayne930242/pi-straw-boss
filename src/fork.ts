@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { clean, safeSession } from "./board.ts";
 import type { Pane, Session } from "./herdr.ts";
+import { coreHolder } from "./sbcore/facts.ts";
 import { entryName, repoAt, taskTargets, type Topic, topicCovers, withTopicLock } from "./topic.ts";
 
 // A fork (docs/specs/2026-11-30-boss-fork.md): a main moves named todos to a session id sb reserves, the tower opens the main under that id with the topic it records, and that main imports them. Its record is
@@ -14,7 +15,7 @@ const STEPS: readonly ForkStep[] = ["reserved", "moved", "asked", "opened", "imp
 /** A reply the source owed that moves with the work: its asker, when it came, its first words, and whether a tower asked it (a call_tower answers that one). */
 export interface ForkReply { id: string; from: { id: string; name?: string }; at: number; text: string; tower: boolean }
 /** A process can die while it owns an asynchronous send or open. Older claims recorded only the pid. */
-export interface ForkClaim { pid: number; started?: string; at: number; token: string }
+export interface ForkClaim { pid: number; started?: string; /** Linux: the start as /proc tells it (procs/birth.ts). */ birth?: string; at: number; token: string }
 export interface Fork {
 	v: 1;
 	id: string; // The new main's reserved session id names the record.
@@ -147,6 +148,8 @@ export function childLine(task: Json, f: LiveFacts): string | undefined {
 	const who = bound.length ? `subagent «${shown(bound[0]!.name ?? bound[0]!.id ?? bound[0]!.session)}»` : `owner «${shown(task.owner)}»`;
 	if (f.panes === "unknown") return `is bound to ${who}, and sb cannot tell whether it still runs: Herdr's pane list did not answer`;
 	for (const b of bound) {
+		const held = coreHolder(f.panes, b.session, undefined, b.pane);
+		if (held) return `is bound to ${who}, whose session core may still hold in pane ${held}`;
 		const p = f.panes.find((x) => x.agent && (b.session ? x.agent_session?.value === b.session : x.pane_id === b.pane));
 		if (p) return b.session ? `has a child that still runs: subagent «${shown(b.name ?? b.id)}» in pane ${p.pane_id}` : `is bound to subagent «${shown(b.name ?? b.id)}» in pane ${p.pane_id}, where an agent still runs that sb cannot tell from it`;
 	}

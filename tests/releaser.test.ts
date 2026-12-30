@@ -157,7 +157,7 @@ test("a blocked report can identify a train without sending a departure", async 
 
 test("production anywhere in an environment list blocks integration", async () => {
 	const i = await tab("i", 1, "acme", "integrator");
-	for (const command of ["scripts/deploy.sh -e staging,production", "scripts/deploy.sh -e production,staging", "scripts/deploy.sh -e 'dev,staging,production'", "mpi deploy fonstar staging,production web", "mpi batch deploy --env=dev,prod,staging", "scripts/deploy.sh -eproduction,dev"]) {
+	for (const command of ["scripts/deploy.sh -e staging,production", "scripts/deploy.sh -e production,staging", "scripts/deploy.sh -e 'dev,staging,production'", "mpi deploy acme staging,production web", "mpi batch deploy --env=dev,prod,staging", "scripts/deploy.sh -eproduction,dev"]) {
 		assert.equal((await guard(i, "bash", { command }))?.block, true, command);
 	}
 	assert.equal(await guard(i, "bash", { command: "scripts/deploy.sh -e dev,staging" }), undefined);

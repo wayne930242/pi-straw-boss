@@ -17,10 +17,10 @@ const CONFIRM_MS = 30_000, confirmed = new Map<string, number>();
  * `runs`, but a process once confirmed as the one that wrote a request is afterwards looked at by signal alone for 30 s, not by a `ps` per request on every reading
  * (the server reads twice per request on each tick). After that it is confirmed again, so a number the system gives to another process is not taken for long.
  */
-export const lives: typeof runs = (r, wrote, start) => {
-	const key = `${r.pid}/${r.started}`, at = confirmed.get(key);
+export const lives: typeof runs = (r, wrote, start, births) => {
+	const key = `${r.pid}/${r.birth ?? r.started}`, at = confirmed.get(key);
 	if (at !== undefined && Date.now() - at < CONFIRM_MS) return signalled(r.pid) || (confirmed.delete(key), false);
-	const ok = runs(r, wrote, start);
+	const ok = runs(r, wrote, start, births);
 	ok ? confirmed.set(key, Date.now()) : confirmed.delete(key);
 	return ok;
 };
@@ -87,7 +87,7 @@ export function requestOf(value: unknown, id: string): TrustRequest | undefined 
 	const r = value as TrustRequest | null;
 	if (r === null || typeof r !== "object" || r.version !== 1 || r.id !== id || !UUID.test(id)) return;
 	if (!Number.isInteger(r.pid) || r.pid <= 0 || !text(r.herdr, 1024) || !text(r.pane, 128) || !text(r.cwd, 4096) || !ROLES.includes(r.role) || !Number.isFinite(r.at)) return;
-	if (r.started !== undefined && !text(r.started, 64)) return;
+	if ((r.started !== undefined && !text(r.started, 64)) || (r.birth !== undefined && !text(r.birth, 64))) return;
 	if (!Array.isArray(r.found) || r.found.length > 64 || !r.found.every(groupOk) || r.digest !== digestOf(r.cwd, r.found)) return;
 	return r;
 }

@@ -503,7 +503,7 @@ export class FakeBroker {
 	}
 }
 
-export interface AgentOptions { id: string; name?: string; pane: string; env?: Record<string, string>; entries?: { customType: string; data: unknown; timestamp?: string }[]; outsideHerdr?: boolean; noIntercom?: boolean; ui?: boolean; deps?: Partial<Deps> }
+export interface AgentOptions { extensions?: (pi: ExtensionAPI) => void; id: string; name?: string; pane: string; env?: Record<string, string>; entries?: { customType: string; data: unknown; timestamp?: string }[]; outsideHerdr?: boolean; noIntercom?: boolean; ui?: boolean; deps?: Partial<Deps> }
 
 export interface FakeTui { renders: number; requestRender(): void }
 export interface Overlay { render(width: number): string[]; handleInput?(data: string): void }
@@ -558,8 +558,8 @@ export class Agent {
 	/** Entries of the transcript besides the extension's own (custom messages, for instance), as ctx.sessionManager.getEntries() returns them; getBranch returns its messages, custom messages, and compactions, in path order. */
 	transcript: { type: string; id?: string; customType?: string; details?: unknown; message?: unknown; firstKeptEntryId?: string }[] = [];
 	signal?: AbortSignal;
-	/** The tool's working directory, as pi's ctx.cwd. */
-	cwd?: string;
+	/** The tool's working directory, as pi's ctx.cwd: never this checkout, whose repository, main checkout and apps.json differ from one machine to the next. */
+	cwd = tmpdir();
 	/** Each ctx.ui.select and confirm, open until the test settles it or its signal aborts (which resolves undefined or false, as pi's dialogs do). */
 	dialogs: { kind: "select" | "confirm"; title: string; second: unknown; opts?: { signal?: AbortSignal; timeout?: number }; settle(value: unknown): void; settled: boolean }[] = [];
 	/** The session's ctx.ui, the one object every extension reaches. */
@@ -650,19 +650,19 @@ export class Agent {
 			},
 			getSessionName: () => this.name,
 			getCommands: () => world.commands,
-			getAllTools: () => [...this.tools.values()].map((t) => ({ name: t.name, description: t.description })),
-			// pi's active set: every tool unless it says `defaultActive: false`, until the extension sets it.
-			getActiveTools: () => this.active ?? [...this.tools.values()].filter((t) => (t as { defaultActive?: boolean }).defaultActive !== false).map((t) => t.name),
+			getAllTools: () => [...this.tools.values()].map(({ name, description, parameters, exposure, reachesTools }) => ({ name, description, parameters, exposure: exposure ?? "direct", reachesTools })),
+			getActiveTools: () => this.active ?? [...this.tools.values()].filter(t => t.defaultActive !== false && (!t.exposure || t.exposure === 'direct' || t.exposure === 'model-only')).map(t => t.name),
 			setActiveTools: (names: string[]) => void (this.active = names.filter((name) => this.tools.has(name))),
 			sendUserMessage: (content: unknown, options?: { deliverAs?: string; expandPromptTemplates?: boolean }) => void this.userSent.push({ content, ...(options ? { options } : {}) }),
 			sendMessage: (message: { customType: string; content: string }, options?: { deliverAs?: string; triggerTurn?: boolean }) => void this.sent.push({ ...message, deliverAs: options?.deliverAs, triggerTurn: options?.triggerTurn, ...(this.idle && !options?.triggerTurn ? { stored: true } : {}) }), // an idle pi stores a message that triggers no turn at once (`_appendCustomMessage`): no queue, no `message_end`
 		} as unknown as ExtensionAPI;
+		options.extensions?.(pi);
 		// pi-intercom's side of the extension API.
 		if (!options.noIntercom) events.on("intercom:extension-register", (registration) => world.broker.register(this, registration as Registration));
 		if (!options.noIntercom) events.on("intercom:outbox-request", (request) => world.broker.outbox(this, request as { requestId: string; to: string; message: string }));
 		world.broker.connect(this);
 		// The extension's waits are real in production; here they are capped so timeouts take milliseconds.
-		createStrawBoss({ run: world.herdr.runFor(this.pane), api: world.herdr.api, watch: world.watch, env, sleep: (ms) => sleep(Math.min(ms, 2)), promptDir: PROMPT_DIR, stateDir: world.stateDir, autoTower: false, joinRetryMs: [60_000], ask: (request, options) => world.ask(request, options), later: (_pid, args) => void world.herdr.runFor(this.pane)(args), events: world.herdr.events, ...options.deps })(pi);
+		createStrawBoss({ run: world.herdr.runFor(this.pane), api: world.herdr.api, watch: world.watch, env, sleep: (ms) => sleep(Math.min(ms, 2)), promptDir: PROMPT_DIR, stateDir: world.stateDir, cwd: () => this.cwd, autoTower: false, joinRetryMs: [60_000], ask: (request, options) => world.ask(request, options), later: (_pid, args) => void world.herdr.runFor(this.pane)(args), events: world.herdr.events, ...options.deps })(pi);
 	}
 
 	private dialog(kind: "select" | "confirm", title: string, second: unknown, opts?: { signal?: AbortSignal; timeout?: number }): Promise<unknown> {

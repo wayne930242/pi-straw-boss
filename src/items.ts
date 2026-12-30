@@ -10,7 +10,7 @@ import { UID } from "./todo/fields.ts";
 import { handedLine, ridingLinks } from "./todo/handed.ts";
 import { hasPosition, orderedView } from "./todo/order.ts";
 // Session previews are capped; `full` lifts the caps for the one-entry fetch.
-const PREVIEW = 2048, FULL = 1 << 20, TEXT = 100_000, LAST_BYTES = 65_536;
+const PREVIEW = 2048, FULL = 1 << 20, TEXT = 100_000, LAST_BYTES = 65_536, DIFF = 4096;
 export const FULL_LIMIT = FULL;
 
 export interface Tool { id: string; name: string; summary: string; args?: string; cut?: true }
@@ -69,7 +69,10 @@ export interface Item {
 	id: string; kind: "user" | "assistant" | "result" | "bash" | "notice" | "divider" | "meta"; at?: string; text?: string; more?: boolean; images?: number; pics?: string[];
 	thought?: number; thoughtText?: string; tools?: Tool[]; model?: string; stop?: string; error?: string; ctx?: number;
 	callId?: string; name?: string; isError?: boolean; bytes?: number; command?: string; exit?: number; type?: string; from?: string; link?: string; tokens?: number; /** A `straw-tower` message: what the sb server sent it as (`details.kind`: boss, intercom, notice, timer, link), or `steer`. */ event?: string; /** A chapter divider's reason code: first, new, size, or unreadable. */ code?: string;
+	/** An edit's result: the diff pi keeps of it (numbered lines with `+`, `-` or a space in front), the lines it added and removed, and whether the one-entry fetch has more. */ diff?: string; edits?: [added: number, removed: number]; diffMore?: true;
 }
+/** An item as an operate session gets it: an edit's diff is for this computer's page and his paired devices. */
+export const undiffed = ({ diff: _diff, edits: _edits, diffMore: _more, ...it }: Item): Item => it;
 export interface Json { [key: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any -- session entries are untrusted JSON, read defensively
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
@@ -106,6 +109,15 @@ function toolLine(name: string, a: Json): string {
 	}
 }
 
+/** An edit's own diff, cut at a line's end. A result too long to read whole for a page (history.ts `load`) comes without its details: then only `diffMore` says that there is one. */
+function diffOf(m: Json, cap: number): Pick<Item, "diff" | "edits" | "diffMore"> {
+	if (m.toolName !== "edit" || m.isError) return {};
+	const all = m.details?.diff;
+	if (typeof all !== "string") return cap === FULL ? {} : { diffMore: true };
+	const count = (sign: RegExp) => all.match(sign)?.length ?? 0, end = all.length > cap ? all.lastIndexOf("\n", cap) : all.length;
+	return { diff: all.slice(0, end > 0 ? end : cap), edits: [count(/^\+/gm), count(/^-/gm)], ...(all.length > cap && { diffMore: true as const }) };
+}
+
 /** A tool call: its line, and its arguments up to `cap` (`cut` when longer; the one-entry fetch carries them whole). */
 const tool = (b: Json, cap: number, args = JSON.stringify(b.arguments ?? {}, null, 1)): Tool => ({ id: b.id, name: b.name, summary: toolLine(b.name, b.arguments ?? {}), args: clip(args, cap), ...(args.length > cap ? { cut: true as const } : {}) });
 /** One session entry as an item, or undefined for kinds the chat does not show. `full` lifts the preview caps (thinking text, whole tool result). */
@@ -122,7 +134,7 @@ export function toItem(d: Json, len: number, full = false): Item | undefined {
 			const stop = ["error", "aborted", "length"].includes(m.stopReason) ? m.stopReason : undefined;
 			return { ...base, kind: "assistant", text: clip(textOf(m.content), TEXT), thought: thought || (thinking.length ? -1 : undefined), ...(full ? { thoughtText: thinking.map((b) => b.thinking).join("\n\n") } : {}), tools, model: m.model, stop, error: m.errorMessage, ctx: m.usage?.totalTokens };
 		}
-		case "toolResult": return { ...base, kind: "result", callId: m.toolCallId, name: m.toolName, isError: Boolean(m.isError), images: blocks(m.content).filter((b) => b?.type === "image").length, ...(full ? { pics: pics(m.content) } : {}), ...preview(textOf(m.content), "result") };
+		case "toolResult": return { ...base, kind: "result", callId: m.toolCallId, name: m.toolName, isError: Boolean(m.isError), images: blocks(m.content).filter((b) => b?.type === "image").length, ...(full ? { pics: pics(m.content) } : {}), ...preview(textOf(m.content), "result"), ...diffOf(m, full ? FULL : DIFF) };
 		case "bashExecution": return { ...base, kind: "bash", command: first(m.command, 400), exit: m.exitCode, ...preview(String(m.output ?? ""), "bash") };
 		case "custom_message": {
 			if (!d.display) return undefined;

@@ -55,10 +55,10 @@ export function trainFolder(dir: string, project: string, app: string | undefine
 }
 
 /** Validate every car and deployment against the project's settings before saving the departure. */
-export function keepDeparture(stateDir: string | undefined, train: TrainId, dir: string, request: string, sender: string, receipts?: (project: string, code: string, sender: string, heads: string[]) => DeploymentReceipt[]) {
+export function keepDeparture(stateDir: string | undefined, train: TrainId, dir: string, request: string, sender: string, receipts?: (project: string, code: string, sender: string, heads: string[], app?: string) => DeploymentReceipt[]) {
 	const facts = openingFacts(request), app = launchApp(request);
 	const snapshot = appsSnapshot(dir, app), settings = app && snapshot ? snapshot.apps[app] : undefined;
-	const checked = departureTargets(request, app, settings, receipts?.(train.project, train.code, sender, facts.heads));
+	const checked = departureTargets(request, app, settings, receipts?.(train.project, train.code, sender, facts.heads, app));
 	if ("refusal" in checked) throw new OpenLimitError(checked.refusal);
 	try { return { kept: { ...facts, ...checked }, file: stateDir ? saveDeparture(stateDir, train, app, snapshot) : undefined }; }
 	catch (error) { throw new OpenLimitError(`The settings ${trainLabel(train.code)} of project ${train.project} departs with could not be kept (${(error as Error).message}); nothing opened`); }

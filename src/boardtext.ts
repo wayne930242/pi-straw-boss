@@ -10,6 +10,8 @@ export function clean(text: unknown, max: number): string {
 	const out = fold(text.replace(/\s+/gu, " ").replace(BAD_ALL, ""));
 	return Array.from(out).length > max ? Array.from(out).slice(0, max).join("").trimEnd() : out;
 }
+/** pi-intercom's stand-in for a session that has no name yet (`subagent-chat-<id>`): it names nothing. */
+export const standIn = (name: string) => /^subagent-chat-/i.test(name.trim());
 /** The reader's second check of an entry or board row: the same caps, applied by cutting. */
 export function cleanText(input: { now?: unknown; items?: unknown }): BoardText {
 	const items = Array.isArray(input.items) ? input.items.slice(0, BOARD.items).flatMap((i): BoardItem[] => {

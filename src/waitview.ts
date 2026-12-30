@@ -64,7 +64,7 @@ export const WORDS = {
 
 export const raiserOf = (e: ViewEntry) => e.card?.from?.name;
 /** A card the boss can still press: it carries no press that is the last word (a secret card's first step is not one). */
-export const pending = (e: ViewEntry) => !(e.press && e.press.act !== "secret");
+export const pending = (e: ViewEntry) => !e.response && !(e.press && e.press.act !== "secret");
 export const towerWord = (lang: Lang, t: Tower) => (t.head ? WORDS[lang].head : WORDS[lang].tower);
 
 /** One row of the list: `［主塔台］需要你處理：<do>・由 <raiser>・12 分前`, with `［已暫放］` and `（你已回覆）` where they hold. */
@@ -89,6 +89,7 @@ export function cardTitle(lang: Lang, auto: boolean, tower: Tower, e: ViewEntry)
 }
 /** What the press on a card says it did: the option chosen, done, declined, or restated. */
 export function pressedWord(lang: Lang, e: ViewEntry): string {
+	if (e.response) return e.response.text;
 	const m = memoryWords(lang), p = e.press!;
 	return p.act === "choose" ? m.didChose(e.card?.options?.[p.option ?? -1]?.label ?? "?") : p.act === "decline" ? m.didDecline : p.act === "restate" ? m.didRestate : m.didDone;
 }

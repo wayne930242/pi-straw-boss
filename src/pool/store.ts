@@ -12,6 +12,7 @@ import { queueStamp, timeBlocked } from "./timeblock.ts";
 import { boundRefusal } from "./bound.ts";
 import { backTask, claimMetadata, itemWaits, returnedCopy, taskWaits, waitFields } from './waits.ts';
 import { forgetBossNotice } from "./bossreceipts.ts";
+import { handovers, successorOf } from '../peertargets.ts';
 export { backTask } from './waits.ts';
 // The pool's store (docs/specs/2026-12-02-todo-pool.md §2; docs/specs/2026-12-11-work-store.md §5, §6): each item is a record of the work store shared with ttt, keyed by the project's main checkout, and a
 // sidecar of this computer's process facts under `<state dir>/pool/<key>/side/`, written inside the record's `transact`, under its lock, before the record. The claim files stay under `moves/`: `todo/move-v1`
@@ -182,7 +183,7 @@ export function openPool(stateDir: string, project: string): string {
 	return key;
 }
 
-export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
+export interface PostInput { waitsOn?: string[]; until?:number; movedUid?: string; /** Why it came to the pool. */ why?: string; priorityProof?: Item["priorityProof"]; project: string; task: PoolTask; by: string; name?: string; now: number; kind?: Item["kind"]; every?: number; for?: { session: string; until: number }; after?: string[]; device?: Item["device"] }
 /** A new item, open, with a uid minted when its task has none; a standing one is due at once. */
 export function postItem(stateDir: string, o: PostInput): Item {
 	const it = preparePost(o, newItemId());
@@ -192,7 +193,7 @@ export function preparePost(o: PostInput, id: string): Item {
 	const project = poolKey(o.project).project, kind = o.every !== undefined ? "standing" : (o.kind ?? "once");
 	const carried = taskWaits(o.task), until = Math.max(o.until ?? -Infinity, carried.until ?? -Infinity);
 	const waits = [...new Set([...(carried.waitsOn ?? []), ...(o.waitsOn ?? []), ...(o.after ?? []).map(a => `item:${a}`)])];
-	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by }] };
+	return { v: 1, id, project, kind, ...(o.movedUid && { movedUid: o.movedUid }), ...(timeBlocked(until, o.now) && { until }), ...(o.priorityProof ? { priorityProof: o.priorityProof } : {}), task: { ...carried.task, uid: o.task.uid ?? newUid() }, posted: { by: o.by, ...(o.name ? { name: o.name } : {}), at: o.now }, ...(o.for ? { for: o.for } : {}), ...(waits.length && waitFields(waits)), ...(kind === "standing" ? { every: o.every!, due: o.now } : {}), ...(o.device ? { device: o.device } : {}), state: "open", runs: 0, history: [{ at: o.now, what: "posted", by: o.by, ...(o.why && { why: o.why.slice(0, 200) }) }] };
 }
 /** A move or dispatch (docs/specs/2026-12-11-tower-dispatch.md §3) written under its own id only where none is (D2): the item that stands, and whether this call made it. A direct try, a run's forward and a retry name one item. */
 export function postItemOnce(stateDir: string, it: Item): { item: Item; created: boolean } {
@@ -214,19 +215,29 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 	if (it?.state !== "claimed" || !claim?.uid || claim.by !== recipient || claim.n !== n || !(it.priorityProof === "boss-turn" || it.priorityProof === "ticket" || it.priorityProof === "ledger")) return [];
 	return [{ ...it.task, uid: claim.uid }];
 }
-const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
-export interface ClaimInput { checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
+export const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
+import {draining} from '../boxstart.ts';
+import { itemStop } from '../rules/gate.ts';
+export interface ClaimInput { give?:string; checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
+	const blocked=draining(stateDir,o.now);if(blocked)return {refusal:blocked};
 	let refusal = `no pool item ${id}`, file = "", n = 0;
 	const next = mutate(stateDir, key, id, (it) => {
 		if (!it) return undefined;
-		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"})`);
+		if (it.state === "claimed") return void (refusal = `pool item ${id} is claimed by ${holderName(it)} (claim ${it.claim?.n ?? "?"}). Leave it to that holder: sb offers it again if it comes back`);
+		if(it.from?.give && it.from.pushId!==o.give)return void(refusal='a give is reserved for its report');
 		if (it.source) return void (refusal = boundRefusal({ ...it, source: it.source })); // a ticket is claimed at its source first, through pi-team-work (docs/specs/2026-12-11-work-store.md §13.2)
+		if (it.dispatch?.authors?.length) {
+			const map = handovers(stateDir), head = (s: string) => successorOf(s, map, '');
+			if (it.dispatch.authors.some(a => head(a) === head(o.by) || o.who && head(a) === head(o.who))) return void (refusal = 'A car author or successor cannot accept this landing');
+		}
 		if (!claimable(it, readItems(stateDir, key), o.now, o.who ?? o.by, poolLinks(stateDir, key), o.opening !== undefined)) return void (refusal = `pool item ${id} is not claimable now (${it.state !== "open" ? it.state : it.dispatch ? (it.dispatch.withdrawn ? "withdrawn by its requester" : it.dispatch.held ? "held for the boss" : "a tower's dispatched item: only the main it was offered to, or a main the tower opens, claims it") : timeBlocked(it.until,o.now) ? `blocked until ${new Date(it.until!).toISOString()}` : it.kind === "standing" && (it.due ?? 0) > o.now ? "not due yet" : it.forUser !== undefined ? `assigned to ${it.forUser}` : it.for && o.now < it.for.until ? `directed at ${it.for.session.slice(0, 8)}` : "its waits are not done"})`);
 		let rejected: Item | undefined;
 		const why = refuseClaim(stateDir, it, o.now, o.checkReceived ?? receivedRefusal, (x) => (rejected = x));
 		if (why) return ((refusal = why), rejected);
+		const ruled = o.give ? undefined : itemStop(stateDir, it, o.now, o.by, true); // the boss's rules (src/rules/gate.ts); a teammate's give keeps its own path
+		if (ruled) return void (refusal = ruled);
 		const required = o.opening !== undefined && it.dispatch ? dispatchLaunch(it.dispatch) : undefined;
 		if (required && (o.launch?.model !== required.model || o.launch?.thinking !== required.thinking)) return void (refusal = `Open this main with model ${JSON.stringify(required.model)} and ${required.thinking ?? "no fixed"} thinking as requested`);
 		n = (it.claims ?? it.claim?.n ?? 0) + 1;
@@ -257,7 +268,7 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 				writeSide(p.folder, id, { ...side, claim: { ...side.claim!, by: to } });
 				out = itemOf(r, readSide(p.folder, id), p.project, homeOf(stateDir));
 				// A factory exit also hands over claims with no ledger row yet. Keep the move id and the original task so a retry uses the same receipt.
-				if (from && out?.claim && out.claim.imported === undefined) {
+				if ((from || out?.from?.give) && out?.claim && out.claim.imported === undefined) {
 					const file = claimFile(stateDir, key, id, n), move = JSON.parse(readFileSync(file, "utf8"));
 					if (move?.kind !== "todo/move-v1" || move.from !== `pool:${key}` || move.tasks?.[0]?.uid !== out.claim.uid) throw new Error(`Invalid pool claim file ${file}`);
 					put(file, { ...move, to });
@@ -269,13 +280,17 @@ export function handItem(stateDir: string, key: string, id: string, n: number, t
 	return out;
 }
 /** A claim given back (`pool return`, the lease, a delete of the holder's copy): open again with the latest copy; a standing item due as `nextDue` says. `drop` drops it instead. */
-export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; returner?: string; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
+export function returnItem(stateDir: string, key: string, id: string, o: { /** Place this give-back under the same claim lock, or throw to leave the claim intact. */ place?: (next: Dispatched, holder: string) => Dispatched; returner?: string; /** Pool items it waits for from now on. */ after?: readonly string[]; n: number; now: number; why: string; copy?: Record<string, unknown>; closeout?: true; drop?: boolean; due?: { due: number; returns: number; held?: true }; /** A return for "not imported": none when the import landed meanwhile (review F019). */ unlessImported?: true; emptyPane?: string; /** Not the work's failure (no room on the device): a standing item's returns are not counted (review R2-F005). */ uncounted?: true; /** Not a holder's give-back (no room on the device, an opener that never joined): a dispatched item keeps its round (TD-F007). */ release?: true }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (it) => {
 		if (o.place && (!it.dispatch || o.drop || o.release || !it.claim)) return undefined;
 		if (o.unlessImported && it.claim?.imported !== undefined) return undefined;
+		if (o.emptyPane !== undefined && (it.claim?.corePane !== o.emptyPane || it.claim.opening === undefined || o.now < it.claim.opening)) return undefined;
+		// Keep the claim fenced until the give tick tells its home. A return is not another offer.
+		if(it.from?.give)return it.from.ending||it.from.finished||it.from.observed?.copy==='completed'?undefined:{...it,from:{...it.from,ending:o.why,recipient:it.claim?.by}};
 		const ticket = it.task.metadata?.ticket;
 		if (!o.drop) it = { ...it, ...queueStamp(it, o.now) };
 		if (o.copy && !o.drop) it = returnedCopy(it, o.copy);
+		if (o.after?.length) it = { ...it, ...waitFields([...new Set([...itemWaits(it), ...o.after.map((a) => `item:${a}`)])], it.reached) };
 		if (!o.drop && it.kind === "once" && (o.closeout || it.claim?.imported !== undefined)) it = { ...it, promotion: { ...it.promotion, returned: true } };
 		if (it.dispatch && !o.drop) { // a give-back of a dispatched item (M8): round + 1, or held for the boss after round 3; the holder's copy kept apart (RV-F004)
 			const { claim: _c, priorityProof: _p, ...r } = o.release ? withRelease(it as Dispatched, o.now, o.why.slice(0, 200)) : withGiveBack(it as Dispatched, o.now, o.why.slice(0, 200), typeof o.copy?.description === "string" ? o.copy.description : undefined, o.returner);
@@ -288,7 +303,7 @@ export function returnItem(stateDir: string, key: string, id: string, o: { /** P
 }
 /** A session-held record whose sidecar claim is gone (a hand-edited or partly restored folder): an expired lease, so it goes back to the pool (§6, Order). */
 export const returnUnheld = (stateDir: string, key: string, id: string, now: number, why: string) => updateItem(stateDir, key, id, undefined, (it) => {
-	if (it.state !== "claimed" || it.claim || it.foreign || it.holder?.kind !== "session") return undefined;
+	if (it.from?.give || it.state !== "claimed" || it.claim || it.foreign || it.holder?.kind !== "session") return undefined;
 	const { holder: _h, ...rest } = it, by = it.holder.session;
 	return { ...rest, state: "open", last: { at: now, outcome: "returned", by }, history: withHistory(it, { at: now, what: "returned", by, why }) };
 });
@@ -312,12 +327,33 @@ export function purgeItems(stateDir: string, now: number): void {
 		for (const id of gone) (writeSide(p.folder, id, undefined), dropMoves(stateDir, key, id), isItemId(id) && forgetBossNotice(p.folder, id));
 	}
 }
+/** The car acceptance belongs to a different session; its final observation must travel with the item. */
+export function missingAcceptance(item: Item, evidence: unknown): string | undefined {
+	if (!item.dispatch?.authors?.length) return;
+	const entries: unknown[] = Array.isArray(evidence) ? evidence : [];
+	const passing = (e: unknown) => e && typeof e === 'object' && 'result' in e && e.result === 'pass' && 'command' in e && typeof e.command === 'string' ? e.command.trim() : '';
+	const verdicts = new Map<string, boolean>();
+	for (const e of entries) {
+		if (!e || typeof e !== 'object' || !('command' in e) || typeof e.command !== 'string') continue;
+		for (const name of e.command.toLowerCase().split(/[^a-z0-9_.-]+/)) {
+			if (!name) continue;
+			// Names are ASCII. Recognise a host label and words beside CJK text, not substrings like stage in backstage.
+			for (const key of [name, name.replace(/\.$/, ''), ...name.split('.')]) verdicts.set(key, !!passing(e));
+		}
+	}
+	const missing = item.dispatch.targets?.filter(t => !verdicts.get(t.toLowerCase()));
+	if (missing?.length) return `Add passing acceptance evidence for: ${missing.join(', ')}`;
+	if (!passing(entries.at(-1))) return 'Add passing evidence for the landing, or return the item with your observations.';
+}
+
 /** The claim's task completed (§4, "Done"): `done`, or for a standing item open again at its next due; `last` names who and the newest passing sha. Nothing when the claim is no longer `n`. */
-export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
+export function finishItem(stateDir: string, key: string, id: string, o: { n: number; now: number; sha?: string; /** The holder's words for an end past its todo's own gate (done.ts). */ why?: string; /** The holder's evidence, kept on the item (a pushed item's done carries it home). */ evidence?: unknown }): Item | undefined {
 	return updateItem(stateDir, key, id, o.n, (x) => {
+		if(x.from?.give)return;
+		if (missingAcceptance(x, o.evidence)) return;
 		const it = Array.isArray(o.evidence) && o.evidence.length ? { ...x, task: { ...x.task, evidence: o.evidence as Evidence[] } } : x;
 		const { claim: _c, ...rest } = it, last = { at: o.now, outcome: "done" as const, by: it.claim?.by, ...(o.sha ? { sha: o.sha } : {}) };
-		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by });
+		const line = withHistory(it, { at: o.now, what: "done", n: o.n, by: it.claim?.by, ...(o.why ? { why: o.why } : {}) });
 		return it.kind === "standing" ? { ...rest, state: "open", due: o.now + (it.every ?? 0), returns: 0, runs: it.runs + 1, last, history: line } : { ...rest, state: "done", runs: it.runs + 1, last, history: line };
 	});
 }
@@ -346,6 +382,10 @@ export function findItem(stateDir: string, id: string): { key: string; item: Ite
 /** `pool.enabled` of `<state dir>/config.json`: false turns the pool off (§8, Removability); anything else, or no file, leaves it on. Read at each call. */
 export function poolEnabled(stateDir: string): boolean {
 	try { return (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { enabled?: unknown } }).pool?.enabled !== false; } catch { return true; }
+}
+/** `pool.noTickets` of `<state dir>/config.json`: the projects (their folders) where sb opens no tracker ticket for a pool item by itself; `/boss pool promote` still does. */
+export function ticketsOff(stateDir: string, project: string): boolean {
+	try { const off = (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { noTickets?: unknown } }).pool?.noTickets; return Array.isArray(off) && off.includes(project); } catch { return false; }
 }
 /** Every pool item of the device for its capacity row, or none while the pool is off. */
 export const devicePool = (stateDir: string): Item[] | undefined => (poolEnabled(stateDir) ? readPools(stateDir).flatMap((p) => readItems(stateDir, p.key)) : undefined);

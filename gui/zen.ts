@@ -10,7 +10,7 @@ import { answerPost, canAnswer, trustPost } from "./answer.ts";
 import { forwardedAnswer, outcome, waitActions } from "./asks.ts";
 import { type AnswerPost, mountAsk } from "./ask.ts";
 import type { Chat, Data, HistoryEvent, Who } from "./chat.ts";
-import { joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
+import { carryDraft, carryDrafts, joinDraft, liftDraft, mountComposer, uploading } from "./composer.ts";
 import { h } from "./dom.ts";
 import { begunIn, placeIn } from "./kept.ts";
 import { type PairRequest, pairLine } from "./pairs.ts";
@@ -42,6 +42,7 @@ import { mountMenu } from "./zenmenu.ts";
 import { mountMusic } from "./zenmusicbar.ts";
 import { syncQuestions } from "./zenquestions.ts";
 import { domRipples, mountRipples } from "./zenripple.ts";
+import { goesOn, soon } from "./agent.ts";
 import { companionOf, createZen, type Outcome, questionOf, type Screen, type Sound, type With } from "./zenmodel.ts";
 
 // The Zen layer (docs/specs/2026-11-01-zen-view.md): one waiting item on the page, the breathing pause after it, or the session for company. The model (zenmodel.ts)
@@ -340,7 +341,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		}
 		view = "pause";
 	}
+	let stopSoon = () => {};
 	function disposeCompany() {
+		stopSoon();
 		company?.picker?.veil.remove();
 		turn++;
 		company = undefined;
@@ -354,7 +357,9 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 	const addressedOf = (ws: string) => ((t) => (t ? { key: t.key, ws } : { key: `addr:${ws}`, ws }))(net?.bases.find((b) => b.id === ws)?.tower);
 	function drawCompany() {
 		if (addressed && !histOpen) return drawAddressed(addressedOf(addressed));
-		const live = histOpen ? { key: net?.head?.key ?? company?.key ?? HEAD_KEY, ws: HEAD_KEY } : companionOf(net, company ?? picked), c = live ?? (company && company.ws !== HEAD_KEY ? { key: company.key, ws: company.ws } : undefined); // a session on the screen that ended or lost control stays (Z-D20): it is not taken from the boss. The head's conversation is none of those: a snapshot without the head (an older server) leaves it open, its composer off, and its Back to the breath works (ZNR-F002)
+		const whose = histOpen ? undefined : (company ?? picked), on = whose && goesOn(whose.key), typing = Boolean(on && company?.composer && document.activeElement === company.composer.box); // its agent went on in another session: the company goes along, with what was typed
+		if (on && company) carryDraft(company.key, on.key, true);
+		const live = histOpen ? { key: net?.head?.key ?? company?.key ?? HEAD_KEY, ws: HEAD_KEY } : companionOf(net, on ?? company ?? picked), c = live ?? (company && company.ws !== HEAD_KEY ? { key: company.key, ws: company.ws } : undefined); // a session on the screen that ended or lost control stays (Z-D20): it is not taken from the boss. The head's conversation is none of those: a snapshot without the head (an older server) leaves it open, its composer off, and its Back to the breath works (ZNR-F002)
 		if (!c) {
 			[company, view] = [undefined, "companion"];
 			deps.watch(net?.head?.key ?? null); // the strip's lines come from the head's stream
@@ -368,14 +373,17 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		}
 		stopLine();
 		if (view !== "companion" || company?.key !== c.key) openCompany(c);
+		if (typing) company!.composer?.box.focus(); // or his next letters would be the page's keys
 		view = "companion";
-		const u = locate(net, c.key), over = live ? undefined : u && !("ended" in u.u && u.u.ended) ? "lost" : "ended";
-		if (live || !over) company!.name.textContent = histOpen ? noun("head_tower") : (u?.u.name ?? c.key);
+		const u = locate(net, c.key), wait = live || u || histOpen ? 0 : soon(c.key), over = live || wait ? undefined : u && !("ended" in u.u && u.u.ended) ? "lost" : "ended";
+		stopSoon();
+		if (wait) stopSoon = later(() => active && shown.kind === "companion" && drawCompany(), wait); // no session came after it: it is over
+		if (live || (!over && !wait)) company!.name.textContent = histOpen ? noun("head_tower") : (u?.u.name ?? c.key);
 		if (live) company!.where.textContent = u && !histOpen ? deps.label(u.base.id) : "";
 		company!.cue.set(model.queued().length); // a card never takes this screen by itself: the cue says how many wait, and a tap on it takes one
 		markOver(company!, over);
-		if (u || over || histOpen) {
-			const facts = composerUnit(u?.u, { name: u?.u.name ?? company!.name.textContent ?? c.key, mk: u?.u.mark ?? "unknown", state: company!.state, online: deps.online() && can(u?.base, "input"), away: !can(u?.base, "input"), head: histOpen });
+		if (u || over || wait || histOpen) {
+			const facts = composerUnit(u?.u, { name: u?.u.name ?? company!.name.textContent ?? c.key, mk: u?.u.mark ?? "unknown", state: company!.state, online: deps.online() && can(u?.base, "input"), away: !can(u?.base, "input"), head: histOpen, soon: wait > 0 });
 			company!.composer?.update(over ? { ...facts, live: over === "lost" && facts.live, control: false, activity: undefined } : facts); // a session that is over takes no more words: Send is off and the composer's own line says why
 			if (company!.composer) company!.composer.box.readOnly = Boolean(over); // the box keeps its draft but takes no typing: a session that lost control is off, not just unsendable (R2, ZNR)
 		}
@@ -446,7 +454,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const sent = bare ? toHeadRoute : answerPost(c.key, deps.post);
 		if (ws) co.picker = mountTarget({ rows: () => targets() ?? [], chosen: () => addressed ?? HEAD_KEY, pick: (t) => (t.ws === HEAD_KEY ? unaddress(true) : t.ws !== addressed && address(t.ws, liftDraft(co.key))) });
 		co.bare = bare;
-		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, co.picker ? { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } } : {});
+		co.composer = mounts.composer(composerRoot, c.key, sent, undefined, { ...(!bare && { commands: { row: false, terminal: () => void openTerm(c.key) } }), ...(co.picker && { target: { button: co.picker.button, to: () => undefined, placeholder: () => m.zen_target_placeholder({ name: deps.label(c.ws) || c.ws }) } }) });
 		if (co.picker) (co.picker.button.isConnected || composerRoot.prepend(co.picker.button), root.append(co.picker.veil)); // a composer that has no row for it (a stand-in) still gets the button first
 		if (bare) {
 			// No tower yet: the faint circle behind one ash line and the composer; its log mounts once the snapshot lists the tower (drawAddressed opens it again under its key).
@@ -493,7 +501,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 		const c = shown.kind === "companion" ? company : undefined, n = deps.companions?.().length ?? 0;
 		return entriesOf({
 			leave: () => deps.leave({}), settings: deps.settings,
-			companion: c && !histOpen ? { name: c.name.textContent ?? c.key, session: () => deps.leave({ route: companionRoute(c) }), ...(c.bare ? {} : { terminal: () => openTerm(c.key) }), rest } : undefined,
+			companion: c && !histOpen ? { name: c.name.textContent ?? c.key, session: () => deps.leave({ route: companionRoute(c) }), ...(c.bare ? {} : { terminal: () => openTerm(c.key) }), rest, commands: c.composer?.commands?.() } : undefined,
 			head: net?.head && shown.kind === "companion" && !company ? { talk: () => void head.unfold(), history: () => void openHistory(), page: () => deps.leave({ route: { view: "head" } }) } : undefined,
 			cycle: shown.kind === "companion" && n > 0 ? { prev: () => void cycle(-1), next: () => void cycle(1) } : undefined,
 		}, { ...deps.menu, music: music?.switch });
@@ -569,6 +577,7 @@ export function mountZen(root: HTMLElement, deps: ZenDeps, mounts: Mounts = real
 			card?.hist?.box();
 			company?.chat?.box(); // the blocks in the logs read the box again
 			if (active) apply(model.update(alerts));
+			carryDrafts();
 			explain(alerts);
 		},
 		/** Every headless run's dialogs, as the server's `run-dialogs` event lists them now (this computer's page only): each is a card that waits for Enter, never one that takes the screen. */

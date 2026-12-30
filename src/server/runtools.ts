@@ -1,3 +1,4 @@
+import { wireIdOf } from "./waitonce.ts";
 import { boardWaits } from "../boardread.ts";
 import { boardResult } from "../boardlevels.ts";
 import { type Control, refuseStanding } from "../closemain.ts";
@@ -25,10 +26,14 @@ import type { TakeResult } from "./allows.ts";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { checkRepos, topicsDir, type TopicInput } from "../topic.ts";
-import type { LineReading } from "../lineboard.ts";
+import { readLines } from "../lineboard.ts";
+import { awayOf, wakeAway, wakeByTower } from "../away.ts";
+import { awayCounts, foldLine } from "../parkboard.ts";
 import { lineNames, lineOf } from "../lines.ts";
 import { type TowerLineArgs, towerLine } from "../linetool.ts";
 import { towerTopic, type TowerTopicArgs } from "../topictower.ts";
+import { reservePromotion } from "../pool/promote.ts";
+import { dropPost } from "../pool/drop.ts";
 import { findItem, markUnplaceable, poolEnabled, poolKey } from "../pool/store.ts";
 import { ASK_KEEP_MS, type AskEntry } from "./asks.ts";
 import { waitOwner, waitWhat } from "../link/kinds.ts";
@@ -36,6 +41,7 @@ import type { LinkWaits } from "./linkwaits.ts";
 import { markDelivered, markHandled, type Took, type WaitEvent, type WorkEvent } from "./runevents.ts";
 import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
+import { handovers, successorOf } from "../peertargets.ts";
 import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
 import { towerSender } from "./topicroute.ts";
 import { deviceToken, keepManifest, manifestKey, openedManifests, trainIntegrator } from "./towertrain.ts";
@@ -77,7 +83,7 @@ export interface ToolHost {
 	/** A request to the link holder as this tower's identity. */
 	link(body: Record<string, unknown>): Promise<Answer>;
 	/** The work board's folder, and the folder of the server's Herdr slot (its logbook, server/logbook.ts). */
-	boardDir: string; slotDir?: string; /** The resource lines (lineboard.ts). */ lines?(): LineReading[];
+	boardDir: string; slotDir?: string;
 	/** Tower dispatch (TD-F005): the logbook entry of an offer the run makes, and the server log's line. */
 	book?: RunSide["book"]; log?(event: string, facts: Record<string, string | number | boolean>): void;
 	now(): number;
@@ -134,7 +140,7 @@ export interface ToolHost {
 	/** The waits-on `call_tower` events this run took (runevents.ts): `tower_send` `waitsOn.event` forwards one by id. */
 	waitEvents?(): WaitEvent[];
 	/** The wait router (linkwaits.ts). */
-	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId">;
+	waits?: Pick<LinkWaits, "sent" | "escalate" | "handleOf" | "newId" | "eventSent" | "took" | "inTurn">;
 	/** An ally run's own messages from its device, with the ask each carries (runs.ts `allyMessages`). */
 	allyMessages?(): { id: string; text: string; ask?: string; expects?: boolean; fallbackReply?: true }[];
 	/** An ally run: the ids of the messages it took that carry the ask `ask` (runs.ts `askedIn`), which a send with that `inReplyTo` answers and so settles. */
@@ -154,6 +160,7 @@ export interface ToolHost {
 	revive?(request: ReviveRequest): Promise<Revived>;
 	/** A message for a session that is no live one: when it names a dead main of this workspace, the message is kept for its revive and the hint returned (§4, missed deliveries). */
 	missed?(to: string, text: string): Promise<string | undefined>;
+	moving?(id: string): string | undefined;
 }
 
 export type { SlipEvent };
@@ -202,7 +209,7 @@ async function refuseClose(host: ToolHost, query: string): Promise<string> {
 
 /** The tools an ally run may call at all; `call_tower`, `boss_server`, and `link_request` are refused by its kind. */
 const ALLY = new Set(["boss_status", "tower_list", "board_read", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "ally_escalate"]);
-export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "tower_line", "pool_unplaceable"] as const;
+export const TOOLS = ["main-open-facts", "boss_status", "tower_list", "board_read", "call_tower", "tower_send", "tower_reply", "boss_open_main", "boss_close_main", "boss_revive_main", "boss_server", "link_request", "tower_memory", "ally_escalate", "tower_topic", "tower_line", "pool", "pool_drop", "pool_unplaceable"] as const;
 /** The tools an ally run's gate lets through without a confirm below `dispatch`: reading, writing to its sender (checked below), and `ally_escalate`, which writes no peer text into any session. */
 const FREE = new Set(["boss_status", "tower_list", "board_read", "ally_escalate"]);
 
@@ -298,6 +305,16 @@ export async function runTool(host: ToolHost, kind: Kind, name: string, args: Re
 	}
 	if (name === "boss_open_main" && args.project !== undefined && args.role !== INTEGRATOR && kind === "head") throw new Error("Only a local tower dispatch can select a main's project");
 	if (name === "boss_open_main" && args.role === "worker") throw new Error("This box opens workers only from pool items; the sender posts with `pool post {device, worker}` (sb ≥0.135).");
+	if (name === "pool") {
+		if (kind !== "local") throw new Error("Only a local workspace tower can promote a pool item");
+		if (args.action !== "promote" || Object.keys(args).some(k => !["action", "item", "project"].includes(k))) throw new Error("A tower run can only promote the item and project on a pool notice");
+		const id = str(args, "item", 32), dir = dirname(host.boardDir), found = findItem(dir, id);
+		if (!found || args.project !== found.item.project) throw new Error("No such pool item in this project");
+		const { key, item: { project } } = found, net = await host.reach.read();
+		if (!net.ps.some(p => p.workspace_id === host.who.workspace && p.cwd && poolKey(p.cwd).key === key)) throw new Error("A tower promotes only in projects its own workspace's panes are in");
+		return json(reservePromotion(dir, { id, key, project, cwd: project }, new Set(net.sessions.map(s => s.id)), host.now(), "tower-run"));
+	}
+	if (name === "pool_drop" && kind !== "local") throw new Error("Only a local workspace tower drops a pool item");
 	if (kind === "ally") return allyTool(host, name, args, extra);
 	return localTool(host, name, args, extra);
 }
@@ -493,6 +510,11 @@ async function openIntegrator(host: ToolHost, args: Record<string, unknown>, ext
 
 /** `tower_send` with a device: over Straw Link. An ally run's goes to its sender's full id with `inReplyTo` checked against its own asks; a local run's may carry `for` (an ask for a main). */
 async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, forced?: string, ally = false): Promise<ToolResult> {
+	// A waits-on event goes once: sb may be sending the same one itself now (waitunsent.ts), so this call takes its turn after it (waitonce.ts).
+	const named = ally ? undefined : (args.waitsOn as { event?: unknown } | null | undefined)?.event, held = named === undefined ? undefined : host.waitEvents?.().find((w) => w.id === named), send = () => sendDevice(host, args, extra, forced, ally);
+	return held && host.waits ? host.waits.inTurn(host.who.workspace, held.dlv ?? held.id, send) : send();
+}
+async function sendDevice(host: ToolHost, args: Record<string, unknown>, extra: CallExtra, forced: string | undefined, ally: boolean): Promise<ToolResult> {
 	const message = str(args, "message"), inReplyTo = opt(args, "inReplyTo"), forWho = opt(args, "for");
 	if (inReplyTo !== undefined && (!ally || !(host.who.asks ?? []).includes(inReplyTo))) throw new Error("inReplyTo has to be the ask id of one of this run's messages (see its brief)");
 	// A send that names the ask it answers settles the messages that carry that ask, whichever message its turn began with (MIDRUN-F003); read now, while the run that took them is the call's.
@@ -507,6 +529,9 @@ async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, ex
 	const waits = args.waitsOn === undefined ? [] : (host.waitEvents?.() ?? []), event = waits.find((w) => w.id === waitsOn);
 	if (args.waitsOn !== undefined && !event) throw new Error(`waitsOn.event names no call_tower with waits-on= that this run took: use the ID from [event id: <id>] on its first line. Waits-on event IDs this run took: ${waits.map((w) => w.id).join(", ") || "none"}`);
 	if (event && forWho !== undefined) throw new Error("waitsOn binds the raiser of the event: leave for out");
+	// sb tries a wait it could not send again itself (waitunsent.ts), and a call may be repeated: one that went is not sent a second time.
+	const went = event && host.waits?.eventSent(host.who.workspace, event.dlv ?? event.id);
+	if (event && went) return (markHandled(host.who.id, event.id), { text: `This wait went already, as ${went}: ${event.from.name ?? event.from.id} was told, and nothing is left to forward.`, details: { wait: went }, settles: [event.id] });
 	const target = event ? await host.link({ op: "device-resolve", device: forced ?? opt(args, "device") ?? event.short }) : undefined;
 	if (target && (!target.ok || target.short !== event!.short)) throw new Error(target.ok ? `The event waits on device ${event!.short}, not ${String(target.short)}: send it there` : String(target.error));
 	const device = forced ?? (target ? String(target.id) : opt(args, "device")!);
@@ -519,20 +544,32 @@ async function towerSendDevice(host: ToolHost, args: Record<string, unknown>, ex
 	else if (requester) main = requester;
 	const reply = args.reply === true || (args.reply === undefined && main !== undefined);
 	if (main) ask = randomBytes(16).toString("hex");
-	const wait = event && host.waits ? { id: host.waits.newId(), state: "open" as const, owner: waitOwner(event.owner), what: waitWhat(event.what) || "(no summary)", handle: host.waits.handleOf(event.from.id) } : undefined;
+	const wait = event && host.waits ? { id: wireIdOf(host.identity, event.dlv ?? event.id), state: "open" as const, owner: waitOwner(event.owner), what: waitWhat(event.what) || "(no summary)", handle: host.waits.handleOf(event.from.id) } : undefined;
 	const answer = await host.link({ op: "send", device, text: message, reply, ...(opt(args, "workspace") ? { workspace: opt(args, "workspace") } : {}), ...(ask ? { awaitsReply: ask } : {}), ...(inReplyTo ? { inReplyTo } : {}), ...(wait ? { wait } : {}) });
 	if (!answer.ok) throw new Error(String(answer.error));
+	// The holder has it: from here on this event is never sent again, whatever becomes of its record (F003 of the 0.188.3 review).
+	if (event) (host.waits?.took(host.who.workspace, event.dlv ?? event.id), markHandled(host.who.id, event.id));
 	const details = (answer.details ?? {}) as { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean };
-	let text = String(answer.text), settles = event ? [] : (answers ?? turnAct(host, extra));
+	let text = String(answer.text), settles = event ? [event.id] : (answers ?? turnAct(host, extra));
 	if (event && wait && target?.ok && details.team) {
-		const id = host.waits!.sent(host.who.workspace, { wait: wait.id, ...(ask && details.asked ? { ask } : {}), ...(details.id ? { envelope: details.id } : {}), device: String(target.id), team: details.team, label: String(target.label), short: String(target.short), raiser: main!, owner: wait.owner, what: wait.what, event: event.id, plain: details.waited !== true });
-		markHandled(host.who.id, event.id);
-		settles = [event.id];
-		text += details.waited === true ? ` Recorded as wait ${id}: the device routes it to its owner or its boss and says each step, which ${main!.name} hears.` : ` Recorded as wait ${id}; that device's build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates.`;
+		let id: string | undefined;
+		try {
+			id = host.waits!.sent(host.who.workspace, { wait: wait.id, ...(ask && details.asked ? { ask } : {}), ...(details.id ? { envelope: details.id } : {}), device: String(target.id), team: details.team, label: String(target.label), short: String(target.short), raiser: main!, owner: wait.owner, what: wait.what, event: event.dlv ?? event.id, plain: details.waited !== true });
+		} catch (cause) {
+			host.log?.("wait-unrecorded", { workspace: host.who.workspace, from: main!.id, what: "wait", error: (cause as Error).message.slice(0, 160) });
+			await host.note?.(main!.id, `Your wait (${wait.what}) went to ${String(target.label)} (${String(target.short)}), but sb could not record it here: it shows you no steps of it and cannot withdraw it. Do not raise it again.`)?.catch(() => undefined);
+		}
+		text += id === undefined ? ` It went, but sb could not record it: ${main!.name} was told, and hears no steps of it. Do not send it again.` : details.waited === true ? ` Recorded as wait ${id}: the device routes it to its owner or its boss and says each step, which ${main!.name} hears.` : ` Recorded as wait ${id}; that device's build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates.`;
 	}
 	if (main && ask) {
-		if (details.asked === true && details.team && details.device && details.id) {
-			host.asks.open({ ask, envelope: details.id, device: details.device, team: details.team, for: main.id, forName: main.name, workspace: host.who.workspace, tower: host.identity, at: host.now(), expires: host.now() + ASK_KEEP_MS });
+		let bound = details.asked === true && !!details.team && !!details.device && !!details.id;
+		if (bound) try {
+			host.asks.open({ ask, envelope: details.id!, device: details.device!, team: details.team!, for: main.id, forName: main.name, workspace: host.who.workspace, tower: host.identity, at: host.now(), expires: host.now() + ASK_KEEP_MS });
+		} catch (cause) {
+			bound = false; // it went: a failure here must not read as a send to repeat
+			host.log?.("wait-unrecorded", { workspace: host.who.workspace, from: main.id, what: "ask", error: (cause as Error).message.slice(0, 160) });
+		}
+		if (bound) {
 			text += ` The answer will come to ${main.name} directly${forWho === undefined ? " (the main that called you for this; pass for to name another)" : ""}.`;
 		} else text += ` The answer will not come to ${main.name}: it will reach an ally run here, whose brief names the main that asked.`;
 	} else if (!ally && args.reply === false) text += " No session will get an answer to this; the device's answer reaches an ally run here.";
@@ -586,7 +623,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 					return answer.boards as AllyBoard[];
 				},
 			};
-			return boardResult({ dir: host.boardDir, now: host.now(), ...(host.lines ? { lines: host.lines } : {}), net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
+			return boardResult({ dir: host.boardDir, now: host.now(), lines: () => readLines(dirname(host.boardDir), process.env, host.now), /* fresh: the server's own look can be 5 s old, and a tower reads this right after its `tower_line` */ net: await reach.read(), link, scope, reader: host.identity, readerTower: true /* a run is a tower: it sees dispatched items (the boss, A1: 「維持現在的範圍」) */, towerLog:args.only==='logbook', workspace: host.who.workspace, head: host.who.kind === "head", ...(host.slotDir ? { slotDir: host.slotDir } : {}), ...(device !== undefined ? { device } : {}), waits: waitsOf(host) }, args, { towers: () => reach.status() });
 		}
 		case "call_tower": {
 			if ("worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
@@ -639,6 +676,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			if (named.length !== 1) throw new Error(`${named.length ? "Several sessions are named" : "No live session is named or has the id"} "${to}"`);
 			const target = named[0]!, shown = clean(target.name ?? target.id, 40);
 			if (ally) await refuseFinal(host, net, target);
+			const moving = host.moving?.(target.id);
+			if (moving) throw new Error(moving);
 			// A reply that tells a coordinator why its slip does not go names that slip (the event id), and settles that one alone for the run's tower_done (FWD-F004).
 			const answered = slipId === undefined ? undefined : host.forwardEvent?.(slipId);
 			if (slipId !== undefined && (!answered || answered.from !== target.id || !slipsInText(bodyOf(answered.text)).length)) throw new Error(`slip ${slipId.slice(0, 40)} is no car slip that ${shown} sent this run: give the [event id: …] of a call_tower (why=shared) with a car slip that ${shown} sent`);
@@ -650,9 +689,10 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// The server stamps `origin=remote:<device id>` on what an ally run sends to a local session, so the receiver knows a peer's text started it.
 			const stamped = await forwardOf(host, args, target.id), sent = stamped?.body ?? message;
 			// What the reply settles, known before it goes: the event it names, else its turn's (a waits-on call only for its raiser); it goes under that event's delivery id (docs/specs/2026-11-29-tower-delivery.md, (b), (d)).
-			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || t.from === target.id) ? t : undefined))(host.took?.(extra.turn));
+			const raisedBy = (t: Took) => t.from === target.id || (t.from !== undefined && successorOf(t.from, handovers(dirname(host.boardDir)), "") === target.id); // the raiser, or the main that has its work now
+			const answers = answering ?? ((t) => (t && !t.slip && (!t.wait || raisedBy(t)) ? t : undefined))(host.took?.(extra.turn));
 			// A route's work expects a result only when its sender wants one, and that goes to the sender, never to the tower (docs/specs/2026-12-02-tower-direct.md §4): `reply` is the direct hand-off's, so the two share a delivery id.
-			const reply = stamped?.route ? stamped.wanted === true : args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || answers.from === target.id) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
+			const reply = stamped?.route ? stamped.wanted === true : args.reply === true, settles = stamped ? (stamped.route ? [stamped.fwd] : slipSettles(host, stamped.fwd)) : answered ? [answered.id] : answers && (!answers.wait || raisedBy(answers)) ? [answers.id] : [], send = sendOf("tower_reply", target.id, sent, { reply }), dlv = stamped ? deliveryId(stamped.key, send) : host.deliveryOf?.(settles, send);
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
@@ -734,11 +774,18 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const stateDir = dirname(host.boardDir);
 			return { ...(await towerLine({ open: (line) => lineOf(stateDir, line, process.env, host.now), names: () => lineNames(stateDir), now: host.now, workspace: host.who.workspace }, args as unknown as TowerLineArgs)), settles: turnAct(host, extra) };
 		}
+		case "pool_drop":
 		case "pool_unplaceable": {
 			// A tower of the project (its workspace's panes are in it) marks it, as `pool {action: "unplaceable"}` in a pi tower; the server's pool look tells the head tower once.
 			const id = str(args, "item", 32), stateDir = dirname(host.boardDir), found = findItem(stateDir, id);
 			if (!found) throw new Error(`No pool item ${id} on this computer`);
-			if (!(await host.reach.read()).ps.some((p) => p.workspace_id === host.who.workspace && p.cwd !== undefined && poolKey(p.cwd).key === found.key)) throw new Error(`A workspace tower marks only items of the projects its own workspace's panes are in, and none is in ${found.item.project}; ask that workspace's tower (tower_send)`);
+			const inProject = (await host.reach.read()).ps.filter((p) => p.cwd !== undefined && poolKey(p.cwd).key === found.key);
+			// With no pane in the project anywhere, its notice came to this tower: it may mark the item, or the notice returns every two hours. A drop stays with the project's own tower.
+			if (!inProject.some((p) => p.workspace_id === host.who.workspace) && (name === "pool_drop" || inProject.length > 0)) throw new Error(`A workspace tower marks only items of the projects its own workspace's panes are in, and none is in ${found.item.project}; ask that workspace's tower (tower_send)`);
+			if (name === "pool_drop") {
+				if (!poolEnabled(stateDir)) throw new Error("The work pool is off");
+				return { ...dropPost(stateDir, found.key, id, { tower: true, by: host.identity, now: host.now(), why: str(args, "why", 300) }), settles: turnAct(host, extra) };
+			}
 			const refusal = markUnplaceable(stateDir, found.key, id, { by: host.identity, why: str(args, "why", 300), now: host.now() });
 			if (refusal) throw new Error(`Not marked: ${refusal}`);
 			return { text: `Marked ${id} unplaceable; the sb server tells the head tower once at its next look.`, details: { item: id }, settles: turnAct(host, extra) };
@@ -789,22 +836,40 @@ async function openDispatched(host: ToolHost, args: Record<string, unknown>, ext
  * sets), so a peer's text cannot revive a session of this computer.
  */
 async function reviveTool(host: ToolHost, args: Record<string, unknown>): Promise<ToolResult> {
+	const dir = dirname(host.boardDir), ws = host.who.workspace;
 	if (!host.dead || !host.revive) throw new Error("This tower revives no mains (the head tower opens none)");
 	const action = args.action ?? "list";
 	if (action === "list") {
 		const rows = await host.dead(), now = host.now();
-		const shown = rows.filter((r) => r.verdict.state !== "closed"), closed = host.closedOut?.() ?? [];
-		return { text: [shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", ...(closed.length ? ["Closed with unfinished subagent runs (closed-out):", ...closed] : [])].join("\n"), details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
+		const shown = rows.filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "parked"), fold = foldLine(awayOf(dir, now, undefined, ws), now), closed = host.closedOut?.() ?? [];
+		return { text: [shown.length ? ["The mains and trains of this workspace with a role record:", ...shown.map((r) => `- ${rowLine(r, now)}`), "Revive a dead one with action revive; a quit one only when a request names it."].join("\n") : "No main or train of this workspace has a role record.", ...(closed.length ? ["Closed with unfinished subagent runs (closed-out):", ...closed] : []), ...(fold ? [`${fold} (board_read only:"waits")`] : [])].join("\n"), details: shown.map((r) => ({ session: r.session, name: r.name ?? null, role: r.record.role, kind: r.kind ?? null, state: r.verdict.state, reason: r.verdict.reason, tab: r.record.tab, openedBy: r.openedBy ?? null, ...(r.train ? { train: r.train } : {}), ...(r.orphans ? { orphans: r.orphans } : {}) })) };
 	}
 	if (action !== "revive") throw new Error("action is list or revive");
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);
 	try {
+		const waking = wakeByTower(dir, session, reason, { by: `tower ${host.label}`, workspace: ws }, host.now(), host.dead), woke = waking && await waking;
+		if (woke) return { text: woke.text, details: woke };
 		const done = await host.revive({ session, reason });
 		return { text: revivedText(done), details: done };
 	} catch (error) {
 		if (error instanceof ReviveRefused) throw new Error(`Not revived: ${error.message}`);
 		throw error;
 	}
+}
+
+/** The head's `boss_revive_main`: it opens no main itself. It asks for the wake of a put-away one, of any workspace, and that workspace's own opener reopens it. */
+export function headWake(host: ToolHost, args: Record<string, unknown>): ToolResult {
+	const dir = dirname(host.boardDir);
+	if ((args.action ?? "list") === "list") return { text: foldLine(awayOf(dir, host.now()), host.now()) ?? "Nothing is put away.", details: awayCounts(awayOf(dir, host.now())) };
+	if (args.action !== "revive") throw new Error("action is list or revive");
+	const session = str(args, "session", 200), reason = str(args, "reason", 300);
+	try {
+		const woke = wakeAway(dir, session, { by: "the head tower", words: reason }, host.now());
+		if (woke) return { text: woke.text, details: woke };
+	} catch (error) {
+		throw error instanceof ReviveRefused ? new Error(`Not revived: ${error.message}`) : error;
+	}
+	throw new Error(`Nothing put away goes by ${JSON.stringify(session.slice(0, 40))}. The head tower revives no dead main: forward that to its workspace's tower with tower_send.`);
 }
 
 /**

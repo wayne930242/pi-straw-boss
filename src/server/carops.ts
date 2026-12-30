@@ -5,6 +5,7 @@ import { join, parse, resolve } from "node:path";
 import type { IntercomLike } from "./kit.ts";
 import { panes, workspaces } from "../herdr.ts";
 import { liveIntegrator } from "../integrator.ts";
+import { leadOf } from '../lead.ts';
 import { processReader, type ProcessSource } from "../terminal/herdr-processes.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { SENDER_KEYS } from "../train/accept.ts";
@@ -12,6 +13,7 @@ import { receiptAcceptance } from "../train/acceptfile.ts";
 import { CarBook, type Look, type PaneFacts } from "./carbook.ts";
 import { waitDelivery } from './waitdelivery.ts';
 import { CarNotices, TICK_MS } from "./carnotices.ts";
+import { inPlace, type Slip } from './carplace.ts';
 import { postSteps, ridingItem, stepsListed } from "./carsteps.ts";
 import { landingWord } from "./landingword.ts";
 import { linkEnds } from "./linkends.ts";
@@ -25,10 +27,11 @@ import { type Slot, serverId, towerId } from "./record.ts";
 import { tellVia } from "./boardpanel.ts";
 import { endedSlip, trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
-import type { CarFile, StateEntry } from "../train/cars.ts";
+import { type CarFile, type StateEntry, endOf, receiptId } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
 import type { Reply, Request } from "./socket.ts";
 import { handovers, successorOf } from "../peertargets.ts";
+import { strayWord } from "../pool/stray.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { archivedOpen, archivedOpens, joinTrainOpen, trainOpenOf } from "./towerstore.ts";
 import { type TrainArchiver, trainArchiver } from "./trainarchive.ts";
@@ -36,7 +39,7 @@ import { type TrainArchiver, trainArchiver } from "./trainarchive.ts";
 // The server's side of the car book (carbook.ts) and the notice sender (carnotices.ts): the control-socket commands `cars-register`, `cars-check`, `cars-set`, `cars-read`, and the wiring of both to the broker, Herdr and a timer.
 // Kept out of main.ts.
 
-export interface Cars { /** Moves finished trains out of the live folder (trainarchive.ts); main.ts starts its timer in the primary server. */ archiver?: TrainArchiver; waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The senders' todos, moved with their cars (docs/specs/2026-12-23-car-settle.md). */ todos?: CarTodos; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
+export interface Cars { handovers?(): Promise<ReadonlyMap<string, string>>; /** Moves finished trains out of the live folder (trainarchive.ts); main.ts starts its timer in the primary server. */ archiver?: TrainArchiver; waitDelivery?: () => ReturnType<typeof waitDelivery>; book: CarBook; notices: CarNotices; /** The senders' todos, moved with their cars (docs/specs/2026-12-23-car-settle.md). */ todos?: CarTodos; /** The car rows of a session (docs/specs/2026-11-28-car-rows.md): the cars it coordinates or received, from the yards the page reads. */ rows?(session: string): CarFact[]; ended?(session: string, slip: unknown): boolean | null }
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
@@ -73,7 +76,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	if (!cars) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "cars-register":
-			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
+			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane, request: request.request }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-check":
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
 		// Stacked trains §3: the base train's code and a head, with the secret; the server resolves that train's base and remote from its open, never from the caller.
@@ -85,6 +88,9 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		case 'cars-clash': return Promise.resolve(typeof request.project === 'string' && /^[\w.-]+$/.test(request.project) ? {ok:true, candidates:cars.book.candidates(request.project)} : {ok:false,error:'cars-clash needs a project'});
 		case "cars-rows":
 			if (typeof request.session !== "string" || !/^[\w.:-]{1,128}$/.test(request.session)) return Promise.resolve({ ok: false, error: "sb: cars-rows needs a session id" });
+			if (request.handoffs === true) {
+				return handoffs(cars, request.session, Array.isArray(request.sent) ? request.sent : []);
+			}
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
 			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
@@ -101,7 +107,38 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	}
 }
 
+async function handoffs(cars: Cars, session: string, sent: unknown[]) {
+	const links = await cars.handovers?.() ?? new Map<string, string>();
+	const mine = (from: string) => successorOf(from, links, '') === session;
+	const own = cars.book.slips().filter(s => mine(s.from)), unanswered = new Set(sent);
+	const key = (s: Slip) => `${s.app} ${s.head}`;
+	for (const s of own) if (s.life && !s.unread) unanswered.delete(key(s));
+	// slips() deliberately leaves out superseded forwards. Compare the originals too, using forward order to break clock ties.
+	const forwards = cars.book.todoRead().forwards.filter(f => f.fwd && mine(f.from)).sort((a, b) => a.at - b.at);
+	const replaced = new Set<string>(), latest = new Map<string, Slip>();
+	for (const [at, f] of forwards.entries()) for (const s of f.slips) {
+		if (s.over || s.problems?.length) continue;
+		const next = { ...s, from: f.from, at };
+		for (const [id, old] of latest) if (inPlace(next, old)) { replaced.add(id); latest.delete(id); }
+		// A corrected slip can revive a head that an earlier forward displaced.
+		replaced.delete(key(next)); latest.set(key(next), next);
+	}
+	for (const id of unanswered) {
+		if (typeof id !== 'string') continue;
+		const [app, head] = id.split(' ');
+		if (replaced.has(id) || cars.ended?.(session, { app, head }) === true) unanswered.delete(id);
+	}
+	const current = own.filter(s => {
+		if (!s.life && replaced.has(key(s))) return false;
+		const end = s.life && endOf(s.life.file);
+		return !end || end.state === 'landed' && sent.includes(`${s.app} ${s.head}`);
+	});
+	const ready = !unanswered.size && current.every(s => s.life?.file.handoff && !s.unread && (s.todo === 'none' || ['closed', 'moved'].includes(s.life.notice?.todo?.done.received?.how ?? '')));
+	return { ok: true, receipts: ready ? current.map(s => ({ id: receiptId(s.life!.file), app: s.app, head: s.head, branch: s.branch, ticket: s.tickets[0], landed: !!endOf(s.life!.file) })) : [] };
+}
+
 export interface StartCars extends ProcessSource {
+	head?(): string | undefined;
 	slot: Slot;
 	now(): number;
 	/** When the server started: the book's refusal of a forward made before it names it (todo #154). */
@@ -109,11 +146,14 @@ export interface StartCars extends ProcessSource {
 	/** The server's own intercom connection, when it is connected. */
 	client(): IntercomLike | undefined;
 	startOf(pid: number): string | undefined | Promise<string | undefined>;
+	birthOf?(pid: number): string | undefined;
 	pendingStart?(pid: number): Promise<string | undefined>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The merge train is off or the server is leaving: no finished train is moved. */
 	keepTrains?(): boolean;
 	stops: (() => void)[];
+	/** A notice to the head tower, or to any tower when there is none; false when none took it. */
+	tellTower?(text: string, key: string): boolean;
 	/** Replaces the book's seams (tests). */
 	over?: Partial<ConstructorParameters<typeof CarBook>[0]>;
 }
@@ -154,28 +194,37 @@ function knownHostsOfUser(): string {
 export function startCars(o: StartCars): Cars {
 	let notices: CarNotices | undefined, todos: CarTodos | undefined;
 	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
-	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true, todos: { open: (file) => todos?.open(file) ?? [], openTrain: (project, code) => todos?.openTrain(project, code) ?? [] },
+	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true || book.unread !== undefined, todos: { open: (file) => todos?.open(file) ?? [], openTrain: (project, code) => todos?.openTrain(project, code) ?? [] },
 		book: { lifeOn: (project, code, app, head) => book.lifeOn(project, code, app, head), viewOf: (project, app, head) => book.viewOf(project, app, head) } });
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
 		stateDir: o.slot.stateDir, dir: o.slot.dir, now: o.now, ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}), look: (session) => look(o, session), paneOf: (pane) => paneOf(o, pane), openOf: (project, code) => trainOpenOf(o.slot, project, code, o.now()) ?? archivedOpen(o.slot.stateDir, project, code), joinOpen: (project, code, head, deployment) => joinTrainOpen(o.slot, project, code, head, o.now(), deployment), keepTrain: (project, code) => archiver.keep(project, code), tellTrain: tellVia(o.client, serverId(o.slot), "car_notice"), trainPanes: async (project, code) => (await panes(o.run)).filter((p) => ((t) => t?.project === project && t.code === code)(trainFromToken(p.tokens?.sb_train))).map((p) => p.pane_id), git: runGit, ssh: runSsh, knownHosts: knownHostsOfUser(), exists: existsSync, log: o.log,
 		checkoutOf, acceptance: receiptAcceptance,
-		startOf: o.startOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
+		startOf: o.startOf, birthOf: o.birthOf, pendingStart: o.pendingStart, onChange: () => notices?.kick(),
 		// Restart restores a private resend list, rechecks open receipts and resumes outstanding terminal notices without restoring car authority.
+		successor: (id, path) => successor(id, path), integrator: (project) => integrator(project),
 		store: carStore(o.slot.dir), ...o.over,
 	});
 	o.stops.push(() => book.flush());
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
 	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
-	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, log: o.log, kick: () => notices?.kick() });
+	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, stray: (uid, session, copy) => strayWord(o.slot.stateDir, uid, session, o.now(), copy), log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry, steps: Steps) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;
 		try { return postSteps(o.slot.stateDir, checkout, file, entry, steps, `session:${file.coordinator}`, o.now()); } catch (error) { o.log("cars-steps", { error: (error as Error).message.slice(0, 200) }); return false; }
 	};
 	const releaser = async (project: string) => ((sessions) => (!sessions ? null : panes(o.run).then((ps) => seatMain(o.slot.stateDir, "releasers", project, "releaser", sessions, ps)?.session.id)))(await o.client()?.listSessions());
-	notices = new CarNotices({ book, todos, post, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
+	const duty = async (project: string, workspace: string) => {
+		const sessions = await o.client()?.listSessions();
+		if (!sessions) return;
+		const [ps, all] = await Promise.all([panes(o.run), workspaces(o.run)]);
+		const lead = leadOf(o.slot.stateDir, project, sessions, ps);
+		const checkout = all.find(w => w.workspace_id === workspace)?.worktree?.checkout_path ?? lead?.pane.cwd ?? ps.find(p => p.workspace_id === workspace && p.tokens?.sb_duty === 'integrator')?.cwd;
+		return checkout ? { checkout, lead: lead?.session.id } : undefined;
+	};
+	notices = new CarNotices({ book, todos, post, duty, head: o.head, stateDir: o.slot.stateDir, item: (file) => ridingItem(o.slot.stateDir, file, book.slips()), listed: (file, steps) => stepsListed(o.slot.stateDir, file, steps), after: landingWord({ book, now: o.now, intercom: () => o.client(), releaser, tower: (workspace) => towerId(o.slot, workspace), log: o.log }), wrap: { ended: wrapped, logDir: o.slot.dir }, now: o.now, intercom: () => o.client(), tower: (workspace) => towerId(o.slot, workspace), log: o.log, successor, direct: () => readTowerRuns(o.slot.stateDir).direct.slip });
 	notices.start();
 	o.stops.push(() => notices?.stop());
 	// The received cars the saved copy brought back are taken back, or returned, once the broker can say who is live (todo #256); the look stops when none is left.
@@ -184,7 +233,19 @@ export function startCars(o: StartCars): Cars {
 		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
 		return found && "session" in found ? found.session.id : undefined;
 	};
-	const back = rehydrator({ book, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const say = tellVia(o.client, serverId(o.slot), "car_notice");
+	const back = rehydrator({ book, now: o.now, log: o.log, tell: (to, text, messageId) => say(to, text, undefined, { messageId }), successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	// A saved copy this start refused, or cannot read: a tower hears of it once, and once more if what could not be read turns out bad.
+	if (book.lostCopy && o.tellTower) {
+		let said: string | undefined;
+		const telling = setInterval(() => {
+			const lost = book.lostCopy, unread = book.unread !== undefined, key = unread ? "unread" : "refused";
+			if (lost && said !== key && o.tellTower!(lost, `car-book-${key}:${o.startedAt ?? 0}`)) said = key;
+			if (!unread && (!lost || said === key)) clearInterval(telling);
+		}, TICK_MS);
+		telling.unref?.();
+		o.stops.push(() => clearInterval(telling));
+	}
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));
@@ -195,5 +256,5 @@ export function startCars(o: StartCars): Cars {
 		if (!read || now - read.at > ROWS_FRESH_MS || now < read.at) read = { at: now, cars: (yards.yards({ trains: [], mains: new Set(), integrators: new Set() })?.projects ?? []).flatMap((p) => p.cars ?? []) };
 		return read.cars.filter((c) => c.coordinator === session || c.integrator === session);
 	};
-	return { archiver, book, notices, todos, waitDelivery: () => waitDelivery(o.slot, o.client()), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
+	return { archiver, book, notices, todos, handovers: async () => handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), waitDelivery: () => waitDelivery(o.slot, o.client(), o.run), rows, ended: (session, slip) => endedSlip(o.slot.stateDir, book, session, slip) };
 }

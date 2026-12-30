@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { wireId } from "../src/board.ts";
 import { createCloser } from "../src/closer.ts";
+import { join as joinLine } from "../src/lineops.ts";
+import { lineOf } from "../src/lines.ts";
 import { selectDigest } from "../src/owners.ts";
 import { addRoute, dropOpened, readRoutes, setStop, spendRoute } from "../src/server/allyroute.ts";
 import { createRevoker, type OpenedMain } from "../src/server/revoke.ts";
@@ -490,6 +492,12 @@ test("USB-F008: two opened rows for one handle are refused as gone, and the pane
 	const now = Date.now();
 	const before = (await world.expose!.mains()).map((f) => [f.row.main, f.name, f.state]);
 	assert.deepEqual(before, [["opened-1", "tester", "working"]], "the pane's agent_status and the main's own name");
+	const pane = world.herdr.panes.find((p) => p.agent_status === "working")!, line = lineOf(world.slot.stateDir, "box2", process.env, Date.now), state = async () => (await world.expose!.mains())[0]!.state;
+	pane.agent_status = "idle";
+	assert.equal(await state(), "idle");
+	line.change((t) => joinLine(t, "box2", { what: "tests", key: "t", session: "opened-1", est: { low: 1, high: 2 }, cap: 60_000, tier: "normal", head: "" }, { session: "opened-1", pid: process.pid, owns: (h) => h === "opened-1" }, Date.now()));
+	assert.equal(await state(), "working", "one that waits in a queue does not read idle to a controller's boss_watch");
+	pane.agent_status = "working";
 	addRoute(world.slot, "wA", { ...peer(OTHER), to: "opened-1", name: "twin", kind: "opened" as const, at: now }, now);
 	assert.equal(readRoutes(world.slot, "wA", now).filter((r) => r.to === "opened-1").length, 2);
 	await world.expose!.unitStop!({ team: T, from: DEV, stopId: "e".repeat(32), handle: HANDLE(), mode: "quit", reason: "", at: now });
@@ -550,6 +558,23 @@ test("a main asked with interrupt aborts the turn it is in and answers busy; ask
 	await untilWorld(() => results().length === 3 && m.stopped, "the quit");
 	assert.equal(m.aborted, 1, "an idle main is not aborted");
 	assert.equal(results()[2]!.accepted, true);
+});
+
+for (const next of ['none', 'new message', 'Esc']) test(`CH4-F005: only the turn the tower interrupted can quit without an answer: ${next}`, async () => {
+	const { m } = await openedMain();
+	m.idle = false; await m.fire('agent_start');
+	const user = { type: 'message', message: { role: 'user', content: 'Fix the header.' } };
+	m.transcript.push(user);
+	if (next !== 'Esc') {
+		askMain(m, 'interrupt', { interrupt: true }); await untilWorld(() => results().length === 1, 'interrupt');
+		assert.equal(m.aborted, 1);
+	}
+	m.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'aborted' } });
+	m.idle = true; await m.fire('agent_settled', { aborted: true });
+	if (next === 'new message') m.transcript.push(user);
+	askMain(m, 'idle', { interrupt: true }); await untilWorld(() => results().at(-1)?.reqId === 'idle', 'stop');
+	assert.equal(results().at(-1)?.accepted, next === 'none');
+	if (next === 'none') await untilWorld(() => m.stopped, 'old main quits');
 });
 
 test("an interrupt does not end what an abort does not: a running subagent, a monitor, or an open dialog still refuse, and nothing is aborted", async () => {

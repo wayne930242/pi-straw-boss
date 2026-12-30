@@ -9,11 +9,12 @@ import { netMembers } from "../reach.ts";
 import type { WorkEvent } from "./runevents.ts";
 import { routeMatch, towerSender } from "./topicroute.ts";
 import { lineageHead, lineageOf } from "../pool/lineage.ts";
-import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, pendingOffer, resultWanted, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
+import { TAKES, clock, convert, type Dispatch, type Dispatched, isDispatched, mayOffer, mayOpen, newDispatch, type Requester, withHanded, OFFER_MS, offeredLine, offerNotice, ruledLine, pendingOffer, resultWanted, returnedNotice, takenLine, handedNotice, textReplyLine, voidLine, withOffer, withOutcome } from "../pool/dispatch.ts";
 import { type Item, WAITS_EVERY_MS, withHistory } from "../pool/rule.ts";
 import { poolRound } from "../pool/round.ts";
 import { findItem, newUid, poolEnabled, poolKey, postItemOnce, readItem, readItems, readPools, updateItem } from "../pool/store.ts";
 import { dispatchWaiting } from "../pool/waitstore.ts";
+import { itemStop } from "../rules/gate.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { checkRepos, readTopic, type Topic, topicCovers, topicsDir, targetName } from "../topic.ts";
@@ -37,7 +38,7 @@ export interface OfferHost {
 	/** The requester tower's host expects the main's milestone (§4 step 4). */
 	expect?(requesterTower: string, main: string): void;
 }
-export type OfferResult = { status: "sent" | "unknown"; item: Dispatched; until: number } | { status: "failed"; item: Dispatched; detail: string };
+export type OfferResult = { status: "sent" | "unknown"; item: Dispatched; until: number } | { status: "held"; item: Dispatched; stop: string } | { status: "failed"; item: Dispatched; detail: string };
 export const lineageFn = (stateDir: string) => { const memo = {}; return (s: string) => lineageOf(stateDir, s, memo); };
 /** The delivery id of an offer: from the item's event and its target, so a repeat keeps one copy at the main (§4 step 2). */
 export const offerDlv = (it: Dispatched, to: string) => deliveryId(it.dispatch.event, `dispatch\n${to}`);
@@ -51,15 +52,24 @@ export async function offerDispatch(h: OfferHost, made: Dispatched, to: { id: st
 	if (!isDispatched(stand)) throw new Error(`pool item ${stand.id} is not a dispatched item`);
 	const key = poolKey(stand.project).key, dlv = offerDlv(stand, to.id), now = h.now();
 	let refusal: string | undefined;
+	const stop = itemStop(h.stateDir, stand, now, to.id); // a rule of the boss: the offer is written and waits for the look after the rule's end
 	const offered = updateItem(h.stateDir, key, stand.id, undefined, (x) => {
 		if (!isDispatched(x)) return void (refusal = "not a dispatched item");
 		if (dispatchWaiting(x, now)) return void (refusal = `pool item ${x.id} is still waiting`);
 		const p = pendingOffer(x.dispatch);
 		if (p && p.dlv === dlv) return x; // the same offer again: resent, not a second one
 		refusal = mayOffer(x, to.id, h.identity, lineageFn(h.stateDir), now);
-		return refusal ? undefined : { ...withOffer(x, { to: to.id, at: now, by: o.by, dlv, tower: h.identity }), history: withHistory(x, { at: now, what: "offered", by: to.id }) };
+		if (refusal) return undefined;
+		const next = withOffer(x, { to: to.id, at: now, by: o.by, dlv, tower: h.identity });
+		return { ...(stop ? holdOffer(next) : next), history: withHistory(x, { at: now, what: "offered", by: to.id }) };
 	}) as Dispatched | undefined;
 	if (!offered) throw new Error(refusal ?? `pool item ${stand.id} is busy; try again`);
+	const r = offered.dispatch.requester;
+	if (stop) {
+		if (!r.tower) await h.note(r.id, ruledLine(offered, to, stop)).catch(() => undefined);
+		h.log("dispatch-offer", { item: offered.id, to: to.id, outcome: "held" });
+		return { status: "held", item: offered, stop };
+	}
 	const until = pendingOffer(offered.dispatch)!.at + OFFER_MS;
 	const sent = await h.post(to.id, offerNotice(offered, o.topic, until, o.place), { item: offered.id, dlv }).catch((e: Error) => ({ status: "failed", code: "error", detail: e.message }));
 	if (sent.status !== "sent" && sent.code !== DELIVERY_UNKNOWN) {
@@ -67,13 +77,15 @@ export async function offerDispatch(h: OfferHost, made: Dispatched, to: { id: st
 		h.log("dispatch-offer", { item: offered.id, to: to.id, outcome: "failed" });
 		return { status: "failed", item: back ?? offered, detail: cutText(`${sent.code ?? sent.status} ${sent.detail ?? ""}`, 160) };
 	}
-	const r = offered.dispatch.requester;
 	if (r.tower) { if (resultWanted(offered.dispatch)) h.expect?.(r.id, to.id); }
 	else await h.note(r.id, offeredLine(offered, to, until, o.by === "sb", o.route)).catch(() => undefined);
 	try { h.book?.({ kind: "route", from: { id: r.id, name: r.name ?? r.id }, to, route: o.route ?? o.place, text: `${offered.id} «${offered.task.subject}»` }); } catch (e) { h.log("dispatch-error", { item: offered.id, text: cutText((e as Error).message, 200) }); }
 	h.log("dispatch-offer", { item: offered.id, to: to.id, outcome: sent.status === "sent" ? "sent" : "unknown" });
 	return { status: sent.status === "sent" ? "sent" : "unknown", item: offered, until };
 }
+
+/** The pending offer waits for the end of a rule, or for the car book: the look sends it then, as it sends a queued one. */
+const holdOffer = (it: Dispatched): Dispatched => ((p) => ({ ...it, dispatch: { ...it.dispatch, offers: it.dispatch.offers.map((o) => (o === p ? { ...o, queued: true as const, ruled: true as const } : o)) } }))(pendingOffer(it.dispatch));
 
 /** What the minute look reads and sends through (poolwatch.ts passes its own deps). */
 export interface LookHost {
@@ -83,6 +95,7 @@ export interface LookHost {
 	/** A message that wakes its session (a queued offer). */ tell?(session: string, text: string): Promise<boolean>;
 	/** A queued offer under the server's name, `kind=dispatch item=<id>` (TD-F004). */ offer?(session: string, text: string, item: string): Promise<boolean>;
 	tellTower(workspace: string | undefined, text: string, key: string): Promise<boolean>;
+	/** An item that may not be offered now (poolwatch.ts): its offer that was not sent yet waits, with no timeout, and no tower is asked to place it. */ held?(it: Dispatched): boolean;
 	towerWorkspace?(identity: string): string | undefined;
 	nameOf?(session: string): string | undefined;
 	expect?(requesterTower: string, main: string): void;
@@ -112,6 +125,7 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 	}
 	async function lookOne(it: Dispatched, key: string): Promise<void> {
 		const d = it.dispatch, p = pendingOffer(d);
+		const wait = () => { if (!p!.ruled) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.state === "open" && pendingOffer(x.dispatch)?.dlv === p!.dlv ? holdOffer(x) : undefined)); };
 		if (it.state === "dropped" && !d.withdrawn) { // dropped by a tower or the boss (TD-F012): a pending offer's main hears once that the offer is void
 			if (!p || d.noted?.void !== undefined || !(await h.note(p.to, voidLine(it, "a tower or the boss dropped it")).catch(() => false))) return;
 			updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) ? { ...x, dispatch: { ...x.dispatch, noted: { ...x.dispatch.noted, void: now } } } : undefined));
@@ -125,20 +139,26 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 			return void book(it, "withdrawn", p?.to ?? d.withdrawn.by);
 		}
 		// An offer's outcome: accepted by its lineage's claim, declined (pool return on the open item), closed by the holder facts, or 15 minutes with no answer.
-		if (p?.queued && it.state === "open" && now - p.at < OFFER_MS && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
+		// A rule of the boss stops the work: the offer waits, with no timeout, until the rule ends. A decline still counts.
+		if (p && it.state === "open" && itemStop(h.stateDir, it, now, p.to) && !(it.declines ?? []).some((x) => x.at >= p.at && (x.by === p.to || lineage(p.to).includes(x.by)))) {
+			return wait();
+		}
+		if (p?.queued && it.state === "open" && (p.ruled || now - p.at < OFFER_MS) && !closedLineage(h, p.to)) { // a pi tower's directed post (§4, the resident tower): the offer goes now, as kind=dispatch under the server's name, unless 15 min passed since the post or its main closed (TD-F004)
 			if (dispatchWaiting(it, now)) return;
+			if (h.held?.(it)) return wait();
 			const send = (to: string, text: string) => (h.offer ? h.offer(to, text, it.id) : (h.tell ?? h.note)(to, text));
 			const receiver = lineageHead(h.stateDir, p.to);
 			const sent = await send(receiver, offerNotice(it, readTopic(topicsDir(h.stateDir), receiver), now + OFFER_MS, typeof it.task.metadata?.cwd === "string" ? targetName(it.task.metadata.cwd) : it.project)).catch(() => false);
 			// Another holder may already have passed it on while the send was in flight.
 			const next = updateItem(h.stateDir, key, it.id, undefined, x => {
 				if (!isDispatched(x) || x.state !== "open" || x.dispatch.round !== p.round || pendingOffer(x.dispatch)?.dlv !== p.dlv) return;
-				if (!sent) return p.from ? withOutcome(x, "failed", now, "offer delivery failed") : undefined;
-				const { queued: _queued, ...delivered } = p;
+				if (!sent && p.from) return withOutcome(x, "failed", now, "offer delivery failed");
+				const { queued: _queued, ruled, ...delivered } = p;
+				if (!sent) return ruled ? { ...x, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map(o => o.dlv === p.dlv && o.round === p.round ? { ...delivered, queued: true as const, at: now } : o) } } : undefined; // the usual 15 minutes start
 				return { ...x, for: { session: p.to, until: now + OFFER_MS }, dispatch: { ...x.dispatch, offers: x.dispatch.offers.map(o => o.dlv === p.dlv && o.round === p.round ? { ...delivered, at: now } : o) } };
 			});
-			if (next && isDispatched(next) && p.from) {
-				book(next, sent ? "offered on" : "delivery failed", receiver);
+			if (next && isDispatched(next) && (p.from || (p.ruled && sent))) {
+				book(next, !sent ? "delivery failed" : p.from ? "offered on" : "offered", receiver);
 				if (sent && d.requester.tower && resultWanted(d)) h.expect?.(d.requester.id, receiver);
 				if (!sent) await returned(next, key, "failed");
 			}
@@ -173,7 +193,7 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 			book(it, "opened", it.claim.by);
 			return void (await taken(it, key, it.claim.by));
 		}
-		if (it.state !== "open") return;
+		if (it.state !== "open" || h.held?.(it)) return;
 		if (d.handed && d.handed.round === d.round && d.handed.told === undefined) {
 			const from = d.handed.from, ok = await toTower(it, (pi) => handedNotice(it, from, pi), `dispatch:${it.id}#${d.round}:handed`);
 			if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.handed ? { ...x, dispatch: { ...x.dispatch, handed: { ...x.dispatch.handed, told: now } } } : undefined));
@@ -190,6 +210,10 @@ export async function dispatchLook(h: LookHost, round = poolRound(h.stateDir)): 
 	}
 	async function returned(it: Dispatched, key: string, outcome: string): Promise<void> {
 		const d = it.dispatch, at = d.returned?.at ?? now;
+		// The car book routes a lead's offer timeout and an acceptor's give-back to the current duty.
+		// A tower's own placement, a failed open and a hold still use the normal dispatch route.
+		if (h.held?.(it)) return; // a later look tells it
+		if (d.authors?.length && !d.held && !d.handed && (d.returned?.giveBack || (!d.opened && d.offers.at(-1)?.by === 'sb'))) return;
 		const ok = await toTower(it, (pi) => returnedNotice(it, pi), `dispatch:${it.id}#${d.round}:${outcome}:${at}${outcome === "again" ? `:${now}` : ""}`);
 		if (ok) updateItem(h.stateDir, key, it.id, undefined, (x) => (isDispatched(x) && x.dispatch.round === d.round && x.dispatch.returned?.at === at ? { ...x, dispatch: { ...x.dispatch, returned: { ...x.dispatch.returned, told: now } } } : undefined));
 		if (outcome === "held" || outcome === "returned") book(it, outcome, it.claim?.by ?? d.offers.at(-1)?.to ?? d.tower);
@@ -241,11 +265,14 @@ export function itemOfEvent(h: RunSide, ev: WorkEvent, cwd: string): Dispatched 
 		if (!found) throw new Error(`No pool item ${ev.item} on this computer any more`);
 		if (isDispatched(found.item)) return found.item;
 		if (ev.kind !== "waits") throw new Error(`pool item ${ev.item} is no dispatched item`);
+		const taken = (it: Item | undefined) => { if (it?.state !== "open") throw new Error(`pool item ${ev.item} needs nobody any more: ${it?.state === "claimed" && it.claim ? `main ${it.claim.by.slice(0, 8)} claimed it` : it ? `it is ${it.state}` : "it is gone"}. Nothing is left to hand on.`); };
+		taken(found.item);
 		const stays = unconvertible(found.item);
 		if (stays) throw new Error(`pool item ${ev.item} stays as it is and is not dispatched: ${stays}. Hand it on as before: a tower_reply to the main that should take it, without forward, naming pool {"action":"claim","item":"${ev.item}"}.`);
 		const by = found.item.posted.by, requester: Requester = by.startsWith("session:") ? { id: by.slice(8), ...(found.item.posted.name ? { name: found.item.posted.name } : {}) } : towerRequester(h);
 		const made = convert(found.item, { tower: h.identity, requester, now: h.now() });
-		const wrote = updateItem(h.stateDir, found.key, ev.item, undefined, (x) => (x.dispatch ? undefined : made));
+		const wrote = updateItem(h.stateDir, found.key, ev.item, undefined, (x) => (x.dispatch || x.state !== "open" ? undefined : made));
+		if (!wrote) taken(readItem(h.stateDir, found.key, ev.item));
 		return (wrote ?? readItem(h.stateDir, found.key, ev.item)) as Dispatched;
 	}
 	const boss: Dispatch["boss"] = ev.kind === "boss" ? { own: true } : ev.kind === "relay" && ev.ask ? { relayed: ev.ask } : undefined;
@@ -285,12 +312,15 @@ export async function forwardWork(h: RunSide, ev: WorkEvent, target: Session): P
 	if (h.peer(target.id) || (ev.from.id !== "boss" && ev.from.id !== "sb" && h.peer(ev.from.id))) throw new Error(`${h.peer(target.id) ? `Session ${name}` : `${clean(ev.from.id, 40)}, the sender,`} was opened for a teammate's device, so no dispatched work goes to it or from it.`);
 	const m = netMembers(net.sessions, net.ps).find((x) => x.s.id === target.id);
 	if (!m || m.role !== "main" || !TAKES.has(m.duty)) throw new Error(`${name} is ${m ? (m.role === "member" ? "a chatter" : m.role === "main" ? `a main of kind ${m.duty}` : `a ${m.role}`) : "no main of this computer"}: only a coordinator or standing main takes dispatched work: open a main with boss_open_main {forward: "${ev.id}"}`);
+	const head = lineageHead(h.stateDir, target.id);
+	if (head !== target.id) throw new Error(`${name} handed over to session ${head}: forward the work there`);
 	const cwd = await cwdOf(h, ev, net, { main: target.id }), made = itemOfEvent(h, ev, cwd);
 	const at = typeof made.task.metadata?.cwd === "string" ? made.task.metadata.cwd : cwd, topic = readTopic(topicsDir(h.stateDir), target.id);
 	if (topic && !topicCovers(topic, at)) throw new Error(`${name}'s topic does not cover ${targetName(at)}: open a main, or widen its topic only if it asks`);
 	const host: OfferHost = { stateDir: h.stateDir, now: h.now, identity: h.identity, post: (to, text, extra) => h.reach.post(to, text, "dispatch", "session", false, undefined, undefined, extra, true), note: (session, text) => h.note?.(session, text) ?? Promise.resolve(), log: h.log ?? (() => {}), ...(h.book ? { book: h.book } : {}), expect: (tower, main) => (tower === h.identity ? h.expect(main, name, `dispatched work ${made.id}`) : h.expectFor?.(tower, main)) };
 	const done = await offerDispatch(host, made, { id: target.id, name }, { by: "run", ...(topic ? { topic } : {}), place: targetName(at), ...(ev.route ? { route: ev.route } : {}) });
 	if (done.status === "failed") throw new Error(`${name} did not take the offer of ${done.item.id} (${done.detail}); it does not count: offer it again, or open a main for it.`);
+	if (done.status === "held") return { text: `${done.item.id} «${done.item.task.subject}» waits for ${name} (session ${target.id}): sb offers it by itself once the rule ends. Do not offer it again. ${done.stop}`, details: { item: done.item.id, to: target.id, held: true }, settles: [ev.id] };
 	const r = done.item.dispatch.requester;
 	return { text: `Offered ${done.item.id} «${done.item.task.subject}» to ${name} (session ${target.id}) until ${clock(done.until)}. ${r.tower ? (resultWanted(done.item.dispatch) ? "Relay the outcome when the main reports" : "It is that main's once it takes it, and no report comes") : `sb tells ${clean(r.name ?? r.id, 40)} where it went and who takes it`}; a decline or no answer comes back to you as dispatch_returned.`, details: { item: done.item.id, to: target.id, until: done.until }, settles: [ev.id] };
 }

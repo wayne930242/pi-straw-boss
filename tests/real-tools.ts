@@ -2,6 +2,7 @@ import "./pkg-loader.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Agent } from "./fakes.ts";
 
@@ -10,7 +11,8 @@ import type { Agent } from "./fakes.ts";
 type Handler = (event: unknown, ctx: unknown) => unknown;
 /** What the fake world keeps to itself. */
 interface Inner { ctx: { sessionManager: unknown }; handlers: Map<string, Handler[]> }
-const source = (name: string, file: string) => new URL(`../node_modules/${name}/src/${file}`, import.meta.url).href;
+/** `SB_LEDGER` names another checkout of the ledger, as in ledger-real.ts. */
+const source = (name: string, file: string) => (name === "pi-todo-ledger" && process.env.SB_LEDGER ? pathToFileURL(join(process.env.SB_LEDGER, "src", file)).href : new URL(`../node_modules/${name}/src/${file}`, import.meta.url).href);
 const load = async <T>(name: string, file = "index.ts") => (await import(source(name, file))) as T;
 
 /** The agent as an extension's `pi`: its events, tools, handlers and journal. */

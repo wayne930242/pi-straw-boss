@@ -1,6 +1,6 @@
 import type { Pane, Session } from "./herdr.ts";
 import { nameOf, netMembers } from "./reach.ts";
-import { checkEntry, checkTopic, deriveTopic, holdsTopic, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
+import { checkEntry, checkTopic, deriveTopic, holdsTopic, named, readTopic, revOf, type Topic, topicLine, type TopicInput, writeTopic } from "./topic.ts";
 import { checkText } from "./board.ts";
 import { replacement } from "./topicreplacement.ts";
 // The tower's records of topics (docs/specs/2026-11-30-topic-mains.md; the boss, relayed 2026-11-29: "the tower decides topics … only the tower may widen one"): `tower_topic` sets, confirms or widens the topic of a main
@@ -29,7 +29,7 @@ export function mainOf(env: Pick<TowerTopicEnv, "net" | "workspace">, query: str
 export function towerTopic(env: TowerTopicEnv, args: TowerTopicArgs): { text: string; details: Topic & { widened: string[] } } {
 	const why = checkText("why", args.why, 200), main = mainOf(env, String(args.main ?? ""));
 	const cwd = env.cwdOf?.(main) ?? env.net.ps.find((p) => p.pane_id === main.herdrLocation?.paneId)?.cwd;
-	const read = readTopic(env.dir, main.id), before = read ?? (cwd ? deriveTopic({ session: main.id, name: nameOf(main), cwd, now: env.now }) : undefined);
+	const read = readTopic(env.dir, main.id), before = read ? named(read, nameOf(main)) : (cwd ? deriveTopic({ session: main.id, name: nameOf(main), cwd, now: env.now }) : undefined);
 	const input: TopicInput = { name: args.name ?? before?.name ?? nameOf(main), scope: args.scope ?? before?.scope, repos: args.repos === undefined && args.removeRepos === undefined ? before?.repos : replacement(read?.repos ?? [], args.repos, args.removeRepos) };
 	if (input.scope === undefined || input.repos === undefined) throw new Error(`${nameOf(main)} has no topic yet and sb cannot see its folder: give scope and repos`);
 	const parts = checkTopic(input), widened = before ? parts.repos.filter((r) => !before.repos.includes(r)) : parts.repos;

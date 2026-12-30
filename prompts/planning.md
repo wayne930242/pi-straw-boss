@@ -19,7 +19,7 @@ Plan record: one todo per task. A quick scout needs no todo.
 ```json
 {"subject":"Parser branch ready","check":{"commands":["npm test"]},"points":1,"metadata":{"checkpoint":"own"}}
 ```
-- Defer: `metadata.waitsOn`: a link (`car:`, `todo:`), or a name with `metadata.until` (ISO, at most 7 days). Claimed work on a bare name counts as unworked after a day. Your monitor, loop, or `boss_watch` (until its first wake) prevents stale notices.
+- Defer: `metadata.waitsOn` only: a link (`car:`, `todo:`, own `loop:`), or `timer` or a name with `metadata.until` (ISO; name: 7 days at most). It silences notices and reopens a closed tab. Claimed work on a bare name counts as unworked after a day.
 
 ## 3. Checkpoints
 
@@ -35,7 +35,7 @@ For `integration.accept`, record the boss's nod per the project skill's `## Acce
 - Result route: a child calls `caller_ping` and stops; take it to the boss if needed and answer with `subagent_resume`.
 - Approval: shared merges and deploys need the boss's words quoted; an attended main asks through the question tool, a standing main through `call_tower` with `why: blocked`.
 - Capacity: no cap on an attended device (the boss watches); unattended: capacity budget from `board_read {only:"capacity"}`.
-- Shared machine or database: join its line with a range and a cap, never a clock time: `node <this folder>/../dist/server/cli.mjs turn run --line <name> --what <text> --est 10-20m --cap 30m -- PROGRAM` in `MonitorCreate`; work that is no single command: `turn join`.
+- Shared machine or database: join its line when work is ready, with a range and a cap; `--after <entry>` when it needs other work, `--at 08:00` only for an outside limit (boss, customer, deployment window): `node <this folder>/../dist/server/cli.mjs turn run --line <name> --what <text> --est 10-20m --cap 30m -- PROGRAM` in `MonitorCreate`; work that is no single command: `turn join`.
 - Escalation route: `call_tower` with `why` `blocked`, `milestone`, `shared`, or `route`.
 
 ## 5. When the boss adds work mid-plan

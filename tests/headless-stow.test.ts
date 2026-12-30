@@ -187,3 +187,21 @@ test("a viewer that is the last pane of its workspace stays: closing it would cl
 	await closed(pane);
 	void s;
 });
+
+test("loss-F008: a viewer whose tab is lost ends no headless tower, not even in a workspace the boss renamed while the server was down", async () => {
+	world.stowTimers = { intervalMs: 20, idleMs: 3_600_000 };
+	const { s, pane, viewer } = await setup();
+	await s.handle.shutdown(0);
+	await s.handle.done;
+	viewer.stop();
+	const tab = world.herdr.pane(pane).tab_id;
+	world.herdr.tabs = world.herdr.tabs.filter((t) => t.tab_id !== tab);
+	world.herdr.panes = world.herdr.panes.filter((p) => p.tab_id !== tab);
+	world.herdr.workspace("wA").label = "Alpha two";
+	await world.start();
+	await until(() => readService(world.slot, "wA")?.pane === "" || logged("tower-closed"), "the look to decide");
+	assert.ok(!logged("tower-closed"), "the tower stands");
+	assert.ok(logged("tower-untabbed"));
+	assert.equal(world.herdr.workspace("wA").tokens.sb_tower_quit, undefined);
+	await until(() => world.expose!.identityOf("wA"), "the tower to be served");
+});

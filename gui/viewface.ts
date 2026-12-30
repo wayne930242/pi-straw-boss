@@ -2,7 +2,7 @@ import { type ModeFace, type ModeName, MODES } from "../src/views.ts";
 import type { Cause, PageView } from "./view.ts";
 import type { PageMode } from "./mode.ts";
 
-// What the page's face does when something moves it (docs/specs/2026-11-26-storybook-theme/spec.md Part A): the one place that knows. Two axes: the device's theme (view.ts) and the page's mode (mode.ts). The face is the mode's own look, when it has one (Zen),
+// What the page's face does when something moves it (docs/specs/2026-11-26-storybook-theme/spec.md Part A): the one place that knows. Two axes: the theme (view.ts; ADE has one of its own, Dashboard's is the device's) and the page's mode (mode.ts). The face is the mode's own look, when it has one (Zen),
 // while the route is not the settings page, and the theme otherwise. Everything that moves the face goes through `faceAfter`, so the rules are one table (tests/viewface.test.ts walks it for every state).
 //
 //   mode     the mode switch; to Dashboard also the palette's entry and a session opened from Zen. The mode it names shows at once. On the settings page any mode but Dashboard first leaves the page (its Back), as the settings route is never covered.
@@ -22,7 +22,7 @@ export interface Next extends At {
 	leaveSettings: boolean;
 }
 
-/** The state after a move from `at`. The theme plays no part: no move of the theme touches the mode, and no move of the mode touches the theme. */
+/** The state after a move from `at`. The theme plays no part: no move of the theme touches the mode, and a move of the mode picks no theme. It can still show another one, as ADE and Dashboard each keep theirs: `refresh` resolves it again. */
 export function faceAfter(move: Move, at: At): Next {
 	switch (move.on) {
 		case "mode":

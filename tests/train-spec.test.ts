@@ -30,7 +30,10 @@ test("only deploy-verify requires a version read-back in addition to the common 
 		for (const kind of KINDS) {
 			const refusals = validateStep({ ...sb({ kind }), spec });
 			if (kind === "deploy-verify") assert.match(refusals.join(" "), /deploy-verify needs/);
-			else assert.deepEqual(refusals, [], `${kind} with ${c.type}`);
+			else if ((kind === "deploy" || kind === "rollback") && c.type !== "run") {
+				assert.match(refusals.join(" "), /needs a run check/);
+				for (const outcome of ["void", "failed"]) assert.deepEqual(validateStep({ ...sb({ kind, result: result({ outcome, ...(outcome === "void" ? { why: "skipped" } : {}) }) }), spec }), []);
+			} else assert.deepEqual(refusals, [], `${kind} with ${c.type}`);
 		}
 	}
 	const bad = { ...sb(), spec: { check: { type: "run", cwd: "/w" }, on: { head: SHA_A } } };

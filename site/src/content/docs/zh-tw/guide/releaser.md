@@ -1,6 +1,6 @@
 ---
 title: 發布者
-description: 由專責的主智慧體部署客戶環境，與合併火車分工。
+description: 由專責的主 agent 部署客戶環境，與合併火車分工。
 ---
 
 [合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)落地後，可由**發布者**負責客戶部署。
@@ -9,13 +9,13 @@ description: 由專責的主智慧體部署客戶環境，與合併火車分工�
 ## 指定發布者
 
 開啟整合功能後，在專案工作目錄內的本機 pi 執行 `/boss releaser`；該專案的 `apps.json` 必須可讀。
-請在分頁的主智慧體執行，或另開一個沒有主智慧體的分頁；這條指令不會取代既有的主智慧體。
+請在分頁的主 agent 執行，或另開一個沒有主 agent 的分頁；這條指令不會取代既有的主 agent。
 同一台電腦上，不論有多少分頁或工作樹，每個專案只能有一位發布者。
 Straw Boss 用 `apps.json` 頂層的 `integration.project` 辨識專案，未設定時用儲存庫的資料夾名稱。
 若已有發布者，請把部署請求交給它，不另開一位。
 
-發布者有專用的角色提示詞，[Herdr 與瀏覽器](/pi-straw-boss/docs/zh-tw/guide/icons/#主智慧體的種類)都用火箭標示。
-發布者是主智慧體的種類，指定發布者不等於授權部署。
+發布者有專用的角色提示詞，[Herdr 與瀏覽器](/pi-straw-boss/docs/zh-tw/guide/icons/#主-agent-的種類)都用火箭標示。
+發布者是主 agent 的種類，指定發布者不等於授權部署。
 
 ## 準備客戶發布
 

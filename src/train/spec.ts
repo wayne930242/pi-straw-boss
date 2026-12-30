@@ -360,7 +360,10 @@ export function validateStep(value: unknown, opts: StepOptions = {}): string[] {
 		if (!present(spec.check)) out.push("sb: metadata.sb.spec needs check");
 		else if (!check) out.push("sb: metadata.sb.spec.check must be an object");
 		else out.push(...checkRefusals(check));
-		if (value.kind === "deploy-verify" && !readbackVersion(spec) && !(isObject(value.result) && ["void", "failed"].includes(String(value.result.outcome))))
+		const unsuccessful = isObject(value.result) && (value.result.outcome === "void" || value.result.outcome === "failed");
+		if ((value.kind === "deploy" || value.kind === "rollback") && check?.type !== "run" && !unsuccessful)
+			out.push(`sb: ${value.kind} needs a run check`);
+		if (value.kind === "deploy-verify" && !readbackVersion(spec) && !unsuccessful)
 			out.push("sb: deploy-verify needs spec.on {target, version}, holds.target, and a run check with verify and expect equal to that version");
 		const type = check?.type;
 		if (present(spec.on)) out.push(...onRefusals(spec.on));

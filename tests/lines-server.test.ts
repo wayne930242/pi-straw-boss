@@ -19,7 +19,7 @@ test("a running server wakes the session whose turn came, under kind=line_notice
 	const sw = new ServerWorld();
 	t.after(() => sw.close());
 	const client = () => Object.assign(new StubClient(), { deliver: { delivered: true, delivery: "socket_delivered" as const }, sessions: [{ id: "A", name: "a-main", pid: process.pid }, { id: "B", name: "b-main", pid: process.pid }] }), first = client();
-	const cli = (session: string) => async (...argv: string[]) => { const out: string[] = []; await runTurn(argv, { stateDir: sw.stateDir, env: { ...sw.env, PI_INTERCOM_SESSION_ID: session, [SESSION_PID]: String(process.pid) }, out: (x) => void out.push(x), err: (x) => void out.push(x) }); return out.join(""); }, a = cli("A"), b = cli("B");
+	const cli = (session: string) => async (...argv: string[]) => { const out: string[] = []; await runTurn(argv, { stateDir: sw.stateDir, cwd: sw.stateDir, env: { ...sw.env, PI_INTERCOM_SESSION_ID: session, [SESSION_PID]: String(process.pid) }, out: (x) => void out.push(x), err: (x) => void out.push(x) }); return out.join(""); }, a = cli("A"), b = cli("B");
 	const turns = (c: StubClient) => c.sent.filter((m) => m.text.includes("kind=line_notice")), JOIN = ["join", "--line", "box2", "--est", "10-20m", "--what"];
 	const run = await sw.start({ client: first });
 	await until(() => run.handle, "the server");
@@ -55,7 +55,7 @@ test("the page's snapshot carries the lines from the server's reading, an act fr
 	const client = Object.assign(new StubClient(), { deliver: { delivered: true, delivery: "socket_delivered" as const }, sessions: [{ id: "A", name: "a-main", pid: process.pid, herdrLocation: { paneId: "wA:p1", tabId: "wA:t1", workspace: { id: "wA" } } }, { id: "B", name: "b-main", pid: process.pid }] });
 	w.herdr.panes.push({ pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", tokens: {} } as never, { pane_id: "wA:p2", tab_id: "wA:t1", workspace_id: "wA", tokens: { sb_line: "box9 第 3 位" } } as never);
 	w.env.LC_ALL = "zh_TW.UTF-8";
-	const turn = (session: string, ...argv: string[]) => runTurn(argv, { stateDir: w.stateDir, env: { ...w.env, PI_INTERCOM_SESSION_ID: session, [SESSION_PID]: String(process.pid) }, out: () => {}, err: () => {} }), JOIN = ["join", "--line", "box2", "--est", "10-20m", "--what"];
+	const turn = (session: string, ...argv: string[]) => runTurn(argv, { stateDir: w.stateDir, cwd: w.stateDir, env: { ...w.env, PI_INTERCOM_SESSION_ID: session, [SESSION_PID]: String(process.pid) }, out: () => {}, err: () => {} }), JOIN = ["join", "--line", "box2", "--est", "10-20m", "--what"];
 	await turn("A", ...JOIN, "uat");
 	await turn("A", "start");
 	await turn("B", ...JOIN, "smoke");

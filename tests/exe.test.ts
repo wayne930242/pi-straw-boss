@@ -128,6 +128,7 @@ test("no source file starts a program by a bare name: every child_process call i
 	const root = new URL("..", import.meta.url).pathname, files: string[] = [];
 	const walk = (dir: string) => { for (const e of readdirSync(join(root, dir), { withFileTypes: true })) e.isDirectory() ? walk(join(dir, e.name)) : /\.(ts|mjs)$/.test(e.name) && files.push(join(dir, e.name)); };
 	walk("src");
+	assert.ok(files.includes("src/asklook.ts"), "the local questionnaire is included in the source walk");
 	const allowed = new Set(["src/exe.mjs"]);
 	// A name that stands for the program, in the files that start one themselves, each read for where the value comes from (todo #155: hygiene.ts passed a `file` that was the bare word "git"). A file not
 	// listed passes no name: it starts programs through exe.mjs. closing.ts: `resolveExe`. hidden.ts, winprep.ts: `system32Path`. acl.ts, breakaway.ts, lineage.ts, startof.ts: `powershellPath`.
@@ -141,7 +142,11 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/procs/program.ts": /^(file|SH)$/,
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
+		// Skylink: resolved ssh and guest commands; the runner uses only /usr/bin/sudo or process.execPath.
+		"src/skylink/install.ts": /^sshPath$/, "src/skylink/guest.ts": /^exe$/, "src/skylink/runner.ts": /^(sudo|exe)$/,
 		"src/server/lineage.ts": /^file$/, "src/server/traingate.ts": /^file$/, "src/server/winprep.ts": /^file$/, "src/startof.ts": /^file$/, "src/trust/settings.ts": /^node$/, "src/server/runchild.ts": /^(o\.pi\.node|file)$/,
+		// src/toolbox: `pi.node` from exe.mjs `searchPath("node")` (`resolvePi`), else `process.execPath`; taskkill is `system32Path`.
+		"src/toolbox/inventory.ts": /^pi\.node$/, "src/toolbox/registry.ts": /^(pi\.node|system32Path\("taskkill\.exe")$/, "src/toolbox/words.ts": /^pi\.node$/,
 	};
 	const offenders: string[] = [];
 	for (const file of files) {
@@ -241,7 +246,7 @@ test("todo #155: a program run synchronously with a time limit is killed at it: 
 	walk("src");
 	const timed = files.flatMap((file) => readFileSync(join(root, file), "utf8").split("\n").filter((line) => /\bexecFileSyncExe\(/.test(line) && /\btimeout:/.test(line)).map((line) => ({ file, line })));
 	assert.deepEqual(timed.filter(({ line }) => !/killSignal: "SIGKILL"/.test(line)).map(({ file, line }) => `${file}: ${line.trim().slice(0, 120)}`), []);
-	assert.deepEqual(timed.map(({ file }) => file).sort(), ["src/doctorlive.ts", "src/host/orca-cli.ts", "src/lan/ca.ts", "src/lan/ca.ts", "src/link/allow.ts", "src/procs/group.ts", "src/procs/killguard.ts", "src/server/traincmds.ts", "src/server/traincmds.ts", "src/server/turnargs.ts", "src/startof.ts", "src/train/acceptfile.ts", "src/trainguard.ts"]);
+	assert.deepEqual(timed.map(({ file }) => file).sort(), ["src/doctorlive.ts", "src/host/orca-cli.ts", "src/lan/ca.ts", "src/lan/ca.ts", "src/link/allow.ts", "src/procs/group.ts", "src/procs/killguard.ts", "src/server/traincmds.ts", "src/server/traincmds.ts", "src/server/turnargs.ts", "src/skylink/guest.ts", "src/skylink/install.ts", "src/skylink/install.ts", "src/startof.ts", "src/train/acceptfile.ts", "src/trainguard.ts"]);
 });
 
 test("todo #155: a `ps` that ignores SIGTERM does not hold the start-time reading past its 2 s: execFileSync's timeout sends its signal and waits for the program to end, and the signal is SIGKILL", { skip: process.platform === "win32" }, () => {

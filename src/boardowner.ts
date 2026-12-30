@@ -2,6 +2,7 @@ import { clean } from "./boardtext.ts";
 import { liveMains } from "./boardread.ts";
 import type { Pane, Session } from "./herdr.ts";
 import type { Ask } from "./host.ts";
+import { queueActivities } from "./queued.ts";
 import { type Live, type OwnerAnswer, ownerLines, ownerQuery } from "./owner.ts";
 import { lookupOwners } from "./ownersources.ts";
 
@@ -18,7 +19,7 @@ export async function ownersFor(ticket: unknown, d: OwnerSide): Promise<OwnerAns
 	if (r?.ok) return (({ ok: _ok, ...a }) => a as unknown as OwnerAnswer)(r);
 	// A server of an older build answers `unknown command owner`: the files are read here, as when none runs.
 	const why = r && /unknown command/.test(String(r.error)) ? "the sb server runs an older pi-straw-boss" : "sb server not running", net = await d.net().catch(() => undefined);
-	const live = net ? new Map<string, Live>(liveMains(net, d.now, (t) => clean(t, 40)).map((m) => [m.session, { name: m.name, state: m.state, workspace: m.workspace, tab: m.tab }])) : undefined;
+	const live = net ? new Map<string, Live>(liveMains(net, d.now, (t) => clean(t, 40), [], queueActivities(d.stateDir, d.now)).map((m) => [m.session, { name: m.name, state: m.state, workspace: m.workspace, tab: m.tab }])) : undefined;
 	return lookupOwners(q, { stateDir: d.stateDir, now: d.now, carsWhy: why, ...(live ? { live } : { netWhy: "this session could not read the net" }) });
 }
 /** `/boss owner <id>`: the CLI's lines, or how to ask. */

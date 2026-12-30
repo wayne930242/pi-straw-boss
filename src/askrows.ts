@@ -1,3 +1,4 @@
+import { where } from "./where.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ASK_ROWS_EVENT, type AskRowsAnswerV1, type AskRowV1 } from "./asktypes.ts";
 import { localeOf, type Locale } from "./locale.ts";
@@ -81,7 +82,7 @@ export function askRowsOf(kit: Kit): AskRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
 	return registerAskRows({
-		pi, me: kit.me, enabled: () => !kit.s.isTower && Boolean(cfg.server) && Boolean(cfg.env.HERDR_PANE_ID) && !cfg.env.PI_SUBAGENT_ID, call: cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, branch: () => kit.s.branch(), now: cfg.now,
+		pi, me: kit.me, enabled: () => !kit.s.isTower && Boolean(cfg.server) && Boolean(where(cfg.env).sbPane) && !cfg.env.PI_SUBAGENT_ID, call: cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),
 	});
 }

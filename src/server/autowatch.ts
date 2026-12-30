@@ -469,6 +469,8 @@ export interface WatchDeps {
 	auto: { view(): { on: boolean; since?: string }; period(): { notes: Note[] } | undefined; watch(): WatchState | undefined; setWatch(state: WatchState): void; sleeping?(): boolean };
 	/** While the boss is back, the same timer checks for one reminder before each card lapses. */
 	waits?: ReminderSource;
+	/** And tells a tower of an open card whose raiser is gone (straycards.ts). */
+	strays?(): Promise<void>;
 	/** The head tower's workspace while the server stands in for it; `held`: it starts no run, so a notice would only pile up. */
 	head(): { workspace: string; held?: boolean } | undefined;
 	/** One reading of the net as facts; rejects when the net is not known. */
@@ -504,6 +506,7 @@ export function createAutoWatch(d: WatchDeps) {
 						return !!head && !head.held && d.wake(head.workspace, text, key);
 					});
 				} catch { d.log("watch-error", { text: "wait reminder failed" }); }
+				try { if (!d.stopped?.() && !d.auto.view().on) await d.strays?.(); } catch { d.log("watch-error", { text: "stray card look failed" }); }
 				finally { busy = false; }
 				return;
 			}

@@ -52,6 +52,8 @@ test("the view of one reading is made once, whoever asks, and carries the heavy 
 	assert.equal(reads, 2);
 	assert.deepEqual(view.heavy, { inForce: 2, holders: [{ id: "h1", session: "S", name: "web", label: "web vitest", since: Date.UTC(2026, 11, 24, 1) }], waiters: [{ id: "h2", session: "T", label: "api tsc", since: 5 }] });
 	assert.equal(linesView(w.reading(), () => { throw new Error("unreadable"); }).heavy, undefined);
+	const hold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk", scope: "all", from: 1, until: 9, except: [{ session: "S", at: 2 }] };
+	assert.deepEqual(linesView(w.reading(), () => ({ holders: [], waiters: [], count: { total: 3, inForce: 2 }, holds: [hold] }) as never).heavy?.holds, [{ id: "ab12cd34", name: "lead", why: "disk", scope: "all", until: 9 }], "a hold's own line, without who is let through");
 });
 
 test("a joined turn over its cap needs the boss only once nobody answered for 5 minutes; a command never does", () => {
@@ -84,6 +86,21 @@ test("the boss moves an entry, and the page's next reading has it at once; an en
 	assert.equal(w.log.length, 3, "each act of his is in the server's log");
 	w.none();
 	assert.deepEqual(await w.act("pause"), [404, "not_found"], "it makes no line");
+});
+
+test("to the front goes past a booking whose time is still to come, and the answer names it: the booking has its time all the same; one that is due is stepped before", async () => {
+	const w = desk(), run = w.command("gate").ticket.try().turn!, at = w.wall.now() + 20 * MIN, release = w.session("duty").join("release", { booked: at, after: { at }, urgent: "x" }), [a, b] = ["a", "b"].map((x) => w.command(x));
+	const move = async (body: object) => (await w.panel("move", { line: LINE, ...body })).body;
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what), ["release", "a", "b"]);
+	assert.deepEqual(await move({ entry: b!.id, first: true }), { done: true, booked: { what: "release", at } });
+	assert.deepEqual([w.view().waiters.map((x) => x.entry.what), w.entry(b!.id)!.pin!.before], [["release", "b", "a"], a!.id]);
+	assert.deepEqual(await move({ entry: release, first: true }), { done: true, booked: { what: "release", at } });
+	assert.equal(w.entry(release)!.pin, undefined);
+	assert.deepEqual(await move({ entry: a!.id, before: release }), { done: true, booked: { what: "release", at } }, "nor does a move right before it take its time");
+	w.pass(21 * MIN, () => run.beat(), a!.ticket.try, b!.ticket.try);
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what)[0], "release");
+	assert.deepEqual(await move({ entry: a!.id, first: true }), { done: true });
+	assert.deepEqual(w.view().waiters.map((x) => x.entry.what).slice(0, 2), ["a", "release"]);
 });
 
 test("a move he asked for from an older look is refused when the entry stands ahead already, so it never goes back", async () => {

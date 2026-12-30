@@ -79,13 +79,14 @@ test("F102: every call the question names is taken as it is written, without a p
 	const now = Date.now() + 3 * DAY, claims = await ticketClaims(w.stateDir, key, () => {});
 	const facts: Facts = { now, session: a.id, spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims, taken: DUE.map((t) => ({ ...t, at: now - 2 * DAY })) };
 	const h = claimHistory()(a.journal.getBranch(), now), { items } = judge(h, facts);
-	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "todo", "ticket", "holder", "holder", "holder", "raiser"]);
+	assert.deepEqual(items.map((i) => i.kind), ["todo", "todo", "todo", "pool", "pool", "ticket", "holder", "holder", "holder", "raiser"]);
 
 	let calledTower = 0;
 	const waitOps: unknown[] = [], tower = { name: "", parameters: {} as never, run: undefined as unknown as (args: unknown) => Promise<unknown> };
 	callTowerTool(((name: string, _d: string, parameters: never, run: typeof tower.run) => Object.assign(tower, { name, parameters, run })) as never, false, (async () => (calledTower++, { text: "sent", details: {} })) as never, { waitOp: (async (op: unknown) => (waitOps.push(op), { ok: true, text: "done" })) as never });
 	const texts = items.map((i) => question([i], { asked: new Map() }, now)!.text), all = question(items, h, now)!.text, led = question(items, h, now, { lead: true })!.text;
-	assert.doesNotMatch(all + led, /move|dropBlockers/);
+	assert.doesNotMatch(all + led, /dropBlockers/);
+	const words = (args: Record<string, unknown>) => (args.action === "answer" ? { ...args, keep: (args.keep as object[]).map((k) => ({ ...k, after: "the release" })) } : args); // what only the main can say
 	let calls = 0;
 	for (const text of [...texts, all, led]) for (const { tool, args } of callsIn(text)) {
 		const parameters = tool === "call_tower" ? tower.parameters : a.tools.get(tool)!.parameters as { properties: object };
@@ -94,16 +95,15 @@ test("F102: every call the question names is taken as it is written, without a p
 		assert.notEqual(args.action, "handoff", "a person has to confirm it");
 		calls++;
 		if (text === all || text === led) continue; // the same calls again, on what is given back by now; a lead there is none here
-		if (tool === "call_tower") await tower.run(args); else await ok(a, tool, args);
+		if (tool === "call_tower") await tower.run(args); else await ok(a, tool, words(args));
 	}
-	assert.equal(calls, 11 + 8 + 8, "each part names its step: a word to the tower for the own todos, a call for each item and wait, and two for the ticket");
-	assert.deepEqual([posted().map((i) => i.state).sort(), closed.map((c) => c[1]), waitOps.length, calledTower], [["claimed", "open"], ["MP-3"], 4, 7]);
+	assert.equal(calls, 11 + 7 + 7, "each part names its step: one answer for the todos, a call for each wait, and two for the ticket");
+	assert.deepEqual([posted().map((i) => i.state).sort(), closed.map((c) => c[1]), waitOps.length, calledTower], [["claimed", "claimed"], ["MP-3"], 4, 3]);
 	assert.equal(a.dialogs.length, 0);
 });
 
-test("F201: an item whose ticket this main holds is not offered for return, nor any where the pool is off", () => {
+test("where the pool is off a word goes to the tower, and no call names the pool", () => {
 	const item = { id: 1, uid: "t_aaaaaaaaab", subject: "MP-1 work", status: "in_progress", metadata: { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } } };
-	const text = (claims: Facts["claims"], can = {}) => question(judge(claimHistory()([{ type: "custom", id: "e1", timestamp: new Date(0).toISOString(), customType: "todo/v1", data: { v: 1, sessionId: "s", nextId: 2, tasks: [item] } }], 9 * DAY), { now: 9 * DAY, session: "s", spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims }).items, { asked: new Map() }, 9 * DAY, can)!.text;
-	assert.match(text([]), /pool \{action: "return"/);
-	for (const t of [text([{ ticket: "MP-1", at: 0 }]), text([], { pool: false })]) { assert.doesNotMatch(t, /return/); assert.match(t, /call_tower \{why: "blocked"/); }
+	const text = question(judge(claimHistory()([{ type: "custom", id: "e1", timestamp: new Date(0).toISOString(), customType: "todo/v1", data: { v: 1, sessionId: "s", nextId: 2, tasks: [item] } }], 9 * DAY), { now: 9 * DAY, session: "s", spans: [], kids: [], asks: [], cars: [], ended: [], armed: new Set(), link: () => ({ state: "unknown" }), commit: () => null, claims: [] }).items, { asked: new Map() }, 9 * DAY, { pool: false })!.text;
+	assert.doesNotMatch(text, /pool \{/); assert.match(text, /call_tower \{why: "blocked"/);
 });

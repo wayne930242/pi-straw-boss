@@ -104,10 +104,12 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 	assert.match(text("planner"), /show_doc/);
 	assert.match(text("reviewer"), /show_doc/);
 	assert.match(text("reviewer"), /anchor result/);
-	for (const [role, verdict] of [["designer", "visual"], ["visual-tester", "acceptance"]] as const) {
-		assert.match(text(role), /^auto-exit: true$/m);
-		assert.ok(text(role).includes(`without opening it; return its path. The parent opens it with \`show_doc\` and records the person's \`${verdict}\` verdict on the todo.`));
-	}
+	for (const role of ["designer", "visual-tester"]) assert.match(text(role), /^auto-exit: true$/m);
+	assert.ok(text("designer").includes("without opening it; return its path. The parent opens it with `show_doc` and records the person's `visual` verdict on the todo."));
+	// The parent owns the rounds, the review page and the verdict; the tester judges the screens it is named.
+	assert.match(text("visual-tester"), /screens the brief names/);
+	assert.match(text("visual-tester"), /Write no review page/);
+	assert.doesNotMatch(text("visual-tester"), /Write the review page/);
 	assert.match(text("visual-tester"), /brief's browser tool/);
 	assert.match(text("visual-tester"), /login route/);
 });

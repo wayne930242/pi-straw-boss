@@ -46,6 +46,14 @@ test("a run reads once each time; only a positive list can say empty, and the gr
 	assert.deepEqual(calls, Array(6).fill(command));
 });
 
+test("with no process table, a run whose record has a birth and no start time is signalled only while its pid has that birth", async () => {
+	for (const [now, sent] of [["b:1", [77]], ["b:2", []], [undefined, []]] as const) {
+		const killed: number[] = [], source = { ...deps(async () => reply({ foreground_process_group_id: 77, foreground_processes: [{ name: "pi", pid: 77 }] })), alive: () => true, birthOf: () => now, kill: (pid: number) => void killed.push(pid) };
+		await createRunProcs(source).reap({ rec: { id: "r1", pane, pid: 77, birth: "b:1" } } as unknown as Parameters<ReturnType<typeof createRunProcs>["reap"]>[0]);
+		assert.deepEqual(killed, sent, String(now));
+	}
+});
+
 test("protection reads in pane order, continues after a failed read and keeps numeric pids above 1 without a safe-integer filter", async () => {
 	const calls: string[][] = [];
 	const run: HerdrRun = async (args) => {

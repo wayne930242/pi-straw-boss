@@ -288,6 +288,8 @@ export interface Svc {
 	queueBlocked?: "evidence" | "exit";
 	/** The last local start failed because the standing pane runs a program of the boss's (its names): a held service starts again when the pane is free (standing.ts). */
 	paneBusy?: string[];
+	/** The pane this hold stands for (what ran in it held the service, whether a notice could name it or not); unset for a hold with another reason (a crash loop, a queue that cannot be verified). The hold goes with that pane (runstart.ts `paneHoldOver`). */
+	heldPane?: string;
 	/** Windows: the last local start failed without pi starting, so the pane is not known to be empty, whatever `paneBusy` says (the program may not have been found: the process table did not answer, a nested shell, another Herdr code). Only a read of the process table that succeeds and finds no program clears it (`proveEmpty`); `paneBusy` empty never does. */
 	paneUnproven?: true | "unreadable";
 	/** `proveEmpty` is reading the process table for this service. */
@@ -359,6 +361,8 @@ export interface RunsOptions {
 	settings?: (dirs: string[]) => Promise<void>;
 	alive?: (pid: number) => boolean;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test supplies `startOf`. */
+	birthOf?: (pid: number) => string | undefined;
 	/** The process table, to find the pi below a wrapper that Herdr lists instead of it (`cmd.exe /c pi.cmd`); defaults to CIM on Windows and `ps` elsewhere. */
 	procs?: Procs;
 	/** The platform the runs are ended for (tests set it): Windows is never signalled where it can be avoided, and a pane is not reused after a signal. */

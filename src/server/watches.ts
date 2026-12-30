@@ -19,6 +19,8 @@ import { actionable, removed, signals, type Signals } from './watchsignals.ts';
 // carries the same facts). A watch ends at `gone`, `expired`, or a stop, or when its session has been off the net for 15 minutes (a revived main keeps its session id, and its watches with it).
 
 export const RATE_MS = 60_000, HOUR_MS = 3_600_000, PER_HOUR = 12, PER_SESSION = 8, PER_SERVER = 64, MIN_MS = 60_000, UNTIL_MS = 6 * HOUR_MS, UNTIL_MAX_MS = 48 * HOUR_MS, OWNER_GRACE_MS = 15 * 60_000;
+/** How long a watched unit may be missing before it reads as gone: under load a reading can come in without sessions that live on, several at once. */
+const LOST_MS = 90_000;
 // A ward (ward.ts) is a watch whose key is `ward:<pane>`: its own read, its own line, and two more ends, `finished` and `dead`.
 const GONE_MS = 24 * HOUR_MS, RETRY_MS = 10_000, MAX_LINE = 600, ENDS = new Set(["gone", "expired", "finished", "dead"]);
 /** What changes with every reading and is no state: a monitor's age, last line and load reading, and the note. */
@@ -30,6 +32,8 @@ export interface WatchesDeps {
 	/** `live`: the watch instance's cancel signal (ended at its end), which a ward's look checks before it keeps anything (ward-review F008). */
 	read(q: WatchQuery & { ward?: WardRec; live?: Live }): Promise<Reply>;
 	now(): number;
+	/** `LOST_MS` unless a test shortens it. */
+	lostMs?: number;
 	/** Runs `fn` after `ms` and returns its cancel; a test gives one on a clock it moves. */
 	timer(ms: number, fn: () => void): () => void;
 	/** Sends one line to the session as its workspace's tower identity: true when the session took it, false when it did not answer or refused (tried again a minute later). `id`: the change's own id, the same on every send of it, so a session drops one it took already (a send whose answer a restart lost). */
@@ -61,7 +65,7 @@ export function lineOf(key: string, r: Reply, w?: Pick<WatchAdd, "quietMs" | "id
 	if (typeof r.ward === "string") return plain(r.ward, MAX_LINE);
 	const u = (r.unit ?? {}) as Record<string, unknown>, state = String(r.state);
 	const head = state === "stalled" && w?.quietMs ? `stalled (quiet ${span(w.quietMs)})` : state === "idle" && w?.idleMs ? `idle (for ${span(w.idleMs)})` : state === "gone" && r.successor ? `gone (successor ${plain(r.successor)})` : state;
-	const background = backgroundOf(u.background), queued = background?.kind === "heavy";
+	const background = backgroundOf(u.background), queued = background?.kind === "heavy" || (background?.kind === "line" && background.state !== "running");
 	const parts = queued && state === "changed" ? [] : [head];
 	if (u.asking) parts.push('asking');
 	if (u.finished) parts.push('finished');
@@ -253,12 +257,16 @@ export function createWatches(d: WatchesDeps) {
 		if (at - w.away >= OWNER_GRACE_MS) end(w, "session left the net");
 	};
 	const loop = async (w: Watch) => {
+		let lost: number | undefined;
 		while (!w.ended && !stopped && !(w.pending && ENDS.has(w.pending.state))) {
 			const began = d.now();
 			const r = await d.read({ key: w.key, ...(w.since ? { since: w.since } : {}), ...(w.quietMs ? { quietMs: w.quietMs } : {}), ...(w.idleMs ? { idleMs: w.idleMs } : {}), deadline: w.deadline, ...(w.ward ? { ward: w.ward, live: w.live } : {}) }).catch((error: Error): Reply => no(error.message));
 			if (w.ended || stopped) return;
 			owned(w);
 			if (w.ended) return;
+			if (r.ok ? r.state === "gone" && !r.successor : String(r.error).startsWith("unknown key")) {
+				if (d.now() - (lost ??= d.now()) < (d.lostMs ?? LOST_MS)) { await pause(RETRY_MS); continue; }
+			} else lost = undefined;
 			if (!r.ok) {
 				// A unit gone is the reading a waiting change is checked against: the ending replaces it and goes out (ward-review F010).
 				if (String(r.error).startsWith("unknown key")) return (w.recheck = false), (w.pending = undefined), note(w, { ok: true, state: "gone" });

@@ -46,7 +46,7 @@ test("monitors: running ones first, ended ones kept 15 minutes, at most six, tex
 	b.emit("monitor:finished", { monitorId: "old", status: "completed", exitCode: 0 });
 	for (let i = 0; i < 7; i++) b.emit("monitor:started", { monitorId: `r${i}`, command: `${"c".repeat(400)}${i}` });
 	b.emit("monitor:started", { monitorId: 5 });
-	b.emit("monitor:output", { monitorId: "nobody", line: "x" });
+	b.emit("monitor:output", { monitorId: 5, line: "x" });
 	const list = t.list();
 	assert.equal(list.length, MAX_MONITORS);
 	assert.ok(list.every((m) => m.status === "running" && m.what.length <= MONITOR_TEXT && m.what.endsWith("…")));
@@ -56,6 +56,17 @@ test("monitors: running ones first, ended ones kept 15 minutes, at most six, tex
 	assert.ok(!t.list().some((m) => m.id === "old"), "an ended monitor goes after 15 minutes, as pi-loop-monitor prunes it");
 	t.clear();
 	assert.deepEqual(t.list(), []);
+});
+
+test("a restored monitor may first speak through output, and a late line never revives it", () => {
+	const b = bus(), t = trackMonitors(b, () => {}, { now: () => 123, throttleMs: 0 });
+	try {
+		b.emit("monitor:output", { monitorId: "17", line: "step", outputLines: 5 });
+		assert.deepEqual(t.list(), [{ id: "17", what: "#17", status: "running", last: "step", lines: 5, at: 123 }]);
+		b.emit("monitor:finished", { monitorId: "17", status: "completed" });
+		b.emit("monitor:output", { monitorId: "17", line: "old" });
+		assert.equal(t.list()[0]?.status, "done");
+	} finally { t.off(); }
 });
 
 test("monitors: the hub takes only well-formed lists", () => {

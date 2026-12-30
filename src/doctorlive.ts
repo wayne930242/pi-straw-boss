@@ -1,3 +1,4 @@
+import { activateNamed } from './deferred.ts';
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getPackageDir, VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
@@ -44,7 +45,10 @@ export function liveFacts(pi: ExtensionAPI, ctx: Pick<ExtensionContext, "model">
 	const agentDir = agentDirOf(d.env), entries = settingsPackages(agentDir), herdr = entries.find((e) => packageName(e) === "pi-herdr-agents");
 	const stamp = (globalThis as Record<symbol, LoadStamp | undefined>)[LOAD_STAMP_KEY];
 	const install = deep && herdr !== undefined ? gitInstallDir(agentDir, herdr) : undefined;
+	let ttsr: string | undefined;
+	if (deep) pi.events?.emit("sb:ttsr:status", (reason: string) => { ttsr = reason; });
 	return {
+		...(ttsr ? { ttsr } : {}),
 		role: d.role(),
 		denied: (d.env.PI_DENY_TOOLS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 		packages: entries.map(packageName).filter((n): n is string => Boolean(n)),
@@ -72,10 +76,11 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 	let pending = false;
 	pi.on("session_start", () => void (pending = true));
 	pi.on("before_agent_start", (_event, ctx) => {
-		if (!pending) return;
+		if (!pending || hostState()?.state === "pending") return; // the host registers its tools after an awaited load: a first turn right after a reload can come before it
 		pending = false;
 		const text = selfCheckText(report(ctx, false));
 		if (!text) return;
+		activateNamed(pi, text);
 		if (ctx?.hasUI) ctx.ui.notify(text, "warning");
 		else d.tell?.(text, "warning");
 		return { message: { customType: DOCTOR_MESSAGE, content: text, display: true } };
@@ -85,7 +90,7 @@ export function registerDoctor(pi: ExtensionAPI, d: DoctorDeps): Doctor {
 		if (added) return;
 		added = true;
 		pi.registerTool({
-			name: "sb_doctor", label: "sb_doctor", description: DESCRIPTION, parameters: Type.Object({}),
+			name: "sb_doctor", label: "sb_doctor", exposure: 'deferred', description: DESCRIPTION, parameters: Type.Object({}),
 			execute: async (_id, _params, _signal, _update, ctx) => {
 				const r = report(ctx);
 				let issue: string | undefined;

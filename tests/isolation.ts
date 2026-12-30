@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { reapOwned } from "../src/procs/killguard.ts";
 import { consumeRefusals, PIDS_DIR, TEST_ROOT } from "../src/server/testguard.ts";
-import { startOf } from "../src/startof.ts";
+import { sameNow } from "../src/startof.ts";
 
 // A test process never touches the developer's machine (tests/setup.ts installs this before any module loads; a test file is a process of its own, so each has a root): HOME, USERPROFILE, the agent folder, and the temp folder point into a root made for the
 // run (the temp folder too, so the folders a test makes go with it and a socket path in one stays short), nothing of the session the run was started from (its Herdr pane, its intercom identity, its subagent role) is inherited, and the Herdr socket is a path nobody listens on. The root is
@@ -17,16 +18,17 @@ const GO_DIRS = ["APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
 
 /**
  * What a test must not inherit from the shell or the pi session that started it. STRAW_BOSS_OWNER stays: it is the marker of the owner whose tests these are, so their children carry it (the owner marker, src/procs/marker.ts).
+ * still-green leaves the marks of a session out of what it compares (a pass in one session holds in another), so each of them that src/ reads goes here too, or a red in a worker's session shows as the main's green (tests/still-green.test.ts).
  * TTT_CONFIG_HOME goes: it would point the work store (docs/specs/2026-12-11-work-store.md §3) at the account's ttt folder, and without it the store falls back to the root's XDG_CONFIG_HOME.
  */
-export const INHERITED = /^(TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
+export const INHERITED = /^(SB_TOP_SESSION|TERM|TERM_PROGRAM|ORCA_.*|NO_COLOR|FORCE_COLOR|GIT_OPTIONAL_LOCKS|PIFY_TRUST_PROJECT|UV_THREADPOOL_SIZE|SSH_.*|PI_(INTERCOM|SUBAGENT|HERDR_AGENTS)_.*|PI_SESSION_(FILE|ID)|PI_(MODEL|PROVIDER|REASONING_LEVEL|DENY_TOOLS)|SB_(HEAVY|TURN|SESSION)_.*|SB_(TIER|TODO|JOB_THREADS)|STRAW_BOSS_(?!OWNER$).*|HERDR_.*|SB_TEST_REAL_SERVER|TTT_CONFIG_HOME)$/;
 
 export interface Isolation { root: string; owner: boolean }
 
 export function installIsolation(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Isolation {
 	const given = env[TEST_ROOT];
 	if (given && existsSync(given)) return { root: given, owner: false };
-	// Read before HOME changes: a checkout that the account has and a test uses (link-relay-live.test.ts) stays where it is. The Go toolchain is not asked for its folders: `goEnv` runs it with the real home, and a
+	// Read before HOME changes: a checkout that the account has and a test uses (link-relay-live.large.test.ts) stays where it is. The Go toolchain is not asked for its folders: `goEnv` runs it with the real home, and a
 	// synchronous `go env` in every test process (150 in a run, 100 ms to 1.6 s each on a loaded machine) held the machine for nothing.
 	const home = env.HOME || homedir(), relay = join(home, "projects", "straw-relay");
 	if (!env.STRAW_RELAY_DIR && existsSync(join(relay, ".git"))) env.STRAW_RELAY_DIR = relay;
@@ -34,11 +36,12 @@ export function installIsolation(env: NodeJS.ProcessEnv = process.env, platform:
 	for (const key of GO_DIRS) if (env[key] !== undefined) env[`SB_TEST_REAL_${key}`] = env[key];
 	const root = mkdtempSync(join(platform === "win32" ? tmpdir() : "/tmp", "sbt-")), fake = join(root, "h");
 	for (const key of Object.keys(env)) if (INHERITED.test(key)) delete env[key];
-	const agent = join(fake, ".pi", "agent");
+	const agent = join(fake, ".pi", "agent"), notes = join(root, GIT_NOTES);
 	mkdirSync(agent, { recursive: true });
+	mkdirSync(notes);
 	Object.assign(env, {
 		[TEST_ROOT]: root, HOME: fake, USERPROFILE: fake, PI_CODING_AGENT_DIR: agent, APPDATA: join(fake, "AppData", "Roaming"), LOCALAPPDATA: join(fake, "AppData", "Local"),
-		XDG_CONFIG_HOME: join(fake, ".config"), XDG_CACHE_HOME: join(fake, ".cache"), XDG_DATA_HOME: join(fake, ".local", "share"), XDG_STATE_HOME: join(fake, ".local", "state"), HERDR_SOCKET_PATH: join(root, "herdr.sock"), TMPDIR: root, TEMP: root, TMP: root,
+		XDG_CONFIG_HOME: join(fake, ".config"), XDG_CACHE_HOME: join(fake, ".cache"), XDG_DATA_HOME: join(fake, ".local", "share"), XDG_STATE_HOME: join(fake, ".local", "state"), HERDR_SOCKET_PATH: join(root, "herdr.sock"), TMPDIR: root, TEMP: root, TMP: root, GIT_TRACE2_EVENT: notes,
 	});
 	return { root, owner: true };
 }
@@ -86,7 +89,51 @@ export function strays(before: Map<string, Set<string>>): string[] {
 	return found;
 }
 
-/** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its start time is the one noted when it is known. */
+/** Where each git process of the run, and of the programs it starts, notes the repository it works on (git's own trace; src/ hands git a few environments without it). */
+const GIT_NOTES = "git";
+
+/** The repositories the run asked git about that are not its own: this checkout, or one beside it. What a test makes is in a temp folder. */
+export function askedGit(root: string): string[] {
+	const dir = join(root, GIT_NOTES), checkout = realpathSync(fileURLToPath(new URL("..", import.meta.url))), temp = realpathSync(dirname(root));
+	if (!existsSync(dir)) return [];
+	const found = readdirSync(dir).flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n").filter((line) => line.includes('"def_repo"')).map((line) => resolve((JSON.parse(line) as { worktree: string }).worktree)));
+	return [...new Set(found)].filter((repo) => repo === checkout || relative(temp, repo).startsWith("..") || isAbsolute(relative(temp, repo)));
+}
+
+/**
+ * Notes each read of this checkout's `.git` or `.straw-boss` in the process: the way to its branch, and to the apps.json of the main checkout beside it (its own, where it is the main checkout), which a session takes when a test hands it this folder to work in. The load stamp of the subagent host
+ * (src/host/load-stamp.ts) reads HEAD at each load, and no test asks for it.
+ */
+function watchCheckout(): string[] {
+	const from = [".git", ".straw-boss"].map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))), seen: string[] = [];
+	type Calls = Record<string, (path: unknown, ...rest: unknown[]) => unknown>;
+	const watch = (at: Calls, names: string[]) => {
+		for (const name of names) {
+			const real = at[name]!, call = function (this: unknown, path: unknown, ...rest: unknown[]) {
+				const asked = path instanceof URL && path.protocol === "file:" ? fileURLToPath(path) : typeof path === "string" ? resolve(path) : "";
+				if (asked && from.some((dir) => asked === dir || asked.startsWith(dir + sep))) {
+					const stack = new Error().stack ?? "";
+					if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
+				}
+				return real.call(this, path, ...rest);
+			};
+			at[name] = Object.assign(call, real); // realpathSync.native and the like stay
+		}
+	};
+	watch(fs as unknown as Calls, ["readFileSync", "readFile", "existsSync", "statSync", "lstatSync", "readdirSync", "openSync"]);
+	watch(fs.promises as unknown as Calls, ["readFile", "readdir", "stat", "lstat", "open", "access"]);
+	syncBuiltinESMExports();
+	return seen;
+}
+
+/** Whether still-green runs a test file every time: still-green.json has it in `noReuse`, because its answer may hang on more than the files of the checkout, or in the large tier. */
+export function alwaysRuns(file: string): boolean {
+	const checkout = fileURLToPath(new URL("..", import.meta.url)), path = relative(checkout, file).split(sep).join("/");
+	const { noReuse, tiers } = JSON.parse(readFileSync(join(checkout, "still-green.json"), "utf8")) as { noReuse: string[]; tiers: { large: { files: string[] } } };
+	return [...noReuse, ...tiers.large.files].some((glob) => posix.matchesGlob(path, glob));
+}
+
+/** Whether the process noted for `pid` still runs: the pid answers, it is one this account may signal (EPERM is another account's process), and its birth, else its start time, is the one noted when it is known. */
 const alive = (pid: number, root: string, platform: NodeJS.Platform = process.platform) => {
 	try {
 		process.kill(pid, 0);
@@ -94,10 +141,10 @@ const alive = (pid: number, root: string, platform: NodeJS.Platform = process.pl
 		return false;
 	}
 	try {
-		const noted = readFileSync(join(root, PIDS_DIR, String(pid)), "utf8").split("\n")[1]?.trim();
+		const [, noted, birth] = readFileSync(join(root, PIDS_DIR, String(pid)), "utf8").split("\n").map((line) => line.trim());
 		// Windows answers from a cache that a background call fills, and it can still hold the time of a server that ended before another process took the pid: a timed note is never judged against it, so nothing is killed on it.
 		if (noted && platform === "win32") return false;
-		return !noted || startOf(pid) === noted;
+		return !noted || sameNow({ pid, started: noted, birth }) === true;
 	} catch {
 		return false; // forgotten meanwhile: the process ended
 	}
@@ -141,7 +188,7 @@ export function reap(root: string, by?: number, platform: NodeJS.Platform = proc
 }
 
 /** Ends the run's part in this process: kills its servers, fails the process when any still ran, and, in the process that made the root, removes it. */
-export function finish({ root, owner }: Isolation, watched?: Map<string, Set<string>>): number[] {
+export function finish({ root, owner }: Isolation, watched?: Map<string, Set<string>>, gitReads: string[] = []): number[] {
 	const left = reap(root, owner ? undefined : process.pid);
 	if (left.length) {
 		process.stderr.write(`test isolation: the run left sb server processes running (${left.join(", ")}); they were killed\n`);
@@ -165,14 +212,24 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 		process.stderr.write(`test isolation: the run left entries at the top of the checkout (a ~ is npm run with an empty or ~ HOME, here or in the shell that started the run: remove it, and set HOME):\n${strayed.map((path) => `  ${path}`).join("\n")}\n`);
 		process.exitCode = 1;
 	}
+	// still-green compares files, not history, so a pass of such a test must never stand in for a run (tests/still-green.test.ts).
+	const file = process.argv[1] ?? "", asked = owner ? askedGit(root) : [];
+	if (asked.length && !alwaysRuns(file)) {
+		process.stderr.write(`test isolation: ${file} asked git about ${asked.join(", ")}, which is more than the files still-green compares: add it to noReuse in still-green.json\n`);
+		process.exitCode = 1;
+	}
+	if (gitReads.length && !alwaysRuns(file)) {
+		process.stderr.write(`test isolation: ${file} read this checkout's .git or .straw-boss, so its answer may hang on the branch or on the main checkout's apps.json: give the session a folder of its own (cwd), or add the file to noReuse in still-green.json\n    ${gitReads[0]}\n`);
+		process.exitCode = 1;
+	}
 	if (owner) rmSync(root, { recursive: true, force: true });
 	return left;
 }
 
 /** Installs the isolation and the exit check, once per process. */
 export function setup(): Isolation {
-	const isolation = installIsolation(), watched = topLevel();
-	process.once("exit", () => void finish(isolation, watched));
+	const isolation = installIsolation(), watched = topLevel(), gitReads = watchCheckout();
+	process.once("exit", () => void finish(isolation, watched, gitReads));
 	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => process.exit(code));
 	return isolation;
 }

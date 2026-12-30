@@ -7,6 +7,7 @@ const markup = readFileSync(new URL("../gui/index.html", import.meta.url), "utf8
 const frame = () => {
 	const shell = markup.slice(markup.indexOf('<div class="shell"'), markup.indexOf('<section class="zoom'));
 	page.body.replaceChildren(new DOMParser().parseFromString(shell, "text/html").body.firstElementChild as unknown as El);
+	page.body.firstElementChild!.removeAttribute("inert"); // the first snapshot has come (connect.ts)
 	return (id: string) => page.getElementById(id)!;
 };
 

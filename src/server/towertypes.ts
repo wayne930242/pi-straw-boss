@@ -85,18 +85,19 @@ export interface TowersOptions {
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
-	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint">>;
+	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint" | "waitCars" | "todoFate" | "slips">>;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. `report`, the last return list, is the primary's alone: a secondary server follows the switch and has no list. */
 	auto?: Pick<AutoMode, "view" | "decided" | "bossAuto" | "onSwitch"> & Partial<Pick<AutoMode, "report">>;
 	/** Hands the service to a test as soon as it is built. */
 	expose?: (towers: Towers) => void;
 	/** The wait router (linkwaits.ts): a run's `waitsOn` and `ally_escalate`, and the press of a link card, act through it. */
-	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard">;
+	waits?: Pick<LinkWaits, "sent" | "escalate" | "pressed" | "handleOf" | "newId" | "delegateCard" | "eventSent" | "took" | "inTurn" | "cancel">;
 	/** The server's last reading of the resource lines (linewatch.ts); without it, or before its first look, they are read when somebody asks. */
 	lines?: () => LineReading[] | undefined;
 }
 export interface Ensured { id: string; workspace: string; label: string; tab?: string; pane?: string; opened: boolean; resident?: true; live: boolean }
 export interface TowerRow { workspace: string; label: string; id: string; state: "waiting" | "registering" | "live"; queue: number; service?: ServiceStatus }
+import type {DeadRow} from '../revive.ts';
 export interface Towers {
 	leadOpen(workspace: string, session: string, args: unknown): Promise<Record<string, unknown>>;
 	/** The end of auto mode for the towers and the head (autotower.ts `showParked`, A1): every parked card loses the flag and a card that still waits is open for the boss again, listed; the rows of those, for the return list. */
@@ -130,10 +131,12 @@ export interface Towers {
 	owns(id: string): boolean; // the session id is the identity of one of the services: it has no pi and no bridge, so it is ended, not asked to quit
 	/** The worker of a pool item a teammate pushed here (docs/specs/2026-12-02-todo-pool.md §8, Phase C): opened by code through the worker door of a live tower in the item's project (workerwire.ts `poolWorkerDoor`). */
 	poolWorker(w: PoolWorkerOpen): Promise<Opened>;
+	reportDeaths?():DeadRow[];
+	reviveReport?(ws:string,session:string,delegate:string,key:string):Promise<void>;
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */
 	watchSend(workspace: string, session: string, text: string, facts: { key: string; state: string; id?: string }): Promise<boolean>;
-	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice", extra: Pick<import("../header.ts").Stamp, "wait" | "peer"> & { /** A note the session reads on its next turn, which starts none (B1). */ quiet?: true }): Promise<boolean>;
+	identityOf(workspace: string): string | undefined; post(workspace: string, to: string[], text: string, kind: "link_wait" | "link_wait_state" | "link_notice" | "box_report", extra: Pick<import("../header.ts").Stamp, "wait" | "peer"> & { /** A note the session reads on its next turn, which starts none (B1). */ quiet?: true }): Promise<boolean>;
 	/** The runs of the services (runs.ts): claims, the run's requests, the boss's events. */
 	runs: Runs;
 	/** Auto mode (autotower.ts): the open boss waits that are parked, for the watch and the tests. */
@@ -144,7 +147,7 @@ export interface Towers {
 		close(): Promise<{ workspace: string; id: string } | undefined>;
 		status(): TowerRow | undefined;
 		/** The boss's words to the head, from any channel: the head workspace is made when it is missing, and a boss event with `present` wakes a run (or goes into the live one). */
-		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page"): Promise<{ workspace: string; id: string }>;
+		event(text: string, requester?: Requester, door?: "pane" | "viewer" | "page", answers?: string): Promise<{ workspace: string; id: string; command?: string }>;
 	};
 	/** The tower prompt in a standing pane (standing.ts): its poll, Ctrl+D, and exit. */
 	prompt(cmd: "prompt-poll" | "prompt-leave" | "prompt-gone", workspace: string, pid: number, answering?: boolean, draft?: boolean): Promise<PromptReply | { ok: true }>;
@@ -154,7 +157,7 @@ export interface Towers {
 	/** The boss's request on a tower's memory; a `press` waits for the raiser's notice (waitpress.ts), the rest answer at once. */
 	memory(workspace: string, json: Record<string, unknown>, via?: PressDoor): { status: number; body: Record<string, unknown> } | Promise<{ status: number; body: Record<string, unknown> }>;
 	/** The boss's open waits of every tower and the head, or of one workspace (or `head`): the read behind `boss-waits` (waitlist.ts). Throws for a workspace nobody serves. */
-	waitList(only?: string, own?: string): WaitList;
+	waitList(only?: string, own?: string, history?: boolean): WaitList;
 	waitWorkspaces(): { keys: string[]; complete: boolean };
 	/** The digest of one workspace's own waits that its standing prompt's and its runs' polls carry; undefined when the server stands in for no tower there. */
 	waitDigest(workspace: string): WaitDigest | undefined;
@@ -164,8 +167,12 @@ export interface Towers {
 	runApprove(request: Record<string, unknown>): Promise<{ approved: boolean }>;
 	/** The sender's device answered an ally run's `forward` confirm; for a headless run its yes is the Allow of that call. */
 	confirmed(dialogId: string, allow: boolean): boolean;
-	/** While `towerRuns.headless` is on, the workspace tower identities this service registered with no pane, with their workspace and checkout (Straw Link's `NetView.served`); else none. */
-	servedTowers(): { id: string; workspace: string; cwd: string }[];
+	/** The workspace tower identities this service registered, with their workspace and checkout (Straw Link's `NetView.served`): one with no pane while `towerRuns.headless` is on takes deliveries too, any other only `sends`. */
+	servedTowers(): { id: string; workspace: string; cwd: string; sends?: true }[];
+	/** The device waits code could not send, tried again (waitunsent.ts): asked once a minute. */
+	retryWaits(): Promise<void>;
+	/** The waits of a main on a device (its short id) that have not gone yet, dropped because it withdrew them: how many. */
+	dropWaits(from: string, short: string): number;
 	/** The identities leave the broker; tokens and files stay. */
 	stop(opts?: { quitRuns?: boolean }): Promise<void>;
 }

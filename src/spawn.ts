@@ -11,7 +11,8 @@ import type { Intents } from "./trust/intent.ts";
 import { assertSettingsSafe, type SettingsRefusal, SettingsRefused } from "./trust/settings.ts";
 import { waitPastTrust } from "./trust/wait.ts";
 import { type Hidden, HiddenError, hasHidden, platformHidden } from "./hidden.ts";
-import { createTab, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, report, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
+import { newMainTab } from "./sbcore/newmain.ts";
+import { createTab, type HerdrCall, type HerdrRun, isHead, isSub, type Pane, panes, type Sleep, startPi, type Workspace, workspaces } from "./herdr.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { MemberOperations } from "./terminal/operations.ts";
 import { isSessionRole } from "./trainrole.ts";
@@ -109,7 +110,7 @@ export function createSpawn({ stateDir, run, terminal = herdrOperations(run), sl
 			throw new Error("The opening could not be recorded, so it was not kept.");
 		}
 	};
-	const opened = async (workspace: string, tab: string, pane: string, delivery?: Said): Promise<Reply> => ({ status: 200, body: { workspace, tab, pane, ...(delivery && { delivery }), ...(sessionAt && { session: await sessionAt(pane) }) } });
+	const opened = async (workspace: string, tab: string, pane: string, delivery?: Said, notice?: string): Promise<Reply> => ({ status: 200, body: { workspace, tab, pane, ...(notice && { notice }), ...(delivery && { delivery }), ...(sessionAt && { session: await sessionAt(pane) }) } });
 	/** What an open/base says of its first message: `sent` (typed by this call, or an earlier one that finished), `unknown` (an earlier one began to type it and the server cannot tell whether it arrived; not typed again), `not_sent` (the earlier one had a message and this call has none to type). */
 	const delivered = (d: Deploy, state: Delivery, asked: boolean): Said | undefined => {
 		const said = state === "sent" ? "sent" : state === "sending" ? "unknown" : state === "pending" && !asked ? "not_sent" : undefined;
@@ -200,13 +201,18 @@ export function createSpawn({ stateDir, run, terminal = herdrOperations(run), sl
 		if (!(await towered(ws))) return no(409, "no_tower", "This base has no tower yet: add a chatter, and the tower opens when a chatter promotes itself.");
 		const name = basename(dir) || dir;
 		await assertSettingsSafe([dir]);
-		const { tabId, paneId } = await createTab(run, ws.workspace_id, dir, ["STRAW_BOSS_ROLE=main"], name);
-		const failed = await orClose(() => terminal.closePane(paneId), async () => {
-			// sb_open_main authorises exactly one pi in this shell to promote itself (session.ts consumes it).
-			await report(run, "pane", paneId, { sb_open_main: "1" });
-			return boot(d, paneId, `main · ${name}`, prompt, "main");
-		});
-		return failed ?? opened(ws.workspace_id, tabId, paneId);
+		const tab = await newMainTab(run, ws.workspace_id, dir, name, stateDir);
+		try {
+			d.go("start");
+			await tab.start(sleep, `main-${randomUUID().slice(0, 8)}`, ["--name", `main · ${name}`], {}, pane => { d.pane = pane; });
+			await awaitJoin(d, tab.paneId, JOIN_WAIT_MS, "main");
+			const failed = prompt && await deliver(d, tab.paneId, prompt);
+			if (failed) return failed;
+			return opened(ws.workspace_id, tab.tabId, tab.paneId, undefined, tab.notice);
+		} catch (error) {
+			await tab.discard(error, sleep, terminal);
+			throw error;
+		}
 	}
 
 	async function openMember(d: Deploy, workspaceId: unknown, tabId: unknown, dir: string | undefined, prompt?: string): Promise<Reply> {

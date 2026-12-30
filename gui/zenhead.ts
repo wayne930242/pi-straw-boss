@@ -8,6 +8,7 @@ import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
 import { headLine } from "./headline.ts";
+import { receiptLine } from "./headpage.ts";
 import type { Target } from "./targets.ts";
 import { mountTarget } from "./targetpicker.ts";
 
@@ -121,7 +122,8 @@ export function mountHead(io: HeadIo) {
 	// The target button at the start of the unfolded input (§5.1): the head, by name, until the boss picks a tower, which then becomes the companion (§5.3). Only with headless runs.
 	const picker = io.targets ? mountTarget({ rows: () => io.targets?.() ?? [], chosen: () => HEAD_KEY, pick: (t) => { if (t.ws === HEAD_KEY) return void box.focus(); const draft = box.value; box.value = ""; grow(); fold(); io.pick?.(t, draft); } }) : undefined;
 	const note = h("p", { class: "zen-head-note", role: "alert" }), form = h("form", { class: "zen-head-form" }, h("div", { class: "zen-head-row" }, ...(picker ? [picker.button] : []), box), note);
-	const el = h("section", { class: "zen-head", role: "group", "aria-label": m.zen_head_label() }, list, working, live, h("div", { class: "zen-head-meta" }, whole, cue.el), hint, form);
+	const receipts = h("p", { class: "command-receipts", role: "status" });
+	const el = h("section", { class: "zen-head", role: "group", "aria-label": m.zen_head_label() }, list, working, live, h("div", { class: "zen-head-meta" }, whole, cue.el), receipts, hint, form);
 	[working.hidden, form.hidden, el.hidden] = [true, true, true];
 	el.dataset.hushed = "";
 	let items: Item[] = [], ids = new Set<string>(), seen = false, showing = false, unfolded = false, busy = false, off = false;
@@ -176,7 +178,12 @@ export function mountHead(io: HeadIo) {
 		stopTimer = when === undefined || when <= io.now() ? () => {} : io.later(draw, Math.max(0, when - io.now()) + 10);
 		const cards = io.cards(), news = cards + (hushed ? openWaits().size : 0); // a wait for the boss counts as a card while the strip rests; once he has called the lines up, it is in front of him
 		cue.set(news);
-		const say = cards > 0 ? m.zen_head_hint_click() : m.zen_head_hint();
+		const target = unit?.command ? m.command_who({ name: unit.command }) : undefined;
+		const say = target ?? (cards > 0 ? m.zen_head_hint_click() : m.zen_head_hint());
+		const placeholder = target ?? m.zen_head_placeholder();
+		box.setAttribute("placeholder", placeholder);
+		box.setAttribute("aria-label", placeholder);
+		el.setAttribute("aria-label", target ?? m.zen_head_label());
 		if (!off && hint.textContent !== say) hint.textContent = say; // Enter takes a card first while one waits; not rewritten when unchanged, so a press on the hint keeps its text node (WebKit drops the click otherwise)
 		hint.hidden = unfolded && !off;
 		form.hidden = !unfolded || off;
@@ -326,6 +333,7 @@ export function mountHead(io: HeadIo) {
 		try {
 			const r = await io.post("input", line.to ? { text: line.text, to: line.to, as: "send" } : { text, as: "send" });
 			if (r.ok && line.to) io.address?.(line.to);
+			if (r.ok && r.body.sentTo && pending.includes(mine)) pending.splice(pending.indexOf(mine), 1);
 			if (!r.ok) refuse(m.zen_head_refused({ reason: joined(r.body.reason ?? r.body.error ?? String(r.status)) }));
 		} catch {
 			refuse(m.zen_head_unreachable());
@@ -358,6 +366,8 @@ export function mountHead(io: HeadIo) {
 		/** The head unit of the latest snapshot (none: the server runs no tower service); `ready` is whether a snapshot has come at all. */
 		sync(next: HeadUnit | undefined, ready: boolean) {
 			unit = next;
+			const line = receiptLine(next);
+			if (receipts.textContent !== line) receipts.textContent = line;
 			off = ready && !next;
 			el.hidden = !ready;
 			if (off) hint.textContent = m.zen_head_off();

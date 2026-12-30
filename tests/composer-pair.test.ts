@@ -50,6 +50,17 @@ test("a message sent from one is gone from the other, whichever was there first,
 	assert.equal(other.box.value, "", "another session's box is its own");
 });
 
+test("a send into a tab that is closing says so in the page's words and leaves what he typed, in the box and in the draft that waking it takes along", async () => {
+	const shut = { error: "closing", reason: "the server's own words" }, words = "look at the export first", ade = composer("ade");
+	ade.typed(words), ade.enter();
+	await posts[0]!.reply(409, shut);
+	assert.deepEqual([ade.note(), ade.box.value, kept.get("sb-draft:s")], [m.refuse_closing(), words, words]);
+	ade.enter(), ade.root.remove();
+	await posts[1]!.reply(409, shut);
+	const back = composer("ade");
+	assert.deepEqual([back.note(), back.box.value], [m.refuse_closing(), words], "also when he was elsewhere at the answer");
+});
+
 test("what is typed in one is in the other, so nothing longer is overwritten; what is typed during a send stays, once", async () => {
 	const zen = composer("zen"), dash = composer("dash");
 	zen.typed("ok");

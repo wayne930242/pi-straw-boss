@@ -316,8 +316,8 @@ test("the report text and the head event are built from one period: pure", () =>
 test("AMC-F006: the return list says the boxes' asks are not collected, and lists them when a source gives some", () => {
 	const p = { since: "2026-11-10T00:00:00Z", notes: [], foreign: [], decided: [] }, by = { via: "pi" as const, name: "t" };
 	assert.match(reportText(buildReport(p, by, by, "2026-11-10T07:00:00Z", [])), /boxes you control: not collected/);
-	const listed = reportText(buildReport(p, by, by, "2026-11-10T07:00:00Z", [], [{ box: "ginlee", gist: "Deploy?" }]));
-	assert.match(listed, /- ginlee: Deploy\?/);
+	const listed = reportText(buildReport(p, by, by, "2026-11-10T07:00:00Z", [], [{ box: "north", gist: "Deploy?" }]));
+	assert.match(listed, /- north: Deploy\?/);
 	assert.ok(!listed.includes("not collected"));
 });
 

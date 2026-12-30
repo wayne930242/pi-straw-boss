@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { LOAD_STAMP_KEY } from "../src/doctor.ts";
 import { DOCTOR_MESSAGE, registerDoctor } from "../src/doctorlive.ts";
+import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
 
 // The doctor in a process (docs/how-it-works.md#the-doctor): the self-check at the first turn after each session start, the sb_doctor tool, and /boss doctor fix.
 
@@ -80,5 +81,19 @@ test("sb_doctor reports the load stamp and the stale check; /boss doctor fix mak
 		assert.deepEqual(doctor.fix(), [], "nothing left to fix");
 	} finally {
 		delete slot[LOAD_STAMP_KEY];
+	}
+});
+
+test("while sb's host still loads, the self-check waits for the next turn", () => {
+	const before = hostState(), p = fakePi(["intercom", "todo", "MonitorCreate"]);
+	registerDoctor(p.api as never, { env, role: () => "main" });
+	try {
+		setHostState({ state: "pending", from: "test" });
+		p.fire("session_start");
+		assert.deepEqual(p.fire("before_agent_start"), [undefined], "not judged yet");
+		setHostState({ state: "failed", from: "test", error: "x" });
+		assert.ok((p.fire("before_agent_start")[0] as { message?: unknown } | undefined)?.message, "judged once the host has settled");
+	} finally {
+		(globalThis as Record<symbol, unknown>)[HOST_STATE_KEY] = before;
 	}
 });

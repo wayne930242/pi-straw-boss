@@ -26,13 +26,17 @@ export interface Parts {
 	dialog: HTMLDialogElement;
 	text: HTMLElement;
 	retry: HTMLButtonElement;
+	/** What ADE says besides, when the stream gave up (sb-quiet, frame 18): that the agents go on, and what is left to try. */
+	more: HTMLElement;
+	help: HTMLElement;
+	ade(): boolean;
 	/** The static Reload link, the way out of a page whose scripts never ran; a booted page has no use for it. */
 	reload?: Pick<HTMLElement, "remove">;
 	/** The app root: what the overlay covers. */
 	guarded: HTMLElement[];
 }
 const byId = (id: string) => document.getElementById(id)!;
-const pageParts = (): Parts => ({ win: window, dialog: byId("connect") as HTMLDialogElement, text: byId("connect-text"), retry: byId("connect-retry") as HTMLButtonElement, reload: byId("connect-reload"), guarded: [document.querySelector<HTMLElement>(".shell")!, byId("dock"), byId("zen")] });
+const pageParts = (): Parts => ({ win: window, dialog: byId("connect") as HTMLDialogElement, text: byId("connect-text"), retry: byId("connect-retry") as HTMLButtonElement, more: byId("connect-more"), help: byId("connect-help"), ade: () => document.documentElement.dataset.mode === "ade", reload: byId("connect-reload"), guarded: [document.querySelector<HTMLElement>(".shell")!, byId("dock"), byId("zen")] });
 
 /** Mounts the overlay on the page's markup and returns what each stream status is told to. `retry` asks the stream for another attempt. */
 export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
@@ -84,7 +88,10 @@ export function mountConnect(retry: () => void, parts: Parts = pageParts()) {
 		kind = connectOf(status);
 		if (!kind) return hide();
 		dialog.dataset.state = kind;
-		text.textContent = SAY[kind](status);
+		const plain = kind === "offline" && parts.ade();
+		text.textContent = plain ? m.ade_offline() : SAY[kind](status);
+		parts.more.hidden = parts.help.hidden = !plain;
+		if (plain) [parts.more.textContent, parts.help.textContent] = [m.ade_offline_more(), m.ade_offline_help()];
 		if (kind !== "offline" && doc?.activeElement === parts.retry) text.focus({ preventScroll: true });
 		parts.retry.hidden = kind !== "offline";
 		show();

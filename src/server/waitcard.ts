@@ -1,5 +1,6 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
+import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and
 // `from`; they never judge or refuse on language (WC-D3). Every failing field is listed in one refusal, so a single retry can fix them all.
@@ -15,6 +16,8 @@ export interface Raiser {
 	kind?: string;
 }
 export interface Option { label: string; then: string }
+export interface WaitItem { session: string; uid: string }
+export interface WaitAnswer { text: string; at: string; where: string }
 export interface Card {
 	type: CardType;
 	/** The locale the brief named when the card was written, for display only. */
@@ -90,7 +93,7 @@ export interface CheckContext {
 	restates(id: string): { from?: Raiser } | undefined;
 }
 export type Checked =
-	| { ok: true; card: Omit<Card, "from">; from: "self" | { id: string } | { carried: Raiser } | { none: true }; restates?: string; dueMin?: number }
+	| { ok: true; item?: WaitItem; card: Omit<Card, "from">; from: "self" | { id: string } | { carried: Raiser } | { none: true }; restates?: string; dueMin?: number }
 	| { ok: false; lines: string[] };
 
 const NO_SECRET = "looks like a secret or a key. A wait never carries one: name it in secret.name and use type secret";
@@ -151,6 +154,11 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	}
 	if (type === "action" && !url && !command && !lines.some((l) => /^- (url|command): /.test(l))) fail("url", "missing. An action says where the boss does it: give url (an https address) or command (a command they run themselves).");
 
+	// Finished pool work never waits for him (AC7): the holder, the poster or a tower ends an item. What tells him to is refused, in what to do, in the command and on a button (dropask.ts).
+	const labels = Array.isArray(args.options) ? args.options.map((o: unknown) => ((label) => (typeof label === "string" ? label : ""))((o as { label?: unknown } | null)?.label)) : [];
+	const drop = ([["do", [doing ?? ""]], ["command", (command ?? "").split("\n")], ["options", type === "choice" ? labels : []]] as const).find(([, texts]) => texts.some(asksDrop));
+	if (drop) fail(drop[0], "never asks the boss to drop a pool item. Finished work: its holder ends it with pool done and why (the commit or release, and why the todo's gate cannot pass). Work nobody needs: the main that posted it drops it");
+
 	let options: Option[] | undefined;
 	if (type === "choice") {
 		const raw = args.options;
@@ -208,6 +216,13 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	} else if (!ctx.senders.has(given)) fail("from", `${clean(given, 80)} sent you nothing in this run. Name the session id from the [intercom from …] line of the message that raised it, or "self" when you raised it yourself`);
 	else from = { id: given };
 
+	let item: WaitItem | undefined;
+	if (args.item !== undefined) {
+		const i = args.item as Partial<WaitItem> | null;
+		const raiser = typeof from === "object" ? ("id" in from ? from.id : "carried" in from ? from.carried.id : undefined) : undefined;
+		if (!raiser || raiser.startsWith("link:") || i?.session !== raiser || typeof i.uid !== "string" || !/^t_[a-z2-7]{10}$/.test(i.uid)) fail("item", "name the raising session and its todo uid: {session, uid}");
+		else item = { session: raiser, uid: i.uid };
+	}
 	if (args.text !== undefined) fail("text", "a wait for the boss takes the card fields (happened, do, …), not text");
 	if (args.on !== undefined) fail("on", "a wait for the boss names no session");
 	let dueMin: number | undefined;
@@ -218,7 +233,7 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 
 	if (lines.length) return { ok: false, lines };
 	return {
-		ok: true, from: from!, ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
+		ok: true, from: from!, ...(item && { item }), ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
 		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}) },
 	};
 }

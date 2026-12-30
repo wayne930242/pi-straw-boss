@@ -52,6 +52,9 @@ export class LinkHolder {
 	private told = new Set<string>();
 	/** Teams stopped for good (a roster fork, a removed device, a lost team file), with the team file's stamp at that moment. The mark is also on disk, for the next holder. */
 	private stopped = new Map<string, string>();
+	private heard = new Map<string,number>();
+	lastHeard(team:string,device:string){return this.heard.get(`${team}:${device}`);}
+	poolCaughtUp(){return [...this.runs.values()].every(r=>r.dead||!r.stream?.events?.applying);}
 	/** What `operateOn` read at the last tick (nothing before the first). */
 	private operateRead: boolean | undefined;
 	/** `tower-reply`s that stopped waiting for the relay (they answered "queued"), by envelope id: what to send instead when the relay refuses the kind. */
@@ -382,13 +385,23 @@ export class LinkHolder {
 			return "ack";
 		}
 		run.lastEphemeral = recordTaken(this.state(run, tf, roster), opened.header).lastEphemeral;
+		this.heard.set(`${run.team}:${opened.header.from}`,this.now());
 		if (opened.header.kind === "board") run.boards.set(opened.header.from, { at: this.now(), ts: opened.header.ts, board: opened.message as Board });
 		if (opened.header.kind === "unit-status") this.takeUnitStatus(run, roster, opened.header, opened.message as { units: UnitStatus[]; mains?: MainStatus[] });
 		if (opened.header.kind === "caps") {
 			// The word is the sender's own start, not a feature of it: a peer that just started has missed ours (the relay replays a `caps` only past the cursor it resumes from, and a queued envelope moves that past ours), so ours goes once.
 			// The answer has no word, so two devices never answer each other more than once, and it keeps the minimum spacing.
 			const features = (opened.message as Caps).features;
-			run.caps.set(opened.header.from, { at: this.now(), features: features.filter((f) => f !== HELLO) });
+			const from = opened.header.from;
+			if (this.o.attended && from !== this.device?.keys.id) {
+				const store = this.o.store, saved = features.filter(f => f === 'report.v1' || f.startsWith('tower.'));
+				await store.withLock(() => {
+					const file = store.readTeam(run.team);
+					if (JSON.stringify(file.reportCaps?.[from]) === JSON.stringify(saved)) return;
+					store.writeTeam({...file,reportCaps:{...file.reportCaps,[from]:saved}});
+				});
+			}
+			run.caps.set(from, { at: this.now(), features: features.filter((f) => f !== HELLO) });
 			if (features.includes(HELLO) && opened.header.from !== this.device?.keys.id) run.capsSent.due = true;
 		}
 		if (opened.header.kind === "presence") {
@@ -415,6 +428,7 @@ export class LinkHolder {
 		const opened = openEnvelope(event.envelope, this.state(run, tf, roster));
 		if (!opened.ok) return (this.o.store.log({ event: "drop", team: run.team, reason: opened.reason, from: event.from, kind: "operate" }), "ack");
 		run.lastEphemeral = recordTaken(this.state(run, tf, roster), opened.header).lastEphemeral;
+		this.heard.set(`${run.team}:${opened.header.from}`,this.now());
 		const message = opened.message as OperateMessage, attended = roster.members.get(header.from)?.attended === true;
 		if (!operateDirectionOk(message.type, attended)) return (this.o.store.log({ event: "drop", team: run.team, reason: "operate-direction", from: header.from, kind: "operate", type: message.type }), "ack");
 		// The receiving end's role: an `open` is for the unattended box, an `accept` or `refuse` for the attended controller.
@@ -442,6 +456,7 @@ export class LinkHolder {
 				if (opened.reason === "roster-ahead" || opened.reason === "roster-mismatch") this.tellOnce(`mismatch/${run.team}/${header.from}`, `Straw Link: a message from ${shortId(header.from)} names a roster this device cannot match (${opened.reason}); the relay may be showing different rosters`);
 				return { d: "ack" };
 			}
+			this.heard.set(`${run.team}:${header.from}`,this.now());
 			const pool = header.kind === "tower" ? (opened.message as TowerMessage).pool : undefined, adjust = header.kind === "tower" ? (opened.message as TowerMessage).adjust : undefined, job = header.kind === "tower" ? (opened.message as TowerMessage).job : undefined;
 			point = header.kind === "tower" ? (opened.message as TowerMessage).owner : undefined;
 			if (point) { /* handled below, never staged as a tower message */ }
@@ -596,7 +611,7 @@ export class LinkHolder {
 	taken(id: string, tower: string): Promise<void> { return this.inbox.taken(id, tower); }
 	lastSentTo(workspace: string, device: string): { text: string; at: number } | undefined { return this.sender.lastSentTo(workspace, device); }
 	send(req: SendRequest): Promise<SendResult> { return this.sender.send(req); }
-	capsFor(team: string, device: string): string[] { return this.sender.capsFor(team, device); }
+	capsFor(team: string, device: string, report = false): string[] { return this.sender.capsFor(team, device, report); }
 	private sendCaps(): Promise<void> { return this.sender.sendCaps(); }
 	servedFor(identity: string): InboxItem[] { return this.sender.servedFor(identity); }
 	rosterKnown(team: string): boolean { return this.sender.rosterKnown(team); }
@@ -608,6 +623,12 @@ export class LinkHolder {
 	confirmRequests(): ConfirmView[] { return this.dialogs.confirmRequests(); }
 	answerConfirm(dialogId: string, allow: boolean, digest?: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerConfirm(dialogId, allow, digest); }
 	ownerPoint(ticket: string, scope: OwnerScope) { return this.owners.lookup(ticket, scope); }
+	boxRoster(team:string){
+		return [...this.loadTeam(team).state.members].flatMap(([id,m])=>id!==this.device?.keys.id&&m.attended===false?[id]:[]);
+	}
+	boxPeers(team:string){
+		return this.boxRoster(team).filter(id=>this.dispatchPeer(id)&&this.capsFor(team,id,true).includes('report.v1'));
+	}
 	dispatchPeer(id:string) { return this.o.config().trust.get(id)==='dispatch'; }
 	policyOf(team: string): { project: string; share: Share } | undefined { return this.dialogs.policyOf(team); }
 	dialogControllers(): { team: string; device: string }[] { return this.dialogs.dialogControllers(); }
@@ -621,7 +642,12 @@ export class LinkHolder {
 	sendAdjust(team: string, device: string, message: AdjustWire): Promise<void> { return this.adjust.send(team, device, message); }
 	/** A link job message to a teammate (holdjob.ts): a request only to a device that lists `job.v1`. */
 	sendJob(team: string, device: string, message: JobWire): Promise<void> { return this.job.send(team, device, message); }
-	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[]): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains); }
+	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[],reports?:import('./reports.ts').Reports): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains,reports); }
+	/** Kept out of deviceUnits and the GUI summary. */
+	reportDelegate(team:string,device:string){return this.o.config().delegate?.device===device&&this.o.config().trust.get(device)==='dispatch'&&this.attendedOf(team,device)===true&&this.o.attended?.()===false;}
+	boxReports() {
+		return [...this.runs.values()].flatMap(run=>run.dead?[]:[...run.units].flatMap(([device,u])=>u.reports && this.attendedOf(run.team,device)===false ? [{device,team:run.team,label:this.dialogs.memberLabel(run.team,device),at:u.at,reports:u.reports}] : []));
+	}
 	sendLive(team: string, device: string, message: OperateMessage): Promise<{ delivered: number }> { return this.dialogs.sendLive(team, device, message); }
 	private takeUnitStatus(run: TeamRun, roster: RosterState, header: Header, p: { units: UnitStatus[]; mains?: MainStatus[] }): void { return this.dialogs.takeUnitStatus(run, roster, header, p); }
 	private takeNotice(run: TeamRun, roster: RosterState, header: Header, p: Notice): void { return this.dialogs.takeNotice(run, roster, header, p); }
@@ -638,6 +664,7 @@ export class LinkHolder {
 	list(only?: readonly string[]): AllyTeam[] { return this.board.list(only); }
 	private sendBoards(): Promise<void> { return this.board.sendBoards(); }
 	allySeen() { return this.board.allySeen(); }
+	lastPresence(team: string, device: string): number | undefined { return this.runs.get(team)?.presences.get(device)?.at; }
 	poolTargets() { return this.board.poolTargets(); }
 	/** The pool items a teammate's last board names (the items it received, Phase C). */
 	poolBoard(team: string, device: string) { return this.runs.get(team)?.boards.get(device)?.board.pool; }

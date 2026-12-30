@@ -1,9 +1,11 @@
+import { where } from "./where.ts";
 import { execFileExe } from "./exe.mjs";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { stateDirOf } from "./server/paths.ts";
-import { herdrRun, panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
+import { hostFor } from "./hostpick.ts";
+import { panes as herdrPanes, workspaces as herdrWorkspaces, type HerdrRun, type Workspace } from "./herdr.ts";
 import { resultProcesses } from "./terminal/herdr-processes.ts";
 import { type Cwd, readCwds } from "./procs/cwd.ts";
 import { type Holder, parseWorktreeList, refusal, removeTargets } from "./procs/guard.ts";
@@ -16,7 +18,7 @@ import { cliCommand } from "./server/version.ts";
 import { slotOf } from "./server/record.ts";
 import { TRAIN_EVENT } from "./trainrole.ts";
 import { callControl, type Reply } from "./server/socket.ts";
-import { startOf } from "./startof.ts";
+import { beganOf } from "./startof.ts";
 
 // Process hygiene in every pi (docs/specs/2026-11-04-procs.md; plan sb-procs-plan.md A, B, D). Three jobs:
 //  1. The owner marker: STRAW_BOSS_OWNER=<id> in this process's environment at load, so everything its bash starts carries it (src/procs/marker.ts).
@@ -38,6 +40,8 @@ export interface HygieneDeps {
 	argv?: readonly string[];
 	pid?: number;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when `startOf` is replaced. */
+	birthOf?: (pid: number) => string | undefined;
 	/** One request to the live sb server; undefined when none runs or it does not answer. */
 	call?: (request: Record<string, unknown>) => Promise<Reply | undefined>;
 	table?: () => Promise<Proc[] | undefined>;
@@ -97,7 +101,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 	const call = deps.call ?? ((request) => callServer(env, request)), now = deps.now ?? Date.now, exists = deps.exists ?? existsSync, real = deps.real ?? physical;
 	const table = deps.table ?? (() => readTable()), cwdsOf = deps.cwds ?? ((pids) => readCwds(pids)), markersOf = deps.markers ?? ((pids) => readOwners(pids));
 	const git = deps.git ?? runGit, cli = deps.cli ?? cliCommand;
-	const herdr: HerdrRun = herdrRun;
+	const herdr = hostFor("cli");
 	const idleShells = deps.idleShells ?? ((workspace: string) => idleShellPids(herdr, workspace));
 	const workspacesOf = deps.workspaces ?? (() => herdrWorkspaces(herdr)), terminalOf = deps.terminalOf ?? (async (pane) => (await herdrPanes(herdr)).find((p) => p.pane_id === pane)?.terminal_id);
 	const every = deps.every ?? ((fn, ms) => {
@@ -125,7 +129,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 		if (/[$`*?[]/.test(word)) throw new Error(`the target ${JSON.stringify(word)} is not a literal checkout; name the checkout literally (or use worktree_remove)`);
 		if (via === "herdr" && !target) {
 			// `herdr worktree remove` without `--workspace` takes the workspace of the caller.
-			target = env.HERDR_WORKSPACE_ID?.trim() ?? "";
+			target = where(env).workspaceId?.trim() ?? "";
 			if (!target) throw new Error("herdr worktree remove without --workspace takes the caller's workspace, which this pi does not know: name it with --workspace");
 		}
 		if (via !== "herdr") {
@@ -221,11 +225,11 @@ export function createHygiene(deps: HygieneDeps = {}) {
 		const background = (step: Promise<unknown>) => void track(step.catch(() => undefined));
 		/** What this pi says about itself; the server checks the pid against its own table. */
 		const hello = async (self: Self, pane: string | undefined) => {
-			const started = deps.startOf ? deps.startOf(pid) : startOf(pid);
+			const began = beganOf(pid, deps);
 			// The terminal of the pane is asked of Herdr once per session start: a server that is not running leaves the hello to be repeated at every beat.
 			self.terminal ??= pane ? terminalOf(pane).catch(() => undefined) : Promise.resolve(undefined);
 			const terminal = await self.terminal;
-			const reply = await call({ cmd: "procs-hello", pid, id, ...(started ? { started } : {}), ...(subagentId ? { subagentId } : {}), ...(isTrain ? { role: "train" } : {}), ...(self.file ? { sessionFile: self.file } : {}), ...(pane ? { pane } : {}), ...(terminal ? { terminal } : {}), cwd: self.cwd });
+			const reply = await call({ cmd: "procs-hello", pid, id, ...began, ...(subagentId ? { subagentId } : {}), ...(isTrain ? { role: "train" } : {}), ...(self.file ? { sessionFile: self.file } : {}), ...(pane ? { pane } : {}), ...(terminal ? { terminal } : {}), cwd: self.cwd });
 			if (reply?.ok) return void (registered = true);
 			registered = false;
 			// The server turned this pi down (an id in use, a pid it does not know): that does not change on its own, so it is said once and not asked again. No server, a restarting one, or any other failed reply is tried again at the next beat.
@@ -239,7 +243,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 				if (env[OWNER_KEY] === id) delete env[OWNER_KEY];
 				return;
 			}
-			const pane = env.HERDR_PANE_ID, self: Self = { cwd: ctx.cwd, notify };
+			const pane = where(env).paneId, self: Self = { cwd: ctx.cwd, notify };
 			try { self.file = ctx.sessionManager?.getSessionFile?.(); } catch { /* no session file */ }
 			current = { self, pane };
 			if (subagentId || isTrain) enlist();

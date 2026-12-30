@@ -1,3 +1,5 @@
+import { where } from "./where.ts";
+import { pastTool } from './past/live.ts';
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +20,8 @@ import type { Level } from "./link/config.ts";
 import type { Link } from "./link/runtime.ts";
 import { HERE_ONLY } from "./link/request.ts";
 import { ALLY_ESCALATE_DESCRIPTION, allyEscalateParameters } from "./link/waitcall.ts";
+import { poolHelp, registerHelp, towerHelp } from './toolhelp.ts';
+import { finishPromotion, type reservePromotion } from "./pool/promote.ts";
 import { POOL_UNPLACEABLE_DESCRIPTION, poolUnplaceableParameters } from "./pool/tool.ts";
 import type { ServerLook } from "./server-look.ts";
 import { OPEN_CALL_MS } from "./trust/wait.ts";
@@ -26,7 +30,7 @@ import { systemLoadPerCore, underLoad } from "./server/load.ts";
 import { markRun } from "./runmark.ts";
 import { registerBossAuto, registerHeadSend, registerLedgerSweep, registerWorkspaceOpen } from "./runhead.ts";
 import { refusedForRun } from "./runallow.ts";
-import { startOf as processStart } from "./startof.ts";
+import { beganOf, startOf as processStart } from "./startof.ts";
 import { promptSet } from "./trainswitch.ts";
 import { ALLY_ENTRY, ENTRY, type Kit } from "./state.ts";
 import { MEMORY_DESCRIPTION, memoryParameters } from "./memorytool.ts";
@@ -88,7 +92,7 @@ const BLOCKED = "In a tower run, answer a local session with tower_reply (or tow
 /** The tower tools a local run registers (the same descriptions and schemas as a resident tower's, tools.ts), each now a client of the server. */
 const REGISTERED = new Set(["call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main", "tower_topic", "tower_line"]);
 /** What the head tower's run registers through the tower tools' own definitions (docs/specs/2026-11-04-head-tower.md, Tools and limits); its `tower_send` and `tower_memory` are its own below. */
-const HEAD_REGISTERED = new Set(["tower_list", "board_read", "boss_server"]);
+const HEAD_REGISTERED = new Set(["tower_list", "board_read", "boss_server", "boss_revive_main"]);
 /** What an ally run registers: no `call_tower`, `boss_server`, or `link_request`; the server refuses them by the run's kind as well. */
 const ALLY_REGISTERED = new Set(["tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main"]);
 /** pi-intercom's custom message: an ally run's context drops it, as a backstop to the blocked tool. */
@@ -189,10 +193,10 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 
 	/** The claim of the run id this pi was started with; held answers are asked again each second for `claimWaitMs`. Rejects with the server's reason. */
 	async function claimRun(runId: string): Promise<Claim> {
-		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + underLoad(claimWaitMs, loadPerCore()), cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), started = startOf(process.pid);
+		const cutoff = !claim && Number(env.STRAW_BOSS_CLAIM_UNTIL), end = Math.min(cfg.now() + underLoad(claimWaitMs, loadPerCore()), cutoff && Number.isFinite(cutoff) ? cutoff : Infinity), began = beganOf(process.pid, { startOf });
 		let reason = "the sb server did not settle the claim in time";
 		while (cfg.now() < end) {
-			const answer = await ask({ cmd: "claim", runId, pane: env.HERDR_PANE_ID ?? "", pid: process.pid, liveBrief: true, ...(started ? { started } : {}), ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
+			const answer = await ask({ cmd: "claim", runId, pane: where(env).paneId ?? "", pid: process.pid, liveBrief: true, ...began, ...(env.STRAW_BOSS_RUN_NONCE ? { nonce: env.STRAW_BOSS_RUN_NONCE } : {}) }, end); // `liveBrief`: this build takes a brief in two texts; an older server ignores the word and answers one
 			if (!answer.ok) {
 				reason = String(answer.error ?? "the claim was refused");
 				if (!answer.retryHello) throw new Error(reason);
@@ -211,7 +215,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		try { return context.sessionManager.getBranch().some((e) => e.type === "custom" && e.customType === ALLY_ENTRY); } catch { return false; }
 	}
 	async function paneRole(context: ExtensionContext): Promise<Found> {
-		const pane = env.HERDR_PANE_ID, workspace = env.HERDR_WORKSPACE_ID;
+		const { paneId: pane, workspaceId: workspace } = where(env);
 		// Without the flag file no sb server runs towers, so no pane is one (and a session asks Herdr nothing at its start for this).
 		if (!pane || !workspace || !towerRunsEnabled(guiDir)) return { role: "none" };
 		const file = (() => { try { return context.sessionManager.getSessionFile() || undefined; } catch { return undefined; } })();
@@ -249,9 +253,9 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	};
 	// `/boss wait` in the run's own pane (waitcmd.ts): the one /boss command a run takes, typed by the boss. It makes the requests a session makes (the hello secret, never this run's token: `tower-memory` and `boss-waits` stay refused to a run
 	// token) and draws its dialogs terminal-only, under the here mark. The run's model is given no tool that presses, and an event reaches it as a message, never as typed input, so nothing a model or a peer writes can run the command.
-	const bossHere = createHereMark({ ask: (request) => ask(request), pane: env.HERDR_PANE_ID ?? null, every: cfg.face?.every ?? every });
+	const bossHere = createHereMark({ ask: (request) => ask(request), pane: where(env).paneId ?? null, every: cfg.face?.every ?? every });
 	// A session's request from this pane's dialogs: the boss's reply to a card names this pane as its sender, and one to this run's own tower (the head's, for the head's run) says it was written here (`door`), as the pane's prompt says of its posts.
-	const paneAsk = (request: Record<string, unknown>) => ask(request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, session: env.PI_INTERCOM_SESSION_ID, pane: env.HERDR_PANE_ID, pid: process.pid, ...((request.cmd === "tower-event" ? request.workspace === claim?.workspace : claim?.kind === "head") ? { door: "pane" } : {}) } : request);
+	const paneAsk = (request: Record<string, unknown>) => ask(request.cmd === "boss-waits" && request.ask === true ? { ...request, history: true } : request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, session: env.PI_INTERCOM_SESSION_ID, pane: where(env).paneId, pid: process.pid, ...((request.cmd === "tower-event" ? request.workspace === claim?.workspace : claim?.kind === "head") ? { door: "pane" } : {}) } : request);
 	async function waits(args: string, context: ExtensionContext): Promise<void> {
 		if (mode !== "run" || !claim || claim.kind === "ally") return tell("An ally run takes no /boss command: the boss is not its sender, and it ends with its message.", "warning");
 		await runWaitCommand(args, {
@@ -303,6 +307,11 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 					return (def: Parameters<ExtensionAPI["registerTool"]>[0]) => {
 						if (!(claim!.kind === "ally" ? ALLY_REGISTERED : claim!.kind === "head" ? HEAD_REGISTERED : REGISTERED).has(def.name)) return;
 						target.registerTool({ ...def, execute: async (id, params, signal, _update, context) => {
+							if (def.name === 'call_tower') {
+								const call = params as { why?: string; message?: string };
+								if (call.why === 'help') return { content: [{ type: 'text', text: towerHelp() }], details: undefined };
+								if (typeof call.message !== 'string') throw new Error('call_tower needs message');
+							}
 							const pick = def.name === "boss_open_main" ? prepared.get(params as object) ?? await prepareOpen(params as MainInput, context, signal) : undefined;
 							const done = await tool(def.name, pick ? { ...params as object, ...pick.launch } : params, id);
 							return { content: [{ type: "text" as const, text: done.text + (pick?.warning ?? "") }], details: done.details };
@@ -315,13 +324,36 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		});
 		const unused = () => { throw new Error("not available in a tower run"); };
 		// SAFETY: only the registrations of createTools run here (their bodies are replaced above); `s.at` is what addOpenMain builds from.
-		s.at = { workspaceId: claim!.workspace, paneId: env.HERDR_PANE_ID ?? "", tabId: env.HERDR_TAB_ID ?? "" } as Place;
+		const { paneId, tabId } = where(env);
+		s.at = { workspaceId: claim!.workspace, paneId: paneId ?? "", tabId: tabId ?? "" } as Place;
 		const tools = createTools({ ...kit, pi: proxy }, { rides: async () => undefined, post: unused, callTower: unused, status: unused, broadcast: unused, towerList: unused, towerSend: unused, read: unused, promote: unused, digest: undefined as never, closeMain: unused, link: undefined as never, server: claim!.kind !== "ally" ? ({} as never) : undefined, towerCall: true } as never);
 		tools.addNetTools();
 		tools.addOpenMain();
 		tools.addReviveMain();
 		tools.addTowerComms();
-		if (claim!.kind === "local") (registerLinkRequest(), pi.registerTool({ name: "pool_unplaceable", label: "pool_unplaceable", description: POOL_UNPLACEABLE_DESCRIPTION, parameters: poolUnplaceableParameters(), execute: async (id, params) => ((done) => ({ content: [{ type: "text" as const, text: done.text }], details: done.details }))(await tool("pool_unplaceable", params, id)) }));
+		if (claim!.kind === "local") {
+			registerHelp(pi, 'run');
+			registerLinkRequest();
+			pi.registerTool({
+				name: "pool", label: "pool", description: "On a promotion notice only: create the ticket for its item in its project. help: usage only.",
+				parameters: Type.Object({ action: Type.Union([Type.Literal('promote'), Type.Literal('help')]), item: Type.Optional(Type.String()), project: Type.Optional(Type.String()), topic: Type.Optional(Type.String()) }, { additionalProperties: false }),
+				execute: async (id, params) => {
+					if (params.action === 'help') return { content: [{ type: 'text', text: poolHelp('run', params.topic) }], details: undefined };
+					if (!params.item || !params.project || params.topic !== undefined) throw new Error(poolHelp('run', 'promote'));
+					const reserved = await tool("pool", params, id);
+					const done = await finishPromotion(kit, reserved.details as ReturnType<typeof reservePromotion>);
+					return { content: [{ type: "text" as const, text: done.text }], details: done.details };
+				},
+			});
+			for (const name of ["pool_unplaceable", "pool_drop"] as const) pi.registerTool({
+				name, label: name, description: name === "pool_drop" ? "Drop a pool item of this workspace's project. Give item and why." : POOL_UNPLACEABLE_DESCRIPTION,
+				parameters: name === "pool_drop" ? Type.Object({ item: Type.String(), why: Type.String() }) : poolUnplaceableParameters(),
+				execute: async (id, params) => {
+					const done = await tool(name, params, id);
+					return { content: [{ type: "text" as const, text: done.text }], details: done.details };
+				},
+			});
+		}
 		if (claim!.kind === "ally") pi.registerTool({ name: "ally_escalate", label: "ally_escalate", description: ALLY_ESCALATE_DESCRIPTION, parameters: allyEscalateParameters(), execute: async (id, params) => ((done) => ({ content: [{ type: "text" as const, text: done.text }], details: done.details }))(await tool("ally_escalate", params, id)) });
 		if (claim!.kind === "head") (registerHeadSend(pi, tool), registerBossAuto(pi, tool), registerLedgerSweep(pi, tool), registerWorkspaceOpen(pi, tool));
 		// `boss_wait_ask` (waitask.ts): a local run shows its tower's cards, the head's run any tower's. Registered here and not proxied to `run-tool`, because it draws a dialog: its requests are a session's (the hello secret), never this
@@ -333,6 +365,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 				bossDoor !== "pane" || cfg.now() - bossDoorAt >= BOSS_AT_PANE_MS ? "The boss is not at this pane: his last words in this run came from the GUI or another session, or he has not spoken at this pane for 10 minutes. The card stays open for the GUI and /boss wait; a dialog here would wait where he does not look." : undefined),
 		});
 		// The memory of the tower (towermemory.ts) is a local run's, and the head's: the server refuses the tool to an ally run by its kind as well.
+		if (claim!.kind !== 'ally') pastTool(kit, () => mode === 'run' && (claim?.kind === 'local' || claim?.kind === 'head') && !s.remoteOrigin && !link?.remoteScope(), true);
 		if (claim!.kind !== "ally") pi.registerTool({ name: "tower_memory", label: "tower_memory", description: MEMORY_DESCRIPTION, parameters: memoryParameters(), execute: async (id, params) => ({ content: [{ type: "text", text: (await tool("tower_memory", params, id)).text }], details: undefined }) });
 		if (claim!.kind !== "head") pi.registerTool({
 			name: "tower_reply", label: "tower_reply",

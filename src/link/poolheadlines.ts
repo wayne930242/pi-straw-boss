@@ -1,4 +1,5 @@
 import {timeBlocked} from '../pool/timeblock.ts';
+import {manualWait} from '../pool/waits.ts';
 import type { Item } from '../pool/rule.ts';
 import {peerVisible} from '../pool/peervisible.ts';
 import { tierOf, isTier, type Tier } from '../priority.ts';
@@ -15,7 +16,7 @@ export function poolHeadlines(items: readonly Item[], trust:string,now=Date.now(
  return {count:open.length,items:open.slice(0,12).map(i=>({
   id:i.id,what:title(i.task.subject),points:i.task.points??1,priority:tierOf(i.task.metadata?.priority),
   // Older receivers accept only item and time. Never send the dependency references.
-  waits:[...(i.after?.length || i.links?.length ? ['item'] : []),...(timeBlocked(i.until,now)?['time']:[])],
+  waits:[...(i.after?.length || i.links?.length || manualWait(i) ? ['item'] : []),...(timeBlocked(i.until,now)?['time']:[])],
  }))};
 }
 export function readPoolReport(raw:string):PoolReport {

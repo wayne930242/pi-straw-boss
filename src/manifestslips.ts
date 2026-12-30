@@ -23,13 +23,15 @@ const same = (a: string, b: string) => {
 	return norm(a) === norm(b);
 };
 
-/** The slip block of a forward on the branch that carries this head, newest forward first (the server's book takes the newest forward of a head too). */
-export function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string): string | undefined {
+/** The slip block of a forward on the branch that carries this head, newest forward first: that of `app` when one is, since a head can be sent for several apps, else the newest of any (as the server's book reads them, carbook.ts `forwardOf`). */
+export function forwardedSlip(forwards: ReturnType<typeof forwardsOf>, head: string, app?: string): string | undefined {
+	let other: string | undefined;
 	for (const forward of [...forwards].reverse()) {
-		const block = slipBlocks(slipLines(bodyOf(forward.text))).blocks.find((b) => parseSlip(b).fields.head === head);
-		if (block) return block;
+		const blocks = slipBlocks(slipLines(bodyOf(forward.text))).blocks.filter((b) => parseSlip(b).fields.head === head), own = blocks.find((b) => ((car) => !app || !car || car === app)(parseSlip(b).fields.car));
+		if (own) return own;
+		other ??= blocks[0];
 	}
-	return undefined;
+	return other;
 }
 
 /**
@@ -47,7 +49,7 @@ export function manifestWithSlips(message: string, rows: readonly Row[], entries
 	if (typeof budgeted === "string") return {refusal: budgeted};
 	const forwards = forwardsOf(entries, fieldsOf, views), slips = new Map<string, string>();
 	for (const car of cars) {
-		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head);
+		const block = slips.get(car.head) ?? forwardedSlip(forwards, car.head, String(sbOf(todo)!.app));
 		if (!block) return { refusal: `sb: car ${car.tickets?.[0] ?? "?"} (${short(car.head)}) of the train todo has no forward by the tower on this branch: sb appends each car's slip from the tower's forward, so its coordinator sends the slip to the tower again (call_tower why=shared), the tower forwards it, and then call again` };
 		const parsed = parseSlip(block), life = currentLife(views, parsed.fields.car ?? String(sbOf(todo)!.app), car.head), bad = receiptRisk(parsed.fields.risk, car.head, car.risk, budgeted, life?.file.retained);
 		if (bad) return { refusal: `sb: car ${car.tickets[0]}: ${bad}` };

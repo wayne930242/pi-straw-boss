@@ -38,7 +38,7 @@ const idOf = (all: readonly Landing[]) => createHash("sha256").update(JSON.strin
 export function landingText(t: Landing): string {
 	const verified = [...new Set(t.landed.flatMap(({ end }) => (Array.isArray(end.verified) ? (end.verified as string[]) : [])))];
 	return [
-		`sb: landed: ${t.project}/${t.app} ${versionsOf(t)}, train ${shortCode(t.code)}, ${verified.length ? `read back at that version on ${verified.join(", ")}` : "read back on no target"}.`,
+		`sb: landed: ${t.project}/${t.app} ${versionsOf(t)}, train ${shortCode(t.code)}, ${verified.length ? `read back ${t.landed.some(({ end }) => typeof end.version === "string") ? "at that version" : "unchanged"} on ${verified.join(", ")}` : "read back on no target"}.`,
 		`Cars: ${list(t.landed.map(({ life, end }) => `${nameOf(life.file)} as ${String(end.commit).slice(0, 12)}`))}.`,
 		...(t.out.length ? [`Not landed: ${list(t.out.map(({ file, end }) => `${nameOf(file)} ${end.state}: ${String(end.reason).slice(0, 160)}`))}.`] : []),
 		...(t.open.length ? [`No end yet: ${list(t.open.map(nameOf))}.`] : []),

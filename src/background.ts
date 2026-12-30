@@ -10,8 +10,9 @@ export function trackBackground(bus: Bus, changed: (b?: Background) => void, qui
 	let said: Background | undefined, tick: NodeJS.Immediate | undefined;
 	const flush = () => {
 		tick = undefined;
-		const next = running.values().next().value ?? wakes.values().next().value?.fact;
-		if (next !== said) changed(said = next);
+		const first = running.values().next().value, last = Math.max(...[...running.values()].map(m => m.at));
+		const next: Background | undefined = first && first.kind === "monitor" ? { ...first, ...(last > first.at && { last }), ...(wakes.size > 0 && { woken: true as const }) } : wakes.values().next().value?.fact;
+		if (JSON.stringify(next) !== JSON.stringify(said)) changed(said = next);
 	};
 	// monitor:finished and loop:fire are distinct events of the same completion. Never publish the empty gap between them.
 	const soon = () => { tick ??= setImmediate(flush); };

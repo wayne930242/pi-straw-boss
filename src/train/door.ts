@@ -1,8 +1,8 @@
 import { panes } from "../herdr.ts";
 import { OpenLimitError } from "../openlimits.ts";
 import type { OpenerEnv, Opened, OpenRequest } from "../opener.ts";
-import { alive } from "../remote.ts";
 import { readMaxTrains, type TrainId, trainFromToken, trainLabel, trainToken } from "../trainrole.ts";
+import { writerAlive } from "../server/traingate.ts";
 import { assertSettingsSafe } from "../trust/settings.ts";
 import { openRefusal } from "./appsconfig.ts";
 import { readTrainboards } from "./board.ts";
@@ -37,8 +37,8 @@ export async function trainDoor(env: OpenerEnv, train: TrainId, dir: string, inp
 	const read = env.stateDir ? readTrainboards(env.stateDir, { project: train.project }) : { trains: [], unlisted: [] };
 	if (read.unlisted.length) throw new OpenLimitError(`The live trains of project ${train.project} cannot be counted: ${read.unlisted.join("; ")}`);
 	if (retry) codes.delete(train.code);
-	const held = placeTrains(read.trains, codes, Date.now(), b => alive(b.writer.pid));
-	if (codes.size >= max) throw new OpenLimitError(`Project ${train.project} already has ${codes.size} live train${codes.size === 1 ? "" : "s"} (maxTrains is ${max}${held.size ? `; ${held.size} held train${held.size === 1 ? "" : "s"} count${held.size === 1 ? "s" : ""} for none` : ""}); try again when one has finished.`);
+	const held = placeTrains(read.trains, codes, Date.now(), b => writerAlive(b.writer)); // the pid alone may be another process by now
+	if (codes.size >= max) throw new OpenLimitError(`Project ${train.project} already has ${codes.size} live train${codes.size === 1 ? "" : "s"} (maxTrains is ${max}${held.size ? `; ${held.size} held train${held.size === 1 ? "" : "s"} count${held.size === 1 ? "s" : ""} for none` : ""}): ${[...codes].sort().join(", ")}; try again when one has finished.`);
 	const launchDir = trainFolder(dir, train.project, app);
 	if (!retry) return { launchDir };
 	await assertSettingsSafe([dir, launchDir]);

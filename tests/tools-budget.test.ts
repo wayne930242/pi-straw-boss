@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createToolSearchExtension } from '@earendil-works/pi-coding-agent';
 import { ACTIONS } from "../src/link/request.ts";
 import { World } from "./fakes.ts";
 
@@ -28,7 +29,7 @@ afterEach(async () => {
 const size = (t: { description?: string; parameters?: unknown }) => (t.description ?? "").length + JSON.stringify(t.parameters ?? {}).length;
 
 test("a main's always-on sb tools stay within their budget, and boss_status is gone", async () => {
-	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", deps: { server: {} as never } });
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension(), deps: { server: {} as never } });
 	await a.start();
 	await a.promote();
 	await a.run();
@@ -43,7 +44,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	const tools = [...a.tools.values()].filter((t) => t.name !== "ask_user_question" && active(t as { name: string; defaultActive?: boolean }));
 	assert.ok(a.active?.includes("call_peer"), "a main carries call_peer");
 	assert.ok(!a.tools.has("boss_status"), "folded into board_read");
-	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate" && t.name !== "pool").reduce((n, t) => n + size(t), 0);
+	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate" && t.name !== "pool" && t.name !== "boss_rule").reduce((n, t) => n + size(t), 0);
 	// The boss asks (docs/specs/2026-11-28-boss-asks.md; measured): call_tower's `boss.item`, the todo the question blocks, with no description (+26): trimmed 7,908 to 7,934 and all 11,962 to 11,988.
 	// With the quiet tower on top (both measured): trimmed 8,182 and all 12,232.
 	// The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md; measured): board_set's `snooze` ({why, for?, watch?, todo?}, no descriptions: sb's notice says how) and a clause naming it (+206): trimmed 8,182 to 8,388 and all 12,232 to 12,438.
@@ -55,7 +56,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// B5 board_read's `only` (waits) and `wait` (L<n>) (2026-12-02; measured, +139): trimmed 7,631 to 7,770, all 12,430 to 12,570.
 	// Todo pool B2 (docs/specs/2026-12-02-todo-pool.md §8, 2026-12-02; measured, -553): board_set goes, its snooze is boss_snooze ({why, for?, watch?, todo?} and one line): trimmed 7,770 to 7,217, all 13,665 to 13,112.
 	// The owner lookup (docs/specs/2026-12-09-owner-lookup.md, 2026-12-09; measured, +72): board_read's `ticket`, who owns a ticket id now (section owners alone), its description cut to one clause: trimmed 7,217 to 7,289, all 13,671 to 13,744 (+73).
-	assert.ok(trimmed <= 7_289, `the trimmed tools hold ${trimmed} characters`);
+	// On demand: includes pi 1.3.0's search tool (558), not tools it has yet to load.
+	assert.ok(trimmed <= 6_124, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
@@ -68,19 +70,31 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// link_job (Straw Link A4 and A3, docs/specs/2026-12-06-straw-link-later.md §0, 2026-12-06; measured 1,162 characters): registered only where Straw Link is set up, so this unlinked main is unchanged; a linked main and a subagent carry it.
 	assert.ok(!a.tools.has("link_job"), "no Straw Link here: no link_job");
 	// The owner lookup (2026-12-09; measured, +73): board_read's `ticket`, as above: all 13,671 to 13,744.
-	assert.ok(all <= 13_171 /* measured: short post schema and lean board */,  `all of sb's tools hold ${all} characters`);
+	// 2026-12-28: 12,611 to 10,151 including boss_server. call_tower 3,168 to 2,370 (+160 for routing and ownership); unlinked pool 1,343 to 1,171.
+	// The boss's rules (docs/specs/2026-12-29-rules.md, 2026-12-29; measured, +1,193): boss_rule is new, always in sight of a main and a tower, kept out of the trimmed set as the other new ones are: all 10,151 to 11,344.
+	assert.ok(size(a.tools.get("boss_rule")!) <= 1_193, `boss_rule: ${size(a.tools.get("boss_rule")!)} characters`);
+	assert.ok(all <= 11_344, `all of sb's tools hold ${all} characters`);
+	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
+	assert.ok(size(a.tools.get('pool')!) <= 1_171);
+	const past = a.tools.get('find_past');
+	assert.ok(past && !a.active?.includes('find_past'), 'a main can load find_past on demand');
+	assert.ok(Buffer.byteLength(past.description + JSON.stringify(past.parameters)) < 700);
 });
 
 test("the short link tools keep their actions, arguments and approval rules", async () => {
 	mkdirSync(join(world.stateDir, "link"), { recursive: true });
 	writeFileSync(join(world.stateDir, "link/enabled"), JSON.stringify({ v: 1, at: 1 }));
-	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1" });
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension() });
 	await a.start();
 	await a.promote();
 	await a.run();
 	const request = a.tools.get("link_request")!, job = a.tools.get("link_job")!;
 	const schema = (tool: typeof job) => tool.parameters as { properties: { action: { enum: string[] }; args: { properties: object } }; required: string[] };
-	assert.ok(a.active?.includes("link_request") && a.active.includes("link_job"));
+	assert.ok(a.active?.includes('tool_search') && !a.active.includes('link_request') && !a.active.includes('link_job'));
+	// Same linked coordinator as the role measurements: 15,213 to 10,090, including tool_search, without boss_server; boss_rule (2026-12-29) adds 1,193.
+	const opening = [...a.tools.values()].filter(t => a.active?.includes(t.name) && t.name !== 'ask_user_question').reduce((sum, t) => sum + size(t), 0);
+	assert.ok(opening <= 11_283, `linked opening: ${opening} characters`);
+	assert.ok(size(a.tools.get('pool')!) <= 1_715);
 	assert.deepEqual(schema(request).properties.action.enum, ACTIONS);
 	assert.deepEqual(schema(request).required, ["action", "reason"]);
 	assert.deepEqual(Object.keys(schema(request).properties.args.properties), ["team", "relay", "project", "share", "device", "level", "role", "text", "label", "hours"]);
@@ -100,7 +114,11 @@ test("the trimmed descriptions keep the sentences that carry a rule: boss_snooze
 	assert.match(a.tools.get("boss_snooze")!.description, /Snooze your stale reminder: why, plus for \(30m, 2h\) or watch/);
 	assert.ok(!a.tools.has("board_set"), "the board line is the todo list's (todo pool B2)");
 	assert.match(a.tools.get("call_tower")!.description, /at three points only: why milestone .*shared .*blocked/);
-	assert.match(a.tools.get("boss_wait_ask")!.description, /never ask_user_question/);
+	const wait = a.tools.get("boss_wait_ask")!;
+	assert.match(wait.description, /never ask_user_question/);
+	assert.match(wait.description, /auto alert collector.*sheet/);
+	// Auto alert (2026-12-25): only this clause on the existing tool, +58 over 0.189.0's 738 (quote and where, answered cards). Both aggregate caps stay put.
+	assert.ok(size(wait) <= 796, `boss_wait_ask: ${size(wait)} characters`);
 	assert.match(a.tools.get("board_read")!.description, /never the boss's instruction/);
 	// The sender's half of the standing main's relay rule (docs/specs/2026-11-26-standing-prompt.md, items 6 and 8), said where a notice to a device's standing main is sent.
 	assert.ok(JSON.stringify(a.tools.get("call_tower")!.parameters).includes("A notice on a wait you hold from that device: linkWait note."));

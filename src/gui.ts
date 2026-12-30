@@ -2,6 +2,7 @@ export { browserCommand, openBrowser } from "./openbrowser.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { staticAssets } from "./guiassets.ts";
 import { createGuiReadings } from "./server/guireadings.ts";
+import { createWire } from "./server/guiwire.ts";
 import { statSync } from "node:fs";
 import { type JobMeter, metered } from "./server/costmeter.ts";
 import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
@@ -16,6 +17,7 @@ import { createDocs } from "./docs.ts";
 import { canonical, readers } from "./history.ts";
 import { HEAD_KEY } from "./headkey.ts";
 import { createGrants } from "./answerpane.ts";
+import type { PlainRef } from "./plainpanes.ts";
 import { createMirrors } from "./mirror.ts";
 import { createOperate, type Operate } from "./operateseam.ts";
 import type { OperateHost } from "./server/operatehost.ts";
@@ -70,11 +72,11 @@ export interface LanOptions { panel: LanPanel; overlay: Overlay; file?: string; 
 /** `net` is the registry behind the net reading (the allow list of session keys); without it no session can be watched. `call` reaches Herdr for input. */
 /** `hub` carries answers to the dialogs bridges relay (dialogs.ts); it runs exactly as long as the server. */
 /** `onRemote` and `onRemoteOff` turn remote access on and off from the page, in the session that runs the server. `onStop` takes another session's stop request (requestStop), so the owner also takes its remote entry down; without it the server stops itself. */
-export interface GuiOptions { meter?: JobMeter; stateDir?: string; read(): Promise<Net>; /** Auto mode (server/autoops.ts). */ auto?: ControlDeps["auto"]; /** The Asks' answer route (server/askops.ts). */ asks?: ControlDeps["asks"]; /** The work board's acts (server/boardpanel.ts): the pool's Drop. */ board?: ControlDeps["board"]; /** The boss's acts on the resource lines (server/linepanel.ts). */ line?: ControlDeps["line"]; /** The record of answered blocks (answered.ts); without one it is kept in memory only. */ answered?: Answered; net?: { lookup(key: string): Found | undefined; workspace(id: string): Ref[]; dismiss?(key: string): boolean; dismissAll?(): number }; call?: HerdrCall; hub?: Hub; dir?: string; paired?: string; port?: number; remotePort?: number; pollMs?: number; idleMs?: number; pingMs?: number; onStop?(asked: Asked): void; /** A takeover is refused with 409 (the sb server is never taken over by a session of an older build, which then leaves its GUI alone). */ refuseTake?: boolean; onRemote?(): Promise<void>; onRemoteOff?(): Promise<void>; onSaveFailed?(reason: string): void; spawn?: ControlDeps["spawn"]; close?: ControlDeps["close"]; trust?: { answer: NonNullable<ControlDeps["trust"]>; watch(poke: () => void): () => void }; link?: ControlDeps["link"]; server?: ControlDeps["server"]; tower?: ControlDeps["tower"]; /** How long a preferred port that is still held (by the server this one replaces) is retried before another is taken. */ bindWaitMs?: number; /** The token and CSRF secret of the last listener with the two ports they belong to (server/guisecrets.ts): kept only when both ports are bound again; otherwise they are drawn anew. */ keep?: { token: string; csrf: string; port: number; remotePort: number }; /** The server runs with the desk switch (STRAW_BOSS_DESK=1): the page carries `<meta name="sb-desk">` and hides GUI remote access (gui/desk.ts). */ desk?: boolean; /** Wi-Fi access (the primary slot's server only). */ lan?: LanOptions; /** The server's default view the page starts with (guiprefs.ts); `auto` when none was set. */ view?: ServerView; /** The folder of Zen's music (music.ts): its audio files are listed and streamed at /api/music; none: no tracks. */ music?: string; /** The controller's end of operate (server/operatehost.ts): an unattended box's sessions show as bases of this net, and the page's requests for their units go to it. The GUI owns it from here: it is stopped with the server. */ operateHost?: OperateHost }
+export interface GuiOptions { /** His rules and preferences (server/rulespage.ts). */ rules?: { read(): Promise<Reply>; write: NonNullable<ControlDeps["rules"]> }; toolbox?: ControlDeps["toolbox"]; meter?: JobMeter; stateDir?: string; /** `pages`: whether any page listens, this computer's or a paired device's (an operate session is none). */ read(pages: boolean): Promise<Net>; /** Auto mode (server/autoops.ts). */ auto?: ControlDeps["auto"]; /** The Asks' answer route (server/askops.ts). */ asks?: ControlDeps["asks"]; /** The work board's acts (server/boardpanel.ts): the pool's Drop. */ board?: ControlDeps["board"]; /** The boss's acts on the resource lines (server/linepanel.ts). */ line?: ControlDeps["line"]; /** The record of answered blocks (answered.ts); without one it is kept in memory only. */ answered?: Answered; net?: { lookup(key: string): Found | undefined; workspace(id: string): Ref[]; dismiss?(key: string): boolean; dismissAll?(): number; plain?(id: string): PlainRef | undefined }; call?: HerdrCall; hub?: Hub; dir?: string; paired?: string; port?: number; remotePort?: number; pollMs?: number; idleMs?: number; pingMs?: number; onStop?(asked: Asked): void; /** A takeover is refused with 409 (the sb server is never taken over by a session of an older build, which then leaves its GUI alone). */ refuseTake?: boolean; onRemote?(): Promise<void>; onRemoteOff?(): Promise<void>; onSaveFailed?(reason: string): void; spawn?: ControlDeps["spawn"]; close?: ControlDeps["close"]; trust?: { answer: NonNullable<ControlDeps["trust"]>; watch(poke: () => void): () => void }; link?: ControlDeps["link"]; server?: ControlDeps["server"]; tower?: ControlDeps["tower"]; /** How long a preferred port that is still held (by the server this one replaces) is retried before another is taken. */ bindWaitMs?: number; /** The token and CSRF secret of the last listener with the two ports they belong to (server/guisecrets.ts): kept only when both ports are bound again; otherwise they are drawn anew. */ keep?: { token: string; csrf: string; port: number; remotePort: number }; /** The server runs with the desk switch (STRAW_BOSS_DESK=1): the page carries `<meta name="sb-desk">` and hides GUI remote access (gui/desk.ts). */ desk?: boolean; /** Wi-Fi access (the primary slot's server only). */ lan?: LanOptions; /** The server's default view the page starts with (guiprefs.ts); `auto` when none was set. */ view?: ServerView; /** The folder of Zen's music (music.ts): its audio files are listed and streamed at /api/music; none: no tracks. */ music?: string; /** The controller's end of operate (server/operatehost.ts): an unattended box's sessions show as bases of this net, and the page's requests for their units go to it. The GUI owns it from here: it is stopped with the server. */ operateHost?: OperateHost }
 export interface Asked { by: string; take: boolean }
 
 /** Starts the server. A preferred `port` and `remotePort` are reused when free. The token and the CSRF secret are drawn anew unless `keep` names them and both of its ports are bound again (D27): a listener that had to move to another port is a new one, and a page an open tab already has, or whatever else holds the old secrets, opens nothing here. */
-export async function startGui({ meter, stateDir, auto, asks, board, line, read, net, call, hub, answered = createAnswered({ load: () => undefined, save: () => {} }), dir = BUNDLE, paired, port = 0, remotePort = 0, pollMs = 2000, idleMs = 10_000, pingMs = 15_000, onStop, refuseTake, onRemote, onRemoteOff, onSaveFailed, spawn, close, trust, link, server: panel, tower, bindWaitMs = 0, keep, desk = false, lan, view: firstView = "auto", music, operateHost: host }: GuiOptions): Promise<Gui> {
+export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, board, line, read, net, call, hub, answered = createAnswered({ load: () => undefined, save: () => {} }), dir = BUNDLE, paired, port = 0, remotePort = 0, pollMs = 2000, idleMs = 10_000, pingMs = 15_000, onStop, refuseTake, onRemote, onRemoteOff, onSaveFailed, spawn, close, trust, link, server: panel, tower, bindWaitMs = 0, keep, desk = false, lan, view: firstView = "auto", music, operateHost: host }: GuiOptions): Promise<Gui> {
 	try {
 		if (!statSync(join(dir, "index.html")).isFile()) throw new Error();
 	} catch {
@@ -147,23 +149,24 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 	const clients = new Map<ServerResponse, Watch | undefined>(), remotes = new Map<ServerResponse, { device: string; net: Network }>();
 	// A device's streams end with it (`device` names it), or all of a network's when only `net` is named, or every remote one when neither is (a new token).
 	const access = createAccess(token, (device, net) => {
-		remotes.forEach((d, c) => (!device || d.device === device) && (!net || d.net === net) && c.end());
+		remotes.forEach((d, c) => (!device || d.device === device) && (!net || d.net === net) && (wire.close(c), c.end()));
 		if (net !== "tailnet") docs?.revoke(device); // a LAN device's document tickets and answer nonces end with it (Unpair, Unpair all, Wi-Fi access off, a new token)
 	}, paired, { ...(lan ? { file: lan.file } : {}), ...(lan?.notify ? { notify: lan.notify } : {}), ...(lan?.log ? { log: lan.log } : {}) });
 	const pair = (code = access.pair(), host = access.remote?.host, url = `https://${host}/${token}/pair/${code}`) => (code && host ? { url, rows: qr(url).map((row) => row.map(Number).join("")), code: access.pairCode() } : undefined);
-	const entry = createEntry(access, token, HEADERS), grants = call && createGrants({ call }), mirrors = createMirrors({ call, lookup: (key) => net?.lookup(key), secret: waitsForSecret, canonical }), docs = hub && createDocs(hub, (key) => net?.lookup(key)?.name ?? key, { answered });
+	const entry = createEntry(access, token, HEADERS), opened = call && createGrants({ call }), grants = opened && { ...opened, get: (id: string) => opened.get(id) ?? ((p) => p && { id, session: "", ...p, at: 0, view: true as const })(net?.plain?.(id)) }, mirrors = createMirrors({ call, lookup: (key) => net?.lookup(key), secret: waitsForSecret, canonical }), docs = hub && createDocs(hub, (key) => net?.lookup(key)?.name ?? key, { answered });
 	const stop = (asked: Asked) => (refuseTake && asked.take ? false : (setTimeout(() => (onStop ? onStop(asked) : void halt()), 10), true)); // after the reply has gone out
 	const dismissAll = async () => {
 		const n = net?.dismissAll?.() ?? 0;
 		if (n) await tick();
 		return n;
 	};
-	const control = createControl({ stateDir, ...(auto ? { auto } : {}), ...(asks ? { asks: { answer: async (id, json, remote) => { const done = await asks.answer(id, json, remote); await tick(); return done; } } } : {}), ...(board?.drop ? { board: { drop: async (json) => { const done = await board.drop!(json); await tick(); return done; } } } : {}), ...(line ? { line: async (op, json) => { const done = await line(op, json); await tick(); return done; } } : {}), bridge: host?.bridge, grants, ...(lan ? { lan: lan.panel, overlay: lan.overlay } : {}), link, server: panel, tower: tower?.memory ? { ...tower, memory: async (ws, json) => { const done = await tower.memory!(ws, json); await tick(); return done; } } : tower, lookup: (key) => net?.lookup(key), call, csrf, canonical, pair, remoteOn: onRemote, remoteOff: onRemoteOff, paired: { on: () => Boolean(access.remote), ...access.devices, unsaved: access.unsaved }, saveFailed: onSaveFailed, spawn, close: close && (async (kind, json) => (await tick(), close(kind, json, tick))), dismiss: async (key) => typeof key === "string" && Boolean(net?.dismiss?.(key)) && (await tick(), true), dismissAll, mirrors, stop, secret: waitsForSecret, linkRequest: waitsForLinkRequest, trust: trust?.answer, answers: hub && { has: hub.has, replay: hub.replay, ended: hub.ended, send: hub.send, probe: hub.probe, commands: hub.commands, pull: hub.pull, target: async (key) => (await tick(), hub.target(key)) }, docs, answered });
+	const control = createControl({ stateDir, ...(rules ? { rules: async (key: string, action: string, json: Record<string, unknown>, remote: boolean) => { const done = await rules.write(key, action, json, remote); await tick(); return done; } } : {}), loaded: hub?.loaded, toolbox, ...(auto ? { auto } : {}), ...(asks ? { asks: { answer: async (id, json, remote) => { const done = await asks.answer(id, json, remote); await tick(); return done; } } } : {}), ...(board?.drop ? { board: { drop: async (json) => { const done = await board.drop!(json); await tick(); return done; } } } : {}), ...(line ? { line: async (op, json) => { const done = await line(op, json); await tick(); return done; } } : {}), bridge: host?.bridge, grants, ...(lan ? { lan: lan.panel, overlay: lan.overlay } : {}), link, server: panel, tower: tower?.memory ? { ...tower, memory: async (ws, json) => { const done = await tower.memory!(ws, json); await tick(); return done; } } : tower, lookup: (key) => net?.lookup(key), call, csrf, canonical, pair, remoteOn: onRemote, remoteOff: onRemoteOff, paired: { on: () => Boolean(access.remote), ...access.devices, unsaved: access.unsaved }, saveFailed: onSaveFailed, spawn, close: close && (async (kind, json) => (await tick(), close(kind, json, tick))), dismiss: async (key) => typeof key === "string" && Boolean(net?.dismiss?.(key)) && (await tick(), true), dismissAll, mirrors, stop, secret: waitsForSecret, linkRequest: waitsForLinkRequest, trust: trust?.answer, answers: hub && { has: hub.has, replay: hub.replay, ended: hub.ended, send: hub.send, probe: hub.probe, commands: hub.commands, pull: hub.pull, target: async (key) => (await tick(), hub.target(key)) }, docs, answered });
 	let problem: string | undefined, inflight: Promise<void> | undefined, local: Net | undefined;
 	let poll: ReturnType<typeof setInterval> | undefined, stopPages: (() => void) | undefined, stopped = false;
-	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || to.write(`${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
+	const wire = createWire();
+	const send = (to: ServerResponse, data: string, event?: string) => to.writableEnded || wire.write(to, `${event ? `event: ${event}\n` : ""}data: ${data}\n\n`); // a reading in flight at stop ends after the streams
 	const push = (data: string, event?: string) => clients.forEach((_, c) => send(c, data, event));
-	const readings = createGuiReadings(send);
+	const readings = createGuiReadings(send, wire.behind);
 	// Every headless run's dialogs (docs/specs/2026-11-24-zen-f.md §7.3): a `run-dialogs` event to this computer's own pages only, whatever they watch, sent when they changed. A paired device's stream never gets one (`NO_RELAY`).
 	const runSeen = new Map<ServerResponse, string>();
 	const runDialogs = () => {
@@ -174,7 +177,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 	// One reading at a time; a caller that arrives meanwhile waits for the one in flight.
 	const refresh = metered(meter, "gui-tick", async () => {
 		try {
-			const net = (local = await read());
+			const net = (local = await read(clients.size > 0));
 			const moved = readings.publish(host ? host.merge(net) : net, problem !== undefined);
 			problem = undefined;
 			if (moved) operate.notify();
@@ -216,7 +219,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 		},
 	});
 	const events = (req: IncomingMessage, res: ServerResponse, target: string | null, delta: boolean, remote?: { device: string; net: Network }) => {
-		res.writeHead(200, { ...HEADERS, "content-type": "text/event-stream", connection: "keep-alive" });
+		res.writeHead(200, { ...HEADERS, "content-type": "text/event-stream", connection: "keep-alive", ...(remote ? wire.open(res, req.headers["accept-encoding"]) : {}) });
 		if (remote) remotes.set(res, remote);
 		// `hello` names this stream for the terminal mirrors it attaches (mirror.ts), which end with it; before the net's first reading, after it.
 		const to = (event: string, data: unknown) => send(res, JSON.stringify(data), event), stream = randomBytes(16).toString("hex"), hello = () => to("hello", { stream, build, view });
@@ -235,6 +238,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 		req.on("close", () => {
 			clients.delete(res);
 			detach();
+			wire.close(res);
 			remotes.delete(res);
 			runSeen.delete(res);
 			mirrors.close(stream);
@@ -293,6 +297,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 				const file = parts.length === 3 && parts[1] === "ca" ? lan.panel.file(parts[2]!) : undefined;
 				return void (file ? res.writeHead(200, { ...HEADERS, "content-type": file.type, "content-disposition": `attachment; filename="${parts[2]}"` }).end(file.bytes) : fail(404));
 			}
+			if (req.method === "GET" && parts[0] === "rules" && parts.length === 1 && rules) return void rules.read().then(answer, () => answer({ status: 500, body: { error: "internal", reason: "The request could not be handled." } }));
 			if (SCOPES.includes(parts[0]!) && !(req.method === "GET" && parts[0] === "doc")) return void control(req, who.origin, parts, who.remote).then(answer, () => answer({ status: 500, body: { error: "internal", reason: "The request could not be handled." } }));
 			// Which blocks of a unit's messages were answered (answered.ts): this computer's record, also for a box's unit, whose keys are this server's own.
 			if (req.method === "GET" && parts[0] === "answered" && parts.length === 2) return void answer(answeredOf(answered, parts[1]!));
@@ -324,7 +329,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 		// The page loads its assets and the stream relative to its own URL, so that URL must end with a slash.
 		if (path.length === 0) return void res.writeHead(308, { ...HEADERS, location: `${pathname}/` }).end();
 		if (path.join("/") === "events") return events(req, res, url.searchParams.get("watch"), url.searchParams.get("delta") === "1", who.remote ? { device: who.device ?? "", net: wifi ? "lan" : "tailnet" } : undefined);
-		if (path[0] === "w" || path[0] === "settings" || /^head\/?$/.test(path.join("/"))) return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
+		if (path[0] === "w" || path[0] === "a" || path[0] === "settings" || /^head\/?$/.test(path.join("/"))) return void res.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] }).end(pageOf());
 		let file: string;
 		try {
 			file = decodeURIComponent(path.join("/")) || "index.html";
@@ -358,7 +363,7 @@ export async function startGui({ meter, stateDir, auto, asks, board, line, read,
 			operate.stop();
 			mirrors.stop();
 			clearInterval(idle);
-			clients.forEach((_, c) => c.end());
+			clients.forEach((_, c) => (wire.close(c), c.end()));
 			let open = 2;
 			for (const srv of [server, remoteServer]) {
 				srv.close(() => --open || done());

@@ -196,6 +196,11 @@ test("a directory pi-herdr-agents keeps is listed again only when its timestamp 
 	assert.deepEqual(subagents(parent, [parent], Date.now()).map((r) => r.text).sort(), ["one", "three"]);
 });
 
+test("a finished run says when it ended; one that is gone without finishing says no time", () => {
+	const file = launch("parent-ended", [{ id: "kid-1", name: "one", ageMs: 60_000, activity: { phase: "done" } }, { id: "kid-2", name: "two", ageMs: 60_000 }]), parent = { pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", agent: "pi", agent_session: { value: file } }, now = Date.now();
+	assert.deepEqual(subagents(parent, [parent], now).map((r) => [r.text, r.ended, r.endedAt && Math.round((now - r.endedAt) / 10_000)]).sort(), [["one", true, 6], ["two", true, undefined]]);
+});
+
 test("a launch script's session file is read again only when the script changes", () => {
 	const file = launch("parent-s", [{ id: "kid-1", name: "one" }]);
 	const parent = { pane_id: "wA:p1", tab_id: "wA:t1", workspace_id: "wA", agent: "pi", agent_session: { value: file } };

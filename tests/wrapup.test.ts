@@ -13,6 +13,7 @@ import { ledgerFile } from "../src/server/ledger.ts";
 import { createRemoteTurns } from "../src/link/hooks.ts";
 import { MESSAGE_TYPE } from "../src/link/turn.ts";
 import { ARM_IDLE_MS, ARM_MESSAGE } from "../src/idlewake.ts";
+import { STOP_MS } from "../src/rest.ts";
 import { ARM_TEXT, AWAY_NUDGE, HELD_ARM_TEXT, HELD_CAP_HINT, HELD_NUDGE, NUDGE_TEXT, WORKER_NUDGE, WRAP_DESCRIPTION } from "../src/moments.ts";
 import { writeHold } from "../src/hold.ts";
 import { IDLE_MS, idleClock, WORKER_IDLE_MS, WRAP_MESSAGE } from "../src/wrapup.ts";
@@ -96,6 +97,135 @@ async function mainRig() {
 const turn = async (a: Agent) => (await a.fire("agent_start"), await a.fire("agent_settled"));
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-25T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
+test('CH4-F001: explicit wrap after show_doc and a final question still checks unfinished forms', async () => {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	a.transcript.push({ type: 'message', message: { role: 'toolResult', toolName: 'show_doc' } }, { type: 'message', message: { role: 'assistant', content: 'Anything else?', stopReason: 'stop' } });
+	a.transcript.push({ type: 'message', message: { role: 'toolResult', toolName: 'ask_user_question', details: { unanswered: [1] } } });
+	await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
+	a.transcript.pop();
+	assert.match(textOf(await a.tool('boss_wrap', { summary: 'Done.' })), /Wrapped up/);
+});
+
+for (const outcome of ['retry', 'broadcast', 'pending wrap', 'approval withdrawn', 'failed reminder', 'new draft', 'reload', 'park:false']) test(`CH4: accepted wrap: ${outcome}`, async () => {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	const editor = a.terminalEditor(); if (outcome === 'new draft') await a.fire('session_start', { reason: 'reload' }); // pi listens to the keys from there
+	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused');
+	a.idle = false; await a.fire('agent_start');
+	const wrap = () => a.tool('boss_wrap', { summary: 'Done.' });
+	assert.match(JSON.stringify(await wrap()), /Wrap accepted/);
+	if (outcome === 'pending wrap') {
+		const again = await wrap();
+		assert.match(textOf(again), /already accepted.*after/); assert.equal((again.details as { pending?: boolean }).pending, true); assert.doesNotMatch(textOf(again), /Cancel the pending/);
+	}
+	if (outcome === 'retry') {
+		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'error' } }); await a.fire('agent_start');
+	}
+	if (outcome === 'approval withdrawn') auto(false, 2);
+	if (outcome === 'broadcast') await a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI' } });
+	if (outcome === 'park:false') await a.tool('boss_wrap', { park: false });
+	if (outcome === 'reload') {
+		await a.fire('session_shutdown', { reason: 'reload' }); await a.fire('session_start', { reason: 'reload' });
+	}
+	a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: outcome === 'failed reminder' ? 'error' : 'stop' } });
+	a.idle = true; await a.fire('agent_settled'); await world.quiet();
+	if (outcome === 'park:false') { assert.equal(refused().length, 0); assert.equal(a.stopped, false); return; }
+	if (outcome === 'new draft') {
+		await until(() => world.broker.delivered.some(d => d.message.includes('wrapped up')), 'milestone sent');
+		editor.key('x', 'new draft'); await new Promise(r => setTimeout(r, 120)); assert.equal(a.stopped, false); assert.equal(refused().length, 0);
+		editor.key('\x7f', '');
+	}
+	await until(() => a.stopped || refused().length > 0, 'a request closes or gives the model a reason');
+	const closes = outcome === 'retry' || outcome === 'pending wrap' || outcome === 'new draft';
+	assert.equal(a.stopped, closes);
+	assert.equal(refused().length, closes ? 0 : 1);
+	if (outcome === 'new draft') assert.equal(world.broker.delivered.filter(d => d.message.includes('wrapped up')).length, 1, 'the milestone goes out once');
+	if (outcome === 'broadcast') assert.match(String(refused()[0]!.content), /message from another session/);
+	if (outcome === 'approval withdrawn') assert.match(String(refused()[0]!.content), /Automatic approval changed/);
+	if (outcome === 'failed reminder') assert.match(String(refused()[0]!.content), /without a normal answer/);
+});
+
+// 2026-12-29: a finished tab was accepted three times, and each time a wake of a monitor that had ended hours before cancelled it.
+const ownWake = (id: string) => ({ role: 'custom', customType: 'pi-loop-monitor', content: `Loop #${id} fired`, details: { loopId: id } });
+const roleNote = { role: 'custom', customType: 'straw-boss', content: '<straw-boss>\nYour kind is now coordinator.\n</straw-boss>', details: { briefed: { name: 'main', duty: 'coordinator' }, base: null } };
+/** A main whose wrap was accepted in a turn that still runs. `settle` ends the turn; with `more`, pi starts the next queued message at once. */
+async function acceptedWrap() {
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const { a } = await mainRig(); auto(true, 1);
+	a.idle = false; await a.fire('agent_start');
+	assert.match(textOf(await a.tool('boss_wrap', { summary: 'Done.' })), /Wrap accepted/);
+	const refused = () => a.sent.filter(m => m.customType === 'straw-boss-close-refused').map(m => String(m.content));
+	const settle = async ({ more = false, stop = 'stop', aborted = false } = {}) => {
+		a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: stop } });
+		a.idle = !more; await a.fire('agent_settled', { aborted }); await new Promise(r => setImmediate(r)); await world.quiet();
+	};
+	const begin = async (...messages: object[]) => { a.idle = false; await a.fire('agent_start'); for (const message of messages) await a.fire('message_start', { message }); };
+	const ended = () => until(() => a.stopped || refused().length > 0, 'the tab closes or says why not');
+	const milestones = () => world.broker.delivered.filter(m => m.message.includes('wrapped up')).length;
+	return { a, refused, settle, begin, ended, milestones };
+}
+test('an accepted wrap stands through queued wakes of its own monitors, one after another, and closes once', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true });
+	for (const id of ['12', '13', '14']) {
+		await w.begin(ownWake(id), ...(id === '12' ? [roleNote] : []));
+		assert.deepEqual(w.refused(), [], id); assert.equal(w.a.stopped, false, id); assert.equal(w.milestones(), 0, id);
+		await w.settle({ more: id !== '14' });
+	}
+	await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []); assert.equal(w.milestones(), 1);
+});
+test('a wake that enters the turn of the wrap itself does not cancel it', async () => {
+	const w = await acceptedWrap(); await w.a.fire('message_start', { message: ownWake('12') });
+	await w.settle(); await w.ended(); assert.equal(w.a.stopped, true); assert.deepEqual(w.refused(), []);
+});
+test('messages pi holds back do not cancel the wrap: the one that starts decides', async () => {
+	for (const next of ['wake', 'agent'] as const) {
+		const w = await acceptedWrap(); w.a.pending = true; await w.settle();
+		assert.deepEqual(w.refused(), [], next); assert.equal(w.a.stopped, false, next);
+		w.a.pending = false; await w.begin(next === 'wake' ? ownWake('12') : { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { id: 'b1', name: 'Build\nwatch' } } });
+		await w.settle(); await w.ended();
+		assert.equal(w.a.stopped, next === 'wake', next); if (next === 'agent') assert.match(w.refused()[0]!, /message from Build watch/);
+		await reset();
+	}
+});
+test('an accepted wrap whose queue emptied without a turn closes at the next look', async () => {
+	const looks: (() => Promise<void>)[] = [];
+	await world.tower('tower-wA', 'wA:t7', 'wA:p7').start();
+	const a = world.agent({ id: 'main-1', pane: 'wA:p1', tab: 'wA:t1', ui: true, deps: { idleLook: fn => (looks.push(fn), () => {}) } });
+	await a.start(); await a.call('boss_promote'); await settle(); auto(true, 1);
+	a.idle = false; await a.fire('agent_start'); await a.tool('boss_wrap', { summary: 'Done.' });
+	a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop' } });
+	await a.fire('agent_settled'); await new Promise(r => setImmediate(r)); assert.equal(a.stopped, false); // pi still compacts
+	a.idle = true; await looks.at(-1)!(); await until(() => a.stopped, 'closed at the look');
+});
+for (const [work, why] of [['todo', /not completed|#1|todo/i], ['monitor', /monitor/]] as const) test(`a wake whose turn makes a ${work} keeps the tab open and says so`, async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12'));
+	if (work === 'monitor') w.a.emit('monitor:started', { monitorId: '1', command: 'npm test' });
+	else w.a.entries.push({ customType: 'todo/v1', data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: 't_aaaaaaaaaa', subject: 'Fix the red run', status: 'pending' }] } });
+	await w.settle(); await w.ended();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, why); assert.equal(w.milestones(), 0);
+});
+test("the boss's words between two wakes cancel the wrap, and the next wake does not bring it back", async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12')); await w.settle({ more: true });
+	await w.a.fire('input', { source: 'interactive', text: 'Fix the footer first.' }); await w.begin({ role: 'user', content: 'Fix the footer first.' });
+	w.a.transcript.push({ type: 'message', message: { role: 'user', content: 'Fix the footer first.' } });
+	await w.settle({ more: true }); await w.begin(ownWake('13')); await w.settle();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, /the boss/); assert.equal(w.milestones(), 0);
+});
+for (const how of ['failed', 'aborted'] as const) test(`a wake turn that ${how} cancels the wrap`, async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin(ownWake('12'));
+	await w.settle(how === 'failed' ? { stop: 'error' } : { aborted: true }); await w.ended();
+	assert.equal(w.a.stopped, false); assert.match(w.refused()[0]!, /without a normal answer/);
+});
+test('a subagent_result message still cancels the wrap, by name', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType: 'subagent_result', content: 'x' }); await w.settle();
+	assert.equal(w.a.stopped, false); assert.equal(w.refused().length, 1); assert.match(w.refused()[0]!, /subagent_result/);
+});
+test('a notice of sb about its own cards only delays the wrap: the checks after its turn find an open card', async () => {
+	const w = await acceptedWrap(); await w.settle({ more: true }); await w.begin({ role: 'custom', customType: 'straw-boss-cards', content: 'x' }); await w.a.fire('message_start', { message: { role: 'custom', customType: 'sb-rules', content: 'x' } }); assert.equal(w.milestones(), 0);
+	await w.settle(); await w.ended(); assert.deepEqual(w.refused(), []); assert.equal(w.milestones(), 1);
+});
+
 test("a coordinator main idle 30 minutes gets one nudge; its own turn does not count, a new turn does", async () => {
 	const r = await mainRig();
 	r.advance(IDLE_MS - 60_000);
@@ -114,6 +244,75 @@ test("a coordinator main idle 30 minutes gets one nudge; its own turn does not c
 	r.advance(IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 2);
+});
+
+test("a plain-text question with free work: one wrap nudge before ADE's row, fresh only after the boss writes", async () => {
+	let now = Date.now(), end = now, stopped = true, during = () => {};
+	const looks: (() => Promise<void>)[] = [];
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: {
+		now: () => now, idleLook: fn => (looks.push(fn), () => {}),
+		ask: async r => {
+			if (r.cmd === "asks-rows") { during(); return { ok: true, rows: [], ...(stopped && { stopped: end }) }; }
+			if (r.cmd === "watch-list") return { ok: true, watches: [] };
+			return { ok: true, towers: [] };
+		},
+	} });
+	const editor = a.terminalEditor(), nudges = () => a.sent.filter(m => m.customType === WRAP_MESSAGE);
+	const look = async (ms: number) => { now += ms; await looks.at(-1)!(); };
+	await a.start(); await a.call("boss_promote"); await settle();
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }] } });
+	const stop = async (content: string) => {
+		a.transcript.push({ type: "message", message: { role: "assistant", content, stopReason: "stop", timestamp: now } });
+		end = now; await a.fire("agent_settled");
+	};
+	await a.fire("agent_start"); await stop("還在等你回答：要用哪個連接埠？");
+	await look(60_000); assert.equal(nudges().length, 0, "not right after the reply");
+	stopped = false; await look(2 * 60_000); assert.equal(nudges().length, 0, "the server does not see a stop");
+	stopped = true; auto(true, 1); await look(0); assert.equal(nudges().length, 0, "auto keeps the old schedule");
+	auto(false, 2); during = () => editor.key("x", "typing"); await look(0);
+	assert.equal(nudges().length, 0, "a draft arrived during the check");
+	during = () => {}; editor.key("", ""); await look(STOP_MS - 3 * 60_000 - 1);
+	assert.equal(nudges().length, 1);
+	const nudge = nudges()[0]!;
+	assert.equal(nudge.triggerTurn, true);
+	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo"]) assert.ok(nudge.content.includes(word), word);
+	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudge.details });
+	await a.fire("agent_start"); await stop("Still waiting."); await look(2 * IDLE_MS);
+	assert.equal(nudges().length, 1, "not even the ordinary half-hour wake");
+	a.transcript.push({ type: "custom_message", customType: "intercom_message" });
+	await a.fire("agent_start"); await stop("Same work."); await look(2 * IDLE_MS);
+	assert.equal(nudges().length, 1, "an unrelated turn with unchanged free work must not restart the loop");
+	const message = { role: "user", content: "Try the second one.", timestamp: now };
+	await a.fire("input", { source: "interactive", text: message.content }); await a.fire("agent_start");
+	await a.fire("message_start", { message }); a.transcript.push({ type: "message", message });
+	await stop("I still need the server name."); await look(0); assert.equal(nudges().length, 1);
+	await look(STOP_MS - 1); assert.equal(nudges().length, 2, "his own message opens a new stop, punctuation or not");
+	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudges()[1]!.details });
+	await a.fire("agent_start");
+	const steer = { ...message, content: "Also check the staging host.", timestamp: now };
+	await a.fire("message_start", { message: steer }); a.transcript.push({ type: "message", message: steer });
+	await stop("We still need the staging address."); await look(STOP_MS - 1);
+	assert.equal(nudges().length, 3, "his message inside the nudge turn also starts afresh");
+});
+
+for (const [name, failed] of [["a stop from before this start", false], ["a turn that failed on his message", true]] as const) test(`${name} waits for the half-hour wake`, async () => {
+	let now = Date.now();
+	const end = now, looks: (() => Promise<void>)[] = [];
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", ui: true, deps: {
+		now: () => now, idleLook: fn => (looks.push(fn), () => {}),
+		ask: async r => r.cmd === "asks-rows" ? { ok: true, rows: [], stopped: end } : r.cmd === "watch-list" ? { ok: true, watches: [] } : { ok: true, towers: [] },
+	} });
+	const nudges = () => a.sent.filter(m => m.customType === WRAP_MESSAGE), look = async (ms: number) => { now += ms; await looks.at(-1)!(); };
+	await a.start(); await a.call("boss_promote"); await settle();
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }] } });
+	if (failed) {
+		const message = { role: "user", content: "Use the second port.", timestamp: now };
+		await a.fire("input", { source: "interactive", text: message.content }); await a.fire("agent_start"); await a.fire("message_start", { message });
+		a.transcript.push({ type: "message", message }, { type: "message", message: { role: "assistant", content: [], stopReason: "error", timestamp: now } });
+		await a.fire("agent_settled");
+	} else await look(0);
+	await look(STOP_MS); assert.equal(nudges().length, 0);
+	await look(IDLE_MS); assert.equal(nudges().length, 1);
 });
 
 // The sb-engaged gate (src/engaged.ts; boss 2026-12-05): a plain chat session the guard crowned its tab's main gets no nudge until it enters sb's workflow, and the mark outlives a reload.
@@ -147,6 +346,38 @@ test("a guard-crowned main that did no sb work gets no nudge; an engaging call m
 	again.advance(2 * IDLE_MS);
 	await again.look();
 	assert.equal(again.nudges().length, 1, "the entry keeps it");
+});
+
+test("a main that only waits is told once of finished todos and old waits, also beside a watch", async () => {
+	const r = rig({ id: "main-1", pane: "wA:p1", tab: "wA:t1", watches: () => ["x"] });
+	await r.a.start();
+	await r.a.call("boss_promote");
+	await settle();
+	const uid = (c: string) => `t_${c.repeat(10)}`, open = (id: number, c: string, waitsOn?: string) => ({ id, uid: uid(c), subject: c, status: "pending", ...(waitsOn && { metadata: { waitsOn } }) });
+	const list = [open(1, "a"), open(2, "b", "his reply"), open(3, "c", "monitor:9e30b182-285c-4358-97b6-5c0357ede80d"), open(4, "d")];
+	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks: list } });
+	let shown: string[] = [];
+	r.a.bus.set("todo:phase", [(q) => { const e = q as { items: string[]; out?: unknown }; e.out = Promise.resolve({ items: Object.fromEntries(e.items.map((i) => [i, { phase: shown.includes(i) ? "shown" : "armed", bound: true, completable: shown.includes(i), missing: { commands: [], red: [], verdicts: [] } }])) }); }]);
+	r.advance(IDLE_MS);
+	await r.look();
+	assert.equal(r.nudges().length, 0, "a watch runs and nothing is finished or old");
+	shown = [uid("a")];
+	r.advance(12 * 3600_000);
+	await r.look();
+	assert.equal(r.nudges().length, 1);
+	const text = String(r.nudges()[0]!.content);
+	assert.match(text, /still open: #1 "a"\. .*past their date: #2 "b"\./);
+	assert.doesNotMatch(text, /#3|#4/);
+	await turn(r.a);
+	await turn(r.a); // new work, a new idle period
+	r.advance(25 * 3600_000);
+	await r.look();
+	assert.equal(r.nudges().length, 1, "each todo is named once");
+	shown = [uid("d")];
+	r.advance(3600_000);
+	await r.look();
+	assert.equal(r.nudges().length, 2);
+	assert.match(String(r.nudges()[1]!.content), /still open: #4 "d"\. Complete them\. Tell/);
 });
 
 test("a todo create engages it", async () => {
@@ -492,10 +723,20 @@ test("a main a tower opened wraps with no dialog, tells the tower in a milestone
 		world.herdr.pane("wA:p1").tokens = { ...world.herdr.pane("wA:p1").tokens, sb_open_main: "1", sb_opened_by: "asker-1" };
 		await a.start();
 		await settle();
-		if (typed === "sent") a.transcript.push({ type: "message", message: { role: "user", content: "also look at the footer" } } as never);
-		if (typed === "draft") a.terminalEditor().key("a", "also look at the foo");
+		if (typed === 'sent') {
+			a.transcript.push({ type: 'message', message: { role: 'user', content: 'also look at the footer' } });
+			await assert.rejects(a.tool('boss_wrap', { summary: 'Done.' }), /unanswered/);
+			a.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'stop', content: 'Checked the footer.' } });
+		}
+		const editor = typed === 'draft' ? a.terminalEditor() : undefined;
+		editor?.key('a', 'also look at the foo');
 		const wrapped = a.tool("boss_wrap", { summary: "Shipped MP-3." });
 		if (typed) { await until(() => a.dialogs.length === 1, "the boss is asked"); a.dialogs[0]!.settle(true); }
+		if (editor) {
+			assert.match(textOf(await wrapped), /did not close/);
+			assert.equal(a.stopped, false); assert.equal(editor.read(), 'also look at the foo');
+			await reset(); continue;
+		}
 		assert.match(textOf(await wrapped), /Wrapped up: the tower has your summary: your board line/);
 		assert.equal(a.dialogs.length, typed ? 1 : 0);
 		const told = world.broker.delivered.filter((d) => d.message.includes("wrapped up"));
@@ -568,6 +809,7 @@ test("main.md holds no wrap-up rule: the nudge carries every step, and boss_wrap
 	assert.ok(!main.includes("leave the board cleared."), "todo pool B4: the line goes with the todos and the session");
 	for (const step of ["answer the intercom asks you owe", "remove the worktrees you made", "complete or delete every todo", "stop your monitors and loops", "write a daily memory entry if you have a memory tool", "call boss_wrap with a summary"]) assert.ok(NUDGE_TEXT.includes(step), step);
 	assert.match(WRAP_DESCRIPTION, /auto mode approves/);
+	assert.doesNotMatch(WRAP_DESCRIPTION, /show_doc/);
 });
 
 // A worker opened for a teammate's device (docs/specs/2026-11-26-ally-workers.md): idle 15 minutes with nothing running, one nudge to finish or send its final report, under auto mode too; never the coordinator's.

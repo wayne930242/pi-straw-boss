@@ -63,7 +63,7 @@ function macRouter() {
 	const root = mkdtempSync(join(tmpdir(), "psb-link-standing-"));
 	dirs.push(root);
 	const slot = slotOf(join(root, "state"), { HOME: join(root, "home"), PI_CODING_AGENT_DIR: join(root, "agent") });
-	const mains = [{ id: "s-gma", name: "GMA" }, { id: "s-work", name: "work-on", standing: true }];
+	const mains = [{ id: "s-acme", name: "Acme" }, { id: "s-work", name: "work-on", standing: true }];
 	const posts: { to: string[]; text: string; kind: string }[] = [], sends: Parameters<WaitsDeps["send"]>[1][] = [];
 	const router = createLinkWaits({
 		slot, now: Date.now, log: () => {}, locale: () => "en",
@@ -80,7 +80,7 @@ test("D13: a tower run's question for the Mac's standing main: the wait goes wit
 	const { world, send } = await boxRun();
 	const done = await send({ standing: "question", message: QUESTION });
 	assert.equal(done.ok, true, JSON.stringify(done));
-	assert.match(String(done.text), /^Your question L1 went to the standing main of mac \(ibzkd5\)\. Its answer comes to work-on directly, and each step is told to it\./);
+	assert.match(String(done.text), /^Your question L1 went to the wait router of mac \(ibzkd5\); no receiving session confirmed yet\. Its answer comes to work-on directly, and each step is told to it\./);
 	const body = world.linkCalls.filter((c) => c.body.op === "send").at(-1)!.body, wire = body.wait as WaitWire;
 	assert.deepEqual([body.device, body.text, body.reply, wire.kind, wire.owner, wire.what, wire.state], [MAC, QUESTION, true, "question", "", QUESTION, "open"]);
 	assert.match(String(body.awaitsReply), /^[0-9a-f]{32}$/);
@@ -97,7 +97,10 @@ test("D13: a tower run's question for the Mac's standing main: the wait goes wit
 	const [answer, state] = mac.sends.slice(-2);
 	assert.deepEqual([answer!.inReplyTo, answer!.text], [body.awaitsReply, "Yes: merge it, the Mac train is clear."]);
 	// Back on the box: the reply goes to the main that asked (the holder's asks.take), the ask closes the out wait, and the done state is told to the main in a code-written line.
-	assert.equal(createAsks(world.slot).take({ team: "t1", device: MAC, ask: String(body.awaitsReply) })?.main, "main-1");
+	const book = createAsks(world.slot);
+	assert.ok(book.waking?.().has("main-1"), "a tower reply is due, even across a restart");
+	assert.equal(book.take({ team: "t1", device: MAC, ask: String(body.awaitsReply) })?.main, "main-1");
+	assert.ok(!book.waking().has("main-1"));
 	const box = createLinkWaits({ slot: world.slot, now: Date.now, log: () => {}, locale: () => "en", net: async () => ({ sessions: [], ps: [] }), post: (ws, to, text, kind, extra) => world.expose!.post(ws, to, text, kind, extra), send: async () => ({ ok: true }), caps: () => ["tower.wait", "tower-reply"], deviceId: () => BOX, selfLabel: () => "box", workspaces: () => ["wA"] });
 	assert.equal(await box.take({ ...arrived({ text: state!.text }), from: MAC, fromLabel: "mac", fromShort: "ibzkd5", id: "2".repeat(32), wait: state!.wait! }, "wA"), true);
 	await until(() => world.client("sb-tower-wa")!.sent.some((m) => m.to === "main-1" && /your question L1 .* is done\. It is closed\./.test(m.text)), "the done state at the box main");
@@ -112,7 +115,7 @@ test("D13: a notice goes with no ask and is recorded nowhere; a question needs a
 	assert.equal(world.client("sb-tower-wa")!.sent.length, sentBefore, "no local tower got it");
 	const told = await send({ standing: "notice", message: "The box train 1121 landed." });
 	assert.equal(told.ok, true, JSON.stringify(told));
-	assert.match(String(told.text), /^Your notice went to the standing main of mac \(ibzkd5\)\. Nothing comes back for it\./);
+	assert.match(String(told.text), /^Your notice went to the wait router of mac \(ibzkd5\); no receiving session confirmed yet\. Nothing comes back for it\./);
 	const body = world.linkCalls.filter((c) => c.body.op === "send").at(-1)!.body;
 	assert.deepEqual([body.reply, body.awaitsReply, (body.wait as WaitWire).kind], [false, undefined, "notice"]);
 	assert.deepEqual([readWaits(world.slot, "wA").entries, createAsks(world.slot).openOf("wA")], [[], []]);

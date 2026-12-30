@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { safeSession } from "./board.ts";
 import type { Kit } from "./state.ts";
 import { snapshotOfBranch } from "./todo.ts";
-import { deriveTopic, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
+import { deriveTopic, followName, narrowTopic, pathsIn, readTopic, revOf, type Topic, TopicConflict, topicLine, type TopicInput, topicsDir, writeTopic } from "./topic.ts";
 import { topicRequest } from "./topiccalls.ts";
 // A main's own side of its topic (docs/specs/2026-11-30-topic-mains.md): the topic sb holds it to (the tower's record, a proposal, or the one sb derives once for a main that has none), `boss_topic` to show, reword
 // or narrow it, and a promotion's proposal. Only the tower widens one (topictower.ts).
@@ -29,10 +29,10 @@ export function todoPaths(entries: readonly unknown[], cwd: string): string[] {
 }
 
 export interface Topics {
-	/** The topic of this main now, derived and written once when it has none; none for a session that is no main. */
+	/** The topic of this main now, derived when it has none and under its name of now while it is a derived one; none for a session that is no main. */
 	current(cwd?: string): Topic | undefined;
 	/** Hands this main's topic to its successor (`boss_handover`): the same record, its scope, repos, `by` and tower kept, under the successor's session id. */
-	inherit(to: string): Topic | undefined;
+	inherit(to: string, switchModel?:string): Topic | undefined;
 	/** A promotion's topic: a proposal, which never replaces the tower's record. */
 	propose(input: TopicInput, cwd?: string): Topic | undefined;
 	addTool(): void;
@@ -50,7 +50,7 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 	const current = (cwd?: string): Topic | undefined => {
 		if (!isMain() || !me()) return undefined;
 		const found = readTopic(dir, me());
-		if (found) return found;
+		if (found) return followName(dir, found, pi.getSessionName() || s.ownName);
 		const at = cwdOf(cwd);
 		// The migration: a main of an older sb, or one promoted with no topic, gets one derived once, with the repositories it works in already; a tower's record that lands meanwhile stands (exclusive write).
 		const derived = deriveTopic({ session: me(), name: pi.getSessionName() || s.ownName, tab: s.info.tab, cwd: at, paths: todoPaths(s.branch(), at), now: cfg.now() });
@@ -66,12 +66,14 @@ export function createTopics(kit: Kit, holds: () => boolean, settle: () => void 
 		const active = pi.getActiveTools(), want = isMain() ? [...new Set([...active, "boss_topic"])] : active.filter((name) => name !== "boss_topic");
 		if (want.length !== active.length) pi.setActiveTools(want);
 	});
+	// A session gets its first name a second or two into its first turn, after the topic was derived.
+	pi.on("session_info_changed", () => { if (isMain() && readTopic(dir, me())) current(); });
 	return {
 		current,
-		inherit(to) {
+		inherit(to, switchModel) {
 			const now = current();
 			// A session id no file can be named for holds no topic file at all (its own derivation stays in memory): nothing to hand over. Any other failure throws, which stops the handover.
-			return now && to !== me() && safeSession(to) ? writeTopic(dir, { ...now, session: to }) : undefined;
+			return now && to !== me() && safeSession(to) ? writeTopic(dir, { ...now, session: to, ...(switchModel && {pick:{by:'given',model:switchModel}}) }) : undefined;
 		},
 		propose(input, cwd) {
 			if (!isMain() || !me()) return undefined;

@@ -1,9 +1,10 @@
 import { guardSignal } from "./killguard.ts";
 import { named, programOf, readTable, refOf, sameProc, type Proc, type Ref } from "./table.ts";
-import { startOf } from "../startof.ts";
+import { birthOf } from "./birth.ts";
+import { sameNow, startOf } from "../startof.ts";
 
 // The kill sequence: SIGTERM to each target group and then to each target pid, 10 s later SIGKILL to what is left, then a last look. Every signal is preceded by a check that the pid still has the start time
-// that made it a target (a pid is reused), a group is signalled only when every member of it is a target, and the clock, the table, the start-time probe, and the signal are injected.
+// (on Linux the birth, procs/birth.ts, which a corrected wall clock does not move) that made it a target (a pid is reused), a group is signalled only when every member of it is a target, and the clock, the table, the start-time probe, and the signal are injected.
 // What it reports names pids and the program (`comm`) and counts; never a command line or an environment.
 
 export type Signal = "SIGTERM" | "SIGKILL";
@@ -12,6 +13,8 @@ export interface KillDeps {
 	read(): Promise<Proc[] | undefined>;
 	/** The start time of the pid now, undefined when it is gone. */
 	probe(pid: number): string | undefined;
+	/** The birth of the pid now; without it a target goes by its start time text alone. */
+	birth?(pid: number): string | undefined;
 	/** Sends `signal` to a pid, or to the group `-pgid`. */
 	signal(target: number, signal: Signal): void;
 	sleep(ms: number): Promise<void>;
@@ -71,7 +74,7 @@ export async function killSequence(refs: readonly Ref[], deps: KillDeps): Promis
 		let sent = 0;
 		const send1 = (target: number, check: readonly Proc[]) => {
 			// Each member's identity is read again right before the signal; one that changed or went leaves this signal out.
-			if (check.some((p) => probe(p.pid) !== p.started)) return false;
+			if (check.some((p) => sameNow(p, { startOf: probe, birthOf: deps.birth }) !== true)) return false;
 			refuses(target, self);
 			try {
 				deps.signal(target, signal);
@@ -111,4 +114,4 @@ export async function killSequence(refs: readonly Ref[], deps: KillDeps): Promis
 
 /** The sequence with the real table, probe, and guarded signal: what the server runs. */
 export const reap = (refs: readonly Ref[], over: Partial<KillDeps> = {}) =>
-	killSequence(refs, { read: () => readTable(undefined, { all: true }), probe: probeStart, signal: sendSignal, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), ...over });
+	killSequence(refs, { read: () => readTable(undefined, { all: true }), probe: probeStart, ...(over.probe ? {} : { birth: birthOf }), signal: sendSignal, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), ...over });

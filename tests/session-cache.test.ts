@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
+import { reachable } from "./value-imports.ts";
 
 const released = ["./src/index.ts", "./src/balance.ts", "./src/blocked.ts", "./src/hygiene.ts", "./src/rolepack.ts", "./src/host/index.ts"];
 const shipped = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).pi.extensions as string[];
@@ -30,7 +31,11 @@ test("after an install, a new pi loader in the same process gets all old factori
 			mkdirSync(dirname(file), { recursive: true });
 			const probe = `export default pi => pi.registerFlag("entry-${i}-v${version}", { type: "boolean" });`;
 			if (version > 1 && i === 0) {
-				writeFileSync(file, readFileSync(join(import.meta.dirname, "..", path)));
+				// The entry reads its host before choosing a pane factory. Ship its actual dependencies too.
+				for (const source of reachable(path, false)) {
+					mkdirSync(dirname(join(pkg, source)), { recursive: true });
+					writeFileSync(join(pkg, source), readFileSync(join(import.meta.dirname, "..", source)));
+				}
 				writeFileSync(join(pkg, "src", "panefull.ts"), probe);
 				if (path !== released[0]) writeFileSync(join(pkg, released[0]!), probe);
 			} else writeFileSync(file, probe);

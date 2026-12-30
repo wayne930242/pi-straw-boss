@@ -146,3 +146,13 @@ test('count-only train departs with a worker declaration and no risk row',async(
  const start=await r.update(1,'in_progress');assert.ok(start.ok,String(start.reason));
  const sent=await callTower(r,pathOnly());assert.equal(sent.blocked,undefined);assert.ok(sent.message.includes(declaredSlip));
 });
+
+test("F003 one head forwarded for two apps: the manifest carries the slip of the train's app, the newer one of the other app or not; with none of its own it says which app the slip names", async () => {
+	const api = slipBlock({ car: "api" });
+	for (const forwards of [[SLIP_A, api], [api, SLIP_A], [`${api}\n\n${SLIP_A}`]]) {
+		const out = await callTower(await integrator([car(["T-15"], SHA_A, "fix/t-15")], forwards), pathOnly());
+		assert.equal(out.blocked, undefined);
+		assert.ok(out.message.endsWith(`\n\n${SLIP_A}\n`) && !out.message.includes("car: api"), out.message);
+	}
+	assert.match(String((await callTower(await integrator([car(["T-15"], SHA_A, "fix/t-15")], [api]), pathOnly())).blocked), /names app api, not web/);
+});

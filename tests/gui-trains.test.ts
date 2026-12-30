@@ -31,6 +31,14 @@ const project = (over: Partial<ProjectYard> = {}): ProjectYard => ({
 	], ...over,
 });
 
+test('one landing status per ended train names the checker and marks an overdue acceptance', () => {
+	const row = (state: NonNullable<YardTrainRow['acceptance']>['state'], late?: true) => T.trainView(train(E, { state: 'ended', acceptance: { item: 'p_abcdefghij', state, by: 'reader', since: NOW, late } }), CTX);
+	assert.match(row('checking').acceptance!, /reader.*驗收/);
+	assert.match(row('waiting', true).acceptance!, /兩小時/);
+	assert.match(row('accepted').acceptance!, /驗收通過/);
+	assert.match(en(() => row('failed').acceptance!), /failed/);
+});
+
 test("counts: live trains, how many run and wait, the trains that wait on each other, and the stalled and forming ones", () => {
 	const p = project({ forming: [{ code: "2026-11-08-a", app: "web", status: "forming", cars: [car()] }] });
 	assert.deepEqual(T.countsOf(p), { trains: 2, running: 1, waiting: 1, mutual: 1, stale: 1, forming: 1, departing: 0, refused: 0, ended: 1, unreadable: 1 });
@@ -249,7 +257,7 @@ test("the yard draws the header counts, the forming trains, a row per train with
 	const view = T.projectView(project({ forming: [{ code: "2026-11-08-a", app: "web", status: "forming", cars: [car({ departs: "alone", notice: { state: "received", status: "delivered", attempts: 1, at: iso(MIN) } })], departs: { maxCars: 4, maxWaitMin: 60, oldest: iso(37 * MIN) } }], integrator: { key: "main-1", live: true } }), CTX, (key) => (key ? { ws: "w1", key } : undefined));
 	const root = drawProject(view) as unknown as El;
 	const all = text(root);
-	for (const part of ["調車場 · acme", "2 列火車：1 運行、1 等待（互相等待 1）", "負載 42／14 核", "編組中", "滿 4 節或 60 分（還 23 分）", "T-15：單獨出車", "已通知 T-15：已收件", "1106m", "1106n", "等負載 ≤30（現在 42）、等 1106m 合併道（web）", "需負載 ≤30，約 4 核", "已驗收：e2e、UAT", "已結束的火車（1）", "停滯：工作階段已不在", "讀不到：cannot parse"]) assert.ok(all.includes(part), part);
+	for (const part of ["調車場 · acme", "2 列火車：1 運行、1 等待（互相等待 1）", "負載 42／14 核", "編組中", "滿 4 節或 60 分（還 23 分）", "T-15：單獨出車", "已通知 T-15：已收件", "1106m", "1106n", "等負載 ≤30（現在 42）、等 1106m 合併道（web）", "需負載 ≤30，約 4 核", "已驗收：e2e、UAT", "已結束的火車（1）", "停滯：對話已不在", "讀不到：cannot parse"]) assert.ok(all.includes(part), part);
 	const chip = root.find((el) => el.classes.has("yard-chip") && el.textContent === "已驗收：e2e、UAT")[0]!;
 	assert.equal(chip.tag, "summary", "V-F009: the chip opens the boss's words (a disclosure a key or a tap reaches), it is not a tooltip");
 	assert.equal(chip.getAttribute("title"), null);

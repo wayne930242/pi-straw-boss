@@ -15,7 +15,7 @@ import type { ThemeParts } from "./theme.ts";
 // `import()` here. A theme loads the first time the page shows its view and stays loaded, so switching back costs no request. Standard is the base the page entry carries.
 
 export type ThemeView = Exclude<Face, "standard">;
-const LOADERS = { geek: () => import("./geek/index.ts"), zen: () => import("./zen/index.ts"), raven: () => import("./raven/index.ts"), storybook: () => import("./storybook/index.ts") } satisfies Record<ThemeView, () => Promise<{ theme: ThemeParts }>>;
+const LOADERS = { geek: () => import("./geek/index.ts"), zen: () => import("./zen/index.ts"), raven: () => import("./raven/index.ts"), storybook: () => import("./storybook/index.ts"), quiet: () => import("./quiet/index.ts") } satisfies Record<ThemeView, () => Promise<{ theme: ThemeParts }>>;
 export const isTheme = (view: Face): view is ThemeView => view in LOADERS;
 
 const loaded = new Map<ThemeView, Promise<unknown>>();
@@ -40,7 +40,7 @@ export async function showTheme(view: Face, shift: () => void): Promise<void> {
 	useSounds(data.sounds);
 	const parts = isTheme(view) ? (await loadTheme(view).catch(() => undefined))?.theme : undefined;
 	if (ticket !== generation) return;
-	if (data.phases === "day-night") {
+	if (data.phases === "day-night" && data.dayBy !== "screen") {
 		clock = mountPhase({ doc: document, win: window, forced: forcedPhase });
 		clock.onShift(shift);
 	}

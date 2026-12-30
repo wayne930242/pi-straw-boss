@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { createLoadSampler, type LoadSample, type SamplerDeps } from "../src/server/loadsampler.ts";
+import { createLoadSampler, memoryCritical, type LoadSample, type SamplerDeps } from "../src/server/loadsampler.ts";
 import { pressureOf } from "../src/capacity.ts";
 import { redText } from "../src/redwhy.ts";
 import { loadOf } from "../src/server/capwatch.ts";
@@ -111,6 +111,12 @@ test("the readings' parsers: CPU busy from two cpus() snapshots, /proc/meminfo, 
 	assert.equal(swapUsedMb("total = 2048.00M  used = 1234.50M  free = 813.50M  (encrypted)"), 1234.5);
 	assert.equal(swapUsedMb("total = 2.00G  used = 1.50G  free = 0.50G"), 1536);
 	assert.equal(swapUsedMb("garbage"), undefined);
+});
+
+test("memory is critically short only at the kernel's level 4 on macOS; another system, or a level that cannot be read, never says so", async () => {
+	for (const [level, critical] of [["1\n", false], ["2\n", false], ["4\n", true]] as const) assert.equal(await memoryCritical("darwin", async () => level), critical);
+	assert.equal(await memoryCritical("darwin", async () => { throw new Error("sysctl is not found"); }), false);
+	assert.equal(await memoryCritical("linux", async () => "4"), false);
 });
 
 test("on Windows the CPU is the busy share of os.cpus() deltas, the load is not read, and swap is unknown and logged once", async () => {

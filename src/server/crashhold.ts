@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { holdFault, validRun } from "./queuehold.ts";
 import { directory, pending, quarantineCount } from "./queuejournal.ts";
+import { sameNow } from "../startof.ts";
 import type { RunCore } from "./runcore.ts";
 import type { Svc } from "./runtypes.ts";
 import { listRuns, type RunRecord, saveExitWait, waitingExit, withCovers } from "./towerrunstore.ts";
@@ -73,8 +74,7 @@ export function recoverQueue(c: RunCore, svc: Svc, trigger: "attach" | "release"
 			return false;
 		};
 		if (last.pid !== undefined && c.alive(last.pid)) {
-			const current = last.started && c.startOf(last.pid);
-			if (!current || current === last.started) return wait();
+			if (sameNow({ ...last, pid: last.pid }, c) !== false) return wait();
 		}
 		// No backlog at exit: an untaken row is an ordinary return or a later arrival.
 		// Neither belongs in a snapshot. A claim still needs the run's evidence.

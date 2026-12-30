@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { birthOf } from "../src/procs/birth.ts";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
 import { stop as stopTurn } from "../src/lineops.ts";
-import { ownTodo, SESSION_PID, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
+import { ownTodo, SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
 import { parseTurn } from "../src/server/turnargs.ts";
@@ -20,7 +21,7 @@ import { sleep, until } from "./server-world.ts";
 const SKIP = process.platform === "win32" ? "process groups" : false, fast = (ms: number) => sleep(Math.min(ms, 20));
 /** The test guard asks for each group by its leader, which the SIGTERM before a SIGCONT may have ended: the SIGCONT goes where that SIGTERM was let through. */
 const guardedSend: TurnIo["send"] = (target, signal) => void (signal === "SIGCONT" ? process.kill(target, signal) : sendSignal(target, signal as "SIGTERM"));
-const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", SESSION_PID, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
+const CLEAN = ["SB_HEAVY_HELD", "SB_HEAVY_ID", "SB_HEAVY_SLOT_FILE", "SB_TIER", "SB_TODO", "SB_TURN_HELD", SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, "PI_SUBAGENT_ID", "PI_SUBAGENT_NAME", "PI_INTERCOM_SESSION_ID", "PI_SESSION_ID"];
 function world(t: TestContext) {
 	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "turn-")), state = join(base, "state");
 	mkdirSync(state);
@@ -316,14 +317,26 @@ test("a program that is heavy takes its slot inside its turn and gives it back; 
 	assert.deepEqual([w.table.look().holders, w.line().look().holders], [[], []]);
 });
 
+test("a program inside its turn stands first for a heavy slot: the whole line waits for it", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!, early = w.table.ticket(slotReq("early"));
+	early.try();
+	const a = w.turn("a", "", heavyJob(w, "a", "echo > ran\n"));
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot: 1st of 2")), "first of the two");
+	early.leave();
+	x.release();
+	assert.equal(await a.code, 0);
+});
+
 test("no deadlock: a turn's program that needs a slot runs on the one a heavy job holds idle while it waits for the same line", { skip: SKIP }, async (t) => {
 	const w = world(t), x = w.table.ticket(slotReq("monitor")).try().held!;
-	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held\n'));
+	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held; ls heavy/lent > lent\n'));
 	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "a waits for a slot");
 	const b = w.turn("b", "", { ...heavyJob(w, "b", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > b.held\n'), env: { SB_HEAVY_HELD: String(x.k), SB_HEAVY_ID: x.id } }); // inside `heavy run`, as `npm run build && … turn run` is
 	assert.deepEqual([await a.code, await b.code], [0, 0]);
 	assert.deepEqual([w.text("a.held"), w.text("b.held")], [`1 ${x.id}\n`, `1 ${x.id}\n`]);
 	assert.ok(w.at("b.held") >= w.at("a.held"));
+	assert.equal(w.text("lent"), `${x.id}.json\n`, "noted while it runs, so the slot is lent to nobody else");
+	assert.deepEqual(readdirSync(join(w.base, "heavy", "lent")), []);
 	assert.equal(w.table.look().holders[0]?.id, x.id, "the slot is still its holder's");
 	x.release();
 });
@@ -482,6 +495,47 @@ test("a turn run of a session that holds a joined turn on the line runs at once,
 	assert.equal(await other.code, 0);
 });
 
+test("turn run --at inside a turn of its own does not start at once: it is refused with the turn that is held and how to end it, a joined one's and an outer turn run's (review F001)", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(40_000), io = { now: c.now }, env = { PI_SESSION_ID: "holder", [SESSION_PID]: String(process.pid) }, call = (...argv: string[]) => runTurn(argv, { stateDir: w.state, env: { ...w.env, ...env }, cwd: w.base, now: c.now, out: () => {}, err: () => {} });
+	await call("join", "--line", "box2", "--what", "UAT", "--est", "10-20m");
+	assert.equal(await call("start"), 0);
+	const { id } = w.line().look().holders[0]!.entry!, release = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], env, io });
+	assert.equal(await release.code, 1);
+	assert.match(release.said.join(""), new RegExp(`^sb: this runs inside the turn of «UAT» \\(${id}\\) on box2, so it cannot wait for ${c.said} there\\. End that turn first with \`[^\`]+ turn end ${id}\`, or leave --at out to start now, inside it; the program did not run\n$`));
+	assert.equal(await call("end"), 0);
+	const outer = w.turn("outer", 'echo "$SB_TURN_HELD" > held; while [ ! -e go ]; do sleep 0.05; done', { io });
+	await until(() => w.has("held") && w.text("held"), "the outer program");
+	const inner = w.turn("release", "echo > release.ran", { args: ["--at", c.hm], env: { SB_TURN_HELD: w.text("held").trim() }, io });
+	assert.equal(await inner.code, 1);
+	assert.match(inner.said.join(""), /inside the turn of «outer» \([0-9a-f]{8}\) on box2[^\n]* That turn ends with its program: book the start outside it, or leave --at out/);
+	writeFileSync(join(w.base, "go"), "");
+	assert.deepEqual([await outer.code, w.has("release.ran"), w.line().look().waiters], [0, false, []]);
+});
+
+test("turn run --at says when it books that the running turn may still hold the line then (review F008), and, started again after a missed booking, that it is an ordinary entry now (review F002)", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(20_000);
+	let ahead = 0;
+	const all: ReturnType<typeof w.turn>[] = [], turn = (...a: Parameters<typeof w.turn>) => { const r = w.turn(...a); all.push(r); return r; };
+	const io = { now: () => c.now() + ahead }, run = turn("run", "while [ ! -e go ]; do sleep 0.05; done", { io });
+	try {
+		await until(() => run.progress().some((m) => m.includes("runs")), "the holder");
+		const release = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+		await until(() => release.progress().length > 0, "its place");
+		assert.match(release.said.join(""), new RegExp(`^sb: «run» \\(cap 30 min, so until (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d at the latest\\) may still hold box2 at ${c.said};`, "m"));
+		release.stop();
+		assert.equal(await release.code, 143);
+		ahead = 6 * 60_000;
+		const again = turn("release", "echo > release.ran", { args: ["--at", c.hm], io });
+		await until(() => again.progress().length > 0, "its place again");
+		assert.match(again.said.join(""), new RegExp(`back in its earlier place on box2\nsb: its start booked for ${c.said} is over, so it is an ordinary entry now, and no other day is booked`));
+		writeFileSync(join(w.base, "go"), "");
+		assert.deepEqual([await run.code, await again.code, w.has("release.ran")], [0, 0, true]);
+	} finally {
+		for (const r of all) r.stop(); // a failure above leaves nothing that holds the file open
+		await Promise.all(all.map((r) => r.code));
+	}
+});
+
 test("a program that a signal of its own ended (an abort, a crash) ended by itself: what it left running is not stopped", { skip: SKIP }, async (t) => {
 	const w = world(t), run = w.turn("crash", `sh -c '${writes("left")}' & while [ ! -e left.pid ]; do sleep 0.05; done; kill -USR1 $$; sleep 5`, { io: { leftMs: 300 } });
 	assert.equal(await run.code, 128 + constants.signals.SIGUSR1);
@@ -507,4 +561,66 @@ test("the boss stops a running program from the roster: all of it ends, the turn
 	assert.equal(await heavy.code, 143);
 	assert.deepEqual([w.has("ran"), w.line().look().holders, w.line().look().waiters], [false, [], []], "it never ran, and keeps no place");
 	slot.release();
+});
+
+/** A clock `ahead` ms before the next minute, and the time of day of that minute: what `--at` takes. */
+const beforeMinute = (ahead: number) => {
+	const real = Date.now(), at = Math.ceil((real + ahead) / 60_000) * 60_000, by = at - ahead - real, d = new Date(at);
+	return { now: () => Date.now() + by, at, hm: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+		/** That time as the texts say it, for a pattern: with its date while the clock is still on the day before. */
+		get said() { return `(?:\\d\\d/\\d\\d )?${this.hm}`; } };
+};
+
+test("turn run --at starts at its time and not before; a long run that would reach into it says once why it waits and until when, goes after it, and an overlapping booking runs nothing", { skip: SKIP }, async (t) => {
+	const w = world(t), c = beforeMinute(3000), io = { now: c.now };
+	const release = w.turn("release", "echo > release.began; sleep 0.3", { args: ["--at", c.hm], io });
+	await until(() => release.progress().length > 0, "its place");
+	assert.match(release.progress()[0]!, new RegExp(`^waiting for box2: 1st of 1 · booked for ${c.said} · `));
+	const long = w.turn("long", "echo > long.began", { args: ["--cap", "20m"], io });
+	const second = w.turn("drill", "echo > drill.ran", { args: ["--at", c.hm], io });
+	assert.equal(await second.code, 1);
+	assert.match(second.said.join(""), new RegExp(`^sb: «release» of s-release \\([0-9a-f]{8}\\) has booked box2 for ${c.said}, until .* at the latest: book another time, or join without --at; the program did not run\n$`));
+	assert.deepEqual([await release.code, await long.code, w.has("drill.ran")], [0, 0, false]);
+	const shift = c.now() - Date.now();
+	assert.ok(w.at("release.began") + shift >= c.at - 20, `${w.at("release.began") + shift - c.at} ms after its time`);
+	assert.ok(w.at("long.began") >= w.at("release.began"));
+	const why = long.said.filter((l) => l.startsWith("sb: «long»"));
+	assert.equal(why.length, 1, "of a hundred looks");
+	assert.match(why[0]!, new RegExp(`waits until «release» of s-release \\([0-9a-f]{8}\\) is done, which has booked box2 for ${c.said} and has a cap of 30 min, so until about (?:\\d\\d/\\d\\d )?\\d\\d:\\d\\d: with its own cap of 20 min it could run into that`));
+	assert.ok(long.progress().some((m) => new RegExp(`could run into «release», booked for ${c.said}`).test(m)));
+});
+
+test("a turn that waits for its heavy slot when a booking comes too near gives the line back and waits on, and its program does not start before the booking", { skip: SKIP }, async (t) => {
+	const w = world(t), x = w.table.ticket(slotReq("x")).try().held!, at = Date.now() + 6500;
+	w.line().change((l) => l.place({ what: "release", key: "release", session: "duty", est: { low: 1, high: 60_000 }, cap: 60_000, tier: "normal", head: "", booked: at, after: { at } }, "join", { pid: process.pid }));
+	const a = w.turn("heavy", "", { ...heavyJob(w, "a", "echo > ran\n"), est: "1-5s", args: ["--cap", "5s"] });
+	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "the wait for a slot, inside its turn");
+	await until(() => w.line().look().holders.length === 0, "the line is free again");
+	x.release();
+	await sleep(300);
+	assert.deepEqual([w.has("ran"), w.line().look().waiters.map((y) => [y.entry.what, y.barred !== undefined, y.kept])], [false, [["release", false, undefined], ["heavy", true, undefined]]]);
+	assert.match(a.said.join(""), /sb: «heavy» \([0-9a-f]{8}\) waits until «release» of duty/);
+	a.stop();
+	assert.equal(await a.code, 143);
+});
+
+test("a program is told of before its cap: once for each cap, in its output and as a word for its session, early enough to ask for more", { skip: SKIP }, async (t) => {
+	const w = world(t), a = w.turn("slow", "sleep 60", { est: "1s", args: ["--cap", "3s"] }), told = () => a.said.filter((l) => l.startsWith("sb: «slow» reaches its cap")), holder = () => w.line().look().holders[0]!.entry!;
+	await until(() => told().length > 0 && holder().news !== undefined, "the notice");
+	assert.match(told()[0]!, /^sb: «slow» reaches its cap of 3 s in \d s, and is stopped then with all it started\n$/);
+	assert.match(holder().news!, /^«slow» reaches its cap of 3 s in \d s, .* \([0-9a-f]{8} on box2\)\. Will it not be done by then\? Ask the tower for a higher cap now \(call_tower why shared, first line "line: box2"\), or end it yourself at a safe point\.$/);
+	assert.equal(a.said.some((l) => l.includes("and is stopped\n")), false, "it still runs");
+	w.line().change((x) => x.put({ ...holder(), cap: 5000, news: undefined }, 1));
+	assert.equal(await a.code, 124);
+	assert.deepEqual(told().map((l) => /cap of (\d s)/.exec(l)![1]), ["3 s", "5 s"]);
+});
+
+test("on Linux the entry of a running program names its birth and its guard's", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async (t) => {
+	const w = world(t), a = w.turn("a", "echo $$ > began; while [ ! -e go ]; do sleep 0.05; done");
+	await until(() => w.line().look().holders[0]?.entry?.program, "the program");
+	const { program, guard } = w.line().look().holders[0]!.entry!;
+	assert.deepEqual([program!.birth, guard!.birth], [birthOf(program!.pid), birthOf(guard!.pid)]);
+	assert.ok(program!.birth && guard!.birth);
+	writeFileSync(join(w.base, "go"), "");
+	assert.equal(await a.code, 0);
 });

@@ -40,7 +40,7 @@ test("N+1 cannot set a car of N, and the integrator cannot name N+1 as the carri
 	assert.match(received.text, /is received/);
 	await refused(trainCar(trainDeps(w), { car: "T-15", head: SHA_A, state: "dropped", round: 1, reason: "x", evidence: "/r/x.log" } as CarParams, ctx()), /T-15|not|manifest/i);
 	w.gone(TRAIN);
-	await refused(trainCar(integratorDeps(w), { car: "T-15", head: SHA_A, state: "landed", carrier: CODE, version: "1.0.0", commit: pushed, project: "acme" } as CarParams, ctx(forwardEntry(COORD, slipBlock({ tickets: "T-15", head: SHA_A })))), /not in the manifest of carrier 2026-11-06-m|train 2026-11-06-a is live|carrier/);
+	await refused(trainCar(integratorDeps(w), { car: "T-15", head: SHA_A, state: "landed", carrier: CODE, version: "1.0.0", commit: pushed, project: "acme" } as CarParams, ctx(forwardEntry(COORD, slipBlock({ tickets: "T-15", head: SHA_A })))), /received head .* is not an ancestor of landed\.commit/);
 	assert.deepEqual(w.book.read("acme").find((v) => v.file.car.head === SHA_A)?.file.states.map((s) => s.state), ["received"], "the N car keeps its state");
 });
 
@@ -54,17 +54,17 @@ test("after a restart with both open each received car is held on its own train;
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "in_progress")]);
 	board(w, CODE, [row(SHA_B, "T-16")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "full-check", "in_progress")]);
 	const rule = (u: Unconfirmed, code: string) => trainRestartRule(w.deps as never, u, code, w.book.trainOf("acme", code));
-	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train" });
-	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train", known: true });
+	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train", known: true });
 	// N lands: its own car lands, N+1's car stays on its open train.
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "completed", { outcome: "passed" }), step(3, "land", "completed", { outcome: "passed" })]);
 	assert.equal(rule(life(SHA_A, "T-15", N), N), "landed");
-	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train", known: true });
 	// N+1 lands while N has not: N's car is not landed by it, though N+1's head holds its commits.
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "in_progress")]);
 	board(w, CODE, [row(SHA_B, "T-16")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "land", "completed", { outcome: "passed" })]);
 	assert.equal(rule(life(SHA_B, "T-16", CODE), CODE), "landed");
-	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train", known: true });
 });
 
 test("a car cannot join N+1 after its stacked assemble ran: the refusal is today's `already assembled`", async () => {

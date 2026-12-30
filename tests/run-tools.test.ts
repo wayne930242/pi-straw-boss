@@ -101,17 +101,29 @@ test("a run's pi is given the tower tools and read-only files and nothing else: 
 	const srv = server();
 	const r = await rig(srv, { tools: LOCAL_RUN_TOOLS });
 	const active = r.session.getActiveToolNames().sort();
-	const registered = ["call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main", "tower_topic", "tower_line", "tower_memory", "tower_reply", "tower_done", "link_request", "boss_wait_ask", "pool_unplaceable"];
+	const registered = ["find_past", "call_tower", "boss_server", "tower_list", "board_read", "tower_send", "boss_open_main", "boss_close_main", "boss_revive_main", "tower_topic", "tower_line", "tower_memory", "tower_reply", "tower_done", "link_request", "boss_wait_ask", "pool", "pool_drop", "pool_unplaceable"];
 	for (const n of [...registered, ...RUN_FILE_TOOLS]) assert.ok(active.includes(n), `${n} is active`);
 	assert.deepEqual(active, [...registered, ...RUN_FILE_TOOLS].sort(), "and nothing else is");
 	const all = r.session.getAllTools().map((t) => t.name);
 	for (const n of ["bash", "write", "edit", "subagent", "subagent_resume", "intercom"]) assert.ok(!all.includes(n), `${n} is not registered`);
 });
 
+test('tower help and malformed calls stay in pi, including schema errors that skip tool_result', async () => {
+	const { out, srv } = await run([
+		['call_tower', { why: 'help' }], ['pool', { action: 'help', topic: 'promote' }],
+		['call_tower', { why: 'blocked', waitsOn: {} }], ['pool', { action: 'drop' }],
+	], { tools: LOCAL_RUN_TOOLS });
+	assert.match(out[0]!, /linkWait.*declined/s);
+	assert.match(out[1]!, /promote: give item and project/);
+	assert.match(out[2]!, /Usage: .*waitsOn.what/);
+	assert.match(out[3]!, /Usage: .*promote: give item and project/s);
+	assert.deepEqual(srv.requests.filter(q => q.cmd === 'run-tool'), []);
+});
+
 test("the allowlist names exactly the tools the run registers, and every tool the tower prompt and the brief name", () => {
-	assert.deepEqual([...RUN_TOWER_TOOLS].sort(), ["board_read", "boss_close_main", "boss_open_main", "boss_revive_main", "boss_server", "boss_wait_ask", "call_tower", "link_request", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "tower_line", "pool_unplaceable"].sort());
+	assert.deepEqual([...RUN_TOWER_TOOLS].sort(), ["find_past", "board_read", "boss_close_main", "boss_open_main", "boss_revive_main", "boss_server", "boss_wait_ask", "call_tower", "link_request", "tower_done", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "tower_line", "pool", "pool_drop", "pool_unplaceable"].sort());
 	assert.deepEqual([...RUN_FILE_TOOLS], ["read", "grep", "find", "ls"]);
-	const named = (text: string) => [...new Set(text.match(/\b(?:tower_[a-z]+|boss_[a-z_]+|board_read|call_tower|link_request|pool_unplaceable)\b/g) ?? [])];
+	const named = (text: string) => [...new Set(text.match(/\b(?:tower_[a-z]+|boss_[a-z_]+|board_read|call_tower|link_request|pool_drop|pool_unplaceable)\b/g) ?? [])];
 	// A quoted request the run passes to a main it opens ("... call `boss_duty` ...") names that main's tool, not the run's.
 	const prompt = readFileSync(new URL("../prompts/tower-run.md", import.meta.url), "utf8").replace(/\("[^"]*"\)/g, "");
 	// toolWord's "(was boss_status)" (0.83.0, one release) names the folded tool as history, not as one to call.

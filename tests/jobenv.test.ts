@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { jobThreads, noteAdmitted } from '../src/host/jobenv.ts';
+import { jobThreads, noteAdmitted, topExports } from '../src/host/jobenv.ts';
+import { isIdentity } from '../src/server/client.ts';
 import { HerdrSurfaceProvider } from '../src/host/herdr/herdr-surface-provider.ts';
 import { scriptText } from '../src/host/herdr/terminal.ts';
 
@@ -35,4 +36,16 @@ test('a worker launch the admission noted exports SB_TIER and SB_TODO, with the 
 	assert.equal(host.launchLines("PI_SUBAGENT_NAME='env-it'\\''s' PI_SUBAGENT_AGENT='worker' pi"), 'export SB_TIER=low', 'a quoted name; a todo that is no uid is left out');
 	const withThreads = new HerdrSurfaceProvider({ paneConfig: {} as never, platform: 'darwin', workerNice: () => 0, jobThreads: () => 4 });
 	assert.match(withThreads.launchLines("PI_SUBAGENT_NAME='env-w' PI_SUBAGENT_AGENT='worker' pi") ?? '', /: "\$\{SB_JOB_THREADS:=4\}"; export SB_JOB_THREADS\n[\s\S]*\nexport SB_TIER=high\nexport SB_TODO='t_eeeeeeeeee'$/);
+});
+
+test("a launch passes the top main's session on to the child, and through it to that child's own launches", () => {
+	const line = "PI_SUBAGENT_NAME='env-top' PI_SUBAGENT_AGENT='worker' pi", was = process.env.SB_TOP_SESSION;
+	try {
+		process.env.SB_TOP_SESSION = "01a2a126-2056-766d-956e-8fc236181b7a";
+		assert.equal(topExports(), "export SB_TOP_SESSION='01a2a126-2056-766d-956e-8fc236181b7a'");
+		assert.ok(new HerdrSurfaceProvider({ paneConfig: {} as never, jobThreads: () => 0 }).launchLines(line)!.includes(topExports()!));
+		process.env.SB_TOP_SESSION = "x'; rm -rf ~";
+		assert.equal(topExports(), undefined, "only a session id");
+	} finally { if (was === undefined) delete process.env.SB_TOP_SESSION; else process.env.SB_TOP_SESSION = was; }
+	assert.equal(isIdentity("SB_TOP_SESSION"), true, "the detached server never inherits it");
 });

@@ -101,7 +101,7 @@ export interface HeadDeps<L extends HeadLive> {
 }
 /**
  * The head tower's `ensure`: the live service when its tab is still there, else a workspace made for it (`makeHead`) and a service of kind `head` in `head/`. It makes nothing before it is first asked for, one ask at a time,
- * and a service whose tab is gone (or whose ids name a stranger's tab) is lost first, as a tower's is, so the head is made again with its conversation, memory, asks, and chapters where they were. In the minute after a
+ * and a service whose tab is gone (or whose ids name a stranger's tab) is lost first (a tower's stands without its tab, the head's does not), so the head is made again with its conversation, memory, asks, and chapters where they were. In the minute after a
  * Herdr restart a tab that is not found is not a tab that is gone: the crown tab is looked for under other ids, and when it is not back yet the ask fails and the service stays (HH1-F003).
  */
 export function createHead<L extends HeadLive>(d: HeadDeps<L>): { ensure(): Promise<HeadEnsured> } {

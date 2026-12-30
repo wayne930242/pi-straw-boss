@@ -22,10 +22,11 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: node --test tests/platform.test.ts
-      - run: node --import ./tests/setup.ts --test --test-name-pattern="lock|temp cleanup|two processes|unsupported hard links" tests/link-store.test.ts
+      # still-green by its file: npx is a .cmd here, and cmd would read the `|` of the name pattern.
+      - run: node node_modules/still-green/dist/cli.js --fresh "CI runs every test" node --test tests/platform.test.ts
+      - run: node node_modules/still-green/dist/cli.js --fresh "CI runs every test" node --import ./tests/setup.ts --test --test-name-pattern="lock|temp cleanup|two processes|unsupported hard links" tests/link-store.test.ts
       # The LAN CA's writer, store, and network checks (an OpenSSL check skips on Windows when the runner has no openssl, and fails on Linux CI), and the listener: the first-byte split and `pauseOnConnect` on a Windows socket, and the firewall's rule-name quoting through PowerShell's own parser (tests/lan-firewall.test.ts).
-      - run: node --import ./tests/setup.ts --test tests/lan-x509.test.ts tests/lan-ca.test.ts tests/lan-net.test.ts tests/lan-listener.test.ts tests/lan-firewall.test.ts
+      - run: node node_modules/still-green/dist/cli.js --fresh "CI runs every test" node --import ./tests/setup.ts --test tests/lan-x509.test.ts tests/lan-ca.test.ts tests/lan-net.test.ts tests/lan-listener.test.ts tests/lan-firewall.test.ts
 
   # The state folder's ACL on real icacls and PowerShell, from an elevated token with UAC off (runneradmin, the U12 condition): explicit BA and AU grants are taken off, a deny ACE still refuses.
   win-acl:
@@ -36,4 +37,4 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: node --import ./tests/setup.ts --test tests/win-acl.test.ts
+      - run: node node_modules/still-green/dist/cli.js --fresh "CI runs every test" node --import ./tests/setup.ts --test tests/win-acl.test.ts

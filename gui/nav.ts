@@ -14,7 +14,7 @@ export function crumbs(scene: Readonly<Scene>) {
 		return node;
 	};
 	const nav = document.getElementById("crumbs")!, { route: r, net, info } = scene;
-	if (r.view === "map") return nav.replaceChildren(part("b", "Straw Net"), part("span", m.all_bases()));
+	if (r.view === "map" || r.view === "agent") return nav.replaceChildren(part("b", "Straw Net"), part("span", m.all_bases()));
 	if (r.view === "head" || (r.view === "session" && r.ws === HEAD_KEY)) return nav.replaceChildren(part("a", "Straw Net", { view: "map" }), part("b", noun("head_tower")));
 	const label = net?.bases.find((b) => b.id === r.ws)?.label ?? r.ws, name = r.view === "session" ? (locate(net, r.key)?.u.name ?? info?.name ?? r.key) : "";
 	// A subagent sits under the session that launched it, and that one under its own launcher.
@@ -31,7 +31,7 @@ export function crumbs(scene: Readonly<Scene>) {
 /** Into a base the view zooms out of the base's spot on the map; into a session it slides in; going up it settles back. */
 export function entrance(next: NetRoute, before: NetRoute, from?: DOMRect) {
 	// The head page is the session view on the head's key.
-	const slot = (r: NetRoute) => (r.view === "head" ? "session" : r.view), depth = (r: NetRoute) => ["map", "workspace", "session"].indexOf(slot(r));
+	const slot = (r: NetRoute) => (r.view === "head" || r.view === "agent" ? "session" : r.view), depth = (r: NetRoute) => ["map", "workspace", "session"].indexOf(slot(r));
 	const kind = depth(next) < depth(before) ? "enter-back" : next.view === "workspace" && from ? "enter-zoom" : slot(next) === "session" && slot(before) !== "session" ? "enter-slide" : "";
 	const view = document.getElementById({ map: "map", workspace: "ws-view", session: "session-view" }[slot(next)])!;
 	if (!kind) return;

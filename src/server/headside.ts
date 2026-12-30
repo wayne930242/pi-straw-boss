@@ -1,3 +1,4 @@
+import { commandOwner } from "../seat.ts";
 import { phrase } from "./phrase.ts";
 import { join } from "node:path";
 import type { IntercomLike } from "./kit.ts";
@@ -106,7 +107,9 @@ export async function headBrief(d: HeadBriefDeps, input: { woken: number; run: R
 	}
 	const kept = readMemory(d.slot, ws, d.now()), section = memorySection(kept.memory, d.now(), kept.problem), note = lastNote(d.slot, ws, "local");
 	const chapter = input.run.chapter ?? { n: 1, since: input.run.startedAt, turns: 0, resumed: false };
+	const command = commandOwner(d.slot.stateDir, d.now());
 	const brief: HeadBriefInput = {
+		...(command && { command }),
 		identity: d.record().id, woken: `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`, boss: Boolean(input.run.conversation), chapter,
 		workspaces: rows, ...(d.auto?.() ? { auto: `${d.auto()!}\n${WATCH_BRIEF}` } : {}),
 		asks: headAskLines(d.slot, d.now()),

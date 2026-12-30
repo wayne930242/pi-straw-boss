@@ -57,8 +57,8 @@ export function sweepArchive(d: { stateDir: string; now: number; dryRun?: boolea
 export function savedCarNames(stateDir: string): Set<string> {
 	const out = new Set<string>();
 	for (const dir of [stateDir, ...folders(join(stateDir, "servers")).map((name) => join(stateDir, "servers", name))]) {
-		const { book, refused } = carStore(dir).load();
-		if (refused !== undefined) throw new Error(`the saved car book in ${dir === stateDir ? "the state folder" : "servers/"} cannot be read: ${refused}`);
+		const { book, refused, unread } = carStore(dir).load(), why = refused ?? unread;
+		if (why !== undefined) throw new Error(`the saved car book in ${dir === stateDir ? "the state folder" : "servers/"} cannot be read: ${why}`);
 		if (book === undefined) continue;
 		if (!isObject(book) || !Array.isArray(book.cars)) throw new Error("the saved car book is not of this version");
 		for (const car of book.cars) if (isObject(car) && typeof car.key === "string") out.add(`${String(car.project)}/${car.key.replace(/#\d+$/, "")}`);

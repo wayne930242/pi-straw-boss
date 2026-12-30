@@ -9,12 +9,20 @@ import { cleanupReport } from "../wrapledger.ts";
 import { backlogPlan, wrapReader, type WrapMode } from "./backlog.ts";
 import { poolAtWrap } from "./wrap.ts";
 import { checkObligations } from "./wrapobligations.ts";
-import { openAtWrap } from "./wraptodos.ts";
+import { type OpenWaits, openAtWrap } from "./wraptodos.ts";
 
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
+type WrapReply = ReturnType<typeof reply>;
+export interface AfterAnswer {
+	accept(commit: () => Promise<WrapReply>, recheck: () => Promise<string[] | void>): Promise<WrapReply>;
+	check(): void;
+}
 export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
 	| { mode?: WrapMode; summary: string; command?: never; backlog?: string };
 export interface WrapDelivery {
+	cars?: string[];
+	/** sb wraps a finished tab by itself (selfwrap.ts): why, and the todos it closed. */
+	own?: { why: string; done: string[] };
 	lead?: true;
 	verify(): Promise<void>;
 	accepted(): void;
@@ -27,6 +35,8 @@ interface Steps extends Pick<WrapDeps, "flushMoves" | "attended" | "reach" | "he
 	hold(refused?: boolean): void;
 	approval(c: ExtensionContext, session: string): (() => Promise<void>) | undefined;
 	refusal(text: string, command?: boolean): string | undefined;
+	/** The todos of a main that sb can put away which wait (parkmain.ts). */
+	waits?: OpenWaits;
 	/** Why no dialog is needed: a tower opened this main, and closed it without the boss before the wrap did (docs/specs/2026-12-23-car-settle.md); not once the boss wrote in its pane. */
 	towers(): boolean;
 	finish(text: string, auto: boolean, unattended: boolean | "tower", notes: string, delivery?: WrapDelivery): Promise<ReturnType<typeof reply>>;
@@ -37,7 +47,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 	const { pi, cfg, guiDir, me, s } = kit;
 	const read = wrapReader(kit);
 	let askingPool: Promise<void> | undefined;
-	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal) => {
+	return async (c: ExtensionContext, request: WrapRequest, signal?: AbortSignal, handoff?: Pick<WrapDelivery, 'cars' | 'own' | 'verify'>, afterAnswer?: AfterAnswer) => {
 		const { mode, backlog, command, summary } = request;
 		const retry = command ? "run /boss wrap again" : "call boss_wrap again";
 		if (mode !== undefined && (mode !== "save" && mode !== "leave" || backlog !== undefined)) throw new Error("mode must be save or leave, without backlog");
@@ -47,6 +57,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 		const initialList = mode ? structuredClone(read(session)) : undefined;
 		const check = () => {
 			signal?.throwIfAborted();
+			afterAnswer?.check();
 			const refused = d.refusal(line ?? mode ?? "", command);
 			if (refused) throw new Error(refused);
 			if (command && !c.isIdle()) throw new Error("A turn is running; wrap after it ends");
@@ -57,9 +68,9 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const active = await d.probe.wrap();
 			return [...(c.hasPendingMessages() ? ["messages wait in your queue: read them first"] : []), ...active];
 		};
-		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd)), ...await running()];
+		const notReady = async () => [...(planning ? [] : await openAtWrap(kit, session, cwd, d.waits)), ...await running()];
 		const poolRead = () => poolAtWrap(guiDir, main, file, s.branch(), cfg.now());
-		const grant = !planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined;
+		const grant = handoff?.verify ?? (!planning && !s.autoOn() && d.attended?.() !== false ? d.approval(c, session) : undefined);
 		const why = await notReady();
 		const plan = async () => {
 			const current = await backlogPlan(kit, session, cwd, mode ? line : summary, mode, read);
@@ -87,8 +98,18 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup, missing].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
-		const approved = async (auto: boolean, unattended: boolean | "tower", asked: boolean) => {
-			if (!asked && !first) return d.finish(report, auto, unattended, initial.notes);
+		// A later turn invalidates readiness, not the milestone or an already applied backlog move.
+		let verifyDisposition: (() => void | Promise<void>) | undefined;
+		const recheck = async () => {
+			check();
+			const active = await notReady();
+			if (active.length) throw new Error(`Not ready to wrap up: ${active.join('; ')}`);
+			await verifyDisposition?.();
+			check();
+		};
+		const commit = (run: () => Promise<WrapReply>) => afterAnswer ? afterAnswer.accept(run, recheck) : run();
+		const approved = (auto: boolean, unattended: boolean | "tower", asked: boolean) => commit(async () => {
+			if (!asked && !first && !afterAnswer) return d.finish(report, auto, unattended, initial.notes);
 			check();
 			first?.check();
 			const current = first ? await plan() : undefined;
@@ -96,13 +117,13 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			const since = await notReady();
 			check();
 			const latest = pending();
+			if (!asked && !(unattended === 'tower' ? d.towers() : unattended ? d.attended?.() === false : s.autoOn())) throw new Error('Automatic approval changed. Preview again.');
 			if ((latest.pool && latest.pool !== pool) || (mode && latest.report !== report)) since.push("unclaimed pool work or its worktrees changed");
 			if (current) since.push(...current.blockers);
 			if (since.length) {
 				const why = command ? "Wrap blocked after approval" : `${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked`;
 				return reply(`${why}: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then ${retry}.`, { wrapped: false });
 			}
-			if (!current) return d.finish(latest.report, auto, unattended, latest.notes);
 			const authority = () => {
 				check();
 				if (c.hasPendingMessages()) throw new Error("messages wait in your queue: read them first");
@@ -111,8 +132,11 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				if ((now.pool && now.pool !== pool) || (mode && (now.pool !== pool || now.timed !== initial.timed))) throw new Error("Unclaimed pool work changed. Nothing closed.");
 				if (mode) checkObligations(kit, session);
 			};
+			verifyDisposition = authority;
+			if (!current) return d.finish(latest.report, auto, unattended, latest.notes);
 			authority();
 			const { receipt, reportedSave } = await current.apply();
+			verifyDisposition = () => { authority(); receipt(); };
 			const verify = async () => {
 				const active = await running();
 				if (active.length) throw new Error(active.join("; "));
@@ -128,7 +152,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 					if (reportedSave && s.file === file && c.sessionManager.getSessionId() === session) pi.appendEntry(ENTRY, { reportedSave });
 				},
 			});
-		};
+		});
 		if (grant) {
 			const verify = async () => {
 				await grant();
@@ -136,8 +160,12 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				const held = poolRead();
 				if (held.pool || held.timed) throw new Error("unclaimed pool work");
 			};
-			try { await verify(); } catch (error) { missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
-			if (!missing) return d.finish(report, false, false, initial.notes, { lead: true, saved: "", verify, accepted() {} });
+			try { await verify(); } catch (error) { if (handoff) throw error; missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
+			if (!missing) return commit(async () => {
+				verifyDisposition = verify;
+				if (afterAnswer) await verify();
+				return d.finish(report, false, false, initial.notes, { ...(handoff ? { cars: handoff.cars, own: handoff.own } : { lead: true as const }), saved: "", verify, accepted() {} });
+			});
 			check();
 		}
 		if (!pool && s.autoOn()) return approved(true, false, false);

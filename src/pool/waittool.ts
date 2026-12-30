@@ -1,14 +1,20 @@
+import { poolHelp } from '../toolhelp.ts';
 import { Type } from 'typebox';
 import type { Kit } from '../state.ts';
+import type { LocalNet } from '../factory.ts';
+import { leadOf, projectOf } from '../lead.ts';
+import { loadRecord, recordPath } from '../roles.ts';
+import { idOfFile } from '../stragglerscan.ts';
 import { ledgerList } from '../forkimport.ts';
 import { parseLinks } from './links.ts';
 import { postTask } from './post.ts';
-import { holdsFor } from './lineage.ts';
+import { mayRead } from './dispatch.ts';
+import { holdsFor, lineageOf } from './lineage.ts';
 import { isItemId, poolEnabled, poolKey, poolLinks, readItem, updateItem } from './store.ts';
 import { edgeRefusal } from './waitguard.ts';
-import { withHistory } from './rule.ts';
+import { type Item, withHistory } from './rule.ts';
 import { queueStamp, untilInput, timeBlocked } from './timeblock.ts';
-import { itemWaits, waitFields, waitStarts, waitStates } from './waits.ts';
+import { itemWaits, manualWait, waitFields, waitStarts, waitStates } from './waits.ts';
 
 type Params = Record<string, unknown>;
 interface Task { id?: unknown; status?: unknown; metadata?: unknown }
@@ -27,7 +33,7 @@ function linkInput(p: Params): string[] | undefined {
 		const token = p.after !== undefined && isItemId(value) ? `item:${value}` : value;
 		const parsed = typeof token === 'string' && !/\s/.test(token) && parseLinks(token);
 		if (!parsed || parsed === 'invalid' || (p.after !== undefined && !token.startsWith('item:'))) {
-			throw new Error(`Invalid link in ${p.after !== undefined ? 'after' : 'waitsOn'}: ${JSON.stringify(value)?.slice(0, 100)}. Use car:, train:, ticket:, release:, todo: or item: links.`);
+			throw new Error(`Invalid link in ${p.after !== undefined ? 'after' : 'waitsOn'}: ${JSON.stringify(value)?.slice(0, 100)}. Use wait:, car:, train:, ticket:, release:, todo: or item: links.`);
 		}
 		links.add(parsed.links[0]!);
 	}
@@ -51,7 +57,22 @@ export function checkPushWaits(dir: string, key: string, waits: ReturnType<typeo
 	if (timeBlocked(waits.until, now) || waits.waitsOn?.some(l => link?.(l) !== 'landed')) throw new Error('blocked: post without device, or post when due');
 }
 
-export function poolWait(dir: string, key: string, session: string, tasks: readonly Task[], p: Params, now = Date.now()) {
+/** The host supplies the session file and live net, never a role or project from tool input. */
+interface WaitCaller extends LocalNet { file: string }
+function projectSeat(dir: string, it: Item, session: string, caller?: WaitCaller) {
+	if (!caller || idOfFile(caller.file) !== session || !mayRead(it, { id: session }, id => lineageOf(dir, id))) return false;
+	const record = loadRecord(recordPath(dir, caller.file));
+	if (record?.file !== caller.file || record.role !== 'main' || record.ended || record.wrapped || record.handedOver || record.openedBy?.startsWith('link:')) return false;
+	const { sessions, ps } = caller, live = sessions.find(s => s.id === session);
+	const pane = ps.find(p => p.pane_id === live?.herdrLocation?.paneId), cwd = pane?.cwd || live?.cwd;
+	if (!pane || record.pane !== pane.pane_id || pane.tokens?.sb_role !== 'main' || pane.tokens.sb_closing || pane.tokens.sb_opened_by?.startsWith('link:')) return false;
+	if (!cwd || poolKey(cwd).project !== it.project || !holdsFor(dir, session, session)) return false;
+	if ((record.duty ?? 'coordinator') === 'coordinator' && pane.tokens.sb_duty === 'coordinator') return true;
+	const name = projectOf(it.project);
+	return record.duty === 'standing' && !!name && leadOf(dir, name, sessions, ps)?.session.id === session;
+}
+
+export function poolWait(dir: string, key: string, session: string, tasks: readonly Task[], p: Params, now = Date.now(), caller?: WaitCaller) {
 	const until = untilInput(p.until, now), item = String(p.item ?? ''), links = linkInput(p);
 	if (links === undefined && until === undefined) throw new Error('wait needs waitsOn or until');
 	const update = (id: unknown) => JSON.stringify({ action: 'update', id, ...(links && { waitsOn: links.join(' ') || null }),
@@ -76,12 +97,16 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 		return { text: `${item} is held as your todo #${String(todo.id)}: set the wait there with todo ${update(todo.id)}.`, details: { item, todo: todo.id } };
 	}
 	const saved = updateItem(dir, key, item, undefined, it => {
-		if (it.posted.by !== `session:${session}` && !(it.claim && holdsFor(dir, it.claim.by, session))) throw new Error('only the poster or holder sets a wait');
+		if (it.posted.by !== `session:${session}` && !(it.claim && holdsFor(dir, it.claim.by, session)) && !projectSeat(dir, it, session, caller)) throw new Error('only the poster, holder, live project lead or coordinator sets a wait');
 		if (it.state !== 'open') throw new Error(`item is ${it.state}`);
 		const added = links?.filter(l => l.startsWith('ticket:') && !itemWaits(it).includes(l));
 		const history = added?.length ? withHistory(it, { at: now, what: 'ticket wait', by: session, why: added.join(' ') }) : it.history;
 		const waitSince = links ? waitStarts(links, it.waitSince, { before: itemWaits(it), now }) : it.waitSince;
 		const next = { ...it, history, waitSince, ...(links && waitFields(links, it.reached)) };
+		if (links?.length === 0 && manualWait(it)) {
+			const { waitsOn: _wait, ...metadata } = it.task.metadata!;
+			next.task = { ...it.task, metadata };
+		}
 		if (until === undefined) return next;
 		if (!timeBlocked(until, now)) return { ...next, until: undefined, ...queueStamp(it, now) };
 		if (it.until === until) return next;
@@ -94,9 +119,10 @@ export function poolWait(dir: string, key: string, session: string, tasks: reado
 
 export function registerChildPool(kit: Kit) {
 	const { pi, guiDir, cfg } = kit;
-	pi.registerTool({ name: 'pool', label: 'pool', description: 'Post short work or set a wait on your item or #todo. Only a tab main claims.',
-		parameters: Type.Object({ action: Type.Union([Type.Literal('post'), Type.Literal('wait')]), until: Type.Optional(Type.String()), what: Type.Optional(Type.String({maxLength:120})), item: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())) }),
+	pi.registerTool({ name: 'pool', label: 'pool', description: 'Post work or wait on your item or #todo. Only a tab main claims.',
+		parameters: Type.Object({ action: Type.String({ enum: ['post', 'wait', 'help'] }), topic: Type.Optional(Type.String()), until: Type.Optional(Type.String()), what: Type.Optional(Type.String({maxLength:120})), item: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())) }),
 		execute: async (_id, p, _signal, _progress, ctx) => {
+			if (p.action === 'help') return { content: [{ type: 'text', text: poolHelp('child', p.topic) }], details: undefined };
 			if (!poolEnabled(guiDir) || cfg.env.STRAW_BOSS_RUN_NONCE) throw new Error('pool unavailable in this session');
 			const session = ctx.sessionManager.getSessionId(), { key, project } = poolKey(ctx.cwd), now = cfg.now();
 			if (!session) throw new Error('missing session id');

@@ -1,8 +1,11 @@
+import { backShuts } from "./backstack.ts";
 import { h } from "./dom.ts";
+import { pullable } from "./psheet.ts";
 import { m } from "./sentences.ts";
 
 // One image at a time over the whole page: the chat's thumbnails open it here. A tap on the image toggles its own size (scrolling when
-// larger than the screen); the arrows and ← → step through the images of the same message; Escape, ×, or a tap beside the image closes it.
+// larger than the screen); the arrows and ← → step through the images of the same message; Escape, ×, or a tap beside the image closes it,
+// and so does a swipe down while it is fitted: the picture follows the finger and the ground fades (psheet.ts).
 
 export function lightbox(srcs: string[], start: number) {
 	let at = start;
@@ -28,7 +31,10 @@ export function lightbox(srcs: string[], start: number) {
 		if (srcs.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) (event.preventDefault(), step(event.key === "ArrowLeft" ? -1 : 1));
 	});
 	d.addEventListener("close", () => d.remove());
+	d.style.overscrollBehavior = "contain";
+	pullable(d, { shut: () => d.close(), on: () => !d.classList.contains("zoom"), moves: img, part: (p) => (d.style.background = p ? `color-mix(in srgb, var(--bg) ${94 * (1 - p)}%, transparent)` : "") });
 	document.body.append(d);
 	show();
 	d.showModal();
+	backShuts(d);
 }

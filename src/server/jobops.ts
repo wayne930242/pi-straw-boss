@@ -30,6 +30,7 @@ export function createJobs(d: JobDeps) {
 		send: runner.send,
 		/** The `link-job` holder op of a session (linkwaitsops.ts). */
 		op: ask.op,
+		waking: ask.waking,
 		/** The requester's look, then each handler's. */
 		async tick(): Promise<void> {
 			await ask.tick();

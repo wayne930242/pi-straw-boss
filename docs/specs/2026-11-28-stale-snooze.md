@@ -61,6 +61,24 @@ The main's own copy ends with today's hint and, in the same line, the snooze:
 
 A held box's copy keeps its held hint, followed by the same snooze clause. The tower's and the standing main's copies carry no snooze clause: they cannot snooze another main's reminder.
 
+### On an unattended device (boss 2026-12-25)
+
+「而且兩個無人塔台都直接閒置，這個問題我已經向 sb 那邊反映了非常多次，我不知道問題在哪裡」. Two boxes rested for a day with open work, and no reminder went out: an hourly loop held it, every fire of the loop renewed the last move, waits in free text never came due, and a dead worker counted as points in use. On an unattended device (`policy.mode`), and only there:
+
+- **What holds it (item 1).** An armed loop holds nothing. A running monitor holds for 60 minutes from its start; so does a `boss_watch` with no first change, from when it was set (a main that wants longer snoozes on the watch). A wake that fired and is not handled yet holds as before. A pane that Herdr calls working holds until its session file had no new entry for 2 hours; after that the notice goes to everybody but that main, which is never asked while its pane works.
+- **What is a move (item 5).** A turn that a loop or a monitor began (`custom_message` of `pi-loop-monitor`), or a capacity notice of the server, is a move only once it does something: a change of the todo list, a launch, an edit or a write, a claim, a car, a message to somebody (`ACTS` in `src/server/worked.ts`). Reading and bash are none. The next real input ends that turn. A message that wakes nobody (pi-intercom's `noWake`) is no input and no move; a command typed at the prompt is a move and begins no turn. A main whose last move cannot be told (its pane names no session file, or the readable tail holds only such turns) keeps the last one the watch knew, else the age of its board line, else the first look that saw it (`capacity/_box.json`).
+- **Waits that nobody asks about.** Every open todo waits, and at least one waits in free text without a date: after 24 hours without a change of the todo list, `capacity waits` goes to the main and to this device's standing main, once a day. It names up to three of them with what they wait for and asks whether that still holds: finish it, date it (`until`), link it (`todo:`, `ticket:`, `car:`), or ask the one it names. A todo behind a link sb can follow, with a future `until`, or that its main keeps behind something (`pool answer`, which sb asks about again itself), is not named. The boss gets no card from this.
+- **Who else hears.** [Capacity's rule for a box main](2026-11-24-capacity.md#a-box-main-is-heard-on-the-controllers-side-boss-2026-12-25).
+
+### A session in a queue is not idle (boss 2026-12-25, every device)
+
+「等待排隊的 agent 現在會被當成 閒置，這是不對的判斷」. A session waits in a queue while it, or a child of it, has a place in a resource line (waiting, offered or running), a place at the heavy slots, or a launch the red gate holds. `src/queued.ts` alone decides it, for every place below.
+
+- Such a session is never `stale`, `under`, `idleReady`, "finished", woken as idle, on the wrap list or on auto mode's idle list, and `boss_watch` and the board show it as commanding, not idle. Its hold is `line`, with the line and the place: `2nd in line mac`.
+- The 60 minutes of a monitor do not run while it has a place: `turn run` waits inside a monitor, for hours if need be. The time since its last move counts from when it left the queue.
+- A place counts while its process or session is there. One whose session is gone, or whose offer nobody took in 5 minutes, holds nothing; one that missed an offer and stands in the line again does.
+- A free todo that needs none of its queued machines may still bring the reminder, once per episode: `waits 2nd in line mac; #7 does not need it`. That is told by the todo each entry names; when one entry names none, there is no reminder.
+
 ### Repeats and routing
 
 - The first notice of a stale episode goes as today: to the tower that hears of the main's workspace, this device's standing main, and the main itself unless its pane is working.

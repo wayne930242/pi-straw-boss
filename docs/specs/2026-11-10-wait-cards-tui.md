@@ -41,7 +41,7 @@ A **digest** of the pane's own tower goes on the polls: `prompt-poll`'s answer a
 
 `/boss wait [-w <workspace id | label | head>]`. It is new code in `src/waitcmd.ts`, with the dialog functions passed in, as `memorycmd.ts` takes `ask`.
 
-1. **The card list.** One row per card, in a `ctx.ui.select` titled `等你處理（3）` / `Waits for you (3)`. A row reads `［主塔台］需要你處理：<do>・由 mp3946-print・12 分前`, plus `［已暫放］` when parked and `（你已回覆）` when answered with no press. A single card skips the list. With no cards it says `沒有等你處理的卡片。` / `No wait card is open for you.`
+1. **The card list.** One row per card, in a `ctx.ui.select` titled `等你處理（3）` / `Waits for you (3)`. A row reads `［主塔台］需要你處理：<do>・由 app12-print・12 分前`, plus `［已暫放］` when parked and `（你已回覆）` when answered with no press. A single card skips the list. With no cards it says `沒有等你處理的卡片。` / `No wait card is open for you.`
 2. **The card and its acts.** A second select. Its title is the whole card (what happened, what you do, where, after that, raised by), drawn as `/boss memory` draws a row's detail. The acts by kind:
 
    | Kind, state | Acts |

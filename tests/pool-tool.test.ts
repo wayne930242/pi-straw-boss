@@ -577,15 +577,43 @@ test("unplaceable: a tower of the project marks it and the head tower is told on
 	assert.match(head[0]!, /no main covers billing/);
 });
 
+test("drop: a main's open replacement retires only that project's unclaimed one-off item", async () => {
+	const r = repos(), { m } = await mainAt("replacement", r.wt), key = poolKey(r.sb).key;
+	const make = () => postItem(world.stateDir, { project: r.sb, by: "session:gone", task: { subject: "Watch build" }, now: Date.now(), until: Date.now() + 86400000 });
+	const a = make(), b = make(), drop = (item: string) => m.call("pool", { action: "drop", item, why: "watch covered" });
+	assert.equal((await drop(a.id)).isError, true);
+	await m.call("todo", { action: "create", subject: "Watch build", metadata: { replacesPool: a.id } });
+	assert.equal((await drop(b.id)).isError, true);
+	const retired = await drop(a.id);
+	assert.equal(retired.isError, false, text(retired));
+	assert.equal(readItem(world.stateDir, key, a.id)?.state, "dropped");
+	assert.match(readItem(world.stateDir, key, a.id)?.history.at(-1)?.why ?? "", /#1/);
+	assert.equal((await drop(a.id)).isError, true);
+	await m.call("todo", { action: "create", subject: "Watch build", metadata: { replacesPool: b.id } });
+	assert.ok("item" in claimItem(world.stateDir, key, b.id, { by: "elsewhere", now: b.until! }));
+	assert.equal((await drop(b.id)).isError, true);
+	assert.equal(readItem(world.stateDir, key, b.id)?.state, "claimed");
+});
+
 test("pool_unplaceable: a tower run marks an item of its workspace's project; another project's is refused", async () => {
 	const { runTool } = await import("../src/server/runtools.ts");
 	const r = repos(), key = poolKey(r.sb).key, now = Date.now();
 	const here = postItem(world.stateDir, { project: r.sb, task: { subject: "here" }, by: "boss", now }), there = postItem(world.stateDir, { project: r.ttt, task: { subject: "there" }, by: "boss", now });
-	const host = { boardDir: join(world.stateDir, "board"), identity: "tower-wR", now: () => now, who: { workspace: "wR" }, took: () => undefined, reach: { read: async () => ({ ps: [{ pane_id: "wR:p1", workspace_id: "wR", cwd: r.wt }] }) } } as never;
+	const elsewhere = [{ pane_id: "wT:p1", workspace_id: "wT", cwd: r.ttt }];
+	const host = { boardDir: join(world.stateDir, "board"), identity: "tower-wR", now: () => now, who: { workspace: "wR" }, took: () => undefined, reach: { read: async () => ({ ps: [{ pane_id: "wR:p1", workspace_id: "wR", cwd: r.wt }, ...elsewhere] }) } } as never;
 	await assert.rejects(runTool(host, "local", "pool_unplaceable", { item: there.id, why: "x" }), /own workspace's panes/);
 	assert.equal(readItem(world.stateDir, poolKey(r.ttt).key, there.id)!.unplaceable, undefined);
+	elsewhere.length = 0; // no workspace has a pane in it, so this tower got its notice and is the one to mark it
+	assert.match((await runTool(host, "local", "pool_unplaceable", { item: there.id, why: "nobody works there" })).text, /Marked/);
 	const ok = await runTool(host, "local", "pool_unplaceable", { item: here.id, why: "no main covers billing" });
 	assert.match(ok.text, /head tower/);
 	assert.deepEqual([readItem(world.stateDir, key, here.id)!.unplaceable?.by, readItem(world.stateDir, key, here.id)!.unplaceable?.why], ["tower-wR", "no main covers billing"]);
 	await assert.rejects(runTool(host, "local", "pool_unplaceable", { item: here.id, why: "again" }), /already/);
+	const drop = (item: string, kind: "ally" | "head" | "local") => runTool(host, kind, "pool_drop", { item, why: "duplicate" });
+	for (const kind of ["ally", "head"] as const) await assert.rejects(drop(here.id, kind), /local/);
+	await assert.rejects(drop(there.id, "local"), /own workspace's panes/);
+	assert.equal(readItem(world.stateDir, poolKey(r.ttt).key, there.id)?.state, "open");
+	assert.match((await drop(here.id, "local")).text, /Dropped/);
+	assert.equal(readItem(world.stateDir, key, here.id)?.state, "dropped");
+	await assert.rejects(drop(here.id, "local"), /not dropped/i);
 });

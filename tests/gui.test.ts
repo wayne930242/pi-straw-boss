@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { brotliCompressSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, createBrotliDecompress, gzipSync } from "node:zlib";
 import { get, request, type IncomingMessage } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -360,7 +360,7 @@ test("a route that is not a file answers the page with <base href>, so assets an
 	assert.ok(page.body.includes(`<head>\n<base href="/${gui.token}/">\n<meta name="sb-csrf" content="${gui.csrf}">`), page.body);
 	assert.match(gui.csrf, /^[0-9a-f]{32}$/);
 	assert.notEqual(gui.csrf, gui.token, "the CSRF secret is a second secret");
-	for (const path of [`/${gui.token}/w/wA`, `/${gui.token}/w/wA/s/abc`, `/${gui.token}/w/a%20b/s/x%2Fy`, `/${gui.token}/w/wA/s/abc/`, `/${gui.token}/settings`, `/${gui.token}/settings/`, `/${gui.token}/settings/wifi`]) {
+	for (const path of [`/${gui.token}/w/wA`, `/${gui.token}/w/wA/s/abc`, `/${gui.token}/w/a%20b/s/x%2Fy`, `/${gui.token}/w/wA/s/abc/`, `/${gui.token}/a/abc`, `/${gui.token}/settings`, `/${gui.token}/settings/`, `/${gui.token}/settings/wifi`]) {
 		const deep = await raw(gui, path);
 		assert.deepEqual([deep.status, deep.body], [200, page.body], path);
 		assert.match(String(deep.headers["content-type"]), /text\/html/);
@@ -607,10 +607,11 @@ test("run-dialogs (docs/specs/2026-11-24-zen-f.md §7.3): this computer's stream
 	const tailnet = { host, "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.87.7.97" };
 	const cookie = await new Promise<string>((done) => request({ host: "127.0.0.1", port: gui.remotePort, path: `/${gui.token}/pair/${gui.access.pair()}`, headers: tailnet, agent: false }, (res) => (res.resume(), done(String(res.headers["set-cookie"]).split(";")[0]!))).end());
 	const far: { event: string; data: string }[] = [];
-	const remote = get({ host: "127.0.0.1", port: gui.remotePort, path: `/${gui.token}/events`, headers: { ...tailnet, cookie }, agent: false }, (res) => {
-		res.setEncoding("utf8");
+	const remote = get({ host: "127.0.0.1", port: gui.remotePort, path: `/${gui.token}/events`, headers: { ...tailnet, cookie, "accept-encoding": "gzip, deflate, br" }, agent: false }, (res) => {
+		assert.equal(res.headers["content-encoding"], "br");
+		const text = res.pipe(createBrotliDecompress()).on("error", () => {}).setEncoding("utf8"); // cut off at the end
 		let buffer = "";
-		res.on("data", (chunk: string) => {
+		text.on("data", (chunk: string) => {
 			buffer += chunk;
 			for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
 				const lines = buffer.slice(0, end).split("\n");

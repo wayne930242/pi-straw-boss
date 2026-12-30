@@ -12,11 +12,12 @@ const { memoryChip, memoryGroups, memoryMeta, memoryWhy, noticeRows } = await im
 const { m } = await import("../gui/paraglide/messages.js");
 
 interface Sent { path: string; body: Record<string, unknown>; csrf: string }
-type Entry = { id: string; kind: string; text: string; by: string; via: string; at: string; for?: string; on?: string; state?: string; outcome?: string };
+type Entry = { id: string; kind: string; text: string; by: string; via: string; at: string; for?: string; on?: string; state?: string; outcome?: string; settled?: { name: string; quote: string; where: string; at: string } };
 type Proposal = { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; cites?: string; at: string };
 let memory: { rev: number; entries: Entry[]; proposals: Proposal[] };
 let sent: Sent[];
 let lag: "rev" | undefined;
+let delivery = "delivered";
 const entry = (id: string, kind: string, text: string, over: Partial<Entry> = {}): Entry => ({ id, kind, text, by: "boss", via: "gui", at: "2026-10-28T10:00:00Z", ...over });
 const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => structuredClone(body) });
 Object.assign(globalThis.document, { querySelector: () => ({ content: "CSRF" }) });
@@ -31,13 +32,14 @@ Object.assign(globalThis, {
 		if (body.op === "delete") memory.entries = memory.entries.filter((e) => e.id !== body.id);
 		if (body.op === "edit") memory.entries = memory.entries.map((e) => (e.id === body.id ? { ...e, text: String(body.text) } : e));
 		if (body.op === "resolve") memory.entries = memory.entries.map((e) => (e.id === body.id ? { ...e, state: "resolved", outcome: String(body.outcome ?? "") } : e));
+		if (body.op === "reopen") memory.entries = memory.entries.map((e) => (e.id === body.id ? { ...e, state: "open", settled: undefined, outcome: undefined } : e));
 		if (body.op === "confirm") {
 			const p = memory.proposals.find((x) => x.id === body.proposal)!;
 			memory.proposals = memory.proposals.filter((x) => x !== p);
 			memory.entries = p.op === "retire" ? memory.entries.filter((e) => e.id !== p.target) : [...memory.entries, entry(`${p.kind === "standing" ? "S" : "D"}${memory.entries.length + 1}`, p.kind, p.text, { via: "proposal" })];
 		}
 		memory.rev++;
-		return answer(200, memory);
+		return answer(200, { ...memory, ...(body.op === "reopen" ? { id: body.id, delivery } : {}) });
 	},
 });
 afterEach(() => void (sent = []));
@@ -227,4 +229,37 @@ test("the model: groups, the chip, the words for where an entry came from, and t
 	assert.match(memoryMeta(entry("W3", "wait", "a", { for: "boss", state: "answered" }) as never, { locale: "zh-TW" }), /你已回覆，塔台還沒結案/);
 	assert.equal(memoryWhy({ status: 409, body: { error: "rev", reason: "x" } }), m.memory_rev());
 	assert.equal(memoryWhy({ status: 409, body: { error: "refused", reason: "12 standing instructions are kept already" } }), "12 standing instructions are kept already");
+});
+
+test("R-F001: a card its raiser settled stands in the panel's waits with his whole words, where, when and who wrote them down, and one button opens it again", async () => {
+	const quote = "可以，照這樣出，但是標題要換成第二版，還有背景不要用藍色。".repeat(9), at = new Date().toISOString();
+	const settled = { name: "app12-print", quote, where: "a form", at }, time = new Date(at).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+	const row = (box: El) => box.find((el) => el.tag === "li" && el.textContent.includes("Look at the preview"))[0]!, buttons = (li: El) => li.find((el) => el.tag === "button").map((b) => b.textContent);
+	reset();
+	memory.entries.push(entry("W2", "wait", "Look at the preview", { by: "run", via: "run", for: "boss", state: "resolved", outcome: "cut", settled }), entry("W3", "wait", "Another one", { by: "run", via: "run", for: "boss", state: "resolved", outcome: "done" }));
+	const box = new El("div");
+	draw(box, summary());
+	await open(box);
+	assert.equal(row(box).find((el) => el.tag === "small")[0]!.textContent, `you answered elsewhere: “${quote}” (a form, ${time}, noted by app12-print)`, "the whole quote, and not the cut outcome");
+	assert.equal(memoryMeta(memory.entries.find((e) => e.id === "W2") as never, { locale: "zh-TW" }), `你在別處回答過：「${quote}」（a form，${time}，app12-print 記下）`);
+	assert.equal(box.find((el) => el.tag === "button" && el.textContent === "Ask me again").length, 1, "only on the settled card");
+	assert.ok(buttons(row(box)).includes("Ask me again"));
+	click(box, "Ask me again");
+	await settle();
+	assert.deepEqual([sent.at(-1)!.path, sent.at(-1)!.body.op, sent.at(-1)!.body.id], ["api/tower/wA/memory", "reopen", "W2"]);
+	assert.ok(!buttons(row(box)).includes("Ask me again"));
+	assert.ok(buttons(row(box)).includes(m.memory_resolve()), "it is an open wait again");
+	assert.deepEqual(texts(box, "tnote-fail"), [""]);
+	assert.equal((m as unknown as Record<string, (i: object, o: object) => string>).memory_reopen!({}, { locale: "zh-TW" }), "再問我");
+	// Its raiser is gone: the panel says who has to be told.
+	reset();
+	delivery = "gone";
+	memory.entries.push(entry("W2", "wait", "Look at the preview", { by: "run", via: "run", for: "boss", state: "resolved", outcome: "cut", settled }));
+	const again = new El("div");
+	draw(again, summary());
+	await open(again);
+	click(again, "Ask me again");
+	await settle();
+	delivery = "delivered";
+	assert.deepEqual(texts(again, "tnote-fail"), ["The card is open again, but app12-print was not reached: tell it that nothing was answered."]);
 });

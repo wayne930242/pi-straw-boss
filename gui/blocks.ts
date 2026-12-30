@@ -142,7 +142,7 @@ function block(seg: BlockSegment, host: BlockHost, known: boolean): HTMLElement 
 			deliver(answer, text);
 		});
 		back.addEventListener("click", () => confirming === panel && closeConfirm());
-		panel.addEventListener("keydown", (event) => (event as KeyboardEvent).key === "Escape" && confirming === panel && closeConfirm());
+		panel.addEventListener("keydown", (event) => (event as KeyboardEvent).key === "Escape" && confirming === panel && (event.preventDefault(), closeConfirm())); // this Escape is used: the page takes no step of its own
 		wrap.insertBefore(panel, note);
 		go.focus();
 	};

@@ -379,7 +379,7 @@ const cardWaitNet = (r: { now(): number }, card: Record<string, unknown>, press?
 	n.bases[0]!.tower!.service = { state: "standing", queued: 0, allyRuns: [], notices: [], parked: [], memory: { rev: 1, standing: 0, decisions: 0, waits: 1, bossWaits: [{ id: "W2", text: String(card.do), at: new Date(r.now() - 60_000).toISOString(), card, ...(press ? { press } : {}) }], proposals: [] } } as never;
 	return n;
 };
-const FROM = { name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946" };
+const FROM = { name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12" };
 const ZCARD = { type: "choice", lang: "en", happened: "The ledger fix is merged on main.", do: "Roll the ledger fix out tonight, or wait for Friday?", options: [{ label: "Tonight", then: "The tower asks the main to deploy now." }, { label: "Friday", then: "The tower holds the fix until Friday." }], from: FROM };
 
 test("a wait card in Zen is the whole card; a choice's option presses at the memory route and the card leaves with the knock", async () => {
@@ -406,14 +406,14 @@ test("a wait card in Zen is the whole card; a choice's option presses at the mem
 test("a wait card in Zen offers Open <raiser> like the other hosts: the click leaves Zen for the raiser's session, and the router never sees it", async () => {
 	const r = rig({ start: null });
 	const n = cardWaitNet(r, { ...ZCARD, type: "action", options: undefined, do: "Re-authorize the machine.", from: { ...FROM, key: "mp-main" } });
-	n.bases[0]!.tabs[0]!.units.push(unit("mp-main", "working", { name: "mp3946-print" }));
+	n.bases[0]!.tabs[0]!.units.push(unit("mp-main", "working", { name: "app12-print" }));
 	r.feed(n);
 	r.z.show();
 	await r.settle();
 	r.z.key("talk");
 	await r.settle();
 	const link = r.by((el) => el.classes.has("wc-main"))[0]!;
-	assert.equal(link.textContent, m.wc_b_main({ name: "mp3946-print" }));
+	assert.equal(link.textContent, m.wc_b_main({ name: "app12-print" }));
 	let prevented = false;
 	(link.onclick as unknown as (e: object) => void)({ preventDefault: () => (prevented = true), stopPropagation() {} });
 	assert.ok(prevented);
@@ -435,7 +435,7 @@ test("a secret card in Zen: the first step leaves the card for its second, with 
 	assert.deepEqual(sent, [{ op: "press", id: "W2", act: "secret" }]);
 	assert.deepEqual(r.calls.sound, ["bowl"], "no knock: nothing ended");
 	assert.equal(r.by((el) => el.classes.has("zen-card")).length, 1, "the card stays");
-	assert.ok(r.text().includes(m.wc_secret_asked({ name: "mp3946-print", tab: "MP-3946" })));
+	assert.ok(r.text().includes(m.wc_secret_asked({ name: "app12-print", tab: "APP-12" })));
 });
 
 test("a secret card on a paired device in Zen has no start button", async () => {
@@ -3601,4 +3601,28 @@ test("R-F001: the context expanded on a card (Zen's history of the unit) is told
 		await r.settle();
 		assert.ok(r.calls.boxes > before, state);
 	}
+});
+
+test("the session for company goes on in another one: its box stays open between the two, and the company goes along, with the words and the keyboard", async () => {
+	const { draftOf, joinDraft } = await import("../gui/composer.ts"), { learn } = await import("../gui/agent.ts");
+	const r = rig({ start: { key: "z1", ws: "w" } }), show = (n: Net) => (learn(n), r.feed(n)), box = () => r.calls.composers.at(-1)!, facts = () => box().updates.at(-1) as { soon?: boolean; live: boolean };
+	show(net([unit("z1", "idle")]));
+	r.z.show();
+	assert.equal(box().key, "z1");
+	joinDraft("z1", "half a thought");
+	page.focused = box().box;
+	show(net([]));
+	const open = box().box as El & { readOnly?: boolean };
+	assert.deepEqual([facts().soon, facts().live, open.readOnly, r.root.querySelector(".zen-company-note")!.textContent], [true, true, false, ""]);
+	show(net([unit("z2", "idle", { agent: "z1", step: 1, from: "z1" })]));
+	assert.deepEqual([box().key, draftOf("z1"), draftOf("z2"), page.focused === box().box, r.calls.posts], ["z2", "", "half a thought", true, []]);
+	show(net([]));
+	const now = Date.now;
+	Date.now = () => now() + 20_000;
+	try {
+		await r.advance(20_000);
+	} finally {
+		Date.now = now;
+	}
+	assert.deepEqual([facts().live, (box().box as El & { readOnly?: boolean }).readOnly, r.root.querySelector(".zen-company-note")!.textContent], [false, true, m.zen_company_ended()]);
 });

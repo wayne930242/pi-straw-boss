@@ -3,15 +3,19 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFileExe } from "../exe.mjs";
 import type { Pane, Session } from "../herdr.ts";
+import { incomplete } from "../sbcore/facts.ts";
 import { checkoutOf, physical } from "../procs/worktree.ts";
 import { inspectIgnored } from "./worktreepruneignored.ts";
+import { carBranches } from './wrapprune.ts';
+import { parkedRoles } from '../roles.ts';
+import { closedTabs } from '../selfwrap.ts';
 
 // Same two levels as workeropen.ts's worktreeOf. Never follow a directory link or walk into a checkout to find other repos.
 export const worktreeRoot = (env: NodeJS.ProcessEnv) => join(env.HOME || homedir(), ".herdr", "worktrees");
 type Git = (cwd: string, args: string[]) => Promise<string>;
 export interface ScanDeps {
 	root: string; now(): number; panes(): Promise<Pane[]>; sessions(): Promise<Session[]>;
-	git?: Git; skip?(): boolean;
+	git?: Git; skip?(): boolean; slot?: { dir: string };
 }
 interface Entry { repo: string; path: string }
 interface Candidate extends Entry { branch: string; head: string; lastActivity: string }
@@ -32,6 +36,7 @@ const dirs = (root: string) => readdirSync(root, { withFileTypes: true }).filter
 const inside = (path: string, parent: string) => { const rel = relative(parent, path); return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel); };
 async function livePaths(d: ScanDeps) {
 	const [panes, sessions] = await Promise.all([d.panes(), d.sessions()]);
+	if (incomplete(panes)) throw new Error("incomplete core pane list");
 	const paths = new Set<string>();
 	const add = (cwd: unknown) => {
 		if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("incomplete live cwd snapshot");
@@ -42,11 +47,14 @@ async function livePaths(d: ScanDeps) {
 		add(p.cwd ?? fg); if (fg != null) add(fg);
 	}
 	for (const s of sessions) add("cwd" in s ? s.cwd : undefined);
-	return [...paths];
+	// A parked main, and a finished tab that may still be opened again, has neither pane nor session, and pi cannot reopen it without its folder.
+	if (d.slot) for (const { cwd } of [...parkedRoles(d.slot.dir).map(r => r.park), ...closedTabs(d.slot.dir, d.now())]) if (cwd) add(cwd);
+	return { paths: [...paths], cars: d.slot ? carBranches(d.slot.dir, d.now()) : new Set<string>() };
 }
 
 type Inspection = SkipReason | { candidate: Candidate; common: string };
-async function inspect(e: Entry, d: ScanDeps, live: string[]): Promise<Inspection> {
+type Live = Awaited<ReturnType<typeof livePaths>>;
+async function inspect(e: Entry, d: ScanDeps, live: Live): Promise<Inspection> {
 	if (physical(e.path) !== e.path) return { reason: "path changed" };
 	const tree = checkoutOf(e.path);
 	if (tree.kind !== "linked" || tree.root !== e.path) return { reason: tree.kind === "main" && tree.root === e.path ? "main checkout" : "not a linked worktree" };
@@ -60,7 +68,8 @@ async function inspect(e: Entry, d: ScanDeps, live: string[]): Promise<Inspectio
 	if (!ref || !branch) return { reason: "detached" };
 	const skip = (reason: string) => ({ branch, reason });
 	if (record.some(s => s === "locked" || s.startsWith("locked "))) return skip("locked");
-	if (live.some(cwd => inside(cwd, e.path))) return skip("live");
+	if (live.cars.has(branch)) return skip('car on train');
+	if (live.paths.some(cwd => inside(cwd, e.path))) return skip("live");
 	const files = (await git(["ls-files", "--stage", "-v", "-z"])).split("\0");
 	for (const row of files) if (/^. 160000 /.test(row) && lstatSync(join(e.path, row.slice(row.indexOf("\t") + 1), ".git"), { throwIfNoEntry: false })) return skip("submodules");
 	if (files.some(row => /^[a-zS] /.test(row))) return skip("index hides changes"); // assume-unchanged or skip-worktree
@@ -84,7 +93,7 @@ async function inspect(e: Entry, d: ScanDeps, live: string[]): Promise<Inspectio
 
 export async function scanWorktrees(d: ScanDeps, apply = false): Promise<WorktreeReport> {
 	const report: WorktreeReport = { apply, candidates: [], skipped: [], removed: [], failures: [], problems: [] };
-	const scan = async (e: Entry, live: string[]) => {
+	const scan = async (e: Entry, live: Live) => {
 		let first: Inspection;
 		try { first = await inspect(e, d, live); } catch (err) { first = { reason: `inspection failed: ${message(err)}` }; }
 		if ("reason" in first) { report.skipped.push({ ...e, ...first }); return; }
@@ -96,7 +105,7 @@ export async function scanWorktrees(d: ScanDeps, apply = false): Promise<Worktre
 			if (common !== second.common || candidate.branch !== second.candidate.branch || candidate.head !== second.candidate.head || d.skip?.()) throw new Error("checkout or server changed before removal");
 			const git = (args: string[]) => (d.git ?? pruneGit)(common, [`--git-dir=${common}`, ...args]);
 			await git(["worktree", "remove", "--", e.path]); report.removed.push(e.path);
-			if ((await git(["rev-parse", "--verify", `refs/heads/${candidate.branch}`])).trim() !== candidate.head || d.skip?.()) throw new Error("branch or server changed after removal; branch kept");
+			if ((await git(["rev-parse", "--verify", `refs/heads/${candidate.branch}`])).trim() !== candidate.head || d.skip?.() || d.slot && carBranches(d.slot.dir, d.now()).has(candidate.branch)) throw new Error("branch or server changed after removal; branch kept");
 			await git(["branch", "-d", "--", candidate.branch]);
 		} catch (err) { report.failures.push({ ...e, branch: candidate.branch, reason: message(err) }); }
 	};

@@ -11,12 +11,16 @@ import { claimItem, findItem, finishItem, poolKey, readItems, removeItem, return
 // `cli.mjs pool …` (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): a script posts work, and registers work it runs outside sb's host (`pool run`: post and claim for `script:<label>` in one step, refused with the
 // admission's words on an unattended device with no room), so the device counts it until `done`, `return`, the pid's end or the lease. Exit codes: 0 done, 1 refused, 2 usage.
 
+import {draining} from '../boxstart.ts';
+import { ruleStop } from '../rules/gate.ts';
+import { projectOf } from '../rules/record.ts';
 const USAGE = `usage: cli.mjs pool post --project DIR (--subject TEXT [--points N] [--description TEXT] [--anchor TEXT] | --json FILE) [--every 1d] [--label L]
        cli.mjs pool run --project DIR --subject TEXT --points N --pid PID [--label L] [--lease 2h]
        cli.mjs pool claim --item ID --pid PID [--label L] [--lease 2h]
        cli.mjs pool done --item ID --claim N [--sha SHA] | return --item ID --claim N [--why TEXT] | renew --item ID --claim N [--lease 2h]
+       cli.mjs pool return --item ID --claim N --nothing-running-in core:PANE
        cli.mjs pool list [--project DIR]`;
-const VALUES = ["project", "subject", "points", "description", "anchor", "json", "every", "label", "pid", "lease", "item", "sha", "why", "claim"];
+const VALUES = ["project", "subject", "points", "description", "anchor", "json", "every", "label", "pid", "lease", "item", "sha", "why", "claim", "nothing-running-in"];
 class Usage extends Error {}
 function parse(argv: string[]): { sub: string; f: Record<string, string> } {
 	const [sub = "", ...rest] = argv, f: Record<string, string> = {};
@@ -36,7 +40,7 @@ function parse(argv: string[]): { sub: string; f: Record<string, string> } {
 	return { sub, f };
 }
 
-export interface PoolCliIo { stateDir: string; out(text: string): void; err(text: string): void; now?: () => number }
+export interface PoolCliIo { stateDir: string; out(text: string): void; err(text: string): void; now?: () => number; live?: readonly { id: string }[] }
 export function runPool(argv: string[], io: PoolCliIo): number {
 	let a: ReturnType<typeof parse>;
 	try { a = parse(argv); } catch (error) { io.err(`${(error as Error).message}\n`); return 2; }
@@ -44,6 +48,9 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 	if (isJobClaim(by)) { io.err(`${JSON.stringify({ refused: "labels job-<8 hex> are link jobs': pick another --label" })}\n`); return 2; }
 	const json = (v: unknown) => (io.out(`${JSON.stringify(v)}\n`), 0), refuse = (why: string) => (io.err(`${JSON.stringify({ refused: why })}\n`), 1);
 	try {
+		const blocked=(sub==='run'||sub==='claim')&&draining(dir,now);if(blocked)return refuse(blocked);
+		const ruled = sub === "run" && ruleStop(dir, "work.start", { projects: [projectOf(resolve(f.project!))], path: resolve(f.project!), now }); // before it posts: a claim's own refusal would leave the item behind
+		if (ruled) return refuse(ruled);
 		const lease = () => now + (f.lease ? everyOf(f.lease) : SCRIPT_LEASE_MS);
 		if (sub === "post" || sub === "run") {
 			const task = f.json ? JSON.parse(readFileSync(resolve(f.json), "utf8")) : { subject: f.subject, ...(f.points ? { points: Number(f.points) } : {}), ...(f.description ? { description: f.description } : {}), ...(f.anchor ? { anchor: f.anchor } : {}) };
@@ -62,6 +69,13 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 		if (!found) return refuse(`no pool item ${f.item}`);
 		const { key, item } = found;
 		if (sub === "claim") { const got = claimItem(dir, key, item.id, { by, now, pid: Number(f.pid), lease: lease() }); return "refusal" in got ? refuse(got.refusal) : json({ item: item.id, claim: got.n }); }
+		const emptyPane = f["nothing-running-in"];
+		if (sub === "return" && emptyPane !== undefined) {
+			if (!io.live) return refuse("cannot check the claim's session with the broker");
+			if (io.live.some(s => s.id === item.claim?.by)) return refuse("the broker still lists the claim's session");
+			const released = returnItem(dir, key, item.id, { n: Number(f.claim), now, emptyPane, unlessImported: true, release: true, why: `confirmed nothing running in ${emptyPane}` });
+			return released ? json({ item: item.id, state: released.state }) : refuse("not a pending opening on that pane and claim");
+		}
 		if (item.state !== "claimed" || !(f.label === undefined ? item.claim?.by.startsWith("script:") : item.claim?.by === by)) return refuse(`pool item ${item.id} is not claimed by ${f.label === undefined ? "a script" : by}`);
 		const n = Number(f.claim);
 		if (item.claim!.n !== n) return refuse(`pool item ${item.id}: claim ${n} is no longer current (now ${item.claim!.n})`);

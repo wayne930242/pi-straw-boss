@@ -114,7 +114,7 @@ test("the routes: a run's dialog and the viewer tab are this computer's page's o
 	assert.equal((await headRoutes(fake, ["sessions", "sb-head", "input"], { text: "from the phone", to: "Beta" }, text, true))!.status, 200);
 	assert.equal((await headRoutes(fake, ["sessions", "sb-head", "input"], { text: "plain line" }, text))!.status, 200);
 	assert.equal((await headRoutes(fake, ["head", "dialog"], { key: "r:1", confirmed: false }, text, true))!.status, 403, "the head page's dialogs are this computer's too");
-	assert.deepEqual(calls, [["direct", "Beta", "check the deploy", "page"], ["direct", "Beta", "from the phone", undefined], ["event", HEAD_KEY, "plain line", "page"]]);
+	assert.deepEqual(calls, [["direct", "Beta", "check the deploy", "page"], ["direct", "Beta", "from the phone", undefined], ["event", HEAD_KEY, "plain line", "page", undefined]]); // the last: the card it answers, none here
 	// The page reads `@`: the server never does.
 	assert.deepEqual(headLine("@Beta check the deploy"), { text: "check the deploy", to: "Beta" });
 	assert.deepEqual(headLine("@@Beta is a name"), { text: "@Beta is a name" });

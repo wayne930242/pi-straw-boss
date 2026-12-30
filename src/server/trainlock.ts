@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startOf as realStartOf } from "../startof.ts";
+import { beganOf, birthsFor, sameNow, startOf as realStartOf, type StartReads } from "../startof.ts";
 
 // The named machine-wide lock of the train gate wrapper (docs/specs/2026-11-07-train-workers.md §9.1): `<state dir>/locks/<name>.lock` (one folder for every slot of the computer), held by the wrapper process for the child's life. Node has no flock, so the
 // lock is a file that only one process can make (a hard link of a finished temp file: never seen half written) and whose body is its holder (train, step, pid, start time). A holder whose pid is gone, or answers to another start time (the pid
@@ -10,16 +10,15 @@ import { startOf as realStartOf } from "../startof.ts";
 // process: the link fails for the others), then looks at the markers again: one that is alive and not its own means it backs off and removes its own. Nothing is ever moved aside or put back, so a looker that judged an old view cannot undo
 // another's marker; a marker goes with its own looker (when it leaves the takeover), or, once its looker is dead, with a looker that has won. A live looker's marker is never robbed by age.
 // Nothing here is held by a descriptor, so nothing is lost across an exec; the holder is the wrapper itself, which spawns the command and never execs it. Everything is synchronous: the marker is held for a few file calls.
+// On Linux a body also has the process's `birth` (procs/birth.ts), which decides instead of the start time where both can be told: the start time text of a live holder changes when the wall clock is corrected.
 
 export const LOCK_NAME = /^[a-z0-9-]{1,32}$/;
 /** A lock body or marker that does not read as one and is older than this is a crashed writer's: a live writer makes it whole at once. A marker that reads is judged by its looker's liveness, never by age. */
 export const MARKER_MAX_MS = 5000;
 
-export interface LockHolder { train: string; step: number; pid: number; started?: string; since: string }
-export interface LockDeps {
+export interface LockHolder { train: string; step: number; pid: number; started?: string; birth?: string; since: string }
+export interface LockDeps extends StartReads {
 	now?: () => number;
-	/** The start time of a pid now, undefined when it is gone or cannot be told. */
-	startOf?: (pid: number) => string | undefined;
 	/** Whether a process with the pid exists. */
 	alive?: (pid: number) => boolean;
 	/** Runs between a takeover's replace and its read-back: where a test puts the other process that must not be able to win. */
@@ -49,17 +48,13 @@ const pidAlive = (pid: number) => {
 	}
 };
 
-/** Whether the holder still runs: its pid answers and, when its start time was recorded and can be read now, that is the time it answers to. A start time that cannot be read for a live pid is not a reason to take its lock. */
-export function holderAlive(holder: Pick<LockHolder, "pid" | "started">, deps: LockDeps = {}): boolean {
-	if (!(deps.alive ?? pidAlive)(holder.pid)) return false;
-	if (holder.started === undefined) return true;
-	const now = (deps.startOf ?? realStartOf)(holder.pid);
-	return now === undefined || now === holder.started;
-}
+/** Whether the holder still runs: its pid answers and nothing shows it to be another process (`sameNow`). A start time that cannot be read for a live pid is not a reason to take its lock. */
+export const holderAlive = (holder: Pick<LockHolder, "pid" | "started" | "birth">, deps: LockDeps = {}): boolean => (deps.alive ?? pidAlive)(holder.pid) && sameNow(holder, deps) !== false;
 
+const textOrNone = (value: unknown) => value === undefined || typeof value === "string";
 const isHolder = (value: unknown): value is LockHolder => {
 	const h = value as LockHolder;
-	return typeof h === "object" && h !== null && typeof h.train === "string" && Number.isInteger(h.step) && Number.isSafeInteger(h.pid) && h.pid > 0 && typeof h.since === "string" && (h.started === undefined || typeof h.started === "string");
+	return typeof h === "object" && h !== null && typeof h.train === "string" && Number.isInteger(h.step) && Number.isSafeInteger(h.pid) && h.pid > 0 && typeof h.since === "string" && textOrNone(h.started) && textOrNone(h.birth);
 };
 const readRaw = (file: string) => {
 	try {
@@ -111,9 +106,9 @@ export function heldLocks(dir: string, deps: LockDeps = {}): { name: string; hol
  */
 export function takeLock(dir: string, name: string, who: { train: string; step: number; pid?: number; started?: string }, deps: LockDeps = {}): Taken {
 	check(name);
-	const now = deps.now ?? Date.now, pid = who.pid ?? process.pid, started = who.started ?? (deps.startOf ?? realStartOf)(pid);
+	const now = deps.now ?? Date.now, pid = who.pid ?? process.pid, began = beganOf(pid, who.started ? { ...deps, startOf: () => who.started, birthOf: birthsFor(deps) } : deps), { started } = began;
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const holder: LockHolder = { train: who.train, step: who.step, pid, ...(started ? { started } : {}), since: new Date(now()).toISOString() };
+	const holder: LockHolder = { train: who.train, step: who.step, pid, ...began, since: new Date(now()).toISOString() };
 	const body = JSON.stringify(holder), file = fileOf(dir, name);
 	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	writeFileSync(temp, body, { flag: "wx", mode: 0o600 });
@@ -156,9 +151,9 @@ export function takeLock(dir: string, name: string, who: { train: string; step: 
 	}
 }
 
-const isLooker = (value: unknown): value is { pid: number; started?: string } => {
-	const l = value as { pid: number; started?: string };
-	return typeof l === "object" && l !== null && Number.isSafeInteger(l.pid) && l.pid > 0 && (l.started === undefined || typeof l.started === "string");
+const isLooker = (value: unknown): value is { pid: number; started?: string; birth?: string } => {
+	const l = value as { pid: number; started?: string; birth?: string };
+	return typeof l === "object" && l !== null && Number.isSafeInteger(l.pid) && l.pid > 0 && textOrNone(l.started) && textOrNone(l.birth);
 };
 const parseLooker = (raw: string) => {
 	try {
@@ -178,7 +173,7 @@ const markerPattern = (name: string) => new RegExp(`^${name}\\.lock\\.looking\\.
  * removal can reach a live looker's marker. The body is written whole under another name and linked into place.
  */
 function enterMarker(dir: string, name: string, started: string, now: () => number, deps: LockDeps): string | undefined {
-	const pattern = markerPattern(name), body = JSON.stringify({ pid: process.pid, started });
+	const pattern = markerPattern(name), birth = birthsFor(deps)(process.pid), body = JSON.stringify({ pid: process.pid, started, ...(birth ? { birth } : {}) });
 	const list = () => {
 		let names: string[] = [];
 		try {

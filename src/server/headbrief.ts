@@ -28,6 +28,7 @@ export interface HeadBriefInput {
 	woken: string;
 	boss: boolean;
 	chapter: { n: number; since: string; turns: number; resumed: boolean; why?: string; recap?: string[] };
+	command?: string;
 	workspaces: HeadWorkspace[];
 	asks: HeadAskLine[];
 	memory?: string;
@@ -91,7 +92,7 @@ function headParts(i: HeadBriefInput) {
 	const lapsed = i.lapsed?.length ? `Lapsed waits (the boss no longer sees them on the page): ${i.lapsed.join(", ")}. Resolve each with tower_memory resolve. Do not renew it or ask the boss again.` : "";
 	const note = i.note ? [`Handoff note from the last run (${i.note.age} ago):`, cut(i.note.text, CAPS.note)].join("\n") : "";
 	const tools = cut(["Tools:", ...i.tools, "Call tower_done with a handoff note when nothing is left for you."].join("\n"), 3600);
-	const limits = [...i.flags, i.boss ? "The boss is in this run: stay and answer them; it ends when they leave or are silent for 10 minutes." : "A run woken by a tower's answer ends after 20 minutes; with the boss away, tell him in one line and call tower_done."].join("\n");
+	const limits = [...i.flags, i.command ? `Command center: ${i.command}. It handles the boss's words. Keep the background watch, evening list, pool placement and ledger sweep. Do not answer for it or send it reports.` : i.boss ? "The boss is in this run: stay and answer them; it ends when they leave or are silent for 10 minutes." : "A run woken by a tower's answer ends after 20 minutes; with the boss away, tell him in one line and call tower_done."].join("\n");
 	const parts: Record<string, string> = { recap, workspaces, asks, memory: i.memory ?? "", lapsed, note };
 	const size = () => [who, ...Object.values(parts), tools, limits].filter(Boolean).join("\n\n").length;
 	const MORE = (n: number) => `(+${n} more)`;

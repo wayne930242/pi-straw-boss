@@ -11,8 +11,8 @@ import { repos } from "./topic-fixture.ts";
 import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
-import { recordPath } from "../src/roles.ts";
-import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { parkRole, recordPath } from "../src/roles.ts";
+import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, returnItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
@@ -20,7 +20,10 @@ import { backWord, slipsOfFiles } from "../src/server/carplace.ts";
 import { whereAt } from "./where.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { topicsDir } from "../src/topic.ts";
+import { changeRules } from "../src/server/ruleops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
+import { startCap } from "../src/server/capops.ts";
+import { until } from "./server-world.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): an item is offered once to one idle main whose topic covers its own targets, then after 30 minutes or a decline to the next; an item with no
 // target goes to the project's tower at once; none to a working pane; a 15-minute wait raises one `pool_waits` to the project's tower; an item a tower marked unplaceable reaches the head tower once; the lease: a dead holder's claim returns at 30 minutes with the progress its journal recorded, a journal that shows it completed marks it done, a closed-out holder's claim waits for `taken` or 24 h, a claim
@@ -81,6 +84,11 @@ for (const recipient of ["poster", "successor"]) test(`an elapsed item wakes its
 	assert.deepEqual(wakes, [recipient]); assert.ok(!w.towers.some(t => t.text.includes(bound.uid)));
 });
 
+test('a handed-over main left open by a watch gets no pool offer',async()=>{
+ const w=world();w.main('old');writeHeir(w.dir,'old','next',w.now());
+ postItem(w.dir,{project:w.r.sb,task:w.at('Review'),by:'boss',now:w.now()});
+ await createPoolWatch(w.deps).tick(w.facts,w.caps);assert.deepEqual(w.told,[]);
+});
 test("one offer to one idle main, never again to it; none to a working pane", async () => {
 	const w = world(), watch = createPoolWatch(w.deps);
 	w.main("idle-1");
@@ -206,6 +214,21 @@ test("a 15-minute wait with no idle main raises one pool_waits to the project's 
 	w.step(30 * MIN);
 	await watch.tick(w.facts, w.caps);
 	assert.equal(w.towers.length, 1, "once per 2 hours");
+});
+
+test('a parked holder retains its claim after the ordinary revive window, including a server restart', async () => {
+	const w = world(), task = { subject: 'Build' }, id = 'parked-1';
+	const item = postItem(w.dir, { project: w.r.sb, task, by: 'boss', now: w.now() });
+	claimItem(w.dir, w.key, item.id, { by: id, now: w.now() });
+	updateItem(w.dir, w.key, item.id, 1, x => ({ ...x, claim: { ...x.claim!, imported: w.now() } }));
+	const file = journal(w, id, { id: 1, ...task, status: 'pending', metadata: { pool: { key: w.key, item: item.id, claim: 1 } } });
+	parkRole(w.dir, file, 'w1:p9', w.now(), { session: id, name: 'Build', until: w.now() + 4 * 60 * MIN, why: 'CI', links: [], tickets: [] });
+	for (let i = 0; i < 3; ++i) {
+		await createPoolWatch(w.deps).tick(w.facts, w.caps);
+		const held = readItem(w.dir, w.key, item.id)!;
+		assert.equal(held.state, 'claimed'); assert.equal(held.claim?.deadSince, undefined);
+		w.step(45 * MIN);
+	}
 });
 
 test("a dead holder's claim returns at 30 minutes with its journal's progress; a completed one is marked done", async () => {
@@ -362,6 +385,27 @@ test("F005: an item whose after is done is offered, and raises no false pool_wai
 	const b = postItem(w.dir, { project: w.r.sb, task: w.at("second"), by: "boss", now: w.now(), after: [a.id] });
 	await watch.tick(w.facts, w.caps);
 	assert.ok(w.told.some((t) => t.to === "idle-5" && t.text.includes(b.id)));
+});
+
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+test('a drain does not spend a dead local holder’s lease before it can revive',async()=>{
+ const w=world(),watch=createPoolWatch(w.deps),it=postItem(w.dir,{project:w.r.sb,task:{subject:'work'},by:'boss',now:w.now()});
+ claimItem(w.dir,w.key,it.id,{by:'local',now:w.now()});
+ updateItem(w.dir,w.key,it.id,1,x=>({...x,claim:{...x.claim!,imported:w.now()}}));
+ journal(w,'local',{id:1,subject:'work',status:'in_progress',metadata:{pool:{key:w.key,item:it.id,claim:1}}});
+ saveReportMarks(join(w.dir,'capacity'),{night:{clocks:{},sent:[],received:[],drain:{device:'mac',at:w.now(),until:w.now()+60*MIN}}});
+ for(let i=0;i<60;i++){await watch.tick(w.facts,w.caps);w.step(MIN);}
+ w.main('local');await watch.tick(w.facts,w.caps);assert.equal(readItem(w.dir,w.key,it.id)?.claim?.by,'local');
+});
+test("a dead holder's private wait does not block the next offer", async () => {
+	const w = world(), watch = createPoolWatch(w.deps); w.main("next");
+	const it = postItem(w.dir, { project: w.r.sb, task: w.at("review"), by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone", now: w.now() });
+	journal(w, "gone", { id: 1, ...w.at("review"), status: "pending", metadata: { cwd: w.r.sb, pool: { key: w.key, item: it.id, claim: 1 }, waitsOn: "CI" } });
+	await watch.tick(w.facts, w.caps); w.step(31 * MIN); await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, it.id)?.state, "open");
+	assert.deepEqual(w.told.map(t => t.to), ["next"]);
+	assert.ok(!("refusal" in claimItem(w.dir, w.key, it.id, { by: "next", now: w.now() })));
 });
 
 test("F006: a revived holder's dead mark clears, so a second death gets its own 30 minutes", async () => {
@@ -746,4 +790,62 @@ test("RV-F008: a pool whose migration is busy is logged once, not every minute",
 	await watch.tick(w.facts, w.caps);
 	assert.equal(logs.filter((e) => e === "pool-migrate-busy").length, 1, logs.join(","));
 	rmSync(lock, { recursive: true });
+});
+
+test("a rule of the boss against starting work holds the pool's offers until its end", async () => {
+	const w = world(); w.main("idle");
+	postItem(w.dir, { project: w.r.sb, task: w.at("Review"), by: "session:old", now: w.now() });
+	changeRules(w.dir, (f) => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不派工", means: "先不派工", acts: ["work.start"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	const tick = () => createPoolWatch(w.deps).tick(w.facts, w.caps);
+	await tick();
+	assert.equal(w.told.length, 0);
+	changeRules(w.dir, (f) => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	await tick();
+	assert.deepEqual(w.told.map((t) => t.to), ["idle"]);
+});
+
+test("R3-F001: while the car book cannot be read, an unclaimed item is still offered and a claimed one keeps its lease; no item claimed before is offered or asked to be placed, and all of it goes on once the book reads", async () => {
+	const w = world();
+	let unread = true;
+	const asked: string[] = [];
+	w.deps.unread = () => unread;
+	w.deps.auto = async (_round, held) => { asked.push(...[fresh, before, claimed].filter((it) => held(readItem(w.dir, w.key, it.id)!)).map((it) => it.id)); return 0; };
+	const post = (subject: string) => postItem(w.dir, { project: w.r.sb, task: w.at(subject), by: "boss", now: w.now() });
+	const before = post("Claimed before"), claimed = post("Its holder closed");
+	const n = claimItem(w.dir, w.key, before.id, { by: "gone-0", now: w.now() });
+	assert.ok("n" in n);
+	returnItem(w.dir, w.key, before.id, { n: n.n, now: w.now(), why: "not now" });
+	claimItem(w.dir, w.key, claimed.id, { by: "gone-1", now: w.now() });
+	const fresh = post("Never claimed"), watch = createPoolWatch(w.deps);
+	w.main("idle-1");
+	w.main("idle-2");
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(w.told.map((t) => [fresh, before, claimed].findIndex((it) => t.text.includes(it.id))), [0]);
+	w.step(3 * 60 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, claimed.id)!.state, "claimed");
+	assert.ok(![...w.told, ...w.towers].some((t) => t.text.includes(before.id)), "nobody is asked to take or place it");
+	assert.deepEqual(asked, [before.id, before.id], "nor does a teammate's box get it");
+	unread = false;
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, claimed.id)!.state, "open", "its lease ends now");
+	assert.ok([...w.told, ...w.towers].some((t) => t.text.includes(before.id)));
+	assert.equal(asked.length, 2);
+});
+
+test("R3-F001: the server's minute look reaches the pool while the car book cannot be read, and ends no lease then", async () => {
+	const w = world(), it = postItem(w.dir, { project: w.r.sb, task: w.at("Its holder closed"), by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone-1", now: w.now() });
+	let looks = 0;
+	const book: { unread?: string; onState(): () => void } = { unread: "book.json cannot be read (EACCES)", onState: () => () => {} };
+	const stop = startCap({
+		stateDir: w.dir, now: w.now, log: () => {}, run: async () => '{"result":{"panes":[]}}', sessions: async () => [], towers: () => undefined, unattended: () => false, monitorPanes: () => new Set(), watches: () => [], allies: () => [],
+		tellSession: async () => false, over: {}, every: 20, cars: { book } as never, box: { tick: async () => void looks++ },
+	});
+	try {
+		await until(() => looks >= 2, "the pool's look, box work included");
+		assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed");
+		book.unread = undefined;
+		await until(() => readItem(w.dir, w.key, it.id)!.state === "open", "the lease to end once the book reads");
+	} finally { stop?.(); }
 });

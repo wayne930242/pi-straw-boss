@@ -16,7 +16,7 @@ export function hostRecovery({ pi, s, cfg, guiDir, tell }: Kit, log: ExtensionCo
 	const caller = hostCaller(log, live), file = () => log.getSessionFile(), branch = () => log.getBranch();
 	const source = { ...adoption(guiDir, file, branch, cfg.now), run: cfg.run, now: cfg.now, stateDir: guiDir, file, tell };
 	const rescue = createRescue({
-		...source, sleep: cfg.sleep, entries: branch, active: caller.active,
+		...source, sessions, sleep: cfg.sleep, entries: branch, active: caller.active,
 		tracked: () => new Set(caller.children().map(k => k.id)),
 	});
 	const rescueFor = (ctx: ExtensionContext) => caller.active() && ctx.sessionManager === log ? rescue : undefined;

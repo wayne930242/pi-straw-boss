@@ -68,6 +68,8 @@ On a box several developers share, a unit's questions and notices go only to the
 
 A controller can also **operate** a box: its towers, mains, and workers show as bases on the controller's page, with their live terminals, for typing, Escape, and stopping a main, as far as the box's own policy allows.
 
+A box's mains answer to the controller side too. If the box's policy file names your computer as its `delegate`, the standing main here is told when a main on the box leaves open work alone, waits on something nobody asked about for a day, runs on another model than you set, or is finished and can be closed. Several mains found at once come together, in as few messages as can be read whole. What cannot go is sent later, if it is still true by then. A main that a third device opened is left out.
+
 A box's card names each main by its kind and its tower's runs, in the words of the local page ([Concepts](/pi-straw-boss/docs/guide/concepts/#kinds)); its finished tower runs sit in a closed fold, *Tower runs*.
 
 A main on a controller hands a box work through the [work pool](/pi-straw-boss/docs/guide/work-pool/#to-a-teammates-computer): the box takes an item only from a controller it trusts at `dispatch`, opens a worker for it when the item asks for one, and tells the controller when it is done.

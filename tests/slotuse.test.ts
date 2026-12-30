@@ -240,14 +240,32 @@ test("a bash call's slot is a marked holder and its command exports SB_HEAVY_ID;
 	cleanup.push(() => rmSync(base, { recursive: true, force: true }));
 	const dir = join(base, "locks", "heavy"), t = openTable({ dir, now: () => T0, slots: () => ({ total: 3, inForce: slotsInForce(3, "green"), level: "green", rowAt: T0 }) });
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-	heavyGuard({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => void handlers.set(name, fn) } as never, { env: {}, stateDir: base, table: t, config: () => ({ slots: 3, rules: {} }), bossTurn: () => false, tower: () => false, now: () => T0, sleep: async () => {}, threads: () => 4 });
+	heavyGuard({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => void handlers.set(name, fn) } as never, { env: { SB_TOP_SESSION: "main-1" }, stateDir: base, table: t, config: () => ({ slots: 3, rules: {} }), bossTurn: () => false, tower: () => false, now: () => T0, sleep: async () => {}, threads: () => 4 });
 	const input = { command: "npm test" };
 	await handlers.get("tool_call")!({ toolName: "bash", toolCallId: "b1", input }, { cwd: "/work/web", sessionManager: { getSessionId: () => "sess-1" } });
 	const [h] = t.look().holders;
 	assert.equal(h?.tree, "marked");
 	assert.equal(h?.cap, 4);
+	assert.deepEqual(h?.hears, ["sess-1", "main-1"], "who hears when it sleeps");
 	assert.ok(input.command.startsWith(`export SB_HEAVY_HELD=1 SB_HEAVY_ID=${h!.id}\n`));
 	const look = t.look(), use = new Map([[h!.id, { id: h!.id, k: 1, label: h!.label, session: h!.session, class: h!.class, tree: "marked" as const, awakeMs: 42 * MIN, wallMs: 50 * MIN, cpuS: 900, cores: 6.3, rssMb: 7270, peakRssMb: 8000, procs: 31, peakProcs: 40 }]]);
 	assert.deepEqual(heavyLines(look, T0 + 50 * MIN, use), ["heavy 1/3: web npm test (sess-1, 42 min awake, 6.3 cores, 7.1 GB, 31 procs)"]);
 	assert.deepEqual(heavyLines(look, T0 + 50 * MIN), ["heavy 1/3: web npm test (sess-1, 50 min)"], "without a measurement, as before");
+});
+
+test("a clock step gives a live process another start time text: its cpu is counted once, and its holder stays the same one", async () => {
+	const born = (pid: number, ppid: number, s: number, cpu: number) => P(pid, ppid, { started: `t${pid}+${s}`, birth: `b:${pid}`, cpu }), { w, use, tick, measured } = world();
+	for (let s = 0; s < 4; s++) {
+		w.table = [born(200, 1, s, 1), born(201, 200, s, 10 + s)];
+		await tick();
+	}
+	assert.equal(use.list()[0]!.cpuS, 13);
+	w.holders = [];
+	w.still.add(holder().id); // its slot file is stale, as after a sleep, and it still holds the slot
+	w.table = [born(200, 1, 5, 1), born(201, 200, 5, 14)];
+	await tick();
+	assert.deepEqual([measured().length, use.list().length], [0, 1]);
+	w.table = [{ ...born(200, 1, 5, 1), birth: "b:other" }];
+	await tick();
+	assert.equal(measured().length, 1, "another process has the pid");
 });

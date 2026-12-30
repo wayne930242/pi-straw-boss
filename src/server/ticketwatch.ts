@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { boxRecord } from '../seat.ts';
 import { StoreBusy, type WorkRecord } from "@weihung1017/work-store";
 import { safeSession } from "../board.ts";
+import { ticketsOf } from "../claims.ts";
 import { lineageFiles } from "../ownersources.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { DEAD_HOLD_MS, type Item } from "../pool/rule.ts";
@@ -25,6 +27,23 @@ async function completed(stateDir: string, head: string, ticket: string) {
 	} catch { return false; }
 }
 
+const GONE = new Set<string>(["open", "claimed", "sending", "sent"]);
+/**
+ * Whether the holder gave its work on the ticket back and has none left: then the ticket goes the same way, or nobody could take the work (docs/specs/2026-12-24-claims.md, "What giving back must hold"). This is the only place that frees one
+ * for that, by what is on disk, so a busy file, a crash between two writes or a move by hand are all put right at a later look. Anything that does not read keeps the ticket: the item, the holder's list (`works`), its cars.
+ */
+async function givenUp(d: PoolWatchDeps, c: TicketClaim, head: string, items: readonly Item[], riding: boolean, own: (session: string) => boolean): Promise<boolean> {
+	if (!d.slips || riding || !safeSession(head)) return false;
+	const ticket = c.ticket.toLowerCase(), of = items.filter((it) => GONE.has(it.state) && ticketsOf(it.task).includes(ticket)), by = (x: string | undefined) => x !== undefined && own(x.replace(/^session:/, ""));
+	if (of.some((it) => it.state === "claimed" && by(it.claim?.by))) return false;
+	const at = Math.max(0, ...of.flatMap((it) => it.history.flatMap((h) => ((h.what === "returned" || (h.what === "posted" && it.movedUid !== undefined)) && by(h.by) ? [h.at] : []))));
+	if (!at || at < c.at) return false;
+	try {
+		const file = JSON.parse(await readFile(join(d.stateDir, "capacity", `${head}.json`), "utf8"));
+		return file.session === head && typeof file.updated === "number" && file.updated >= at && Array.isArray(file.works) && file.works.every((x: unknown) => typeof x === "string") && !file.works.includes(ticket);
+	} catch { return false; }
+}
+
 /** `holds`: the lineage lives, or its work for the ticket rides in a car: a sender may go once its car is received (docs/specs/2026-12-23-car-settle.md). `back`: that car came home to a lineage that closed, which the tower was told with the rework. Only the claim file changes. A return or close can occur between two looks; an older end can also predate a fresh start on a reopened ticket. */
 function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, back: boolean, now: number, change: (next?: TicketClaim) => boolean): Notice | undefined {
 	const l = r.local;
@@ -32,7 +51,7 @@ function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, 
 		const end = l.state === "done" || l.state === "dropped" ? l.state : undefined;
 		const left = c.uid || (end && Date.parse(l.ended ?? "") >= c.at) || l.log?.some(e => ["returned", "done", "dropped"].includes(e.what) && Date.parse(e.at) >= c.at);
 		if (left) return change() ? end : undefined;
-		if (now - c.at >= START_MS) change();
+		if (!c.giveSeed && now - c.at >= START_MS) change();
 		return;
 	}
 	const dead = holds ? undefined : c.dead?.head === head ? c.dead : { head, since: now };
@@ -52,19 +71,37 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 	let snapshot: ReturnType<typeof store.list> | undefined;
 	for (const claim of claims) try {
 		const head = lineageOf(d.stateDir, claim.session, memo).at(-1)!, live = d.live().has(head);
+		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (!s.life || flying(s) || Date.parse(endOf(s.life.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips);
+		// An adopter's list may still lack what it adopted, so only what it gave back itself counts.
+		if (live && await givenUp(d, claim, head, items, inFlight(where) || slips.some(s => s.unread && s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase())), s => s === head || lineageOf(d.stateDir, s, { ...memo, closeouts: [] }).at(-1) === head)) {
+			if (changeTicket(d.stateDir, key, claim)) d.log("ticket-freed", { ticket: claim.ticket, by: head.slice(0, 8) });
+			continue;
+		}
 		if (live && !claim.dead && claim.uid && items.some(it => it.id === claim.uid && it.state === "claimed")) continue;
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
-		const slips = d.slips?.() ?? [], where = whereIs(slips.filter(s => s.tickets.some(t => t.toLowerCase() === claim.ticket.toLowerCase()) && (flying(s) || Date.parse(endOf(s.life!.file)?.at ?? "") >= claim.at) && lineageOf(d.stateDir, s.from, memo).at(-1) === head), slips), closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
-		let notice: Notice | undefined, found = false;
+		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
+		const holder = boxRecord(d.stateDir).owner(), orphan = claim.giveSeed && (!live || holder !== undefined && holder !== head);
+		let notice: Notice | undefined, found = false, ended = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, change);
+				if (!orphan || r.local.state !== 'claimed') notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, next => {
+					if (!next) ended = true;
+					return change(next);
+				});
 			}
 			return undefined;
 		});
-		if (!found && now - claim.at >= START_MS) {
+		// A known closure wins. Otherwise keep a confirmed but unsent give, even without a bound store.
+		if (orphan && !ended) {
+			if (!found && uid && store.tombs().has(uid)) { change(); continue; }
+			const seat = boxRecord(d.stateDir), next = seat.owner() ?? seat.read().heir;
+			if (next && d.live().has(next)) change({ ...claim, session: next, dead: undefined });
+			else if (now - claim.at >= 86400000 && await d.tellTower(workspace(), `sb: ticket ${claim.ticket} in ${project} is still In Progress at the source. Its duty is gone and the give was not sent.`, `unsent:${key}:${claim.ticket}:${claim.at}`)) change();
+			continue;
+		}
+		if (!found && !claim.giveSeed && now - claim.at >= START_MS) {
 			// A start may have landed since the directory read. A bad *known* uid throws in transact above;
 			// an unrelated unreadable record or tomb index must not extend an unconfirmed reservation.
 			if (store.list().records.some(r => inProject(r, claim))) continue;

@@ -4,7 +4,8 @@ description: One tower of your own that belongs to no project, takes your instru
 ---
 
 The **head tower** is the one tower that belongs to no project.
-You talk to it in one long conversation, and it decides which workspace owns each instruction and hands it to that workspace's tower, opening the tower if there is none.
+Unless you appoint a **command center**, the head tower takes your instructions in one conversation.
+It decides which workspace owns each instruction and hands it to that workspace's tower, opening the tower if there is none.
 It does no work itself, and it tells you in a line when a tower answers.
 
 ```mermaid
@@ -22,6 +23,20 @@ sequenceDiagram
 ```
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-head.png" width="49%" alt="The head tower's page in the Standard view: the conversation with two forwards to towers and one answer, the open and answered asks as chips, and the composer"> <img src="/pi-straw-boss/docs/img/gui-zen-head.png" width="49%" alt="The Zen view with the head tower at rest: the breathing circle, a line on mindfulness, one quiet line saying a card waits, and a hairline input"></p>
+
+## Give a working tab the command center
+
+Ask a local coordinator or standing main to take the seat with `boss_duty` and `command: true`.
+After you confirm, the head page names that main.
+Send a reply or file path from the page, your phone or `/boss head <message>`.
+The main can pass your exact words to the tab doing the work and show you another tab’s question.
+The page shows who received each handoff, or says when delivery is still unconfirmed.
+A confirmation means the words reached the tab, not that the work is done.
+
+When the main hands over or rotates, its successor takes the seat.
+To give it up, have the main call `boss_duty` with `command: false` and confirm.
+The head tower takes your messages again.
+Its background watch continues either way.
 
 ## Where you talk to it
 

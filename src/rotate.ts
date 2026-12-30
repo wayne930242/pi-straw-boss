@@ -37,6 +37,7 @@ export interface RotateDeps {
 	/** What still runs for this session (stillruns.ts): `gather` does the awaits (the watch list, Herdr's panes); `verdict` reads the dialogs, monitors and loops then, with no await; a read that failed counts. */
 	probe: { gather(): Promise<unknown>; verdict(facts: never, transferring?: boolean, verified?: ReadonlySet<string>): string[] };
 	parkingBusy?(): boolean;
+	reportTo?():string|undefined;
 	remote(): boolean;
 	topics: { current(): Topic | undefined };
 	forks: { ready(ctx?: unknown): Promise<{ forks: Fork[]; kept: string[] }>; pass(forks: readonly Fork[], to: string): { went: Fork[]; kept: string[] } };
@@ -65,7 +66,7 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		if (handoff !== undefined && !regular(handoff)) return `Not rotated: the handoff file ${handoff} does not exist (or is no regular file): write it first`;
 		if (blocking.length) return `Not rotated: ${blocking.join("; ")}. Wait for it to finish before calling boss_rotate again`;
 		const bound = tickets(), unseen = bound.filter((t) => !shown.has(t));
-		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated: hand off the tickets first.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
+		if (unseen.length) return (unseen.forEach((t) => shown.add(t)), `Not rotated yet: check that the handoff names the tickets.${ticketsLine(bound)} Then call boss_rotate again with the same handoff.`);
 		return plan;
 	};
 	/** The old session stays: its model hears why at once, in a message that starts a turn. `back`: its claim of the tab again, when it had stepped down; a session that took the tab meanwhile keeps it. */
@@ -113,6 +114,8 @@ export function createRotate(k: Kit, d: RotateDeps) {
 		const now = cfg.now(), claims = recordOf(claimHistory()(s.branch(), now)), from = me(), o = { from, ...(s.file ? { file: s.file } : {}), name: pi.getSessionName() || s.ownName || from.slice(0, 8), pane: s.at.paneId, tab: s.at.tabId, workspace: s.at.workspaceId, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }), owed: owedOf(s.branch(), from, now), now };
 		const topic = d.topics.current();
 		let transferId: string | undefined, asked = false, resigned = false;
+		let boxes: ReturnType<NonNullable<typeof s.boxes>['rotation']>;
+		let command: ReturnType<NonNullable<typeof s.command>["rotation"]>;
 		const live = checked.inventory && liveSource(k, checked.inventory, checked.monitor, checked.active, p.handoff);
 		const rollback = async (why: string): Promise<void> => {
 			delete s.fence?.switching;
@@ -142,18 +145,22 @@ export function createRotate(k: Kit, d: RotateDeps) {
 				saveRotation(pi, s, { from, file: o.file!, transferId });
 			}
 			if (s.fence) s.fence.switching = true;
+			boxes = s.boxes?.rotation();
+			command = s.command?.rotation();
 			resigned = true;
 			d.membership.resign(); // inside the try (rotate review round 4, F009): a throw here is a stop before the teardown, rolled back as one; nothing awaits between it and newSession
 			asked = true;
 			const out = await c.newSession({ ...(o.file ? { parentSession: o.file } : {}), setup: async sm => {
 				const write = () => handOn(sm, { ...p, claims, carry, ...manual, ...(live && { restored: true }), ...(transferId && { transferId }), ...(todosPath ? { todosPath } : {}) }, { ...o, ...(topic ? { topic } : {}) });
 				if (live) live.bind(sm, write); else write();
+				boxes?.pass(sm.getSessionId());
+				command?.pass(sm.getSessionId());
 			} });
 			if (out?.cancelled && !torn) return rollback("pi cancelled the new session (an extension's session_before_switch refused it)");
 		} catch (error) {
 			if (!torn) return rollback(`${asked ? "pi could not start the new session" : resigned ? "this main could not step down" : "rotation preparation failed"}: ${clean((error as Error).message, 200)}`);
 			process.stderr.write(`straw-boss: the rotation of session ${from} failed after pi ended it: ${(error as Error).message} ${live ? 'Do not reclaim or replay commands. Verify the same transfer with the tower.' : transferId ? recovery(from, transferId) : ''}\n`);
-		}
+		} finally { boxes?.finish(torn); command?.finish(torn); }
 	}
 
 	pi.registerCommand(ROTATE_COMMAND, {
@@ -169,13 +176,14 @@ export function createRotate(k: Kit, d: RotateDeps) {
 	});
 	const available = () => !torn && !underWay && !scheduled;
 	return {
+		pending: () => Boolean(scheduled || underWay),
 		canAdvise: () => available() && canAdvise(),
 		canAdviseHandover: () => available() && canAdviseHandover(),
 		addTool() {
 			if (registered) return;
 			registered = true;
 			pi.registerTool({
-				name: "boss_rotate", label: "boss_rotate", description: BOSS_ROTATE_DESCRIPTION, parameters: rotationParameters(),
+				name: "boss_rotate", label: "boss_rotate", exposure: 'deferred', description: BOSS_ROTATE_DESCRIPTION, parameters: rotationParameters(),
 				execute: async (_id, { handoff, reason, brief }, _signal, _update, ctx) => {
 					const caller = callerRefusal();
 					if (caller) throw new Error(caller);

@@ -20,11 +20,11 @@ afterEach(() => world.close());
 
 type Reply = Record<string, unknown> & { ok: boolean; error?: string; status?: number; body?: Record<string, unknown> };
 const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
-const from = { id: "main-1", name: "mp3946-print" };
+const from = { id: "main-1", name: "app12-print" };
 const msg = (id: string, text: string) => ({ id, content: { text } });
 const tower = () => world.client("sb-tower-wa")!;
 const memory = () => loadMemory(world.slot, "wA").memory;
-const MAIN = { id: "main-1", name: "mp3946-print", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "MP-3946" }, paneId: "wA:p1" } };
+const MAIN = { id: "main-1", name: "app12-print", herdrLocation: { status: "ok", workspace: { id: "wA", label: "Alpha" }, tab: { id: "wA:t1", label: "APP-12" }, paneId: "wA:p1" } };
 const setup = async () => {
 	world.sessions = [MAIN] as never;
 	const s = await world.start();
@@ -48,9 +48,9 @@ const drain = async (s: Running, token: string) => {
 		await ask(s, { cmd: "run-taken", token, id: event.id });
 	}
 };
-const CARD = { op: "add", kind: "wait", for: "boss", type: "action", from: "main-1", happened: "The key of fonstar-staging expired and the machine is offline.", do: "Re-authorize fonstar-staging in the Tailscale admin page.", url: "https://login.tailscale.com/admin/machines", after: "The tower asks the main to test the print feature." };
+const CARD = { op: "add", kind: "wait", for: "boss", type: "action", from: "main-1", happened: "The key of acme-staging expired and the machine is offline.", do: "Re-authorize acme-staging in the Tailscale admin page.", url: "https://login.tailscale.com/admin/machines", after: "The tower asks the main to test the print feature." };
 const CHOICE = { op: "add", kind: "wait", for: "boss", type: "choice", from: "main-1", happened: "The build is ready for ws01.", do: "Deploy the build to ws01 now?", options: [{ label: "Deploy", then: "The main deploys at once." }, { label: "Hold", then: "The main waits for Monday." }] };
-const SECRET = { op: "add", kind: "wait", for: "boss", type: "secret", from: "main-1", happened: "The deploy to fonstar-staging needs a new auth key.", do: "Create a Tailscale auth key and enter it when asked.", after: "The main stores it and deploys.", secret: { name: "the Tailscale auth key for fonstar-staging" } };
+const SECRET = { op: "add", kind: "wait", for: "boss", type: "secret", from: "main-1", happened: "The deploy to acme-staging needs a new auth key.", do: "Create a Tailscale auth key and enter it when asked.", after: "The main stores it and deploys.", secret: { name: "the Tailscale auth key for acme-staging" } };
 /** A run that took the main's message adds the waits; the run is left standing so the queue holds only what the press adds. */
 const waits = async (s: Running, ...cards: Record<string, unknown>[]) => {
 	tower().incoming(from, msg("m0", "the print deploy is blocked"));
@@ -79,13 +79,13 @@ test("done on an action card: one notice to the raiser by id, under a wait_card 
 	assert.equal(notices[0]!.to, "main-1", "by id");
 	const f = fieldsOf(notices[0]!.text)!;
 	assert.deepEqual({ kind: f.kind, reply: f.reply, wait: f.wait, why: f.why, id: f.id }, { kind: "wait_card", reply: "none", wait: "W1", why: undefined, id: "sb-tower-wa" });
-	assert.match(notices[0]!.text, /\] The boss did what wait W1 asked: Re-authorize fonstar-staging in the Tailscale admin page\. This is the boss's answer to your wait: act on it\.$/); // main.md's wait_card line moved here (docs/specs/2026-11-26-just-in-time-prompts.md)
+	assert.match(notices[0]!.text, /\] The boss did what wait W1 asked: Re-authorize acme-staging in the Tailscale admin page\. This is the boss's answer to your wait: act on it\.$/); // main.md's wait_card line moved here (docs/specs/2026-11-26-just-in-time-prompts.md)
 	const [w] = memory().entries;
 	assert.equal(w!.state, "answered");
 	assert.deepEqual([w!.press!.act, w!.press!.main!.status], ["done", "delivered"]);
 	const [event] = bossEvents();
 	assert.equal((event as { press?: boolean }).press, true, "the event is marked as a press's text");
-	assert.match(event!.text, /^The boss pressed "我做完了|I'm done" on wait W1 \(Re-authorize fonstar-staging in the Tailscale admin page\.\)\. Check it, then resolve W1: The tower asks the main to test the print feature\. mp3946-print got it\.$/);
+	assert.match(event!.text, /^The boss pressed "我做完了|I'm done" on wait W1 \(Re-authorize acme-staging in the Tailscale admin page\.\)\. Check it, then resolve W1: The tower asks the main to test the print feature\. app12-print got it\.$/);
 	assert.equal(event!.from?.name, "the boss (wait card)");
 });
 
@@ -107,7 +107,7 @@ test("a raiser that left the net is gone: nothing is sent, and the tower's event
 	await press(s, { op: "press", id: "W1", act: "done" });
 	assert.equal(tower().sent.length, before, "nothing is sent to a session that is not live");
 	assert.equal(memory().entries[0]!.press!.main!.status, "gone");
-	assert.match(bossEvents()[0]!.text, /mp3946-print was not reached \(gone\): tell it yourself, or tell its owner if it is gone\.$/);
+	assert.match(bossEvents()[0]!.text, /app12-print was not reached \(gone\): tell it yourself, or tell its owner if it is gone\.$/);
 	world.sessions = [MAIN] as never;
 	tower().deliver = { delivered: false, reason: "broker said no" };
 	await press(s, { op: "press", id: "W2", act: "done" });
@@ -143,7 +143,7 @@ test("choose on a choice card: the option is kept by index, the event and the no
 	assert.equal((await press(s, { op: "press", id: "W1", act: "choose", option: 1 })).status, 200);
 	assert.equal(memory().entries[0]!.press!.option, 1);
 	assert.match(tower().sent[before]!.text, /\] The boss chose "Hold" on wait W1: The main waits for Monday\. This is the boss's answer to your wait: act on it\.$/);
-	assert.match(bossEvents()[0]!.text, /^The boss chose "Hold" on wait W1 \(Deploy the build to ws01 now\?\): The main waits for Monday\.\. Act on it, then resolve W1\. mp3946-print got it\.$|^The boss chose "Hold" on wait W1 \(Deploy the build to ws01 now\?\): The main waits for Monday\. Act on it, then resolve W1\./);
+	assert.match(bossEvents()[0]!.text, /^The boss chose "Hold" on wait W1 \(Deploy the build to ws01 now\?\): The main waits for Monday\.\. Act on it, then resolve W1\. app12-print got it\.$|^The boss chose "Hold" on wait W1 \(Deploy the build to ws01 now\?\): The main waits for Monday\. Act on it, then resolve W1\./);
 });
 
 test("a second press is refused 409 with the first one's time; decline is the exception", async () => {
@@ -172,8 +172,8 @@ test("decline resolves the wait with its reason, kept 24 h, and tells the raiser
 	assert.equal((await press(s, { op: "press", id: "W1", act: "decline", reason: "not today" })).status, 200);
 	const [w] = memory().entries;
 	assert.deepEqual([w!.state, w!.outcome, w!.press!.reason, typeof w!.ended], ["resolved", "declined by the boss: not today", "not today", "string"]);
-	assert.match(tower().sent[before]!.text, /\] The boss will not do what wait W1 asked \(Re-authorize fonstar-staging in the Tailscale admin page\.\): "not today"\. The tower decides what comes next\.$/);
-	assert.match(bossEvents()[0]!.text, /^The boss declined wait W1 \(Re-authorize fonstar-staging in the Tailscale admin page\.\): "not today"\. Do not ask again unless something changed; tell the raiser what happens instead\. mp3946-print got it\.$/);
+	assert.match(tower().sent[before]!.text, /\] The boss will not do what wait W1 asked \(Re-authorize acme-staging in the Tailscale admin page\.\): "not today"\. The tower decides what comes next\.$/);
+	assert.match(bossEvents()[0]!.text, /^The boss declined wait W1 \(Re-authorize acme-staging in the Tailscale admin page\.\): "not today"\. Do not ask again unless something changed; tell the raiser what happens instead\. app12-print got it\.$/);
 	await press(s, { op: "press", id: "W1", act: "decline" });
 });
 
@@ -186,8 +186,8 @@ test("a secret card: the first step tells the raiser to call secret_drop and kee
 	const [w] = memory().entries;
 	assert.equal(w!.state, "open");
 	assert.equal(typeof w!.press!.secretAsked, "string");
-	assert.match(tower().sent[before]!.text, /\] The boss is at this computer to enter the Tailscale auth key for fonstar-staging \(wait W1\): call secret_drop now for it, in this session\. Tell the tower with call_tower when it is stored\.$/);
-	assert.match(bossEvents()[0]!.text, /^The boss is ready to enter the Tailscale auth key for fonstar-staging for wait W1; mp3946-print was told to call secret_drop now\. mp3946-print got it\.$/);
+	assert.match(tower().sent[before]!.text, /\] The boss is at this computer to enter the Tailscale auth key for acme-staging \(wait W1\): call secret_drop now for it, in this session\. Tell the tower with call_tower when it is stored\.$/);
+	assert.match(bossEvents()[0]!.text, /^The boss is ready to enter the Tailscale auth key for acme-staging for wait W1; app12-print was told to call secret_drop now\. app12-print got it\.$/);
 	assert.equal((await press(s, { op: "press", id: "W1", act: "secret" })).status, 409, "the first step is taken once");
 	assert.equal((await press(s, { op: "press", id: "W1", act: "done" })).status, 200);
 	assert.equal(memory().entries[0]!.state, "answered");
@@ -196,12 +196,12 @@ test("a secret card: the first step tells the raiser to call secret_drop and kee
 
 test("a legacy wait: restate asks the tower to record it again (no notice, there is no raiser); decline works too", async () => {
 	const s = await setup();
-	updateMemory(world.slot, "wA", Date.now(), (m) => (addWait(m, Date.now(), "r0", { text: "Re-auth fonstar-staging (old text)", for: "boss" }), addWait(m, Date.now(), "r0", { text: "Another old one", for: "boss" })));
+	updateMemory(world.slot, "wA", Date.now(), (m) => (addWait(m, Date.now(), "r0", { text: "Re-auth acme-staging (old text)", for: "boss" }), addWait(m, Date.now(), "r0", { text: "Another old one", for: "boss" })));
 	const before = tower().sent.length;
 	assert.equal((await press(s, { op: "press", id: "W1", act: "restate" })).status, 200);
 	assert.equal(tower().sent.length, before);
 	assert.equal(memory().entries[0]!.state, "answered");
-	assert.match(bossEvents()[0]!.text, /^The boss asks you to record wait W1 again as a card \(tower_memory add kind wait with restates: "W1"\); its old text: Re-auth fonstar-staging \(old text\)$/);
+	assert.match(bossEvents()[0]!.text, /^The boss asks you to record wait W1 again as a card \(tower_memory add kind wait with restates: "W1"\); its old text: Re-auth acme-staging \(old text\)$/);
 	assert.equal((await press(s, { op: "press", id: "W2", act: "decline" })).status, 200);
 	assert.equal(memory().entries[1]!.outcome, "declined by the boss");
 	assert.equal((await press(s, { op: "press", id: "W2", act: "restate" })).status, 409, "restate is for an open legacy wait");
@@ -234,7 +234,7 @@ test("the order: the raiser's notice is sent and answered before the tower's eve
 		boss: (_text: string) => void order.push("event"),
 	};
 	updateMemory(world.slot, "wA", Date.parse("2026-11-07T10:41:00Z"), (m) => void m);
-	const card = { type: "action", lang: "en", happened: "h", do: "Do the thing", after: "Next", url: "https://example.org/", from: { id: "main-1", name: "mp3946-print", role: "main" } };
+	const card = { type: "action", lang: "en", happened: "h", do: "Do the thing", after: "Next", url: "https://example.org/", from: { id: "main-1", name: "app12-print", role: "main" } };
 	const { mkdirSync, writeFileSync } = await import("node:fs");
 	const { join } = await import("node:path");
 	mkdirSync(join(world.slot.dir, "tower", "wA"), { recursive: true });

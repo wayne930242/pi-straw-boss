@@ -141,7 +141,9 @@ test("a teammate's turn, an unattended device, no terminal, a train or a tower: 
 	assert.deepEqual(await createBossAsk(kit({ isTower: true }, "tower"), { attended, remote: local })(q, undefined, { hasUI: true, ui }), { kind: "tower" }, "a tower");
 });
 
-test("under auto mode, a main's ask_user_question is refused with the way to park it: call_tower blocked with the decision in boss", () => {
+test("under auto mode, a main's ask_user_question is refused with the way to post it as a card, and to park it when that is refused: call_tower blocked with the decision in boss", () => {
+	assert.match(refusedText("2026-11-25T00:00:00Z", "ask_user_question", "main"), /post the question as a card[^]* auto ask <<'JSON' with \{"q"[^]*park it: call_tower/);
+	for (const kind of ["subagent", "train", "run"] as const) assert.doesNotMatch(refusedText("2026-11-25T00:00:00Z", "ask_user_question", kind), /auto ask/, `${kind}: the night rule is a main's`);
 	assert.match(refusedText("2026-11-25T00:00:00Z", "ask_user_question", "main"), /park it: call_tower why: blocked with the decision in boss and what you need/);
 });
 

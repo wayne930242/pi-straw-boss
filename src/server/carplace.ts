@@ -12,7 +12,7 @@ export const cameBack = (life: TodoLife) => { const end = endOf(life.file); retu
 export const sentAt = ({ file, notice }: TodoLife) => Date.parse(notice?.todo?.since ?? file.sent ?? file.states[0]?.at ?? "");
 
 /** One slip a session sent: a car once the integrator answered it. */
-export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how. */ unread?: true; /** The todos of the slips of other heads it replaced before they had an answer: their work is in this one. The same head sent again corrects its todo. */ took?: readonly string[] }
+export interface Slip { from: string; project?: string; app: string; branch: string; head: string; tickets: readonly string[]; todo?: string; at: number; life?: TodoLife; /** It ended, and a start did not take back how; or a start holds it without its answer (`held`): nothing is known of it. */ unread?: true; held?: true; /** The todos of the slips of other heads it replaced before they had an answer: their work is in this one. The same head sent again corrects its todo. */ took?: readonly string[] }
 export interface Where { is: "waits" | "rides" | "landed" | "back"; /** The slip the work is with now. */ slip: Slip; at: number }
 
 const carried = (s: Slip) => (s.todo === "none" ? undefined : s.todo);
@@ -28,7 +28,7 @@ export const slipOf = (life: TodoLife): Slip => ({ from: life.file.coordinator, 
 /** Every slip that counts, in the order they were sent: the cars, and what the integrator still owes an answer. A slip that a later one replaced before it was answered is void. */
 export function slipsOf(lives: readonly TodoLife[], forwards: readonly ForwardRecord[]): Slip[] {
 	const cars = lives.map(slipOf), answered = (s: Slip) => cars.some(({ app, head, life }) => app === s.app && head === s.head && (!cameBack(life!) || Date.parse(life!.file.states.at(-1)!.at) >= s.at));
-	const asked = forwards.flatMap((f) => f.slips.flatMap(({ app, branch, head, tickets, todo, over, problems }): Slip[] => (over || problems?.length ? [] : [{ from: f.from, app, branch, head, tickets, todo, at: f.at }])));
+	const asked = forwards.flatMap((f) => f.slips.flatMap(({ app, branch, head, tickets, todo, over, problems }): Slip[] => (over || problems?.length ? [] : [{ from: f.from, app, branch, head, tickets, todo, at: f.at, ...(f.held ? { held: true as const } : {}) }])));
 	const all = [...cars, ...asked.filter((s) => !answered(s))].sort((a, b) => a.at - b.at);
 	const counts = all.filter((s) => s.life || !all.some((t) => inPlace(t, s))), gone = all.filter((s) => !counts.includes(s));
 	return counts.map((s) => { const took = gone.flatMap((x) => (carried(x) !== undefined && x.head !== s.head && x.todo !== s.todo && inPlace(s, x) ? [x.todo!] : [])); return took.length ? { ...s, took } : s; });
@@ -69,8 +69,9 @@ export const LOST: readonly string[] = ["none", "unknown", "invalid", "refused"]
 export function todoPlace(ref: string, slips: readonly Slip[]): { where: Where | undefined; holder: string } | undefined {
 	const [session, n] = ref.split("#"), holder = ({ notice, file }: TodoLife) => notice?.todo?.holder ?? file.coordinator, went = (l: TodoLife) => l.notice?.todo?.done.received;
 	const uid = n === undefined ? ref : slips.find(({ life }) => life && holder(life).startsWith(session!) && went(life)?.id === Number(n))?.todo, of = uid === undefined ? [] : slips.filter((s) => s.todo === uid);
-	const cars = of.flatMap(({ life }) => life ?? []), now = of.filter((s) => whereOf(s, slips)?.slip === s).flatMap(({ life }) => life ?? []);
-	return !cars.length || now.some((l) => LOST.includes(went(l)?.how ?? "")) ? undefined : { where: whereIs(of, slips), holder: holder(cars.at(-1)!) };
+	const cars = of.flatMap(({ life }) => life ?? []), hows = of.filter((s) => whereOf(s, slips)?.slip === s).flatMap(({ life }) => (life && went(life)?.how) ?? []);
+	// A list that had it no more says nothing of another that handed it over.
+	return !cars.length || (hows.length && hows.every((how) => LOST.includes(how))) ? undefined : { where: whereIs(of, slips), holder: holder(cars.at(-1)!) };
 }
 /** The slips a car file on disk stands for (carfate.ts). */
 export const slipsOfFiles = (files: readonly CarFile[]): Slip[] => slipsOf(files.map((file) => ({ project: file.project, key: "", file })), []);

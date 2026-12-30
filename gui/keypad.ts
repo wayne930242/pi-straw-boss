@@ -1,3 +1,4 @@
+import { inAde, narrow } from "./adelimits.ts";
 import { confirmBar } from "./confirmbar.ts";
 import { confirmReason } from "./confirmwords.ts";
 import { h } from "./dom.ts";
@@ -21,6 +22,8 @@ const ROWS: [string, string, () => string][][] = [
 	[["space", "space", m.key_space], ["backspace", "⌫", m.key_backspace], ["home", "home", m.key_home], ["end", "end", m.key_end], ["pageup", "pgup", m.key_page_up], ["pagedown", "pgdn", m.key_page_down]],
 ];
 const DIGITS = "123456789".split("");
+/** ADE on a phone (frame 16): two rows with plain names, the rest under 更多按鍵. */
+const slim = () => inAde() && narrow();
 /** The keyboard's keys that are pad keys, by KeyboardEvent.key; Tab is tab or shift+tab. */
 const KEYBOARD: Record<string, string> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter", Escape: "esc", Backspace: "backspace", Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown" };
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -38,8 +41,16 @@ export function keypad({ name, state, post, stream, blip, taken, enterConfirms, 
 		buttons.push(b);
 		return b;
 	};
-	const digits = h("details", { class: "pad-digits" }, h("summary", null, "1–9"), h("div", { class: "pad-row" }, ...DIGITS.map((d) => button([d, d, () => d]))));
-	const el = h("div", { class: "pad", role: "group", "aria-label": m.keys_for({ name }) }, ...ROWS.map((row) => h("div", { class: "pad-row" }, ...row.map(button))), digits, note);
+	const row = (...kids: Node[]) => h("div", { class: "pad-row" }, ...kids), group = (...kids: Node[]) => h("div", { class: "pad", role: "group", "aria-label": m.keys_for({ name }) }, ...kids, note);
+	/** The phone's layout: the keyboard's own button and 符合寬度 come to their slots from the tile's bar (mirror.ts). */
+	const phoned = () => {
+		const [first, second, third] = ROWS.map((keys) => [...keys]) as [typeof ROWS[number], typeof ROWS[number], typeof ROWS[number]];
+		const named = ([key, label, said]: (typeof ROWS)[number][number]): [string, string, () => string] => (key === "esc" ? [key, m.ade_key_leave(), m.ade_key_leave] : key === "enter" ? [key, m.ade_key_ok(), m.ade_key_ok] : key === "tab" ? [key, "Tab", said] : [key, label, said]);
+		const slot = (cls: string) => h("span", { class: cls }), [shiftTab, ...arrows] = second;
+		const more = h("details", { class: "pad-more" }, h("summary", null, m.ade_more_keys()), row(...[shiftTab!, ...third].map(button), slot("pad-fit")), row(...DIGITS.map((d) => button([d, d, () => d]))));
+		return group(row(...first.map((k) => button(named(k)))), row(slot("pad-kb"), ...arrows.map(button)), more);
+	};
+	const el = slim() ? phoned() : group(...ROWS.map((keys) => row(...keys.map(button))), h("details", { class: "pad-digits" }, h("summary", null, "1–9"), row(...DIGITS.map((d) => button([d, d, () => d])))));
 	const say = (text: string, tone = "") => ((note.dataset.tone = tone), note.replaceChildren(text));
 	/** The server's confirm, inline: its reason (in the page's words by its token), then the same key again with the token it named, or nothing. */
 	const ask = (key: string, reason: string, token: string) =>

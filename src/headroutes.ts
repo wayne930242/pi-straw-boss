@@ -24,7 +24,8 @@ export async function commandReply(tower: TowerPanel, key: string, typed: string
 	return done(await tower.conversation(key, command), { status: 200, body: { accepted: true, command } }, refused);
 }
 /** The tower took a message that answers a wait: the memory marks it `answered`. `answered` is the wait's id, or false when the memory no longer has it (dropped, resolved, or never for the boss): the message went all the same. */
-export async function markAnswered(tower: TowerPanel, workspace: string, id: string): Promise<{ answered: string | false }> {
+export async function markAnswered(tower: TowerPanel, workspace: string, id: string, text: string, door: "gui" | "phone" | "box"): Promise<{ answered: string | false }> {
+	if (tower.answerWait) return { answered: await tower.answerWait(workspace, id, text, door) };
 	return { answered: (await tower.memory?.(workspace, { op: "answer", id }))?.status === 200 ? id : false };
 }
 
@@ -48,8 +49,8 @@ export async function headRoutes(tower: TowerPanel | undefined, [scope, key = ""
 			}
 			const command = await commandReply(tower, HEAD_KEY, typed, answers, "The head tower refused it.");
 			if (command) return command;
-			const sent = await tower.event(HEAD_KEY, typed, far ? undefined : "page");
-			return done(sent, { status: 200, body: { accepted: true, woke: true, ...(answers && sent.ok ? await markAnswered(tower, HEAD_KEY, answers) : {}) } }, "The head tower did not take it.");
+			const sent = await tower.event(HEAD_KEY, typed, far ? undefined : "page", answers);
+			return done(sent, { status: 200, body: { accepted: true, ...(sent.sentTo ? { sentTo: sent.sentTo } : { woke: true }), ...(answers && sent.ok ? await markAnswered(tower, HEAD_KEY, answers, typed, door) : {}) } }, "The head tower did not take it.");
 		}
 		if (action === "dequeue") return no(409, "server_queue", "These messages wait in the sb server's queue for the head tower's next run; they are taken when it runs.");
 		return ["keys", "mirror", "focus"].includes(action) && !tower.live(HEAD_KEY) ? no(409, "standing", STANDING) : undefined;

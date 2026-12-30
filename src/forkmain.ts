@@ -7,6 +7,7 @@ import { panes } from "./herdr.ts";
 import { modelLine } from "./host/main-launch.ts";
 import { checkMainModel } from "./host/main-model.ts";
 import { subagents } from "./netdata.ts";
+import { activateNamed, roleTool } from './deferred.ts';
 import { FORK_MESSAGE, forkMark, importRefusal, ledgerList } from "./forkimport.ts";
 import { forkHandoff, forkTaken, forkTakenReminder, forkWaiting } from "./forktext.ts";
 import { forkDelivery } from "./forkdelivery.ts";
@@ -65,7 +66,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 		const line = saved ? modelLine(saved, true, model) : model ? modelLine({ by: "given", model }) : "model: pending tower pick";
 		return { content: [{ type: "text" as const, text: `${text}\n${line}` }], details };
 	};
-	let registered = false;
+	let syncTool: (() => void) | undefined;
 	const busy = new Set<string>(); // the forks this process is reserving or moving now: a second call meanwhile never takes one for a stale reservation
 	const nameOf = () => pi.getSessionName() || s.ownName || me().slice(0, 8);
 	const refuseCaller = () => {
@@ -125,14 +126,12 @@ export function createForks(kit: Kit, d: ForkDeps) {
 	}
 
 	pi.on("before_agent_start", () => {
-		if (registered) {
-			const active = pi.getActiveTools(), want = d.holds() ? [...new Set([...active, "boss_fork"])] : active.filter((n) => n !== "boss_fork");
-			if (want.length !== active.length) pi.setActiveTools(want);
-		}
+		syncTool?.();
 		// A successor's forks it took over at its handover, and the source's own forks that wait for their main (2026-12-04), until the tower opened each one's main.
 		const open = d.holds() && me() ? readForks(dir, cfg.now()).filter((f) => f.source.id === me() && stepAt(f.step) >= stepAt("moved") && stepAt(f.step) < stepAt("opened")) : [];
 		const taken = open.filter((f) => f.origin !== undefined), own = open.filter((f) => f.origin === undefined);
 		const text = [...(taken.length ? [forkTakenReminder(taken, cfg.now())] : []), ...(own.length ? [forkWaiting(own, cfg.now())] : [])].join("\n");
+		if (text) activateNamed(pi, text);
 		return text ? { message: { customType: FORK_MESSAGE, content: text, display: false } } : undefined;
 	});
 	return {
@@ -175,9 +174,7 @@ export function createForks(kit: Kit, d: ForkDeps) {
 			return [...(went.length ? [`${names} went to your successor, ${sent ? "which sb told how to pick them up" : "which sb could not tell now; its sb reminds it at each turn"}.`] : []), ...made.kept, ...kept].join(" ");
 		},
 		addTool() {
-			if (registered) return;
-			registered = true;
-			pi.registerTool({
+			syncTool ??= roleTool(pi, d.holds, {
 				name: "boss_fork", label: "boss_fork", description: BOSS_FORK_DESCRIPTION, parameters: parameters(), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
 					refuseCaller();

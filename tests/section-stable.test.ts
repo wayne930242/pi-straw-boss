@@ -38,9 +38,12 @@ const main = async (id: string, pane: string, tab: string) => {
 };
 
 test("a turn before join leaves the section unpinned; role changes after pinning use real labels and keep the bytes", async () => {
-	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1" });
+	const run = world.herdr.runFor("wA:p2"), release = Promise.withResolvers<void>(); // Herdr answers after the turn has started: a join must not race the number of handlers before the section's
+	const b = world.agent({ id: "b", pane: "wA:p2", tab: "wA:t1", deps: { run: async (args) => (await release.promise, run(args)) } });
 	await b.fire("session_start", { reason: "startup" });
 	assert.equal((await b.run())["straw-boss"], undefined, "join is still pending");
+	release.resolve();
+	await world.quiet();
 	await b.fire("agent_settled", { aborted: false });
 	await world.quiet();
 	const pinned = await section(b);
@@ -285,9 +288,9 @@ test("a member's section names neither its tab's main nor the tower: it is the s
 });
 
 test("the role prompts a session renders name only this session's own facts: no placeholder for another session's name or state", () => {
-	// ticketClose is this session's own fact: whether it has the team_work tool.
+	// ticketClose and claims are this session's own facts: whether it has the team_work tool, and one with that action.
 	// pool is this session's own fact too: whether its device has the work pool on (config.json pool.enabled).
-	const allowed = new Set(["tab", "duty", "workspace", "head", "dir", "state", "cli", "ticketClose", "pool"]);
+	const allowed = new Set(["tab", "duty", "workspace", "head", "dir", "state", "cli", "ticketClose", "claims", "pool"]);
 	for (const file of readdirSync(PROMPT_DIR).filter((f) => f.endsWith(".md"))) {
 		for (const [, key] of readFileSync(`${PROMPT_DIR}/${file}`, "utf8").matchAll(/\{\{(\w+)\}\}/g)) assert.ok(allowed.has(key!), `${file} uses {{${key}}}`);
 	}

@@ -8,7 +8,7 @@ import { fakeClock } from "./fake-clock.ts";
 
 const row = (pid: number, ppid: number, pgid: number, over: Partial<Proc> = {}): Proc => ({ pid, ppid, pgid, uid: 501, started: `start ${pid}`, cpu: 0, comm: "x", zombie: false, ...over });
 const pids = (rows: readonly Proc[]) => rows.map((p) => p.pid).sort((a, b) => a - b);
-const known = (...list: number[]) => new Map(list.map((pid) => [pid, `start ${pid}`]));
+const known = (...list: number[]) => new Map(list.map((pid) => [pid, { started: `start ${pid}` }]));
 
 test("a program's processes: what the parent links show, what was seen before and stands under another parent now, and what stands in a group with one of them", () => {
 	const table = [row(1, 0, 1), row(50, 1, 50), row(100, 50, 100), row(101, 100, 101), row(102, 101, 101), row(103, 1, 101), row(104, 103, 104), row(200, 1, 200), row(201, 200, 200)];

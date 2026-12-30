@@ -18,6 +18,17 @@ import { createJobRunner, jobEnv, jobOwner, QUEUE_MS, summaryOf } from "../src/s
 // detached `job exec`, which a pool script claim counts; an exit.json ends it (pass or fail, the worktree removed either way), the time limit reaps it, a restarted runner adopts a live process
 // (by pid and start time, or by its owner marker) and ends one that died without an exit code. Git, the process lifecycle (jobs/proc.ts, tested in jobproc.test.ts) and the clock are the test's.
 
+import {saveReportMarks} from '../src/server/boxnotice.ts';
+function drain(){const at=Date.now();saveReportMarks(join(stateDir,'capacity'),{night:{clocks:{},received:[],sent:[],drain:{device:FROM,at,until:at+600000}}});}
+test('a drain refuses a queued job with the deadline, not a running job',async()=>{
+ const r=rig(),first=queue(r);await r.runner.tick();const second=queue(r);drain();await r.runner.tick();
+ assert.equal(readRun(stateDir,first.id)?.state,'running');assert.equal(r.starts.length,1);assert.equal(r.stops.length,0);
+ assert.equal(readRun(stateDir,second.id)?.state,'refused');assert.match(JSON.stringify(r.sent),/drain.*until/);
+});
+test('a drain during fetch refuses before spawn and cleans the worktree',async()=>{
+ let finish!:()=>void;const r=rig({fetchGate:new Promise<void>(resolve=>{finish=resolve;})}),job=queue(r),pass=r.runner.tick();
+ await settle();drain();finish();await pass;assert.equal(r.starts.length,0);assert.equal(readRun(stateDir,job.id)?.state,'refused');assert.equal(r.git.at(-1)?.[1],'remove');
+});
 const SHA = "a1b2c3d4e5f6".padEnd(40, "0"), FROM = "gr2q7gf5lh6pzfdnurnkvputhe";
 let root = "", stateDir = "", project = "";
 beforeEach(() => {
@@ -32,10 +43,13 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function config(budget: number | undefined, job: Record<string, unknown> = {}) {
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ ...(budget !== undefined ? { capacity: { budget } } : {}), jobs: { "v3-unit": { repo: "rest-api-v3", argv: ["scripts/agent/gate.sh", "unit"], class: "test", timeoutMin: 1, summary: "^(Passed|Failed)!.*", ...job } } }));
 }
+/** The records that were looked at. */
+const asked: Tracked[] = [];
 /** The process table of the test: each live pid with its start time, and the processes carrying an owner marker. */
 function fakeProcs(live: Map<number, string>, owned: Map<string, number>, starts: string[][], vars: NodeJS.ProcessEnv[], atStart: (RunRecord | undefined)[], stops: { pid: number; started: string }[]): Procs {
 	let pid = 4000;
 	const lookOne = (r: Tracked): Look => {
+		asked.push(r);
 		if (r.pid !== undefined && r.started !== undefined) return live.get(r.pid) === r.started ? { state: "live", ref: { pid: r.pid, started: r.started } } : { state: "gone" };
 		const p = owned.get(r.owner);
 		return p !== undefined && live.has(p) && (r.pid === undefined || r.pid === p) ? { state: "live", ref: { pid: p, started: live.get(p)! } } : { state: "gone" };
@@ -319,6 +333,7 @@ test("summaryOf takes the last line the regex matches, else the last line; jobEn
 	assert.equal(summaryOf("a\n\nb\n\n"), "b");
 	assert.equal(summaryOf("a\n", "(bad"), "a");
 	assert.equal(jobEnv({ SB_TIER: "low" }, { request: { tier: "urgent" }, id: "0".repeat(32) } as RunRecord).SB_TIER, "urgent");
+	assert.equal(Object.keys(jobEnv({ SB_SESSION_PROJECT: "web", SB_SESSION_PID: "42", SB_TOP_SESSION: "main-1" }, { request: { tier: "low" }, id: "0".repeat(32) } as RunRecord)).some((k) => /^SB_(?:SESSION_|TOP_)/.test(k)), false, "a job is of no session, nor of its project");
 });
 
 test("job exec runs the program through heavy run in the worktree, logs its output without heavy run's progress lines, and writes exit.json", async () => {
@@ -344,4 +359,19 @@ test("job exec runs the program through heavy run in the worktree, logs its outp
 	assert.equal(findItem(stateDir, item.id)!.item.state, "done", "job exec finishes its own pool claim right after exit.json (review RV2-F001)");
 	assert.equal(await runJobExec(["exec", "--id", "0".repeat(32)], { stateDir, env: {}, err: (t) => void errs.push(t) }), 1);
 	assert.equal(await runJobExec(["run"], { stateDir, env: {}, err: (t) => void errs.push(t) }), 2);
+});
+
+test("a job's record keeps its birth, a look is given it, and a start time text that stepped is no new process to the owner registry", async () => {
+	const owners = { hellos: [] as unknown[], byes: [] as string[] }, r = rig({ owners }), rec = queue(r);
+	await r.runner.tick();
+	writeRun(stateDir, { ...readRun(stateDir, rec.id)!, birth: "b:1" });
+	asked.length = 0;
+	const hellos = owners.hellos.length, stepped: Procs["look"] = async (recs) => recs.map((x) => (asked.push(x), { state: "live", ref: { pid: 4001, started: "stepped", birth: "b:1" } }));
+	const runner = createJobRunner({ stateDir, now: Date.now, log: () => {}, send: () => {}, project: () => project, allowed: () => undefined, cli: "cli.mjs", env: {}, git: async () => "", procs: { start: () => assert.fail("no start"), look: stepped, stop: async () => {}, stopChild: () => {} }, owner: { hello: (h) => void owners.hellos.push(h), bye: () => {} } });
+	await runner.tick();
+	assert.deepEqual(asked.map((x) => [x.pid, x.started, x.birth]), [[4001, "start-4001", "b:1"]]);
+	assert.deepEqual([owners.hellos.length, readRun(stateDir, rec.id)!.started], [hellos, "start-4001"]);
+	writeRun(stateDir, { ...readRun(stateDir, rec.id)!, started: undefined, birth: undefined });
+	await runner.tick();
+	assert.deepEqual([(owners.hellos.at(-1) as { birth?: string }).birth, readRun(stateDir, rec.id)!.birth], ["b:1", "b:1"], "found by its marker: the record and the registry get the birth");
 });

@@ -1,3 +1,4 @@
+import { where } from "../where.ts";
 import { boundedWait } from "../handover.ts";
 import { canonical } from "./found.ts";
 
@@ -36,7 +37,7 @@ const CALL_MS = 3000, ASK_MS = 10_000;
 
 /** The pane's side: whether the server says it started this pane's pi, in this folder, for an open/base that is still starting. Whatever is not that answer, in time, says no. */
 export const askOpened = (call: IntentCall, env: NodeJS.ProcessEnv, ms = ASK_MS) => async (cwd: string): Promise<boolean> => {
-	const pane = env.HERDR_PANE_ID;
+	const pane = where(env).paneId;
 	if (!pane) return false;
 	const reply = await boundedWait(call({ cmd: "open-intent", pane, cwd }, Math.min(CALL_MS, ms)), ms);
 	return reply?.ok === true && reply.opened === true;

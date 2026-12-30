@@ -6,7 +6,7 @@ import { encodeEnvelope, parseEnvelope, type Envelope } from "../../src/link/env
 // it. Queued envelopes are kept until the addressee acknowledges them and come again on every new stream, whatever its Last-Event-ID; an ephemeral
 // one reaches the streams open when it is posted, and the last one of each sender, kind and addressee set comes again on a new stream when its event
 // id is past the Last-Event-ID, as the real relay's `EventsAfter` does (internal/store/store.go). It does not check signatures: the real relay
-// does, in tests/link-relay-live.test.ts.
+// does, in tests/link-relay-live.large.test.ts.
 
 interface Stored { id: string; eid: number; envelope: Envelope; to: Set<string>; ephemeral: boolean; acked: Set<string> }
 interface Stream { device: string; team: string; controller: ReadableStreamDefaultController<Uint8Array>; closed: boolean }

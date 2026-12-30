@@ -22,7 +22,7 @@ const checkpoint = (tasks: unknown[]) => ({ type: "custom", customType: "todo/v1
 const board = (tasks: unknown[]) => deriveBoard({ name: "main", todos: todosOf(snapshot(tasks), "board") })!;
 const ids = (rows: readonly { id: number }[]) => rows.map(t => t.id);
 const plan = (tasks: unknown[]) => ids(board(tasks).plan!.nodes);
-const history = (tasks: unknown[]) => historyScan()([0], [{ todo: "ledger" }], async () => checkpoint(tasks));
+const history = (tasks: unknown[]) => historyScan()([0], [{ todo: "ledger", len: 1 }], async () => checkpoint(tasks));
 
 test("Ledger placements survive delta replay; a temporary prerequisite advances once without changing the journal", () => {
 	const start = checkpoint([task(1), task(2), task(3, { order: 0 })]);
@@ -118,4 +118,12 @@ test("without a position legacy ID and active order hold, and train step summari
 	assert.equal(board(rows).text.now, "main: next task 1");
 	const metadata = { sb: { kind: "check" } };
 	assert.deepEqual(ids(todoOfBranch([checkpoint([task(1, { metadata }), task(2, { metadata, order: -1 })])])!.steps!), [1, 2]);
+});
+
+test("the todo entries read ahead at once stay under about 4 MB, and one larger entry is still read", async () => {
+	const MB = 1 << 20, entries = Array.from({ length: 12 }, () => ({ todo: "ledger" as const, len: 3 * MB })), sizes: number[] = [];
+	let held = 0;
+	await historyScan<(typeof entries)[number]>()(entries.map((_, i) => i), entries, async (e) => { sizes.push((held += e.len)); await new Promise((done) => setImmediate(done)); held -= e.len; return undefined; });
+	assert.equal(sizes.length, 12);
+	assert.equal(Math.max(...sizes), 6 * MB, "two at once: the second one passes the bound, no third is added");
 });

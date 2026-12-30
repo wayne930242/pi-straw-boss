@@ -15,3 +15,13 @@ export function keepFocus(scope: HTMLElement, change: () => void): void {
 	if (had && had !== document.body && scope.contains(had) && off(had)) lost = had;
 	if (lost && scope.contains(lost) && !off(lost) && idle()) (lost.focus(), (lost = undefined));
 }
+
+/** What gives a control its focus back by itself (ask.ts): its `lost` is forgotten once the user goes elsewhere. The last one alone, with one pair of listeners for all: a pair of each one's own would keep its page after it is gone. */
+interface Loser { el: HTMLElement; lost?: HTMLElement }
+let losing: Loser | undefined, listens = false;
+export function untilElsewhere(it: Loser): void {
+	losing = it;
+	if (listens) return;
+	listens = true;
+	for (const type of ["focusin", "pointerdown"]) document.addEventListener(type, (e) => losing && !losing.el.contains(e.target as Node) && (losing = losing.lost = undefined));
+}

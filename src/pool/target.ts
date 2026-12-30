@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {startRefusal} from './night.ts';
 import { heldHere } from "../hold.ts";
 import { readEffectiveConfig, readPolicy } from "../link/policy.ts";
 import { replayEncoded } from "../link/roster.ts";
@@ -8,12 +9,14 @@ import { LinkStore } from "../link/store.ts";
 import type { updateItem } from "./store.ts";
 import { type Item, type From, withHistory } from "./rule.ts";
 
+const HOLD = 'this computer is held by another controller';
+/** Capacity holds govern admission, not a give that already has a claimant. */
+export const heldRefusal=(reason:string|undefined)=>reason===HOLD||reason?.startsWith(`${HOLD}:`)===true;
 export function targetRefusal(m: { from: string; fromLabel: string; fromAttended: boolean | undefined; level: string }, heldBy: string | undefined): string | undefined {
 	if (m.fromAttended === undefined) return "the sender is not in this team's current roster";
 	if (!m.fromAttended) return "a box posts no work to another device: pool items come from an attended controller";
 	if (m.level !== "dispatch") return `this computer trusts ${m.fromLabel} at ${m.level}; a pool item needs dispatch`;
-	if (heldBy && heldBy !== m.from) return "this computer is held by another controller: its capacity is that device's";
-	return undefined;
+	return startRefusal({now:0,held:!!heldBy&&heldBy!==m.from});
 }
 
 /** `absent` only on a verified roster; an unreadable roster cannot end a delivery retry. */
@@ -47,6 +50,7 @@ export function mayOfferReceived(update: typeof updateItem, dir: string, key: st
 
 export function refuseClaim(dir: string, it: Item, now: number, check: ReceivedCheck = receivedRefusal, write: (next: Item) => void): string | undefined {
 	const why = it.from && check(dir, it.from, now);
-	if (why) write(rejected(it, now, why));
+	// Refuse the claim, but leave a give for giveTick to recheck and report home.
+	if (why && !it.from?.give) write(rejected(it, now, why));
 	return why;
 }

@@ -20,6 +20,7 @@ const SPEC: [method: "GET" | "POST", path: string, want: Verdict][] = [
 	["POST", "panes/g/mirror", "refused"], ["POST", "panes/g/keys", "refused"], ["POST", "trust/answer", "refused"],
 	["POST", "link/state", "refused"], ["POST", "link/dialog-answer", "refused"], ["POST", "link/create", "refused"],
 	["POST", "server/stop", "refused"], ["POST", "server/status", "refused"], ["POST", "remote/on", "refused"], ["POST", "remote/pair", "refused"], ["POST", "lan/on", "refused"], ["POST", "head/x", "refused"],
+	["POST", "toolbox/read", "refused"], ["POST", "toolbox/install", "refused"], ["GET", "rules", "refused"], ["POST", "rules", "refused"], ["POST", "rules/R1/lift", "refused"],
 	["GET", "doc/x", "refused"], ["GET", "music", "refused"], ["GET", "lan/pending", "refused"],
 	// not in the table at all: refused by default
 	["POST", "sessions/k/bogus", "refused"], ["POST", "bogus", "refused"], ["GET", "bogus", "refused"], ["POST", "sessions", "refused"], ["POST", "sessions/k/input/extra", "refused"], ["GET", "history", "refused"],
@@ -33,7 +34,7 @@ test("§6.3: every scope control.ts serves has a row in the table, and the table
 	const named = new Set(ROUTES.filter((r) => r.method !== "STREAM").map((r) => r.path.split("/")[0]!));
 	for (const scope of SCOPES) assert.ok(named.has(scope), `no row for ${scope}`);
 	for (const scope of ["sessions", "panes", "remote", "server", "dirs", "open", "close", "dismiss", "trust", "link", "tower", "head", "lan"]) assert.ok(SCOPES.includes(scope), `${scope} left control.ts`);
-	for (const s of named) assert.ok(SCOPES.includes(s) || ["history", "entry", "image", "transcripts", "music", "doc"].includes(s), `a row for ${s}, which nothing serves`);
+	for (const s of named) assert.ok(SCOPES.includes(s) || ["history", "entry", "image", "transcripts", "music", "doc", "rules"].includes(s), `a row for ${s}, which nothing serves`);
 });
 
 test("§6.3: a path with an empty or odd segment never matches a row's wildcard", () => {

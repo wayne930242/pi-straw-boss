@@ -29,7 +29,7 @@ function page() {
 		now = end;
 	};
 	return {
-		root, attrs, advance, pending: () => timers.size, input: () => (listeners.pointermove ?? []).forEach((fn) => fn()),
+		root, attrs, advance, pending: () => timers.size, input: (type = "pointermove") => (listeners[type] ?? []).forEach((fn) => fn()),
 		done: () => (saved.forEach(([k, v]) => (v === undefined ? delete g[k] : (g[k] = v))), (Date.now = realNow)),
 	};
 }
@@ -60,6 +60,35 @@ test("in the Geek view calm does nothing: no timer, no data-calm, however long t
 		assert.equal(p.pending(), 0);
 		p.advance(10 * 60_000);
 		assert.ok(!p.attrs.has("data-calm"));
+	} finally {
+		p.done();
+	}
+});
+
+test("Quiet has nothing to rest on the Dashboard, but in ADE its one turning mark rests like any other", () => {
+	for (const mode of ["dashboard", "ade"]) {
+		const p = page();
+		try {
+			Object.assign(p.root.dataset, { view: "quiet", mode });
+			mountCalm(p.root);
+			p.advance(31_000);
+			assert.equal(p.attrs.has("data-calm"), mode === "ade", mode);
+		} finally {
+			p.done();
+		}
+	}
+});
+
+test("a tap that goes from Quiet's Dashboard to ADE starts the calm clock: the press comes before the mode, the click after it", () => {
+	const p = page();
+	try {
+		Object.assign(p.root.dataset, { view: "quiet", mode: "dashboard" });
+		mountCalm(p.root);
+		p.input("pointerdown");
+		p.root.dataset.mode = "ade";
+		p.input("click");
+		p.advance(31_000);
+		assert.ok(p.attrs.has("data-calm"));
 	} finally {
 		p.done();
 	}

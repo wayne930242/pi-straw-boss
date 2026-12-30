@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { callTowerTool } from "../src/link/waitcall.ts";
-import { slipsOf, slipTodos, type SlipTodo } from "../src/sliptodo.ts";
+import { rideOf, slipsOf, slipTodos, type SlipTodo } from "../src/sliptodo.ts";
 import { runTrain } from "../src/server/traincmds.ts";
 import { checkSlip, parseSlip, slipBlocks } from "../src/train/accept.ts";
 import { emptyCar, slipFacts, slipsInText, validateCarFile } from "../src/train/cars.ts";
@@ -76,9 +76,13 @@ test("F005 a todo that rides is still the car's: a newer head of it goes with it
 	const todos = [row(3, T1, { subject: "the login", status: "completed", riding: true, handed: "train 1224ha, car T-15 (aaaaaaaaa)" }), row(4, T2, { subject: "write the docs" })];
 	const todoOf = (over: Record<string, string | undefined>, rides?: ReadonlySet<string>) => slipFacts(slipTodos(slip(over), todos, ME, rides).message)!.todo;
 	assert.deepEqual([todoOf({ head: SHA_B }), todoOf({ head: SHA_B, todo: "#3" })], [T1, T1], "not the only one in progress");
-	assert.equal(todoOf({}, new Set([SHA_A])), undefined, "its todo is known: only a todo: of the sender changes it");
-	assert.equal(todoOf({ todo: "#4" }, new Set([SHA_A])), T2);
-	assert.equal(slipTodos(slip(), todos, ME, new Set([SHA_A])).note, undefined);
+	const rides = new Set([rideOf("web", SHA_A)]);
+	assert.equal(todoOf({}, rides), undefined, "its todo is known: only a todo: of the sender changes it");
+	assert.equal(todoOf({ todo: "#4" }, rides), T2);
+	assert.equal(slipTodos(slip(), todos, ME, rides).note, undefined);
+	assert.equal(todoOf({ car: "api" }, rides), T1, "co-F002 the same head for another app is another car");
+	const bare = slip({ car: "" });
+	assert.deepEqual([slipTodos(bare, todos, ME, rides).message, slipTodos(bare, todos, ME, new Set()).message === bare], [bare, false], "a slip that names no app goes by its head");
 });
 
 test("each slip of a message gets its own line, under its own block, and the words around it stay", () => {

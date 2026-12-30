@@ -8,7 +8,8 @@ import { historyScan, type TodoHint, todoHint } from "./todo/history.ts";
 // The session reader: a pi session file in, pages of displayable items out, plus a live tail. Memory holds one todo list and an index
 // (type, id, parent, role, offset, length per entry); item content is read from the file by offset for the page being sent.
 //
-// Index: 1 MB chunks, yielding to the event loop between them. Per line only its first bytes (type, id, parentId, role come first
+// Index: 8 MB chunks (about 30 ms each), yielding to the event loop between them. A busy server's turn can last 100 ms and more, so what takes
+// long is how many reads wait for one another, not their size: a page's entries are read many at once. Per line only its first bytes (type, id, parentId, role come first
 // in most entries) and its last bytes (custom entries end with id, parentId, timestamp) are kept and matched, so a 58 MB file costs
 // tens of milliseconds. A line neither matches is read and parsed once. The leaf is the last entry in file order (pi's own load
 // rule) and the view is the path from the leaf up through parentId, oldest first. A rewritten file (smaller, new inode, new header)
@@ -16,7 +17,7 @@ import { historyScan, type TodoHint, todoHint } from "./todo/history.ts";
 // All index work and every read run one at a time, in order (`serial`): the first index ends before any append starts, and a page or
 // entry is never read while the index is being rebuilt under it.
 
-const CHUNK = 1 << 20, HEAD = 512, TAIL = 400, BIG = 16_384;
+const CHUNK = 8 << 20, /** Entries read at once, and about how many bytes of them. */ ATONCE = 64, HELD = 4 << 20, HEAD = 512, TAIL = 400, BIG = 16_384;
 export const PAGE = 150;
 const HIDDEN = new Set(["session", "custom", "label", "usage", "context_edit"]);
 
@@ -94,11 +95,29 @@ export function openReader(file: string, pollMs = 1000, guard?: EventReader): Re
 		return out.reverse();
 	};
 	async function scan(fh: FileHandle, to: number) {
-		for (let at = size; at < to; at += CHUNK) {
-			await feed(fh, await grab(fh, at, Math.min(CHUNK, to - at)), at);
-			await new Promise((resolve) => setImmediate(resolve));
-		}
+		for (let at = size; at < to; at += CHUNK) await feed(fh, await grab(fh, at, Math.min(CHUNK, to - at)), at);
 		size = to;
+	}
+	/** The images in a result too long to parse: their blocks before the details, which may hold copies. In a text the quotes are escaped, so none of it matches. */
+	async function imagesIn(fh: FileHandle, { off, len }: Ent) {
+		const block = '"type":"image"', details = '],"details":', keep = block.length - 1;
+		let n = 0, rest = "";
+		for (let at = 0; at < len; at += CHUNK) {
+			const text = rest + (await grab(fh, off + at, Math.min(CHUNK, len - at))).toString("latin1"), end = text.indexOf(details);
+			n += (end < 0 ? text : text.slice(0, end)).split(block).length - 1;
+			if (end >= 0) break;
+			rest = text.slice(-keep);
+		}
+		return n;
+	}
+	const big = (e: Ent) => e.role === "toolResult" && e.len > BIG * 2;
+	async function itemOf(fh: FileHandle, e: Ent) {
+		if (!big(e)) {
+			const d = parse((await grab(fh, e.off, e.len)).toString("utf8"));
+			return d && toItem(d, e.len);
+		}
+		const [head, end, images] = await Promise.all([grab(fh, e.off, BIG), grab(fh, e.off + e.len - 300, 300), imagesIn(fh, e)]), text = head.toString("utf8");
+		return toItem({ type: "message", id: e.id, message: { role: "toolResult", toolCallId: text.match(/"toolCallId":"([^"]+)"/)?.[1], toolName: text.match(/"toolName":"([^"]+)"/)?.[1], content: [{ type: "text", text: parse(`"${(text.match(/"text":"((?:[^"\\]|\\.)*)/)?.[1] ?? "").replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}"`) ?? "" }, ...Array.from({ length: images }, () => ({ type: "image" }))], isError: end.toString("utf8").includes('"isError":true') } }, e.len);
 	}
 	/** The items of the entries at these indexes, in order; hidden kinds are skipped without reading. */
 	async function load(idx: number[], max = Infinity) {
@@ -106,15 +125,16 @@ export function openReader(file: string, pollMs = 1000, guard?: EventReader): Re
 		if (!idx.length) return items;
 		const fh = await open(file);
 		try {
-			for (const i of idx.toReversed()) {
-				const e = ents[i]!;
-				if (items.length >= max) break;
-				if (HIDDEN.has(e.type) || e.role === "system") continue;
-				const big = e.role === "toolResult" && e.len > BIG * 2;
-				const text = (await grab(fh, e.off, big ? BIG : e.len)).toString("utf8");
-				const d = big ? { type: "message", id: e.id, message: { role: "toolResult", toolCallId: text.match(/"toolCallId":"([^"]+)"/)?.[1], toolName: text.match(/"toolName":"([^"]+)"/)?.[1], content: [{ type: "text", text: parse(`"${(text.match(/"text":"((?:[^"\\]|\\.)*)/)?.[1] ?? "").replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}"`) ?? "" }], isError: (await grab(fh, e.off + e.len - 300, 300)).toString("utf8").includes('"isError":true') } } : parse(text);
-				const item = d && toItem(d, e.len);
-				if (item) items.unshift(item);
+			for (let at = idx.length; at > 0 && items.length < max; ) {
+				const some: Ent[] = [];
+				// Never more than may still be wanted, so nothing is read for no page.
+				for (let bytes = 0; at > 0 && some.length < Math.min(ATONCE, max - items.length) && bytes < HELD; ) {
+					const e = ents[idx[--at]!]!;
+					if (HIDDEN.has(e.type) || e.role === "system") continue;
+					bytes += e.len;
+					some.push(e);
+				}
+				for (const item of await Promise.all(some.map((e) => itemOf(fh, e)))) if (item) items.unshift(item);
 			}
 		} finally {
 			await fh.close();
@@ -123,14 +143,13 @@ export function openReader(file: string, pollMs = 1000, guard?: EventReader): Re
 	}
 	const latest = historyScan<Ent>();
 	async function todos(): Promise<Todo[] | null> {
-		let fh: FileHandle | undefined;
+		let fh: Promise<FileHandle> | undefined;
 		try {
 			return await latest(path, ents, async e => {
 				if (e.len > (e.todo === "ledger" ? 64 << 20 : FULL_LIMIT)) return;
-				fh ??= await open(file);
-				return parse((await grab(fh, e.off, e.len)).toString("utf8"));
+				return parse((await grab(await (fh ??= open(file)), e.off, e.len)).toString("utf8"));
 			});
-		} finally { await fh?.close(); }
+		} finally { await (await fh?.catch(() => undefined))?.close(); }
 	}
 	async function page(before?: string, limit = PAGE) {
 		const end = before === undefined ? path.length : path.findIndex((i) => ents[i]!.id === before);

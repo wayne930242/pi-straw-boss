@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { offerText } from "../src/pool/rule.ts";
-import { claimFile, poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { handOnClaims } from "../src/pool/lineage.ts";
+import { claimFile, claimItem, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { recordPath } from "../src/roles.ts";
 import { type Agent, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
 import { repos } from "./topic-fixture.ts";
@@ -38,7 +40,7 @@ async function fixture(t: TestContext, withLedger = true) {
 		assert.deepEqual(move.tasks[0].metadata.pool, { key, item: first.id, claim: 1 });
 		return move.moveId;
 	};
-	return { main, ledger, first, item, request, details, manual, checkHeld };
+	return { stateDir: w.stateDir, key, main, ledger, first, item, request, details, manual, checkHeld };
 }
 
 test("claim awaits the ledger after publishing the move; the fence sees one write and the result names the new local id", async t => {
@@ -150,4 +152,47 @@ test("the tool and offer do not tell a main to import a second time", async t =>
 	const { main, first } = await fixture(t);
 	assert.doesNotMatch(main.tools.get("pool")!.description, /then import/);
 	assert.doesNotMatch(offerText(first, first.project, 3000), /then import/);
+});
+
+test("F004: a main that claims what it holds already hears so, with what to do; so does the one its work went on to; another main is refused as before", async t => {
+	const { main, first, request, item, stateDir, key } = await fixture(t);
+	const again = async () => text(await main.call("pool", { action: "claim", item: first.id }));
+	await main.call("pool", { action: "claim", item: first.id });
+	assert.match(await again(), new RegExp(`Not claimed: you hold pool item ${first.id} already \\(claim 1\\): import it with todo .*"action":"import"`));
+	assert.equal((await main.call("todo", { action: "import", path: request.path, append: true })).isError, false);
+	assert.match(await again(), new RegExp(`you hold pool item ${first.id} already \\(claim 1\\): go on with your todo #1`));
+	const by = (session: string, more = {}) => updateItem(stateDir, key, first.id, 1, (x) => ({ ...x, claim: { ...x.claim!, by: session, ...more } })), file = join(stateDir, "journals", "2026-11-07T00-00-00-000Z_sess-old.jsonl");
+	by("sess-old");
+	assert.match(await again(), /is claimed by sess-old \(claim 1\)\. Leave it to that holder/);
+	mkdirSync(dirname(recordPath(stateDir, file)), { recursive: true });
+	writeFileSync(recordPath(stateDir, file), JSON.stringify({ role: "main", pane: "w:p", tab: "w:t", workspace: "w", file, at: 1, handedOver: { at: 2, to: main.id } }));
+	assert.match(await again(), /you hold pool item .* go on with your todo #1/);
+	by(main.id, { cars: [`car:${"a".repeat(40)}`] });
+	await main.call("todo", { action: "delete", id: 1 });
+	assert.match(await again(), /you hold pool item .*: its work is in the car you sent, which ends it/);
+	assert.equal(item().claims, 1);
+	// R2-F003: the car came back, and the list was cleared before that.
+	const give = JSON.parse(/if that car came back, give it back with pool (\{.*?\}), and claim it again once it is on offer/.exec(await again())![1]!);
+	assert.equal((await main.call("pool", give)).isError, false);
+	assert.equal((await main.call("pool", { action: "claim", item: first.id })).isError, false);
+	assert.equal(item().claims, 2);
+});
+
+for (const [how, moved, empty] of [["its claim still under the old session", false, true], ["its claim moved to it", true, true], ["with todos of its own by now", false, false]] as const) test(`R2-F004: an heir that claims before it imported its list is sent to a call that is accepted: ${how}`, async t => {
+	const { main, first, item, stateDir, key } = await fixture(t), old = "sess-old", file = join(stateDir, "journals", `2026-11-07T00-00-00-000Z_${old}.jsonl`);
+	const got = claimItem(stateDir, key, first.id, { by: old, now: 3000 });
+	assert.ok(!("refusal" in got));
+	for (const f of [file, recordPath(stateDir, file)]) mkdirSync(dirname(f), { recursive: true });
+	writeFileSync(file, `${JSON.stringify({ type: "custom", customType: "todo/v1", data: { nextId: 2, tasks: JSON.parse(readFileSync(got.file, "utf8")).tasks.map((x: object) => ({ ...x, id: 1, status: "in_progress" })) } })}\n`);
+	writeFileSync(recordPath(stateDir, file), JSON.stringify({ role: "main", pane: "w:p", tab: "w:t", workspace: "w", file, at: 1, handedOver: { at: 2, to: main.id } }));
+	updateItem(stateDir, key, first.id, 1, (x) => ({ ...x, claim: { ...x.claim!, imported: 3500 } }));
+	if (moved) (handOnClaims(stateDir, old, main.id, 4000), rmSync(recordPath(stateDir, file))); // as the old main leaves it when it closes
+	if (!empty) await main.call("todo", { action: "create", subject: "other work" });
+	const said = text(await main.call("pool", { action: "claim", item: first.id })), [, tool, json] = /(todo|pool) (\{.*?\})/.exec(said)!;
+	assert.match(said, empty && !moved ? /import the list you took over with todo/ : /give it back with pool/);
+	const result = await main.call(tool!, JSON.parse(json!));
+	assert.equal(result.isError, false, text(result));
+	if (tool === "pool") await main.call("todo", retry(await main.call("pool", { action: "claim", item: first.id })));
+	assert.equal(item().state, "claimed");
+	assert.match(text(await main.call("pool", { action: "claim", item: first.id })), /go on with your todo #/);
 });

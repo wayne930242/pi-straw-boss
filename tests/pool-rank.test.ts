@@ -1,11 +1,13 @@
+import { changeRules } from "../src/server/ruleops.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openStore, storeDirFor } from "@weihung1017/work-store";
 import { claimOp, type Local, type Remote } from "@weihung1017/work-store/rules";
 import { writeJson } from "../src/capacity.ts";
-import { claimItem, movesDir, poolDir, poolKey, postItem, readItem, type PostInput } from "../src/pool/store.ts";
+import { claimItem, movesDir, poolDir, poolKey, postItem, readItem, returnItem, type PostInput } from "../src/pool/store.ts";
 import { reserveTicket, ticketTaken } from "../src/pool/tickets.ts";
 import { admitPoints, createWorkerCap, deviceRoom } from "../src/workercap.ts";
 import { type Agent, World } from "./fakes.ts";
@@ -89,6 +91,20 @@ test("one claim ranks High above an older item, reserves before a fresh point qu
 	assert.deepEqual(a.ledger.state.tasks[0]?.metadata, seed("APP-1").metadata);
 	assert.equal(move.tasks.length, 1); assert.match(move.tasks[0].uid, /^t_[a-z2-7]{10}$/);
 	assert.deepEqual(move.tasks[0], { ...seed("APP-1"), id: 1, uid: move.tasks[0].uid, status: "pending" });
+});
+
+test("a claim of a ticket says what branch the ticket's work in the pool has already: the last to come back, and only of an open item with a branch", async t => {
+	const a = await rig(t), code = join(a.r.root, "code"), git = (...args: string[]) => execFileSync("git", ["-C", code, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+	mkdirSync(code); git("init", "-q", "-b", "main"); git("commit", "-q", "--allow-empty", "-m", "x");
+	for (const ref of ["feat/old", "feat/new", "feat/held"]) git("branch", ref);
+	const left = (ref: string | undefined, at: number, ticket: string) => a.post(`left on ${ref}`, at, { task: { subject: "left", metadata: { ticket, ...(ref && { boundBranch: { repo: join(code, ".git"), ref } }) } } }).id;
+	const back = (id: string, now: number) => { const got = claimItem(a.dir, a.key, id, { by: "gone", now: now - 1 }); assert.ok("n" in got); returnItem(a.dir, a.key, id, { n: got.n, now, why: "no sign of work" }); };
+	back(left("feat/new", a.now - 9000, "app-1"), a.now - 1000); back(left("feat/old", a.now - 8000, "APP-1"), a.now - 5000);
+	left("feat/held", a.now - 500, "APP-2"); left(undefined, a.now - 400, "APP-1");
+	a.ticket(); a.start();
+	const got = await a.claim("APP-1");
+	assert.equal(got.isError, false, text(got));
+	assert.deepEqual(text(got).split("\n").filter(l => l.startsWith("sb: ")).map(l => l.replace(/\(.*?\)/, "()")), ["sb: This work was begun before, on branch feat/new (). Nobody works there now. Look there first instead of starting anew."]);
 });
 
 test("tier before age, then direction: ticket 0 is normal, only proved local urgency competes with a tracker Urgent", async t => {
@@ -210,6 +226,15 @@ test("unknown is reported, not a hit or a claim that every peer answered; no led
 test("PR2-F006: the tool names the return action and what list all adds", async t => {
 	const a = await rig(t), description = a.m.tools.get("pool")!.description;
 	assert.match(description, /return: release\/decline/); assert.match(description, /all adds (?:taken|claimed)/);
+});
+
+test("a ticket on another main's list elsewhere starts, and the claimant hears whose list it is on", async t => {
+	const a = await rig(t); a.ticket(); a.start();
+	a.point(() => ({ peers: [{ device: "box", hit: false, listed: "api" }, { device: "mac", hit: false }] }));
+	const result = await a.claim("APP-1");
+	assert.equal(result.isError, false, text(result));
+	assert.match(text(result), /APP-1 is on the list of "api" on box, not claimed there\./);
+	assert.doesNotMatch(text(result), /unknown/);
 });
 
 test("PR2-F005: an older server's refusal and a reply without peer reports never imply availability", async t => {
@@ -334,4 +359,12 @@ for (const failure of ["reject", "wrong ticket", "uncertain", "write", "import"]
 		assert.equal(a.store.get(uid)?.local.holder?.kind, "user");
 	} else assert.equal(a.m.emitted.some(([name]) => name === "todo:import"), false);
 	if (failure !== "write" && existsSync(moves)) assert.ok(readdirSync(moves).length <= 1);
+});
+
+test("a rule of the boss against starting work refuses the claim of a ticket record before its tracker is asked", async t => {
+	const a = await rig(t), uid = a.ticket();
+	a.start();
+	changeRules(a.dir, f => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不派工", means: "先不派工", acts: ["work.start"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	assert.match(text(await a.claim(uid)), /R1 「先不派工」/);
+	assert.deepEqual([a.events, a.taken()], [[], false]);
 });

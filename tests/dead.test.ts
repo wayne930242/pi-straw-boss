@@ -7,7 +7,11 @@ const NOW = Date.parse("2026-11-23T01:00:00Z");
 const base: DeadFacts = { now: NOW, record: { role: "main" }, mtimeMs: NOW - 5 * 60_000, held: false, listed: false, recovering: false };
 
 test("the classifier: closed, invalid, live, quit, stale, restoring, dead, each with its reason", () => {
+	const move = (age: number) => ({ role: "main" as const, moving: { from: "wA:p1", to: "core" as const, at: NOW - age, tab: "t", pid: 123, terminal: "original" } });
 	const rows: [string, Partial<DeadFacts>, string, RegExp][] = [
+		["moving", { record: move(299_999) }, "restoring", /mov/],
+		["move expired", { record: move(300_000) }, "dead", /crash/],
+		["future move", { record: move(-1) }, "dead", /crash/],
 		["no record", { record: undefined }, "closed", /closed on purpose/],
 		["a forged record (its file fails the checks)", { invalid: "its session file is outside pi's sessions folder" }, "invalid", /outside pi's sessions folder/],
 		["the file is gone", { mtimeMs: undefined }, "invalid", /gone/],

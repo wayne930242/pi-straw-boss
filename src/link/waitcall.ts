@@ -1,3 +1,4 @@
+import { towerHelp } from '../toolhelp.ts';
 import { Type, type Static, type TSchema } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Asked, type BossAsk, type BossQuestion, bossOf, bossParameter, withBoss } from "../bossask.ts";
@@ -21,6 +22,7 @@ export const withMoment = <R extends { text: string }>(r: R, message: string, wh
 
 /** Run before pi validates required fields as well as on a direct tool call. */
 export function prepareTowerCall<T>(args: T): T {
+	if (args && typeof args === 'object' && 'why' in args && args.why === 'help') return args;
 	if (args && typeof args === "object" && "worker" in args) throw new Error("Use pool post with for (a main) or device (a teammate's box).");
 	return args;
 }
@@ -28,41 +30,60 @@ export function prepareTowerCall<T>(args: T): T {
 /** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
 export const callTowerParameters = (towerCall: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
-	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route")]);
+	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route"), Type.Literal('help')]);
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
 	return Type.Object({
-		message: Type.String({ description: "Brief; reference details. Whole verbatim car slip/train: manifest if forwarded. linkWait note/done/declined goes verbatim to device." }),
+		message: Type.Optional(Type.String({ description: 'Required except help. Forward whole slips/manifests verbatim. linkWait note/done/declined goes verbatim to device.' })),
 		why: whyField,
-		workspace: Type.Optional(Type.String({ description: "Other workspace ID or exact label." })),
-		reply: Type.Optional(Type.Boolean({ description: "Default true." })),
-		route: Type.Optional(Type.String({ description: "why route: the repo or app path the work is in." })),
+		workspace: Type.Optional(Type.String()),
+		reply: Type.Optional(Type.Boolean()),
+		route: Type.Optional(Type.String()),
 		waitsOn: Type.Optional(Type.Object({
-			device: Type.String({ description: "Label, short id, or id." }),
-			owner: Type.Optional(Type.String({ description: "Main name or b:<16 hex>; max 40 chars." })),
-			what: Type.Optional(Type.String({ description: "Step, 1 line, ≤200 bytes." })),
-			cancel: Type.Optional(Type.Boolean({ description: "milestone: withdraw wait (L<n>/wire id); omit wait for all." })),
+			device: Type.String(), owner: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
+			cancel: Type.Optional(Type.Boolean({ description: 'Omitting wait cancels all on device.' })),
 			wait: Type.Optional(Type.String()),
-		}, { description: "blocked: only this device can take the next step." })),
+		}, { description: 'Only this device can act.' })),
 		linkWait: Type.Optional(Type.Object({
-			id: Type.String({ description: 'L<n> from board_read {only:"waits"}.' }),
-			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: "taken: own it; note: send message, keep open; done/declined: send message, close; escalated (why blocked): leave to boss." }),
-		}, { description: "Answer a linked device's wait here (kind=link_wait)." })),
+			id: Type.String(),
+			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: 'taken: own it; escalated: leave to boss.' }),
+		}, { description: 'On yours, note only. done/declined close.' })),
 		standing: Type.Optional(Type.Object({
-			device: Type.String({ description: "Label, short id, or id." }),
-			what: Type.Optional(Type.String({ description: "≤200 bytes; default: message's first line." })),
-		}, { description: "To that device's standing main, not your tower: question (why blocked) or notice (why milestone). A notice on a wait you hold from that device: linkWait note." })),
+			device: Type.String(), main: Type.Optional(Type.String()), what: Type.Optional(Type.String()),
+		}, { description: 'Standing or named box main: blocked asks, milestone informs. A notice on a wait you hold from that device: linkWait note.' })),
 		boss: bossParameter(),
 	});
 };
-/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts). */
-export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp">, bossAsk?: BossAsk, slips?: SlipTodos): void {
+/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts), and refuses a slip that would go nowhere (sliphome.ts). */
+export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp"> & Partial<Pick<Link, 'remoteScope' | 'reportTo'>>, bossAsk?: BossAsk, slips?: SlipTodos): void {
 	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
-		async ({ waitsOn, linkWait, standing, boss, ...call }, signal, ctx, id) => {
-			prepareTowerCall(call);
+		async ({ waitsOn, linkWait, standing, boss, why, message: body, ...rest }, signal, ctx, id) => {
+			if (why === 'help') return { text: towerHelp() };
+			if (typeof body !== 'string') throw new Error('call_tower needs message');
+			const call = prepareTowerCall({ ...rest, why, message: body });
+			if (link.remoteScope?.() && (linkWait?.id.includes('@') || standing?.main)) throw new Error('Cross-workspace box duty is local only');
 			if ([waitsOn, linkWait, standing, boss].filter(Boolean).length > 1) throw new Error("waitsOn, linkWait, standing, and boss do not go together");
 			const m: Modes = { callTower, link, bossAsk, slips };
 			if ((call.route !== undefined || call.why === "route") && [waitsOn, linkWait, standing, boss].some(Boolean)) throw new Error("why route goes alone: no waitsOn, linkWait, standing, or boss");
 			if (call.route !== undefined || call.why === "route") return routeMode(m, call);
+			const delegate = !towerCall && call.why === 'blocked' && !linkWait && !waitsOn?.cancel && link.reportTo?.();
+			if (delegate) {
+				if (waitsOn?.wait) throw new Error('waitsOn.wait goes with cancel: true');
+				const target = waitsOn ?? standing;
+				const message = boss ? withBoss(call.message, bossOf(boss)) : call.message;
+				try {
+					const device = target ? (await link.waitOp({op:'device-resolve', device:target.device, raise:true})).id : delegate;
+					if (device === delegate) {
+						const result = await link.waitOp({op:'standing-send', report:true, device, kind:boss ? 'approval' : 'question', what:target?.what ?? '', message});
+						if (!result.legacy) return {text:String(result.text),details:result.details};
+					}
+				} catch (error) {
+					// Never repeat a write whose delivery is uncertain, even via the local tower.
+					const reason = (error as Error).message;
+					if ((error as NodeJS.ErrnoException).code !== 'not_sent' && !/^(?:No link holder|Straw Link is not set up|Only a report may|The sb server (?:runs no tower|is restarting|did not take)|No device is named|No teammate)|the request was not written/i.test(reason) || /delivery is uncertain/i.test(reason)) throw error;
+					const local = await plainMode(m,{...call,message});
+					return {...local,text:`Delegate not reached: ${reason}. ${local.text}`};
+				}
+			}
 			if (boss) return bossMode(m, call, boss, signal, ctx, id);
 			if (standing) return standingMode(m, call, standing);
 			if (linkWait) return linkWaitMode(m, call, linkWait);
@@ -73,7 +94,7 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 }
 
 // The modes of a call: one function each, after the check that at most one of waitsOn, linkWait, standing, and boss is given.
-type SlipTodos = (message: string) => Promise<{ message: string; note?: string }>;
+type SlipTodos = (message: string, workspace?: string) => Promise<{ message: string; note?: string }>;
 interface Modes { callTower: Reach["callTower"]; link: Pick<Link, "waitOp">; bossAsk?: BossAsk; slips?: SlipTodos }
 interface Call { message: string; why?: "milestone" | "shared" | "blocked" | "route"; workspace?: string; reply?: boolean; route?: string }
 interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean; wait?: string }
@@ -86,7 +107,7 @@ async function routeMode({ callTower }: Modes, { message, why, workspace, reply,
 
 /** A call with none of them: to the tower, with the note its moment needs. */
 async function plainMode({ callTower, slips }: Modes, { message, why, workspace, reply }: Call) {
-	const slip = why === "shared" && carriesSlip(message) ? await slips?.(message) : undefined, sent = withMoment(await callTower(slip?.message ?? message, workspace, reply ?? true, why), message, why);
+	const slip = why === "shared" && carriesSlip(message) ? await slips?.(message, workspace) : undefined, sent = withMoment(await callTower(slip?.message ?? message, workspace, reply ?? true, why), message, why);
 	return slip?.note ? { ...sent, text: `${sent.text} ${slip.note}` } : sent;
 }
 
@@ -100,9 +121,9 @@ async function bossMode({ callTower, bossAsk }: Modes, { message, why, workspace
 }
 
 /** D13: the code sends it as the workspace's tower identity; the tower gets no call for it. */
-async function standingMode({ link }: Modes, { message, why }: Call, standing: { device: string; what?: string }) {
+async function standingMode({ link }: Modes, { message, why }: Call, standing: { device: string; what?: string; main?: string }) {
 	if (why !== "blocked" && why !== "milestone") throw new Error("standing goes with why blocked (a question) or milestone (a notice)");
-	const sent = await link.waitOp({ op: "standing-send", device: standing.device, kind: why === "blocked" ? "question" : "notice", what: standing.what ?? "", message });
+	const sent = await link.waitOp({ op: "standing-send", device: standing.device, ...(standing.main !== undefined && { main: standing.main }), kind: why === "blocked" ? "question" : "notice", what: standing.what ?? "", message });
 	return { text: String(sent.text), details: sent.details };
 }
 
@@ -110,8 +131,9 @@ async function standingMode({ link }: Modes, { message, why }: Call, standing: {
 async function linkWaitMode({ callTower, link }: Modes, { message, why, workspace, reply }: Call, linkWait: { id: string; state: "taken" | "note" | "done" | "declined" | "escalated" }) {
 	if (linkWait.state === "escalated" && why !== "blocked") throw new Error("linkWait escalated goes with why blocked: you leave the decision to the boss");
 	const acted = await link.waitOp({ op: "wait-act", id: linkWait.id, state: linkWait.state, ...(linkWait.state !== "taken" ? { message } : {}) });
-	if (!message.trim()) return { text: String(acted.text), details: { linkWait } }; // a wait closed without a word: the tower has nothing to read
-	const sent = await callTower(message, workspace, reply ?? false, why, { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined }).catch((error: Error) => ({ text: `The local tower heads-up failed (${error.message}); do not resend the answer.`, details: {} }));
+	if (!message.trim() || linkWait.id.includes('@')) return { text: String(acted.text), details: { linkWait } }; // a wait closed without a word: the tower has nothing to read
+	// Whatever `why` the main gave: its tower only records an answer (towergate.ts), and acts on an escalation alone.
+	const sent = await callTower(message, workspace, reply ?? false, linkWait.state === "escalated" ? why : "milestone", { wait: /^L\d{1,6}$/.test(linkWait.id) ? linkWait.id : undefined }).catch((error: Error) => ({ text: `The local tower heads-up failed (${error.message}); do not resend the answer.`, details: {} }));
 	return { text: `${String(acted.text)} ${sent.text}`, details: { ...sent.details, linkWait } };
 }
 

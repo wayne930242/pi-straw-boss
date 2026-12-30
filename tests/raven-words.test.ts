@@ -43,13 +43,16 @@ test("in Raven Traditional Chinese no message says 塔台, except the ones that 
 	assert.deepEqual(offenders, [], "these still say 塔台 in Raven");
 });
 
-/** Messages that say 智慧體 and show in Raven anyway, with why. Nothing else may (boss 2026-11-08: a main is a 血僕, agents in general are 眷屬). */
-const AGENT_OK: Record<string, string> = {};
+/** Messages that say agent and show in Raven anyway, with why. Nothing else may (boss 2026-11-08: a main is a 血僕, agents in general are 眷屬). */
+const AGENT_OK: Record<string, string> = {
+	...Object.fromEntries(["agent_went_on", "close_base_ask", "close_squad_ask", "link_prefilled"].map((id) => [id, "said the Latin word before the base's 智慧體 became agent (2026-12-30), and still does"])),
+	lan_risk: "a warning about the certificate's key: plain technical words in every view", lan_risk_noname: "the same warning without a name",
+};
 
-test("in Raven Traditional Chinese no message says 智慧體, except the ones allow-listed with a reason", () => {
+test("in Raven Traditional Chinese no message says agent, except the ones allow-listed with a reason", () => {
 	raven();
-	const offenders = ids.filter((id) => render(id).includes("智慧體") && !(id in AGENT_OK));
-	assert.deepEqual(offenders, [], "these still say 智慧體 in Raven");
+	const offenders = ids.filter((id) => render(id).includes("agent") && !(id in AGENT_OK));
+	assert.deepEqual(offenders, [], "these still say agent in Raven");
 	for (const id of Object.keys(AGENT_OK)) assert.ok(AGENT_OK[id]!.length > 10, `${id} names why`);
 });
 
@@ -59,8 +62,8 @@ test("Raven's agent words: a main is a 血僕, agents in general are 眷屬", ()
 	assert.equal(m.stat_agents(), "眷屬");
 	assert.equal(m.link_mains({ count: "3" }), "血僕（3）");
 	standard();
-	assert.equal(m.open_main(), "＋主智慧體");
-	assert.equal(m.stat_agents(), "智慧體");
+	assert.equal(m.open_main(), "＋主 agent");
+	assert.equal(m.stat_agents(), "agent");
 });
 
 test("the allow-list lists real messages that say 塔台 in the base, and nothing a Raven sentence could cover is parked on it", () => {
@@ -69,11 +72,11 @@ test("the allow-list lists real messages that say 塔台 in the base, and nothin
 	for (const id of Object.keys(NEVER)) assert.match(NEVER[id]!, /Zen/, `${id} names why`);
 });
 
-/** The supply board's words (docs/specs/2026-11-24-capacity-supply/spec.md): the keep's crypt says them in its own words in both languages, though the base says no 塔台 or 智慧體 in them. */
+/** The supply board's words (docs/specs/2026-11-24-capacity-supply/spec.md): the keep's crypt says them in its own words in both languages, though the base says no 塔台 or agent in them. */
 const SUPPLY = (id: string) => id.startsWith("supply_") || ["board_title", "board_label", "board_ask", "board_idle_word", "board_paused", "board_paused_bare"].includes(id);
 const en = JSON.parse(readFileSync(join(root, "gui/messages/en.json"), "utf8")) as Record<SentenceId, string>;
 
-test("a Raven sentence answers a message of the base with the same inputs, and only where the base said 塔台 or 智慧體, or for the supply board", () => {
+test("a Raven sentence answers a message of the base with the same inputs, and only where the base said 塔台 or agent, or for the supply board", () => {
 	raven();
 	const pack = SENTENCES["zh-TW"] ?? {};
 	assert.ok(Object.keys(pack).length >= 80, "the pack covers the sentences");
@@ -84,7 +87,7 @@ test("a Raven sentence answers a message of the base with the same inputs, and o
 	}
 	for (const [id, text] of Object.entries(pack)) {
 		assert.ok(id in zh, `${id} is a message`);
-		assert.ok(/塔台|智慧體/.test(zh[id as SentenceId]) || SUPPLY(id), `${id} said 塔台 or 智慧體 in the base, or is the supply board's`);
+		assert.ok(/塔台|agent/.test(zh[id as SentenceId]) || SUPPLY(id), `${id} said 塔台 or agent in the base, or is the supply board's`);
 		assert.deepEqual(holes(text), holes(zh[id as SentenceId]), `${id} keeps the inputs`);
 		assert.ok(text.length > 0 && !/\{\w*[^\w}]/.test(text), `${id} is a plain sentence`);
 	}
@@ -124,9 +127,9 @@ test("the words the boss named: the map card says 管家 and a base with no towe
 });
 
 test("a wait card names the tower it is about (Q3): a head card says 主塔台 in Standard and 鴉閣 in Raven, a workspace's says 塔台 and 管家, and no Raven wait word says 塔台", () => {
-	const TWINS = ["wc_tag_legacy", "wc_raised_self", "wc_p_words", "wc_b_restate", "wc_b_reply", "wc_skip_tells", "wc_skip_tells_tower", "wc_pressed_restate", "wc_told_both", "wc_told_tower", "wc_told_gone", "wc_told_failed", "wc_ended", "wc_ended_plain", "zen_wait_placeholder", "wait_sent"] as const;
+	const TWINS = ["wc_tag_legacy", "wc_raised_self", "wc_p_words", "wc_b_restate", "wc_skip_tells", "wc_skip_tells_tower", "wc_pressed_restate", "wc_told_both", "wc_told_tower", "wc_told_gone", "wc_told_failed", "wc_ended", "wc_ended_plain", "zen_wait_placeholder", "wait_sent"] as const;
 	for (const id of TWINS) assert.ok(`${id}_head` in zh, `${id} has its head twin`);
-	assert.equal(zh["wc_b_reply_head" as SentenceId], "回覆主塔台");
+	assert.equal(zh["wc_b_reply_head" as SentenceId], "回覆這張卡片"); // it may go to the command center, so it names nobody
 	standard();
 	for (const id of TWINS) {
 		assert.ok(render(`${id}_head` as SentenceId).includes("主塔台"), `${id}_head says 主塔台 in Standard`);
@@ -140,10 +143,10 @@ test("a wait card names the tower it is about (Q3): a head card says 主塔台 i
 		assert.ok(render(id as SentenceId).includes("管家"), `${id} says 管家 in Raven`);
 		for (const name of [id, `${id}_head`]) assert.ok(!render(name as SentenceId).includes("塔台"), `${name} says no 塔台 in Raven`);
 	}
-	assert.equal(m.wc_b_reply_head(), "回覆鴉閣");
+	assert.equal(m.wc_b_reply_head(), "回覆這張卡片");
 	assert.equal(m.wc_ended_head({ outcome: "‹outcome›" }), "鴉閣已確認：‹outcome›");
 	standard();
-	assert.equal(m.wc_b_reply_head(), "回覆主塔台");
+	assert.equal(m.wc_b_reply_head(), "回覆這張卡片");
 	assert.equal(m.wc_b_reply(), "回覆塔台");
 });
 

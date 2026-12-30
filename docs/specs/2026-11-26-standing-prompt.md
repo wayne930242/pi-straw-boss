@@ -67,7 +67,7 @@ The coordinator's and the integrator's `main.md` (unchanged), pi-loop-monitor's 
 
 ### 8. A note on a wait goes to the main that raised it
 
-**Field.** On 2026-11-26 at about 02:00, `board_read` `waits` on this Mac showed nine out waits, L282 to L314, to box 1 (`waydosoft`, `n2knna`). Their raiser was "urgent 1124: 宇鈞調查＋5539/5554" (handle `6986b74ffcae790f`) and their owner was empty. Every reply or notice from box 1 on that work reached the standing main as "it names no main here, and you are a standing main", and the nine stayed open although most of the work was done.
+**Field.** On 2026-11-26 at about 02:00, `board_read` `waits` on this Mac showed nine out waits, L282 to L314, to box 1 (`waydosoft`, `n2knna`). Their raiser was "urgent 1124: 小明調查＋5539/5554" (handle `6986b74ffcae790f`) and their owner was empty. Every reply or notice from box 1 on that work reached the standing main as "it names no main here, and you are a standing main", and the nine stayed open although most of the work was done.
 
 **Trace** (this Mac's ledger, `tower/w15X/linkwaits.json`, and `link/link.log`):
 

@@ -53,6 +53,7 @@ Related: [2026-11-07-raven-view/spec.md](../2026-11-07-raven-view/spec.md) (the 
 - **Important declarations** reverse the layer order: Standard's `!important` beats a theme's `!important`. Standard has ten, all of them stop rules: stale pause (`style.css:299`), calm (`:525-532`), `[hidden]` (`:533`), the paused page (`:834`), reduced motion (`:1035`), the folded head (`:1412`). The contract states this as intended: a theme cannot restart what calm, reduced motion, or staleness stopped, or show what `[hidden]` hides. A theme's own `!important` rules (Geek's stops and borders, `geek.css:5-75`; Raven's square corners, `raven.css:388-404`; Storybook's forced-colours and reduced-motion stops, `storybook.css:267`, `:401`) still beat every normal Standard declaration, as they do now.
 - Inline `style` attributes and the custom properties scripts set (`--col`, `--pw`, `--hud`, …) stay above both layers. This does not change.
 - **Scoping stays.** A loaded theme stays loaded (`registry.ts:17-24`), so every theme rule keeps its `[data-view="<view>"]` prefix. New theme rules write the prefix as `:where(html[data-view="<view>"])`, which adds no specificity, so a theme's rules rank among themselves by their own selectors (Q8).
+- **A theme ends at ADE's page.** ADE lays out the same parts in its own way ([2026-12-24-ade.md](../2026-12-24-ade.md) §4), so the build adds an edge to every theme rule (`scripts/theme-edge.ts`): it does not reach what is in the shell or the drawer while the page is in ADE. The theme's tokens, its stop rules (`animation: none` and the like), the page's ground, and what stands over the page (dialogs, the connection notice) go on. The settings page wears the theme whole. A theme's author writes nothing for it, and the edge weighs nothing in the cascade.
 
 ### 3.2 Support and constraints
 
@@ -282,7 +283,7 @@ Bytes at `674e9537`. Gzip is the sum of the separately compressed CSS and JavaSc
 | Storybook | 321,868 | 24,163 | 512,000 | Its illustrated scenes share Raven's picture allowance (Q4). |
 | Zen | 143,878 | 43,778 | 180,000 | A quarter of headroom for the mode's controls, words and music player. |
 | Eager page JS | 140,200 | 50,757 | 180,000 | Allows about 40 KB more on first load; optional views belong in lazy chunks. |
-| Chat and other lazy JS | 531,911 | 198,762 | 700,000 | The allowance covers all deferred views together, not just the chat entry. |
+| Chat and other lazy JS | 531,911 | 198,762 | 710,000 | The allowance covers all deferred views together, not just the chat entry. 700,000 until 2026-12-29: 698,199 were in use, and the work board's fold of parked mains needs 4,635. |
 | Page stylesheets | 151,838 | 30,852 | 200,000 | Leaves about 48 KB for the shared styles without counting theme CSS twice. |
 
 ## 9. Paint rules

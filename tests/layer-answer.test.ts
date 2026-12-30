@@ -3,6 +3,8 @@ import { beforeEach, test } from "node:test";
 import type { Pending } from "../src/ask.ts";
 import { selectDigest } from "../src/owners.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
+import { popped } from "../gui/backstack.ts";
+import { fakeHistory, rest } from "./fake-history.ts";
 
 // How the overlay layer (gui/layer.ts) wires an alert's dialog to the answer core: the dock's dialog may answer only while the stream is live, an answer goes by the demo
 // fixture's route when the page has one, and a project trust question goes by the fixture's trust route in Standard too. The panels' insides are ask.ts's and trust.ts's own tests.
@@ -181,5 +183,110 @@ test("BR-F006: the dock's dialog of a box's unit disables the choices only this 
 		}
 	} finally {
 		Object.assign(globalThis, { location: was });
+	}
+});
+
+test("F002: ADE closes every dialog but a folder to trust, and answers none; back in Dashboard what still waits opens again", (t) => {
+	const html = new El("html"), wait = { key: "wait:w:W1", unit: "u2", ws: "w", name: "Bea", role: "main", mark: "waiting" as const, at: 2, wait: { id: "W1", text: "Deploy?" } }, late = { ...alert, key: "u3", name: "Cal", at: 3 };
+	Object.assign(document, { documentElement: html });
+	t.after(() => void Object.assign(document, { documentElement: undefined }));
+	const layer = mount(), all = [alert, wait, late, trust] as never[], now = (list: never[]) => new Map(list.map((a: { key: string }) => [a.key, a])) as never, keys = () => [layer.stack.open.map((a) => a.key), layer.stack.queue.map((a) => a.key)], work = page.body.find((el) => el.id === "work")[0]!;
+	html.dataset.mode = "dashboard";
+	layer.alerts(all, now(all));
+	for (const a of [trust, alert, wait]) layer.stack.show(a as never);
+	assert.deepEqual([keys(), work.hasAttribute("inert")], [[[trust.key, "u1", wait.key], ["u3"]], true]);
+	html.dataset.mode = "ade";
+	layer.alerts([trust as never], now([trust as never])); // the queue starts over with the folders alone (pagecore.ts)
+	assert.deepEqual([keys(), work.hasAttribute("inert"), layer.stack.open.some((a) => a.gone)], [[[trust.key], []], false, false]);
+	assert.deepEqual([calls.posts, calls.trusts, fetched], [[], [], []]);
+	html.dataset.mode = "dashboard";
+	const still = [alert, late, trust] as never[]; // the wait was answered meanwhile
+	layer.alerts(still, now(still));
+	assert.deepEqual([keys(), layer.stack.open.some((a) => a.gone)], [[["u1", trust.key], ["u3"]], false]);
+	layer.alerts([], now(still));
+	assert.deepEqual(keys(), [["u1", trust.key], ["u3"]], "once");
+});
+
+test("in ADE a tile over the page (the form that opens a new agent) is a step of the history: Back closes it, and one closed by the page leaves none", async (t) => {
+	const h = fakeHistory(popped), html = new El("html"), was = (document as any).documentElement;
+	html.dataset.mode = "ade";
+	Object.assign(document, { documentElement: html });
+	t.after(() => void Object.assign(document, { documentElement: was }));
+	const layer = mount(), closed: string[] = [], tile = (id: string) => ({ id, title: id, body: () => new El("div") as never, closed: () => void closed.push(id) });
+	layer.tiles.open(tile("open-main"));
+	await rest();
+	assert.equal(h.sheets(), 1);
+	h.history.back();
+	await rest();
+	assert.deepEqual([closed, layer.tiles.tiles.length, h.sheets()], [["open-main"], 0, 0]);
+	layer.tiles.open(tile("open-base"));
+	await rest();
+	layer.tiles.close("open-base");
+	await rest();
+	assert.equal(h.sheets(), 0);
+});
+
+test("in ADE a form he typed in outlives Back: put aside on a phone, still there on a wide window; an empty one closes; its step is back after another mode", async () => {
+	const { again } = await import("../gui/backstack.ts");
+	const h = fakeHistory(popped), root = { dataset: { mode: "ade" } as Record<string, string> };
+	let phone = true;
+	const turned: (() => void)[] = [];
+	Object.assign(document, { documentElement: root });
+	Object.assign(globalThis, { matchMedia: () => ({ get matches() { return phone; }, addEventListener: (_: string, on: () => void) => void turned.push(on), removeEventListener() {} }) });
+	try {
+		const layer = mount(), row = page.body.find((el) => el.id === "tiles")[0]!, box = new El("textarea");
+		const open = () => layer.tiles.open({ id: "open-base", title: "New", body: () => box as never });
+		const type = (words: string) => { box.value = words; box.bubble("input"); };
+		const now = () => [layer.tiles.tiles.length, row.hasAttribute("data-aside"), h.sheets()];
+		const back = async () => { h.history.back(); await rest(); };
+		open();
+		await rest();
+		assert.deepEqual(now(), [1, false, 1]);
+		await back();
+		assert.deepEqual(now(), [0, false, 0], "an empty form closes");
+		open();
+		type("first words");
+		await rest();
+		root.dataset.mode = "dashboard";
+		h.history.pushState(null, "", "/map");
+		await rest();
+		root.dataset.mode = "ade";
+		again();
+		await rest();
+		assert.deepEqual(now(), [1, false, 1], "a step of its own again after Dashboard");
+		await back();
+		assert.deepEqual(now(), [1, true, 0], "put aside on a phone");
+		phone = false;
+		for (const on of turned) on();
+		await rest();
+		assert.deepEqual(now(), [1, true, 1], "whole on a wide window, so Back is its own there");
+		await back();
+		assert.deepEqual([now(), box.value], [[1, true, 1], "first words"], "and never drops it");
+		phone = true;
+		for (const on of turned) on();
+		await rest();
+		assert.deepEqual(now(), [1, true, 0], "a line again, which takes no step");
+		phone = false;
+		for (const on of turned) on();
+		await rest();
+		page.body.dataset.route = "settings";
+		layer.turn();
+		await rest();
+		assert.deepEqual(now(), [1, true, 0], "the settings page has no line for it, so Back leaves that page instead of being taken again and again");
+		delete page.body.dataset.route;
+		layer.turn();
+		await rest();
+		assert.deepEqual(now(), [1, true, 1], "and it has its step again behind it");
+		phone = true;
+		for (const on of turned) on();
+		await rest();
+		type("");
+		layer.tiles.close("open-base");
+		await rest();
+		assert.deepEqual(now(), [0, false, 0]);
+	} finally {
+		delete page.body.dataset.route;
+		delete (document as { documentElement?: unknown }).documentElement;
+		sessionGlobals();
 	}
 });

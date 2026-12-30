@@ -7,6 +7,10 @@ export interface ThemeManifest {
 	contract: 1;
 	color: string | Record<Phase, string>;
 	phases?: "day-night";
+	/** The one mode the theme has its day side in; anywhere else it is its night side (Quiet, whose light side is ADE's). */
+	dayIn?: "ade";
+	/** Its day and night follow the device's own appearance (`prefers-color-scheme`), not the clock: no clock is armed for it (registry.ts). */
+	dayBy?: "screen";
 	badge?: Badge | Record<Phase, Badge>;
 	senders?: boolean;
 	ambience?: Partial<Record<Phase | "loop", LoopClip>>;

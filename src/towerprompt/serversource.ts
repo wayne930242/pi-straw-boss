@@ -1,3 +1,4 @@
+import { where } from "../where.ts";
 import { createHereMark, type Here } from "../heremark.ts";
 import { type Ctx, trusted } from "../server/client.ts";
 import type { ServiceState } from "../server/runtypes.ts";
@@ -20,7 +21,7 @@ const every = (fn: () => void, ms: number) => {
 	return () => clearInterval(timer);
 };
 
-export function serverSource(ctx: Ctx, workspace: string, pid: number = process.pid, pane: string | null = process.env.HERDR_PANE_ID ?? null): PromptSource {
+export function serverSource(ctx: Ctx, workspace: string, pid: number = process.pid, pane: string | null = where(process.env).paneId ?? null): PromptSource {
 	/** One command to the server; rejects `Unreachable` when there is no server to ask, or it does not answer. */
 	const ask = async (request: Record<string, unknown>, ms: number): Promise<Record<string, unknown>> => {
 		let record;

@@ -3,10 +3,13 @@ import { basename, dirname, join } from "node:path";
 import { boardPath, boardState, readBoard, readEnd, trainboardDir } from "../train/board.ts";
 import type { TrainId } from "../trainrole.ts";
 import { STALE_MS } from "../dead.ts";
+import { incomplete, type CoreFacts } from "../sbcore/facts.ts";
+import { inCore } from "../sbcore/ids.ts";
 import type { Pane, Session, Workspace } from "../herdr.ts";
 import { integrationOff } from "../trainswitch.ts";
 import { idOfName, reviveDir, sessionHeader } from "../revive.ts";
 import { readRecords, rolesDir } from "../roles.ts";
+import { putAway } from "../waitparking.ts";
 import { trainFromToken } from "../trainrole.ts";
 import { line } from "../safetext.ts";
 import type { Slot } from "./record.ts";
@@ -20,6 +23,7 @@ import { writerAlive } from "./traingate.ts";
 
 // Retention: roles need 14d of inactivity, no holder, and no live/revivable successor; towers need 14d missing and no pending work or archive;
 // trainboards and trains share the authoritative train end + 30d rule (train/board.ts), with live/open trains and indexed ledgers protected;
+// agents.json, which outlives the role records, drops its own old lines (agents.ts);
 // revive ledgers need 7d of inactivity, no role, and no lock. Head, link and procs use their own lifecycle or carry durable user state.
 const DAY = 86_400_000, ROLE_AGE = 14 * DAY, MISSING_AGE = 14 * DAY, REVIVE_AGE = 7 * DAY;
 const MISSING = ".missing-since.json", ROLE_GAP = 3_600_000;
@@ -31,7 +35,7 @@ export interface PruneDeps {
 	slot: Slot;
 	env: NodeJS.ProcessEnv;
 	now(): number;
-	panes(): Promise<Pane[]>;
+	panes(): Promise<Pane[] & CoreFacts>;
 	workspaces(): Promise<Workspace[]>;
 	sessions(): Promise<Session[]>;
 	carHolders?(): Iterable<string>;
@@ -89,6 +93,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	const { value: ps } = p, { value: ws } = w, { value: sessions } = s;
 	if (!Array.isArray(ps) || ps.some((x) => typeof x?.pane_id !== "string" || !x.pane_id) || !Array.isArray(ws) || ws.some((x) => typeof x?.workspace_id !== "string" || !x.workspace_id)) return fail("Herdr returned an invalid snapshot");
 	if (!Array.isArray(sessions) || sessions.some((x) => typeof x?.id !== "string" || !x.id)) return fail("broker returned an invalid snapshot");
+	const coreAway = incomplete(ps);
 	if (d.skip?.()) return fail("server is leaving");
 	const now = d.now(), { slot } = d, root = slot.stateDir;
 	const attempt = (kind: Kind, fn: () => void) => {
@@ -156,7 +161,7 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 		}
 		const recent = records.map(({ path, record }) => {
 			const file = stat(record.file), stored = stat(path), id = idOfName(record.file) ?? sessionHeader(record.file)?.id;
-			const kept = !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
+			const kept = (coreAway && (inCore(record.pane) || inCore(record.handedOver?.pane))) || !!putAway(record, now) || !stored?.isFile() || !Number.isFinite(record.at) || now - Math.max(record.at, stored.mtimeMs, record.ended?.at ?? 0, record.handedOver?.at ?? 0) <= ROLE_AGE ||
 				paneIds.has(record.pane) || paneFiles.has(record.file) || (id !== undefined && active.has(id)) || protectedIds.has(fileId(record.file)) ||
 				(file !== undefined && now - file.mtimeMs <= STALE_MS) ||
 				(record.train !== undefined && record.role === "train" && trainRestoreNeeded(root, record.train, now));
@@ -202,6 +207,16 @@ export async function pruneState(d: PruneDeps, dryRun = false): Promise<PruneRep
 	});
 
 	attempt("revive", () => {
+		const folder = join(root, "core-notices");
+		if (ps.coreRead === "ok") for (const item of entries(folder)) {
+			const match = /^(?:(?:pi|tower)-(?:back|first)-([a-f0-9]+)-(\d+)-(\d+)|(?:both|reviving)-([a-f0-9]+))$/.exec(item.name);
+			if (!item.isFile() || !match) continue;
+			const stored = Buffer.from(match[1] ?? match[4]!, "hex").toString(), terminal = match[1] ? `${stored}:${match[2]}:${match[3]}` : stored;
+			const path = join(folder, item.name), st = stat(path);
+			out.revive.scanned++;
+			if (!st?.isFile() || st.size || now - st.mtimeMs <= REVIVE_AGE || ps.some(p => p.terminal_id === terminal)) continue;
+			remove(path); out.revive.remove++;
+		}
 		const dir = reviveDir(root);
 		for (const item of entries(dir)) {
 			if (!item.isFile() || !/^[0-9a-f]{32}\.json$/.test(item.name)) continue;

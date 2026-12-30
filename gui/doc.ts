@@ -68,25 +68,28 @@ function load(o: Open) {
 	);
 }
 
-/** The tile of a document (the open one when it is open already); `unit` names its session in the title. */
-export function docTile(unit: string, card: DocCard): Tile {
-	const had = open.get(card.cap);
+/** The tile of a document (the open one when it is open already); `unit` names its session in the title. `sheet`: the one ADE's sheet shows (docsheet.ts), apart from a tile that Dashboard has open. */
+export function docTile(unit: string, card: DocCard, sheet = false): Tile {
+	const id = sheet ? `sheet:${card.cap}` : card.cap, had = open.get(id);
 	if (had) return had.tile;
 	const name = card.display.split("/").pop() || card.display, frame = card.kind === "html" ? h("iframe", { class: "doc-frame", sandbox: SANDBOX, referrerpolicy: "no-referrer", title: m.shown_by({ display: card.display, unit }) }) : undefined;
 	const reload = h("button", { type: "button", class: "cmp-link" }, m.reload()), tab = frame && h("a", { class: "cmp-link", href: src(card.cap), target: "_blank", rel: "noopener noreferrer" }, m.open_new_tab());
 	const body = frame ?? h("div", { class: "doc-text" }, h("p", { class: "chat-empty" }, m.loading())), state = h("span", { class: "term-state", role: "status" }), off = h("em", { class: "doc-off" }, m.off_screen());
 	const wrap = h("div", { class: "doc-tile" }, h("div", { class: "term-bar doc-bar" }, h("span", { class: "doc-why" }, card.reason), off, state, h("span", { class: "doc-acts" }, reload, tab)), body);
 	const io = new IntersectionObserver(([e]) => ((o.shown = Boolean(e?.isIntersecting)), o.shown && !o.gone && (o.failed || o.loaded !== o.card.revision) && load(o)));
-	const tile: Tile = { id: `doc:${card.cap}`, title: `${name} · ${unit}`, path: card.display, body: () => wrap, closed: () => (open.delete(card.cap), io.disconnect()) };
+	const tile: Tile = { id: `doc:${card.cap}`, title: `${name} · ${unit}`, path: card.display, body: () => wrap, closed: () => (open.delete(id), io.disconnect()) };
 	const o: Open = { card, tile, loaded: 0, seq: 0, shown: false, gone: false, body, state, off, ...(frame && { frame }) };
 	reload.onclick = () => !o.gone && load(o);
 	off.hidden = card.onScreen;
 	// A revision that came while the tile was hidden (another tab of tiles, a narrow window) loads when it shows.
 	io.observe(wrap);
 	load(o);
-	open.set(card.cap, o);
+	open.set(id, o);
 	return tile;
 }
+
+/** Whether a document that ADE's sheet holds is no longer listed. */
+export const docGone = (cap: string) => open.get(`sheet:${cap}`)?.gone ?? true;
 
 /** Every snapshot: a document that arrives for the unit whose comms are open (`at`) opens beside them without focus; elsewhere it only shows on the unit. */
 export function shelve(net: Net, seen: Map<string, Set<string>>, at: string | undefined, arrive: (unit: string, card: DocCard) => void) {
@@ -125,13 +128,19 @@ function docIcon(): SVGSVGElement {
 	svg.append(use);
 	return svg;
 }
-/** The dossier's list of a unit's documents; a click opens one beside the comms. */
+const lists = new WeakMap<HTMLElement, { drawn: string; cards: DocCard[]; show: (card: DocCard) => void }>();
+/** The dossier's list of a unit's documents; a click opens one beside the comms. Drawn again only when a row reads differently, and the row he is on keeps the focus. */
 export function docList(root: HTMLElement, cards: DocCard[] | undefined, cut: boolean | undefined, show: (card: DocCard) => void) {
 	root.hidden = !cards?.length && !cut;
-	root.querySelector(".d-doc-list")!.replaceChildren(...(cards ?? []).map((c) => {
-		const b = h("button", { type: "button", class: "d-doc", title: c.reason }, docIcon(), h("b", null, c.display), h("small", null, c.onScreen ? c.reason : m.off_screen_short({ reason: c.reason })));
-		b.onclick = () => show(c);
+	root.querySelector<HTMLElement>(".d-docs-cut")!.hidden = !cut;
+	const list = root.querySelector(".d-doc-list")!, all = cards ?? [], why = (c: DocCard) => (c.onScreen ? c.reason : m.off_screen_short({ reason: c.reason })), drawn = JSON.stringify(all.map((c) => [c.cap, c.display, c.reason, why(c)])), was = lists.get(root)?.drawn;
+	lists.set(root, { drawn, cards: all, show });
+	if (was === drawn) return;
+	const on = list.contains(document.activeElement) ? document.activeElement!.querySelector("b")?.textContent : undefined;
+	list.replaceChildren(...all.map((c, i) => {
+		const b = h("button", { type: "button", class: "d-doc", title: c.reason }, docIcon(), h("b", null, c.display), h("small", null, why(c)));
+		b.onclick = () => ((now) => now.show(now.cards[i]!))(lists.get(root)!);
 		return b;
 	}));
-	root.querySelector<HTMLElement>(".d-docs-cut")!.hidden = !cut;
+	if (on) [...list.querySelectorAll<HTMLElement>(".d-doc")].find((b) => b.querySelector("b")!.textContent === on)?.focus({ preventScroll: true });
 }

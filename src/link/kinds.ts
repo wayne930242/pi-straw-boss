@@ -1,5 +1,6 @@
 import type { BoardItem } from "../board.ts";
 import { ticketField } from "../boardticket.ts";
+import {parseReports, type Reports} from './reports.ts';
 import { CanonError, bool, cutBytes, cutChars, dec, enc, int, list, readBool, readInt, readList, readStr, str } from "./canon.ts";
 import { activityMinute } from "./activity.ts";
 import { idOk } from "./device.ts";
@@ -102,9 +103,9 @@ export const CLOSING_WAIT_STATES: ReadonlySet<string> = new Set<WaitWireState>([
  * A link wait as it travels: its id (16 random bytes in hex), its state, the owner the sender named (40 characters), what it waits on (one line, 200 bytes), and the sender main's handle (16 hex, or empty). `kind`, the optional sixth
  * part (D13, 0.81.3), is for the receiver's standing main: `question` (it carries an ask) or `notice` (it expects nothing back); written only to a device whose `caps` list `tower.standing`. `approval` (D14, 0.81.7): a card for the
  * sender's boss that the receiver's main decides as the boss's delegate; written only to a device whose `caps` list `tower.approval`. `re`, the optional seventh part (0.93.0), goes with a notice only: the id of the wait it is a note
- * on, one the receiver sent; written only to a device whose `caps` list `tower.note`.
+ * on, one the receiver sent (`tower.note`). The eighth part `holder` reverses the direction: the receiver holds that wait (`tower.note-holder`).
  */
-export interface WaitWire { id: string; state: WaitWireState; owner: string; what: string; handle: string; kind?: WaitWireKind; re?: string }
+export interface WaitWire { id: string; state: WaitWireState; owner: string; what: string; handle: string; kind?: WaitWireKind; re?: string; toHolder?: true }
 export const STANDING_KINDS = ["question", "notice"] as const;
 export type StandingKind = (typeof STANDING_KINDS)[number];
 export const WAIT_KINDS = [...STANDING_KINDS, "approval"] as const;
@@ -168,17 +169,19 @@ const encodeWait = (w: WaitWire): Buffer => {
 	if (w.kind !== undefined && !(WAIT_KINDS as readonly string[]).includes(w.kind)) throw new RangeError("a wait's kind is question, notice, or approval");
 	if (w.re !== undefined && w.kind !== "notice") throw new RangeError("re goes with a notice");
 	if (w.re !== undefined && !askIdOk(w.re)) throw new RangeError("a wait id is 32 lowercase hex digits");
-	return enc(str(w.id), str(w.state), str(waitOwner(w.owner)), str(waitWhat(w.what)), str(w.handle), ...(w.kind !== undefined ? [str(w.kind)] : []), ...(w.re !== undefined ? [str(w.re)] : []));
+	if (w.toHolder && (!w.re || w.state !== "open")) throw new RangeError("a holder note needs an open notice with re");
+	return enc(str(w.id), str(w.state), str(waitOwner(w.owner)), str(waitWhat(w.what)), str(w.handle), ...(w.kind !== undefined ? [str(w.kind)] : []), ...(w.re !== undefined ? [str(w.re)] : []), ...(w.toHolder ? [str("holder")] : []));
 };
 const decodeWait = (b: Buffer): WaitWire => {
 	const parts = dec(b).map((f) => readStr(f)), [id, state, owner, what, handle, kind, re] = parts as [string, string, string, string, string, string | undefined, string | undefined];
-	if (parts.length < 5 || parts.length > 7) throw new CanonError(`a wait has 5, 6, or 7 parts, got ${parts.length}`);
+	if (parts.length < 5 || parts.length > 8) throw new CanonError(`a wait has 5 to 8 parts, got ${parts.length}`);
+	if (parts.length === 8 && (parts[7] !== "holder" || state !== "open")) throw new CanonError("the eighth part is holder on an open notice");
 	if (re !== undefined && (kind !== "notice" || !askIdOk(re))) throw new CanonError("a wait's seventh part is the id of the wait a notice is about");
 	if (kind !== undefined && !(WAIT_KINDS as readonly string[]).includes(kind)) throw new CanonError(`a wait's kind is not ${JSON.stringify(kind.slice(0, 20))}`);
 	if (!askIdOk(id)) throw new CanonError("a wait id is 32 lowercase hex digits");
 	if (!(WAIT_STATES as readonly string[]).includes(state)) throw new CanonError(`a wait's state is not ${JSON.stringify(state.slice(0, 20))}`);
 	if (handle !== "" && !handleOk(handle)) throw new CanonError("a main's handle is 16 lowercase hex digits");
-	return { id, state: state as WaitWireState, owner: waitOwner(owner), what: waitWhat(what), handle, ...(kind !== undefined ? { kind: kind as WaitWireKind } : {}), ...(re !== undefined ? { re } : {}) };
+	return { id, state: state as WaitWireState, owner: waitOwner(owner), what: waitWhat(what), handle, ...(kind !== undefined ? { kind: kind as WaitWireKind } : {}), ...(re !== undefined ? { re } : {}), ...(parts.length === 8 ? { toHolder: true } : {}) };
 };
 export interface UnitStatus { unit: string; state: string; monitors: string[]; report: string }
 /** `ref` is the optional fourth field (docs/specs/2026-11-21-box-mac-waits.md §4, C4): the ask id the notice is about, written only to a device whose `caps` list `notice.ref`. */
@@ -208,7 +211,7 @@ export interface Plaintexts {
 	"dialog-answer": DialogAnswer;
 	"dialog-close": DialogClose;
 	/** `mains` is the optional second field, written only to a controller whose `caps` list `unit-status.mains`; its optional `kind` and `active` fields each need their own cap. */
-	"unit-status": { units: UnitStatus[]; mains?: MainStatus[] };
+	"unit-status": { units: UnitStatus[]; mains?: MainStatus[]; reports?:Reports };
 	notice: Notice;
 	caps: Caps;
 	"tower-reply": TowerReply;
@@ -297,8 +300,8 @@ const encoders: { [K in Kind]: (p: Plaintexts[K]) => Buffer } = {
 	"dialog-close": (p) => enc(str(short(p.dialogId)), str(short(p.by))),
 	"unit-status": (p) => {
 		const units = list(p.units.map((u) => enc(str(short(u.unit)), str(short(u.state)), list(u.monitors.map((m) => str(short(m)))), str(cutBytes(u.report, LIMITS.report)))));
-		if (p.mains === undefined) return enc(units);
-		return enc(units, list(p.mains.slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined || m.active !== undefined ? [str(cutBytes(m.kind ?? "", LIMITS.mainKind))] : []), ...(m.active !== undefined ? [int(activityMinute(m.active))] : [])))));
+		if (p.mains === undefined && !p.reports) return enc(units);
+		return enc(units, list((p.mains??[]).slice(0, LIMITS.mains).map((m) => enc(str(short(m.handle)), str(short(m.unit)), str(cutChars(m.name, LIMITS.boardLabel)), str(short(m.state)), str(short(m.by)), bool(m.stopping), ...(m.kind !== undefined || m.active !== undefined ? [str(cutBytes(m.kind ?? "", LIMITS.mainKind))] : []), ...(m.active !== undefined ? [int(activityMinute(m.active))] : [])))), ...(p.reports?[str(JSON.stringify(p.reports))]:[]));
 	},
 	notice: (p) => {
 		if (p.ref !== undefined && !askIdOk(p.ref)) throw new RangeError("a notice's ref is an ask id, 32 lowercase hex digits");
@@ -405,12 +408,13 @@ const decoders: { [K in Kind]: (b: Buffer) => Plaintexts[K] } = {
 	},
 	"unit-status": (b) => {
 		const fields = dec(b);
-		if (fields.length !== 1 && fields.length !== 2) throw new CanonError(`a unit-status has 1 or 2 fields, got ${fields.length}`);
+		if (!fields.length || fields.length>3) throw new CanonError(`bad unit-status field count ${fields.length}`);
 		const [units, mains] = fields as [Buffer, Buffer | undefined];
 		const out: Plaintexts["unit-status"] = { units: readList(units).map((u) => {
 			const [unit, state, monitors, report] = dec(u, 4) as [Buffer, Buffer, Buffer, Buffer];
 			return { unit: s(unit), state: s(state), monitors: readList(monitors).map((m) => s(m)), report: s(report, LIMITS.report) };
 		}) };
+		if(fields[2]) out.reports=parseReports(readStr(fields[2]));
 		if (mains) {
 			out.mains = readList(mains).slice(0, LIMITS.mains).map((m) => {
 				const fields = dec(m);

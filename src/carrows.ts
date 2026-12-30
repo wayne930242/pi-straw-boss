@@ -4,11 +4,13 @@ import { localeOf, type Locale } from "./locale.ts";
 import type { Kit } from "./state.ts";
 import { todosOf } from "./items.ts";
 import { snapshotScan } from "./todo.ts";
-import { SENDER_KEYS } from "./train/accept.ts";
+import { rideOf } from "./sliptodo.ts";
 import type { CarFact } from "./train/carfacts.ts";
 import { slipsInText } from "./train/cars.ts";
+import { strayWord } from "./pool/stray.ts";
 import { owesCarry } from "./carry.ts";
 import { createCarTodos, type SessionCarTodos } from "./cartodo.ts";
+import { wokenBy } from "./parkdelivery.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
 
 // A session's car rows (docs/specs/2026-11-28-car-rows.md): it asks the sb server every 15 s for the facts of the cars it coordinates or received (`cars-rows`), remembers the slips it sent that no integrator has received
@@ -42,6 +44,8 @@ export interface CarRowsDeps {
 
 export function registerCarRows(d: CarRowsDeps) {
 	const held = d.held ?? heldSlips(), every = d.every ?? ASK_MS;
+	// A fast landing, or a slip sent without a todo, may leave no riding link in the ledger.
+	const sentHere = new Set<string>();
 	let ctx: ExtensionContext | undefined;
 	let facts: CarFact[] = [], answered: number | undefined, timer: ReturnType<typeof setInterval> | undefined, running: Promise<void> | undefined;
 	const sent = () => held.get(d.me()) ?? [];
@@ -63,8 +67,14 @@ export function registerCarRows(d: CarRowsDeps) {
 		if (event.toolName !== "call_tower" || event.isError || input?.why !== "shared" || typeof input.message !== "string" || !d.me()) return;
 		const mine = slipsInText(input.message).filter((s) => !s.over && !s.problems?.length && (s.coordinator ?? d.me()) === d.me());
 		if (!mine.length) return;
-		const list = sent().filter((s) => !mine.some((m) => m.app === s.app && m.head === s.head));
-		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
+		for (const s of mine) sentHere.add(rideOf(s.app, s.head));
+		// Only pending forwards can be displaced. A received car keeps its own role until it ends.
+		const list = sent().filter(s => {
+			if (mine.some(m => m.app === s.app && m.head === s.head)) return false;
+			if (!s.branch || !mine.some(m => m.app === s.app && m.branch === s.branch)) return true;
+			sentHere.delete(rideOf(s.app, s.head)); return false;
+		});
+		held.set(d.me(), [...list, ...mine.map((m) => ({ app: m.app, branch: m.branch, head: m.head, tickets: [...m.tickets], at: d.now() }))]);
 	});
 
 	/** Asks the server once: a slip whose car it holds is forgotten, and a slip 15 minutes old that it still does not hold is told to the model, once. A server that does not answer changes nothing. */
@@ -83,7 +93,7 @@ export function registerCarRows(d: CarRowsDeps) {
 			// A busy pi queues follow-ups. Keep the slip here instead: a later poll may see its receipt before pi can read the reminder.
 			if (!ctx?.isIdle()) break;
 			const check = await d.call({ cmd: "cars-rows", session: d.me(), slip: { app: s.app, head: s.head } }).catch(() => undefined);
-			if (check?.ended === true) { held.set(d.me(), sent().filter((x) => x !== s)); continue; }
+			if (check?.ended === true) { sentHere.delete(rideOf(s.app, s.head)); held.set(d.me(), sent().filter((x) => x !== s)); continue; }
 			if (check?.ended !== false || !ctx?.isIdle() || !sent().includes(s)) continue;
 			s.reminded = now;
 			d.pi.sendMessage({ customType: UNRECEIVED, content: unreceivedText(s), display: true, details: { app: s.app, head: s.head, tickets: s.tickets } }, { triggerTurn: true, deliverAs: "followUp" });
@@ -104,18 +114,20 @@ export function registerCarRows(d: CarRowsDeps) {
 		timer = setInterval(() => void refresh(), every);
 		timer.unref?.();
 	});
-	d.pi.on("session_shutdown", () => { ctx = undefined; if (timer) clearInterval(timer); timer = undefined; });
+	d.pi.on("session_shutdown", () => { sentHere.clear(); ctx = undefined; if (timer) clearInterval(timer); timer = undefined; });
 	return {
 		refresh,
 		rows,
 		/** `/boss cars`: asks the server first, so the text is the newest. */
 		async text(): Promise<string> { await refresh(); return carsText(rows(), todos(), d.me(), d.lang(), d.now()); },
 		answered: () => answered,
-		/** The heads of this session's cars that ride or landed, when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
-		async rides(): Promise<ReadonlySet<string> | undefined> {
+		sentHere: () => [...new Set([...sentHere, ...sent().map(s => rideOf(s.app, s.head))])],
+		/** This session's cars that ride or landed (`rideOf`), when the server that answers now takes the sender's own lines of a slip; asked at each slip, since an update waits for a train to end and a rollback does not. */
+		async rides(): Promise<(ReadonlySet<string> & { handoff?: boolean }) | undefined> {
 			const reply = d.me() ? await d.call({ cmd: "cars-rows", session: d.me() }).catch(() => undefined) : undefined, takes = reply?.ok ? reply.takes : undefined;
-			if (!Array.isArray(takes) || !SENDER_KEYS.every((k) => takes.includes(k))) return undefined;
-			return new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => f.head));
+			if (!Array.isArray(takes) || !takes.includes('then') || !takes.includes('todo')) return undefined;
+			const rides = new Set((Array.isArray(reply!.cars) ? (reply!.cars as CarFact[]) : []).filter((f) => f.phase !== "returned" && f.phase !== "dropped").map((f) => rideOf(f.app, f.head)));
+			return Object.assign(rides, { handoff: takes.includes('handoff') });
 		},
 	};
 }
@@ -126,7 +138,7 @@ export function carRowsOf(kit: Kit, enabled: () => boolean): CarRows {
 	const { pi, cfg } = kit;
 	let lang: { at: number; value: Locale } | undefined;
 	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, scan = snapshotScan();
-	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
+	const todos = createCarTodos({ pi, me: kit.me, call, importing: () => owesCarry(kit.guiDir, kit.me(), cfg.now()), stray: (uid) => strayWord(kit.guiDir, uid, kit.me(), cfg.now()), woke: (links) => wokenBy(kit.guiDir, kit.s.file, cfg.now(), links), snapshot: () => { try { return scan(kit.s.branch()); } catch { return undefined; } }, say: (text) => kit.tell(text, "warning") });
 	return registerCarRows({
 		pi, me: kit.me, enabled: () => !kit.s.isTower && enabled(), call, todos, branch: () => kit.s.branch(), now: cfg.now,
 		lang: () => (lang && cfg.now() - lang.at < 30_000 ? lang.value : (lang = { at: cfg.now(), value: localeOf(cfg.env, kit.guiDir) }).value),

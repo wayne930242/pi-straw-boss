@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, type LinkFact, question, ranFor, readClaims, recordOf, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
+import { askedInstead, CLAIMS, type ClaimState, claimHistory, DAY, type History, HOUR, inLine, judge, keptOf, leadOf, type LinkFact, question, ranFor, readClaims, recordOf, sumClaims, ticketOf, type Track, type World } from "../src/claims.ts";
 import { ledgerOfBranch } from "../src/todo/replay.ts";
 
 // src/claims.ts (docs/specs/2026-12-24-claims.md): the table R1 to R4, R6, R8 and R9 over a session's own history, the clock that stands still, the causes the audit of 2026-12-24 found, and the one message of a day. No clock and no file: every history is made here.
@@ -213,16 +213,24 @@ test("causes 2 and 3: a main with 60 ticket todos, an hourly loop and \"Nothing 
 	assert.deepEqual(sent.map((s) => [Math.round((s.at - began) / HOUR), s.keys.length]), [[25, 60]], "a day after the loop first fired");
 });
 
-test("the question: one a day with the whole list, only when something on it is new; its words announce no return and ask for no reply", () => {
+test("the question: one a day with the whole list, only when something on it is new; its words ask for an answer by one call, and announce a return only where sb can make it", () => {
 	const b = new Branch().list(NOW - 6 * DAY, [row(12), row(15, { metadata: { pool: { key: "k", item: "p_aaaaaaaaaa", claim: 1 } } })]), h = b.history(), items = judge(h, world({ claims: [{ ticket: "MP-3", at: NOW - 2 * DAY }], taken: [{ id: "L3", key: "w3", side: "holder", label: "box", at: NOW - 2 * DAY }, { id: "L4", key: "w4", side: "raiser", label: "box", device: "d1", at: NOW - 3 * DAY }] })).items, q = question(items, h, NOW)!;
 	assert.equal(q.text, [
-		"sb: Claimed, and nothing changed for a day: #12 MP-12 (6 d). Start it, or set its waitsOn to a link or to a name with an `until` (at most 7 days ahead). If you can do neither, say so once: call_tower {why: \"blocked\", message: \"…\"}.",
-		"From the pool, and nothing changed for a day: #15 MP-15 (6 d). Start it, set its waitsOn to a link or to a name with an `until` (at most 7 days ahead), or give it back: pool {action: \"return\", item: \"p_aaaaaaaaaa\"}.",
+		"sb: Claimed, and no sign of work for a day: #12 MP-12 (6 d), #15 MP-15 (6 d). Which of them will you do, and which not? Answer with one call:",
+		"pool {action: \"answer\", keep: [{id: 12, after: \"…\"}, {id: 15, after: \"…\"}], back: []}",
+		"after: what it is queued behind, in a few words. until: \"2d\" or a date, if you know it, 3 days at most; else sb asks again after one. An id you will not do goes into back instead: sb puts it into the pool at once, for another main (why: the reason). You can answer for some of them.",
+		"Starting one is an answer too, and so is a waitsOn that is a link, or a name with an `until` at most 7 days ahead. Words in the chat are none.",
 		"Tickets you hold with no open todo here: MP-3 (2 d). Acceptance met: close it, team_work {action: \"close\", ticket: \"MP-3\", message: \"…\"}, with mergedSha when a work order holds it. Not met: add a todo for the rest, todo {action: \"create\", subject: \"…\", metadata: {ticket: \"MP-3\"}}.",
 		"Link waits you took, with no answer or note for a day: L3 (box, 2 d). Say how it stands, or answer it with state done or declined: call_tower {why: \"milestone\", message: \"…\", linkWait: {id: \"L3\", state: \"note\"}}.",
 		"Your link waits, taken there with no answer for a day: L4 (box, 3 d). Ask there, or withdraw it: call_tower {why: \"milestone\", message: \"…\", waitsOn: {device: \"d1\", cancel: true, wait: \"L4\"}}.",
-		"A change is the answer: work that runs, a commit on the todo's branch, evidence or a new status (todo update), or such a wait. No reply is needed; sb asks again only after one.",
+		"For these last ones a change is the answer; sb asks again only after one.",
 	].join("\n"));
+	const able = question(items, h, NOW, { back: true })!;
+	assert.match(able.text, /Words in the chat are none\. What has no answer and no change a day after this turn, sb gives back to the pool\.\n/);
+	assert.deepEqual(able.details.back, [uid(12), uid(15)]);
+	const some = question(items.map((i) => (i.id === 15 ? { ...i, stays: "it waits on nothing known" } : i)), h, NOW, { back: true })!;
+	assert.match(some.text, /gives back to the pool: #12\.\nNot given back as it stands: #15 \(it waits on nothing known\)\.\n/); assert.deepEqual(some.details.back, [uid(12)]);
+	assert.match(question(items, h, NOW, { pool: false, back: true })!.text, /^sb: Claimed, and nothing changed for a day: #12 MP-12 \(6 d\)\. Start it, or set its waitsOn to a link or to a name with an `until` \(at most 7 days ahead\)\. If you can do neither, say so once: call_tower/, "without the pool nothing is asked of it");
 	const was = (hours: number, of: typeof items) => new Branch().list(NOW - 6 * DAY, [row(12), row(15)]).add(NOW - hours * HOUR, { type: "custom_message", customType: CLAIMS, details: { asked: Object.fromEntries(of.map((i) => [i.key, i.since])) } }).history();
 	assert.equal(question(items, was(3, []), NOW), undefined, "one a day");
 	assert.equal(question(items, was(30, items), NOW), undefined, "all of it was asked and nothing changed since");
@@ -295,7 +303,9 @@ test("the capacity field: read back as written, absent from an older session, ju
 	assert.deepEqual(readClaims([{ id: 0 }, 5, { id: 1, since: "x", state: "worked" }, { id: 2, since: 1, state: "other" }, { id: 3, since: 1, state: "worked", name: "a\u0007b", claimed: "yes", asked: -1, on: ["todo:x"] }]), [{ id: 3, since: 1, state: "worked", name: "ab" }]);
 	const on = { id: 1, since: 1, state: "waiting" as const, on: [`todo:${uid(2)}`, "todo:bbbbbbbb#7"] };
 	assert.deepEqual(readClaims([on, { ...on, on: ["train:x"] }, { ...on, on: "todo:bbbbbbbb#7" }]), [on, { id: 1, since: 1, state: "waiting" }, { id: 1, since: 1, state: "waiting" }]);
-	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true }]), { todos: 2, since: 3, unknown: 1 });
+	assert.deepEqual(sumClaims([{ id: 1, since: 5, state: "unworked", claimed: true }, { id: 2, since: 3, state: "lead", claimed: true }, { id: 3, since: 1, state: "unworked" }, { id: 4, since: 1, state: "unknown", claimed: true }, { id: 5, since: 1, state: "waiting", claimed: true, after: "car" }, { id: 6, since: 2, state: "queued" }]), { queued: 1, queuedSince: 1, after: "car", todos: 2, since: 3, unknown: 1 });
+	const kept = { id: 4, since: 1, state: "queued" as const, claimed: true as const, after: "the release", twice: true as const };
+	assert.deepEqual(readClaims([kept, { ...kept, after: 5, twice: 1 }]), [kept, { id: 4, since: 1, state: "queued", claimed: true }]);
 	assert.equal(sumClaims([{ id: 5, since: 1, state: "worked", claimed: true }]), undefined);
 	assert.deepEqual([...askedInstead([{ id: 1, since: 1, state: "unworked", claimed: true }, { id: 2, since: 1, state: "unworked", claimed: true, asked: NOW - 2 * DAY }, { id: 3, since: 1, state: "waiting", claimed: true, asked: NOW - HOUR }, { id: 4, since: 1, state: "unworked" }], NOW)], [3]);
 });
@@ -368,27 +378,47 @@ function dark(b: Branch, days: number, facts: (at: number) => Partial<World>) {
 	return { asked, states };
 }
 
-test("not known ends: a link nobody can resolve after a week, everything else after a day; then its main is asked once", () => {
+test("claims-return-review-2-F002: a claimed todo behind a link nobody can read reaches the lead a day after its main was asked, is never due, and leaves when the link answers", () => {
+	const run = (facts: (at: number) => Partial<World>) => {
+		const b = long({ waitsOn: "todo:bbbbbbbb#7" }), since = new Map<string, number>(), seen: boolean[] = [];
+		hourly(b, 12, (at) => {
+			const w: Partial<World> = { ...facts(at), dark: since }, out = judge(b.history(at), world({ now: at, ...w }));
+			for (const k of [...since.keys()]) if (!out.dark.includes(k)) since.delete(k);
+			for (const k of out.dark) if (!since.has(k)) since.set(k, at);
+			const listed = leadOf(out.rows);
+			if (listed.length) assert.deepEqual([listed.map((r) => [r.id, r.state]), out.items.map((i) => [i.kind, i.due]), leadOf(readClaims(JSON.parse(JSON.stringify(out.rows)))).length], [[[1, "unknown"]], [["link", undefined]], 1]);
+			seen.push(listed.length > 0);
+			return w;
+		});
+		return seen;
+	};
+	const lost = run(() => links("unknown"));
+	assert.equal(lost.indexOf(true), lost.lastIndexOf(false) + 1); assert.ok(lost.indexOf(true) >= 8 * 24 - 1 && lost.indexOf(true) <= 8 * 24 + 2, String(lost.indexOf(true)));
+	assert.ok(!run((at) => (Math.floor((at - T0) / HOUR) % 30 < 3 ? links("unknown") : links("open"))).includes(true), "a server that starts anew is no news");
+	const back = run((at) => (at - T0 > 10 * DAY ? links("open") : links("unknown"))); assert.deepEqual([back[9 * 24], back.at(-1)], [true, false]);
+});
+
+test("not known ends after a day, and of a link nobody can resolve its main is asked after a week; once", () => {
 	const lost = dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, () => links("unknown"));
-	assert.deepEqual([lost.asked, lost.states[8 * 24 - 2], lost.states[8 * 24 - 1]], [[8 * 24], "unknown", "unworked"], "a day by its clock, and a week in the dark");
+	assert.deepEqual([lost.asked, new Set(lost.states.slice(24))], [[7 * 24], new Set(["unknown"])], "a week after the wait was set; it stays not known");
 	const cases: [string, Branch, Partial<World>][] = [
 		["the children", long({}), { kids: undefined }], ["the cars", long(), { cars: undefined }], ["the questions", long({ waitsOn: "the boss" }), { asks: undefined }], ["git", long(), { commit: () => undefined }],
 		["the loops", long({ waitsOn: "loop:0f8fad5b-d9cb-469f-a165-70867728950e" }), { armed: undefined }], ["a question that names no todo", long(), { asks: [{}] }], ["and one beside a todo that waits on words (F105)", long({ waitsOn: "the boss" }), { asks: [{}] }],
 	];
 	cases[0]![1] = new Branch().list(T0, [row(1, { owner: "w" })]);
 	for (const [what, b, w] of cases) assert.deepEqual([dark(b, 10, () => w).asked, stateOf(b, { ...w, now: T0 + 25 * HOUR })], [[48], "unknown"], what);
-	assert.deepEqual(dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, (at) => (Math.floor((at - T0) / DAY) % 5 ? links("unknown") : links("open"))).asked, [], "a link that answers in between is a wait");
+	assert.deepEqual(dark(long({ waitsOn: "todo:bbbbbbbb#7" }), 30, (at) => (Math.floor((at - T0) / DAY) % 5 ? links("unknown") : links("open"))).asked, [7 * 24], "one that answers in between begins no week anew");
 	const blocked = new Branch().list(T0, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy", owner: "w" })]);
 	assert.deepEqual(dark(blocked, 10, (at) => ({ asks: undefined, kids: [{ name: "w", since: at }] })).asked, [], "what blocks it is worked on, whatever did not answer");
 	assert.deepEqual(dark(long(), 10, (at) => ({ cars: undefined, commit: () => at - HOUR })).asked, [], "a commit is work, whatever did not answer");
 	const shut = new Branch().list(T0, [row(1, { status: "completed" })]);
 	assert.deepEqual([25, 48].map((h) => judge(shut.history(), world({ now: T0 + h * HOUR, cars: undefined, claims: [{ ticket: "MP-1", at: T0 }], dark: new Map([["look ticket:mp-1", T0 + 24 * HOUR]]) })).items.length), [0, 1], "a ticket with no open todo");
-	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world({ dark: new Map([[`link ${uid(1)}`, NOW - 8 * DAY]]) })).items, long().history(), NOW)!.text;
+	const text = question(judge(long({ waitsOn: "todo:bbbbbbbb#7" }).history(), world()).items, long().history(), NOW)!.text;
 	assert.match(text, /^sb: Waiting on a link for over a week: #1 MP-1 \(todo:bbbbbbbb#7, 60 d\)\. Check that it still comes/);
 });
 
 test("what is not known, and since when, comes along in a rotation and ends with the first answer", () => {
-	const key = `link ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
+	const key = `look ${uid(1)}`, h = new Branch().add(NOW - 5 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { [key]: NOW - 6 * DAY, "look x": NOW } } }).add(NOW - 4 * DAY, { type: "custom", customType: CLAIMS, data: { dark: { "look x": 0 } } }).history();
 	assert.deepEqual([...h.dark], [[key, NOW - 6 * DAY]]);
 	assert.deepEqual([...new Branch().add(NOW, { type: "custom", customType: CLAIMS, data: { carried: { from: "old", ...recordOf(h) } } }).history().dark], [[key, NOW - 6 * DAY]]);
 });
@@ -451,7 +481,7 @@ test("a monitor that fired before a rotation has fired after it", () => {
 
 test("words beside a blocker do not hide it: what blocks the todo is worked on, so the todo waits", () => {
 	const of = (kids: ReturnType<typeof kid>[]) => asks(new Branch().list(NOW - 5 * DAY, [row(1, { blockedBy: [2], metadata: { waitsOn: "after the API" } }), row(2, { subject: "tidy", owner: "w" })]), { kids }).length;
-	assert.deepEqual([of([kid("w")]), of([])], [0, 1]);
+	assert.deepEqual([of([kid("w")]), of([])], [0, 2], "and nobody at work: the one that blocks it is asked about with it");
 	const done = (at: number) => stateOf(new Branch().list(NOW - 5 * DAY, [row(1, { blockedBy: [2] }), row(2, { subject: "tidy" })]).delta(at, row(2, { subject: "tidy", status: "completed" })));
 	assert.deepEqual([done(NOW - 2 * HOUR), done(NOW - 30 * HOUR)], ["worked", "unworked"], "its end gives a day, as a link's does");
 });
@@ -460,7 +490,7 @@ test("F103: a blocker that is worked on, or not known, wins over a wait that end
 	const car = `car:${"a".repeat(40)}`, over = (h: number) => ({ waitsOn: "Molly", until: new Date(NOW - h * HOUR).toISOString() });
 	const of = (md: object, blocker: object = { owner: "w" }) => new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2], metadata: md }), row(2, { subject: "tidy", ...blocker })]);
 	const twice = (blocker?: object) => of({}, blocker).delta(NOW - 9 * DAY, row(1, { blockedBy: [2], metadata: over(100) })).delta(NOW - 4 * DAY, row(1, { blockedBy: [2], metadata: over(2) }));
-	const lost = { ...links("unknown"), dark: new Map([[`link ${uid(1)}`, NOW - 9 * DAY]]) }, busy = { kids: [kid("w")] };
+	const lost = links("unknown"), busy = { kids: [kid("w")] };
 	for (const [what, b, w] of [["nothing", of({}), {}], ["words", of({ waitsOn: "after the API" }), {}], ["a car that landed", of({ waitsOn: car }), links("ended", NOW - 3 * DAY)], ["a link nobody can resolve", of({ waitsOn: car }), lost], ["two times that ran out", twice(), {}]] as [string, Branch, Partial<World>][]) {
 		assert.deepEqual([stateOf(b, { ...w, ...busy }), asks(b, { ...w, ...busy })], ["waiting", []], what);
 		assert.notEqual(stateOf(b, w), "waiting", `${what}, and nobody works on the blocker`);
@@ -509,4 +539,86 @@ test("F107: a clock turned back silences nobody: what was written by the old one
 		assert.deepEqual([1, 25].map((h) => stateOf(old(md), { ...w, ...dark(h, `look ${uid(1)}`) })), ["unknown", "unworked"], what);
 	const claims = [{ ticket: "MP-7", at: ahead }], taken = [{ id: "L3", key: "w3", side: "holder" as const, label: "box", at: ahead }];
 	assert.deepEqual([1, 25].map((h) => asks(new Branch(), { claims, taken, ...dark(h, "look ticket:mp-7", "look link:w3") }).map((i) => i.text)), [[], ["MP-7", "L3 (box)"]]);
+});
+
+test("a rotation: the predecessor's answer holds for the heir and its next one is the second; what was announced to the predecessor alone is asked about once more before it goes back", () => {
+	const at = NOW - 4 * DAY, asked = (b: Branch, t: number, about: number) => b.add(t, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: about }, back: [uid(1)] } }).add(t + 1, { type: "message", message: { role: "assistant", content: [], stopReason: "stop" } });
+	const keep = (b: Branch, t: number, until: number) => b.add(t, { type: "custom", customType: CLAIMS, data: { keep: { [uid(1)]: { until, after: "the release" } } } });
+	const heir = (before: Branch, t: number) => new Branch().add(t, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(t)) } })) }).list(t + 1, [row(1)]);
+	const look = (b: Branch) => judge(b.history(), world({ flying: [] }));
+	const old = () => asked(new Branch().list(at - 2 * DAY, [row(1)]), at, at - 2 * DAY);
+	assert.deepEqual(look(old()).items[0]!.due, [uid(1)], "without a rotation it goes back");
+	const next = heir(old(), NOW - 3 * DAY), left = look(next);
+	assert.equal(left.items[0]!.due, undefined);
+	assert.deepEqual(question(left.items, next.history(), NOW, { back: true })!.details.back, [uid(1)]);
+	const kept = heir(keep(old(), NOW - 2 * DAY, NOW + HOUR), NOW - DAY);
+	assert.deepEqual([look(kept).rows[0]!.state, look(kept).rows[0]!.after, look(kept).items.length], ["queued", "the release", 0]);
+	const again = keep(asked(heir(keep(old(), NOW - 3 * DAY, NOW - 2 * DAY), NOW - 2 * DAY + HOUR), NOW - DAY, NOW - 2 * DAY), NOW - HOUR, NOW + DAY);
+	assert.deepEqual([look(again).rows[0]!.state, look(again).rows[0]!.twice], ["queued", true]);
+});
+
+test("kept twice means nothing changed between the two answers: a commit between them, which the list does not show, is a change", () => {
+	const keep = (b: Branch, t: number, until: number) => b.add(t, { type: "custom", customType: CLAIMS, data: { keep: { [uid(1)]: { until, after: "the release" } } } });
+	const b = keep(keep(new Branch().list(NOW - 9 * DAY, [row(1, { metadata: { boundBranch: { repo: "/r", ref: "b" } } })]), NOW - 5 * DAY, NOW - 4 * DAY), NOW - HOUR, NOW + DAY);
+	const twice = (at: number | null) => ((r) => [r.state, r.twice ?? false])(judge(b.history(), world({ commit: () => at })).rows[0]!);
+	assert.deepEqual([twice(null), twice(NOW - 6 * DAY), twice(NOW - 3 * DAY)], [["queued", true], ["queued", true], ["queued", false]]);
+});
+
+test("a link nobody can read is not known for as long as that lasts; a week after the wait was set, by the clock that stands still, its main is asked about it once, and nothing goes back", () => {
+	const at = NOW - 20 * DAY, link = (l: string) => row(1, { metadata: { waitsOn: `car:${l}` } }), b = new Branch().list(at, [link("abcdef6")]), told = { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: at }, back: [uid(1)] } };
+	const of = (days: number, more: Partial<World> = {}) => ((r) => [r.rows[0]!.state, r.items.map((i) => [i.kind, i.key, i.due])])(judge(b.history(at + days * DAY), world({ now: at + days * DAY, flying: [], ...more }))), late = [["link", `wait:${uid(1)}`, undefined]];
+	assert.deepEqual([of(6), of(7), of(9), of(9, { spans: [[at, at + 3 * DAY]] })], [["unknown", []], ["unknown", late], ["unknown", late], ["unknown", []]]);
+	assert.equal(of(9, links("open", 0))[0], "waiting", "an answer in between begins no week anew"); assert.deepEqual(of(10), ["unknown", late]);
+	b.add(at + 10 * DAY, told).say(at + 10 * DAY, "ok"); assert.deepEqual(of(19), ["unknown", late], "also where the question had said that it goes back");
+	b.delta(at + 19 * DAY, link("abcdef7")); assert.deepEqual([of(19.5), of(26)], [["unknown", []], ["unknown", late]], "another link has a week of its own");
+});
+
+test("one not started that would go back with an idle todo is looked at like it: a commit an hour old, or a git that does not say, keeps both", () => {
+	const b = new Branch().list(NOW - 5 * DAY, [row(1), row(2, { status: "pending", blockedBy: [1], metadata: { boundBranch: { repo: "/r", ref: "b" } } })]);
+	const of = (at: number | null | undefined) => judge(b.history(), world({ flying: [], commit: (t) => (t.id === 2 ? at : null) })).items.map((i) => [i.id, i.stays]);
+	assert.deepEqual(of(null), [[1, undefined], [2, undefined]]);
+	for (const at of [NOW - HOUR, undefined]) assert.deepEqual(of(at), [[1, "it goes back only together with #2: blockedBy ties #2 to #1"]]);
+});
+
+test("a todo that waits on one of its own list is not known for as long as that one is: only the one with the link is asked about", () => {
+	const b = new Branch().list(NOW - 20 * DAY, [row(1, { blockedBy: [2] }), row(2, { metadata: { waitsOn: "car:abcdef6" } })]), { rows, items } = judge(b.history(), world());
+	assert.deepEqual([rows.map((r) => r.state), items.map((i) => i.key)], [["unknown", "unknown"], [`wait:${uid(2)}`]]);
+});
+
+test("R7: a todo whose own ticket ended is closed, not asked about; where the ledger cannot close it, it is asked about, so that it is never hidden", () => {
+	const b = new Branch().list(NOW - 5 * DAY, [row(1, { subject: "the api", metadata: { ticket: "MP-1" } })]), of = (more: Partial<World>) => ((r) => [r.items.map((i) => i.text), r.ended.map((e) => e.how)])(judge(b.history(), world({ flying: [], ticketEnd: () => "done", ...more })));
+	assert.deepEqual(of({}), [[], ["done"]]);
+	assert.deepEqual(of({ stuck: () => "the pool does not know its wait" }), [[], ["done"]], "what keeps it out of the pool does not keep it open");
+	assert.deepEqual(of({ settles: () => false }), [["#1 MP-1 (5 d; MP-1 is done at its source)"], []]);
+});
+
+test("a todo behind a link nobody could read for a week is asked about again after a commit and another idle day", () => {
+	const b = new Branch().list(NOW - 20 * DAY, [row(1, { metadata: { waitsOn: "car:abcdef6", boundBranch: { repo: "/r", ref: "b" } } })]).add(NOW - 9 * DAY, { type: "custom_message", customType: CLAIMS, details: { asked: { [`wait:${uid(1)}`]: NOW - 20 * DAY } } });
+	const of = (at: number | null) => { const { items } = judge(b.history(), world({ commit: () => at })); return [items.map((i) => i.key), Boolean(question(items, b.history(), NOW))]; };
+	assert.deepEqual([of(null), of(NOW - 2 * DAY)], [[[`wait:${uid(1)}`], false], [[`wait:${uid(1)}`], true]]);
+});
+
+test("a question and a change of one moment, as a clock that was turned back leaves them: nothing goes back, and the main is asked once more", () => {
+	const at = NOW - 3 * DAY, b = new Branch().list(NOW - 6 * DAY, [row(1)]).add(at, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(1)]: NOW - 6 * DAY }, back: [uid(1)] } }).say(at, "ok").delta(at, row(1, { evidence: [{ command: "t", result: "pass", at: "x" }] }));
+	const { items } = judge(b.history(), world({ flying: [] }));
+	assert.deepEqual([items.length, items[0]!.due], [1, undefined]);
+	assert.deepEqual(question(items, b.history(), NOW, { back: true })!.details.back, [uid(1)]);
+});
+
+test("R6: the named waits of a stretch are counted across a rotation, also one that comes while the todo waits on a link", () => {
+	const named = (at: number) => row(1, { metadata: { waitsOn: "Molly", until: new Date(at).toISOString() } }), link = row(1, { metadata: { waitsOn: "car:abcdef6" } });
+	const before = new Branch().list(NOW - 20 * DAY, [named(NOW - 18 * DAY)]).delta(NOW - 17 * DAY, named(NOW - 15 * DAY)).delta(NOW - 14 * DAY, link), at = NOW - 13 * DAY;
+	const b = new Branch().add(at, { type: "custom", customType: CLAIMS, data: JSON.parse(JSON.stringify({ carried: { from: "old", ...recordOf(before.history(at)) } })) }).list(at + 1, [link]).delta(NOW - 5 * DAY, named(NOW + DAY));
+	assert.equal(b.history().tracks.get(uid(1))!.rounds, 3);
+	assert.equal(stateOf(b), "lead", "a third one holds nothing: the lead decides");
+});
+
+test("claims-return-review-F004: a main may give back what sb alone may not judge, work beside a child or a command that names no todo; what names the todo holds it", () => {
+	const b = old(), of = (w: Partial<World>) => judge(b.history(), world({ flying: [], ...w })).go(uid(1), () => true)!.no;
+	assert.deepEqual([of({}), of({ kids: [kid("scout")] }), of({ work: [{ since: NOW - HOUR }] }), of({ asks: [{}] })], [undefined, undefined, undefined, undefined]);
+	assert.match(of({ work: [{ since: NOW - HOUR, todo: uid(1) }] })!, /its heavy command runs, or has a place in a line/);
+	assert.match(of({ kids: undefined, asks: undefined })!, /^sb cannot read its children now/);
+	const along = new Branch().list(NOW - 9 * DAY, [row(1), row(2, { status: "pending", blockedBy: [1] })]); for (const d of [5, 2]) along.add(NOW - d * DAY, { type: "custom", customType: CLAIMS, data: { keep: { [uid(2)]: { until: NOW + DAY, after: "#1" } } } }).add(NOW - d * DAY + HOUR, { type: "custom_message", customType: CLAIMS, details: { asked: { [uid(2)]: 1 } } });
+	assert.deepEqual(judge(along.history(), world()).rows.map((r) => [r.id, r.twice]), [[1, undefined], [2, undefined]], "one not started is no claim: its commits are not looked at, and nobody is told that it was kept twice");
+	const day = world({ flying: [], kids: [kid("scout")] }); assert.equal(judge(b.history(), day).items[0]?.due, undefined);
 });

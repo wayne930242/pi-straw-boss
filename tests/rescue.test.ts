@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -46,6 +46,22 @@ test("a restored pane an offer names is closed after its proof, and the resume g
 	assert.deepEqual(w.herdr.closed, ["wA:p4"]);
 	assert.equal(readRecord(w.main).runs.r1?.state, "adopting");
 	w.close();
+});
+
+for (const [pane, state] of [["core:worker", "partial"], ["wA:p4", "partial"], ["core:worker", "ending"], ["core:worker", "ended"]] as const) test(`after closing ${pane}, verify the file is free: ${state}`, async t => {
+	const w = world(), id = "abcddcba", file = w.run(id, 0);
+	t.after(w.close); w.offer(id, file, pane);
+	const holder = { ...w.restoredPane(file), pane_id: pane };
+	const script = join(w.dir, "artifacts", "aaaa0001", "subagent-scripts", `w-${id}.sh`);
+	let closed = false;
+	const guard = w.make({ sessions: async () => [], terminal: { closePane: async () => { closed = true; } }, run: async args => {
+		if (args[1] === "list") return JSON.stringify({ result: { coreRead: closed && state === "partial" ? "partial" : "ok", panes: closed ? [] : [holder],
+			coreRows: pane.startsWith("core:") && (!closed || state === "ending") ? [{ pane, file, state: closed ? "ending" : "running" }] : [] } });
+		assert.equal(args[1], "process-info");
+		return JSON.stringify({ result: { process_info: { foreground_processes: [{ pid: 9, argv: ["bash", script] }] } } });
+	} });
+	const answer = await guard.call({ sessionPath: file });
+	assert.ok(closed); assert.equal(!!answer, pane.startsWith("core:") && state !== "ended");
 });
 
 test("a foreign pane still blocks; a pane whose proof failed, a failed close and a pane that stays open block too", async () => {
@@ -142,5 +158,36 @@ test("SR-F007: a rescue refused by the import guard closes no pane", async () =>
 	assert.match((await r.call({ sessionPath: s }))!.reason, /import the closed main's todos first/);
 	assert.deepEqual(w.herdr.closed, []);
 	assert.equal(readRecord(w.main).runs.r8?.state, "offered");
+	w.close();
+});
+
+test("RD3-F001: a pi in the run's restarted pane blocks the rescue before Herdr names its session, a bare shell there does not", async () => {
+	const w = world(), s = w.run("ra"), pane = w.restoredPane(s);
+	Object.assign(pane, { agent_session: undefined });
+	w.offer("ra", s);
+	assert.match((await w.make().call({ sessionPath: s }))!.reason, /does not say yet which session/);
+	Object.assign(pane, { processes: [{ pid: 9, name: "zsh", argv0: "zsh", argv: ["zsh"] }] });
+	assert.equal(await w.make().call({ sessionPath: s }), undefined);
+	assert.deepEqual(w.herdr.closed, []);
+	w.close();
+});
+
+test("a rescue called between a reopened worker's own report and the look that reads it waits: the new run would take that .exit for its own end", async () => {
+	const w = world(), s = w.run("r9");
+	w.offer("r9", s, "wA:p4");
+	writeFileSync(`${s}.exit`, JSON.stringify({ type: "done" }));
+	assert.match((await w.make().call({ sessionPath: s }))!.reason, /its report comes to you/);
+	updateRecord(w.main, (r) => void (r.runs.r9!.state = "delivered"));
+	assert.equal(await w.make().call({ sessionPath: s }), undefined, "read: free to resume");
+	updateRecord(w.main, (r) => void (r.runs.r9!.state = "offered"));
+	w.clock.advance(6 * 60_000);
+	assert.equal((await w.make({ importRefusal: () => "not yet" }).call({ sessionPath: s }))?.block, true);
+	const holder = w.herdr.addPane("wA:p7", "wA:t1", "pi");
+	Object.assign(holder, { agent_session: { value: s } });
+	assert.equal((await w.make().call({ sessionPath: s }))?.block, true);
+	assert.equal(existsSync(`${s}.exit`), true, "RD3-F005: a refused call removes nothing");
+	w.herdr.panes = w.herdr.panes.filter((p) => p.pane_id !== "wA:p7");
+	assert.equal(await w.make().call({ sessionPath: s }), undefined, "RD3-F002: nobody read it for minutes");
+	assert.equal(existsSync(`${s}.exit`), false, "and the new run does not take it for its own end");
 	w.close();
 });

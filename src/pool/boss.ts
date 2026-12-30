@@ -26,7 +26,11 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 		if (op === "drop" && rest.length === 1) {
 			const found = findItem(stateDir, rest[0]!);
 			if (!found) return `No pool item ${rest[0]}.`;
-			const done = updateItem(stateDir, found.key, found.item.id, undefined, (x) => (x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
+			const done = updateItem(stateDir, found.key, found.item.id, undefined, (x) => {
+				if (x.from?.give) throw new Error('Ask the duty to withdraw this give.');
+				if (x.state === 'done' || x.state === 'dropped') return;
+				return { ...x, state: 'dropped', history: withHistory(x, { at: now, what: 'dropped', by: 'boss' }) };
+			});
 			return done ? `Dropped ${found.item.id}.` : `${found.item.id} is ${found.item.state} already.`;
 		}
 		return POOL_USAGE;

@@ -8,12 +8,9 @@ import { m } from "./sentences.ts";
 //   attention never opens anything: it joins the alert queue (questions and errors first, then plain state changes; oldest first in
 //   each), shown in the HUD. Closing the top dialog reveals the one beneath; with none beneath, the next queued question or error
 //   (plain state changes wait for the user, in a list of their own under the HUD's Finished button, which clears one or all of them). A finished unit's alert is resolved once it is opened. "Later" puts a question or an
-//   error back in the queue and reveals nothing queued; "Open comms" closes
-//   the alert and reveals nothing either, since the user is going to that unit. Escape closes the top dialog only. Focus moves into a dialog when it opens and goes back to where it was when it closes. Dialogs are not modal: the
-//   page stays usable, nothing traps focus, and dialogs beneath the top are inert. A queued alert whose unit no longer needs attention
-//   leaves the queue by itself; an open dialog stays open and shows the unit's current state.
-// - Tiles sit beside the current view and share its width (documents). Opening one never covers or closes a dialog, and one that
-//   arrives on its own does not take focus. When the width runs out the tiles turn into tabs.
+//   error back in the queue and reveals nothing queued; "Open comms" closes the alert and reveals nothing either, since the user is going to that unit. Escape closes the top dialog only. Focus moves into a dialog when it opens and goes back to where it was when it closes. Dialogs are not modal: the
+//   page stays usable, nothing traps focus, and dialogs beneath the top are inert. A queued alert whose unit no longer needs attention leaves the queue by itself; an open dialog stays open and shows the unit's current state.
+// - Tiles sit beside the current view and share its width (documents). Opening one never covers or closes a dialog, and one that arrives on its own does not take focus. When the width runs out the tiles turn into tabs.
 // This is the dialog stack's model; the tiles' model and the layer's DOM are in layer.ts. Both load as one chunk on the first alert,
 // dialog, or tile (alerts.ts, which spots alerts in each snapshot, stays in the map's chunk). The models are pure (DOM work goes
 // through `io`), so the rules are tested without a browser.
@@ -26,11 +23,12 @@ export const tally = (queue: Alert[]) => {
 	return [asking && m.tally_need({ count: asking }), rest && m.tally_finished({ count: rest })].filter(Boolean).join(" · ");
 };
 
+export interface Stacked<F> { open: { alert: Alert; back: F | undefined; raised: Alert["mark"] }[]; queue: Alert[] }
 export interface StackIO<F> { render(open: Alert[], queue: Alert[]): void; enter(alert: Alert): void; focused(): F | undefined; restore(target: F | undefined): boolean }
 
 export function createStack<F>(io: StackIO<F>) {
 	// `raised` is the state that raised an open dialog's alert; the dialog itself shows the unit's current state.
-	let open: { alert: Alert; back: F | undefined; raised: Alert["mark"] }[] = [], queue: Alert[] = [];
+	let { open, queue }: Stacked<F> = { open: [], queue: [] };
 	const draw = () => io.render(open.map((o) => o.alert), queue);
 	const show = (alert: Alert, back: F | undefined, user = true) => {
 		const i = open.findIndex((o) => o.alert.key === alert.key);
@@ -68,6 +66,8 @@ export function createStack<F>(io: StackIO<F>) {
 			}
 			draw();
 		},
+		/** Another mode takes dialogs away or gives them back (aside.ts); nothing is answered, and an unchanged stack is not drawn. */
+		swap(change: (s: Stacked<F>) => Stacked<F>) { const now = { open, queue }, next = change(now); if (next !== now) (({ open, queue } = next), draw()); },
 		enter: () => void (open.length && io.enter(open.at(-1)!.alert)), // the page is shown again after Zen had it: the top dialog takes the focus as it did when it opened
 		/** Draws again with the same models, for what the page knows that the models do not (the stream state). */
 		redraw: draw,

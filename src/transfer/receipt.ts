@@ -1,5 +1,6 @@
 import { panes, type Pane } from '../herdr.ts';
 import { ownFile } from '../netdata.ts';
+import { coreHolder } from '../sbcore/facts.ts';
 import { ENTRY, type Kit } from '../state.ts';
 import { claimMonitors, monitorSource } from './monitor.ts';
 
@@ -28,6 +29,7 @@ export async function heirStatus({ s, cfg, me }: Runtime, heir: Heir, all?: Pane
 	// Absence counts only in two healthy listings that can both place this source. A moved session, even during broker reconnect, is not gone.
 	if (main.length || pane || !sessions.some(x => x.id === me() && x.herdrLocation?.paneId === s.at.paneId) ||
 		!ps.some(p => p.pane_id === s.at.paneId && p.workspace_id === s.at.workspaceId) ||
+		coreHolder(ps, undefined, id, heir.pane) ||
 		ps.some(p => p.agent_session?.value === id || ownFile(p.agent_session?.value, id))) return 'unknown';
 	return 'gone';
 }

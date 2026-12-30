@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism, devNull, homedir, loadavg, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFileSyncExe } from "../exe.mjs";
+import { handoffText } from '../train/handoff.ts';
 import { checkAcceptRef, checkCar, checkEvidence, missingSlipFields, parseAppAccept, parseSlip } from "../train/accept.ts";
 import { ancestorIn, readInput } from "../train/acceptfile.ts";
 import { archivedCar, archiveIndex, namedTrain, readArchived, readTrain } from "../train/archive.ts";
@@ -19,7 +20,7 @@ import { writeStack } from "../train/stack.ts";
 import { gateDeps, type GateDeps, type GateFile, readGate, runGate, writerAlive } from "./traingate.ts";
 import { plain } from "./operatesanitize.ts";
 import { heldLocks, holderAlive, lockDirOf } from "./trainlock.ts";
-import { herdrCall } from "../herdr.ts";
+import { hostFor } from "../hostpick.ts";
 import type { Pane } from "../herdrmodel.ts";
 import type { Opened } from "../opener.ts";
 import { TRAIN, type TrainId, trainFromToken } from "../trainrole.ts";
@@ -43,7 +44,7 @@ export interface TrainIo {
 	now?: () => number;
 	alive?: (writer: Writer) => boolean;
 	/** Whether a step's wrapper still runs, by the pid and start time its gate file names (trainlock.ts `holderAlive`): replaced by tests. */
-	stepAlive?: (holder: { pid: number; started?: string }) => boolean;
+	stepAlive?: (holder: Pick<GateFile, "pid" | "started" | "birth">) => boolean;
 	/** Herdr's pane list, every workspace's (the slot's socket by default): whether an unwritten train's session is live. Replaced by tests. */
 	panes?: () => Promise<Pane[]>;
 	/** The newest open of a train in the towers' opener ledgers (towerstore.ts `trainOpenOf`): the pane and session it was opened in. Replaced by tests. */
@@ -123,6 +124,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 		if (slip?.refusal) refusals.push(slip.refusal);
 		if (!setting.ok) refusals.push(setting.refusal);
 		const parsed = slip?.text !== undefined ? parseSlip(slip.text) : undefined, fields = parsed?.fields;
+		if (parsed) try { handoffText(parsed.fields.handoff, parsed.then); } catch (error) { refusals.push((error as Error).message); }
 		if (fields) refusals.push(...missingSlipFields(fields));
 		// An open deploy note can swallow a required field and prevent checkCar from running.
 		if (refusals.length && parsed && !Array.isArray(parsed.deploy) && !refusals.includes(parsed.deploy.refusal)) refusals.unshift(parsed.deploy.refusal);
@@ -159,7 +161,7 @@ async function check(flags: Record<string, string | true>, io: TrainIo): Promise
 				refusals.push(...heads.refusals);
 				for (const warning of heads.warnings) io.err(`${warning}\n`);
 				// The form asks for it (docs/specs/2026-12-23-car-settle.md); a slip without it is as good as before.
-				if (parsed!.then === undefined) io.err("sb: note: the slip has no then: line. Add one line per step you still do after the landing (then: <step>), or then: none; sb brings them back as a new todo when the car lands.\n");
+				if (parsed!.then === undefined) io.err("sb: note: the slip has no then: line. Add one then: <step> per acceptance step and handoff: <absolute path>, or then: none.\n");
 			}
 		}
 	}
@@ -434,18 +436,18 @@ async function clear(flags: Record<string, string | true>, io: TrainIo): Promise
 async function clearUnwritten(io: Pick<TrainIo, "stateDir" | "env" | "now" | "stepAlive" | "panes" | "openOf" | "user" | "out">, c: { project: string; code: string; file: string; why: string; lane?: string; target?: string }, refuse: (text: string) => number): Promise<number> {
 	const opened = departedApp(io.stateDir)(c.project, c.code);
 	if (!opened) return refuse(`train ${c.code} has written no board and its open names no app (or its departure settings do not read), so what it holds cannot be known and a clear does not release it`);
-	const now = (io.now ?? Date.now)(), folder = dirname(c.file), stepAlive = io.stepAlive ?? ((h: { pid: number; started?: string }) => holderAlive(h));
+	const now = (io.now ?? Date.now)(), folder = dirname(c.file), stepAlive = io.stepAlive ?? ((h: Pick<GateFile, "pid" | "started" | "birth">) => holderAlive(h));
 	let names: string[];
 	try { names = readdirSync(folder); } catch (error) { return refuse(`the folder of train ${c.code} cannot be listed (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), so whether it still runs cannot be known`); }
 	for (const name of names.filter((n) => /^gate-\d+\.json$/.test(n)).sort()) {
 		const gate = readGate(join(folder, name));
 		if (!gate) return refuse(`the gate file ${name} of train ${c.code} cannot be read, so whether its step still runs cannot be known`);
-		if (["waiting", "running", "verifying"].includes(gate.state) && stepAlive({ pid: gate.pid, ...(gate.started ? { started: gate.started } : {}) })) return refuse(`step ${gate.step} of train ${c.code} still runs (pid ${gate.pid}); only a train that is gone can be cleared`);
+		if (["waiting", "running", "verifying"].includes(gate.state) && stepAlive({ pid: gate.pid, ...(gate.started ? { started: gate.started } : {}), ...(gate.birth ? { birth: gate.birth } : {}) })) return refuse(`step ${gate.step} of train ${c.code} still runs (pid ${gate.pid}); only a train that is gone can be cleared`);
 	}
 	const slot = () => slotOf(io.stateDir, io.env);
 	let list: Pane[];
 	try {
-		list = await (io.panes ?? (async () => ((await herdrCall(slot().herdr)("pane.list", {})) as { panes: Pane[] }).panes))();
+		list = await (io.panes ?? (async () => ((await hostFor({ socket: slot().herdr }).call("pane.list", {})) as { panes: Pane[] }).panes))();
 	} catch (error) {
 		return refuse(`cannot tell whether train ${c.code}'s session is live (Herdr's pane list could not be read: ${String((error as Error)?.message ?? error).slice(0, 200)}); try again`);
 	}

@@ -20,7 +20,7 @@ export function ownerLines(a: OwnerAnswer, timeZone?: string): string[] {
 		...(a.line ? [a.line] : []), ...(rows.length ? rows : [`${a.ticket}: no owner found on this computer`]),
 		...(a.partial ? [`partial: ${a.partial.join(", ")} not read whole (unreadable, no answer within 2 s, or past the cap)`] : []),
 		...(a.cars ? [`cars: ${a.cars}`] : []), ...(a.net ? [`net: ${a.net}`] : []), ...(a.resend ? [`resend: ${a.resend}`] : []),
-		...(a.peers ?? []).map(p => `peer ${p.device}: ${p.hit ? `${p.relation} "${p.name}"` : "no owner"}`),
+		...(a.peers ?? []).map(p => `peer ${p.device}: ${p.hit ? `${p.relation} "${p.name}"` : p.listed ? `on the list of "${p.listed}", not claimed` : "no owner"}`),
 		...(a.unknown ?? []).map(u => `unknown: ${u.device} (${u.why})`),
 	];
 }

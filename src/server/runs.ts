@@ -109,7 +109,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		poke(svc);
 		return svc;
 	}
-	/** The service is gone (the boss closed the tower, its tab is gone, the flag went off): its runs end. */
+	/** The service is gone (the boss closed the tower, its workspace is gone or a stranger's, the flag went off; a lost tab ends none): its runs end. */
 	async function detach(workspace: string, why = "the tower service ended") {
 		const svc = services.get(workspace);
 		if (!svc) return;

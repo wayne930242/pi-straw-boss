@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -8,6 +9,8 @@ import entry from "../src/index.ts";
 import { createStrawBoss } from "../src/panefull.ts";
 import { PACKAGE, packageRoot } from "../src/server/version.ts";
 import { World } from "./fakes.ts";
+
+process.chdir(tmpdir()); // the entry and the opener take the folder pi started in: not this checkout, whose main checkout may have an apps.json
 
 // Only record factory registration here. The real lifecycles in fakes.ts use the synchronous entry with injected Herdr and intercom.
 function record() {

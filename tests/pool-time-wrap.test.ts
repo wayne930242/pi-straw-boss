@@ -47,10 +47,12 @@ const task = (id: number, more: Partial<Task> = {}): Task => ({ id, subject: `ta
 
 test("partial todo results: strictly past 30 minutes, using current ledger and injected clock, never errors or closed rows", async () => {
 	const w = await rig();
-	w.list([task(1, { status: "in_progress" }), task(2, { status: "completed" }), task(3, { status: "deleted" }), task(4, { metadata: { until: "not a date" } })]);
-	for (const delta of [0, 1, -1, 45 * minute, -60 * minute]) {
+	for (const [i, delta] of [0, 1, -1, 45 * minute, -60 * minute].entries()) {
+		w.list([task(5 + i, { status: "in_progress" }), task(2, { status: "completed" }), task(3, { status: "deleted" }), task(4, { metadata: { until: "not a date" } })]); // a wait it was not told of (pool-hint.test.ts)
 		w.clock.now = start + 15 * minute - delta;
-		assert.deepEqual(moveOf(await w.result()), delta > 0 ? { action: "move", ids: [1], to: "pool" } : null, `${delta} ms past threshold`);
+		const result = await w.result();
+		assert.equal(moveOf(result), null);
+		assert.equal(Boolean(result), delta > 0, `${delta} ms past threshold`);
 	}
 	w.clock.now = start;
 	assert.equal(moveOf(await w.result({ action: "update" }, true)), null);
@@ -60,16 +62,16 @@ test("partial todo results: strictly past 30 minutes, using current ledger and i
 	assert.ok(patches.some(p => (p as { structuredContent?: unknown }).structuredContent === structuredContent));
 });
 
-test("45-minute todo: wrap refuses with the same runnable move, then flushes it before auto approval", async () => {
+test("45-minute todo: stay open without prompting a move; an explicit move still flushes before approval", async () => {
 	const w = await rig(); w.auto();
 	const input = { action: "create", subject: "private follow-up", metadata: { until: far } };
 	await w.a.tool("todo", input);
-	const hint = await w.result(input), call = moveOf(hint);
-	assert.deepEqual(call, { action: "move", ids: [1], to: "pool" });
-	assert.match(hint, /pool .*post.*move/i);
+	const hint = await w.result(input), call = { action: "move", ids: [1], to: "pool" };
+	assert.equal(moveOf(hint), null);
+	assert.match(hint, /stay open/i);
 	await assert.rejects(w.wrap(), (e: Error) => {
 		assert.ok(e.message.includes(`#1 (blocked until ${far})`));
-		assert.deepEqual(moveOf(e.message), call);
+		assert.equal(moveOf(e.message), null);
 		assert.doesNotMatch(e.message, /delete/i);
 		return true;
 	});
@@ -86,25 +88,26 @@ test("45-minute todo: wrap refuses with the same runnable move, then flushes it 
 	await until(() => world.gone.has(w.a.id), "wrapped");
 });
 
-test("only suggest whole movable groups, preserving both directions of dependencies and all move guards", async () => {
+test("mixed waits and running work are never prompted to move, even with a binding", async () => {
 	const w = await rig();
 	const store = storeOf(w.project); store.init({ root: w.project });
 	const day = iso(start + 24 * 60 * minute);
-	w.list([
+	const rows = [
 		task(1), task(2, { blockedBy: [1] }), task(3, { metadata: { until: day } }),
 		task(4, { metadata: { until: far, pool: { key: "key", item: "p_abcdefghij", claim: 1 } } }),
 		task(5, { metadata: { until: far, sb: { kind: "lane" } } }),
 		task(6, { metadata: { until: far, waitsOn: "item:p_abcdefghij" } }),
 		task(7, { blockedBy: [4] }), task(8, { blockedBy: [7] }), task(9), task(10, { metadata: {}, blockedBy: [9] }),
 		task(11, { metadata: { until: far, herdr: { id: "live", pane: "wA:p9" } } }),
-	]);
-	assert.deepEqual(moveOf(await w.result()), { action: "move", ids: [1, 2, 3], to: "pool" });
+	];
+	w.list(rows);
+	assert.equal(moveOf(await w.result()), null);
 	store.setBinding({ source: "linear", targets: ["EX"] });
-	// The binding changes where #3 lands, not whether it can move. The unknown item link on #6 still refuses.
-	assert.deepEqual(moveOf(await w.result()), { action: "move", ids: [1, 2, 3], to: "pool" });
+	w.list([]); await w.result(); w.list(rows); // the same advice is not said twice in a row
+	assert.equal(moveOf(await w.result()), null);
 	writeFileSync(join(w.state, "config.json"), JSON.stringify({ pool: { enabled: false } }));
 	assert.equal(moveOf(await w.result()), null);
-	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /complete or delete #10 only/.test(e.message) && !moveOf(e.message));
+	await assert.rejects(w.wrap(), (e: Error) => /blocked until/.test(e.message) && /unclear wait: #1 .*Set waitsOn/.test(e.message) && !/complete or delete/.test(e.message) && !moveOf(e.message));
 });
 
 test("wrap distinguishes a timed claim, train step and invalid link from a movable wait", async () => {
@@ -125,7 +128,7 @@ test("wrap distinguishes a timed claim, train step and invalid link from a movab
 		assert.equal(back?.item, item.id);
 		assert.match(e.message, /#2[^;]*train/i);
 		assert.match(e.message, /#3[^;]*item: link/i);
-		assert.deepEqual(moveOf(e.message)?.ids, [4]);
+		assert.equal(moveOf(e.message), null);
 		assert.doesNotMatch(e.message, /keep each timed wait|complete or delete/);
 		return true;
 	});
@@ -140,18 +143,18 @@ test("todo result does not list panes for owned or run-bound waits; wrap checks 
 	const before = world.herdr.calls.length;
 	const hint = await w.result();
 	assert.deepEqual(world.herdr.calls.slice(before).filter(([group, cmd]) => group === "pane" && cmd === "list"), []);
-	assert.deepEqual(moveOf(hint)?.ids, [3]);
+	assert.equal(moveOf(hint), null);
 	await assert.rejects(w.wrap(), (e: Error) => {
-		assert.deepEqual(moveOf(e.message)?.ids, [1, 3]);
+		assert.equal(moveOf(e.message), null);
 		assert.match(e.message, /#2[^;]*still runs/i);
 		return true;
 	});
 });
 
-test("a far wait after the 200-row display limit still needs a move before wrap", async () => {
+test("a far wait after the 200-row display limit still blocks wrap", async () => {
 	const w = await rig(); w.auto();
 	w.list([...Array.from({ length: 200 }, (_, i) => task(i + 1, { status: "deleted" })), task(201)]);
-	await assert.rejects(w.wrap(), (e: Error) => moveOf(e.message)?.ids[0] === 201);
+	await assert.rejects(w.wrap(), (e: Error) => e.message.includes('#201') && !moveOf(e.message));
 });
 
 test("wrap still sees near waits and ordinary work beyond the board preview", async () => {
@@ -166,11 +169,18 @@ test("mixed open todos: keep timed waits, and scope the old deletion advice to u
 	const w = await rig();
 	w.list([task(1), task(2, { metadata: { waitsOn: "owner" } }), task(3, { metadata: { until: iso(start) } })]);
 	await assert.rejects(w.wrap(), (e: Error) => {
-		assert.match(e.message, /complete or delete #2, #3 only \(a task you reported blocked to its owner: delete it\)/);
+		assert.match(e.message, /complete or delete #3 only \(a task you reported blocked to its owner: delete it\).*unclear wait: #1 task 1; #2 task 2\. Set waitsOn/);
 		assert.match(e.message, /keep each timed wait until it moves or its time arrives/);
-		assert.deepEqual(moveOf(e.message), { action: "move", ids: [1], to: "pool" });
+		assert.equal(moveOf(e.message), null);
 		return true;
 	});
+});
+
+test('an unclaimed pool post waiting on the boss blocks an otherwise automatic wrap', async () => {
+	const w = await rig(); w.auto();
+	const item = w.post('Waiting for a customer choice through the boss', start + 5 * minute);
+	await assert.rejects(w.wrap(), (e: Error) => e.message.includes(item.id) && /name the boss/.test(e.message) && /nothing is due from him now, drop them and post them again/.test(e.message) && /park/.test(e.message));
+	assert.equal(w.a.stopped, false); assert.equal(w.sent('milestone'), '');
 });
 
 test("both guides limit the wrap rule to the main's own and inherited posts", () => {

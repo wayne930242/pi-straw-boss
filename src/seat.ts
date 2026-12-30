@@ -9,7 +9,7 @@ import { isName } from "./train/spec.ts";
 
 // A duty only one main of a project may hold: the releaser's (release.ts) and the lead's (lead.ts). Cross-process and independent of pane names or
 // token TTL: the gate's atomic link and dead-process recovery, in a directory of its own (never a train gate or a heavy slot).
-export type SeatFolder = "releasers" | "leads";
+export type SeatFolder = "releasers" | "leads" | "command" | "boxes";
 const directory = (dir: string, folder: SeatFolder, project: string) => join(dir, folder, project);
 /** No `ps` for the start time: a lookup also asks for a live session of that id, and the server looks on its main thread. */
 const CHEAP: LockDeps = { startOf: () => undefined };
@@ -18,12 +18,12 @@ const CHEAP: LockDeps = { startOf: () => undefined };
 export const seatOwner = (dir: string, folder: SeatFolder, project: string, deps?: LockDeps) => holderOf(directory(dir, folder, project), "main", deps)?.train;
 
 /** What outlives the lock: when the seat was last given (`at`), and the successor (`heir`) a holder that handed over passed it to, until the next holder sits down. */
-interface Given { at: number; heir?: string }
+interface Given { at: number; parkRounds?: boolean; heir?: string; holder?: string; until?: number; turn?: string; rounds?: number[] }
 const givenFile = (dir: string, folder: SeatFolder, project: string) => join(directory(dir, folder, project), "seat.json");
 function given(dir: string, folder: SeatFolder, project: string): Given {
 	try {
-		const { at, heir } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
-		return { at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}) };
+		const { at, heir, holder, until, turn, rounds, parkRounds } = JSON.parse(readFileSync(givenFile(dir, folder, project), "utf8")) as Record<keyof Given, unknown>;
+		return { ...(parkRounds === true && { parkRounds }), at: typeof at === "number" ? at : 0, ...(typeof heir === "string" && heir ? { heir } : {}), ...(typeof holder === "string" && holder ? { holder } : {}), ...(typeof until === "number" ? { until } : {}), ...(typeof turn === "string" && { turn }), ...(Array.isArray(rounds) && rounds.every(Number.isFinite) && { rounds }) };
 	} catch { return { at: 0 }; }
 }
 function give(dir: string, folder: SeatFolder, project: string, to: Given) {
@@ -31,6 +31,29 @@ function give(dir: string, folder: SeatFolder, project: string, to: Given) {
 	mkdirSync(directory(dir, folder, project), { recursive: true, mode: 0o700 });
 	writeFileSync(temp, JSON.stringify(to), { mode: 0o600 });
 	renameSync(temp, file);
+}
+/** The computer's one seat. Only its lock holder writes the grant, including the heir before releasing the lock. */
+const computerRecord = (dir: string, folder: 'command' | 'boxes') => ({
+	read: () => given(dir, folder, "local"),
+	write: (record: Given) => give(dir, folder, "local", { rounds: given(dir, folder, "local").rounds, ...record }),
+	owner: () => seatOwner(dir, folder, "local", CHEAP),
+	lock: (id: string) => takeLock(directory(dir, folder, "local"), "main", { train: id, step: 0 }),
+});
+/** Keep the address through a reload; rotation instead passes it once the successor has an id. */
+export function onSeatShutdown(pi: Kit['pi'], seat: ReturnType<typeof computerRecord>, rotating: () => boolean, held: () => boolean, pass: (id: string) => void, leave: () => void) {
+	pi.on('session_shutdown', e => {
+		if (rotating()) return;
+		try { if (held() && e.reason === 'reload') pass(seat.read().holder!); } finally { leave(); }
+	});
+}
+export const commandRecord = (dir: string) => computerRecord(dir, 'command');
+export const boxRecord = (dir: string) => computerRecord(dir, 'boxes');
+/** Undefined before the first appointment, null on vacancy. During a reload or pass, hold the address briefly for the same main. */
+export function commandOwner(dir: string, now = Date.now(), forRounds = false): string | null | undefined {
+	const seat = commandRecord(dir), record = seat.read();
+	if (!record.at && !record.holder && !record.heir) return undefined;
+	if (forRounds && !record.parkRounds) return null;
+	return record.heir && now < (record.until ?? 0) ? record.heir : record.holder && seat.owner() === record.holder ? record.holder : null;
 }
 const seated = (dir: string, folder: SeatFolder, project: string) => seatOwner(dir, folder, project, CHEAP) ?? given(dir, folder, project).heir;
 

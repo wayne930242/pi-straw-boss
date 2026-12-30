@@ -4,8 +4,9 @@ import { waitOwner, waitWhat } from "../link/kinds.ts";
 import { restrictLabel } from "../link/text.ts";
 import { readRoutes, type Route } from "./allyroute.ts";
 import { ASK_KEEP_MS, type Asks } from "./asks.ts";
-import { type LinkWaits, readWaits } from "./linkwaits.ts";
+import type { LinkWaits } from "./linkwaits.ts";
 import type { Slot } from "./record.ts";
+import { UNNUMBERED, wireIdOf } from "./waitonce.ts";
 import { listServices } from "./towerstore.ts";
 
 // A wait raised by a main an ally run opened (docs/specs/2026-11-21-box-mac-waits.md §14, live-check fix A). Such a main's `call_tower` goes to its device's ally runs and never to a local run (allyroute.ts), and an ally run forwards no wait
@@ -34,25 +35,32 @@ export interface OpenedWaitDeps {
 	log(event: string, facts: Record<string, string>): void;
 	link?: (body: unknown, from: string, served?: boolean) => Promise<unknown>;
 	asks?: Pick<Asks, "open">;
-	waits?: Pick<LinkWaits, "sent" | "newId" | "handleOf">;
+	waits?: Pick<LinkWaits, "sent" | "handleOf" | "eventSent" | "took" | "inTurn">;
 	/** A line the code writes to the raiser (`link_wait_state`, about the opener), with the wait's `L<n>` once it has one; `quiet`, a note it reads on its next turn, which starts none (B1). */
 	tell(to: string, text: string, wait?: string, quiet?: boolean): Promise<unknown>;
 }
 type Sent = { ok: boolean; error?: string; details?: { team?: string; device?: string; id?: string; asked?: boolean; waited?: boolean } };
 
 type Target = { device: string; team: string; label: string; short: string };
-/** The wait sent to `target` as a local run's `tower_send` `waitsOn` sends it: the main's words as they came, the wait field and the raiser's ask, the out wait recorded for the raiser with `event`, and the raiser told. */
+/** The wait sent to `target` as a local run's `tower_send` `waitsOn` sends it: the main's words as they came, the wait field and the raiser's ask, the out wait recorded for the raiser with `event`, and the raiser told. Once the holder accepted it, it went: a record that fails is logged and told to the raiser, and never makes it a wait to send again. */
 async function sendWait(d: OpenedWaitDeps, target: Target, from: { id: string; name: string }, event: string, text: string): Promise<{ n: string } | { error: string }> {
 	const raised = raisedWait(text)!, ask = randomBytes(16).toString("hex"), owner = waitOwner(raised.owner), what = waitWhat(raised.what) || "(no summary)", named = `${restrictLabel(target.label)} (${target.short})`;
-	const wait = { id: d.waits!.newId(), state: "open" as const, owner, what, handle: d.waits!.handleOf(from.id) };
+	const wait = { id: wireIdOf(d.identity, event), state: "open" as const, owner, what, handle: d.waits!.handleOf(from.id) };
 	const sent = (await d.link!({ op: "send", device: target.device, text: bodyOf(text), reply: true, awaitsReply: ask, wait }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
 	if (!sent.ok) return { error: String(sent.error ?? "no reason").slice(0, 300) };
-	const x = sent.details ?? {}, asked = x.asked === true && !!x.team && !!x.device && !!x.id;
-	if (asked) d.asks?.open({ ask, envelope: x.id!, device: x.device!, team: x.team!, for: from.id, forName: from.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS });
-	const n = d.waits!.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: target.device, team: x.team ?? target.team, label: target.label, short: target.short, raiser: from, owner, what, event, plain: x.waited !== true });
+	d.waits!.took(d.ws, event);
+	const x = sent.details ?? {}, lost = (what: string, cause: unknown) => (d.log("wait-unrecorded", { workspace: d.ws, from: from.id, what, error: (cause as Error).message.slice(0, 160) }), undefined);
+	let asked = x.asked === true && !!x.team && !!x.device && !!x.id, n: string | undefined;
+	if (asked) try { d.asks?.open({ ask, envelope: x.id!, device: x.device!, team: x.team!, for: from.id, forName: from.name, workspace: d.ws, tower: d.identity, at: d.now(), expires: d.now() + ASK_KEEP_MS }); } catch (cause) { asked = false; lost("ask", cause); }
+	try { n = d.waits!.sent(d.ws, { wait: wait.id, ...(asked ? { ask } : {}), ...(x.id ? { envelope: x.id } : {}), device: target.device, team: x.team ?? target.team, label: target.label, short: target.short, raiser: from, owner, what, event, plain: x.waited !== true }); } catch (cause) { lost("wait", cause); }
+	const answer = asked ? " Its answer comes to you directly." : "";
+	if (n === undefined) {
+		await d.tell(from.id, `Your wait (${what}) went to ${named}, but sb could not record it here: it shows you no steps of it and cannot withdraw it. Do not raise it again.${answer}`).catch(() => undefined);
+		return { n: UNNUMBERED };
+	}
 	const how = x.waited === true ? "it routes it to its owner or its boss and says each step, which you hear here" : "its build takes no wait field, so it went as text that opens with [waits on you: …], which its ally run escalates";
 	// B1 (boss 2026-12-06): where it went is a note, read on the raiser's next turn; the steps that need it (taken, the answer) wake it.
-	await d.tell(from.id, `Your wait ${n} (${what}) went to ${named}: ${how}.${asked ? " Its answer comes to you directly." : ""}`, n, true).catch(() => undefined);
+	await d.tell(from.id, `Your wait ${n} (${what}) went to ${named}: ${how}.${answer}`, n, true).catch(() => undefined);
 	return { n };
 }
 
@@ -72,15 +80,18 @@ export async function forwardOpenedWait(d: OpenedWaitDeps, route: Route, from: {
  * call's derived id). A refusal is told the raiser; a device that does not resolve, no link holder or router, or a send that fails is `fallback`, and the caller queues the call for the tower with that note.
  */
 export async function forwardWait(d: OpenedWaitDeps & { slot: Slot }, from: { id: string; name: string }, event: string, text: string): Promise<{ delivered: string } | { refused: string } | { fallback: string }> {
-	const raised = raisedWait(text)!;
-	// A wait the ledger holds under this event already went out (a retry whose first try's receipt was lost): it is not sent again (RV-F004).
-	const held = readWaits(d.slot, d.ws).entries.find((e) => e.event === event);
-	if (held) return { delivered: `L${held.n}` };
-	if (!d.link || !d.waits) return { fallback: "this computer's sb server runs no link holder or wait router" };
-	const target = (await d.link({ op: "device-resolve", device: raised.short }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as { ok: boolean; error?: string; id?: string; short?: string; label?: string; team?: string };
-	if (!target.ok || !target.id || target.short !== raised.short) return { fallback: `device ${raised.short} did not resolve (${String(target.error ?? "another device answered").slice(0, 200)})` };
-	const no = raiserRefusal(d.slot, from.id, { id: target.id, short: target.short, label: target.label ?? target.short }, d.now());
-	if (no) return (await d.tell(from.id, `Your wait was not forwarded: ${no}`).catch(() => undefined), { refused: "raiser" });
-	const sent = await sendWait(d, { device: target.id, team: target.team ?? "", label: target.label ?? target.short, short: target.short }, from, event, text);
-	return "error" in sent ? { fallback: `the message to ${restrictLabel(target.label ?? target.short)} (${target.short}) was not sent: ${sent.error}` } : { delivered: sent.n };
+	const raised = raisedWait(text)!, waits = d.waits;
+	if (!d.link || !waits) return { fallback: "this computer's sb server runs no link holder or wait router" };
+	const link = d.link;
+	return waits.inTurn(d.ws, event, async () => {
+		// A wait that went under this event (a retry whose first try's receipt was lost, a run's own forward) is not sent again (RV-F004).
+		const went = waits.eventSent(d.ws, event);
+		if (went) return { delivered: went };
+		const target = (await link({ op: "device-resolve", device: raised.short }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as { ok: boolean; error?: string; id?: string; short?: string; label?: string; team?: string };
+		if (!target.ok || !target.id || target.short !== raised.short) return { fallback: `device ${raised.short} did not resolve (${String(target.error ?? "another device answered").slice(0, 200)})` };
+		const no = raiserRefusal(d.slot, from.id, { id: target.id, short: target.short, label: target.label ?? target.short }, d.now());
+		if (no) return (await d.tell(from.id, `Your wait was not forwarded: ${no}`).catch(() => undefined), { refused: "raiser" });
+		const sent = await sendWait(d, { device: target.id, team: target.team ?? "", label: target.label ?? target.short, short: target.short }, from, event, text);
+		return "error" in sent ? { fallback: `the message to ${restrictLabel(target.label ?? target.short)} (${target.short}) was not sent: ${sent.error}` } : { delivered: sent.n };
+	});
 }

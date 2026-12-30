@@ -2,8 +2,10 @@ import { join } from "node:path";
 import type { AskView } from "../asktypes.ts";
 import type { Found, Net } from "../net.ts";
 import { openCalls } from "../ask.ts";
+import { STOP_MS } from "../rest.ts";
 import { UID } from "../items.ts";
-import { asksOfNet, countOn, rowsFor, viewsOf } from "./askmirror.ts";
+import { successorOf } from "../peertargets.ts";
+import { asksOfNet, cardOf, countOn, rowsFor, viewsOf } from "./askmirror.ts";
 import { type AnswerBy, type AskQuestion, type AskRecord, type CloseWhy, createAskStore, GONE_MS, type Judged, oneLine } from "./askstore.ts";
 import type { Slot } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -15,13 +17,15 @@ import type { Reply, Request } from "./socket.ts";
 //   ask-answer {id, answerId, digest, replies | cancel, by}                    one answer (`by`: terminal, gui, phone); answers {status, body} as the page's route does
 //   ask-get {id}                                                               the record, which an asker looks at while its dialog is open
 //   ask-close {id, session, why}                                               the asker ends its own question with no answer (esc, abort, auto)
-//   asks-rows {session}                                                        the rows of `straw-boss:ask-rows:v1` for that session
+//   asks-rows {session, idle?}                                                 the rows of `straw-boss:ask-rows:v1`; idle also asks when the session stopped
+//
+// A need card (needcard.ts) is in none of them: the rows and the page's views leave it out, and neither `ask-answer` nor the page's route answers it.
 
 /** How old the last reading may be when a session asks for its rows; an older one is read again first. */
 const FRESH_MS = 10_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
-export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut"> }
+export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
 /** The questions of an `ask-open`: one to four, each with up to eight options of one line. */
@@ -31,9 +35,29 @@ function questionsOf(raw: unknown): AskQuestion[] | undefined {
 	return qs.every(Boolean) ? (qs as AskQuestion[]) : undefined;
 }
 
+interface Stop { end: number; until: number; current: boolean }
+/** A wait can end long after the turn. Allow one minute look and 30 s for delivery then.
+ * A missing reading of a live main neither grants a wake nor renews the grace period. */
+function stoppedMains(net: Net, at: number, previous?: ReadonlyMap<string, Stop>) {
+	const stops = new Map<string, Stop>();
+	if (net.auto?.on) return stops;
+	for (const base of net.bases) if (!base.box) for (const tab of base.tabs) for (const u of tab.units) {
+		if (u.role !== "main" || (u.duty && u.duty !== "coordinator" && u.duty !== "integrator")) continue;
+		const r = u.rest, prior = previous?.get(u.key);
+		if (r?.why !== "stopped" || r.end === undefined) {
+			if (!r && prior) stops.set(u.key, { ...prior, current: false });
+			continue;
+		}
+		const until = prior?.end === r.end ? prior.until : at + 90_000;
+		stops.set(u.key, { end: r.end, until, current: true });
+		if (until > r.end + STOP_MS) r.nudgeUntil = until;
+	}
+	return stops;
+}
+
 export function startAsks(d: AskOpsDeps) {
 	const store = createAskStore(join(d.slot.dir, "asks"), d.now);
-	let last: { net: Net; at: number } | undefined, off: (() => void) | undefined;
+	let last: { net: Net; at: number; stops: ReturnType<typeof stoppedMains> } | undefined, off: (() => void) | undefined;
 	const seenIn = (net: Net) => asksOfNet(net, { now: d.now(), paneOf: (key) => d.watch()?.lookup(key)?.pane });
 	// A blocking Ask whose asker is on the net but whose tool call ended (the asker's close never reached the store): two readings `GONE_MS` apart that found the call no longer open in the session file end it as
 	// `asker-ended`; a file not read through says nothing (asks-r2-F002).
@@ -51,10 +75,12 @@ export function startAsks(d: AskOpsDeps) {
 		})).catch(() => {}).finally(() => void (checking = false));
 	};
 	const synced = (net: Net) => {
-		last = { net, at: d.now() };
+		const at = d.now();
+		last = { net, at, stops: stoppedMains(net, at, last?.stops) };
 		try {
 			const seen = seenIn(net);
-			store.sync(seen.entries, seen.live, seen.place);
+			let moved: Map<string, string> | undefined; // the role records are read once a reading, and only when a card's asker is not on it
+			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""));
 			orphans();
 		} catch (error) {
 			d.log("error", { code: "asks", text: oneLine((error as Error).message) });
@@ -72,11 +98,15 @@ export function startAsks(d: AskOpsDeps) {
 		const w = d.watch();
 		return w ? await w.read().then((net) => (off ? net : (synced(net), net)), () => last?.net) : last?.net; // a reading the watch makes reaches `synced` through it
 	};
+	/** An answer by one of the doors of a question that blocks; a need card has its own. */
+	const judge = (id: string, a: Parameters<typeof store.answer>[1]): Judged => ((r) => (r?.kind === "need" ? { status: 403, body: { outcome: "refused", code: "owner", reason: `Q${r.n} is a need card: the boss answers it in the list of the round.` } } : store.answer(id, a)))(store.get(id));
 	/** The page's answer route (`POST api/asks/<id>/answer`): this computer's page is `gui`, a paired device `phone`. */
-	const answer = (id: string, json: Record<string, unknown>, remote: boolean): Judged => store.answer(id, { answerId: json.answerId, digest: json.digest, replies: json.replies, cancel: json.cancel, by: remote ? "phone" : "gui" });
+	const answer = (id: string, json: Record<string, unknown>, remote: boolean): Judged => judge(id, { answerId: json.answerId, digest: json.digest, replies: json.replies, cancel: json.cancel, by: remote ? "phone" : "gui" });
 	return {
 		store,
 		answer,
+		/** Who the last reading of the net shows, and when it was made; undefined before the first. */
+		seen: () => last && { at: last.at, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
 		/** The open Asks as the page draws them, from the reading just made. */
 		view: (net: Net): AskView[] => ((views) => (countOn(net, views), views))(viewsOf(store.list({ open: true }), net)),
 		stop: () => (clearInterval(sweep), off?.()),
@@ -94,7 +124,7 @@ export function startAsks(d: AskOpsDeps) {
 				}
 				case "ask-answer": {
 					if (!id || !BY.has(r.by as AnswerBy)) return Promise.resolve({ ok: false, error: "ask-answer needs an id and by (terminal, gui, or phone)" });
-					const judged = store.answer(id, { answerId: r.answerId, digest: r.digest, replies: r.replies, cancel: r.cancel, by: r.by as Exclude<AnswerBy, "owner"> });
+					const judged = judge(id, { answerId: r.answerId, digest: r.digest, replies: r.replies, cancel: r.cancel, by: r.by as Exclude<AnswerBy, "owner"> });
 					if (judged.status === 200) d.log("ask-answer", { id: id.slice(0, 8), by: String(r.by) });
 					return Promise.resolve({ ok: true, status: judged.status, body: judged.body });
 				}
@@ -110,7 +140,12 @@ export function startAsks(d: AskOpsDeps) {
 				case "asks-rows": {
 					const session = str(r.session, 128);
 					if (!session) return Promise.resolve({ ok: false, error: "asks-rows needs a session" });
-					return fresh().then((net) => ({ ok: true, rows: rowsFor(store.list({ open: true }), net, session) }));
+					return fresh().then((net) => {
+						const rows = rowsFor(store.list({ open: true }).filter((r) => ((card) => !card || (d.cardOpen?.(card) ?? true))(cardOf(r))), net, session);
+						// A failed read can give back old rows, never permission to wake. A direct Ask can post between readings.
+						const stop = r.idle === true && last && last.net === net && d.now() - last.at < FRESH_MS && !rows.some(row => row.mine) && last.stops.get(session);
+						return { ok: true, rows, ...(stop && stop.current && { stopped: stop.end }) };
+					});
 				}
 				default:
 					return undefined;

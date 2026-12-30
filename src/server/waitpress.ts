@@ -1,11 +1,15 @@
 import { clean } from "../board.ts";
 import { ACT_ON_IT } from "../moments.ts";
+import { digestOf } from "../owners.ts";
+import { rowsFromMemory } from "./waitlist.ts";
 import type { Locale } from "../locale.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AnsweredBy } from "./ledger.ts";
 import type { Log } from "./log.ts";
 import type { Slot } from "./record.ts";
-import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, updateMemory } from "./towermemory.ts";
+import { closeCards, LIFT } from "./rulecard.ts";
+import { keepCard } from '../parkboss.ts';
+import { cut, type Entry, findWait, hhmm, iso, MEM, type Memory, memoryView, Refused, resolveWait, type RuleAsk, updateMemory } from "./towermemory.ts";
 import { ACTS, type Act, CARD, type Card, type Delivery, DONE_LABEL, type Press, secretShaped } from "./waitcard.ts";
 
 // The press of a wait card (docs/specs/2026-11-07-wait-cards.md, The press): the boss's button on a card is one op of the memory route. The memory changes first (by id, so a double press finds the first one), then the raiser is told through
@@ -51,9 +55,26 @@ export interface PressDeps {
 	linkPress?(card: string, act: string): Promise<Delivery | undefined>;
 	/** The session a raiser rotated to in its own pane (rotationmarks.ts `rotatedTo`, docs/specs/2026-11-30-boss-rotate.md): its cards are that session's. Without it the raiser is told by its own id. */
 	successor?(id: string): string;
+	/** The press on sb's own card about a rule (rulecard.ts): done before the memory is written, so one that fails leaves the card open. */
+	rulePress?(ask: RuleAsk, option: number, via: PressDoor, by: string | undefined, card: string): void;
 }
 /** The session a card's notice goes to: its raiser, or the session the raiser rotated to; a teammate device's card stays the device's. */
-const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
+export const raiserOf = (d: Pick<PressDeps, "successor">, id: string | undefined) => (id && !id.startsWith("link:") && d.successor ? d.successor(id) : id);
+
+/** One `wait_card` message to a session by its id, given up on after `waitMs`: what became of it. */
+export async function deliver(d: Pick<PressDeps, "live" | "send" | "waitMs" | "slot" | "now">, to: string, text: string, wait: string): Promise<Delivery> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		if (keepCard(d.slot.stateDir, to, text, d.now())) return 'queued';
+		if (!(await d.live(to))) return "gone";
+		const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
+		return deliveryOf((await Promise.race([d.send(to, text, wait), cutOff])).status);
+	} catch {
+		return "failed";
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /** The `wait_card` message a raiser is sent: the notice, and for a done or a choice, that it is the boss's answer to act on (a secret's notice names its step, a decline leaves the next step to the tower) (main.md no longer says so: docs/specs/2026-11-26-just-in-time-prompts.md). */
 const cardNotice = (plan: Pick<Plan, "act" | "notice">) => (plan.act === "done" || plan.act === "choose" ? `${plan.notice!} ${ACT_ON_IT}` : plan.notice!);
@@ -70,8 +91,12 @@ const trimStop = (text: string) => text.replace(/[.。]+$/u, "");
 export function pressWait(m: Memory, now: number, json: Record<string, unknown>, locale: Locale): Plan {
 	const act = ACTS.find((a) => a === json.act);
 	if (!act) throw new Error(`act is ${ACTS.join(", ")}`);
-	const e = findWait(m, json.id), id = e.id, card = e.card;
+	const e = findWait(m, json.id), id = e.id;
 	if (e.for !== "boss") throw new Refused(`${id} waits for a session, not for the boss`);
+	if (json.sheetDigest !== undefined) {
+		const seen = rowsFromMemory(m, now).find(row => row.id === id);
+		if (!seen || digestOf([seen]) !== json.sheetDigest) throw new Refused(`${id} changed or closed after it was shown; read it again`);
+	}
 	let reason: string | undefined;
 	if (json.reason !== undefined && json.reason !== "") {
 		if (act !== "decline") throw new Error("only a decline takes a reason");
@@ -81,6 +106,20 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 		if (secretShaped(reason)) throw new Refused("a reason never carries a secret");
 		if (!reason) reason = undefined;
 	}
+	// His own press outranks what his raiser wrote down of his words (AC3): the settled card is taken as open again, and both are told which one counts.
+	const over = e.settled;
+	if (over?.command) throw new Refused(`${id} was answered already: ${over.quote}`);
+	if (over && act !== "restate") {
+		Object.assign(e, { state: "open" });
+		for (const key of ["settled", "outcome", "ended", "response"] as const) delete e[key];
+	}
+	const instead = over ? ` This takes the place of the answer ${over.name} had written down for him: "${over.quote}".` : "";
+	const plan = pressed(e, now, act, json, reason, locale);
+	return !instead ? plan : { ...plan, ...(plan.notice ? { notice: `${plan.notice}${/[.。"]$/u.test(plan.notice) ? "" : "."}${instead}` } : {}), event: (status) => `${plan.event(status)}${instead}` };
+}
+/** What the act does to the wait, and what the raiser and the tower are told. */
+function pressed(e: Entry, now: number, act: Act, json: Record<string, unknown>, reason: string | undefined, locale: Locale): Plan {
+	const id = e.id, card = e.card;
 	const at = iso(now), raiserName = card?.from?.name ?? "the raiser", who = card?.from;
 	const what = card?.do ?? e.text;
 	/** The sentence that closes an event: whether the raiser got the notice. Nothing for a wait with no raiser. */
@@ -147,7 +186,7 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 }
 
 /** The error the memory route answers: a refusal is 409 `refused`, a wrong request 400, an unreadable file 409 `unreadable`. */
-const failure = (cause: unknown): { status: number; body: Record<string, unknown> } => {
+export const failure = (cause: unknown): { status: number; body: Record<string, unknown> } => {
 	const error = cause as Error;
 	const unreadable = /memory\.json/.test(error.message);
 	return { status: error instanceof Refused || unreadable ? 409 : 400, body: { error: error instanceof Refused ? "refused" : unreadable ? "unreadable" : "bad_request", reason: error.message } };
@@ -168,9 +207,7 @@ export async function lateNotice(d: PressDeps, workspace: string, json: Record<s
 	if (json.clear === true) return (mine && (hold.cleared = true), { status: 200, body: { cleared: mine } });
 	if (!hold || !mine || (hold.cleared && json.recover !== true) || d.now() - hold.at > HELD_MS) return (!hold || d.now() - hold.at > HELD_MS ? held.delete(key) : false, { status: 409, body: { error: "refused", reason: "no notice is held for that session" } });
 	held.delete(key);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
-	const status = await d.live(raiser).then(async (live) => (live ? deliveryOf((await Promise.race([d.send(raiser, hold.text, String(json.id)), cutOff])).status) : "gone"), () => "failed" as const).finally(() => clearTimeout(timer));
+	const status = await deliver(d, raiser, hold.text, String(json.id));
 	try {
 		updateMemory(d.slot, workspace, d.now(), (m) => {
 			const e = m.entries.find((x) => x.id === json.id);
@@ -186,35 +223,40 @@ export async function lateNotice(d: PressDeps, workspace: string, json: Record<s
  */
 export async function pressRequest(d: PressDeps, workspace: string, json: Record<string, unknown>, via: PressDoor = "pi"): Promise<{ status: number; body: Record<string, unknown> }> {
 	if (typeof json.id !== "string") return { status: 400, body: { error: "bad_request", reason: "A press names the wait (id)" } };
+	if (json.sheetDigest !== undefined && d.autoOn?.()) return { status: 409, body: { error: "refused", reason: "auto mode started" } };
 	if (json.act === "secret" && d.autoOn?.()) return { status: 409, body: { error: "refused", reason: "end auto mode first (/boss auto off): a secret is entered at the keyboard" } };
 	if (json.value !== undefined) return { status: 400, body: { error: "bad_request", reason: "A press carries no value: a secret is entered in the terminal, never here" } };
 	let plan: Plan;
 	const now = d.now();
 	try {
-		plan = updateMemory(d.slot, workspace, now, (m) => pressWait(m, now, json, d.locale), undefined, byOf(via)).value;
+		plan = updateMemory(d.slot, workspace, now, (m) => {
+			const previous = findWait(m, json.id).response;
+			const next = pressWait(m, Math.max(now, previous ? Date.parse(previous.at) + 1 : now), json, d.locale), p = next.entry.press!;
+			if (next.card && p.act !== "secret" && p.act !== "restate") {
+				const text = p.act === "choose" ? next.card.options![p.option!]!.label : p.act === "decline" ? `Declined${quoted(p.reason)}` : DONE_LABEL[next.card.lang];
+				next.entry.response = { text, at: p.at, where: via };
+			}
+			if (next.entry.rule && p.act === "choose") {
+				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now); // first: when it is refused, the rule is untouched
+				d.rulePress?.(next.entry.rule, p.option!, via, next.card?.from?.id, `card:${workspace}:${next.entry.id}`);
+			}
+			return next;
+		}, undefined, byOf(via)).value;
 	} catch (cause) {
 		return failure(cause);
 	}
+	// Close siblings only after this memory write, or it would overwrite their new state.
+	if (plan.entry.rule && plan.act === "choose" && plan.entry.press?.option === LIFT && d.rulePress) closeCards(d.slot, [plan.entry.rule.id], now);
 	const raiser = raiserOf(d, plan.card?.from?.id);
 	let status: Delivery | undefined;
 	if (raiser?.startsWith("link:") && d.linkPress) status = await d.linkPress(plan.entry.id, plan.act).catch((): Delivery => "failed");
 	else if (plan.notice && raiser) {
 		const asked = via === "ask" && json.asker === raiser;
-		status = await (async (): Promise<Delivery> => {
-			try {
-				if (asked) return (held.set(`${workspace}\n${plan.entry.id}`, { text: plan.notice!, at: d.now(), act: plan.act, pressAt: plan.entry.press?.at }), [...held.keys()].slice(0, -64).forEach((k) => held.delete(k)), "asked");
-				if (!(await d.live(raiser))) return "gone";
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				const cutOff = new Promise<{ status?: string }>((resolve) => { timer = setTimeout(() => resolve({ status: "failed" }), d.waitMs ?? NOTICE_WAIT_MS); timer.unref?.(); });
-				try {
-					return deliveryOf((await Promise.race([d.send(raiser, cardNotice(plan), plan.entry.id), cutOff])).status);
-				} finally {
-					clearTimeout(timer);
-				}
-			} catch {
-				return "failed";
-			}
-		})();
+		if (asked) {
+			held.set(`${workspace}\n${plan.entry.id}`, { text: plan.notice, at: d.now(), act: plan.act, pressAt: plan.entry.press?.at });
+			for (const k of [...held.keys()].slice(0, -64)) held.delete(k);
+		}
+		status = asked ? "asked" : await deliver(d, raiser, cardNotice(plan), plan.entry.id);
 		try {
 			updateMemory(d.slot, workspace, d.now(), (m) => {
 				const e = m.entries.find((x) => x.id === plan.entry.id);
@@ -223,7 +265,7 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 		} catch { /* the wait was resolved or dropped meanwhile: the event below still goes */ }
 	}
 	const text = plan.event(status ?? "");
-	d.boss(text);
+	if (!plan.entry.rule) d.boss(text); // the rule itself says what holds now: nothing is left for a tower to do
 	d.log.line("tower-memory", { workspace, op: "press", act: plan.act, id: plan.entry.id, by: "boss", via, ...(status ? { delivery: status } : {}) });
 	const kept = updateMemory(d.slot, workspace, d.now(), () => undefined).memory;
 	return { status: 200, body: { ...memoryView(kept), id: plan.entry.id, ...(kept.entries.find((x) => x.id === plan.entry.id)?.press ? { press: kept.entries.find((x) => x.id === plan.entry.id)!.press } : {}) } };

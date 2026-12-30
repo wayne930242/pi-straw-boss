@@ -74,6 +74,7 @@ test("a job crosses: sent and recorded, queued as a quiet note, the result's fil
 	assert.equal(sent.ok, true, JSON.stringify(sent));
 	assert.match(String(sent.text), /^J1 sent to ci-box \([0-9a-z]{6}\)\./);
 	await until(() => a.lines.length === 1, 3000, "the queued note");
+	assert.ok(a.jobs.waking?.().has(caller.session), "a queued job will wake its requester");
 	assert.deepEqual(a.lines[0], { to: "s-work-on", text: "link_job J1 «v3-unit» on ci-box: queued 1st, waits for room on the box.", quiet: true });
 	const id = String(sent.id), rec = readRun(d.stateDir, id)!;
 	assert.deepEqual([rec.state, rec.from, rec.request.name, rec.request.ref, rec.request.tier, rec.request.by, rec.last?.op], ["queued", alice.id, "v3-unit", "feat/x", "high", "work-on", "queued"]);
@@ -84,6 +85,7 @@ test("a job crosses: sent and recorded, queued as a quiet note, the result's fil
 	await until(() => a.lines.length === 2, 3000, "the result");
 	assert.match(a.lines[1]!.text, /^link_job J1 «v3-unit» on ci-box @a1b2c3d4e5f6: fail \(exit 1\) in 6m12s · Failed! 3 failed, 812 passed · log \S+\/jobs\/in\/[0-9a-f]{32}\/out\.log$/);
 	assert.equal(a.lines[1]!.quiet, false, "a result wakes the session");
+	assert.ok(!a.jobs.waking().has(caller.session));
 	const ask = readAsks(a.stateDir)[0]!, path = ask.result!.file!.path;
 	assert.equal(readFileSync(path, "utf8"), "...\nFailed! 3 failed, 812 passed\n");
 	assert.equal(statSync(path).mode & 0o777, 0o600);

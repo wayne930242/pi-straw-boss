@@ -12,7 +12,13 @@ import type { createStow } from "./towerstow.ts";
 import type { SeatVerdict } from "./typegate.ts";
 import type { workerEndsOf } from "./workerwire.ts";
 import type { createRevoker } from "./revoke.ts";
+import { claimsReply } from "./claimops.ts";
 import { createDeadWatch } from "./deadwatch.ts";
+import { monitorResults } from "./monitorwake.ts";
+import type { Revived, ReviveRequest } from "../opener.ts";
+import { sendWake } from './parkwatch.ts';
+import { redNow } from './loadstate.ts';
+import { memoryCritical } from './loadsampler.ts';
 import { sessionsDir } from "../revive.ts";
 import { isOpen, readWaits } from "./linkwaits.ts";
 import type { Runs } from "./runs.ts";
@@ -20,10 +26,11 @@ import type { ServiceRef } from "./runtypes.ts";
 import { type Entry, readMemory } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import type { createGate } from "./towergate.ts";
-import { type ServiceRecord, towerDir } from "./towerstore.ts";
+import { rotatedFrom } from '../rotationmarks.ts';
+import { HEAD_KEY, type ServiceRecord, towerDir, towerKeys } from "./towerstore.ts";
 
-/** What `residentOf` names when it could not read who holds the workspace. */
-export const UNKNOWN = "(unknown)";
+/** The resident tower that may hold a service's workspace (`residentOf`). `sure`: a session list named it; a read that failed leaves only a holder that cannot be ruled out, and `id` is then the token's, or "(unknown)". */
+export interface Resident { id: string; sure: boolean }
 /** A run's request is held 30 s (server-look.ts): the server's resends for a tool stop at about 20 s, so a tool never fails while a copy is still going out. */
 export const RUN_SEND_CAP_MS = 20_000;
 export const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
@@ -43,9 +50,13 @@ export interface TowersHub {
 	renew: (l: Live, runId: string) => Promise<string | undefined>;
 	stow: ReturnType<typeof createStow<Live>>;
 	unstow: (l: Live) => void;
+	untab: (l: Live, record: ServiceRecord) => Promise<void>;
+	follow: (l: Live, found: Pane) => Promise<void>;
+	readopt: (l: Live, how?: { fresh?: boolean; seated?: boolean; terminal?: string; anew?: boolean }) => Promise<Live | undefined>;
+	settled: (workspace: string) => Promise<Live | undefined>;
 	workerEnds: ReturnType<typeof workerEndsOf>;
 	gate: ReturnType<typeof createGate>;
-	residentOf: (l: Live) => Promise<string | undefined>;
+	residentOf: (l: Live) => Promise<Resident | undefined>;
 	adopt: (record: ServiceRecord, fresh?: boolean, seated?: boolean, terminal?: string) => Live;
 	release: (l: Live) => Promise<void>;
 	publish: (l: Live, ifChanged?: boolean) => Promise<undefined>;
@@ -60,11 +71,32 @@ export interface TowersHub {
 	herdrChanged: () => void;
 	look: () => Promise<void>;
 	revoker: ReturnType<typeof createRevoker>;
-	reseat: (l: Live, record: ServiceRecord, fresh: boolean) => Promise<Live>;
+	reseat: (l: Live, record: ServiceRecord, fresh: boolean, terminal?: string) => Promise<Live | undefined>;
 	need: (workspace: string, forHead?: boolean) => Live;
 	forgetClosed: <T extends { main?: string; }>(ws: string, closed: T) => T;
 	tellParked: (workspace: string, entry: Entry) => Promise<void>;
 	ensure: (request: { workspace: string; pane?: string; cwd?: string; pid?: number; made?: { pane: string; at: number; }; view?: boolean | "attended"; }) => Promise<Ensured>;
+}
+
+export function wakeCarrier<T extends { client?: unknown; stopped: boolean }>(choices: (T | undefined)[]) {
+	return choices.find(l => l?.client && !l.stopped);
+}
+
+export function parkAnswer(slot: TowersOptions['slot'], workspaces: Iterable<string>, now: number, session: string, since: number, card?: string) {
+	const owners = card ? [session, ...rotatedFrom(slot.stateDir, session)] : [session];
+	let closed: string | undefined;
+	for (const ws of card ? new Set([...workspaces, ...towerKeys(slot), HEAD_KEY]) : workspaces) {
+		const { memory, problem } = readMemory(slot, ws, now);
+		if (problem) continue;
+		for (const e of memory.entries) {
+			if (e.kind !== 'wait' || !owners.includes(e.card?.from?.id ?? '')) continue;
+			if (card && e.id === card) {
+				if (e.state === 'open') return false;
+				closed = `${card} ${e.state}: ${e.outcome ?? e.response?.text ?? e.press?.act ?? ''}`;
+			} else if (!card && Date.parse(e.response?.at ?? e.press?.at ?? '') >= since) return true;
+		}
+	}
+	return closed ?? false;
 }
 
 export function createTowersCore(o: TowersOptions, hub: TowersHub) {
@@ -72,16 +104,42 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	const retry = o.retryMs ?? RETRY_MS;
 	const services = new Map<string, Live>();
 	const opening = new Map<string, Promise<Ensured>>();
-	const n = { activation: undefined as Promise<void> | undefined, loadedAll: false, stopped: false, recoverUntil: 0, events: undefined as (() => void) | undefined, republishTimer: undefined as ReturnType<typeof setTimeout> | undefined, republishSoon: () => {}, looking: Promise.resolve() };
+	/** The last Quit tower of each workspace, numbered in the order they came (`n.quits`): an ask that began before it makes no tower after it, and one that comes after it waits until it is `over`. */
+	const quits = new Map<string, { n: number; over: Promise<unknown> }>();
+	const n = { activation: undefined as Promise<void> | undefined, loadedAll: false, stopped: false, quits: 0, recoverUntil: 0, events: undefined as (() => void) | undefined, republishTimer: undefined as ReturnType<typeof setTimeout> | undefined, republishSoon: () => {}, looking: Promise.resolve() };
 	const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
 	const digest = createDigest(run, now);
+	/** The revive of the workspace's own opener, for what the sweep reopens by itself. */
+	const revive = async (ws: string, request: ReviveRequest): Promise<Revived> => {
+		const live = services.get(ws);
+		if (!live?.revive || live.stopped || n.stopped) throw new Error('The workspace opener is not running');
+		return live.revive(request);
+	};
 	/** The dead mains of the workspaces served (docs/specs/2026-11-23-tower-revive.md §3): swept once a minute, each death raised once as a `main_died` notice. */
 	const deadWatch = createDeadWatch({
 		stateDir: slot.stateDir, run, now, root: sessionsDir(o.env), recovering: () => now() < n.recoverUntil,
-		sessions: () => o.sessions(),
+		sessions: () => o.sessions(), results: monitorResults(o.env), reopen: revive,
+		parking: {
+			present: () => !o.unattended?.() && !o.auto?.view().on,
+			red: () => redNow(slot.stateDir, now()),
+			critical: () => memoryCritical(),
+			cars: () => o.cars?.waitCars?.() ?? [],
+			todoFate: ref => o.cars?.todoFate?.(ref),
+			refuses: async (session, links, since) => {
+				const facts = await claimsReply({ slot, cars: () => o.cars?.waitCars?.(), slips: () => o.cars?.slips?.() }, { cmd: 'park-links', sessions: [session], links: [...links], ...(since !== undefined && { since }) });
+				return facts?.ok ? facts.refusal as string | undefined : String(facts?.error ?? 'the links could not be read');
+			},
+			answered: (workspace, session, since, card) => parkAnswer(slot, new Set([workspace, ...services.keys()]), now(), session, since, card),
+			deliver: async (ws, to, text, id) => {
+				const live = wakeCarrier([services.get(ws), headLive(), ...services.values()]);
+				if (!live?.client || live.stopped || n.stopped) throw new Error('The delivery tower is not running');
+				return sendWake(live.client, to, text, id);
+			},
+			revive,
+		},
 		workspaces: async () => {
 			const all = await workspaces(run);
-			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped).map((l) => ({ workspace: l.record.workspace, ...((w) => ({ ...(w?.worktree?.checkout_path ? { checkout: w.worktree.checkout_path } : {}), ...(w?.label !== undefined ? { label: w.label } : {}) }))(all.find((w) => w.workspace_id === l.record.workspace)) }));
+			return [...services.values()].filter((l) => !isHeadL(l) && l.state === "live" && !l.stopped && all.some(w => w.workspace_id === l.record.workspace)).map((l) => ({ workspace: l.record.workspace, ...((w) => ({ ...(w?.worktree?.checkout_path ? { checkout: w.worktree.checkout_path } : {}), ...(w?.label !== undefined ? { label: w.label } : {}) }))(all.find((w) => w.workspace_id === l.record.workspace)) }));
 		},
 		existing: async () => new Set((await workspaces(run)).map((w) => w.workspace_id)),
 		head: () => [...services.values()].find((l) => isHeadL(l) && l.state === "live" && !l.stopped)?.record.workspace,
@@ -123,6 +181,6 @@ export function createTowersCore(o: TowersOptions, hub: TowersHub) {
 	/** The resource lines, as the server's last look found them. */
 	const lines = () => o.lines?.() ?? readLines(slot.stateDir, o.env, now);
 	const error = (code: string, text: string) => log.line("error", { code, text: phrase(text, 300) });
-	return { o, n, hub, run, slot, lines, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening };
+	return { o, n, hub, run, slot, lines, isHeadL, place, now, cfg, digest, error, headless, tabless, autoLine, towerState, headState, deadWatch, services, sleep, log, headLive, dirOf, waitsHeld, retry, kindOf, noteHead, timers, opening, quits };
 }
 export type TowersCore = ReturnType<typeof createTowersCore>;

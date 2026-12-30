@@ -12,6 +12,8 @@ import { lapsed, MEM, type Memory, memoryView, readMemory } from "./towermemory.
 
 /** One wait for the boss that is open or answered. */
 export interface WaitRow {
+	item?: import("./waitcard.ts").WaitItem;
+	response?: import("./waitcard.ts").WaitAnswer;
 	id: string;
 	text: string;
 	at: string;
@@ -53,10 +55,22 @@ export interface ListDeps {
 }
 
 /** The boss's open and answered waits of one memory, newest first, cleaned. Leave out lapsed waits on both tiers, as memorySummary does. */
-export function waitRows(slot: Slot, key: string, now: number): { rows: WaitRow[]; problem?: string } {
+export function waitRows(slot: Slot, key: string, now: number, history = false): { rows: WaitRow[]; problem?: string } {
 	const { memory, problem } = readMemory(slot, key, now);
 	if (problem) return { rows: [], problem };
-	return { rows: rowsFromMemory(memory, now) };
+	const rows = rowsFromMemory(memory, now);
+	// The normal picker needs the answer version, not the text from a history read.
+	for (const row of rows) {
+		const at = memory.entries.find(e => e.id === row.id)?.response?.at;
+		if (at) row.answered = at;
+	}
+	if (history) for (const e of memory.entries) {
+		if (e.kind !== "wait" || e.for !== "boss" || !e.card) continue;
+		const row = rows.find(r => r.id === e.id);
+		if (row) Object.assign(row, { ...(e.item && { item: e.item }), ...(e.response && { response: e.response }) });
+		else if (e.response) rows.push({ id: e.id, at: e.at, state: "answered", text: e.text, card: e.card, response: e.response, ...(e.item && { item: e.item }) });
+	}
+	return { rows };
 }
 
 export function rowsFromMemory(memory: Memory, now: number): WaitRow[] {
@@ -71,6 +85,12 @@ export function rowsFromMemory(memory: Memory, now: number): WaitRow[] {
 	}));
 }
 
+/** Whether one card still waits for the boss: open (a memory that does not read says nothing, so its card stays). */
+export function cardWaits(slot: Slot, card: { workspace: string; id: string }, now: number): boolean {
+	const { memory, problem } = readMemory(slot, card.workspace, now);
+	return Boolean(problem) || memory.entries.some((e) => e.id === card.id && e.kind === "wait" && e.for === "boss" && e.state === "open" && !lapsed(e, now));
+}
+
 /** The head's label in the server's own words (a pane has no theme). */
 export const headLabel = (locale: Locale) => (locale === "zh-TW" ? "主塔台" : "head tower");
 
@@ -78,7 +98,7 @@ export const headLabel = (locale: Locale) => (locale === "zh-TW" ? "主塔台" :
  * The list: the head first (when it stands, or has waits of its own), then each tower, each once, newest wait first; the tower of `own` (a workspace id) comes ahead of them, so a pane sees its own first. `only` names one: a workspace id, or `head`.
  * A target nobody serves is an error with the server's usual words.
  */
-export function waitList(d: ListDeps, towers: Target[], head: { at?: string } | undefined, only?: string, own?: string): WaitList {
+export function waitList(d: ListDeps, towers: Target[], head: { at?: string } | undefined, only?: string, own?: string, history = false): WaitList {
 	const want = only === "head" ? HEAD_KEY : only;
 	const targets: Target[] = [...(head ? [{ workspace: HEAD_KEY, label: headLabel(d.locale), head: true as const, ...(head.at ? { at: head.at } : {}) }] : []), ...towers.filter((t) => !t.head)];
 	const mine = (t: Target) => own !== undefined && (t.workspace === own || t.at === own);
@@ -88,14 +108,14 @@ export function waitList(d: ListDeps, towers: Target[], head: { at?: string } | 
 	return {
 		auto: { on: auto?.on === true, ...(auto?.since ? { since: auto.since } : {}) },
 		towers: found.map((t): TowerWaits => {
-			const read = waitRows(d.slot, t.workspace, now);
+			const read = waitRows(d.slot, t.workspace, now, history);
 			return { workspace: t.workspace, label: clean(t.label, 200), ...(t.head ? { head: true as const } : {}), ...(mine(t) ? { own: true as const } : {}), waits: read.rows, ...(read.problem ? { problem: read.problem } : {}) };
 		}),
 	};
 }
 
 /** How many of the rows wait for the boss: open, and not pressed (a secret's first step still waits for its entry). */
-export const openCards = (rows: readonly WaitRow[]): number => rows.filter((r) => r.state === "open" && (!r.press || r.press.act === "secret")).length;
+export const openCards = (rows: readonly WaitRow[]): number => rows.filter((r) => r.state === "open" && !r.response && (!r.press || r.press.act === "secret")).length;
 
 /** The lines a poll carries for one tower's rows. */
 export function digestOf(rows: WaitRow[], auto: boolean): WaitDigest {

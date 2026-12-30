@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 import { type HerdrRun, type Pane, panes } from "../herdr.ts";
 import { subagents } from "../netdata.ts";
 import { sessionHeader } from "../revive.ts";
+import { coreHolder } from "../sbcore/facts.ts";
 import { armedLoop } from "./capops.ts";
 import type { Reply } from "./socket.ts";
 import type { Live } from "./watches.ts";
@@ -32,12 +33,13 @@ export type WardState = "finished" | "blocked" | "dead" | "unchanged";
 export type Turn = "ended" | "dialog" | "working" | "unknown";
 /** One look: the pane in Herdr's list, the turn, whether a report to the main came after the ward's start, and what still runs for the worker. */
 /** `foreign`: the file at the worker's path holds another session now. */
-export interface WardLook { pane?: Pick<Pane, "agent" | "agent_status" | "agent_session">; turn: Turn; reported?: string; runs: string[]; foreign?: true }
+export interface WardLook { pane?: Pick<Pane, "agent" | "agent_status" | "agent_session">; turn: Turn; reported?: string; runs: string[]; foreign?: true; recovering?: true }
 /** What a ward already told, carried from look to look (watches.ts keeps it as the watch's `since`): when the worker was first seen quiet, and whether its blocked spell was told. */
 export interface WardTold { quiet?: number; blocked?: boolean }
 
 /** The verdict of one look. A blocked spell is told once; quiet is finished only when it held for QUIET_MS. */
 export function judgeWard(rec: WardRec, look: WardLook, told: WardTold, at: number): { state: WardState; why: string; told: WardTold } {
+	if (look.recovering) return { state: "unchanged", why: "waiting for core to confirm the session", told };
 	if (!look.pane) return { state: "dead", why: "its pane is gone", told };
 	if (look.pane.agent !== "pi") return { state: "dead", why: "pi left the pane", told };
 	const file = look.pane.agent_session?.value;
@@ -132,6 +134,8 @@ export interface WardDeps {
 	loopsDir: string;
 	/** Whether the server holds a watch of the session (its boss_watch or its own wards): a worker that waits on one still runs. */
 	watching?(session: string): boolean;
+	/** Its place in a queue (queued.ts), in words: a worker that waits there is not finished. */
+	queued?(session: string): string | undefined;
 }
 /** `workspace` and `here`: the main's workspace and pane as the server reads them, never as a request says (ward-review F003). */
 export interface WardAsk { pane: string; session: string; workspace: string; item?: string; here?: string }
@@ -161,6 +165,7 @@ export function createWardRead(d: WardDeps) {
 		// The worker is the pi pane that holds its session file, wherever Herdr moved it; else its terminal, which a move keeps; else its pane id, unless that id now names another terminal (ward-review F006).
 		const all = await panes(d.run), other = (p: Pane) => Boolean(rec.terminal && p.terminal_id && p.terminal_id !== rec.terminal);
 		const pane = all.find((p) => p.agent === "pi" && p.agent_session?.value === rec.file) ?? (rec.terminal ? all.find((p) => p.terminal_id === rec.terminal) : undefined) ?? all.find((p) => p.pane_id === rec.pane && !other(p));
+		if (pane?.agent !== "pi" && coreHolder(all, rec.file, rec.worker, rec.pane)) return { turn: "unknown", runs: [], recovering: true };
 		if (!pane) return { turn: "unknown", runs: [] };
 		const runs: string[] = [];
 		if (d.monitorPanes().has(pane.pane_id)) runs.push("a monitor of it runs");
@@ -169,6 +174,8 @@ export function createWardRead(d: WardDeps) {
 		if (armedLoop(d.loopsDir, rec.worker, d.now())) runs.push("a loop of it is active");
 		else if (existsSync(loops) && !((): boolean => { try { return Array.isArray(JSON.parse(readFileSync(loops, "utf8"))?.loops); } catch { return false; } })()) runs.push("its loops file does not read");
 		if (d.watching?.(rec.worker)) runs.push("a boss_watch of it runs");
+		const place = d.queued?.(rec.worker);
+		if (place) runs.push(`it waits: ${place}`);
 		const kids = subagents(pane, all, d.now()).filter((r) => !r.ended).length;
 		if (kids) runs.push(`${kids} subagent${kids > 1 ? "s" : ""} of it run${kids > 1 ? "" : "s"}`);
 		// The file at the path must still be the worker's: another session's file there is not read as its (ward-review F006).

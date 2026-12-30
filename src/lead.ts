@@ -10,6 +10,8 @@ import { type CheckoutProject, checkoutProject, enclosingAppsDir, projectAppsDir
 
 /** The project of the folder `dir`, as the lead's seat names it: the one whose apps.json speaks for it, a submodule's folder included (as `train clash` finds it), else the folder name of its repository. */
 export const leadProject = (dir: string): CheckoutProject => checkoutProject(projectAppsDir(dir) ?? enclosingAppsDir(dir) ?? dir, { fileless: true });
+/** Its name, or undefined when the folder does not say. */
+export const projectOf = (dir: string): string | undefined => { try { const at = leadProject(dir); return at.ok ? at.project : undefined; } catch { return undefined; } };
 /** The project's live lead, from the seat and the net as it is now; undefined in a solo project. For sessions and the sb server alike. `project` is `leadProject(cwd).project`. */
 export const leadOf = (stateDir: string, project: string, sessions: readonly Session[], panes: readonly Pane[]): { session: Session; pane: Pane } | undefined => seatMain(stateDir, "leads", project, "standing", sessions, panes);
 /** The session ids that hold a lead seat, for the marks of `board_read` and the page. */

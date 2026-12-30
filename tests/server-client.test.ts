@@ -1,5 +1,7 @@
+import { spawnRestart } from "../src/server/guihost.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createConnection, createServer, Socket } from "node:net";
 import { join } from "node:path";
@@ -118,7 +120,7 @@ test("the detached spawn: detached, no stdio, windowsHide; the starter's own ide
 	assert.equal(spec.cwd, slot.dir);
 	for (const gone of ["PI_INTERCOM_SESSION_ID", "PI_INTERCOM_STABLE_ID", "PI_SUBAGENT_ID", "PI_SUBAGENT_X", "STRAW_BOSS_ROLE", "STRAW_BOSS_OWNER", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID"]) assert.ok(!(gone in spec.env), gone);
 	for (const kept of ["PI_INTERCOM_SCOPE_ID", "PI_INTERCOM_TRANSPORT", "PI_INTERCOM_TCP", "PI_CODING_AGENT_DIR", "HERDR_SOCKET_PATH", "STRAW_BOSS_DESK"]) assert.ok(kept in spec.env, kept);
-	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x" }), { A: "1" });
+	assert.deepEqual(serverEnv({ A: "1", PI_INTERCOM_SESSION_ID: "x", SB_SESSION_PROJECT: "web", SB_SESSION_PID: "42" }), { A: "1" });
 });
 
 test("two starts at once start one server: the lock turns the second away, which finds the first's server on its next look", async () => {
@@ -383,6 +385,33 @@ test("a restart holds the lock until hello, and the new server is a new process 
 	assert.equal(world.record()?.pid, done.record.pid);
 	assert.equal(world.record()?.restarting, undefined, "cleared by the new server's hello");
 	assert.match(logText(), /restart reason="for testing" by="cli restart"/);
+});
+
+test("no restart gives up the live server for a package that is not whole on disk", async () => {
+	const s = await world.start({ version: "0.43.0" });
+	await s.handle.ready;
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss"), ctx = { ...world.ctx({ version: "0.44.0" }), cli: join(root, "dist/server/cli.mjs") };
+	for (const how of [{ reason: "upgrade", upgrade: true }, { reason: "restart", boss: true }]) await assert.rejects(restart(ctx, how), (e: ServerError) => e.code === "package" && /not whole on disk \(missing: package\.json\)/.test(e.message));
+	assert.equal(world.record()?.pid, s.pid, "it goes on");
+	assert.equal(world.record()?.restarting, undefined);
+});
+
+test("serve refuses to take over while its package is not whole, and the live server is not retired", async () => {
+	const s = await world.start();
+	await s.handle.ready;
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss"), ctx = { ...world.ctx({ by: "cli serve" }), cli: join(root, "dist/server/cli.mjs") };
+	await assert.rejects(takeOver(ctx, world.record()!), (e: ServerError) => e.code === "package");
+	assert.equal(world.record()?.pid, s.pid, "it goes on");
+	assert.equal(world.record()?.restarting, undefined);
+	assert.equal((await probe(world.ctx())).live, true);
+});
+
+test("the page's restart answers 409 and starts nothing while the package is not whole", () => {
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss");
+	const reply = spawnRestart(join(root, "dist/server/cli.mjs"), "why", "the GUI", {}, tmpdir(), (() => assert.fail("nothing is spawned")) as never);
+	assert.equal(reply.status, 409);
+	assert.equal((reply.body as { error: string }).error, "package");
+	assert.match((reply.body as { reason: string }).reason, /not whole on disk/);
 });
 
 test("every kind of restart keeps the gui port the old server ran and its token (D27): restart, upgrade, and the desk switch", async () => {
@@ -1042,4 +1071,22 @@ test("R13-F001: a session of an older package (the old hello, the secret in it) 
 	});
 	assert.match(text, /protocol mismatch.*standing main for a reload pass/);
 	assert.equal((await probe(world.ctx())).live, true, "the new client still reaches it");
+});
+
+test("a server whose start time text stepped with the clock and whose hello is slow, or refused, still runs: nothing is started beside it; a pid of another birth is not it", async () => {
+	const s = await deniedServer(), mute = createServer(() => {}), socket = join(world.slot.dir, "mute.sock");
+	await new Promise<void>((resolve) => mute.listen(socket, resolve));
+	try {
+		const denied = { ...readRecord(world.slot)!, birth: "b:1" } as ServerRecord, slow = { ...denied, socket };
+		const at = async (record: ServerRecord, started: string, birth: string) => {
+			writeRecord(world.slot, record);
+			const seen = await probe(world.ctx({ alive: () => true, startOf: () => started, birthOf: () => birth }), undefined, false, 50);
+			return [seen.runs, Boolean(seen.denied), Boolean(seen.slow)];
+		};
+		assert.deepEqual([await at(slow, "T-stepped", "b:1"), await at(denied, "T-stepped", "b:1")], [[true, false, true], [true, true, false]]);
+		assert.deepEqual([await at(slow, "T-RUN", "b:9"), await at(denied, "T-RUN", "b:9")], [[false, false, false], [false, false, false]]);
+	} finally {
+		mute.close();
+		await s.close();
+	}
 });

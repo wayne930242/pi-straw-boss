@@ -7,7 +7,8 @@ import { join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import { World } from "./fakes.ts";
 import { repos } from "./topic-fixture.ts";
-import { covers, entryName, targetName, deriveTopic, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, topicScoped, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
+import { covers, entryName, targetName, deriveTopic, followNames, narrowTopic, pathsIn, readTopic, repoAt, revOf, topicCovers, topicScoped, TopicConflict, topicsDir, withTopicLock, writeTopic, type Topic } from "../src/topic.ts";
+import { towerTopic } from "../src/topictower.ts";
 import { realDisk } from "../src/procs/worktree.ts";
 import { routeCovered, routeMatch, routeNotice } from "../src/server/topicroute.ts";
 
@@ -194,6 +195,35 @@ test("migration: a main with no topic keeps working; sb derives a provisional to
 	assert.ok(a.active?.includes("boss_topic"), "boss_topic is active for a main");
 	assert.match(a.tools.get("boss_topic")!.description, /Workers, worktrees and todos outside it proceed with a notice\./, "the description names the notice");
 	assert.match(textOf(await a.tool("boss_topic", {})), /Your topic: «sb main» \(pi-straw-boss\) \[provisional: derived\].*call_tower why blocked/);
+});
+
+test("a derived topic never takes pi-intercom's stand-in name, and follows the main's name from its first one on; a name the main worded itself stays", async () => {
+	const r = repos(), a = await mainIn(r.wt), dir = topicsDir(world.stateDir), name = () => readTopic(dir, "main-1")!.name, rename = (to: string) => { a.name = to; return a.fire("session_info_changed", { name: to }); };
+	assert.match(deriveTopic({ session: "s1", name: "subagent-chat-01a2bc1a", tab: "api", cwd: r.sb, now: 1 }).name, /^main of api$/);
+	a.name = "subagent-chat-main-1"; await a.run();
+	assert.doesNotMatch(name(), /subagent-chat/);
+	await rename("Patreon 公告與 Discord 通知"); assert.equal(name(), "Patreon 公告與 Discord 通知", "its first name");
+	a.name = "Patreon posts"; await a.run(); assert.equal(name(), "Patreon posts", "a later rename, at its next turn");
+	await a.tool("boss_topic", { name: "posts" }); await rename("Something else"); await a.run(); assert.equal(name(), "posts");
+});
+
+test("topics follow the names sb knows: a stand-in heals, also with no name known; a tower's, a proposed and a reworded topic stay, and the file keeps its age", () => {
+	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-"))), id = (n: number) => `01a2bc1${n}-f4c0-7397-ad01-8192c131fdd7`, bad = "subagent-chat-01a2bc1a";
+	const put = (n: number, by: Topic["by"], name: string, more: Partial<Topic> = {}) => writeTopic(dir, { v: 1, session: id(n), name, scope: "x", repos: ["/w/sb"], by, at: 5, ...more });
+	put(1, "derived", bad); put(2, "derived", "old name"); put(3, "tower", "releases"); put(4, "proposed", "posts"); put(5, "derived", "posts", { narrowed: 6 }); put(6, "derived", bad); put(7, "derived", "kept"); put(8, "derived", bad, { narrowed: 6 }); put(9, "derived", bad, { narrowed: 6 });
+	followNames(dir, new Map([[id(1), "Patreon"], [id(2), "new name"], [id(3), "x3"], [id(4), "x4"], [id(5), "x5"], [id(6), bad], [id(7), id(7).slice(0, 8)], [id(8), "x8"]]));
+	const got = (n: number) => readTopic(dir, id(n))!;
+	assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => got(n).name), ["Patreon", "new name", "releases", "posts", "posts", "main of 01a2bc16", "kept", "x8"]);
+	assert.equal(got(9).name, bad, "narrowed, and no name known yet"); followNames(dir, new Map([[id(9), "x9"]])); assert.equal(got(9).name, "x9", "so its first name still reaches it");
+	assert.deepEqual([got(1).at, got(1).by, got(1).repos], [5, "derived", ["/w/sb"]]);
+	const rev = got(1).rev; followNames(dir, new Map([[id(1), "Patreon"]])); assert.equal(got(1).rev, rev, "nothing to change, nothing written");
+});
+
+test("a tower that confirms a topic derived under the stand-in name records the main's own name", async () => {
+	const r = repos(), a = await mainIn(r.wt), dir = topicsDir(world.stateDir);
+	writeTopic(dir, { v: 1, session: "main-1", name: "subagent-chat-main-1", scope: "x", repos: [r.sb], by: "derived", at: 1 });
+	const net = { sessions: await world.broker.sessionList(), ps: world.herdr.panes } as unknown as Parameters<typeof towerTopic>[0]["net"];
+	assert.equal(towerTopic({ dir, net, workspace: "wA", tower: "t", now: 2 }, { main: a.id, why: "confirmed" }).details.name, "sb main");
 });
 
 test("boss_topic rewords and narrows the topic, and refuses a widening with the call_tower args that ask the tower; a member has no topic", async () => {

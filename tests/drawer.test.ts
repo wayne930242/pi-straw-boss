@@ -113,7 +113,7 @@ test("the tower's + is the map's + Main aimed at the tower's base: it opens a ma
 	aimOpening(button, b);
 	assert.deepEqual({ ...button.dataset }, { open: "main", ws: "w1" });
 	assert.equal(button.hidden, false);
-	assert.equal(m.open_main_title({ base: "Harbor" }, { locale: "zh-TW" }), "在 Harbor 開新的主智慧體");
+	assert.equal(m.open_main_title({ base: "Harbor" }, { locale: "zh-TW" }), "在 Harbor 開新的主 agent");
 	const bare = fake();
 	aimOpening(bare, { ...b, tower: null });
 	assert.equal(bare.dataset.open, "member", "the rule is the map's; the drawer has a + only on a tower's row, so it never gets here");
@@ -144,4 +144,10 @@ test("the drawer's first row is the head tower while the net has one: its state 
 	assert.deepEqual(headEntry(net({ state: "absent" }), "zh-TW"), { mark: "idle", word: "尚未開啟" });
 	assert.equal(headEntry(net({ mark: "idle" }), "zh-TW")?.word, shortState("idle", false, "zh-TW"));
 	assert.deepEqual(groupUnits(net({ state: "running" })), [], "the head is no base: the list of bases has no row for it");
+});
+
+test("F12: on an agent's route the drawer marks the session that stands for the agent, at each snapshot too: a handover changes it without a navigation", () => {
+	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
+	assert.match(main, /drawer\?\.net\(net\);\n\tif \(core\.current\.view === "agent"\) drawer\?\.route\(core\.drawn\(\)\);/);
+	assert.match(main, /follow: \(route\) => router\.go\(route, true\)/, "and a page that goes on by itself leaves no entry behind");
 });

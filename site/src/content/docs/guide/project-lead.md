@@ -33,7 +33,8 @@ The list also shows mains still open after wrapping up or handing over.
 The lead gets this list when a main joins it, at most once every 30 minutes, and can leave a main open, give it more work, or ask it to wrap up.
 
 The same list names mains that claimed a ticket and have changed nothing on it for a day, with the ticket and the number of days.
-Straw Boss asks each of those mains itself, once. The lead steps in if nothing changes: it can give the work to another main or bring it to you.
+Straw Boss asks each of those mains which work it keeps, and puts work with no answer and no change for another day back into the pool.
+The lead steps in when a main keeps the same work twice without a change: it can give the work to another main or bring it to you.
 
 A wrap-up request closes nothing on its own and expires after 30 minutes or when new work arrives.
 The lead can still close a main that has already wrapped up, as any standing main can.

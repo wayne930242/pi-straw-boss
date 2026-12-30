@@ -26,9 +26,18 @@ test("prefixes are unwrapped: VAR=value, cd, env, time, nice, npx, pnpm exec and
 	for (const command of ["CI=1 vitest run", "env CI=1 vitest run", "time vitest run", "nice -n 10 vitest run", "nice vitest run", "npx vitest run", "npx -y vitest run", "pnpm exec vitest", "pnpm dlx vitest", "yarn dlx vitest", "bunx vitest", "uv run pytest", "env -i PATH=/usr/bin time nice -n 5 npx vitest", "./node_modules/.bin/vitest run"]) {
 		assert.equal(classOf(command), "test", command);
 	}
+	for (const wrapper of ["still-green", "npx still-green", 'npx still-green --fresh "a reason"', "npx still-green --tier large", "node node_modules/still-green/dist/cli.js --fresh=again"]) {
+		assert.equal(classOf(`${wrapper} node --import ./tests/setup.ts --test tests/a.test.ts`), "test", wrapper);
+		assert.equal(classOf(`${wrapper} -- vitest run`), "test", wrapper);
+	}
+	for (const command of ["npx still-green why node --test tests/a.test.ts", "npx still-green report", "npx still-green --help"]) assert.equal(classOf(command), undefined, command);
 	assert.equal(heavyOf("npx vitest run src")?.program, "vitest");
 	assert.equal(heavyOf("CI=1 dotnet build api.sln")?.program, "dotnet build");
 	assert.equal(heavyOf("npm run test:one -- tests/a.test.ts")?.program, "npm run test:one");
+	// A flag may stand between `run` and the script's name.
+	for (const command of ["npm run -s test:one -- a", "npm run --silent test:one", "npm run-script -s test:one", "npm run -w web test:one", "npm -s run -s test:one"]) assert.equal(heavyOf(command)?.program, "npm run test:one", command);
+	assert.deepEqual(["pnpm run -w build", "pnpm run -w dev && pnpm test", "bun run --hot test-server.ts", "bun --hot test-server.ts", "bun run --hot build.ts"].map((c) => classOf(c)), ["build", undefined, undefined, undefined, undefined]);
+	assert.deepEqual(["pnpm run -s test", "yarn run -s test", "bun run --silent test", "npm run -s build", "npm run -s dev", "npm run -s", "npm run -w test"].map((c) => classOf(c)), ["test", "test", "test", "build", undefined, undefined, undefined]);
 	assert.equal(heavyOf("uv run pytest -q")?.program, "pytest");
 });
 
@@ -149,4 +158,26 @@ test("capacity.heavy add and skip extend or trim the table per machine; a regex 
 	assert.equal(classOf("make docs && npm test", { skip: ["^make docs"] }), "test", "a skip trims only its own segment");
 	assert.equal(classOf("ls", { add: ["("], skip: ["["] }), undefined);
 	assert.equal(classOf("npm test", { add: ["("], skip: ["["] }), "test");
+});
+
+test("the name of a heavy command, which goes into labels and notices, holds no value of an option", () => {
+	const names: Record<string, string> = {
+		"gradle --password hunter2 test": "gradle test", "gradle -P token=hunter2 :app:check": "gradle check", "./gradlew -u hunter2 assemble": "gradle build",
+		"mvn --token testhunter2 verify": "mvn verify", "mvn -Dx=1 clean install": "mvn package",
+		"pnpm --token testhunter2 build": "pnpm test", "npm run --token testhunter2 build": "npm run test", "yarn test:unit": "yarn test:unit", "npm run -w web test:unit": "npm run test:unit", "pnpm --filter=web build:web": "pnpm build:web", "pnpm -r build:web": "pnpm build:web",
+		"playwright hunter2 test": "playwright", "playwright screenshot a b": "playwright screenshot",
+	};
+	for (const [cmd, want] of Object.entries(names)) assert.equal(heavyOf(cmd)?.program, want, cmd);
+	assert.equal(heavyOf("npx --token hunter2 suite.sh", { add: ["suite\\.sh"] })?.program, "command", "a rule of config.json: a word it does not name may be a value");
+	assert.equal(heavyOf("./suite.sh --token hunter2", { add: ["suite\\.sh"] })?.program, "suite.sh");
+});
+
+test("a turn run whose cli.mjs stands in a variable of the same command waits in its line without a slot, as one that names it", () => {
+	const run = 'turn run --line mac --what "probes" --est 1m -- node --test tests/a.test.ts';
+	assert.equal(heavyOf(`node /x/dist/server/cli.mjs ${run}`), undefined);
+	assert.equal(heavyOf(`cd /x; SB=~/.pi/dist/server/cli.mjs; node $SB ${run}`), undefined);
+	assert.equal(heavyOf(`SB="$HOME/dist/server/cli.mjs"; node "${'${SB}'}" ${run}`), undefined);
+	assert.equal(heavyOf(`node $SB ${run}`)?.class, "test", "a variable of unknown content is no turn run");
+	assert.equal(heavyOf(`SB=/x/other.mjs; node $SB ${run}`)?.class, "test");
+	assert.equal(heavyOf(`SB=/x/cli.mjs; node $SB ${run}; node --test tests/b.test.ts`)?.class, "test", "what runs beside it still needs a slot");
 });

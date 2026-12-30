@@ -42,6 +42,9 @@ export function excluded(it: Item): string | undefined {
 	return undefined;
 }
 
+/** A wait about work that has its ticket (its words name one, such as APP-12) needs no second one while it is parked. */
+export const namesTicket = (it: Item) => /\b[A-Z][A-Z0-9]*-\d+\b/.test(`${it.task.subject} ${it.task.description ?? ""}`);
+
 const DAY = 24 * 60 * 60_000;
 /** D7 uses the queue clock. A long park itself qualifies before that clock starts, only with a binding. */
 export function promotionDue(it: Item, now: number, bound: boolean) {
@@ -49,7 +52,7 @@ export function promotionDue(it: Item, now: number, bound: boolean) {
 	const aged = now - queueAt(it) >= DAY;
 	if (!bound) return aged ? "unbound" : undefined;
 	if (it.promotion?.boss) return "the boss requested it";
-	if (longPark(it, now)) return 'parked for at least 24 hours';
+	if (longPark(it, now) && !namesTicket(it)) return 'parked for at least 24 hours';
 	if (it.promotion?.returned) return "work returned after import or close-out";
 	if (it.promotion?.car) return "car slip";
 	if (it.away && it.device?.worker) return "pushed with a worker";

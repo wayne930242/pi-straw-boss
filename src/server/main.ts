@@ -1,25 +1,36 @@
+import { cardWaits } from "./waitlist.ts";
+import { pastWriter } from '../past/store.ts';
 import { phrase } from "./phrase.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { allyLabel } from "../boardauto.ts";
-import { herdrApi, herdrCall, herdrRun, panes, socketRun, workspaces } from "../herdr.ts";
+import { panes, workspaces } from "../herdr.ts";
 import { inside } from "../link/routing.ts";
-import { type HeadlessDeps, headlessConfig, serverWorld } from "./headless.ts";
+import { type HeadlessDeps, headlessConfig } from "./headless.ts";
 import { createHeadlessKit, type IntercomLike } from "./kit.ts";
-import { herdrEvents, herdrWatch, type HerdrWatch } from "../server-watch.ts";
+import type { HerdrWatch } from "../server-watch.ts";
 import { alive as pidAlive, type Run } from "../remote.ts";
-import { rememberStart, startedLater, startOf as processStartOf } from "../startof.ts";
+import { birthsFor, rememberStart, sameNow, startedLater, startOf as processStartOf } from "../startof.ts";
 import { AclError, applyAcl, awaitAclMarker } from "./acl.ts";
 import { createGuiLink, elsewhereLink, type GuiLink, inProcessLink, NO_LINK } from "../link/guiport.ts";
 import { herdrListens, intercomOf, RESTART_EVERY_MS, runsAs, serverEnv } from "./client.ts";
 import { serverAttention } from "./attention.ts";
 import { createAllows } from "./allows.ts";
+import {readCaps} from '../capacity.ts';
+import {reportChildren} from './gives.ts';
+import {handleOf} from './unitstop.ts';
+import {reportCloseRefusal} from '../pool/give.ts';
+import {devicePool} from '../pool/store.ts';
+import {boxLook,pickupOn} from './boxlook.ts';
+import { dismissReport } from './boxnight.ts';
+import { boxSampler } from './boxreports.ts';
 import { tellVia } from "./boardpanel.ts";
 import { allyPort } from "./allyport.ts";
 import { placeOf, poolSink } from "./poolwire.ts";
 import { createPoolBox, NoTowerYet } from "./poolbox.ts";
 import { createAsks } from "./asks.ts";
 import { startSign } from "./linesign.ts";
+import { placeWords, queuedIn, readQueues } from "../queued.ts";
 import { startLines } from "./linewatch.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
@@ -41,10 +52,13 @@ import { operateWire, type OperateWire } from "./operatewire.ts";
 import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
 import { answerForPeer, ownerAnswer, type OwnerOps, ownerReply } from "./ownerops.ts";
+import { ruleReply } from "./ruleops.ts";
 import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
+import { lineageHead } from "../pool/lineage.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
 import { socketProcessReader } from "../terminal/herdr-processes.ts";
+import { createMover, moveNotice } from "./movehost.ts";
 import { reloadReply, startReloads } from "./reloadwire.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 import { type StartWatches, startWatches, type WatchRoutes, watchReply } from "./watchesops.ts";
@@ -67,10 +81,13 @@ import { createTowers } from "./towers.ts";
 import type { Towers, TowersOptions } from "./towertypes.ts";
 import { headCommand, markWaitAnswered } from "./headcmds.ts";
 import { requesterFrom } from "../autostate.ts";
+import { rotations } from "../rotationmarks.ts";
 import { createAutoMode } from "./automode.ts";
 import { deviceTicks } from "./autosleep.ts";
 import { createAutoFollower } from "./autofollow.ts";
 import { autoPanel, autoReply } from "./autoops.ts";
+import { type AutoRound, roundReply } from "./autoround.ts";
+import { startRound } from "./roundwire.ts";
 import { createBackstop } from "./autoback.ts";
 import { headSeam } from "./headnet.ts";
 import { towerPanel } from "./towerpanel.ts";
@@ -111,6 +128,8 @@ export interface ServerOptions {
 	sleep?: (ms: number) => Promise<void>;
 	alive?: (pid: number) => boolean;
 	startOf?: (pid: number) => string | undefined;
+	/** The birth of a process (procs/birth.ts); not read by default when a test replaces `startOf`. */
+	birthOf?: (pid: number) => string | undefined;
 	/** This process's start time, as the record carries it. */
 	started?: () => Promise<string | undefined>;
 	/** Checks that tsx and pi-intercom are there and returns the way to the broker; throws a LoaderError. */
@@ -174,7 +193,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const now = o.now ?? Date.now, sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const platform = o.platform ?? process.platform, pid = o.pid ?? process.pid, version = o.version ?? VERSION;
 	// Liveness is judged the way requesters judge it: an injected check is for tests, and a server never takes a record of another pid for a live one by default.
-	const touchMs = o.touchMs ?? TOUCH_MS, alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf;
+	const touchMs = o.touchMs ?? TOUCH_MS, alive = o.alive ?? pidAlive, startOf = o.startOf ?? processStartOf, birthOf = birthsFor(o);
 	const log = createLog(fileOf(slot, "log"), { now });
 	// What the server spends its time on (costmeter.ts, S7): its timers and control requests, one `server-cost` line every 10 minutes.
 	const lag = loopLag(), meter = createCostMeter({ now, log: (event, facts) => log.line(event, facts), ...(lag ? { lag: lag.read } : {}) });
@@ -213,12 +232,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let link: LinkService | undefined, linkFirst: Promise<void> | undefined;
 	let procs: ReturnType<typeof startProcs> | undefined; // the owner registry (procsops.ts), assigned before the first request is taken
 	// Auto mode (docs/specs/2026-11-09-auto-mode.md): the primary server alone writes `auto.json` at the state root, so every Herdr slot of this computer reads one file; the head's notices go through the tower service once it exists.
-	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, sleepTicks: platform === "darwin" && !o.now ? deviceTicks : undefined, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
+	const auto = slot.primary ? createAutoMode({ dir: slot.stateDir, now, sleepTicks: platform === "darwin" && !o.now ? deviceTicks : undefined, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), offAgain: () => round?.end("off"), night: (...period) => round?.morning(...period), watch: reportWatch(slot, now, () => towers), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } }) : undefined;
 	// A secondary slot follows the primary's files and forwards its asks (autofollow.ts, AMC-F002).
 	const follower = slot.primary ? undefined : createAutoFollower({ dir: slot.stateDir, primary: { ...slot, primary: true, dir: slot.stateDir }, log: (event, facts) => log.line(event, facts), showParked: () => towers?.showParked(), tellHead: (text) => { const workspace = towers?.head.status()?.workspace; if (workspace) towers!.runs.notice(workspace, text, `auto:${now()}`); } });
 	// An unattended device has no boss at it (autoops.ts): the link holder says which this computer is.
 	const unattended = () => Boolean(link?.holder) && !link!.attended();
-	let reloads: ReloadPasses | undefined, dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined, looked: ReturnType<NonNullable<OwnerOps["look"]>>; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
+	let reloads: ReloadPasses | undefined, dog: WatchRoutes | undefined, threads: ReturnType<typeof startThreads> | undefined, cars: Cars | undefined, waitsHub: WaitsHub | undefined, bossAsks: AskOps | undefined, round: AutoRound | undefined, looked: ReturnType<NonNullable<OwnerOps["look"]>>; // the watch routes (watchesops.ts), assigned with the GUI host; the book of cars and the notice sender (carops.ts), and the wait router (linkwaitsops.ts), assigned before the first request is taken
 	const ownerOps: OwnerOps = { stateDir: slot.stateDir, now, book: () => cars?.book, look: () => looked, point: (ticket, scope) => link?.holder?.ownerPoint(ticket, scope) }; // the owner lookup's sources (ownerops.ts), built before the socket takes requests (review R-F002)
 	// The Allows the dialog hub gave (a gate or an approval closed with a yes) and the asks the towers made for their mains: both are held for the tower service (B6).
 	const allows = createAllows({ now }), asks = createAsks(slot, now);
@@ -239,24 +258,24 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 
 	// One server per slot: a record whose process runs and answers is the server. (A requester holds server.lock, so this is a guard against a start that no one asked for.)
 	const prior = readRecord(slot);
-	if (prior && prior.pid !== pid && prior.socket && runsAs({ alive, startOf }, prior) && (await helloOf(prior.socket, prior.secret, 1000))) {
+	if (prior && prior.pid !== pid && prior.socket && runsAs({ alive, startOf, birthOf }, prior) && (await helloOf(prior.socket, prior.secret, 1000))) {
 		log.line("already-running", { pid: prior.pid });
 		markReady(true);
 		finish(0);
 		return handle;
 	}
 
-	// Another server's record is left alone only on positive evidence that it is a server: its hello answers, or its start time is known and is the one the record names. A process that merely
+	// Another server's record is left alone only on positive evidence that it is a server: its hello answers, or its start is known and is the one the record names. A process that merely
 	// runs under the recorded pid is not enough (a pid a crashed server left is reused by an unrelated process, and `startOf` cannot tell on Windows until a background read is in).
 	const changed = (found: ServerRecord) => found.pid !== prior?.pid || found.secret !== prior?.secret || found.socket !== prior?.socket;
-	const knownRunning = (found: ServerRecord) => alive(found.pid) && Boolean(found.started) && startOf(found.pid) === found.started;
+	const knownRunning = (found: ServerRecord) => alive(found.pid) && sameNow(found, { startOf, birthOf }) === true;
 	/**
 	 * The record, when it is another server's that is known to run (without a hello): its start time is known and equal to the record's (a live server whose hello was slow keeps its record, though
 	 * nothing about it changed), or the record was taken since the first look by a process that runs (its start time cannot be told yet, and its hello may not answer yet either).
 	 */
 	const rival = () => {
 		const found = readRecord(slot);
-		return found && found.pid !== pid && found.socket && (knownRunning(found) || (changed(found) && runsAs({ alive, startOf }, found))) ? found : undefined;
+		return found && found.pid !== pid && found.socket && (knownRunning(found) || (changed(found) && runsAs({ alive, startOf, birthOf }, found))) ? found : undefined;
 	};
 
 	// From the first moment the record says this server is starting, and its `since` moves every touchMs: the ACL call and the code load below take seconds on Windows, and a look
@@ -285,7 +304,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const loading = (async () => {
 		const began = now();
 		try {
-			return await (o.intercom ?? (() => loadIntercom({ env, root: o.root ?? packageRoot() })))();
+			return await (o.intercom ?? (() => loadIntercom({ env, stateDir: slot.stateDir, root: o.root ?? packageRoot() })))();
 		} finally {
 			trace("loader", began);
 		}
@@ -320,7 +339,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		pid, version, proto: PROTOCOL, herdr: slot.herdr, mode, desk, intercom: intercomOf(env, platform),
 		// What the new server keeps from the one before it: the GUI's port and whether it was stopped on purpose, and the last error. The GUI's token comes from gui-secrets.json, not from this record: the new listener keeps it when it binds the stored ports and draws a new one when it does not (guihost.ts writes the token to both records before `restarting` is cleared).
 		...(prior?.gui ? { gui: prior.gui } : {}), ...(prior?.lastError ? { lastError: prior.lastError } : {}), ...(prior?.lastRestart ? { lastRestart: prior.lastRestart } : {}),
-		...(aclStarted ? { started: aclStarted } : {}), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
+		...(aclStarted ? { started: aclStarted } : {}), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
 	};
 	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined;
 	const at = () => new Date(now()).toISOString();
@@ -406,12 +425,14 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	};
 
 	let control: Awaited<ReturnType<typeof listenControl>> | undefined;
+	let mover: ReturnType<typeof createMover> | undefined;
 	// One restart a minute for an agent (a session's `boss_server`, a run's), decided here and not only by the requester under the lock: the record's last restart that counts, or one a run asked for just now.
 	let restartAskedAt: number | undefined;
 	const restartTooSoon = (): string | undefined => {
 		const last = Math.max(restartAskedAt ?? 0, Date.parse(readRecord(slot)?.lastRestart?.at ?? "") || 0);
 		return last && now() - last < RESTART_EVERY_MS ? `The sb server was restarted ${Math.round((now() - last) / 1000)} s ago; restarts are taken once a minute at most.` : undefined;
 	};
+	const past = slot.primary ? pastWriter(slot.stateDir, why => recordError('past', why)) : undefined;
 	const handleRequest = async (request: Request): Promise<Reply> => {
 		// A request that carries a run token is a run's: the token must be one the server issued, and the request is held to the run's kind (rungate.ts). One without a token is a session's or a shell's.
 		let run: RunInfo | undefined;
@@ -430,6 +451,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		// A restart drains its headless runs (decision F-5, runs.ts `drain`): while it does, a live run's own requests are still taken, so it can finish its turn and say it is idle; nothing new starts meanwhile.
 		const draining = phase === "restarting" && run !== undefined && towers?.runs.isHeadless(run.id) === true && ownToken(request.cmd);
 		if ((phase === "restarting" && !draining) || (phase === "stopping" && request.cmd !== "run-poll")) return { ok: false, error: "restarting" };
+		if (request.cmd === "core-move") return mover && phase === "ready" ? mover.move(request.target) : { ok: false, error: "offline" };
 		if (request.cmd === "link") {
 			// A request of a session to the link holder (service.ts): the answer is the holder's own, in `answer`; `ok` is only whether the server took the request. Only the primary server holds the link.
 			// A run's requests go out as its workspace's tower, whatever it says it is.
@@ -478,11 +500,14 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			updateRecord(slot, (r) => (r.pid === pid ? { ...r, restarting: { began: when, since: when, reason, by: who }, ...(request.counts === false ? {} : { lastRestart: { at: when, reason, by: who } }) } : undefined));
 			return leaveAfterReply("restarting", mode === "serve" ? SERVE_RESTART_CODE : 0);
 		}
+		const saved = past?.reply(request); if (saved) return saved;
 		const followed = follower?.reply(request); if (followed) return followed;
-		const autoAnswer = autoReply(auto, request, unattended); if (autoAnswer) return autoAnswer;
+		if (auto && !round && request.cmd === "auto-check") return { ok: false, error: "the server is still starting" }; // a reply without the night would end the session's asking
+		const autoAnswer = autoReply(auto, request, unattended, round) ?? roundReply(round, request, slot.primary); if (autoAnswer) return round && request.cmd === "auto-check" ? round.withNight(autoAnswer as Reply, request) : autoAnswer;
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
-		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
+		const ruled = ruleReply({ slot, now }, request); if (ruled) return ruled; // the boss's rules (ruleops.ts)
+		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => (cars?.book.unread === undefined ? cars?.book.slips() : undefined), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
 		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
 		if (tower) return tower;
@@ -522,7 +547,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if (request.answers !== undefined && !answers) return Promise.resolve({ ok: false, error: "answers names a wait: W and its number" });
 				const refusal = request.cmd === "head-event" ? notAnAnswer(answers, text(request.text, 16_384)) : undefined;
 				if (refusal) return Promise.resolve(refusal);
-				return answer((t) => headCommand(t, request.cmd, text(request.text, 16_384), { ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}), ...(answers ? { answers } : {}), ...(text(request.id, 64) ? { id: text(request.id, 64)! } : {}) }));
+				return answer((t) => headCommand(t, request.cmd, text(request.text, 16_384), { asker: text(request.asker, 128), ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}), ...(answers ? { answers } : {}), ...(text(request.id, 64) ? { id: text(request.id, 64)! } : {}) }));
 			}
 			case "close-tower":
 				return workspace ? answer((t) => t.close(workspace)) : Promise.resolve({ ok: false, error: "close-tower needs a workspace" });
@@ -567,7 +592,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if (request.answers !== undefined && !answers) return Promise.resolve({ ok: false, error: "answers names a wait: W and its number" });
 				const refusal = notAnAnswer(answers, body);
 				if (refusal) return Promise.resolve(refusal);
-				return workspace && body ? answer(async (t) => ({ queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
+				return workspace && body ? answer(async (t) => ({ queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers, body, undefined, text(request.asker, 128)) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
 			}
 			// The tower prompt in the standing pane (towerprompt/, standing.ts): it polls for the state it shows and for the order to leave, says Ctrl+D, and says it is gone. It starts nothing and holds no run token;
 			// its requests are a session's or a shell's, as the CLI's, and a server that is still loading tells it to wait.
@@ -582,7 +607,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			// `via: "ask"` is the press of a dialog sb drew for an agent's `boss_wait_ask` (waitask.ts); the GUI's door is its own route's, never a client's word (`doorOf`).
 			case "tower-memory": return workspace && typeof request.json === "object" && request.json !== null ? answer(async (t) => ({ ...(await t.memory(workspace, request.json as Record<string, unknown>, doorOf(request.via))) })) : Promise.resolve({ ok: false, error: "tower-memory needs a workspace and a request" });
 			// The boss's open wait cards, every tower's and the head's or one's (waitlist.ts): `/boss wait` and the tower prompt's picker. A run's token never gets here (rungate.ts).
-			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own)) }));
+			case "boss-waits": return answer(async (t) => ({ ...t.waitList(workspace, text(request.own), request.history === true) }));
 			case "lead-open": return answer(async t => {
 				const owner = await cars?.book.sessionOf(request.secret);
 				if (typeof owner === "string") throw new Error(owner);
@@ -623,7 +648,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// The check of the prior record at the top was one look, long ago on a cold start: a server that has taken the record since keeps it, and this one, which listens at an endpoint of its
 	// own on Windows (a pipe with a random name), is not a second server for the slot.
 	const found = readRecord(slot);
-	const taken = found && found.pid !== pid && found.socket && runsAs({ alive, startOf }, found) && (rival() !== undefined || (await helloOf(found.socket, found.secret, 1000))?.pid === found.pid) ? found : undefined;
+	const taken = found && found.pid !== pid && found.socket && runsAs({ alive, startOf, birthOf }, found) && (rival() !== undefined || (await helloOf(found.socket, found.secret, 1000))?.pid === found.pid) ? found : undefined;
 	if (taken) {
 		await control.close();
 		return abort("start", `the sb server of pid ${taken.pid} runs and holds this slot's record`);
@@ -651,7 +676,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			if (phase === "starting") return writeOwn();
 			if (current?.pid === pid && current.secret === secret && current.socket === endpoint) return;
 			// Another server that runs wrote it (a takeover is under way): not ours to fight over.
-			if (current && current.pid !== pid && runsAs({ alive, startOf }, current)) return;
+			if (current && current.pid !== pid && runsAs({ alive, startOf, birthOf }, current)) return;
 			log.line("record-restored");
 			writeOwn();
 		} catch (error) {
@@ -662,22 +687,21 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	stops.push(() => lag?.stop());
 
 	// Herdr: a new server taking over the socket is noticed (B4 finds the tower tabs again then); a detached server leaves 60 s after its Herdr is gone.
-	const herdrCfg = { ...o.herdr, call: o.herdr?.call ?? herdrCall(slot.herdr), api: o.herdr?.api ?? herdrApi(slot.herdr), watch: o.herdr?.watch ?? o.watch ?? herdrWatch(slot.herdr), events: o.herdr?.events ?? herdrEvents(slot.herdr), stateDir: slot.stateDir };
 	const kitEnv = { ...env, PI_INTERCOM_SESSION_ID: serverId(slot) };
-	const cfg = headlessConfig({ ...herdrCfg, run: o.herdr?.run ?? socketRun(herdrRun, herdrCfg.call, undefined), world: serverWorld(o.herdr ?? {}, herdrCfg.call) }, kitEnv);
+	const cfg = headlessConfig({ ...o.herdr, watch: o.herdr?.watch ?? o.watch, stateDir: slot.stateDir }, kitEnv, slot.herdr);
 	// SAFETY: the kit hands a client to the modules that run the net; it is attached at the first connection, before any of them is built (the link holder is built right after it).
 	const kit = createHeadlessKit({ client: OFFLINE, env: kitEnv, cfg, log: () => {} });
 	const gui = o.gui === false ? {} : o.gui ?? {};
 	// A state file that cannot be read or written is reported and the server goes on: refusals follow the file, and nothing is cancelled without the server's own record (§1).
 	const autoSafely = (work: () => void) => { try { work(); } catch (error) { recordError("auto", (error as Error).message); } };
 	autoSafely(() => auto?.start());
-	timers.push(setInterval(() => meter.run("auto-tick", () => autoSafely(() => (auto ?? follower)?.tick())), 2000));
+	timers.push(setInterval(() => meter.run("auto-tick", () => (autoSafely(() => (auto ?? follower)?.tick()), autoSafely(() => round?.tick()))), 2000));
 	let lines: ReturnType<typeof startLines> | undefined;
 	guiHost = createGuiHost({
-		meter,
+		meter, reloads: () => reloads,
 		...(auto ? { auto: autoPanel(auto, unattended) } : {}),
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
-		slot, kit, log, pid, version, started: () => own.started, runs: (record) => runsAs({ alive, startOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
+		slot, kit, log, pid, version, started: () => own.started, birthOf, runs: (record) => runsAs({ alive, startOf, birthOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
 		sessions: async () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),
 		// The board panel's tell (boardpanel.ts): one intercom message from the server; its Clear, the one user, went in todo pool B3, and the header kind stays for an older reader.
 		tell: tellVia(() => client, serverId(slot)),
@@ -687,7 +711,8 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		restart: gui.restart ?? ((reason) => spawnRestart(cliBeside(), reason, "the GUI", serverEnv(env), slot.dir, undefined, true)),
 		failed: (code, text) => recordError(code, text), tailscale: gui.tailscale, bundle: gui.bundle, bindWaitMs: gui.bindWaitMs, ...(gui.lan ? { lan: gui.lan } : {}), ...(gui.trainyard ? { trainyard: gui.trainyard } : {}),
 		// The page's tower units: the service's state and queue in the net, the composer as a boss event, and the notices' buttons (towers is built below, after the GUI host, and may be absent).
-		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, ...(slot.primary ? { lines: () => lines } : {}),
+		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, watches: () => dog?.watches,
+		waking: () => new Set([...asks.waking(), ...(waitsHub?.router.waking() ?? []), ...(waitsHub?.jobs.waking() ?? [])]), ...(slot.primary ? { lines: () => lines } : {}),
 		...(slot.primary ? { operateHost: makeOperateHost } : {}),
 	});
 	// The tower service (behind `towerRuns.enabled`): it stands in for each workspace's tower, and finds the tabs again when a new Herdr server takes over.
@@ -715,6 +740,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			restartAskedAt = now();
 			log.line("restart-asked", { by, reason });
 			const done = await (gui?.restart ?? ((why: string) => spawnRestart(cliBeside(), why, by, serverEnv(env), slot.dir)))(reason);
+			if (done.status >= 400) restartAskedAt = undefined;
 			if (done.status >= 400) throw new Error(`The restart did not start (${JSON.stringify(done.body)})`);
 		},
 	};
@@ -726,13 +752,15 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		return read;
 	};
 	dog = startWatches({ net: guiHost.watchNet(), now, slot, holder: () => link?.holder, send: async (to, text, facts) => Boolean(await towers?.watchSend(to.workspace, to.session, text, facts).catch(() => false)), log: (event, facts) => log.line(event, facts), stops, ...(o.watches ? { over: o.watches } : {}),
-		ward: { run: cfg.run, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), loopsDir: join(homedir(), ".pi", "loops"), owner: async (secret) => (cars ? cars.book.sessionOf(secret) : "the server is still starting") } });
-	if (slot.primary) stops.push((reloads = startReloads({ priorVersion: prior?.version, dir: join(slot.stateDir, "reload"), stateDir: slot.stateDir, root: packageRoot(), version, now, log: (event, facts) => log.line(event, facts), read: () => guiHost!.watchNet().read(), lookup: (key) => guiHost!.watchNet().lookup(key), hub: () => guiHost!.dialogs().hub, world: () => cfg.world(), run: cfg.run })).stop); // the reload pass (reloadwire.ts, docs/specs/2026-12-09-command-center.md §5)
+		ward: { run: cfg.run, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), loopsDir: join(homedir(), ".pi", "loops"), owner: async (secret) => (cars ? cars.book.sessionOf(secret) : "the server is still starting"), queued: (session) => ((p) => p && placeWords(p[0]!))(queuedIn(readQueues(slot.stateDir, now(), lines?.reading()?.map((r) => r.look)), [session])) } });
+	if (slot.primary) stops.push((reloads = startReloads({ acceptances: () => cars?.book.todoRead().lives.flatMap(l => l.notice?.todo?.acceptance ?? []) ?? [], priorVersion: prior?.version, dir: join(slot.stateDir, "reload"), stateDir: slot.stateDir, root: packageRoot(), version, now, log: (event, facts) => log.line(event, facts), read: () => guiHost!.watchNet().read(), lookup: (key) => guiHost!.watchNet().lookup(key), hub: () => guiHost!.dialogs().hub, world: () => cfg.world(), run: cfg.run, ...(o.herdr?.run && !o.herdr.call ? {} : { call: cfg.call }) })).stop); // the reload pass (reloadwire.ts, docs/specs/2026-12-09-command-center.md §5)
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
-	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), log: (event, facts) => log.line(event, facts) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
+	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), rotations: () => rotations(slot.stateDir), log: (event, facts) => log.line(event, facts), cardOpen: (card) => cardWaits(slot, card, now()) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
-	cars = startCars({ slot, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops });
-	waitsHub = startLinkWaits({ slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
+	if (auto) stops.push((round = startRound({ slot, now, log: (event, facts) => log.line(event, facts), auto, asks: () => bossAsks, unattended, run: cfg.run, watch: () => guiHost!.watchNet(), client: () => client, tellHead: (text, key) => ((workspace) => workspace !== undefined && towers!.runs.notice(workspace, text, key))(towers?.head.status()?.workspace) })).stop); // the round of questions before the boss rests (autoround.ts, docs/specs/2026-12-25-auto-alert.md), the primary server's as auto mode is
+	cars = startCars({ slot, head: () => towers?.head.status()?.workspace, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), birthOf, pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops,
+		tellTower: (text, key) => ((to) => to !== undefined && towers!.runs.notice(to, text, key))(towers?.head.status()?.workspace ?? towers?.status()[0]?.workspace) });
+	waitsHub = startLinkWaits({ slot, env, now, busyLines:()=>lines?.reading()?.filter(r=>r.look.holders.some(x=>x.entry)).map(r=>r.look.line)??[], log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, link: () => link, stops, asks, autoOn: () => auto?.view().on === true, client: () => client, serverId: serverId(slot), owners: () => procs, ...(o.waits !== undefined ? { tickMs: o.waits } : {}) });
 	// The resource lines (linewatch.ts, docs/specs/2026-12-23-baton.md): one look at the table on Herdr's 5 s tick below, whose reading the towers get too; the primary server's, as the lines are the computer's.
 	const listed = () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")));
 	lines = slot.primary ? startLines({ stateDir: slot.stateDir, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: listed, towers: () => towers, tell: tellVia(() => client, serverId(slot), "line_notice") }) : undefined;
@@ -753,14 +781,22 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	}, () => (log.line("herdr-lost", { at: Date.now() }), towers?.runs.herdrLost())));
 	// The stall watch (stallwatch.ts): a pi that froze is told to its workspace's tower from the registry's tick; it signals nothing.
 	const stall = startStall({ dir: slot.dir, stateDir: slot.stateDir, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, ...(o.stall ? { over: o.stall } : {}) });
-	const activity = createMainActivity(now), poolBox = createPoolBox({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), send: (team, device, m) => (link?.holder ? link.holder.sendPool(team, device, m) : Promise.reject(new Error("The link holder is not running"))), open: (w) => (towers ? towers.poolWorker(w) : Promise.reject(new NoTowerYet("the tower service is not running yet"))) }); // the box's side of the pool across devices (poolbox.ts)
+	let reportFacts:import('../capacity.ts').MainFacts[]=[];
+	const night=boxLook(slot,now,pickupOn,(event,facts)=>log.line(event,facts));
+	const stopResults=new Map<string,string>();
+	const sampleReports=boxSampler(slot,version,now,stopResults,id=>guiHost?.dialogs().hub.bridgeOf(id)?.sb?.pi,()=>towers?.runs.running()??0);
+	const reportOn=()=>{const device=link?.config().delegate?.device,holder=link?.holder,target=device&&holder?.resolveTeammate(device);return !!(device&&target&&target.ok&&unattended()&&link?.levelOf(device)==='dispatch'&&holder?.attendedOf(target.team,device)&&holder.capsFor(target.team,device).includes('report.v1'));};
+	const activity = createMainActivity(now), poolBox = createPoolBox({ unread: () => cars?.book.unread !== undefined, tellEnded:tellVia(()=>client,serverId(slot),'capacity_notice'), reports:(team,device)=>link?.holder?.deviceId&&link.holder.reportDelegate(team,device)?{box:link.holder.deviceId,facts:reportFacts,cwd:id=>looked?.scope?.get(id)?.cwd,allowed:(id,opener)=>waitsHub?.delegateHears(id,opener)===true,tell:tellVia(()=>client,serverId(slot),'capacity_notice')}:undefined,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), send: (team, device, m) => (link?.holder ? link.holder.sendPool(team, device, m) : Promise.reject(new Error("The link holder is not running"))), open: (w) => (towers ? towers.poolWorker(w) : Promise.reject(new NoTowerYet("the tower service is not running yet"))) }); // the box's side of the pool across devices (poolbox.ts)
 	// The capacity watch (capops.ts, docs/specs/2026-11-24-capacity.md): the device row once a minute and its flags told to the towers and the standing main; the primary server's, as the link holder is.
-	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ meter, cars, stateDir: slot.stateDir, activity: (facts, scope) => (activity.sample(facts), (looked = { at: now(), facts, scope })), monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, autoOn: () => auto?.view().on === true, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), expectFor: (tower, main) => { const ws = towers?.status().find((r) => r.id === tower)?.workspace; if (ws) addExpect(slot, ws, { to: main, name: main.slice(0, 8), at: now(), first: "dispatched work" }, now()); }, bookFor: (e) => { const row = towers?.status().find((r) => r.id === e.tower); if (row) addEntry(slot.dir, { kind: e.kind, workspace: row.workspace, label: row.label, at: now(), from: e.from, to: e.to, route: e.route, text: e.text }, now()); }, from: serverId(slot), place: () => (link?.holder ? placeOf({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, attended: () => link?.policyMode() === "attended" }) : undefined), box: poolBox }));
+	if (slot.primary) ((stop) => stop && stops.push(stop))(startCap({ meter, cars, stateDir: slot.stateDir, reportOn, activity: (facts, scope) => (reportFacts=facts, activity.sample(facts), (looked = { at: now(), facts, scope })), lines: () => lines?.reading(), monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), toDelegate: (...a) => waitsHub?.toDelegate(...a) ?? Promise.resolve("no link holder runs"), delegateHears: (...a) => waitsHub?.delegateHears(...a), watches: (id) => dog!.watches.facts(id), now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, unattended, autoOn: () => auto?.view().on === true, workerPoints: () => workerPointsOf(slot, towers?.status().map((r) => r.workspace) ?? [], now()), allies: () => link?.holder?.allySeen() ?? [], tellSession: tellVia(() => client, serverId(slot), "capacity_notice"), expectFor: (tower, main) => { const ws = towers?.status().find((r) => r.id === tower)?.workspace; if (ws) addExpect(slot, ws, { to: main, name: main.slice(0, 8), at: now(), first: "dispatched work" }, now()); }, bookFor: (e) => { const row = towers?.status().find((r) => r.id === e.tower); if (row) addEntry(slot.dir, { kind: e.kind, workspace: row.workspace, label: row.label, at: now(), from: e.from, to: e.to, route: e.route, text: e.text }, now()); }, from: serverId(slot), place: () => (link?.holder ? placeOf({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, attended: () => link?.policyMode() === "attended" }) : undefined), poolReady:woke=>unattended()||!link?.holder||(!woke&&link.holder.poolCaughtUp()), box: {tick:async (round, held) => {
+		await poolBox.tick(round, held);
+		if(unattended())await night(link?.holder,link?.config().delegate?.device,reportFacts,towers,(id,opener)=>waitsHub?.delegateHears(id,opener)===true,tellVia(()=>client,serverId(slot),'capacity_notice'));
+	}} }));
 	// The auto watch (autowatch.ts): while auto mode is on, the head tower is woken about every 15 minutes with what the server's own state shows of each workspace; the primary server's, as auto mode is.
-	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
+	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, lines: () => lines?.reading(), slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, attended: () => !unattended(), ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
 	// A test supplying only its own run must never reach the real socket.
-	const readProcesses = o.herdr?.run && !o.herdr.call ? undefined : socketProcessReader(herdrCfg.call);
-	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
+	const readProcesses = o.herdr?.run && !o.herdr.call ? undefined : socketProcessReader(cfg.call);
+	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, heavyTell: { tell: async (to, text) => (await tellVia(() => client, serverId(slot), "capacity_notice")(to, text)) !== false, head: (session) => lineageHead(slot.stateDir, session) }, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));
 	const lineSign = startSign({ stateDir: slot.stateDir, env, now, run: cfg.run, world: () => cfg.world(), sessions: listed, unitPane: (key) => guiHost!.watchNet().lookup(key)?.pane });
@@ -809,7 +845,12 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		},
 		// The mains this controller may stop (unitstop.ts): its own, or the whole team's for an admin; only where the units are shared too. One reading of the broker and Herdr serves a pass (two seconds).
 		mains: (team, device) => mainsOf({ team, device }, { active: activity.get, box: link?.holder?.deviceId, share: link?.holder?.policyOf(team)?.share, admin: (tm, d) => link?.holder?.isAdmin(tm, d) ?? false, facts: towers && (() => (mainFacts = !mainFacts || now() - mainFacts.at > 2000 ? { at: now(), facts: towers!.mains() } : mainFacts).facts) }),
-		status: async (team, device, units, mains) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendUnitStatus(team, device, units, mains); },
+		reports:async (team,device)=>{
+			if(!reportOn()||!link?.holder?.deviceId||link.config().delegate?.device!==device||link.holder.policyOf(team)?.share!=='status'||!client?.isConnected())return;
+			const sessions=await client.listSessions(), monitors=new Set(guiHost?.dialogs().hub.monitors().map(m=>m.pane));
+			return sampleReports(link.holder.deviceId,device,reportFacts,sessions,f=>waitsHub?.delegateHears(f.session,f.openedFor)===true,tellVia(()=>client,serverId(slot),'capacity_notice'),monitors);
+		},
+		status: async (team, device, units, mains,reports) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendUnitStatus(team, device, units, mains,reports); },
 		notice: async (team, device, n) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendDialog(team, device, "notice", n); },
 		now, log: ({ event, ...rest }) => log.line(String(event), Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, typeof v === "number" || typeof v === "boolean" ? v : phrase(v, 200)]))),
 	}));
@@ -828,9 +869,24 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			onHolder: () => operateHost?.on(),
 			kit, stateDir: slot.stateDir, runsOn: () => readTowerRuns(slot.stateDir).enabled, version, pid, started: () => own.started,
 			notify: (text, level = "info") => log.line("link-notice", { level, text: phrase(text, 300) }), deps: o.link,
-			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => void tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
+			dialogAnswer: (a) => dialogsOut().answer(a), pool: poolSink({ attended:()=>link?.attended()===true,stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), holder: () => link?.holder, confirmed: (it) => void poolBox.confirmed(it), tell: (to, text) => tellVia(() => client, serverId(slot), "capacity_notice")(to, text) }), // the work pool across devices (poolwire.ts)
 			// A `unit-stop` that passed the holder's checks: the tower service decides which main and whose, and the revoker carries it out (unitstop.ts). Its presence puts `unit-stop` in this box's caps.
-			unitStop: (a) => (towers ? towers.unitStop(a) : Promise.reject(new Error("The tower service is not running"))),
+			unitStop: async a=>{
+				if(!['report-wrap','report-close'].includes(a.reason))return towers?towers.unitStop(a):Promise.reject(Error('The tower service is not running'));
+				const h=link?.holder,hub=guiHost?.dialogs().hub;
+				if(!hub||!h?.deviceId||!h.reportDelegate(a.team,a.from)||a.mode!=='quit')return;
+				const f=reportFacts.find(x=>x.role==='main'&&x.duty!=='worker'&&handleOf(h.deviceId!,x.session)===a.handle);
+				if(!f&&a.reason==='report-close'){dismissReport(slot.stateDir,a.from,a.handle);return;}
+				if(!f||!waitsHub?.delegateHears(f.session,f.openedFor))return;
+				const id=f.session,member=(await client?.listSessions())?.find(x=>x.id===id),all=await panes(cfg.run),pane=all.find(p=>p.pane_id===member?.herdrLocation?.paneId);
+				if(!pane||pane.tokens?.sb_role!=='main'||pane.tokens.sb_opened_by?.startsWith('link:')&&pane.tokens.sb_opened_by!==`link:${a.from}`)return;
+				const why=reportCloseRefusal({standing:pane.tokens.sb_duty==='standing'||f.duty==='standing',turn:!['idle','done'].includes(pane.agent_status??''),child:reportChildren(pane,all,now(),readCaps(join(slot.stateDir,'capacity'),now(),true).find(c=>c.session===id)?.runs),dialog:hub.answerable().some(x=>x.key===id),item:devicePool(slot.stateDir)?.some(x=>!!x.from?.give&&x.claim?.by===id),car:cars?.book.carHolders().has(id)});
+				if(why){stopResults.set(id,why);return;}
+				if(a.reason==='report-wrap'){
+					const sent=await tellVia(()=>client,serverId(slot),'capacity_notice')(id,'Your duty asks you to wrap up. Use boss_wrap when your work is clear.');stopResults.set(id,sent?'wrap requested':'wrap not delivered');return;
+				}
+				const result=await hub.close(id,false,true);stopResults.set(id,result?.accepted?'closing':`busy: ${result?.reason??'no reply'}`);
+			},
 			capAdjust: waitsHub!.capAdjust, jobs: waitsHub!.jobs.sink, owner: { answer: (ticket, project) => answerForPeer(ownerOps, ticket, project) }, // a box's worker cap moved by a teammate's standing main (capadjustops.ts), and the job wire (jobops.ts); their presence puts `cap.adjust` and `job.v1` in the caps
 			// The tower service takes part in the holder's work (B6): an ask answered by a `tower-reply` is the main's, messages for a tower identity the server runs wake an ally run, and a `forward` answer reaches its run.
 			tower: { asks: { take: (q) => ((t) => ((wait) => (t && wait ? { ...t, wait } : t))(t ? waitsHub?.router.answered(q.ask) : undefined))(asks.take(q)) }, waits: waitsHub!.holder, waitOps: (body, from) => waitsHub!.op(body, from), served: (identity) => towers?.allyWaiting(identity), confirmed: (to, dialogId, allow) => towers?.confirmed(dialogId, allow) ?? false, servedTowers: () => towers?.servedTowers() ?? [],
@@ -913,6 +969,14 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	// Ready: `restarting` goes, and the start-error of this attempt (and any before it) with it.
 	if (phase === "starting") {
 		phase = "ready";
+		if (past) { await past.drain(); timers.push(setInterval(past.drain, 60_000)); }
+		mover = createMover({ env, run: cfg.run, stateDir: slot.stateDir, slot: slot.hash, now, sleep, alive, sessions: listed,
+			log: (event, facts) => log.line(event, facts),
+			notice: moveNotice(slot, now, (ws, text, key) => towers?.runs.notice(ws, text, key) ?? false),
+			served: ws => !!towers?.identityOf(ws),
+			check: (session, movePid) => guiHost!.dialogs().hub.reload(session, { pass: "move", noteOnly: true, armed: false, movePid }) });
+		stops.push(mover.stop);
+		mover.start();
 		// The last error of the server before this one (kept so a restart changes nothing a page holds) is history once this one is ready; an error of this attempt stays.
 		const stale = own.lastError !== undefined && own.lastError === prior?.lastError;
 		if (stale) delete own.lastError;

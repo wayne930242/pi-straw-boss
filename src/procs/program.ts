@@ -20,18 +20,21 @@ export interface ProgramIo { cwd: string; env: NodeJS.ProcessEnv; platform?: Nod
 
 const SH = "/bin/sh"; // a literal absolute path: both run only where there are process groups
 const GATE = 'read -r go <&3 || exit 143; exec 3<&-; [ -e "$1" ] || { echo "$1 was not found" >&2; exit 127; }; exec "$@"'; // the sh of macOS says 126 for a file that is not there
-// The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start time> …`), and once the pipe closes with no `ended` it looks itself: `ps`,
+// The guard does in `sh` what family.ts does here, and says there why a group is the program's. It reads what the wrapper knew at its last look (`known <pid>@<start time> …`, on Linux
+// also `<pid>@<start tick>`, which decides where /proc tells it now: a corrected wall clock changes the start time text, procs/birth.ts), and once the pipe closes with no `ended` it looks itself: `ps`,
 // and `awk` for the walk, whose answer is `=<groups that run, inner ones first>|<all that is known>`. A table counts only when `ps` ended well (`end`) and the guard itself is in it: a part of one would read as processes that are gone. Without a table it goes by the
 // groups of its last good look that still answer, and before the first by the program's own group, only while the program is among what the wrapper knew. A look without a table never says that all is gone: the program may have ended while a group below it, which only a table shows, runs on. It signals neither number 1 or below nor its own group.
 const WALK = `
-NR == 1 { for (i = 1; i <= NF; i++) was[$i] = 1; next }
+function seen(p) { return (p in tick) && (p in ticked) ? ((p "@" tick[p]) in was) : (at[p] in was) }
+NR == 1 { for (i = 1; i <= NF; i++) { was[$i] = 1; if ($i ~ /^[0-9]+@[0-9]+$/) ticked[substr($i, 1, index($i, "@") - 1)] = 1 } next }
 NR == 2 { for (i = 1; i <= NF; i++) held[$i] = 1; next }
 $1 == "end" { whole = 1; next }
+whole { if (match($0, /[)] [^)]*$/) && split(substr($0, RSTART + 2), stat, " ") > 19 && stat[20] ~ /^[0-9]+$/) tick[$1] = stat[20]; next }
 { n++; pid[n] = $1; up[n] = $2; grp[n] = $3; dead[n] = $4 ~ /^Z/; id[n] = $1 "@" $5 "_" $6 "_" $7 "_" $8 "_" $9; at[$1] = id[n] }
 END {
 	if (!whole || !(me in at)) exit 1
-	for (p in at) if (at[p] in was) mine[p] = 1
-	for (g in held) if (!(g in at) || (at[g] in was)) ours[g] = 1
+	for (p in at) if (seen(p)) mine[p] = 1
+	for (g in held) if (!(g in at) || seen(g)) ours[g] = 1
 	do {
 		more = 0
 		for (i = 1; i <= n; i++) {
@@ -39,7 +42,7 @@ END {
 			if ((pid[i] in mine) && !(grp[i] in ours)) { ours[grp[i]] = 1; more = 1 }
 		}
 	} while (more)
-	for (i = 1; i <= n; i++) if (pid[i] in mine) { all = all " " id[i]; of[pid[i]] = grp[i]; if (!dead[i]) runs[grp[i]] = 1 }
+	for (i = 1; i <= n; i++) if (pid[i] in mine) { all = all " " id[i] ((pid[i] in tick) ? " " pid[i] "@" tick[pid[i]] : ""); of[pid[i]] = grp[i]; if (!dead[i]) runs[grp[i]] = 1 }
 	for (most = more = 1; more && most < 50; ) {
 		more = 0
 		for (i = 1; i <= n; i++) if ((pid[i] in mine) && (up[i] in of) && of[up[i]] != grp[i] && deep[grp[i]] < deep[of[up[i]]] + 1) { deep[grp[i]] = deep[of[up[i]]] + 1; if (deep[grp[i]] > most) most = deep[grp[i]]; more = 1 }
@@ -53,7 +56,7 @@ while read -r word rest; do [ "$word" = ended ] && exit 0; known=$rest; done
 proof=$known
 look() {
 	seen=
-	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart= && echo end; } | awk -v me=$$ "$walk")
+	[ -n "$proof" ] && seen=$({ printf '%s\n%s\n' "$known" "$groups"; ps -A -o pid=,ppid=,pgid=,stat=,lstart= && echo end; cat /proc/[0-9]*/stat; } | awk -v me=$$ "$walk")
 	case $seen in
 	=*) groups=\${seen%%|*} groups=\${groups#=} known=\${seen#*|} ;;
 	*)
@@ -100,8 +103,8 @@ export async function startProgram(program: readonly string[], io: ProgramIo): P
 /** The guard of a program: what the wrapper tells it, and the process it is. */
 export interface Guard { pid?: number; /** What of the program was seen, for the guard to know it by. */ tell(known: readonly Ref[]): void; /** Nothing of the program runs: the guard ends and signals nothing. */ ended(): void }
 /** Starts the guard of `program`, which leads a group of its own: when this process dies, it ends all the program started (SIGTERM, then SIGKILL after 4 s), and ends itself once that is gone. */
-export function guardProgram(program: { pid: number; started?: string }): Guard {
-	const word = (r: { pid: number; started?: string }) => (r.started ? `${r.pid}@${r.started.trim().replace(/\s+/g, "_")}` : ""); // as WALK writes it
+export function guardProgram(program: { pid: number; started?: string; birth?: string }): Guard {
+	const word = (r: { pid: number; started?: string; birth?: string }) => [r.started?.trim().replace(/\s+/g, "_"), r.birth?.slice(r.birth.lastIndexOf(":") + 1)].flatMap((x) => (x ? [`${r.pid}@${x}`] : [])).join(" "); // as WALK writes it
 	const guard = spawn(SH, ["-c", GUARD, "sh", String(program.pid), word(program), WALK], { cwd: "/", detached: true, stdio: ["pipe", "ignore", "ignore"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
 	guard.on("error", () => { /* no guard: the line still holds the turn until the program is gone */ });
 	guard.stdin.on("error", () => { /* it is gone */ });

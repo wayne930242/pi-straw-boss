@@ -31,12 +31,17 @@ If #4 is waiting for a reply and nothing is running, the board skips #4 and the 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-plan-board.png" width="57%" alt="A main's plan on the head page's work board: its open todos in steps by dependency, each with its state in words, its owner with a link and Focus, what it comes after, and what it waits on until when"> <img src="/pi-straw-boss/docs/img/gui-plan-session.png" width="41%" alt="The same plan in the session page's todo box, with the whole checklist folded under it"></p>
 
 Type into the session from its composer; a file pasted, dropped, or picked with **+** (20 MB at most) is stored in a private temp folder and its path goes into the message.
+Under the box is a row of command buttons: `/compact`, `/reload`, `/model`, `/new`, `/tree`, and **More**, which lists every command the session offers.
+Star a command in that list to keep it in the row; on a phone, the `/` button opens the list (in ADE, **More**, then **Other commands**).
+A button never touches the draft in the box, except for a command that may need words, which goes in front of it. It sends nothing while the terminal holds unsent text or an open menu.
 On a desktop, click into a unit's terminal and it takes your keyboard.
 Each message has a **Copy** button that copies the whole message (an agent's message as the markdown it wrote), also over plain http on your Wi-Fi, where the browser has no clipboard API; if even that is refused, the message is selected, the button says Selected, and you use the browser's own Copy.
 Text you select stays selected while new messages and tool results arrive: the log waits for you to let go before it follows its end or redraws that message.
 
 A review in chat or in a Markdown document can ask you to choose one item from each group or tick as many items as you like, including none.
 You can change your picks and add comments until you press **Send**; the answered review shows which items you chose.
+
+A main that rotates or hands over stays the same agent. Its page goes on to the new session by itself, and what you had typed moves along, unsent.
 
 ### Alerts
 A unit that waits on you raises an alert, and the alerts queue up.
@@ -104,7 +109,8 @@ The page reads in English or Traditional Chinese, following your browser, with a
 ## Situation board
 
 On the head tower's work board, the device tray shows its capacity in points, the work using those points, and the free slots. The barracks lists work ready to start. The board also marks mains paused on a quota or stale with open todos.
-A main that claimed a ticket and changed nothing on it for a day shows *claimed, not worked* with the number of days. Straw Boss asks that main once and takes no work back.
+A main that claimed a ticket and changed nothing on it for a day shows *no sign of work* with the number of days. Straw Boss asks that main which of its work it will do.
+Work it answers for shows *queued*, with what it waits for. Work with no answer and no change for another day goes back to the [work pool](/pi-straw-boss/docs/guide/work-pool/#work-that-comes-back).
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-board-capacity.png" width="49%" alt="Standard: device capacity, occupied slots, and ready work"> <img src="/pi-straw-boss/docs/img/gui-board-raven.png" width="49%" alt="Raven Keep: deployed bats, empty graves, and waiting bats at the gate"></p>
 
@@ -119,6 +125,9 @@ A main's unit card shows where its train cars stand, including which check a car
 **Lines**, in the strip above the map (behind **⋯** on a phone), shows who uses each shared machine or database now, for how long, who is next, and why somebody jumped the line. It also lists the computer's heavy jobs.
 Each agent's card says its own place, such as `box2: no. 2`.
 
+Work joins the line when it is ready, and the next one starts when the one before ends. Work of 3 minutes at most goes before longer work, and says so. Work that has waited 30 minutes, or that you or a tower put in its place, is not passed that way.
+A place kept for an agent whose command was stopped is listed last.
+
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-lines.png" width="80%" alt="The Lines view: the turn in use on box2, then the waiting entries with their order, forecast, and limit"></p>
 
 You can act on a line yourself:
@@ -128,6 +137,11 @@ You can act on a line yourself:
 - **Stop** ends a turn after you confirm. A command is stopped unfinished. An agent that works there by hand is told to stop, but sb does not end what it started there.
 
 The button shows a number only when a turn is over its limit and its agent does not answer. Open that agent, or stop its turn.
+
+**Booking a start.** For a time set from outside, such as a deployment window at 08:00, ask the agent to book it: it adds `--at 08:00` to `turn run` or `turn join`. A booking is for at most a day ahead.
+Before that time, nothing starts whose limit reaches into the booking. From that time on the booked work stands first, and a turn still running is not stopped.
+A second booking that overlaps the first is refused. The view shows the booked time.
+An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
 [Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
 
 ## Opening and closing
@@ -142,13 +156,14 @@ The same operations are typed commands too: `/boss open`, `/boss close`, `/boss 
 
 ## Views
 
-Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, or Storybook. The view is how **Dashboard**, the whole page, looks; Zen is the page's other mode (below).
+Each device picks its view on the settings page: Auto, Standard, Geek, Raven Keep, Storybook, or Quiet. **Dashboard**, the whole page, and **ADE** each keep their own; Zen has its own look (below).
 `/boss gui view <name>` sets the default for devices on Auto; no page, paired phones included, can change it.
 
 - **Standard** is the map above.
 - **Geek** is a terminal: black, monospace, high contrast, no motion, and each state also as a text tag such as `[WORK]`, `[WAIT?]`, or `[ERR!]`.
 - **Raven Keep** is a gothic skin of Standard: the same layout, its own icons, role names, and sounds. Each unit kind has its own Raven Keep icon.
 - **Storybook** is a cute, soothing picture-book skin of Standard with the same words (below).
+- **Quiet** is flat and still: greys on a dark ground, and one colour for what waits for you. ADE starts in it; there it has a few brush strokes, for the states, the agent you look at, a card that waits for your answer and the ring round the count. Each state has its own colour, and it is light or dark as your device's own appearance is.
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-geek.png" width="70%" alt="The Geek view of the map: black, monospace, high contrast, with each unit's state as a tag"></p>
 
@@ -161,13 +176,90 @@ Look beside the animal icons to read a unit’s state: pencil for work, envelope
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-storybook-day.png" width="49%" alt="The Storybook view by day: cream paper cards held by washi tape, hand-drawn outlines, plum text"> <img src="/pi-straw-boss/docs/img/gui-storybook-night.png" width="49%" alt="The Storybook view at night: grey-violet cards held by grey-green tape on a night-blue ground"></p>
 
+## ADE
+
+ADE is for a day of development: your agents in a list at the left, and one conversation beside it.
+Pick it with the switch at the start of the header. It has a view of its own, which starts as Quiet.
+
+- **Needs you** stays at the top of the list: agents waiting for your answer, then those an error stopped, then those that stopped with work left, the longest wait first. A row says what the agent asks, and for how long. With nobody, one line says so.
+- Below it are the projects and their agents, each with an icon and a word for its state. An agent at rest says why: it watches something, looks again at a set time, stands in a line, or waits for somebody. Subagents are folded under the agent that launched them. No row moves while your pointer is on the list.
+- A project's tower is the button at the right of the project's name, with the tower's state. Press it to read the tower's conversation; right-click it, or press and hold, for the tower's menu.
+- Press an agent to read its conversation; its state stands beside its name. A question is at the end of it, with the answers to choose from.
+- **Stopped** means that an agent has work it could go on with and nothing will wake it. Open its conversation: a card stands at the end. If it asked you something, answer below it; otherwise press **Ask it to go on**. **Got it** takes the agent out of **Needs you** until it next stops, in this browser only.
+- **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
+- Plain terminals, such as a dev server, are at the end of each project. You can watch them; you type in them on the computer itself. One where nothing runs has a cross: press it to close the terminal at once. **Close N idle** closes all such terminals of a project. A text typed there and not sent is lost. A terminal where something runs, also in the background, has no cross, and none is offered on Windows.
+- Right-click a row, press and hold it on a touch screen, or press the menu key (or Shift+F10) on it, for what you can do to it: open its conversation, terminal or details, copy its name, unfold it, or end it. Shift with a right click gives the browser's own menu.
+
+On a phone, what you press most is in a bar at the bottom:
+
+- **List** brings the list up from the bottom. The number on it counts who needs you.
+- **Terminal** opens the terminal fitted to the width, with two rows of keys and the rest under **More keys**. The same button, then named **Back to chat**, closes it.
+- **Details** shows the agent's facts.
+- **More** has the agent's commands, then **New agent**, **Rules and preferences**, **Toolbox**, the notices and **Settings**.
+
+Every panel comes up from that bar and leaves it free. Swipe down on its top edge, or on its content at the top, to close it. A panel that holds a question or a terminal step folds to one line under the header; tap the line to bring it back. A full-screen picture closes with the same swipe.
+
+While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
+
+### Rules and preferences
+
+When you tell an agent something like “open no new tickets for now”, sb notes it, and the other agents follow it too.
+Open **Rules** at the foot of the agent list (on a phone, **Rules and preferences** under **More**) to see everything noted. The number beside it counts the new ones.
+
+A rule holds for a while: until a day, until something is done, or until you lift it. A preference is what you always want.
+**Stops it** means that sb refuses the act and shows the agent your rule. **Reminder only** means that sb tells the agents, and no tool can stop them.
+
+Press an entry to read your own words, what you were answering, where it holds, and when an exception was used. Then:
+
+- **Lift** ends a rule, and **Delete** ends a preference. **Restore** brings either back.
+- **Change** edits the line the agents read, the projects, the exceptions and the end. Your own words stay as you said them.
+- **I never said this** takes back something an agent noted wrongly.
+- **Add one yourself** writes a new one. Tick what sb should stop, or nothing for a reminder.
+
+If sb can’t be reached, the rules still hold, and you can change them once it is back. If an entry changed elsewhere while you were editing it, the page asks which version you want.
+The button is missing when the sb server is too old to keep rules.
+
+### Toolbox
+
+Open **Toolbox** above **Settings** in the agent list (on a phone, under **More**) to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
+**Back to chat** takes you back to your draft.
+
+Under **Use in**, choose **All projects** for personal settings or pick a project to edit its settings file, which your team may share.
+To turn a skill in your personal folder on or off, switch to **All projects** first.
+On your computer, search for a package or paste its name to check the author and version before installing it.
+A paired phone can switch packages or skills on and off and update packages, but it can’t install new ones or open files in an editor.
+
+Under **Updates**, open a package to read the author’s notes; **Skip this version** leaves it out of **Update all** until a newer version appears.
+Under **Roles and models**, **Use the default** shows which model takes over if you remove the role’s own setting.
+The toolbox backs up settings before it changes them, and **Undo** reverses the change.
+Running sessions keep their old settings until they reload: **Switch now** reloads idle sessions right away and busy ones after their turn.
+
+By default, the toolbox uses built-in descriptions where available and the author’s words elsewhere.
+For short English and Traditional Chinese descriptions of other entries, set `toolbox.model` to `provider/model-id` in the sb state folder’s `config.json`.
+Opening the toolbox or checking updates on your computer can then send descriptions and excerpts, including potentially private rules, to that model’s provider and use its quota.
+Paired devices can read saved descriptions without calling the model.
+
+### What it loaded
+
+In ADE, open **Details** for a running agent and choose **See what it loaded**.
+Each row estimates how much of the model’s context window that part takes up, with the largest first.
+**Tools** counts tool definitions; tool results count under **Conversation**.
+Skills start with short descriptions; full skill text counts under **Conversation** when read.
+**Rule files** count in full.
+
+If a skill or package you don’t need takes up space, turn it off in **Toolbox**.
+If a rule file is large, review it and shorten it on your computer.
+
+The breakdown misses last-minute changes by extensions and text added by the model provider.
+Only this computer and the owner’s paired devices can see it, not teammates or devices connected through remote operation.
+
 ## Zen
 
 Zen is for the hours when you are answering the net rather than steering it.
-The switch at the start of the header picks the mode, **Dashboard** or **Zen**, and stays in the same place in both (on a phone it shows two icons: a grid and a circle).
+The switch at the start of the header picks the mode, **ADE**, **Dashboard** or **Zen**, and stays in the same place in all of them (on a phone it shows three icons).
 This device stays in Zen across reloads until you switch back; another open tab is never switched.
 Switching keeps what you were doing: the card with your unsent answer, the message to the head tower, the session beside you, and how far you had scrolled in Dashboard.
-**Dashboard** shows your own view again: Standard, Geek, Raven Keep, or Storybook. The settings page sets Zen aside while it is open.
+**Dashboard** shows your own view again: Standard, Geek, Raven Keep, Storybook, or Quiet. The settings page sets Zen aside while it is open.
 
 When something waits for you, Zen shows that one thing alone: no map.
 A card never takes the screen by itself: one quiet line says how many wait, and **Enter**, or a tap on the line, takes the next, blocking questions first.

@@ -52,12 +52,12 @@ function fakePi() {
 
 interface Rig { calls: Record<string, unknown>[]; asked: string[]; ticks: (() => void)[]; notes: string[]; pi: ReturnType<typeof fakePi>; env: Record<string, string>; load(): void; ctx(cwd?: string): object; tracked: Promise<unknown>[]; settle(): Promise<void> }
 /** One pi with the extension loaded; `server` answers the control socket (undefined: no server). */
-function rig(o: { env?: Record<string, string>; platform?: string; argv?: string[]; table?: object[]; cwds?: Record<number, string>; markers?: Record<number, string>; server?: (request: object) => object | undefined; git?: string | Error; workspaces?: object[] | Error; idle?: Record<string, number[] | Error>; pid?: number; terminal?: () => Promise<string | undefined> } = {}): Rig {
+function rig(o: { birth?: string; env?: Record<string, string>; platform?: string; argv?: string[]; table?: object[]; cwds?: Record<number, string>; markers?: Record<number, string>; server?: (request: object) => object | undefined; git?: string | Error; workspaces?: object[] | Error; idle?: Record<string, number[] | Error>; pid?: number; terminal?: () => Promise<string | undefined> } = {}): Rig {
 	const calls: Record<string, unknown>[] = [], asked: string[] = [], ticks: (() => void)[] = [], notes: string[] = [], tracked: Promise<unknown>[] = [];
 	const env = { ...(o.env ?? {}) };
 	const pi = fakePi();
 	const make = createHygiene({
-		env, platform: o.platform ?? "darwin", argv: o.argv ?? ["node", "pi"], pid: o.pid ?? 4100, now: () => NOW, startOf: () => "Tue Nov  3 21:00:00 2026",
+		env, platform: o.platform ?? "darwin", argv: o.argv ?? ["node", "pi"], pid: o.pid ?? 4100, now: () => NOW, startOf: () => "Tue Nov  3 21:00:00 2026", ...(o.birth ? { birthOf: () => o.birth } : {}),
 		call: async (request) => (calls.push(request), o.server?.(request)),
 		table: async () => (asked.push("table"), o.table ?? []),
 		cwds: async (pids) => new Map(pids.flatMap((pid) => (o.cwds?.[pid] ? [[pid, { path: o.cwds[pid] }]] : []))),
@@ -617,4 +617,12 @@ test("GR-F001: a here-string, arithmetic shift or unterminated heredoc hides no 
 	assert.deepEqual(removeTargets("echo $((1<<2))\ngit worktree remove wt", "/w"), rm);
 	assert.deepEqual(removeTargets("echo $((1<<2)); git worktree remove wt", "/w"), rm);
 	assert.deepEqual(removeTargets("cat <<EOF\ngit worktree remove wt", "/w"), rm, "no closing line: fail closed");
+});
+
+test("on Linux the hello carries the birth beside the start time", async () => {
+	const r = rig({ pid: 4200, birth: "b:1", env: { PI_SUBAGENT_ID: "w1" }, server: () => ({ ok: true, id: "w1-4200" }) });
+	r.load();
+	await r.pi.fire("session_start", { reason: "startup" }, r.ctx("/work/tree"));
+	await r.settle();
+	assert.deepEqual(r.calls.map((c) => [c.cmd, c.started, c.birth]), [["procs-hello", "Tue Nov  3 21:00:00 2026", "b:1"]]);
 });

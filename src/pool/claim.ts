@@ -5,16 +5,19 @@ import { ledgerList } from "../forkimport.ts";
 import type { Ask } from "../host.ts";
 import type { Kit } from "../state.ts";
 import { readTickets } from "../ticketindex.ts";
+import { claimNote, lookOf } from "../samework.ts";
 import { claimReservation, deviceRoom } from "../workercap.ts";
 import { boundRefusal, sourceFree } from "./bound.ts";
 import { importClaim } from "./claim-import.ts";
+import { holdsFor, lineageOf, sessionFile } from "./lineage.ts";
 import { rank } from "./rank.ts";
-import { claimBlock, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
-import { claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readItem, readItems, returnItem, storeOf } from "./store.ts";
+import { claimBlock, importCall, type Item, type Links, mayClaim, type PoolMain } from "./rule.ts";
+import { claimFile, claimItem, openPool, PoolBusy, poolEnabled, poolKey, poolLinks, readItem, readItems, returnItem, storeOf } from "./store.ts";
 import { receivedRefusal } from "./target.ts";
 import { startTicket } from "./ticket-start.ts";
-import { ticketTaken } from "./tickets.ts";
+import { ticketHolder, ticketTaken } from "./tickets.ts";
 import { timeBlocked } from "./timeblock.ts";
+import { poolMark } from "./waits.ts";
 
 interface ClaimSide {
 	cwd: string; key: string; project: string; id: string | undefined; ask: Ask | undefined;
@@ -42,9 +45,17 @@ async function openTickets({ guiDir, s }: Kit) {
 	return open;
 }
 
-function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) {
-	const now = cfg.now(), { key } = side, by = me();
-	const uids = new Set((ledgerList(s.branch())?.tasks ?? []).flatMap(t => typeof t.uid === "string" ? [t.uid] : []));
+async function plainClaim(kit: Kit, side: ClaimSide, it: Item) {
+	const { guiDir, pi, cfg, s, me } = kit;
+	const now = cfg.now(), { key } = side, by = me(), tasks = ledgerList(s.branch())?.tasks ?? [];
+	if (it.state === "claimed" && it.claim && holdsFor(guiDir, it.claim.by, by)) {
+		const { n, cars, imported } = it.claim, copy = tasks.find(t => t.status !== "deleted" && ((m) => m?.item === it.id && m.claim === n)(poolMark(t)));
+		// Its claim file is taken only by the session that claimed it, and once: an heir has the copy from the list it took over, which goes into an empty list.
+		const old = tasks.length ? undefined : lineageOf(guiDir, it.claim.by).at(-2), list = old && sessionFile(guiDir, old), give = `give it back with pool ${JSON.stringify({ action: "return", item: it.id, why: "…" })}, and claim it again once it is on offer`;
+		const get = it.claim.by === by && imported === undefined ? `import it with ${importCall(claimFile(guiDir, key, it.id, n))}` : list ? `import the list you took over with todo ${JSON.stringify({ action: "import", session: list })}` : give;
+		return { refusal: `you hold pool item ${it.id} already (claim ${n}): ${copy ? `go on with your todo #${copy.id}` : cars?.length ? `its work is in the car you sent, which ends it; if that car came back, ${give}` : get}` };
+	}
+	const uids = new Set(tasks.flatMap(t => typeof t.uid === "string" ? [t.uid] : []));
 	let got;
 	try { got = claimItem(guiDir, key, it.id, { by, now, uids, who: side.as(it) }); }
 	catch (e) { if (e instanceof PoolBusy) return { refusal: e.message }; throw e; }
@@ -54,7 +65,13 @@ function plainClaim({ guiDir, pi, cfg, s, me }: Kit, side: ClaimSide, it: Item) 
 		returnItem(guiDir, key, it.id, { n: got.n, now, why: "no room on the device", uncounted: true, release: true });
 		return { refusal: room };
 	}
-	return importClaim(pi.events, by, got.item.task.subject, { item: it.id, claim: got.n, path: got.file });
+	const { task } = got.item, done = await importClaim(pi.events, by, task.subject, { item: it.id, claim: got.n, path: got.file });
+	return withNote(kit, side.cwd, done, task);
+}
+/** The claim's answer, and what `task`, work somebody began, left on its branch. */
+async function withNote<T extends { text: string }>(kit: Kit, cwd: string, done: T, task?: Item["task"]): Promise<T> {
+	const note = task && await claimNote(lookOf(kit), task, cwd);
+	return note ? { ...done, text: `${done.text}\n${note}` } : done;
 }
 
 /** A named request has exactly one choice. Ticket ids are local to this checkout; only an actual dispatch can cross pools. */
@@ -105,7 +122,9 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 		const denied = allowed(it);
 		if (denied) { if (id !== undefined) reason = denied; continue; }
 		const ticket = it.source?.id ?? it.task.metadata?.ticket;
-		if (typeof ticket === "string" && /^[a-z0-9_#./-]+$/i.test(ticket) && ticketTaken(dir, key, ticket)) {
+		// Whoever holds the ticket takes the rest of its work too; a record of the ticket itself is claimed at its source, once.
+		const own = (id: string) => !it.source && ((holder) => holder !== undefined && holdsFor(dir, holder, session))(ticketHolder(dir, key, id));
+		if (typeof ticket === "string" && /^[a-z0-9_#./-]+$/i.test(ticket) && ticketTaken(dir, key, ticket) && !own(ticket)) {
 			if (id !== undefined) reason = `Ticket ${ticket} is already held on this computer.`;
 			continue;
 		}
@@ -127,7 +146,9 @@ export async function claimWork(kit: Kit, side: ClaimSide) {
 				return allowed(current) ?? checkTicket(current, source.id);
 			};
 			const result = await startTicket({ ...it, source }, { kit, session, key, cwd, ask: side.ask, attended: side.attended, recheck });
-			if (!("refusal" in result)) return result;
+			// The ticket's own record names no branch; what somebody gave back of its work does.
+			const left = () => items.filter((x) => x.state === "open" && x.task.metadata?.boundBranch && String(x.task.metadata.ticket).toLowerCase() === source.id.toLowerCase()).sort((a, b) => (b.last?.at ?? b.posted.at) - (a.last?.at ?? a.posted.at))[0]?.task;
+			if (!("refusal" in result)) return withNote(kit, cwd, result, left());
 			reason ??= result.refusal;
 			unsupported = !!result.unsupported;
 			if (result.unsupported === "session") side.responder.missing = true;

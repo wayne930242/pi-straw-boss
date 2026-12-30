@@ -42,8 +42,11 @@ async function load(p: Panel, answer?: { ok: boolean; status: number; body: Reco
 const change = async (p: Panel, body: Record<string, unknown>) => {
 	p.note = "";
 	p.edit = undefined;
+	const settled = body.op === "reopen" ? p.view?.entries.find((e) => e.id === body.id)?.settled : undefined;
 	// A proposal is answered by the shared action (asks.ts, the call Zen's card makes): a reject names its id alone (never reused), a confirm the rev read now.
 	const r = await (body.op === "confirm" || body.op === "reject" ? import("./asks.ts").then(({ proposalActions }) => proposalActions({ ws: p.ws, id: String(body.proposal), rev: () => p.view?.rev ?? 0 })[body.op as "confirm" | "reject"]()) : post(`${towerRoute(p.ws)}/memory`, { ...body, rev: p.view?.rev ?? 0 })).catch(() => undefined);
+	// The card is open again all the same; whoever wrote his words down has to hear it from him then.
+	if (settled && r?.ok && r.body.delivery !== "delivered" && r.body.delivery !== "queued") p.note = m.memory_reopen_unreached({ name: settled.name });
 	return load(p, r ?? { ok: false, status: 0, body: { reason: m.unreachable() } });
 };
 
@@ -60,6 +63,7 @@ function draw(p: Panel) {
 			return li;
 		}
 		li.append(h("span", { class: "tmem-text" }, e.text), h("small", null, memoryMeta(e)));
+		if (e.settled) li.append(button(m.memory_reopen(), () => void change(p, { op: "reopen", id: e.id })));
 		if (e.kind === "wait" && !ended) li.append(button(m.memory_resolve(), () => void change(p, { op: "resolve", id: e.id })));
 		li.append(button(m.memory_edit(), () => ((p.edit = e.id), draw(p))), button(m.memory_delete(), () => void change(p, { op: "delete", id: e.id })));
 		return li;

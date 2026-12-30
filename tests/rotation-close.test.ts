@@ -49,6 +49,95 @@ const closing = () => world.herdr.calls.some((c) => c[1] === "report-metadata" &
 const closed = (m: Agent) => m.stopped && world.herdr.calls.some((c) => c[0] === "pane" && c[1] === "close" && c[2] === "wA:p1");
 const auto = (on: boolean, rev: number) => writeFileSync(join(world.stateDir, AUTO_FILE), `${JSON.stringify(seal({ v: 1, rev, on, ...(on ? { since: "2026-11-26T00:00:00Z" } : {}), by: { via: "pi", name: "test" } }))}\n`);
 
+for (const mode of ['running', 'failed later', 'Esc', 'two before', 'two after', 'picture'] as const) test(`CH4-F002/F003: handover owes only settled failed requests: ${mode}`, async () => {
+	const { m, handoff, look } = await town();
+	const user = (id: string, content: unknown) => ({ type: 'message', id, message: { role: 'user', content } });
+	const bot = (stopReason: string) => ({ type: 'message', message: { role: 'assistant', stopReason } });
+	const mail = () => world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n');
+	const two = () => m.transcript.push(user('a', 'Header.  '), bot('error'), user('b', '  Also\nthe footer.'), bot('error'));
+	if (mode === 'two before') two();
+	if (mode === 'picture') m.transcript.push(user('image', [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }]), bot('error'));
+	if (mode === 'Esc') m.transcript.push(user('esc', 'Delete the branches.'), bot('aborted'));
+	if (mode === 'running' || mode === 'failed later') {
+		await m.fire('agent_start'); m.transcript.push(user('run', 'Merge then hand over.'), bot('toolUse'));
+	}
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	assert.doesNotMatch(mail(), /Merge then hand over|Delete the branches/);
+	if (mode === 'running' || mode === 'failed later') {
+		m.transcript.push(bot(mode === 'running' ? 'stop' : 'error')); await m.fire('agent_settled');
+	}
+	await tellOld(successorOf());
+	if (mode === 'two after') two();
+	await look(); await look();
+	if (mode === 'picture') {
+		assert.equal(closing(), false); assert.ok(m.notices.some(n => /no text|without text/.test(n.text))); return;
+	}
+	await until(() => m.stopped, 'retirement');
+	if (mode.startsWith('two')) {
+		assert.match(mail(), /Header\.  [\s\S]*  Also\nthe footer\./);
+		assert.equal(mail().match(/Header\.|the footer\./g)?.length, 2);
+	}
+	assert.equal(mail().split('Merge then hand over.').length, mode === 'failed later' ? 2 : 1);
+});
+
+for (const mode of ['Esc during retry', 'failed without a final message', 'picture then words', 'late picture then words']) test(`CH4-F003: ${mode}`, async () => {
+	const { m, handoff, look } = await town();
+	const words = 'Also the footer.';
+	const picture = () => m.transcript.push({ type: 'message', id: 'picture', message: { role: 'user', content: [{ type: 'image', data: 'AAAA' }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	const failed = async () => {
+		await m.fire('agent_start');
+		m.transcript.push({ type: 'message', id: 'words', message: { role: 'user', content: words } });
+		if (!mode.includes('without')) m.transcript.push({ type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+		if (mode.startsWith('Esc')) await m.fire('agent_start');
+		await m.fire('agent_settled', { aborted: mode.startsWith('Esc') });
+	};
+	if (mode === 'picture then words') picture();
+	if (!mode.startsWith('late')) await failed();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' }); await tellOld(successorOf());
+	if (mode.startsWith('late')) { picture(); await failed(); }
+	await look(); await look();
+	const delivered = world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n');
+	assert.equal(delivered.split(words).length, mode.startsWith('Esc') ? 1 : 2);
+	if (mode.includes('picture')) assert.equal(closing(), false);
+	else await until(() => m.stopped, 'answered or cancelled');
+});
+
+test('CH5-F004: a failed request finished in the turn that hands over is not passed on', async () => {
+	const { m, handoff, look } = await town();
+	const user = (id: string, content: string) => ({ type: 'message', id, message: { role: 'user', content } }), bot = (stopReason: string) => ({ type: 'message', message: { role: 'assistant', stopReason } });
+	m.transcript.push(user('a', 'Merge and deploy.'), bot('error'));
+	await m.fire('agent_start'); m.transcript.push(user('b', 'Go on, then hand over.'), bot('toolUse'));
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	m.transcript.push(bot('stop')); await m.fire('agent_settled'); await tellOld(successorOf());
+	await look(); await look(); await until(() => m.stopped, 'retirement');
+	assert.doesNotMatch(world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message).join('\n') + JSON.stringify(world.herdr.calls), /Merge and deploy/);
+});
+
+for (const when of ['before', 'after']) test(`CH3-F007: an unanswered message ${when} takeover goes to the successor verbatim once`, async () => {
+	const { m, handoff, look } = await town(), text = 'Wait!  Please fix\n  the footer too.  ';
+	const wrote = () => m.transcript.push({ type: 'message', message: { role: 'user', timestamp: Date.now(), content: [{ type: 'text', text }] } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	if (when === 'before') wrote();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' });
+	await tellOld(successorOf());
+	if (when === 'after') wrote();
+	await look(); await look(); await until(() => m.stopped, 'old main retires');
+	const mail = world.broker.delivered.filter(d => d.to === NEW.main).map(d => d.message);
+	assert.equal(mail.join('').split(text).length, 2); assert.ok(mail[when === 'before' ? 0 : 1]!.includes(text));
+});
+
+test('an uncertain receipt for a late message neither repeats his words nor lets the old main quit', async () => {
+	const { m, handoff, look } = await town();
+	await m.tool('boss_handover', { handoff, reason: 'rotate' }); await tellOld(successorOf());
+	m.transcript.push({ type: 'message', id: 'late', message: { role: 'user', content: 'Also fix the header.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	let attempts = 0;
+	world.broker.outbox = (from, r) => {
+		attempts++;
+		from.emit('intercom:outbox-result', { version: 1, requestId: r.requestId, status: 'failed', detail: 'Send timeout' });
+	};
+	await look(); await m.fire('session_start', { reason: 'reload' }); await look();
+	assert.equal(attempts, 1); assert.equal(closing(), false);
+});
+
 test("the successor's own send to the old main is its takeover: the idle old main closes itself and its pane, under auto mode too", async () => {
 	const { m, handoff, look } = await town();
 	auto(true, 1);
@@ -404,6 +493,8 @@ test("a running subagent holds the close; its result goes to the successor quote
 	await world.quiet();
 	const forwarded = world.broker.delivered.filter((d) => d.to === NEW.main);
 	assert.equal(forwarded.length, 1);
+	for(const text of ['first watch line','second watch line'])await m.fire('message_end',{message:{role:'custom',customType:'straw-boss-watch',content:text}});
+	await world.quiet();assert.deepEqual(world.broker.delivered.filter(d=>d.to===NEW.main&&d.message.includes('watch line')).map(d=>d.message.split('«').at(-1)),['first watch line»','second watch line»']);
 	assert.match(forwarded[0]!.message, /a subagent's result reached box watch \(session main-1\) after you took over its work, so it is yours\. The child's result as it came, its words and not the boss's:\n«kid1: MP-5666 car ready on agent\/mp-5666»/);
 	writeFileSync(join(art, "kid1.json"), JSON.stringify({ phase: "done" }));
 	world.herdr.panes = world.herdr.panes.filter((p) => p.pane_id !== "wA:p55");

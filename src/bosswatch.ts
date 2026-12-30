@@ -29,7 +29,7 @@ const span = (name: string, text: string | undefined): number | undefined => {
 	return ms;
 };
 
-export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask; control: Pick<Control, "register" | "onWatch">; openTower: Reach["openTower"]; remote(): boolean; owned?(request: Record<string, unknown>): Promise<Record<string, unknown>> }) {
+export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?: Ask; control: Pick<Control, "register" | "onWatch">; openTower: Reach["openTower"]; remote(): boolean; forward?(text: string): Promise<boolean>; owned?(request: Record<string, unknown>): Promise<Record<string, unknown>> }) {
 	const seen = new Set<string>();
 	d.control.onWatch(async (from, p) => {
 		const mine = (await workspaces(cfg.run)).find((w) => w.workspace_id === s.at.workspaceId);
@@ -37,6 +37,7 @@ export function createBossWatch({ pi, cfg, s, guiDir, me, role }: Kit, d: { ask?
 		if (typeof p.text !== "string") return false;
 		// A change the server sends again after a restart lost the answer carries the same id: taken, not shown twice.
 		if (typeof p.id === "string") { if (seen.has(p.id)) return true; seen.add(p.id); if (seen.size > 200) seen.delete(seen.values().next().value!); }
+		if (await d.forward?.(p.text.slice(0, 1000))) return true; // its successor's, whose work this is
 		steerKept(pi, { customType: WATCH_MESSAGE, content: p.text.slice(0, 1000), display: true, details: { key: p.key, state: p.state, ...(typeof p.id === "string" ? { id: p.id } : {}) } }, { triggerTurn: true, deliverAs: "followUp" });
 		return true;
 	});

@@ -69,6 +69,6 @@ export function createTower({ pi, cfg, s, guiDir, me, tell }: Kit, { membership,
 		presence.keepFresh();
 		await presence.publish();
 		// The dashboard lives exactly as long as this session holds the tower role.
-		if (s.hasUI) s.dashboard = startDashboard({ ui: s.ui!, watch: (refresh) => events(SCREEN_EVENTS, () => refresh()), collect: () => collect({ run, world, sessions: () => s.c.listSessions(), workspaceId: s.at.workspaceId, tabId: s.at.tabId, gui: () => liveUrl(guiDir, cfg.startRead) }) });
+		if (s.hasUI) s.dashboard = startDashboard({ ui: s.ui!, watch: (refresh) => events(SCREEN_EVENTS, () => refresh()), collect: () => collect({ run, world, sessions: () => s.c.listSessions(), workspaceId: s.at.workspaceId, tabId: s.at.tabId, stateDir: guiDir, gui: () => liveUrl(guiDir, cfg.startRead) }) });
 	};
 }

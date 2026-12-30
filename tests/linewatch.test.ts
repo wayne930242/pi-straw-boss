@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { clock } from "../src/capacity.ts";
 import { askYield, attach, drop, pause, resume, suggest } from "../src/lineops.ts";
 import { ANSWER_MS, KEEP_MS } from "../src/lines.ts";
 import { createLineWatch, type LiveSession } from "../src/server/linewatch.ts";
@@ -10,7 +11,7 @@ import { HOUR, LINE, MIN, taker, world } from "./line-world.ts";
 function server(over: { unreachable?: Set<string>; noTower?: { on: boolean }; telling?(to: string): void } = {}) {
 	const w = world(), said: string[] = [], tower: string[] = [], heads: string[] = [], live = new Map<string, LiveSession>();
 	const make = () => createLineWatch({
-		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), alive: (p) => !w.gone.has(p),
+		names: () => [LINE], open: () => w.line, now: w.wall.now, log: () => {}, cli: "node sb.mjs", sessions: async () => [...live.values()], head: (s) => (heads.push(s), w.heirs.get(s) ?? s), startOf: async (p) => w.startOf(p), birthOf: w.birthOf, alive: (p) => !w.gone.has(p),
 		tell: async (to, text) => (over.telling?.(to), over.unreachable?.has(to) ? false : (said.push(`${to}: ${text}`), true)),
 		tellTower: async (ws, text) => (over.noTower?.on ? false : (tower.push(`${ws}: ${text}`), true)),
 	});
@@ -413,4 +414,106 @@ test("a session that came back in another process, and the successor of one that
 	for (const s of [again, heir]) { await w.run(5000); s.start(); s.end(); }
 	await w.run(5000);
 	assert.match(w.take().at(-1)!, new RegExp(`^C2: sb: your turn on box2 is here: «third».*turn start ${third}`));
+});
+
+test("a booking: the session that waits for it hears why once, also across a restart; the booked one is woken at its time, and nobody is told of a wait over twice the forecast for the gap", async () => {
+	const w = server(), a = w.here("A"), duty = w.here("duty"), at = w.wall.now() + 40 * MIN, run = w.command("gate", { cap: 90 * MIN }).ticket.try().turn!;
+	const id = a.join("uat"), release = duty.join("release", { booked: at, after: { at }, cap: 65 * MIN });
+	await w.run(9 * MIN, [() => run.beat()]);
+	assert.deepEqual(w.take(), []);
+	await w.run(2 * MIN, [() => run.beat()]);
+	const [why, ...more] = w.take();
+	assert.deepEqual(more, []);
+	assert.match(why!, new RegExp(`^A: sb: «uat» \\(${id}\\) waits until «release» of duty \\(${release}\\) is done, which has booked box2 for `));
+	run.end("done", 11 * MIN);
+	w.restart();
+	await w.run(28 * MIN);
+	assert.deepEqual([w.take(), w.seen()], [[], ["uat", "unmet release"]], "the line stands free, and nobody is woken for it");
+	await w.run(2 * MIN);
+	assert.match(w.take().join("\n"), new RegExp(`^duty: sb: your turn on box2 is here: «release».*turn start ${release}`));
+	duty.start(release);
+	await w.run(30 * MIN);
+	duty.end("done", release);
+	await w.run(5000);
+	assert.match(w.take().join("\n"), /^A: sb: your turn on box2 is here: «uat»/);
+	assert.deepEqual(w.tower(), []);
+});
+
+test("the tower is woken once for an entry that one booking after the other keeps back, with the booking named, and once for a booking 5 minutes past its time; the hours asleep do not make one late (review F004)", async () => {
+	const w = server(), duty = w.here("duty"), start = w.wall.now(), long = taker(w.command("long", { cap: 2 * HOUR }).ticket), ids: string[] = [];
+	for (let i = 0; i < 4; i++) { const at = start + HOUR + i * 100 * MIN; ids.push(duty.join(`release ${i}`, { booked: at, after: { at }, cap: 90 * MIN })); }
+	await w.run(2 * HOUR, [long.look]);
+	const first = w.tower();
+	assert.deepEqual([first.length, w.entry(ids[0]!)!.misses], [0, undefined], "its forecast counted the bookings it knew");
+	duty.start(ids[0]);
+	for (let i = 4; i < 12; i++) { const at = start + HOUR + i * 100 * MIN; ids.push(duty.join(`release ${i}`, { booked: at, after: { at }, cap: 90 * MIN })); }
+	for (let i = 0; i < 12; i++) { const at = start + HOUR + (i + 1) * 100 * MIN; duty.end("done", ids[i]); while (w.wall.now() < at + MIN && i < 11) await w.run(30_000, [long.look], 30_000); if (i < 11) assert.ok(duty.start(ids[i + 1]), `${i + 1}`); }
+	const told = w.tower().filter((x) => x.includes("«long»"));
+	assert.equal(told.length, 1);
+	assert.match(told[0]!, /: Resource line box2: «long» \([0-9a-f]+\) of s-long \(session s-long\) has waited \d+ h[^,]*, over twice the forecast\. Now: [^.]*\. Kept back for a booking: «release \d+» \([0-9a-f]+\) of duty \(session duty\) at /);
+
+	const v = server(), at = v.wall.now() + HOUR, run = taker(v.command("run", { cap: 3 * HOUR }).ticket);
+	run.look();
+	run.got.turn!.starts({ pid: 7 });
+	const release = v.here("duty").join("release", { booked: at, after: { at } });
+	await v.run(20 * MIN, [run.look]);
+	v.wall.advance(20 * MIN);
+	await v.run(24 * MIN, [run.look]);
+	assert.deepEqual(v.tower(), []);
+	await v.run(2 * MIN, [run.look]);
+	assert.match(v.tower().join("\n"), new RegExp(`^w-duty: Resource line box2: «release» \\(${release}\\) of duty \\(session duty\\) has booked ${clock(at, v.wall.now())} and still waits\\. Now: «run»[^\n]*$`));
+	await v.run(HOUR, [run.look]);
+	assert.deepEqual(v.tower(), []);
+
+	const s = server(), then = s.wall.now() + HOUR, held = taker(s.command("run", { cap: 3 * HOUR }).ticket);
+	held.look();
+	held.got.turn!.starts({ pid: 7 });
+	s.here("duty").join("release", { booked: then, after: { at: then } });
+	await s.run(MIN, [held.look]);
+	s.wall.advance(5 * HOUR);
+	await s.run(4 * MIN, [held.look]);
+	assert.deepEqual(s.tower(), [], "slept over: 5 minutes from the wake");
+	await s.run(2 * MIN, [held.look]);
+	assert.equal(s.tower().length, 1);
+});
+
+test("a word that a running turn has for its session, that its cap comes near, goes out once", async () => {
+	const w = server(), run = w.command("gate").ticket.try().turn!;
+	run.starts({ pid: 1 });
+	assert.equal(run.say("«gate» reaches its cap in 5 min"), "ok");
+	await w.run(MIN, [() => run.beat()]);
+	assert.deepEqual(w.take(), ["s-gate: sb: «gate» reaches its cap in 5 min"]);
+	assert.equal(run.end("done", MIN), true);
+});
+
+test("a holder whose pi's start time text stepped with the clock keeps its turn while pi-intercom does not list it; a pid of another birth does not, and a birth that an older version copied to another pid says nothing", async () => {
+	for (const how of ["stepped", "reused", "copied"] as const) {
+		const w = server();
+		w.births.set(4000, "b:1");
+		const a = w.session("A", 4000), id = a.join("uat");
+		a.start();
+		if (how === "copied") w.change((t) => { const at = t.find(id)!; t.put({ ...at.entry, pid: 4001, started: "start" }, at.k); }); // `adopted` of 0.188.x keeps the fields that it does not know
+		else w.starts.set(4000, "stepped");
+		if (how === "reused") w.births.set(4000, "b:9");
+		w.births.set(4001, "b:2");
+		await w.run(MIN);
+		assert.equal(w.entry(id)!.left === undefined, how !== "reused", how);
+		assert.equal(w.entry(id)!.started, "start");
+	}
+});
+test("an entry that another pi has now carries that one's birth", async () => {
+	const w = server();
+	w.births.set(4000, "b:1");
+	const id = w.session("A", 4000).join("uat");
+	w.gone.add(4000);
+	w.live.set("A", { id: "A", pid: 4100 });
+	w.births.set(4100, "b:2");
+	await w.run(MIN);
+	assert.deepEqual([w.entry(id)!.pid, w.entry(id)!.born], [4100, "4100/b:2"]);
+	const other = w.session("A", 4200); // an older pi, which knows no birth
+	other.adopt();
+	assert.deepEqual([w.entry(id)!.pid, w.entry(id)!.born], [4200, undefined]);
+	w.births.set(4300, "b:3");
+	assert.equal(w.session("A", 4300).join("uat"), id);
+	assert.equal(w.entry(id)!.born, "4300/b:3");
 });

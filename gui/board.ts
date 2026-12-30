@@ -2,6 +2,7 @@ import type { BoardViewRow, CapView } from "../src/boardview.ts";
 import type { ClaimSum } from "../src/claims.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
+import { getLocale } from './paraglide/runtime.js';
 import { m } from "./sentences.ts"; import { noun } from "./nouns.ts";
 import { type Answer, post } from "./post.ts";
 import { choose } from "./quit.ts";
@@ -14,6 +15,7 @@ import { alliesOf, colsHead, fillMini, fillTray, icon, rowSupply } from "./suppl
 import { graphed, planLine, planView, ticketText } from "./plangraph.ts";
 import { ownerOf } from "../src/planowner.ts";
 import { clearPool, fillPool } from "./pool.ts";
+import { awayFold, awaySign } from "./away.ts";
 
 // The work board on the head page (docs/specs/2026-11-09-board-view.md): this computer's board as the net snapshot carries it (`net.board`), folded to one line by default, opened to the rows grouped by workspace in tab order. Every field of a row is
 // model-written text, so it is drawn as text only (`h` makes text nodes; a value goes into an attribute only as a title) and nothing a row says becomes a link or a route: the one link is a live main's name, whose route is made from the net's own unit key.
@@ -29,9 +31,15 @@ export const io = { choose, post: (path: string, body: Record<string, unknown>):
 const asked = new Map<string, number>(), sending = new Set<string>(), latest = new WeakMap<HTMLElement, Net | undefined>(), notes = new WeakMap<HTMLElement, string>(), unfolded = new WeakMap<HTMLElement, Set<string>>(), trays = new WeakMap<HTMLElement, HTMLElement>();
 type Opts = { locale?: "en" | "zh-TW" };
 const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
+function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
+	const timeOf = (at: number) => new Date(at).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
+	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
+		: p.overdue !== undefined ? [m.board_park_overdue({ time: timeOf(p.overdue) }), p.critical && m.board_park_critical()].filter(Boolean).join(' ') : p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
+	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.overdue !== undefined ? p.why : m.board_park_until({ why: p.why, time: timeOf(p.until) }), status, m.board_park_mail()].filter(Boolean).join(' ');
+}
 const live = (r: BoardViewRow) => r.state !== "ended";
 
-/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 claimed, not worked)`. A line is a row that has text; a live main with none is "not written". */
+/** The fold's counts: `12 lines (2 idle, 1 ended, 3 not written, 2 no sign of work)`. A line is a row that has text; a live main with none is "not written". */
 export function boardCounts(rows: BoardViewRow[], o?: Opts) {
 	const idle = rows.filter((r) => r.stale).length, ended = rows.filter((r) => !live(r)).length, bare = rows.filter((r) => live(r) && r.now === undefined).length, lines = rows.length - bare, claimed = rows.reduce((n, r) => n + (live(r) ? r.claims?.todos ?? 0 : 0), 0);
 	const parts = [idle && m.board_part_idle({ count: idle }, o), ended && m.board_part_ended({ count: ended }, o), bare && m.board_part_bare({ count: bare }, o), claimed && m.board_part_claimed({ count: claimed }, o)].filter(Boolean);
@@ -65,16 +73,22 @@ export function rowCapText(r: BoardViewRow, o?: Opts): string {
 /** A row's snoozes of its stale reminder, the reason last (docs/specs/2026-11-28-stale-snooze.md): `snoozed until 14:30: CI runs · #3 snoozed until train-a changes: lands next`. */
 export const snoozeText = (r: BoardViewRow, o?: Opts): string => (r.snoozes ?? []).map((s) => `${s.todo !== undefined ? `#${s.todo} ` : ""}${s.watch !== undefined ? m.board_snoozed_watch({ key: s.watch, why: s.why }, o) : m.board_snoozed({ time: hm(s.until), why: s.why }, o)}`).join(m.board_cap_sep({}, o));
 const DAY = 86_400_000, days = (since: number, now: number) => String(Math.max(1, Math.floor((now - since) / DAY)));
-/** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md): `claimed, not worked, 6 d`; the days are counted here, so the snapshot does not move with them. */
+/** A row's claimed todos nobody works on (docs/specs/2026-12-24-claims.md), those without a sign of work apart from those that wait their turn: `no sign of work, 6 d · queued, 2 d (after the release)`; the days are counted here, so the snapshot does not move with them. */
 export const claimText = (c: ClaimSum, now: number, o?: Opts): string => [
 	...(c.todos ? [c.todos === 1 ? m.board_claim_one({ days: days(c.since!, now) }, o) : m.board_claim_many({ count: c.todos, days: days(c.since!, now) }, o)] : []),
+	...(c.queued ? [c.queued > 1 ? m.board_queued_many({ count: c.queued, days: days(c.queuedSince!, now) }, o) : c.after ? m.board_queued_after({ days: days(c.queuedSince!, now), after: c.after === "car" ? m.board_queued_car({}, o) : c.after }, o) : m.board_queued_one({ days: days(c.queuedSince!, now) }, o)] : []),
 	...(c.unknown && c.todos ? [m.board_claim_more({ count: c.unknown }, o)] : c.unknown || c.older ? [m.board_claim_unknown({}, o)] : [])].join(m.board_cap_sep({}, o));
 const claimFacts = new WeakMap<HTMLElement, ClaimSum>();
 function claimChip(c: ClaimSum, now: number) { const el = h("span", { class: "board-claim", ...(c.todos ? { "data-late": "" } : {}) }, claimText(c, now)); claimFacts.set(el, c); return el; }
 // Keep the wait and its clock separate from the main's own board line; refresh the words in place like the line's age below.
 const activityFacts = new WeakMap<HTMLElement, NonNullable<BoardViewRow["background"]>>();
+/** A place in a queue in words (src/activity/facts.ts `lineText`, in the page's language). */
+function lineWords(b: Extract<NonNullable<BoardViewRow["background"]>, { kind: "line" }>): string {
+	const line = b.queue === "heavy" ? m.board_queue_heavy() : b.queue === "launch" ? m.board_queue_launch() : b.label;
+	return b.state === "running" ? m.turn_using({ line }) : b.state === "offered" ? m.turn_offered({ line }) : b.place ? m.turn_place({ line, n: b.place }) : m.turn_waiting({ line });
+}
 function activityLine(b: NonNullable<BoardViewRow["background"]>) { const el = h("p", { class: "board-activity" }); activityFacts.set(el, b); return el; }
-const stateWord = (r: BoardViewRow) => (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
+const stateWord = (r: BoardViewRow) => r.state === 'parked' ? m.board_parked() : (!live(r) ? (r.open ? m.board_open_word() : m.board_ended_word()) : r.stale ? m.board_idle_word() : (LABEL[r.state as Mark] ?? LABEL.unknown)());
 
 const say = (box: HTMLElement, text: string) => {
 	notes.set(box, text);
@@ -89,7 +103,8 @@ async function ask(box: HTMLElement, row: BoardViewRow) {
 	if (sending.has(row.session) || (asked.get(row.session) ?? 0) > io.now()) return;
 	sending.add(row.session);
 	redraw(box);
-	const r = await io.post(`sessions/${row.session}/input`, { text: ASK_PROMPT, as: "send" }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
+	const post = row.state === 'parked' ? io.post('board/wake', { session: row.session }) : io.post(`sessions/${row.session}/input`, { text: ASK_PROMPT, as: 'send' });
+	const r = await post.catch((): Answer => ({ ok: false, status: 0, body: {} }));
 	sending.delete(row.session);
 	if (r.ok) (asked.set(row.session, io.now() + ASKED_MS), io.later(() => redraw(box), ASKED_MS + 50), say(box, ""));
 	else say(box, failure(r));
@@ -105,7 +120,8 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 	const hit = live(r) ? locate(net, r.session) : undefined, name = nameOf(r);
 	const route = hit ? formatRoute({ view: "session", ws: hit.base.id, key: r.session }) : undefined, count = r.count ?? (r.items.length ? { done: r.items.filter((i) => i.done).length, total: r.items.length } : undefined);
 	const wait = (asked.get(r.session) ?? 0) > now, busy = sending.has(r.session);
-	const askButton = h("button", { type: "button", class: "pair-btn board-ask", title: m.board_ask_title({ name }), ...(wait || busy ? { disabled: "" } : {}) }, wait ? m.board_asked() : m.board_ask());
+	const parked = r.state === 'parked';
+	const askButton = h('button', { type: 'button', class: parked ? 'pair-btn board-wake' : 'pair-btn board-ask', title: parked ? m.board_wake() : m.board_ask_title({ name }), ...(wait || busy ? { disabled: '' } : {}) }, parked ? wait ? m.board_waking() : m.board_wake() : wait ? m.board_asked() : m.board_ask());
 	askButton.onclick = () => void ask(box, r);
 	// An auto line's plan with graph data takes the checklist's place (gui/plangraph.ts); an older main's line, and one with none, keeps the checklist.
 	const done = count ? m.board_done({ done: count.done, total: count.total }) : "", plan = graphed(r.plan, now) ? r.plan : undefined;
@@ -128,7 +144,7 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
 			...(snoozeText(r) ? [h("span", { class: "board-snooze" }, snoozeText(r))] : []),
 			...(r.updated !== undefined ? [h("span", { class: "board-age", "data-updated": String(r.updated) }, ageText(now - r.updated))] : [])),
 		...(r.background ? [activityLine(r.background)] : []),
-		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.now),
+		r.now === undefined ? h("p", { class: "board-none" }, m.board_no_line()) : h("p", { class: "board-now" }, r.parked ? parkedLine(r.parked) : r.now),
 		...(r.steers ?? []).map(s => h("p", { class: "board-steer" }, m.board_child_steered({ name: s.name, at: s.at }))),
 		...(supply ? [supply] : []),
 		...(items ? [items] : []),
@@ -141,9 +157,9 @@ function rowOf(box: HTMLElement, net: Net | undefined, r: BoardViewRow, now: num
  */
 export function fillBoard(box: HTMLElement, net: Net | undefined, force = false, now = io.now()) {
 	latest.set(box, net);
-	const rows = net?.board ?? [], body = box.querySelector<HTMLElement>(".board-rows");
-	box.hidden = !rows.length;
-	if (!rows.length) {
+	const rows = (net?.board ?? []).map((r) => (r.parked ? { ...r, workspace: net?.bases.find((b) => b.id === r.workspace)?.label ?? r.workspace } : r)), away = net?.away?.rows.length || net?.away?.closed.length ? net.away : undefined, body = box.querySelector<HTMLElement>(".board-rows");
+	box.hidden = !rows.length && !away;
+	if (box.hidden) {
 		if (body) clearPool(body);
 		return void delete box.dataset.sig;
 	}
@@ -158,15 +174,16 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 		tray.hidden = !net?.capacity;
 	}
 	const owners = rows.flatMap((r) => r.plan?.nodes.flatMap((n) => (n.agent ? [ownerOf(net, r.session, n, false)] : [])) ?? []); // a plan owner that comes, goes, or ends redraws its row
-	const sig = JSON.stringify([rows, owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
-	if (force || box.dataset.sig !== sig) {
+	const sig = JSON.stringify([rows, away, awaySign(), owners, [...asked].filter(([, until]) => until > now).map(([s]) => s), [...sending], net?.bases.map((b) => b.id), net?.capacity ? 1 : 0, net?.pool, net?.link?.allies.map((a) => [a.device, a.label, a.online]), voice]);
+	const words = document.activeElement, typing = words?.className === "away-words" && box.contains(words); // what he types to a parked main is not drawn over; the next reading after it is
+	if (force || box.dataset.sig !== sig && !typing) {
 		box.dataset.sig = sig;
 		if (!body) return;
 		const keep = unfolded.get(box) ?? unfolded.set(box, new Set()).get(box)!;
 		body.setAttribute("aria-label", m.board_label());
 		// Rebuild the neighbouring sections, never detach the pool and its focused controls.
 		const lines = body.querySelector<HTMLElement>(".board-lines") ?? body.appendChild(h("div", { class: "board-lines" }));
-		lines.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))));
+		lines.replaceChildren(h("p", { class: "board-note", role: "status" }, notes.get(box) ?? ""), tray, ...(net?.capacity ? [colsHead()] : []), ...boardGroups(rows).map((g) => h("section", { class: "board-group", "data-ended": String(g.ended) }, h("h4", null, g.label), h("ul", null, ...g.rows.map((r) => rowOf(box, net, r, now, keep))))), ...((put) => (put ? [put] : []))(awayFold(away, { post: io.post, failure, say: (text) => say(box, text), redraw: () => redraw(box), now })));
 		body.querySelector(".board-allies")?.remove();
 		fillPool(body, net?.pool, io, (text) => (say(box, text), redraw(box)), now);
 		const allies = alliesOf(net);
@@ -174,7 +191,7 @@ export function fillBoard(box: HTMLElement, net: Net | undefined, force = false,
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-activity")) {
 		const b = activityFacts.get(el)!, words = b.kind === "monitor" ? m.board_monitor_wait : b.target === "loop" ? m.board_loop_wake : b.target === "monitor" ? m.board_monitor_wake : m.board_pending_wake;
-		const text = b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
+		const text = b.kind === "line" ? lineWords(b) : b.kind === "heavy" ? m.board_heavy_queue({ label: b.label, place: b.place, waiting: b.waiting }) : words({ label: b.label, minutes: Math.max(0, Math.floor((now - b.at) / 60_000)) }); if (el.textContent !== text) el.textContent = text;
 	}
 	for (const el of box.querySelectorAll<HTMLElement>(".board-claim")) { const text = claimText(claimFacts.get(el)!, now); if (el.textContent !== text) el.textContent = text; }
 	for (const age of box.querySelectorAll<HTMLElement>("[data-updated]")) age.textContent = ageText(now - Number(age.dataset.updated));

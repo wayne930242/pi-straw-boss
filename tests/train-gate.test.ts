@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { birthOf } from "../src/procs/birth.ts";
 import { KILLS_DIR } from "../src/procs/killguard.ts";
 import { run } from "../src/server/cli.ts";
 import { slotOf } from "../src/server/record.ts";
@@ -14,6 +15,7 @@ import { trainStatus } from "../src/server/traincmds.ts";
 import { cleanTail, fit, gateDeps, GRACE_MS, KILL_WAIT_MS, lastBytes, lastLine, type GateDeps, readGate, readSpec, runGate, startMs, writerAlive } from "../src/server/traingate.ts";
 import { heldLocks, holderAlive, holderOf, lockDirOf, takeLock } from "../src/server/trainlock.ts";
 import { CAP_VARS } from "../src/heavycaps.ts";
+import type { HeavyHold } from "../src/heavyhold.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { startOf } from "../src/startof.ts";
 import { type Board, boardPath, readBoard, readTrainboards, writeBoard } from "../src/train/board.ts";
@@ -551,7 +553,7 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	const atEnd: { lock: unknown; slots: string[] }[] = [], lines: Record<string, any>[] = [];
 	const out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.monitorOutcome) atEnd.push({ lock: holderOf(w.lockDir, "gate"), slots: h.slotFiles() }); };
 	const ran = join(w.work, "ran");
-	const g = start(w, step(w, 4, { run: `: heavy; echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => h.table(), out });
+	const g = start(w, step(w, 4, { run: `: heavy; echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > '${ran}'; ${waitFor(w.flag)}` }, { lock: "gate" }), { heavy: () => h.table(), out, env: { ...gateEnv(), PI_INTERCOM_SESSION_ID: "s-train", SB_TOP_SESSION: "s-main" } });
 	await until(() => lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
 	assert.equal(lines.at(-1)!.progress.message, "waiting: heavy slot (1st of 1; green: 1 of 1 slots in use by web-test)");
 	assert.equal(lines.at(-1)!.sb.state, "waiting");
@@ -562,6 +564,7 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	await until(() => existsSync(ran) && readFileSync(ran, "utf8") !== "", "the command, once the slot is free");
 	const body = JSON.parse(readFileSync(join(h.heavyDir, "1.lock"), "utf8"));
 	assert.deepEqual([body.name, body.tier, body.class, body.pid], [`train web #4`, "high", "build", process.pid]);
+	assert.deepEqual([body.gate, body.hears, body.matched], [true, ["s-train", "s-main"], ": /^: heavy$/"], "its slot is never lent while it sleeps, and its session and main hear of that");
 	assert.equal(holderOf(w.lockDir, "gate")?.step, 4, "both are held while the command runs");
 	touch(w.flag);
 	assert.equal(await g.done, 0);
@@ -570,6 +573,58 @@ test("heavy slots (load-gate §4.5): the gate takes its named lock before a slot
 	const next = start(w, step(w, 5, { run: ": heavy" }, { lock: "gate" }), { heavy: () => h.table() });
 	assert.equal(await next.done, 0, "a free slot is taken at once");
 	assert.equal(next.lines.some((l) => /heavy slot/.test(l.progress.message)), false);
+});
+
+test("a heavy step waits while a hold on heavy work stands, says whose it is, and runs after it", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran"), hold: HeavyHold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk nearly full", scope: "all", from: 0, until: Date.UTC(2100, 0), except: [] };
+	let holds = [hold], asked: unknown;
+	const table = () => openTable({ dir: h.heavyDir, slots: () => ({ total: 1, inForce: 1, level: "green" }), holds: { standing: () => holds, over: (who) => ((asked = who), holds) } });
+	const g = start(w, step(w, 4, { run: `: heavy; echo ran > '${ran}'` }), { heavy: table });
+	await until(() => g.lines.some((l) => /held/.test(l.progress.message)), "the hold");
+	assert.match(g.lines.at(-1)!.progress.message, /^waiting: heavy work held \(all\) by lead, ab12cd34, .*: disk nearly full$/);
+	assert.deepEqual([existsSync(ran), h.slotFiles(), (asked as { command: string }).command], [false, [], `: heavy; echo ran > '${ran}'`]);
+	holds = [];
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.ok(existsSync(ran));
+});
+
+test("a heavy step that a hold stops gives its named lock back, so a step the hold does not stop can have it, and takes it again before it runs", async () => {
+	const w = world(), h = heavyWorld(w), ran = join(w.work, "ran"), hold: HeavyHold = { id: "ab12cd34", session: "lead", name: "lead", why: "disk nearly full", scope: "all", from: 0, until: Date.UTC(2100, 0), except: [] };
+	let holds: HeavyHold[] = [];
+	const table = () => openTable({ dir: h.heavyDir, now: () => w.clock.t, slots: () => ({ total: 1, inForce: 1, level: "green" }), holds: { standing: () => holds, over: () => holds } }), box = () => holderOf(w.lockDir, "box")?.step, lock = { lock: "box" };
+	const other = h.other(), had: unknown[] = [], lines: Record<string, any>[] = [], out = (line: string) => { lines.push(JSON.parse(line)); if (lines.at(-1)!.sb.state === "running") had.push(box()); };
+	const g = start(w, step(w, 4, { run: `: heavy; echo ran > '${ran}'` }, lock), { heavy: table, out });
+	await until(() => lines.some((l) => /heavy slot/.test(l.progress.message)), "the slot wait");
+	assert.equal(box(), 4, "a wait for a slot alone keeps it");
+	holds = [hold];
+	await w.clock.advance(2_500);
+	await until(() => box() === undefined, "the lock is given back", 5_000);
+	other.release();
+	assert.equal(await start(w, step(w, 5, { run: "true" }, lock)).done, 0, "a light step has it meanwhile");
+	assert.deepEqual([table().look().waiters.map((x) => x.name), existsSync(ran)], [["train web #4"], false], "its place at the slots stays");
+	const { queuedAt } = table().look().waiters[0]!;
+	const late = start(w, step(w, 6, { run: ": heavy" }, lock), { heavy: table });
+	await until(() => late.lines.some((l) => /heavy work held/.test(l.progress.message)), "one that starts under the hold");
+	assert.equal(box(), undefined, "does not take it");
+	late.leave("SIGTERM");
+	await late.done;
+	const third = start(w, step(w, 7, { run: waitFor(w.flag) }, lock));
+	await until(() => box() === 7, "the lock is in use");
+	holds = [];
+	await w.clock.advance(2_500);
+	await until(() => /^waiting: lock box/.test(lines.at(-1)!.progress.message), "it waits for the lock again");
+	assert.deepEqual([h.slotFiles(), existsSync(ran)], [[], false], "with no slot");
+	const busy = h.other();
+	touch(w.flag);
+	assert.equal(await third.done, 0);
+	await w.clock.advance(30_000);
+	await until(() => table().look().waiters.length === 1, "it waits for a slot again");
+	assert.deepEqual([table().look().waiters[0]!.queuedAt, box()], [queuedAt, 4], "from its old place, with the lock");
+	busy.release();
+	await w.clock.advance(2_500);
+	assert.equal(await g.done, 0);
+	assert.deepEqual([had, existsSync(ran), box()], [[4], true, undefined]);
 });
 
 test("heavy slots: a run that is not heavy takes no slot, and runs while every slot is held (review F001)", async () => {
@@ -687,6 +742,7 @@ test("SIGTERM while waiting stops the gate without running anything", async () =
 	g.leave("SIGTERM");
 	assert.equal(await g.done, 143);
 	assert.match(last(g).monitorOutcome.message, /stopped by SIGTERM while waiting/);
+	assert.equal(readGate(join(codeDir(w), "gate-1.json"))?.notStarted, true);
 	assert.equal(existsSync(ran), false);
 });
 
@@ -1763,4 +1819,25 @@ test("G-F013 (D5): every slot of the computer uses one lock folder, the primary 
 	const status = trainStatus({ stateDir: w.stateDir, now: () => Date.parse("2026-11-07T08:00:00Z"), alive: () => true, load: () => undefined });
 	assert.deepEqual(status.locks.map((l) => l.name), ["heavy"], "status reads the same folder whichever slot asks");
 	a.ok && a.release();
+});
+
+test("a step whose start time text stepped with the clock still runs to train clear; one of another birth does not, and the gate writes both", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	const w = world(), NOW = Date.parse("2026-11-07T08:00:00Z"), old = new Date(NOW - 20 * 60_000), dir = codeDir(w, CODE), gate = join(dir, "gate-1.json"), departure = departureFile(w.stateDir, PROJECT, CODE), err: string[] = [];
+	const clear = async (birth: string) => {
+		mkdirSync(dir, { recursive: true });
+		mkdirSync(dirname(departure), { recursive: true });
+		writeFileSync(gate, JSON.stringify({ v: 1, project: PROJECT, app: "web", train: CODE, step: 1, kind: "assemble", name: "assemble", state: "running", since: old.toISOString(), updated: old.toISOString(), message: "", waits: [], pid: process.pid, started: birth === birthOf(process.pid) ? "stepped" : startOf(process.pid), birth, spec: "x" }));
+		writeFileSync(departure, JSON.stringify({ v: 1, project: PROJECT, code: CODE, app: "web", file: "/repo/.straw-boss/apps.json", revision: 1, apps: { web: { targets: { "target-a": { mode: "auto" } } } } }));
+		for (const file of [gate, departure]) utimesSync(file, old, old);
+		return run(["train", "clear", "--project", PROJECT, "--train", CODE, "--reason", "its session died", "--lane", "web"], { out: () => {}, err: (t) => err.push(t), stateDir: w.stateDir, train: { now: () => NOW, alive: () => false, panes: async () => [], openOf: () => ({ pane: "w1:p3", main: "sess-train-9" }), user: "tester" } });
+	};
+	assert.equal(await clear(birthOf(process.pid)!), 1);
+	assert.match(err.join(""), /step 1 of train .* still runs/);
+	assert.equal(await clear("boot:1"), 0, err.join(""));
+	const v = world(), first = start(v, step(v, 1, { run: `echo one > '${join(v.work, "one")}'; ${waitFor(v.flag)}` }));
+	await until(() => existsSync(join(v.work, "one")), "the command");
+	const written = JSON.parse(readFileSync(join(codeDir(v, CODE), "gate-1.json"), "utf8"));
+	assert.equal(written.birth, birthOf(written.pid));
+	writeFileSync(v.flag, "");
+	await first.done;
 });

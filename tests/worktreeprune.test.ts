@@ -8,6 +8,7 @@ import { run } from "../src/server/cli.ts";
 import { formatWorktrees, scanWorktrees } from "../src/server/worktreeprune.ts";
 import { startPrunes, worktreeScope } from "../src/server/worktreeprunedaily.ts";
 import { slotOf } from "../src/server/record.ts";
+import { parkRole, recordPath } from "../src/roles.ts";
 
 const old = new Date(2020, 0, 1), now = new Date(2025, 0, 20, 6, 30).getTime();
 function git(cwd: string, ...args: string[]) {
@@ -21,6 +22,26 @@ function world(t: TestContext) {
 	const age = (p: string, recent = "") => { for (const file of ["index", "HEAD"]) { const time = file === recent ? new Date(now - 1000) : old; utimesSync(join(git(p, "rev-parse", "--absolute-git-dir"), file), time, time); } };
 	return { home, repo, add, age, stateDir, root, now: () => now, panes: async () => [], sessions: async () => [] };
 }
+
+test('F014: an otherwise removable branch stays until its car lands', async t => {
+	const { main, scene } = await import('./car-scene.ts'), { SHA_A } = await import('./train-fixtures.ts');
+	const w = world(t), p = w.add('ready'), train = await scene({ duty: {} }); t.after(() => train.w.done());
+	const m = await main(train, 'author'); w.age(p);
+	m.send(SHA_A, { branch: 'ready', todo: 'none', then: 'none', handoff: 'none' });
+	await train.set('received', SHA_A); await train.tick();
+	const scan = () => scanWorktrees({ ...w, now: train.w.now, slot: { dir: train.w.dir } });
+	assert.equal((await scan()).skipped.find(r => r.path === p)?.reason, 'car on train');
+	await train.set('landed', SHA_A); await train.tick(); assert.ok((await scan()).candidates.some(r => r.path === p));
+});
+
+test("the clean merged worktree of a parked main stays: its conversation cannot reopen without the folder", async t => {
+	const w = world(t), p = w.add("parked"), file = join(w.home, "s_1.jsonl"); w.age(p); mkdirSync(join(w.stateDir, "roles"));
+	const scan = () => scanWorktrees({ ...w, slot: { dir: w.stateDir } });
+	assert.deepEqual((await scan()).candidates.map(r => r.branch), ["parked"]);
+	writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ role: "main", workspace: "wA", tab: "t", pane: "p", file, at: now }));
+	parkRole(w.stateDir, file, "p", now, { session: "s1", name: "Build", why: "CI", cwd: join(p, "sub"), until: now + 7_200_000, links: [], tickets: [] });
+	assert.equal((await scan()).skipped.find(r => r.path === p)?.reason, "live");
+});
 
 test("CLI reports one clean idle merged worktree; each independent veto keeps a checkout", async (t) => {
 	const w = world(t), ready = w.add("ready"); mkdirSync(join(ready, "dist")); writeFileSync(join(ready, "dist", "compiled"), "build"); w.age(ready);
@@ -98,6 +119,17 @@ test("origin/HEAD wins over local main; master is the fallback when neither exis
 	assert.deepEqual((await scanWorktrees(w)).candidates, []);
 	git(w.repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); git(w.repo, "branch", "-m", "master");
 	assert.deepEqual((await scanWorktrees(w)).candidates.map(c => c.branch), ["topic"]);
+});
+
+test("an incomplete core list stops worktree pruning, including at the final recheck", async t => {
+	const w = world(t), p = w.add("idle"); w.age(p);
+	for (const coreRead of ["never", "stale", "partial"]) {
+		const report = await scanWorktrees({ ...w, panes: async () => Object.assign([], { coreRead }) });
+		assert.match(report.problems.join(), /incomplete core/); assert.deepEqual(report.candidates, []);
+	}
+	let reads = 0;
+	const report = await scanWorktrees({ ...w, panes: async () => Object.assign([], { coreRead: ++reads === 1 ? "ok" : "partial" }) }, true);
+	assert.match(report.failures[0]?.reason ?? "", /incomplete core/); assert.ok(existsSync(p));
 });
 
 test("apply fails closed when live data is unavailable or a pane arrives after inspection", async (t) => {

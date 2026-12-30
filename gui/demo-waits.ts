@@ -1,16 +1,16 @@
 import type { BossWait, WaitCardView, WaitPressView } from "../src/contracts/snapshot.ts";
 import { getLocale } from "./paraglide/runtime.js";
 
-// The demo's wait cards (`?waits=cards`, docs/specs/2026-11-07-wait-cards.md): the fonstar case first, then one card of each kind and state a tower can hold: an action with a URL, one with a command, a choice, a secret before and after its first step, a card
+// The demo's wait cards (`?waits=cards`, docs/specs/2026-11-07-wait-cards.md): the acme case first, then one card of each kind and state a tower can hold: an action with a URL, one with a command, a choice, a secret before and after its first step, a card
 // the tower raised itself, one whose raiser left, a legacy wait, and two that were pressed already. The presses are this stand-in's: `pressCard` changes the card as the server would and answers its memory. The words follow the page's language, as the card's labels do.
 
 const MIN = 60_000;
 type Lang = "en" | "zh-TW";
 const T: Record<Lang, Record<string, string>> = {
 	en: {
-		fonHappened: "The Tailscale login key of the machine fonstar-staging expired at about 10:30, so it is offline. The print feature of ticket MP-3946 is deployed there, but nobody can reach it to test it.",
-		fonDo: "Open the Tailscale admin page and re-authorize fonstar-staging, or set its key to never expire.",
-		fonAfter: "Once the machine is back, the tower asks the MP-3946 main to verify the print feature.",
+		fonHappened: "The Tailscale login key of the machine acme-staging expired at about 10:30, so it is offline. The print feature of ticket APP-12 is deployed there, but nobody can reach it to test it.",
+		fonDo: "Open the Tailscale admin page and re-authorize acme-staging, or set its key to never expire.",
+		fonAfter: "Once the machine is back, the tower asks the APP-12 main to verify the print feature.",
 		cmdHappened: "The staging database for ticket MP-4102 still has the old schema, so the new report page fails to load.",
 		cmdDo: "Run this migration on the staging server, then reload the report page.",
 		cmdAfter: "The MP-4102 main checks the report page and tells the tower.",
@@ -18,10 +18,10 @@ const T: Record<Lang, Record<string, string>> = {
 		chDo: "Roll the ledger fix out to production tonight, or wait for Friday?",
 		chA: "Tonight", chAThen: "The tower asks the Harbor API main to deploy now and watch the first hour.",
 		chB: "Friday", chBThen: "The tower holds the fix and reminds you on Friday morning.",
-		secHappened: "The print service of fonstar-staging needs a new Tailscale auth key to join the network again.",
+		secHappened: "The print service of acme-staging needs a new Tailscale auth key to join the network again.",
 		secDo: "Create a reusable auth key in the Tailscale admin page, then enter it when the entry box opens.",
-		secAfter: "The MP-3946 main stores the key and brings the print service back.",
-		secName: "fonstar-staging Tailscale auth key",
+		secAfter: "The APP-12 main stores the key and brings the print service back.",
+		secName: "acme-staging Tailscale auth key",
 		selfHappened: "A 40-minute wait for the nightly import to finish has passed, and the tower cannot tell whether it ran.",
 		selfDo: "Look at the import log on the Orchard server and tell the tower whether last night's run finished.",
 		selfAfter: "The tower closes the import ticket or restarts the run.",
@@ -41,9 +41,9 @@ const T: Record<Lang, Record<string, string>> = {
 		choB: "Data first", choBThen: "The tower tells the main to copy the data before the schema change.",
 	},
 	"zh-TW": {
-		fonHappened: "fonstar-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。MP-3946 的列印功能已經部署到那台，但連不上，沒辦法測。",
-		fonDo: "到 Tailscale 管理頁重新授權 fonstar-staging，或把它的金鑰設成不會過期。",
-		fonAfter: "機器連回來後，塔台會請 MP-3946 的 main 驗證列印功能。",
+		fonHappened: "acme-staging 這台機器的 Tailscale 登入金鑰約 10:30 過期，它現在離線。APP-12 的列印功能已經部署到那台，但連不上，沒辦法測。",
+		fonDo: "到 Tailscale 管理頁重新授權 acme-staging，或把它的金鑰設成不會過期。",
+		fonAfter: "機器連回來後，塔台會請 APP-12 的 main 驗證列印功能。",
 		cmdHappened: "MP-4102 的測試區資料庫還是舊的結構，所以新的報表頁打不開。",
 		cmdDo: "在測試區伺服器執行這段遷移指令，再重新整理報表頁。",
 		cmdAfter: "MP-4102 的 main 會檢查報表頁，再回報塔台。",
@@ -51,10 +51,10 @@ const T: Record<Lang, Record<string, string>> = {
 		chDo: "帳本修正要今晚上正式區，還是等到週五？",
 		chA: "今晚上線", chAThen: "塔台請 Harbor API 的 main 現在部署，並盯第一個小時。",
 		chB: "等到週五", chBThen: "塔台先保留這個修正，週五早上提醒你。",
-		secHappened: "fonstar-staging 的列印服務需要一把新的 Tailscale 授權金鑰，才能重新加入網路。",
+		secHappened: "acme-staging 的列印服務需要一把新的 Tailscale 授權金鑰，才能重新加入網路。",
 		secDo: "到 Tailscale 管理頁建立一把可重複使用的授權金鑰，輸入框開啟後再輸入。",
-		secAfter: "MP-3946 的 main 會存好金鑰，並讓列印服務恢復。",
-		secName: "fonstar-staging 的 Tailscale 授權金鑰",
+		secAfter: "APP-12 的 main 會存好金鑰，並讓列印服務恢復。",
+		secName: "acme-staging 的 Tailscale 授權金鑰",
 		selfHappened: "等夜間匯入完成的 40 分鐘已經過了，塔台無法確定它有沒有跑完。",
 		selfDo: "到 Orchard 伺服器看匯入紀錄，告訴塔台昨晚那次有沒有跑完。",
 		selfAfter: "塔台會關閉匯入的票，或重新跑一次。",
@@ -75,7 +75,7 @@ const T: Record<Lang, Record<string, string>> = {
 	},
 };
 const FROM = { name: "ops-main", role: "main", workspace: "Harbor", tab: "Ops", key: "a3" };
-const FONSTAR_FROM = { name: "mp3946-print", role: "main", workspace: "MP Center", tab: "MP-3946", key: "a1" };
+const ACME_FROM = { name: "app12-print", role: "main", workspace: "MP Center", tab: "APP-12", key: "a1" };
 
 /** The demo's boss waits, newest first on the card; `now` is the page's clock. */
 export function cardWaits(now: number): BossWait[] {
@@ -85,11 +85,11 @@ export function cardWaits(now: number): BossWait[] {
 	const wait = (id: string, min: number, c: WaitCardView | undefined, extra: Partial<BossWait> = {}): BossWait => ({ id, text: c?.do ?? t.legacy, at: at(min), ...(c ? { card: c } : {}), ...extra });
 	const done: WaitPressView = { act: "done", at: at(2), main: { status: "delivered", at: at(2) } }, picked: WaitPressView = { act: "choose", option: 1, at: at(3), main: { status: "delivered", at: at(3) } };
 	return [
-		wait("W1", 12, card({ type: "action", happened: t.fonHappened, do: t.fonDo, url: "https://login.tailscale.com/admin/machines", after: t.fonAfter, from: FONSTAR_FROM })),
+		wait("W1", 12, card({ type: "action", happened: t.fonHappened, do: t.fonDo, url: "https://login.tailscale.com/admin/machines", after: t.fonAfter, from: ACME_FROM })),
 		wait("W2", 14, card({ type: "action", happened: t.cmdHappened, do: t.cmdDo, command: "npm run db:migrate -- --env staging --only 20261107-report-schema", after: t.cmdAfter, from: FROM })),
 		wait("W3", 16, card({ type: "choice", happened: t.chHappened, do: t.chDo, options: [{ label: t.chA, then: t.chAThen }, { label: t.chB, then: t.chBThen }], from: FROM })),
-		wait("W4", 18, card({ type: "secret", happened: t.secHappened, do: t.secDo, after: t.secAfter, secret: { name: t.secName }, from: FONSTAR_FROM })),
-		wait("W5", 20, card({ type: "secret", happened: t.secHappened, do: t.secDo, after: t.secAfter, secret: { name: t.secName }, from: FONSTAR_FROM }), { press: { act: "secret", at: at(1), secretAsked: at(1), main: { status: "delivered", at: at(1) } } }),
+		wait("W4", 18, card({ type: "secret", happened: t.secHappened, do: t.secDo, after: t.secAfter, secret: { name: t.secName }, from: ACME_FROM })),
+		wait("W5", 20, card({ type: "secret", happened: t.secHappened, do: t.secDo, after: t.secAfter, secret: { name: t.secName }, from: ACME_FROM }), { press: { act: "secret", at: at(1), secretAsked: at(1), main: { status: "delivered", at: at(1) } } }),
 		wait("W6", 22, card({ type: "action", happened: t.selfHappened, do: t.selfDo, after: t.selfAfter })),
 		wait("W7", 24, card({ type: "action", happened: t.goneHappened, do: t.goneDo, after: t.goneAfter, from: { name: "checkout-main", role: "main", workspace: "Harbor", tab: "Checkout", gone: true } })),
 		wait("W8", 26, undefined),

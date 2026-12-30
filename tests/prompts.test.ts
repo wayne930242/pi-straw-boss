@@ -64,7 +64,8 @@ const ON_BUDGETS: Record<string, number> = { "main.md": 375 /* 2026-12-11: board
 // 2026-11-08 (todo #125 task 5, TP-F004): `{{cli}}` is the command that runs cli.mjs.
 // pool: the main's pool line, rendered only while the work pool is on (review F018).
 // ticketClose: the integrator's close line, rendered at session start only when this session has the team_work tool.
-const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "pool"]);
+// claims: the lead's daily line, only when that tool has the action.
+const PLACEHOLDERS = new Set(["tab", "workspace", "main", "tower", "head", "dir", "state", "cli", "duty", "ticketClose", "claims", "pool"]);
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 test("towers decide a main's own topic request instead of handing it off", () => {
@@ -83,6 +84,11 @@ test("towers hand work as pool items by scope and never widen a topic to fit wor
 	assert.match(read("tower-run.md"), /answer a `dispatch_returned` notice with the boss_open_main call it gives/);
 	assert.match(POOL_LINE, /A tower's `kind=dispatch` offer: claim it only if your topic's scope fits, else return it with why \(not my scope: \.\.\.\); a text reply does not take it\./);
 	assert.ok(!read("main.md").includes("kind=dispatch"), "only through {{pool}}, which renders while the pool is on");
+});
+
+test("the three prompts that keep clock times out of the resource lines name the one exception, a limit from outside (review F009)", () => {
+	for (const file of ["planning.md", "tower.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8").split("\n").find((l) => /resource lines|Shared machine or database/.test(l))!, /outside.*--at|--at.*outside/, file);
+	for (const file of ["planning.md", "tower-run.md"]) assert.match(readFileSync(`${PROMPT_DIR}/${file}`, "utf8"), /ready.*`--after <entry>`/, file);
 });
 
 test("every role prompt stays within its word budget", () => {
@@ -203,7 +209,8 @@ test("merge train: main hands cars to sb with why shared; the tower handles deli
 	// 0.92.0 (just-in-time prompts): a slip's wait for the car notice is call_tower's result, the board's privacy and "not a report" board_set's description (tests/just-in-time.test.ts).
 	assert.match(SLIP_NOTE, /On the integrator's receipt, not this forward, sb hands the slip's todo over/);
 	// The sender's todo is sb's to move (docs/specs/2026-12-23-car-settle.md): no prompt asks a model to finish it.
-	assert.match(main, /`then:`: your steps after landing, or none\. sb moves the car's todo; no reports\..*ready.*boss_wrap.*car and head/);
+	assert.match(main, /`then:` steps after landing need `handoff: <absolute path>`; else `then: none`\. sb moves the car's todo; duty accepts\..*ready/);
+	assert.match(SLIP_NOTE, /duty owns acceptance.*ready work.*sb wraps naming car and head.*No reports/);
 	assert.doesNotMatch(main, /finish the car todo|only landing remains/);
 	assert.match(main, /To wrap, pool only `todo`-suggested waits/);
 	const plan = readFileSync(`${PROMPT_DIR}/planning.md`, "utf8");
@@ -275,10 +282,11 @@ test("wait cards: tower-run.md records a boss wait as a card (fields, language, 
 // 2026-11-24 (capacity review prompts-review F003; measured): 896 to 936 (+40): a `capacity device-silent` notice goes to the tower of the workspace whose mains work with that device, else a wait for the boss; `device-silent-2h` is a wait for the boss.
 // 2026-12-03 (offers by target; boss 「head tower 的最終手段是開一個 workspace and tower 來處理這個新工作」; measured): 936 to 969 (+33): a `pool_unplaceable` notice goes to the tower of a workspace whose mains cover the work, else a
 // wait for the boss to open a workspace. Then (measured): 969 to 978 (+9): none fits, the last resort is `workspace_open` with the project's folder, why, and the item.
-test("the head's morning ledger sweep stays within its measured 978-word prompt budget", () => {
+// 2026-12-29 (the boss or a tower wakes a parked main by hand; measured): 978 to 995 (+17): how the head finds and wakes one.
+test("the head's morning ledger sweep stays within its measured 995-word prompt budget", () => {
 	const head = readFileSync(`${PROMPT_DIR}/head-run.md`, "utf8");
 	assert.match(head, /On the server's `ledger_sweep` notice only, call `ledger_sweep` once.*never ask the boss/);
-	assert.ok(words(head) <= 978, `head-run.md has ${words(head)} words`);
+	assert.ok(words(head) <= 995, `head-run.md has ${words(head)} words`);
 });
 
 test("wait cards: head-run.md and main.md say the same in their words", () => {
@@ -293,7 +301,7 @@ test("wait cards asked again: main.md, tower-run.md, and head-run.md name boss_w
 	const main = read("main.md"), run = read("tower-run.md"), head = read("head-run.md");
 	// A1 (boss 2026-12-06, replacing AR-D3 of docs/specs/2026-11-21-auto-return.md): a parked wait stays open for the boss when auto mode ends, shown with the others as one list; nobody asks it again.
 	assert.ok(!main.includes("boss_wait_ask") && BLOCKED_NOTE.includes("Ask him again about it only with boss_wait_ask."), "main.md: call_tower's blocked result since 0.92.0"); // 0.91.0 review F003: one way to ask again (wait_returned's own text names call_tower boss)
-	assert.ok(run.includes("- Never ask the boss yourself (no questions, robot_hand, focus changes), except `boss_wait_ask` for cards in your memory while the boss is at this pane: sb draws the card, you never word it. Its press also reaches you as an event: act once, then resolve the wait. A wait of yours parked under auto mode stays open for him when it ends: do not record it again. A decision only the boss can make goes in the handoff note as above."), "tower-run.md");
+	assert.ok(run.includes("- Never ask the boss yourself (no questions, robot_hand, focus changes), except `boss_wait_ask` for cards in your memory while the boss is at this pane: sb draws the card, you never word it. Its press also reaches you as an event: act once, then resolve the wait. A wait of yours parked under auto mode stays open for him when it ends: do not record it again. A card is settled by the main that raised it when he answered elsewhere; you read that in a notice. Finished pool work is closed by its holder (`pool done` with `why`), never by a card for the boss. A decision only the boss can make goes in the handoff note as above."), "tower-run.md");
 	assert.ok(head.includes("call `boss_auto` with `on: true`; it switches at once, so tell the boss it is on.") && head.includes("Its end shows him every parked card again, open, as one list (the page's return panel, `/boss wait`): tell him once that they wait there, never card by card."), "head-run.md (AR-D1, A1)");
 	assert.ok(head.includes("When he is at this pane and says he is back, or asks what waits, show the open cards with `boss_wait_ask` (no ids: every card) instead of listing them in text."), "head-run.md");
 	assert.ok(!read("tower.md").includes("boss_wait_ask") && read("tower.md").includes("Never ask the boss (no questions, robot_hand, focus changes)"), "the resident tower has no such tool");
@@ -466,18 +474,18 @@ test("box-mac waits: main.md blocks with waitsOn and names standing, tower-run.m
 	}
 	assert.ok(!run.includes("A teammate's device never answers you"), "the old rule is gone");
 	assert.ok(ally.includes("call `ally_escalate` once per item") && ally.includes("\"Mains here\""), "ally-run.md");
-	assert.ok(standing.includes("Watch with `boss_watch` (`quiet`, `idle`, `until`), not by checking in your own turns") && !/watchdog|\{\{cli\}\} watch/.test(standing), "standing.md");
+	assert.ok(standing.includes("Watch with `boss_watch` (`quiet`, `idle`, `until`), not by polling") && !/watchdog|\{\{cli\}\} watch/.test(standing), "standing.md");
 	assert.ok(tower.includes("A `waits-on=` blocked needs a tower run"), "tower.md");
 });
 
 test("D9 (0.81.3): standing.md says the workspace's link waits come to the standing main, answered with linkWait or taken to the boss with why blocked; the tower's prompts gain no clause to answer them", () => {
 	const standing = read("standing.md");
-	assert.ok(standing.includes("This workspace's link waits come to you (`kind=link_wait`)") && standing.includes("answer each with `call_tower` `linkWait`") && standing.includes("what the boss should decide: `escalated` with `why: blocked`"), "standing.md");
+	assert.ok(standing.includes("Answer this workspace's `kind=link_wait`") && standing.includes("with `call_tower` `linkWait`") && standing.includes("what the boss should decide: `escalated` with `why: blocked`"), "standing.md");
 	for (const file of ["tower.md", "tower-run.md"]) assert.ok(!read(file).includes("linkWait"), `${file} does not answer link waits`);
 });
 
 test("D13 (0.81.3): one clause each says a device's standing main is reached with tower_send standing, and that its questions and notices come to the standing main as link waits", () => {
-	assert.ok(read("standing.md").includes("and so do a device's standing questions and notices"), "standing.md");
+	assert.ok(read("standing.md").includes("and a device's standing questions, notices and approvals for the boss"), "standing.md");
 	assert.ok(read("tower-run.md").includes("For the device's standing main instead of its tower, add `standing: \"question\"` (bound as above) or `standing: \"notice\"`."), "tower-run.md");
 	assert.ok(read("ally-run.md").includes("(`standing: \"notice\"` tells its standing main instead)"), "ally-run.md");
 });

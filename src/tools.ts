@@ -24,6 +24,8 @@ import { opener } from "./opener.ts";
 import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts';
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import { closedOutLines } from "./closeout.ts";
+import { awayOf, wakeByTower } from "./away.ts";
+import { foldLine } from "./parkboard.ts";
 import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
 import type { ServerLook } from "./server-look.ts";
@@ -35,6 +37,7 @@ import { ticketHandoff } from "./teamwork.ts";
 import { integrationOff } from "./trainswitch.ts";
 import { isRoleLabel, trainLabel } from "./trainrole.ts";
 import { slipsOf } from "./sliptodo.ts";
+import { unsendable } from "./sliphome.ts";
 import { trustDir } from "./trust/files.ts";
 import { slotOf } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
@@ -74,9 +77,9 @@ export const towerSendParameters = () => Type.Object({
 	forward: Type.Optional(Type.String({ description: FORWARD_DESCRIPTION })),
 });
 /** Every tool sb registers, all of them after the child return (panefull.ts): a role that lists one fails `/boss roles-check` (rolescheck.ts). tests/roles-check.test.ts pins it to the recorded registry. */
-export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "capacity_adjust", "ledger_sweep", "link_request", "pool_unplaceable", "sb_doctor", "sb_ward", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car", "workspace_open"];
+export const PARENT_ONLY: readonly string[] = ["board_read", "boss_auto", "boss_broadcast", "boss_close_main", "boss_close_wrapped", "boss_duty", "boss_fork", "boss_handover", "boss_open_main", "boss_pair", "boss_promote", "boss_rename", "boss_revive_main", "boss_rotate", "boss_rule", "boss_server", "boss_snooze", "boss_topic", "boss_wait_ask", "boss_watch", "boss_wrap", "call_peer", "call_tower", "capacity_adjust", "find_past", "ledger_sweep", "link_request", "pool_drop", "pool_unplaceable", "sb_doctor", "sb_ward", "tower_done", "tower_line", "tower_list", "tower_memory", "tower_reply", "tower_send", "tower_topic", "train_car", "workspace_open"];
 /** `boss_revive_main` (docs/specs/2026-11-23-tower-revive.md §4): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
-export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for chatters, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive.";
+export const REVIVE_DESCRIPTION = "List the mains and trains of this workspace that have a role record, with their state (live, dead, quit, restoring, stale, invalid), or revive a dead one: the same pi session comes back in a new tab as the same Straw Boss identity (its role, kind, name, board row, todos, and the waits it held), and it picks up its own subagents. Call it when a main_died notice names one and its work is not done, or when a request names a main that died. Revive a quit one only when a request names it. Refused, with the reason, for chatters, towers, mains opened for a teammate's device, a session a live pane runs, a second try of one death, and a session that died twice in a day after a revive. It also wakes a main sb put away, or a tab that closed by itself (board_read only:\"waits\" lists them): reason then says what to do there, and its waits stay. The head tower wakes those of every workspace, and revives no dead one.";
 export const reviveParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("list"), Type.Literal("revive")], { description: "list (default) or revive." }),
 	session: Type.Optional(Type.String({ description: "With revive: the session's id, an id prefix of 8 or more characters, or its name, as list shows it." })),
@@ -90,10 +93,10 @@ export const closeParameters = () => Type.Object({
 	pane: Type.Optional(Type.String({ description: "A dead agent pane's Herdr id (as the list shows it, e.g. w1:p3)." })),
 });
 /** The tools the agent calls: what a joined session has (status, call_tower, broadcast, rename, promote), and the tower's boss_open_main. */
-export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, leaveFactory, priorityProof, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, accept, blockers, link, server, retryTower, towerCall, capFill, pair, waitAsk, bossAsk, topics, forks, rides }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { /** The heads of this session's cars that ride or landed, when the sb server takes the sender's own lines of a car slip (carrows.ts). */ rides: () => Promise<ReadonlySet<string> | undefined>; mainDuty: MainDuty; leaveFactory?: (reason: string, to?: string) => Promise<string>; priorityProof?: (ticket: unknown) => string | undefined; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; accept?: Delivery['accept']; blockers?: Delivery['blockers']; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
+export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainDuty, leaveFactory, priorityProof, post, callTower, status, broadcast, towerList, towerSend, answerHead, read, openTower, promote, digest, closeMain, closePane, deadPanes, listen, accept, blockers, link, server, retryTower, towerCall, capFill, pair, waitAsk, cards, bossAsk, topics, forks, rides }: Pick<Reach, "post" | "callTower" | "status" | "broadcast" | "towerList" | "towerSend" | "answerHead" | "read" | "openTower"> & Pick<Membership, "promote"> & { /** The heads of this session's cars that ride or landed, when the sb server takes the sender's own lines of a car slip (carrows.ts). */ rides: () => Promise<ReadonlySet<string> | undefined>; mainDuty: MainDuty; leaveFactory?: (reason: string, to?: string) => Promise<string>; priorityProof?: (ticket: unknown) => string | undefined; digest: Digest; closeMain: CloseMain; /** A tower's close of a dead agent pane and its list (closemain.ts, deadpane.ts). */ closePane: Control["closePane"]; deadPanes: Control["deadPanes"]; /** Registers the control channel: a main that handed over answers its tower's close (closemain.ts). */ listen: () => void; accept?: Delivery['accept']; blockers?: Delivery['blockers']; link: Link; server?: ServerLook; retryTower?: () => Promise<Record<string, unknown>>; towerCall?: boolean; /** The stale reminder's snoozes, and the board line a rename moves (capfill.ts). */ capFill: Pick<CapFill, "snooze" | "refresh">; /** A main's review threads for board_read (bosspair.ts); none in a tower run. */ pair?: Pick<BossPair, "read" | "list">; /** Registers `boss_wait_ask` for a joined session (waitask.ts `mainWaitAsk`); a tower run registers its own (runmode.ts). */ waitAsk?: () => void; /** This session's open wait cards, for board_read (owncards.ts). */ cards?: () => Promise<unknown[]>; /** Draws a `call_tower` boss question in this main's pane (bossask.ts); none in a tower run. */ bossAsk?: Parameters<typeof callTowerTool>[4]; /** A promotion's topic proposal, and the topic a successor inherits (topicmain.ts). */ topics?: Pick<Topics, "propose" | "inherit">; /** The forks a successor takes over (forkmain.ts). */ forks?: { inherit(to: string, ctx?: unknown): Promise<string> } }) {
 	const tool = <P extends TSchema>(name: string, description: string, parameters: P, body: (params: Static<P>, signal?: AbortSignal, ctx?: ExtensionContext, id?: string) => Promise<{ text: string; details?: unknown }>) =>
 		pi.registerTool({
-			name, label: name, description, parameters, ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
+			name, label: name, description, parameters, ...(name === 'boss_duty' && { exposure: 'deferred' as const }), ...(name === "call_tower" ? { prepareArguments: (args: unknown) => prepareTowerCall(args) as Static<P> } : {}),
 			execute: async (id, params, signal, _update, ctx) => {
 				const { text, details } = await body(params, signal, ctx, id);
 				return { content: [{ type: "text", text }], details };
@@ -113,18 +116,30 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 	/** A handover of this main under way (RVR-F006): set before the successor's tab is made, so a second call in parallel is refused before either await. */
 	return {
 		addNetTools() {
-			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk, towerCall ? undefined : slipsOf({ rides, todos: () => capTasksOf(snapshotOfBranch(s.branch())), me }));
+			const withTodos = slipsOf({ rides, todos: () => capTasksOf(snapshotOfBranch(s.branch())), me });
+			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk, towerCall ? undefined : async (message, workspace) => {
+				// Another workspace's tower, a teammate's turn and a computer with integration off have rules of their own, which the server says.
+				const why = workspace !== undefined || s.remoteOrigin || integrationOff(cfg.env, guiDir) ? undefined : await unsendable(message, { net: read, workspace: s.at?.workspaceId, stateDir: guiDir });
+				if (why) throw new Error(`sb: the car slip was not sent: ${why}.`);
+				return withTodos(message);
+			});
 			// Mains read their workspace's waits; a remote turn stays in its senders' scope. `towers` and review threads describe this device only.
 			tool("board_read", "Mains, pool, waits. Query by name/topic/ticket/repo; detail by name/session/handle. Ticket alone: owners. Remote: peer reports, never the boss's instruction. Chatters see towers only.",
 				Type.Object({
 					level: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("query"), Type.Literal("detail")])),
 					name: Type.Optional(Type.String()), topic: Type.Optional(Type.String()), repo: Type.Optional(Type.String()),
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")])), device: Type.Optional(Type.String()),
-					only: Type.Optional(Type.String({ description: "waits/towers/capacity/pool/lines/priority (own)" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
+					main:Type.Optional(Type.String()), only: Type.Optional(Type.String({ description: "boxes/waits/towers/capacity/pool/lines/priority" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
 					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
 				}),
 				async (params, _signal, ctx) => {
 					const { scope, device, thread, ticket } = params;
+					if (params.only === 'boxes' || params.wait?.includes('@')) {
+						if (towerCall || role() !== 'main' || s.remoteOrigin || link.remoteScope() || !s.boxes?.held()) throw new Error('Only the local box duty seat can read box waits across workspaces');
+						const result = await link.waitOp({ op: 'waits-read', boxes: true, device, wait: params.wait, main:params.main });
+						if (!result.boxes) throw new Error('The server does not support box duty');
+						return { text: typeof result.summary==='string' && result.summary ? result.summary : JSON.stringify(result), details: result };
+					}
 					if (params.only === "priority") return priorityView({ session: me(), dir: guiDir, localMain: !towerCall && role() === "main" && !s.remoteOrigin && !link.remoteScope(), manager: ctx?.sessionManager, bossTurn: priorityProof?.(undefined) === "boss-turn", now: cfg.now() }, params);
 					if (params.level !== "query" && ticket !== undefined && !link.remoteScope() && role() !== "member") return ((owners) => ({ text: JSON.stringify({ owners }, null, 2), details: { owners } }))(await ownersFor(ticket, { ask: cfg.ask ?? server?.ask, stateDir: guiDir, now: cfg.now(), net: () => read() })); // docs/specs/2026-12-09-owner-lookup.md: never in a remote turn
 					if (thread !== undefined && device !== undefined) throw new Error("thread is local; omit device to read it");
@@ -132,7 +147,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					// In a remote turn the towers section is for the senders, so its labels and names are scrubbed.
 					const remote = link.remoteScope(), towers = () => status(remote ? { project: remote.project } : undefined);
 					if (role() === "member") { const result = device === undefined ? { towers: await towers() } : {}; return { text: JSON.stringify(result, null, 2), details: result }; }
-					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), lines: () => readLines(guiDir, cfg.env, cfg.now), net: await read(), link, scope: scope ?? "all", reader:me(), readerTower:role()==='tower', towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
+					return boardResult({ dir: join(guiDir, "board"), now: cfg.now(), lines: () => readLines(guiDir, cfg.env, cfg.now), net: await read(), link, scope: scope ?? "all", reader:me(), readerTower:role()==='tower', towerLog:role()==='tower' && params.only==='logbook', workspace: s.at.workspaceId, slotDir: slotOf(cfg.stateDir ?? guiDir, cfg.env).dir, ...(device !== undefined ? { device } : {}), waits: boardWaits(op => link.waitOp(op), remote?.teams), ...(cards && !s.isTower ? { cards } : {}) }, params, { towers, ...(pair && { threads: () => pair.list() }) });
 				});
 			tool("boss_broadcast", "Send one message to other sessions in scope. all: every Pi on this machine (e.g. a sleep notice). Header is automatic.",
 				Type.Object({
@@ -168,7 +183,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			pi.on("tool_call", (e) => (e.toolName === "link_request" && (e as { parentToolCallId?: string }).parentToolCallId ? { block: true, reason: "link_request is called directly, not from another tool" } : undefined));
 			// Only where Straw Link is set up and the computer is attended (docs/specs/2026-11-23-lite-main.md §4): elsewhere every call is refused. Decided at the session start (`s.toolSet`): the next start sees a new team.
 			if (s.toolSet?.link ?? (link?.inUse() && link.attended())) pi.registerTool({ // a tower run passes no link and registers its own (runmode.ts)
-				name: "link_request", label: "link_request",
+				name: "link_request", label: "link_request", exposure: 'deferred',
 				description: LINK_REQUEST_DESCRIPTION,
 				parameters: linkRequestParameters(),
 				execute: async (toolCallId, params, signal, _update, ctx) => {
@@ -178,7 +193,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			});
 			if (!s.isTower) waitAsk?.();
 			// The stale reminder's snooze (docs/specs/2026-11-28-stale-snooze.md); its own tool since the hand-written line went (docs/specs/2026-12-02-todo-pool.md §8, B2). A main's line is its todo list's (capfill.ts).
-			if (!s.isTower) tool("boss_snooze", "Main only. Snooze your stale reminder: why, plus for (30m, 2h) or watch (your boss_watch key, until its next change); todo snoozes one todo.",
+			if (!s.isTower) tool("boss_snooze", "Main only. Snooze your stale reminder: why, plus for (30m, 2h) or watch (a boss_watch key, till it changes); todo: one. waitsOn needs none.",
 				Type.Object({ why: Type.String(), for: Type.Optional(Type.String()), watch: Type.Optional(Type.String()), todo: Type.Optional(Type.Number()) }),
 				(input) => capFill.snooze(input, cfg.ask ?? server?.ask));
 			// A main names its own tab: pi-auto-tab-name leaves a tab alone once anyone else labelled it.
@@ -208,9 +223,22 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// A main's kind (docs/specs/2026-11-09-agent-kinds.md §3). `integrator` is left out while integration is off.
 		addDuty() {
 			const kinds = COORDINATOR_DUTIES.filter((d) => (d !== "integrator" && d !== "releaser") || mainDuty.integrationOn());
-			tool("boss_duty", `Switch duty: coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: take (boss confirms) or leave the project seat.`,
-				Type.Object({ duty: Type.String({ enum: kinds }), reason: Type.String({ description: "Why now, one line, ≤200 chars." }), lead: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
-				async ({ duty, reason, lead, to }, signal, ctx) => {
+			tool("boss_duty", `Coordinator plans; ${kinds.includes("integrator") ? "integrator runs trains; releaser checks releases; " : ""}standing watches one system or machine indefinitely, not finishing tasks. lead: project. boxes: duty. command: center.`,
+				Type.Object({ duty: Type.Optional(Type.String({ enum: kinds })), reason: Type.String(), lead: Type.Optional(Type.Boolean()), boxes: Type.Optional(Type.Boolean()), command: Type.Optional(Type.Boolean()), to: Type.Optional(Type.String()) }),
+				async ({ duty, reason, lead, command, boxes, to }, signal, ctx) => {
+					if (boxes !== undefined) {
+						if (!s.boxes || duty !== 'standing' || command !== undefined || lead !== undefined || to !== undefined) throw new Error('Change boxes with duty standing, separately from other seats');
+						const why = mainDuty.check(duty, reason);
+						await s.boxes.change(boxes, why, signal, ctx, () => Boolean(s.remoteOrigin || link.remoteScope()), () => mainDuty.change('standing', why));
+						return { text: `You ${boxes ? 'hold' : 'do not hold'} the box duty seat.`, details: { duty, boxes } };
+					}
+					if (command !== undefined) {
+						if (!s.command || lead !== undefined || to !== undefined || (duty !== undefined && duty !== mainDuty.now())) throw new Error("Change the command center separately from duty or lead");
+						const why = mainDuty.check(mainDuty.now(), reason);
+						await s.command.change(command, why, signal, ctx, () => Boolean(s.remoteOrigin || link.remoteScope()), read);
+						return { text: `You ${command ? "hold" : "do not hold"} the command center. Your kind stays ${mainDuty.now()}.`, details: { duty: mainDuty.now(), command } };
+					}
+					if (!duty) throw new Error("Name duty or command");
 					const why = mainDuty.check(duty, reason, lead);
 					if (lead && !s.lead) await askLead(why, signal, ctx);
 					const exit = s.lead && (lead === false || duty !== "standing") ? await leaveFactory?.(why, to?.trim()) : undefined;
@@ -220,23 +248,17 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				});
 		},
 		// A main's own session rotation (docs/specs/2026-11-23-tower-revive.md §8): it opens its successor itself, with the handoff file as the new pi's first prompt; no /new, no boss.
-		addHandover() {
-			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
-				Type.Object({
-					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
-					reason: Type.String({ description: "One line of at most 200 characters." }),
-				}),
-				async ({ handoff, reason }, _signal, ctx) => {
+		async handover({ handoff, reason }:{handoff?:string;reason:string}, ctx?:ExtensionContext, switchModel?:string,checkSwitch?:()=>void,retained?:{loop:boolean;monitor:boolean}) {
 					if (s.remoteOrigin || link.remoteScope()) throw new Error("A teammate's turn cannot open a successor of this main");
 					if (s.isTower || role() === "tower") throw new Error("A tower hands over by itself (the server adopts its service); boss_handover is a main's");
 					if (role() === "train") throw new Error("A train does not rotate: it ends with its milestone report");
 					if (role() !== "main") throw new Error("Only a tab's main agent hands over; a chatter has no role to pass on");
 					// RVR-F002: the device's revoke and signed stop reach the mains its route rows name, by session id; a successor has none, so it would act on the peer's work outside them (D4 refuses a revive for the same reason).
-					if (s.openedBy?.startsWith("link:")) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not hand over: its successor would run outside the device's revoke and signed stop. Finish or report what you can; the device asks again`);
+					if (s.openedBy?.startsWith("link:")&&s.openedBy!==`link:${link.reportTo?.()}`) throw new Error(`A main opened for a teammate's device (${s.openedBy.slice(0, 40)}) does not hand over: its successor would run outside the device's revoke and signed stop. Finish or report what you can; the device asks again`);
 					const why = reason.replace(/\s+/g, " ").trim();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
 					const advice = (snapshot: unknown) => ticketHandoff(pi, handoverSnapshot(snapshot).data?.tasks);
-					if (handoff === undefined) return { text: `No successor opened.${advice(snapshotOfBranch(s.branch()))} Write the handoff and call boss_handover with its path and reason.`, details: { prepared: true } };
+					if (handoff === undefined) return { text: `Ready to hand over; nothing is open yet.${advice(snapshotOfBranch(s.branch()))} Write the handoff and call boss_handover with its path and reason.`, details: { prepared: true } };
 					const cwd = process.cwd(), path = isAbsolute(handoff) ? handoff : resolve(cwd, handoff);
 					let regular = false;
 					try { regular = lstatSync(path).isFile(); } catch { /* missing */ }
@@ -261,8 +283,10 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 							todos = writeHandoverTodos(path, snapshot);
 						} catch (error) { todos = { written: false, path: null, count: 0, reason: String(error) }; }
 						const next = await deliverHandoff({ pi, s, guiDir, me, cfg }, {
-							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next),
-						}, { from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
+							listen, accept, blockers, send: (to, message) => post(to, message, 'handoff', 'main', true), inherit: next => void topics?.inherit(next,switchModel),
+						}, { switchModel,checkSwitch,retained, from: { id: ctx?.sessionManager?.getSessionId?.() ?? me(), name }, handoff: path, todos, ...manual, ...(todos.written ? { todosPath: todos.path } : {}), ...(s.file ? { fromFile: s.file } : {}), carry: owesList(todos), reason: why, ...(s.duty ? { duty: s.duty } : {}), ...(s.lead ? { lead: s.lead } : {}), ...(s.openedBy ? { openedBy: s.openedBy } : {}), ...(bossWrote(s) && { bossWrote: true as const }) });
+						s.command?.pass(next.main);
+						s.boxes?.pass(next.main);
 						let unled = "";
 						const seat = s.lead;
 						try { mainDuty.passLead(next.main); } catch (error) { // the handover is committed: the rest of it goes on
@@ -277,7 +301,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					} finally {
 						s.handing = false;
 					}
-				});
+		},
+		addHandover() {
+			tool("boss_handover", "Main rotation, outside teammate turns: call with reason alone before writing the handoff. Then give its path to open your successor under your name and kind. On takeover relinquish your role.",
+				Type.Object({
+					handoff: Type.Optional(Type.String({ description: "Existing handoff path (absolute or cwd-relative)." })),
+					reason: Type.String({ description: "One line of at most 200 characters." }),
+				}), (params,_signal,ctx)=>this.handover(params,ctx));
 		},
 		addPromote() {
 			tool("boss_promote", "Become this tab's main agent when your work grows (several steps, workers, more than one app); refused when the tab has one. topic: your proposed topic; the tower records it.", Type.Object({ topic: Type.Optional(topicParameter()) }), async ({ topic }, _signal, ctx) => {
@@ -322,11 +352,14 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			const open = towerOpener();
 			tool("boss_revive_main", REVIVE_DESCRIPTION, reviveParameters(), async ({ action, session, reason }) => {
 				if ((action ?? "list") === "list") {
-					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed");
-					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now())].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
+					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "parked"), fold = foldLine(awayOf(guiDir, cfg.now(), undefined, s.at.workspaceId), cfg.now());
+					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now()), ...(fold ? [`${fold} (board_read only:"waits")`] : [])].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
 				}
 				if (!session || !reason) throw new Error("revive needs session and reason");
 				try {
+					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by: `tower ${s.ownName || me()}`, workspace: s.at.workspaceId }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
+					const woke = waking && await waking; // no wait before the revive's queue when nothing put away is named (RVR-F005)
+					if (woke) return { text: woke.text, details: woke };
 					const done = await open.revive({ session, reason, ...(s.remoteOrigin ? { origin: s.remoteOrigin } : {}) });
 					return { text: revivedText(done), details: done };
 				} catch (error) {

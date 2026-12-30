@@ -4,6 +4,7 @@ import { piInForeground } from "./foreground.ts";
 import type { HerdrCall } from "./herdr.ts";
 import { socketProcessReader } from "./terminal/herdr-processes.ts";
 import type { createMirrors } from "./mirror.ts";
+import { type Item, undiffed } from "./items.ts";
 import type { Net } from "./net.ts";
 import { type OperateScope, plan, refusalReply, unitsOfTab } from "./operateroutes.ts";
 import { sliceNet } from "./operateslice.ts";
@@ -25,6 +26,8 @@ export const MAX_UPLOAD = 2 * 1024 * 1024, MAX_WATCHES = 8, MAX_REPLY = 1024 * 1
 const no = (status: number, error: string, reason: string): Reply => ({ status, body: { error, reason } });
 
 interface Held { w: Watch; scope: OperateScope; /** The unit a session watch is of; a workspace's cards follow the scope on their own. */ key?: string }
+/** A page of items, a change, or one entry, without what an operate session does not get of the transcript. */
+const plain = (data: unknown): unknown => (Array.isArray((data as { items?: Item[] }).items) ? { ...(data as object), items: (data as { items: Item[] }).items.map(undiffed) } : undiffed(data as Item));
 const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 /** An entry's reply as the box sends it: over 1 MB its images go (`picsCut`, they are fetched one by one), and still over 1 MB it is refused. */
 function bounded(read: Reply): Reply {
@@ -134,7 +137,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 						if (epoch !== began) held.scope = reads(latest!); // a `rescope` ran meanwhile
 						if (held.key !== undefined && !held.scope.has(held.key)) return refusalReply({ ok: false, why: "out-of-scope", reason: "That unit is not one this session reaches." }); // the scope may have narrowed while the net was read
 						if (held.key !== undefined && roleOf(held.key) === "head") return refusalReply({ ok: false, why: "route", reason: "The head tower is box-wide: an operate session does not reach it." }); // the registry is filled by the reading above
-						const send: Send = (...args) => sink(id, ...args), hub = scoped(() => held.scope, transcripts);
+						const send: Send = (event, data, ...rest) => sink(id, event, event === "history" ? plain(data) : data, ...rest), hub = scoped(() => held.scope, transcripts);
 						held.w = workspace ? watchWorkspace(hub, at.slice(2), send) : watchSession(hub, at, send);
 						watches.set(id, held);
 						void held.w.refresh().catch(() => {});
@@ -178,7 +181,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 								if (pic && pic.bytes.length > MAX_REPLY) return no(413, "too_large", "The image is larger than 1 MB.");
 								return pic ? { status: 200, body: { type: pic.type, base64: pic.bytes.toString("base64") } } : no(404, "not_found", "No such image.");
 							}
-							const read = await api(hub, parts, query);
+							const got = await api(hub, parts, query), read = parts[0] === "transcripts" ? got : { ...got, body: plain(got.body) };
 							return parts[0] === "entry" ? bounded(read) : read;
 						} catch {
 							return no(404, "not_found", "Nothing to read there.");

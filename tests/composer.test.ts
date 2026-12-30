@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wakeOf, placeholderOf, aftermath, barOf, blocked, confirmed, draftOf, endTake, recall, recallTake, settleTake, startTake, takeWhy, typable, withPulled } from "../gui/composer.ts";
+import { keyboardUp, wakeOf, placeholderOf, aftermath, barOf, blocked, confirmed, draftOf, endTake, recall, recallTake, settleTake, startTake, takeWhy, typable, withPulled } from "../gui/composer.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { channelOf, closed } from "../gui/scene.ts";
 import type { Answer } from "../gui/post.ts";
@@ -183,6 +183,15 @@ test("a tower's empty box: held, ally, a live conversation (not ending), else th
 	assert.equal(placeholderOf({ ...unit, conversation: true, allyLive: true }), m.placeholder_ally());
 	assert.equal(placeholderOf({ ...unit, eventRun: true }), m.placeholder_event_run());
 	assert.equal(placeholderOf({ ...unit, wakes: false }), m.placeholder({ name: "tower" }));
+	const named = { ...unit, wakes: false, name: "main · billing" }, g = globalThis as { document?: unknown }, was = g.document;
+	try {
+		g.document = { documentElement: { dataset: { mode: "ade" } } };
+		assert.equal(placeholderOf(named), m.placeholder({ name: "billing" }), "ADE names it as its header does");
+		g.document = { documentElement: { dataset: {} } };
+		assert.equal(placeholderOf(named), m.placeholder({ name: "main · billing" }));
+	} finally {
+		g.document = was;
+	}
 	const svc = { state: "running", run: {}, allyRuns: [] as unknown[] };
 	assert.equal(wakeOf({ ...svc, conversation: {} }).conversation, true);
 	assert.equal(wakeOf({ ...svc, conversation: { closing: true } }).conversation, false, "a closing conversation is not continued");
@@ -234,4 +243,14 @@ test("the mounted composer hides its box and shows the bar for an ended session,
 	composer.update({ ...unit, control: true, live: true });
 	assert.equal(bar.hidden, true);
 	assert.equal(row.hidden, false, "the box comes back with a live session");
+});
+
+test("a touch screen's keyboard is open when much of the tallest visible height is gone, whether the browser shrinks the page with it or not", () => {
+	const see = (width: number, height: number, inner: number, scale = 1) => keyboardUp({ width, height, scale }, inner);
+	assert.equal(see(390, 844, 844), false);
+	assert.equal(see(390, 480, 844), true, "the page keeps its height");
+	assert.equal(see(390, 480, 480), true, "the page is resized with it");
+	assert.equal(see(390, 760, 760), false, "a browser's own bar");
+	assert.equal(see(195, 422, 844, 2), false, "pinched in");
+	assert.equal(see(844, 390, 390), false, "turned on its side");
 });

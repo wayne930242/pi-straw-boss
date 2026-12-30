@@ -5,6 +5,7 @@ import { execFileExe } from "../exe.mjs";
 // The process table of the account: what `ps` tells about each process, and the relations the reaper decides on. A process is known by (pid, start time), never by pid alone: a pid is reused.
 // Nothing here reads or returns a command line or an environment; `comm` is the program's name only (on Linux, where it is a thread name a program may set for itself, `exe` names the program).
 
+import { birthIn, bootId, type ReadProc } from "./birth.ts";
 import type { Proc } from "./proc.ts";
 export * from "./proc.ts";
 
@@ -29,7 +30,7 @@ export function parsePs(text: string): Proc[] {
 		const m = ROW.exec(line);
 		const cpu = m ? cpuSeconds(m[8]!) : undefined;
 		if (!m || cpu === undefined) continue;
-		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[7]!, cpu, ...(m[6] ? { rssKb: Number(m[6]) } : {}), comm: m[9]!, zombie: m[5]!.startsWith("Z"), ...(m[5]!.includes("s") ? { session: true as const } : {}) });
+		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[7]!, cpu, ...(m[6] ? { rssKb: Number(m[6]) } : {}), comm: m[9]!, zombie: m[5]!.startsWith("Z"), ...(/^[RUD]/.test(m[5]!) ? { running: true as const } : {}), ...(m[5]!.includes("s") ? { session: true as const } : {}) });
 	}
 	return table;
 }
@@ -46,10 +47,17 @@ export function exeName(link: string): string | undefined {
 	return name && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : undefined;
 }
 
+/** The rows with their `birth`. A row whose stat cannot be read (it ended since `ps` listed it) stays as it is. */
+function withBirth(table: readonly Proc[], proc?: ReadProc): Proc[] {
+	const boot = bootId(proc);
+	return table.map((p) => ((birth) => (birth ? { ...p, birth } : p))(birthIn(boot, p.pid, proc)));
+}
+
 /** The account's own processes, now (`all`: every account's, which the kill sequence reads so a group with a foreign member is not signalled whole). Undefined on a platform without `ps`; a failed `ps` throws (the caller must not decide on a table it did not get). */
-export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false }: { uid?: number; platform?: NodeJS.Platform; all?: boolean } = {}): Promise<Proc[] | undefined> {
+export async function readTable(ask: Run = run, { uid = process.getuid?.(), platform = process.platform, all = false, proc }: { uid?: number; platform?: NodeJS.Platform; all?: boolean; /** Reads a file of /proc. */ proc?: ReadProc } = {}): Promise<Proc[] | undefined> {
 	if (platform === "win32") return undefined;
-	return parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
+	const table = parsePs(await ask("ps", PS_ARGS)).filter((p) => all || uid === undefined || p.uid === uid);
+	return platform === "linux" ? withBirth(table, proc) : table;
 }
 
 /** The row with its `exe` on Linux, for a process whose name is about to be shown (the removal guard's refusal, a kill report's `left`). Lazy on purpose: the 10 s tick reads the table for owners and never shows a name, so it must not pay a `readlink` per row. Only the account's own live rows are looked up; a link that cannot be read (gone, EACCES) leaves the row as it is, and this never throws. */

@@ -322,3 +322,23 @@ test("a local pad (no away fact) is unchanged", () => {
 	p.update();
 	assert.ok(keys().every((k) => !key(k!).disabled));
 });
+
+test("in ADE on a phone the pad is two rows with plain names, the keyboard's button and 符合寬度 have their places, and every other key is under 更多按鍵", async () => {
+	const { m } = await import("../gui/paraglide/messages.js");
+	const was = globalThis.matchMedia;
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	Object.assign(document, { documentElement: { dataset: { mode: "ade" } } });
+	try {
+		const { el, keys } = pad(), rows = () => el.kids.filter((k): k is El => k instanceof El);
+		const said = (row: El) => row.kids.map((k) => (k as El).text || (k as El).attrs.get("class"));
+		assert.deepEqual(said(rows()[0]!), [m.ade_key_leave(), "Tab", "↑", m.ade_key_ok()]);
+		assert.deepEqual(said(rows()[1]!), ["pad-kb", "←", "↓", "→"]);
+		const more = rows()[2]!;
+		assert.deepEqual([more.attrs.get("class"), (more.kids[0] as El).text], ["pad-more", m.ade_more_keys()]);
+		assert.ok(more.all().some((x) => x.attrs.get("class") === "pad-fit"));
+		assert.deepEqual(keys().sort(), [...PAD].sort(), "no key is lost");
+	} finally {
+		Object.assign(globalThis, { matchMedia: was });
+		delete (document as { documentElement?: unknown }).documentElement;
+	}
+});

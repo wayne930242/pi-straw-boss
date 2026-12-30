@@ -16,6 +16,6 @@ test('capfill indexes intact link lists and the last 64 closures (including tomb
 	await change(); tasks[0]!.status = 'deleted'; await change();
 	const dir = join(w.stateDir, 'capacity'), raw = JSON.parse(readFileSync(join(dir, '01a253b4.json'), 'utf8'));
 	const since = raw.waits[0].since[links[0]!]; assert.ok(Number.isSafeInteger(since));
-	assert.deepEqual(raw.waits, [{ id: 2, links, since: Object.fromEntries(links.map(l => [l, since])) }, {id:3, links:[], until:Date.parse('2099-02-01')}]); assert.equal(raw.closed.length, 64); assert.deepEqual(raw.closed[0], { id: 1, uid: 't_abcdefghij' });
+	assert.deepEqual(raw.waits, [{ id: 2, links, since: Object.fromEntries(links.map(l => [l, since])) }, {id:3, links:[], until:Date.parse('2099-02-01')}]); assert.equal(raw.closed.length, 64); assert.deepEqual(raw.closed[0], { id: 1, uid: 't_abcdefghij', gone: true });
 	assert.equal(readCaps(dir)[0]?.waits, undefined); assert.deepEqual(readCaps(dir, Date.now(), true)[0]?.closed, raw.closed);
 });

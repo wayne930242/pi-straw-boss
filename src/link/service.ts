@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { restrictNotice } from "./text.ts";
 import { join } from "node:path";
 import type { Session } from "../intercom/session.ts";
+import { birthOf } from "../procs/birth.ts";
 import { startOf } from "../startof.ts";
 import { type Channel, type Kit, REGISTER } from "../state.ts";
 import type { DeviceKeys } from "./device.ts";
@@ -93,7 +94,7 @@ export interface ServiceOptions {
 		waitOps?: (body: Record<string, unknown>, from: string) => Promise<unknown>;
 		/** An answer to a `forward` confirm for a tower identity the server runs (an ally run waits for it): true when the server took it, so it is not published on the channel. */
 		confirmed?: (tower: string, dialogId: string, allow: boolean) => boolean;
-		/** The tower identities the server runs with no pane (`towerRuns.headless` only; towers.ts `servedTowers`): the holder's net lists them (routing.ts `NetView.served`). */
+		/** The tower identities the server runs with no pane or as itself only (`sends`; towers.ts `servedTowers`): the holder's net lists them (routing.ts `NetView.served`). */
 		servedTowers?: () => ServedTower[];
 	};
 }
@@ -109,7 +110,7 @@ export function operateSink(attended: boolean, o: Pick<ServiceOptions, "operate"
 
 const NOTICES = 10;
 /** The holder ops the wait router answers (src/server/linkwaitsops.ts). */
-const WAIT_OPS = ["device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "pool-pull", "cap-adjust", "link-job"];
+const WAIT_OPS = ['box-drain','box-self','box-rule','give-line','give-check','give-verdict','report-stop',"report-close", "device-resolve", "wait-act", "wait-cancel", "wait-cancel-one", "waits-read", "standing-send", "pool-push", "pool-pull", "cap-adjust", "link-job"];
 /** A wait a send carries, checked as the wire's encoder will check it again. */
 const waitOf = (v: unknown): WaitWire | undefined => {
 	const w = v as Partial<WaitWire> | null;
@@ -237,7 +238,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 	 * The server ranks as a tower: it is the only candidate now, and a holder of the previous build that is a session cannot outrank it by build or by role (election.ts
 	 * `outranks`). Sessions of the previous build still contest a record that is vacant or whose process is gone, and the server takes it back at its next look.
 	 */
-	const self = () => ({ session: sid(), version, tower: true, pid, started: started?.() ?? (startedAt ??= startOf(process.pid)) });
+	const self = () => ({ session: sid(), version, tower: true, pid, started: started?.() ?? (startedAt ??= startOf(process.pid)), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)) });
 	/** One look at the election, serialised: the server looks at the record, and takes it when the rules say it may. */
 	const look = (): Promise<void> => (looking ??= (async () => {
 		if (stopped) return;
@@ -282,9 +283,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 		if (op.op === "list") return { ok: true, teams: holder.list(only) };
 		if (op.op === "board-read") return holder.boards({ ...(only ? { only } : {}), ...(typeof op.device === "string" ? { device: op.device } : {}) });
 		if (op.op === "send" && typeof op.device === "string" && typeof op.text === "string") {
-			const r = body as { team?: unknown; awaitsReply?: unknown; inReplyTo?: unknown; wait?: unknown };
+			const r = body as { report?: unknown; team?: unknown; awaitsReply?: unknown; inReplyTo?: unknown; wait?: unknown };
 			const wait = waitOf(r.wait);
-			return holder.send({ fromSession: from, ...(served ? { served } : {}), ...(typeof r.team === "string" ? { team: r.team } : {}), device: op.device, text: op.text, reply: op.reply === true, ...(typeof op.workspace === "string" && op.workspace ? { workspace: op.workspace } : {}), ...(typeof r.awaitsReply === "string" ? { awaitsReply: r.awaitsReply } : {}), ...(typeof r.inReplyTo === "string" ? { inReplyTo: r.inReplyTo } : {}), ...(wait ? { wait } : {}) });
+			return holder.send({ fromSession: from, ...(served && r.report === true && { report: true as const }), ...(served ? { served } : {}), ...(typeof r.team === "string" ? { team: r.team } : {}), device: op.device, text: op.text, reply: op.reply === true, ...(typeof op.workspace === "string" && op.workspace ? { workspace: op.workspace } : {}), ...(typeof r.awaitsReply === "string" ? { awaitsReply: r.awaitsReply } : {}), ...(typeof r.inReplyTo === "string" ? { inReplyTo: r.inReplyTo } : {}), ...(wait ? { wait } : {}) });
 		}
 		if (typeof op.op === "string" && WAIT_OPS.includes(op.op)) return tower?.waitOps ? tower.waitOps(body as Record<string, unknown>, from) : { ok: false, error: "This server keeps no link waits" };
 		if (op.op === "taken" && typeof op.id === "string") return (await holder.taken(op.id, from), { ok: true });
@@ -348,7 +349,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 			case "leave": return h.admin.leave({ team: text("team"), force: a.force === true });
 			case "dialog-answer": return typeof a.answer === "object" && a.answer !== null && !Array.isArray(a.answer) ? h.answerDialog(text("device"), text("dialogId"), text("digest"), JSON.stringify(a.answer)) : { ok: false, error: "Answer the question" };
 			// An admin's (or a dispatcher's) request that an unattended box stop one main: the holder keeps the checks (an attended asker, an unattended member, the box's caps, the handle, the mode), the box decides.
-			case "unit-stop": return typeof a.reason === "string" || a.reason === undefined ? h.requestUnitStop(text("team"), text("device"), { handle: text("handle"), mode: text("mode"), reason: text("reason") }) : { ok: false, error: "A reason is text" };
+			case "unit-stop":
+				if(a.reason==='report-close'||a.reason==='report-wrap')return {ok:false,error:'Only the box duty may close a report'};
+				return typeof a.reason === "string" || a.reason === undefined ? h.requestUnitStop(text("team"), text("device"), { handle: text("handle"), mode: text("mode"), reason: text("reason") }) : { ok: false, error: "A reason is text" };
 			case "confirm-answer": return typeof a.allow !== "boolean" ? { ok: false, error: "Allow or deny" } : typeof a.digest !== "string" ? { ok: false, error: "Look at the request again" } : h.answerConfirm(text("dialogId"), a.allow, a.digest); // the page names the request it showed: a body without its digest is refused
 			default: return { ok: false, error: "unknown request" };
 		}

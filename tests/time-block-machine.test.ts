@@ -95,6 +95,20 @@ for (const path of ['post', 'wait']) test(`a long pool ${path} binds the parked 
 	await a.tick(); assert.deepEqual(a.notices, []);
 });
 
+test('a long park that names its ticket opens no second one, and is not asked to', async t => { // 2026-12-27: three tickets nobody wanted
+	const a = await rig(t); a.listen();
+	const { items: [id] } = await a.call('pool', { action: 'post', what: 'APP-7: check it after the release', until: '48h' });
+	assert.deepEqual(a.calls, []); assert.equal(a.get(id!).source, undefined);
+	await a.tick(); assert.deepEqual(a.notices, []);
+});
+
+test('a project the config names gets no ticket from a long park, and no notice for one', async t => {
+	const a = await rig(t); a.listen();
+	writeFileSync(join(a.dir, 'config.json'), JSON.stringify({ pool: { noTickets: [a.project] } }));
+	const { items: [id] } = await a.call('pool', { action: 'post', what: 'park this', until: '48h' });
+	await a.tick(); assert.deepEqual(a.calls, []); assert.deepEqual(a.notices, []); assert.equal(a.get(id!).state, 'open');
+});
+
 test('a flush posts once; the server retries delivery, not creation, even one minute inside the 24 h boundary', async t => {
 	const a = await rig(t); a.listen(); await a.move(); await a.m.fire('agent_end');
 	a.clock.advance(MIN);

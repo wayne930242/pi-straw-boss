@@ -23,6 +23,10 @@ import { trustDir } from "./trust/files.ts";
 import { holdsTopic, readTopic, topicLine, topicsDir } from "./topic.ts";
 
 const OUTBOX = "intercom:outbox-request", OUTBOX_RESULT = "intercom:outbox-result", SEND_MS = 30_000;
+/** pi-intercom gives a send 10 s for the receiver's receipt, and calls the lack of one `session_unavailable`: the message went out all the same. */
+const late = (r: SendResult): SendResult => (r.status === "failed" && r.detail === "Send timeout" ? { ...r, code: DELIVERY_UNKNOWN } : r);
+/** Each send reads the broker's whole session list first, so a broadcast to all at once made the broker too slow for its own receipts (47 recipients, 12/26). */
+const AT_ONCE = 6;
 /** When a failed send to a tower identity is tried again, counted from the first failure, and how often the identity is looked for meanwhile. */
 const TOWER_RETRY_AT = [2000, 5000, 10_000, 20_000], TOWER_POLL_MS = 500;
 
@@ -53,7 +57,7 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 				clearTimeout(timeout);
 				resolve(result);
 			};
-			const off = pi.events.on(OUTBOX_RESULT, (data) => (data as SendResult).requestId === requestId && done(data as SendResult));
+			const off = pi.events.on(OUTBOX_RESULT, (data) => (data as SendResult).requestId === requestId && done(late(data as SendResult)));
 			const timeout = setTimeout(() => done({ status: "failed", code: DELIVERY_UNKNOWN, detail: `no result within ${SEND_MS / 1000} s` }), SEND_MS);
 			pi.events.emit(OUTBOX, { version: 1, requestId, extensionId: "pi-straw-boss", extensionName: "Pi Straw Boss", to, message, ...(exact ? { exact: true } : {}), ...(confirm ? { confirm: true } : {}), ...(quiet ? { noWake: true } : {}) });
 		});
@@ -183,7 +187,11 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	/** The message under its header, once for the whole audience: every recipient reads the same line, with the others named in it. */
 	const deliver = async (targets: Session[], message: string, kind: Kind, scope: string, reply: boolean, net: Net, origin?: string, why?: Why, extra: Pick<Stamp, "ask" | "relay" | "inReplyTo" | "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork" | "item"> = {}, confirm = false, quiet = false) => {
 		const line = stamp({ from: selfParty(net), kind, scope, to: targets.map((x) => partyOf(x, net)), reply, ...(origin ?? s.remoteOrigin ? { origin: (origin ?? s.remoteOrigin)! } : {}), ...(why ? { why } : {}), ...extra }, message);
-		return Promise.all(targets.map(async (x) => ({ id: x.id, name: nameOf(x), ...(await send(x.id, line, true, confirm, quiet)) })));
+		const results: (SendResult & { id: string; name: string })[] = [], queue = [...targets.entries()];
+		await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+			for (let next = queue.shift(); next; next = queue.shift()) results[next[0]] = { id: next[1].id, name: nameOf(next[1]), ...(await send(next[1].id, line, true, confirm, quiet)) };
+		}));
+		return results;
 	};
 	/** One session by id, with a header. The result is intercom's. `quiet`: a note the receiver reads on its next turn, which starts none (the sb server's sends only). */
 	const post = async (to: string, message: string, kind: Kind, scope: string, reply: boolean, origin?: string, why?: Why, extra: Pick<Stamp, "wait" | "fwd" | "fwdFrom" | "peer" | "waitsOn" | "handedTo" | "dlv" | "route" | "fork" | "item"> = {}, confirm = false, retry = false, quiet = false): Promise<SendResult> => {
@@ -222,8 +230,9 @@ export function createReach({ pi, cfg, s, guiDir, me, role, tell }: Kit, server:
 	const reachable = (net: Net) => stationsOf(net).map((st): Station => ({ ...st, sessions: st.sessions.filter((x) => x.id !== me()) })).filter((st) => st.sessions.length && !(st.self && st.via !== "tower"));
 	const noTower = (st: Station) => (st.via === "tower" ? undefined : `no tower in ${st.workspace.label}: ${st.via}`);
 	const report = (results: Awaited<ReturnType<typeof deliver>>, notes: Map<string, string>, scope: string) => {
-		const summary = results.map((r) => `${r.name}: ${r.status}${r.code ? ` (${r.code})` : ""}${notes.has(r.id) ? ` [${notes.get(r.id)}]` : ""}`).join("\n") || "no recipients";
-		if (results.some((r) => r.status !== "sent")) throw new Error(`Not every recipient received it:\n${summary}`);
+		const lost = results.some((r) => r.code === DELIVERY_UNKNOWN);
+		const summary = results.map((r) => `${r.name}: ${r.code === DELIVERY_UNKNOWN ? "unconfirmed" : `${r.status}${r.code ? ` (${r.code})` : ""}`}${notes.has(r.id) ? ` [${notes.get(r.id)}]` : ""}`).join("\n") || "no recipients";
+		if (results.some((r) => r.status !== "sent")) throw new Error(`Not every recipient received it:\n${summary}${lost ? "\nUnconfirmed: sent, with no receipt in time. It has most likely arrived: do not send it again." : ""}`);
 		return { text: `Broadcast to ${results.length} session(s):\n${summary}`, details: { scope, results } };
 	};
 	const broadcast = async (message: string, scope: Scope, reply = false) => {

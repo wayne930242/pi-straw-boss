@@ -61,7 +61,8 @@ test("retire-train needs the live guard's explicit declaration and the exact han
 	const { train, tower, sender } = await withTrain();
 	await world.quiet();
 	const handoff = world.broker.delivered.find(d => d.to === train.id)!.message;
-	train.transcript.push({ type: "message", message: { role: "user", content: handoff } });
+	const manifest = { type: 'custom_message', customType: 'intercom_message', content: handoff };
+	train.transcript.push(manifest);
 	const reg = train.regs.get("straw-boss/control")!;
 	const ask = async (reqId: string, request: string) => {
 		const proof = { train: "acme/2026-11-06-m", pane: train.pane, sender: sender.id, key: requestKey(sender.id, request) };
@@ -74,6 +75,9 @@ test("retire-train needs the live guard's explicit declaration and the exact han
 	assert.match((await ask("before", MANIFEST)).reason ?? "", /no matching abort/);
 	assert.equal(await call(train, "call_tower", { why: "blocked", reply: false, message: "abort-before-assembly" }), undefined);
 	assert.match((await ask("different", MANIFEST + " ")).reason ?? "", /no matching abort/);
+	train.transcript.push({ type: 'message', message: { role: 'user', content: 'Stop. I changed the order.' } }, { type: 'message', message: { role: 'assistant', stopReason: 'error' } });
+	assert.match((await ask('unanswered', MANIFEST)).reason ?? '', /unanswered/);
+	train.transcript.splice(-2); // the manifest alone needs no answer
 	const reply = await ask("original", MANIFEST);
 	assert.equal(reply.accepted, true, reply.reason ?? "retirement declined");
 });

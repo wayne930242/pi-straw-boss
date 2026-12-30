@@ -1,0 +1,192 @@
+import type { Net } from "../src/contracts/snapshot.ts";
+import type { Wake } from "./adeacts.ts";
+import { mountRest } from "./aderest.ts";
+import { again, sheet } from "./backstack.ts";
+import { mountList, opener, startAt } from "./adelist.ts";
+import { narrow, onNarrow } from "./adelimits.ts";
+import { mountPhone } from "./adephone.ts";
+import { type LoadRules, ruleDoor } from "./ruledoor.ts";
+import { psheet, refit } from "./psheet.ts";
+import { agentOf } from "./agent.ts";
+import { h, hc, tap } from "./dom.ts";
+import { createPrefs } from "./prefs.ts";
+import { formatRoute, type Route } from "./router.ts";
+import { m } from "./sentences.ts";
+
+// ADE (docs/specs/2026-12-24-ade.md §4): the list at the left, and in the middle one agent's conversation, which is today's session view (session.ts) laid out by ade.css. This is what stands around it: the list, the words where
+// there is no agent to show, and a plain terminal in the middle. A chunk of its own, loaded with ade.css the first time the page is in ADE; main.ts draws it with every snapshot and every route.
+
+type Mount = typeof import("./toolbox.ts").mountToolbox;
+interface Tools { el: HTMLElement; box?: ReturnType<Mount> }
+export interface AdeDeps {
+	loadTools?(): Promise<Mount>;
+	toolsDemo?: boolean;
+	loadRules?: LoadRules;
+	shell: HTMLElement;
+	store: Pick<Storage, "getItem" | "setItem">;
+	/** Goes to a route in place of the history entry shown. */
+	go(route: Route): void;
+	/** Shows a terminal inside a host until the function it gives is called. */
+	embed(key: string, name: string, host: HTMLElement, end: () => void): Promise<() => void>;
+	/** The sheet with an agent's facts (the dossier). */
+	info: { open(): boolean; show?(): void; close(): void; /** One step out of a document it shows; false when it shows none. */ back?(): boolean };
+	/** 立即喚醒 of one put away, as its foot has it. */
+	away?: Wake;
+	/** Shows the terminal of the session the page is on, or is going to. */
+	terminal?(key: string): void;
+	now?(): number;
+}
+export type Ade = ReturnType<typeof mountAde>;
+/** So many turned folds are kept: those of agents long gone fall off the front. */
+const FOLDS = 200;
+
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules = async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, now = Date.now }: AdeDeps) {
+	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
+	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
+	const flip = (id: string) => {
+		if (!flips.delete(id)) flips.add(id);
+		prefs.set("adeFolds", [...flips].slice(-FOLDS).join(" "));
+	};
+	const phone = mountPhone(shell);
+	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
+	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
+	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
+	start.hidden = plain.hidden = true;
+	// A phone has the list in the drawer (drawer.ts), pulled out of the edge or by this button.
+	const menu = h("button", { type: "button", class: "ade-menu", "aria-label": m.ade_list() });
+	const drawer = () => document.dispatchEvent(new Event("sb-drawer"));
+	menu.onclick = drawer;
+	shell.append(menu, start, plain);
+	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
+	shell.append(phone.sheet, phone.bar); // and on a phone the bar last, where it stands
+	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
+	const phoned = (el: HTMLElement) => {
+		const drawn = narrow() && document.querySelector<HTMLElement>(".drawer");
+		if (drawn) psheet(drawn, { shut: drawer, tab: "list", open: () => drawn.classList.contains("on") });
+		if (el.parentNode !== (drawn || shell)) drawn ? drawn.append(el) : menu.before(el);
+	};
+
+	phoned(list.el);
+	/** The notices of the header (a phone that asks to pair, a team's alert) stand in the foot's line, after the settings, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch.
+	    A phone has no foot: all of it, 工具箱 and 設定 too, stands in the sheet of 更多 (adephone.ts). */
+	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop"), roster = shell.querySelector("#roster-open"), auto = shell.querySelector("#auto-sw");
+	const footed = (on: boolean) => {
+		const home = on && narrow() ? phone.acts : list.el, mine = (el: Element) => list.el.contains(el) || phone.acts.contains(el);
+		if (!home.contains(list.tools)) home.append(list.tools, list.settings);
+		if (notices && popovers) on ? home.contains(notices) || home.append(notices) : mine(notices) && popovers.before(notices);
+		if (roster && auto) on ? home.contains(roster) || home.append(roster) : mine(roster) && auto.after(roster);
+	};
+	// A phone turned on its side is a wide screen: the list and its foot are in their place at once, not at the next snapshot, and what a wide screen does not show is shut, with its step of the history.
+	onNarrow(() => {
+		const on = !menu.hidden, panel = document.querySelector<HTMLElement>(".drawer");
+		phone.close();
+		if (on && panel && !panel.inert) drawer();
+		refit();
+		phoned(list.el);
+		footed(on);
+		if (on && net) (rules.draw(net.rules, list.tools), show());
+	});
+
+	// The conversation stays mounted at its own route, including any unfinished message.
+	const stage = shell.querySelector("#stage");
+	let tools: Tools | undefined;
+	// Back closes the toolbox (a step at a time, as Escape does) and a plain terminal.
+	const toolsStep = sheet(() => (tools?.box?.back() ? toolsStep(true) : leave())), plainStep = sheet(() => (close(), show()));
+	function leave(focus = true) {
+		if (!tools) return;
+		toolsStep(false);
+		tools.box?.close(); tools.el.remove(); tools = undefined;
+		stage?.removeAttribute("inert"); shell.removeAttribute("data-tools");
+		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
+		if (focus) (list.el.closest(".drawer") ? phone.more : list.tools).focus();
+	}
+	list.tools.onclick = () => openTools();
+	const rules = ruleDoor(loadRules, (page) => (phone.close(), close(), info.close(), show(), menu.after(page)), () => (narrow() ? phone.more : rules.el).focus());
+	list.el.addEventListener("click", (e) => (e.target as Element).closest?.("a[data-route]") && rules.page()?.away()); // the agent under the page too, whose address is there already
+	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
+		if (tools || list.el.hidden) return;
+		rules.page()?.leave();
+		phone.close();
+		const panel = list.el.closest<HTMLElement>(".drawer");
+		if (panel && !panel.inert) drawer();
+		close(); if (info.open()) info.close(); show();
+		const el = h("section", { class: "toolbox", "aria-label": m.tb_title(), "data-hush": "" }, m.loading());
+		const current: Tools = { el }; tools = current;
+		toolsStep(true);
+		list.tools.textContent = m.tb_title(); menu.setAttribute("aria-label", m.tb_back());
+		list.el.hidden = true; stage?.setAttribute("inert", ""); shell.setAttribute("data-tools", "");
+		menu.onclick = () => leave(); menu.after(el);
+		try {
+			const mount = await loadTools();
+			if (tools === current) current.box = mount({ el, prefs, target, leave: () => leave() });
+		} catch {
+			if (tools !== current) return;
+			leave(); list.tools.textContent = `${m.tb_title()} · ${m.ade_retry()}`;
+		}
+	}
+	function close() {
+		term?.off?.();
+		term = undefined;
+		plainStep(false);
+	}
+	/** A plain terminal takes the middle; the agent under it stays the page's address, and any other route closes it. */
+	function open(id: string) {
+		const p = net?.plain?.find((x) => x.id === id);
+		if (list.el.closest(".drawer")) drawer(); // shuts it: the terminal is behind it
+		if (!p || term?.id === id) return;
+		close();
+		rules.page()?.away();
+		info.close(); // the sheet tells of the agent, not of this terminal
+		const mine = (term = { id, under: route } as NonNullable<typeof term>);
+		plainStep(true);
+		void embed(`grant:${id}`, p.name || m.ade_word_term(), host, () => {}).then((off) => (term === mine ? (mine.off = off) : off()));
+		show();
+	}
+	function show() {
+		const p = term && net?.plain?.find((x) => x.id === term!.id);
+		if (term && (!p || term.under !== route)) close();
+		plain.hidden = !term;
+		if (p && term) [name.textContent, dir.textContent] = [p.name || m.ade_word_term(), p.dir ?? ""];
+		const none = lost && !term, base = net?.bases.find((b) => !b.box);
+		start.hidden = !none;
+		if (none) {
+			[title.textContent, why.textContent, act.textContent] = base ? [m.ade_no_agent(), m.ade_no_agent_more(), m.ade_new()] : [m.ade_no_project(), m.ade_no_project_more(), m.ade_pick_folder()];
+			opener(act, base);
+		}
+		shell.toggleAttribute("data-ade-over", none || Boolean(term));
+		phone.draw(true, none || Boolean(term));
+		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
+	}
+	return {
+		mountRest, openTools,
+		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
+		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
+			if (!on || formatRoute(route) !== formatRoute(to)) (leave(false), rules.page()?.away());
+			if (on && menu.hidden) again();
+			menu.hidden = !on; list.el.hidden = !on || !!tools;
+			footed(on);
+			if (on) rules.draw(snap?.rules, list.tools);
+			refit();
+			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
+			[net, route, at] = [snap, to, shown];
+			if (!net) return;
+			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
+			lost = to.view === "map" || to.view === "workspace" || ("ws" in shown && !shown.ws); // no session of that agent was ever told of
+			const next = lost ? startAt(net, { kept: prefs.get("adeAgent") ?? undefined, ws: to.view === "workspace" ? to.ws : undefined, at: now() }) : undefined;
+			if (next && formatRoute(next) !== formatRoute(to)) return go(next);
+			if ("key" in shown && shown.ws && prefs.get("adeAgent") !== agentOf(shown.key)) prefs.set("adeAgent", agentOf(shown.key));
+			phoned(list.el);
+			show();
+			if (toolsDemo) { toolsDemo = false; requestAnimationFrame(() => void openTools()); }
+		},
+		/** Escape closes what is open over the conversation; true when it had something to close. */
+		escape(): boolean {
+			if (tools) { if (!tools.box?.back()) leave(); return true; }
+			if (phone.close() || rules.page()?.escape()) return true;
+			if (!info.open()) return false;
+			if (info.back?.()) return true;
+			info.close();
+			return true;
+		},
+	};
+}

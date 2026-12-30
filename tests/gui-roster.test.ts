@@ -57,6 +57,25 @@ test("a line says who has the turn, for how long against what was said, who wait
 	assert.deepEqual([link.dataset.route, link.getAttribute("aria-label")], [formatRoute({ view: "session", ws: "w1", key: "a1" }), "開啟 billing-main"]);
 });
 
+test("a hold on heavy work is one line above the heavy jobs: whose, what, why and until when; an entry it stops has no place and no forecast", () => {
+	const hold = { id: "ab12cd34", name: "sb-lead", why: "磁碟快滿了", scope: "all" as const, until: NOW + 90 * MIN }, quiet = demoLines("empty", NOW), busy = demoLines("busy", NOW);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [hold] } }).has("ln-heavy")[0]!.textContent, /sb-lead 暫停了所有吃重工作，最晚到 11:30：磁碟快滿了/);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [{ ...hold, boss: true, scope: "test" }] } }).has("ln-heavy")[0]!.textContent, /你暫停了測試，最晚到 11:30/);
+	assert.match(desk({ ...quiet, heavy: { ...quiet.heavy!, holds: [{ ...hold, boss: true, extended: { name: "sb-lead", was: 0 } }] } }).has("ln-heavy")[0]!.textContent, /你暫停了所有吃重工作，最晚到 11:30：磁碟快滿了（由 sb-lead 延長）/);
+	const [box2, ...rest] = busy.lines, d = desk({ lines: [{ ...box2!, waiters: box2!.waiters.map((w, i) => (i ? w : { ...w, held: hold.id })) }, ...rest], heavy: { ...busy.heavy!, holds: [hold] } }), first = d.has("ln-wait", d.section("box2"))[0]!;
+	assert.equal(d.has("ln-place", first)[0]!.textContent, "–");
+	assert.match(first.textContent, /等吃重工作恢復才開始/);
+	assert.doesNotMatch(first.textContent, /輪到/);
+});
+
+test("a heavy job that sleeps says for how long, and that its place is lent: it takes none then", () => {
+	const busy = demoLines("busy", NOW), [first, ...rest] = busy.heavy!.holders, seen = (lent: boolean) => desk({ ...busy, heavy: { ...busy.heavy!, holders: [{ ...first!, asleep: { since: NOW - 14 * MIN, lent } }, ...rest] } }).has("ln-heavy")[0]!.textContent;
+	assert.match(seen(true), /3 個名額用了 1 個.*已經 14 分鐘沒有動靜，名額先讓給下一個/);
+	assert.match(seen(false), /3 個名額用了 2 個.*已經 14 分鐘沒有動靜(?!，)/);
+	locale = "en";
+	assert.match(seen(true), /asleep for 14 min, its place is lent/);
+});
+
 test("one line when nothing is held and nobody waits; a server with no lines says the same", () => {
 	assert.deepEqual(desk(demoLines("empty", NOW)).el.find((x) => x.classes.has("ln-body"))[0]!.textContent, "目前沒有人在用共用資源，也沒有人在等。");
 	assert.deepEqual(desk(undefined).text("ln-empty").length, 1);
@@ -287,5 +306,38 @@ test("an entry that left and stays only until its session is told is no waiter: 
 	assert.deepEqual([d.has("ln-wait", at).length, d.has("ln-count", at)[0]!.textContent], [count - 1, `${count - 1} 件在等`]);
 	assert.equal(d.has("ln-place", at)[0]!.textContent, "1");
 	assert.equal(d.button("調整「結帳頁冒煙測試」"), undefined);
-	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它的工作階段/);
+	assert.match(at.textContent, /「結帳頁冒煙測試」已經離開，只等 sb 通知它/);
+});
+
+test("a move beside a booking that is still ahead says that the booking has its time all the same (review F003)", async () => {
+	const lines = demoLines("busy", NOW), d = desk(lines), what = lines.lines[0]!.waiters[1]!.entry.what;
+	d.reply = { ok: true, status: 200, body: { done: true, booked: { what: "發版", at: new Date(2026, 11, 24, 15, 30).getTime() } } };
+	d.answers.push("first");
+	d.button(`調整「${what}」`).click();
+	await later();
+	assert.match(d.text("ln-status")[0]!, /^順序改好了。「發版」預約了 .*15:30，到時仍然排第一。$/);
+});
+
+test("a booking says its time, in one line, and what would run into it says after what it goes", () => {
+	const lines = demoLines("busy", NOW), box2 = lines.lines.find((l) => l.line === "box2")!, release = box2.waiters.at(-1)!, long = box2.waiters[2]!, at = new Date(2026, 11, 24, 15, 30).getTime();
+	Object.assign(release.entry, { booked: at, after: { at } });
+	long.barred = release.entry.id;
+	const waits = (d: ReturnType<typeof desk>) => d.has("ln-wait", d.section("box2")).map((x) => [d.has("ln-place", x)[0]!.textContent, d.has("ln-notes", x).map((y) => y.textContent).join()]);
+	const zh = waits(desk(lines));
+	assert.deepEqual([zh[4], zh[2]], [["–", "預約 15:30 開始"], ["–", "等「採石場資料盤點」結束"]]);
+	locale = "en";
+	assert.deepEqual(waits(desk(lines))[4], ["–", "booked for 15:30"]);
+});
+
+test("the roster says why a short entry goes first and why one counts as long, and lists a kept place last with no one earlier or later to choose", async () => {
+	const lines = demoLines("busy", NOW), l = lines.lines.find((x) => x.line === "box2")!, [first] = l.waiters, like = (id: string, what: string) => ({ ...first!.entry, id, what, urgent: undefined, pin: undefined, est: { low: MIN, high: 3 * MIN } });
+	l.waiters = [{ entry: like("k", "停下的檢查"), kept: true, base: 0 }, { entry: like("s", "短檢查"), short: true, jumped: true, base: 2 }, { entry: like("o", "說短其實長"), overran: { low: 4 * MIN, high: 6 * MIN }, base: 1 }];
+	const d = desk(lines), waits = d.has("ln-wait", d.section("box2")), names = waits.map((x) => x.find((y) => y.tag === "h4")[0]!.textContent);
+	assert.deepEqual(names, ["短檢查", "說短其實長", "停下的檢查"]);
+	assert.match(waits[0]!.textContent, /時間短，排在較長的前面/);
+	assert.match(waits[1]!.textContent, /算作較長的：最近幾次用了 4 到 6 分鐘/);
+	assert.match(waits[2]!.textContent, /位置先保留一陣子/);
+	d.button("調整「停下的檢查」").click();
+	await later();
+	assert.ok(!d.offered[0]!.some((x) => x === "earlier" || x === "later"), String(d.offered[0]));
 });

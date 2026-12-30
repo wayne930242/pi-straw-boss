@@ -3,8 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
-import { type Agent, World } from "./fakes.ts";
+import { type Agent, until, World } from "./fakes.ts";
 import { attachLedger } from "./ledger-fake.ts";
+import { StubClient } from "./intercom-fakes.ts";
+import { routeCommand } from "../src/server/commandroute.ts";
+import { latestReceipt } from "../src/commandmail.ts";
 import { active, adopted, manual, monitor, transferId } from './transfer-world.ts';
 import { repos } from "./topic-fixture.ts";
 import { forksDir, readFork } from "../src/fork.ts";
@@ -41,7 +44,7 @@ const told = (a: Agent) => a.sent.filter((m) => m.customType === "straw-boss-rot
  * pi's runtime behind ctx.newSession (dist/core/agent-session-runtime.js): an extension's session_before_switch may cancel; the old session is torn down (session_shutdown, reason new); a new session manager names
  * the new id; `setup` writes into it before anything is flushed; and the new session starts (session_start, reason new, previousSessionFile). `fail` throws before the teardown, as a runtime that cannot be built does.
  */
-function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void; afterStart?: (next: Agent) => void } = {}) {
+function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: string; between?: () => Promise<void>; linger?: boolean; atCall?: () => void; afterStart?: (next: Agent) => void; /** Of the new session: its options, and what pi set up before it starts. */ options?: Partial<Parameters<World["agent"]>[0]>; ctx?: object } = {}) {
 	const calls: (string | undefined)[] = [];
 	let next: Agent | undefined;
 	Object.assign(ctxOf(old), {
@@ -56,7 +59,8 @@ function piRuntime(old: Agent, o: { cancel?: boolean; fail?: boolean; moves?: st
 			// The broker still lists the old id (its connection not yet closed): a peer that answers nothing, owns nothing, and is registered nowhere.
 			if (o.linger) world.broker.sessions.set(old.id, Object.assign(Object.create(old) as Agent, { regs: new Map() }));
 			await o.between?.();
-			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane }));
+			const n = (next = world.agent({ id: NEXT, name: "", pane: old.pane, ...o.options }));
+			Object.assign(ctxOf(n), o.ctx);
 			n.file = join(dirname(previous!), `2026-11-30T01-00-00-000Z_${NEXT}.jsonl`);
 			n.cwd = old.cwd;
 			if (o.moves) attachLedger(n, o.moves);
@@ -102,6 +106,32 @@ async function main(o: { watches?: unknown[]; teamWork?: boolean; entries?: { cu
 	writeFileSync(handoff, "# Handoff\n- goal: mind the box\n");
 	return { m, r, moves, handoff, runtime: piRuntime(m, { moves }) };
 }
+
+test("the command lock survives teardown until setup knows the heir; the new main needs no confirmation", async () => {
+	const { m, moves, handoff } = await main(), file = join(world.stateDir, "command", "local", "main.lock");
+	ctxOf(m).hasUI = true;
+	const claim = m.tool("boss_duty", { command: true, reason: "receive questions" });
+	await Promise.race([claim.then(() => assert.fail("no confirm")), until(() => m.dialogs.length === 1, "the command confirm")]);
+	m.dialogs.at(-1)!.settle(true); await claim;
+	const client = new StubClient(), quote = "Use the new sample.";
+	client.sessionId = "sb-head";
+	const runtime = piRuntime(m, { moves, between: async () => {
+		assert.equal(JSON.parse(readFileSync(file, "utf8")).train, m.id);
+		await routeCommand(world.stateDir, client, quote, Date.now);
+	} });
+	await rotate(m, { handoff, reason: "next context" });
+	assert.equal(JSON.parse(readFileSync(file, "utf8")).train, NEXT);
+	const holder = runtime.next()!;
+	assert.equal(holder.dialogs.length, 0);
+	assert.deepEqual(client.sent.map(x => x.to), [m.id], "F009: the broker accepts the old address before setup");
+	await holder.fire("message_start", { message: { role: "custom", customType: "intercom_message", details: { from: { id: client.sessionId }, message: { content: { text: client.sent[0]!.text } } } } });
+	assert.equal(latestReceipt(world.stateDir, "in")?.received, true, "F009: the same-named successor acknowledges its predecessor's mail");
+	const c = world.agent({ id: "sample-owner", pane: "wA:p2", tab: "wA:t2" });
+	await c.start(); await c.promote();
+	await holder.tool("call_peer", { to: "main", of: c.id, quote, message: "Apply this." });
+	assert.equal(world.broker.delivered.at(-1)!.to, c.id);
+	assert.ok(world.broker.delivered.at(-1)!.message.includes(quote));
+});
 
 test("F008 a main a tower opened stays the boss's after a rotation once he wrote in it: its wrap asks him, and closes by itself only when he never did", async () => {
 	for (const typed of [undefined, "here", "before an earlier rotation"]) {
@@ -237,7 +267,7 @@ test('a brief cannot be mixed with a file, be empty, or skip ticket reminders', 
 		await assert.rejects(m.tool('boss_rotate', { ...params, brief: value }), /brief/);
 	}
 	await m.call('todo', { action: 'create', subject: 'report', metadata: { ticket: 'MP-123' } });
-	await assert.rejects(m.tool('boss_rotate', params), /team_work handoff.*MP-123/);
+	await assert.rejects(m.tool('boss_rotate', params), /MP-123.*no tracker post is needed/);
 	assert.deepEqual(m.userSent, []);
 });
 
@@ -455,7 +485,7 @@ test("preparing with reason alone shows the reminder and schedules nothing; the 
 	const { m, handoff, runtime } = await main({ teamWork: true });
 	await m.call("todo", { action: "create", tasks: [{ subject: "implement", metadata: { ticket: "MP-123" } }] });
 	const prepared = await m.tool("boss_rotate", { reason: "rotate" });
-	assert.match(textOf(prepared), /team_work handoff.*MP-123/s);
+	assert.match(textOf(prepared), /MP-123.*no tracker post is needed/s);
 	assert.match(textOf(prepared), /brief.*plan.*final decisions.*limits.*next.*todo #/is);
 	assert.doesNotMatch(textOf(prepared), /anchor|last result|last words|replies you owe|write the handoff/i);
 	assert.deepEqual(m.userSent, []);
@@ -721,4 +751,20 @@ test("R4-F009: a step-down that throws before the switch is rolled back as any s
 	assert.deepEqual(runtime.calls, [], "pi was never asked for a new session");
 	assert.equal(m.tokens.sb_role, "main");
 	assert.match(told(m).at(-1)!.content, /did not happen: this main could not step down.*stays the tab's main/s);
+});
+
+test("on an unattended device a successor that pi started on another model than settings.json names reads it in its first message; the old pi process knows only the models of its start (boss 2026-12-25)", async () => {
+	for (const unattended of [true, false]) {
+		const { m, handoff } = await main(), agentDir = mkdtempSync(join(tmpdir(), "psb-rotate-a-"));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "acme", defaultModel: "big-2" }));
+		const link = { home: "/", policy: { path: "/etc/straw-link/policy.json", uid: 1000, stat: () => ({ uid: 0, symlink: false }), writable: () => false, read: () => JSON.stringify({ unattended }) } } as never;
+		const runtime = piRuntime(m, { options: { env: { PI_CODING_AGENT_DIR: agentDir }, deps: { link } }, ctx: { model: { provider: "acme", id: "small-1" }, modelRegistry: { find: () => undefined, hasConfiguredAuth: () => true } } });
+		await rotate(m, { handoff, reason: "the topic ended" });
+		const [first, ...more] = told(runtime.next()!);
+		assert.deepEqual(more, []);
+		if (unattended) assert.match(first!.content, /^[^\n]*\nsb: you run on acme\/small-1, not on acme\/big-2, the model this main should have: the pi of this pane does not know that model\. Your tower is told\..*\nStraw Boss: box watch/);
+		else assert.doesNotMatch(first!.content, /you run on/);
+		await world.stopAll();
+		world = new World();
+	}
 });

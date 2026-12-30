@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ReloadFacts, reloadGate, SLOTS, SLOTS_RED, STARTER_REFUSED, starterGate, targetGate, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
+import { ASK_BUSY_MS, type ReloadFacts, reloadGate, REQUEST_TRIES, SLOTS, SLOTS_RED, STARTER_REFUSED, starterGate, targetGate, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
 
 // The reload pass's one gate (src/server/reloadgate.ts, docs/specs/2026-12-09-command-center.md §5, Guards): each guard is pinned alone here, a case in which only it says no, and the order in which they are asked.
 
 /** A target every guard lets through, by the in-process path. */
 const ok = (over: Partial<ReloadFacts> = {}): ReloadFacts => ({
-	status: "idle", idleMs: 10 * 60_000, focused: false, bridge: "reload", subagents: 0, monitors: 0, loops: false, armed: false, editor: "empty", train: false, trainsRun: false, hold: false, red: false, inFlight: 0, starterLast: false, unanswered: 0, pastDeadline: false, ...over,
+	status: "idle", idleMs: 10 * 60_000, workingMs: 0, askedMs: undefined, awaits: false, focused: false, bridge: "reload", subagents: 0, monitors: 0, loops: false, armed: false, editor: "empty", train: false, trainsRun: false, hold: false, red: false, inFlight: 0, starterLast: false, unanswered: 0, pastDeadline: false, ...over,
 });
 
 test("targetGate: mains, chatters and trains on this computer are targets; subagents, tower runs, the head, other panes and a teammate's device never are", () => {
-	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }), { in: true }, role);
+	for (const role of ["main", "member", "train"]) assert.deepEqual(targetGate({ role, remote: false }, true), { in: true }, role);
+	for (const fact of [{ role: "train" }, { role: "main", duty: "integrator" }, { role: "main", acceptance: true }]) {
+		assert.equal(targetGate({ ...fact, remote: false }).in, false);
+		assert.equal(targetGate({ ...fact, remote: false }, true).in, true);
+	}
 	for (const role of ["subagent", "tower", "head", "run", "ally", "outside"]) assert.equal(targetGate({ role, remote: false }).in, false, role);
 	assert.equal(targetGate({ role: "main", remote: true }).in, false, "a teammate's device");
 });
@@ -38,9 +42,22 @@ const rows: [string, Partial<ReloadFacts>, string][] = [
 	["busy: Herdr shows it working", { status: "working" }, "busy"],
 	["busy: Herdr shows it blocked on a dialog", { status: "waiting" }, "busy"],
 	["busy: Herdr cannot say", { status: "unknown" }, "busy"],
+	["busy: working, not yet long enough to ask the session itself", { status: "working", workingMs: ASK_BUSY_MS - 1 }, "busy"],
+	["busy: working for long, but the session said busy or nothing a moment ago", { status: "working", workingMs: 60 * 60_000, askedMs: ASK_BUSY_MS - 1 }, "busy"],
+	["busy: working for long, but its sb has no in-process reload to ask", { status: "working", workingMs: 60 * 60_000, bridge: "older" }, "busy"],
+	["busy: working for long, but no bridge is bound", { status: "working", workingMs: 60 * 60_000, bridge: "none", monitors: undefined }, "busy"],
+	["busy: working for long, with a place in a queue", { status: "working", workingMs: 60 * 60_000, awaits: true }, "busy"],
+	["busy: blocked on a dialog for long: its bridge may not know the dialog, so it is not asked", { status: "waiting", workingMs: 60 * 60_000 }, "busy"],
+	["busy: commanding, with a place in a queue or a fired wake", { status: "commanding", awaits: true }, "busy"],
+	["busy: commanding, but the session said busy or nothing a moment ago", { status: "commanding", askedMs: ASK_BUSY_MS - 1 }, "busy"],
+	["busy: commanding, but its sb has no in-process reload to ask", { status: "commanding", bridge: "older" }, "busy"],
+	["commanding over live subagents", { status: "commanding", subagents: 1 }, "subagents"],
+	["commanding over a monitor that a reload stops", { status: "commanding", monitors: 1 }, "monitor"],
+	["commanding beside a loop that a reload stops", { status: "commanding", loops: true }, "loop"],
+	["working for long over live subagents", { status: "working", workingMs: ASK_BUSY_MS, subagents: 1 }, "subagents"],
 	["live subagents", { subagents: 1 }, "subagents"],
 	["a running monitor", { monitors: 1 }, "monitor"],
-	["an active loop (pi-loop-monitor's file), which the typing path reads from outside too", { bridge: "older", loops: true }, "monitor"],
+	["an active loop (pi-loop-monitor's file), which the typing path reads from outside too", { bridge: "older", loops: true }, "loop"],
 	["no bridge: its monitors cannot be read from outside (a bridge comes back after a server restart)", { bridge: "none", monitors: undefined }, "unknown"],
 	["a bridge whose monitors cannot be read", { monitors: undefined }, "unknown"],
 	["a train session while a train step runs and no hold", { train: true, trainsRun: true }, "train"],
@@ -74,6 +91,20 @@ test("reloadGate: what lets a target through", () => {
 	assert.deepEqual(reloadGate(ok({ inFlight: SLOTS - 1 })), { do: "request" });
 	assert.deepEqual(reloadGate(ok({ bridge: "older", focused: true, idleMs: TYPE_IDLE_MS })), { do: "type" }, "a focused pane with an empty editor, idle 2 minutes");
 	assert.deepEqual(reloadGate(ok({ bridge: "older", idleMs: 0 })), { do: "type" }, "any idle pane that is not focused, with an empty editor (Q7)");
+});
+
+test("reloadGate: a session whose mark is not idle is asked itself: at once while it commands, after some minutes when it shows as working", () => {
+	assert.deepEqual(reloadGate(ok({ status: "commanding" })), { do: "request" }, "at rest beside monitors that go on over a reload");
+	assert.deepEqual(reloadGate(ok({ status: "commanding", monitors: 1, armed: true })), { do: "request" }, "--include-armed");
+	assert.deepEqual(reloadGate(ok({ status: "commanding", askedMs: ASK_BUSY_MS })), { do: "request" }, "asked again");
+	assert.deepEqual(reloadGate(ok({ status: "working", workingMs: ASK_BUSY_MS })), { do: "request" });
+	assert.deepEqual(reloadGate(ok({ status: "working", workingMs: 60 * 60_000, askedMs: ASK_BUSY_MS })), { do: "request" }, "asked again");
+});
+
+test("reloadGate: only an idle mark lets the pass type, whatever the session says or does not say", () => {
+	for (const status of ["working", "commanding", "waiting", "unknown", "error"]) for (const bridge of ["reload", "older", "none"] as const) for (const unanswered of [0, 1, REQUEST_TRIES, 9]) for (const askedMs of [undefined, 0, 60 * 60_000]) for (const pastDeadline of [false, true])
+		assert.notEqual(reloadGate(ok({ status, bridge, unanswered, askedMs, pastDeadline, workingMs: 60 * 60_000 })).do, "type", `${status} ${bridge} ${unanswered} ${askedMs}`);
+	assert.deepEqual(reloadGate(ok({ status: "commanding", unanswered: REQUEST_TRIES })), { do: "wait", why: "busy" });
 });
 
 test("reloadGate: the guards are asked in order (busy, subagents, monitor, train, load, typing)", () => {

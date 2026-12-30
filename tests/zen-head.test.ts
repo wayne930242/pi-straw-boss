@@ -134,6 +134,22 @@ test("under the circle stand the mindfulness line and the folded input with its 
 	assert.equal(r.calls.watch.at(-1), "sb-head", "the stream watches the head while the strip shows");
 });
 
+test("F011: the Zen strip names the holder and never awaits a head echo for a delivered command", async () => {
+	const r = rig({ head: head({ command: "Sketches" }), reply: async () => ({ ok: true, status: 200, body: { accepted: true, sentTo: "Sketches" } }) });
+	await r.start(); assert.match(r.hint().textContent, /Sketches/);
+	r.hint().click(); assert.match(r.box().getAttribute("placeholder") ?? "", /Sketches/);
+	r.typed("Take this."); r.enter(); await r.settle();
+	assert.deepEqual(r.lines(), []);
+	r.feed(net(head())); assert.equal(r.box().getAttribute("placeholder"), m.zen_head_placeholder());
+});
+
+test("F005: even on the resting strip, both receipts live outside the fading, clamped chat lines", async () => {
+	const r = rig({ head: head({ command: "Sketches", commandReceipts: [{ name: "Sketches", at: 12345, received: true }, { name: "Print", at: 12346, received: false }] }) });
+	await r.start();
+	assert.match(r.by("command-receipts")[0]?.textContent ?? "", /delivery to Print unconfirmed.*Sketches received it/);
+	r.feed(net(head())); assert.equal(r.by("command-receipts")[0]?.textContent, "");
+});
+
 test("the strip keeps the lines in order, the newest last, and the whole text is in the line (the page clamps it, and shows as many as fit: three while quiet, zen.css); the mindfulness line stays away while any is clear", async () => {
 	const r = rig({ items: [bossLine("u1", "first", 1), headLine("a1", "second", 2), bossLine("u2", "third", 3), headLine("a2", "fourth\nwith a second line", 4)] });
 	await r.start();

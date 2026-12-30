@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classify } from '../../src/train/clash.ts';
+import { classify } from '../src/train/clash.ts';
 
 test('one finding per pair; identity wins over path overlap', () => {
  const x = {tickets:['A'],branch:'a'}, y = {tickets:['B'],branch:'b'};

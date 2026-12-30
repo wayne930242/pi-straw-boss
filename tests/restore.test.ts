@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import { TOWER_LABEL } from "../src/herdr.ts";
 import { REARM_TEXT } from "../src/revive.ts";
 import { ARM_MESSAGE } from "../src/idlewake.ts";
+import { HOST_STATE_KEY, hostState, setHostState } from "../src/host/state.ts";
+import { readRecord } from "../src/stragglerrecord.ts";
+import { writeMark } from "../src/workermark.ts";
 import { until, World, type Agent } from "./fakes.ts";
 
 // Herdr's restore (`herdr server stop`, then a new server with resume_agents_on_restore): every pane comes back with its pi resumed into the same session
@@ -559,4 +563,259 @@ test("a /reload of the train in its own pane finds it again from its saved entry
 		}
 		await again.stop("reload");
 	}
+});
+
+// A subagent's pane comes back the same way, and its pi loads all of a main's code (docs/specs/2026-12-01-straggler-rescue.md §4a).
+const POLICY = { version: 2, owner: "public", persistent: false, agent: "worker", deniedTools: ["subagent", "subagent_resume"] };
+/** What a worker's activity file held after the reboot of 2026-12-29: pi's own shutdown writes `done`, and one that was killed at work stays `active`. */
+const SHUTDOWN = { phase: "done", latestEvent: "session_shutdown" }, KILLED = { phase: "active", latestEvent: "turn_start", agentActive: true }, FINISHED = { phase: "done", latestEvent: "agent_end" };
+/** A worker of `main-1` in its own pane wA:p5, noted in its terminal of before the restart; `o` spoils one part of the proof. */
+function worker(o: { policy?: object | null; note?: boolean; surface?: string; state?: string; autoExit?: boolean; end?: object; activity?: object } = {}) {
+	const agentDir = join(world.stateDir, "agent"), folder = join(agentDir, "sessions", "--p--"), art = join(folder, "artifacts", "main-1");
+	for (const d of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(art, d), { recursive: true });
+	const pane = world.herdr.addPane("wA:p5", "wA:t2"), file = join(folder, "2026-12-29T04-54-12-894Z_r1-aaaaaaaa-bbbbbbbb-cccc.jsonl"), launcher = join(folder, "2026-12-29T00-00-00-000Z_main-1.jsonl");
+	writeFileSync(launcher, [{ type: "session", id: "main-1" }, { type: "session_info", name: "billing" }, ...(o.end ? [{ type: "custom_message", customType: "subagent_result", details: { id: "r1", ...o.end } }] : [])].map((e) => `${JSON.stringify(e)}\n`).join(""));
+	const says = (stopReason: string) => writeFileSync(file, `${JSON.stringify({ type: "message", timestamp: new Date().toISOString(), message: { role: "assistant", stopReason, content: stopReason === "stop" ? [{ type: "text", text: "done" }] : [{ type: "toolCall", id: "c", name: "bash", arguments: {} }] } })}\n`, { flag: "a" });
+	writeFileSync(file, `${JSON.stringify({ type: "session", id: "kid-1" })}\n`);
+	says("toolUse");
+	if (o.policy !== null) writeFileSync(`${file}.pi-herdr-subagent-policy.json`, JSON.stringify({ ...POLICY, ...o.policy }));
+	writeFileSync(join(art, "subagent-scripts", "builder-r1.sh"), `# Session: ${file}\n# Surface: ${o.surface ?? "wA:p5"}\nPI_SUBAGENT_NAME='builder' PI_SUBAGENT_SESSION='${file}' PI_SUBAGENT_ID='r1' PI_SUBAGENT_AUTO_EXIT=${o.autoExit === false ? 0 : 1} pi\n`);
+	writeFileSync(join(art, "subagent-activity", "r1.json"), JSON.stringify({ updatedAt: Date.now(), ...(o.activity ?? SHUTDOWN) }));
+	writeFileSync(join(art, "straw-boss-stragglers.json"), JSON.stringify({ v: 1, runs: o.state ? { r1: { file, name: "builder", state: o.state, at: "t" } } : {}, notes: o.note === false ? {} : { r1: { pane: "wA:p5", terminal: pane.terminal_id } }, rescues: {} }));
+	let skew = 0;
+	const open = async (id = "kid-1", reason = "startup") => {
+		const agent = world.agent({ id, pane: "wA:p5", env: { PI_CODING_AGENT_DIR: agentDir }, deps: { nudgeMs: 20, now: () => Date.now() + skew } });
+		agent.file = file;
+		await agent.fire("session_start", { reason });
+		await (hostState()?.state === "active" ? until(() => told(agent).length, "it is told that it is a worker") : world.quiet()); // a look at a subagent that still works asks Herdr again and again: never quiet
+		return agent;
+	};
+	return { file, folder, launcher, open, says, later: (ms: number) => void (skew += ms), exit: () => existsSync(`${file}.exit`) };
+}
+const looks = () => new Promise((done) => setTimeout(done, 120)); // several of the worker's own looks
+/** sb's subagent host runs in this process, with `runs` in Maestro's registry. */
+function host(t: TestContext, runs: { id: string; name: string; sessionFile: string }[] = []) {
+	const slots = globalThis as unknown as Record<symbol, unknown>, keys = [HOST_STATE_KEY, Symbol.for("pi-subagents/runtime")], old = keys.map((k) => slots[k]);
+	t.after(() => keys.forEach((k, i) => (slots[k] = old[i])));
+	setHostState({ state: "active", from: "test" });
+	slots[keys[1]!] = { runningSubagents: new Map(runs.map((r) => [r.id, r])) };
+}
+/** A subagent of the worker `w` in its own pane wA:p6: its launch files in the worker's folder, its terminal noted, and a call left open. */
+function scout(w: ReturnType<typeof worker>, note = true) {
+	const art = join(w.folder, "artifacts", w.file.split("_").pop()!.replace(".jsonl", "")), file = join(w.folder, "2026-12-29T05-00-00-000Z_s1-dddddddd-eeeeeeee-ffff.jsonl");
+	for (const d of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(art, d), { recursive: true });
+	const pane = Object.assign(world.herdr.addPane("wA:p6", "wA:t2"), { agent_status: "working", agent_session: { value: file }, processes: [{ pid: 6, name: "pi", argv0: "pi", argv: ["pi"] }] });
+	const says = (stopReason: string, content: object, ago = 0) => writeFileSync(file, `${JSON.stringify({ type: "message", timestamp: new Date(Date.now() - ago).toISOString(), message: { role: "assistant", stopReason, content: [content] } })}\n`, { flag: "a" });
+	says("toolUse", { type: "toolCall", id: "c", name: "bash", arguments: {} }, 121_000);
+	writeFileSync(join(art, "subagent-scripts", "scout-s1.sh"), `# Session: ${file}\n# Surface: wA:p6\nPI_SUBAGENT_NAME='scout' PI_SUBAGENT_SESSION='${file}' PI_SUBAGENT_ID='s1' PI_SUBAGENT_AUTO_EXIT=1 pi\n`);
+	writeFileSync(join(art, "subagent-activity", "s1.json"), JSON.stringify({ updatedAt: Date.now() - 120_000, ...SHUTDOWN }));
+	if (note) writeFileSync(join(art, "straw-boss-stragglers.json"), JSON.stringify({ v: 1, runs: {}, notes: { s1: { pane: "wA:p6", terminal: pane.terminal_id } }, rescues: {} }));
+	/** What its own sb leaves as it ends itself: its mark, its `.exit`, a closed pane. */
+	const ends = (text: string) => {
+		says("stop", { type: "text", text });
+		writeMark(file, { run: "s1", launcher: "r1", pane: "wA:p6", terminal: pane.terminal_id, at: "t" });
+		writeFileSync(`${file}.exit`, JSON.stringify({ type: "done" }));
+		world.herdr.panes = world.herdr.panes.filter((p) => p !== pane);
+	};
+	return { file, pane, ends };
+}
+const notices = (agent: Agent) => agent.sent.filter((m) => m.customType === "straw-boss-straggler").map((m) => m.content);
+const told = (agent: Agent) => agent.sent.filter((m) => m.customType === "straw-boss-worker");
+
+test("a subagent Herdr reopens is its main's worker: no role, no main's tools or text, and told so once", async () => {
+	const w = worker();
+	world.herdr.restart();
+	const kid = await w.open();
+	assert.equal(kid.tokens.sb_role, undefined);
+	for (const name of ["boss_wrap", "boss_topic", "boss_promote", "call_peer"]) assert.equal(kid.tools.has(name), false, name);
+	assert.equal((await kid.run())["straw-boss"], undefined, "no coordinator text");
+	assert.equal(told(kid).length, 1);
+	assert.match(told(kid)[0]!.content, /still the worker «builder» of main «billing» \(session main-1\)[\s\S]*Do not ask the boss about ticket tracking/);
+	assert.match(String(((await kid.fireResult("tool_call", { toolName: "subagent", toolCallId: "c", input: {} })) as { reason?: string }).reason), /your launch gave you no subagents/);
+	await kid.stop("reload");
+	const again = await w.open("kid-1", "reload");
+	assert.equal(again.tokens.sb_role, undefined);
+	assert.equal(told(again).length, 0, "a /reload says it no second time");
+	await again.stop("quit");
+	world.herdr.restart();
+	assert.equal(told(await w.open("kid-2")).length, 1, "the next restart does");
+	assert.equal(w.exit(), false, "a cut turn ends nothing");
+});
+
+test("a reopened worker ends with its report and its pane, not while it works, holds a draft or is interactive", async () => {
+	const w = worker();
+	world.herdr.restart();
+	const kid = await w.open();
+	kid.idle = false;
+	w.says("stop");
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(w.exit(), false);
+	const editor = kid.terminalEditor();
+	editor.key("w", "wait");
+	kid.idle = true;
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(w.exit(), false, "the boss is typing to it");
+	editor.key("\x15", "");
+	await until(() => w.exit() && world.herdr.closed.includes("wA:p5"), "it left its .exit and closed its pane");
+});
+
+test("an interactive worker reopened stays until its main takes it", async () => {
+	const w = worker({ autoExit: false });
+	world.herdr.restart();
+	const kid = await w.open();
+	w.says("stop");
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(w.exit(), false);
+	assert.match(told(kid)[0]!.content, /shows it to your main, which takes you back/);
+});
+
+test("/boss makes a reopened worker a main for good", async () => {
+	const w = worker();
+	world.herdr.restart();
+	const kid = await w.open();
+	await kid.command("");
+	await until(() => kid.tokens.sb_role === "main", "promoted");
+	w.says("stop");
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(w.exit(), false, "a main ends by nobody's turn");
+	await kid.stop("quit");
+	world.herdr.restart();
+	const back = await w.open("kid-2");
+	assert.equal(told(back).length, 0);
+	assert.equal(back.tokens.sb_role, "main");
+});
+
+for (const [what, o] of [["no policy beside it", { policy: null }], ["a persistent specialist", { policy: { persistent: true } }], ["no terminal noted", { note: false }], ["another pane than its launch's", { surface: "wA:p6" }],
+	["a run its launcher rescued", { state: "rescued" }], ["a run already delivered", { state: "delivered" }], ["a run that ended in its launcher's transcript", { end: {} }], ["a run its main cancelled", { end: { error: "cancelled" } }], ["a run that finished before the restart, its report not read yet", { activity: FINISHED }]] as const)
+	test(`unknown makes no worker: ${what} joins as today`, async () => {
+		const w = worker(o);
+		world.herdr.restart();
+		const kid = await w.open();
+		assert.equal(told(kid).length, 0);
+		assert.equal(kid.tokens.sb_role, "member");
+	});
+
+test("a pi typed into the worker's old shell, with no restart, joins as today", async () => {
+	const kid = await worker().open();
+	assert.equal(told(kid).length, 0);
+	assert.equal(kid.tokens.sb_role, "member");
+});
+
+test("a session whose role record names a main keeps it, whatever run its file was", async () => {
+	const w = worker({ policy: { owner: "nobody" } }), old = await w.open("kid-0");
+	await old.promote();
+	assert.equal(old.tokens.sb_role, "main");
+	await old.stop("signal");
+	writeFileSync(`${w.file}.pi-herdr-subagent-policy.json`, JSON.stringify(POLICY));
+	world.herdr.restart();
+	const back = await w.open("kid-1");
+	assert.equal(told(back).length, 0);
+	await until(() => back.tokens.sb_role === "main", "main again");
+});
+
+for (const [what, activity] of [["pi's own shutdown", SHUTDOWN], ["a kill at work", KILLED]] as const)
+	test(`RC-F001: a worker that the restart ended by ${what} is still the worker`, async () => {
+		const w = worker({ activity });
+		world.herdr.restart();
+		const kid = await w.open();
+		assert.equal(told(kid).length, 1);
+		assert.equal(kid.tokens.sb_role, undefined);
+		assert.equal((await kid.run())["straw-boss"], undefined, "no coordinator text");
+		w.says("stop");
+		await until(w.exit, "it reports");
+	});
+
+test("RC-F003: a reopened worker waits for its own subagent that goes on, reads its report, and only then ends", async (t) => {
+	host(t);
+	const w = worker(), s = scout(w);
+	world.herdr.restart();
+	const kid = await w.open();
+	w.says("stop");
+	await until(() => notices(kid).length === 1, "it is told that its scout goes on");
+	assert.match(notices(kid)[0]!, /^Still running in their panes/);
+	await looks();
+	assert.equal(w.exit(), false, "its scout still works");
+	kid.idle = false;
+	s.ends("found it");
+	await until(() => notices(kid).length === 2, "the scout's report");
+	assert.match(notices(kid)[1]!, /\| found it/);
+	assert.equal(w.exit(), false);
+	kid.idle = true;
+	await until(w.exit, "it ends on its own answer");
+});
+
+test("RC-F003: a subagent that rests on a cut turn, or in a pane nobody can prove, holds its worker no longer than the notice", async (t) => {
+	host(t);
+	const w = worker(), s = scout(w);
+	world.herdr.restart();
+	s.pane.agent_status = "idle";
+	const kid = await w.open();
+	w.says("stop");
+	await looks();
+	assert.equal(w.exit(), false, "it may still go on by itself");
+	w.later(61_000);
+	await until(() => notices(kid).length === 1 && w.exit(), "offered, and the worker is free to end");
+	assert.match(notices(kid)[0]!, /subagent_resume \{/);
+
+	await world.stopAll();
+	world = new World();
+	const w2 = worker(), s2 = scout(w2, false);
+	world.herdr.restart();
+	const kid2 = await w2.open();
+	w2.says("stop");
+	await until(() => notices(kid2).length === 1, "listed as someone else's");
+	await looks();
+	assert.equal(w2.exit(), false, "that pi still works");
+	s2.pane.agent_status = "idle";
+	await until(w2.exit, "at rest it holds nobody");
+});
+
+test("RC-F003: a monitor whose end wakes the reopened worker holds it; one that wakes nobody does not", async (t) => {
+	const w = worker(), loops = join(homedir(), ".pi", "loops"), file = join(loops, "loops-kid-1.json");
+	mkdirSync(loops, { recursive: true });
+	t.after(() => rmSync(file, { force: true }));
+	const waits = (source: string, more = {}) => writeFileSync(file, JSON.stringify({ loops: [{ id: "1", monitorWaitId: "monitor:m1", status: "active", expiresAt: Date.now() + 3600_000, trigger: { type: "event", source, filter: "{}" }, ...more }] }));
+	waits("monitor:done");
+	world.herdr.restart();
+	await w.open();
+	w.says("stop");
+	await looks();
+	assert.equal(w.exit(), false);
+	waits("monitor:signal");
+	await until(w.exit, "only a done wake is sure to come");
+});
+
+test("RC-F003: a worker notes the terminals of its own subagents, so a restart proves them too", async (t) => {
+	const w = worker(), s = scout(w, false);
+	host(t, [{ id: "s1", name: "scout", sessionFile: s.file }]);
+	const kid = world.agent({ id: "kid-1", pane: "wA:p5", env: { PI_SUBAGENT_ID: "r1", PI_SUBAGENT_SESSION: w.file }, deps: { nudgeMs: 20 } });
+	kid.file = w.file;
+	await kid.start();
+	await until(() => readRecord(w.file).notes.s1?.terminal === s.pane.terminal_id, "noted");
+	assert.deepEqual(readRecord(w.file).runs, {}, "and nothing else is recorded or told");
+	assert.equal(notices(kid).length, 0);
+});
+
+for (const [what, set, why] of [
+	["a sub workspace", () => Object.assign(world.herdr.workspace("wA"), { worktree: { is_linked_worktree: true } }), /is a sub workspace/],
+	["a train's tab", () => (world.herdr.addPane("wA:p8", "wA:t2").tokens = { sb_role: "train", sb_train: "acme/2026-11-06-m" }), /A train .* runs in this tab/],
+] as const) test(`RC-F004: /boss in ${what} leaves the worker a worker, which still ends with its report`, async () => {
+	const w = worker();
+	world.herdr.restart();
+	set();
+	const kid = await w.open();
+	await kid.command("");
+	assert.match(kid.notices.at(-1)!.text, why);
+	assert.match(kid.notices.at(-1)!.text, /still the worker «builder»/);
+	assert.equal(kid.tokens.sb_role, undefined);
+	if (what === "a sub workspace") assert.ok(!kid.notices.some((n) => /\/boss makes it/.test(n.text)), "nothing promises what cannot be");
+	w.says("stop");
+	await until(() => w.exit() && world.herdr.closed.includes("wA:p5"), "it reports and closes");
+});
+
+test("RC-F006: a session the boss once made a main is a worker again in a later run of its main", async () => {
+	const w = worker();
+	writeFileSync(`${w.file}.sb-worker.json`, JSON.stringify({ run: "r0", launcher: "main-1", pane: "wA:p2", terminal: "t0", at: "t", main: true }));
+	world.herdr.restart();
+	assert.equal(told(await w.open()).length, 1);
 });

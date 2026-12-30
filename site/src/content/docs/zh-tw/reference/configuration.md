@@ -35,6 +35,10 @@ pi-straw-boss 不需要任何設定就能運作。
 | `towerRuns.max` | 4 | 同時跑的 pi 執行上限。 |
 | `towerRuns.headless` | `false` | 每個塔台 run 都是 sb server 的 `pi --mode rpc` 子行程，不佔窗格；塔台的分頁是只打一次字的 viewer。關閉時就是 0.84.0 的行為。見[無介面的 run](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#無介面的-run)。 |
 | `towerRuns.pi` | 無 | 無介面 run 用的 pi CLI 檔案，用在 server `PATH` 上的 `pi` 不是要用的那個時。 |
+| `core.newAgents` | `herdr` | 設為 `core`，讓所有專案的新主 agent [試用核心](/pi-straw-boss/docs/zh-tw/guide/core/)。 |
+| `core.exceptProjects` | `[]` | 改用另一邊的專案清單，按各專案主工作目錄的絕對路徑記錄。用 `/boss core on` 和 `/boss core off` 就能更新清單。 |
+| `core.home` | `~/.sbcore` | 核心資料夾的絕對路徑。 |
+| `core.bin` | `~/.sbcore/current/sbcore` | 檢視和安裝時使用的執行檔絕對路徑。 |
 | `integration` | `on`（在 `STRAW_BOSS_DESK=1` 下為 `off`） | `off` 會在這台電腦上關掉[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)。開啟是 `on`、`true`、`1` 或 `yes`；關閉是 `off`、`false`、`0` 或 `no`。任何其他值，以及讀不到的檔案，都會把它關掉並發出通知。 |
 | `locale` | 取自環境變數 | sb 的語言，`zh-TW` 或 `en`：替身、主塔台的名稱、塔台提示、執行寫的卡片，以及 `/boss` 指令。沒有設定時由 `LC_ALL`、`LC_MESSAGES` 或 `LANG` 決定，否則用系統語言。用 `/boss locale` 設定。見[語言](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-sb-server/#語言)。 |
 | `stallWatch.enabled` | `true` | [停滯監看](/pi-straw-boss/docs/zh-tw/guide/process-hygiene/#停滯監看)：pi session 看起來卡死時，sb server 會告訴該工作區的塔台，但絕不停掉那個 session。`false` 關閉。`stallWatch` 的每個鍵每分鐘讀一次，改了不必重啟。 |
@@ -43,10 +47,10 @@ pi-straw-boss 不需要任何設定就能運作。
 | `stallWatch.silentMinutes` | 30 | pane 顯示工作中，但 session 檔沒有寫入、也沒有進行中的工具呼叫，最多容許連續幾分鐘。session 有了回應並開始工具呼叫，就算恢復。`0` 關閉這個訊號。 |
 | `stallWatch.missingMinutes` | 3 | 還活著的 pi 最多可以連續幾分鐘不在 pi-intercom 的清單裡；server 重啟後的寬限也是這個數字。`0` 關閉這個訊號。 |
 | `stallWatch.remindMinutes` | 60 | 事件通報後多久發第一次提醒；之後每次等待加倍，最長 8 小時。訊號消失期間不發提醒。`0` 不提醒。 |
-| `capacity.budget` | 無 | 這項預算不影響 swap 或記憶體 PSI 門檻。這台裝置的產能點數（大於 0，至多 1000），供工作看板上的[裝置產能](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)使用：sb server 拿主智慧體執行中工作所用的點數（todo 的 `metadata.points`）和最小的可接 todo 跟它比，空位持續 10 分鐘就通知塔台。沒設時照樣顯示數字，只是不標產能閒置。每分鐘讀一次。在無人值守的裝置上，它也依點數放行 `worker` 子智慧體，每次派出時重讀，所以改了立即生效；沒設就不擋。有人值守的裝置從不擋工作者。在無人值守的盒子上，控制端的常駐主智慧體可以把它上下調整至多 2 點（`capacity_adjust`）；改動這個數字會讓該調整作廢。 |
-| `capacity.max` | 無 | 在無人值守的盒子上，常駐主智慧體的 `capacity_adjust` 最多能把工作者上限調高到多少（大於 0 的點數，至多 1000）；它從不調低你自己的 `capacity.budget`。沒設時上限最多到 `capacity.budget` + 2。每次放行時重讀。 |
-| `capacity.staleMinutes` | 120 | 在有人值守的裝置上，手上有未完成 todo 的主智慧體什麼都沒動多久，sb server 就送它[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)；一直沒動，每過這麼久就再提醒一次，主智慧體可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
-| `capacity.staleUnattendedMinutes` | 30 | 無人值守裝置上的同一段時間。 |
+| `capacity.budget` | 無 | 這項預算不影響 swap 或記憶體 PSI 門檻。這台裝置的產能點數（大於 0，至多 1000），供工作看板上的[裝置產能](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)使用：sb server 拿主 agent 執行中工作所用的點數（todo 的 `metadata.points`）和最小的可接 todo 跟它比，空位持續 10 分鐘就通知塔台。沒設時照樣顯示數字，只是不標產能閒置。每分鐘讀一次。在無人值守的裝置上，它也依點數放行 `worker` 子 agent，每次派出時重讀，所以改了立即生效；沒設就不擋。有人值守的裝置從不擋工作者。在無人值守的盒子上，控制端的常駐主 agent 可以把它上下調整至多 2 點（`capacity_adjust`）；改動這個數字會讓該調整作廢。 |
+| `capacity.max` | 無 | 在無人值守的盒子上，常駐主 agent 的 `capacity_adjust` 最多能把工作者上限調高到多少（大於 0 的點數，至多 1000）；它從不調低你自己的 `capacity.budget`。沒設時上限最多到 `capacity.budget` + 2。每次放行時重讀。 |
+| `capacity.staleMinutes` | 120 | 在有人值守的裝置上，手上有未完成 todo 的主 agent 什麼都沒動多久，sb server 就送它[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)；一直沒動，每過這麼久就再提醒一次，主 agent 可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
+| `capacity.staleUnattendedMinutes` | 30 | 無人值守裝置上的同一段時間。那裡能擋下提醒的事比較少：啟用中的 loop 擋不住，執行中的 monitor 只從開始算起擋 60 分鐘，loop 叫醒後只讀取資料的回合也不算有在工作（[細節](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)）。 |
 | `capacity.jobThreads` | 自動 | 每項子代理工作可用的執行緒數：核心數除以重型工作名額，無條件捨去，最少 1 條。填正整數可指定條數，填 0 則不匯出執行緒變數。工具已有的設定優先。 |
 | `capacity.heavySlots` | 自動 | 這台機器的[重型工作名額](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)：測試、建置、型別檢查與瀏覽器執行在執行期間各佔一個，其餘的等候。預設每 4 核心且有 12 GiB 記憶體算一個名額，最少 1 個、最多 8 個；amber 時少一個生效，red 時只剩一個。填 64 以內的整數可指定名額；填 0 關閉名額（已在等的指令這時不佔名額直接執行），執行緒數這時按預設名額計算。每次查看時讀取。 |
 | `capacity.heavy` | 無 | `{ "add": ["<regex>"], "skip": ["<regex>"] }`：在內建表格之外也算重型工作（當作建置）的指令片段，例如專案自己的測試腳本；或表格雖列出、卻不該算的片段。每個片段（指令在 `&&`、`\|\|`、`;`、`\|` 與換行處切開）把字詞以一個空格接起來比對。編譯不過的正規表示式會被略過。 |
@@ -54,12 +58,12 @@ pi-straw-boss 不需要任何設定就能運作。
 | `link.relay` | 無 | 新的 [Straw Link](/pi-straw-boss/docs/zh-tw/guide/straw-link/) 團隊預設使用的 relay。 |
 | `link.trust` | 每個裝置都是 `reply` | 這台電腦對每位隊友裝置的信任程度：`reply`、`forward` 或 `dispatch`。 |
 | `jobs` | 無 | 在無人值守的盒子上，它為以 `dispatch` 信任的控制者執行的[連結工作](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#連結工作與證據查詢)：`{ "<name>": { "repo", "argv", "class"?, "points"?, "timeoutMin"?, "summary"?, "keep"? } }`。`repo` 是隊伍的專案資料夾，或其中同名的資料夾；`argv` 不經 shell，透過 `class`（`test`、`build`、`browser`；預設 `test`）的重型槽位執行；`points`（預設 1，至多 10）計入 `capacity.budget`；`timeoutMin`（預設 60，至多 1440），從拿到重型槽位時起算；`summary` 是結果行的正規表示式；`keep: true` 保留 worktree。控制者唯一能給的輸入是 `ref`。每次使用時重讀。 |
-| `evidence` | 無 | 在握有資料庫存取權的裝置上，它為隊友執行的[證據查詢](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#連結工作與證據查詢)：`{ "requesters": "team" \| ["<device id>"], "targets": { "<name>": { "argv", "stdin"?, "approve"?, "timeoutSec"?, "maxBytes"? } } }`。`stdin` 是 `query`（預設）或 `file`（查詢寫進 `query.sql`，路徑取代 `argv` 裡的 `{file}`）；`approve` 是 `standing`（預設：你的常駐主智慧體閱讀每個查詢，30 分鐘後轉到你的清單）、`boss` 或 `auto`（只搭配唯讀登入）；`timeoutSec` 預設 300，`maxBytes` 預設 1 MiB。sb 不過濾 SQL：`argv` 裡的登入才是防線；絕不要宣告正式環境目標，也不要在這裡放憑證。有目標時裝置會列出 `serves:evidence`；無人值守的裝置一個都不提供（盒子不給資料庫存取權）。 |
-| `subagentNudge.idleMinutes` | 10 | [sb 子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)的子智慧體回合結束、還沒交回結果，閒置多久後 sb 會請它收尾；提醒經由子智慧體自己的 pi 送出，絕不打進輸入框裡未送出的文字。互動式子智慧體與常駐專家一律不提醒；自動結束的子智慧體也不提醒，因為新的一回合會讓它當成完成關閉，改為告訴父 session。可用小數；`0` 關掉提醒。最多每 15 秒讀一次。 |
+| `evidence` | 無 | 在握有資料庫存取權的裝置上，它為隊友執行的[證據查詢](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#連結工作與證據查詢)：`{ "requesters": "team" \| ["<device id>"], "targets": { "<name>": { "argv", "stdin"?, "approve"?, "timeoutSec"?, "maxBytes"? } } }`。`stdin` 是 `query`（預設）或 `file`（查詢寫進 `query.sql`，路徑取代 `argv` 裡的 `{file}`）；`approve` 是 `standing`（預設：你的常駐主 agent 閱讀每個查詢，30 分鐘後轉到你的清單）、`boss` 或 `auto`（只搭配唯讀登入）；`timeoutSec` 預設 300，`maxBytes` 預設 1 MiB。sb 不過濾 SQL：`argv` 裡的登入才是防線；絕不要宣告正式環境目標，也不要在這裡放憑證。有目標時裝置會列出 `serves:evidence`；無人值守的裝置一個都不提供（盒子不給資料庫存取權）。 |
+| `subagentNudge.idleMinutes` | 10 | [sb 子代理宿主](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/)的子 agent 回合結束、還沒交回結果，閒置多久後 sb 會請它收尾；提醒經由子 agent 自己的 pi 送出，絕不打進輸入框裡未送出的文字。互動式子 agent 與常駐專家一律不提醒；自動結束的子 agent 也不提醒，因為新的一回合會讓它當成完成關閉，改為告訴父 session。可用小數；`0` 關掉提醒。最多每 15 秒讀一次。 |
 | `subagentNudge.max` | 2 | 同一個 run 最多提醒幾次，1 到 10，每段閒置一次。最後一次之後又閒置那麼久，就告訴父 session 一次，不再提醒。 |
 | `worktrees.prune` | `report` | 主伺服器每 15 分鐘檢查一次；本機時間 06:30 起，若當天清單還不存在，就把閒置 Git 工作樹清單寫入 `<state>/worktrees/YYYY-MM-DD.json`，保留 14 天。設為 `apply` 才會一併嘗試刪除，`off` 則關閉排程。 |
 | `ledger.janitor` | 無 | 主塔台每日清掃時要執行的 ledger janitor，填執行檔的絕對路徑。未設定就不執行外部 janitor。 |
-| `link.delegate` | 無 | `{ device, owner? }`：在有人值守的裝置上，符合條件的核准卡片會先交給這位隊友的裝置，也可指定該裝置上的主智慧體。無人值守時改讀政策檔的 `delegate`。 |
+| `link.delegate` | 無 | `{ device, owner? }`：在有人值守的裝置上，符合條件的核准卡片會先交給這位隊友的裝置，也可指定該裝置上的主 agent。無人值守時改讀政策檔的 `delegate`，那台裝置的值守主 agent 也會聽到盒子上閒置的主 agent 需要什麼。 |
 
 頁面與 `/boss link` 指令會自己寫入 `link` 區段的 `teams`；只有要修復時才手動編輯。
 在無人值守裝置上，改由 root 擁有的 `/etc/straw-link/policy.json` 提供團隊與信任，`link` 區段會被忽略。
@@ -70,7 +74,7 @@ pi-straw-boss 不需要任何設定就能運作。
 ## 專案的 `apps.json`
 
 專案在主 checkout 根目錄的 `.straw-boss/apps.json`（第一個不存在時用 `.claude/straw-boss/apps.json`）描述它的 app。repository 的每個 worktree 都讀這份檔案，不讀自己那份（submodule 的 linked worktree 讀它所屬專案的那份），改了立刻生效：某個 app 的 `integration` 打開後，session 在下一次執行就有 `train_car`，不必重新載入；已經出發的火車則保留它出發時的設定。
-主智慧體依 app 拆分工作時會讀它，合併火車則讀它的 `integration` 欄位。
+主 agent 依 app 拆分工作時會讀它，合併火車則讀它的 `integration` 欄位。
 沒有這個檔案時，只含一個程式碼庫的儲存庫自己就是唯一的 app。
 設了 `integration.budget`，每節車廂都要有 `risk:`。輕、中、重各計 1、2、4 點。前 `minCars` 節（預設 4）不受點數限制；超過才檢查總點數與重車上限 `maxHeavy`（預設 1）。`maxCars` 是節數上限：有預算時預設 32，沒有則預設 4。在 app 設定 `budget: null` 可停用繼承的預算。各 app 可覆寫專案設定；`maxWaitMin: 0` 表示車道一空就發車。
 

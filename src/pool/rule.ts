@@ -1,7 +1,7 @@
 // Pool items, claims, idle mains, offers and leases (docs/specs/2026-12-02-todo-pool.md §2, §4, §6). Sessions, server and CLI share these rules without I/O (tests/pure-imports.test.ts).
 import { parkedUntil, queueAt } from './timeblock.ts';
 import { blocks, type Holder, type LinkState, type WorkRecord } from "@weihung1017/work-store/rules";
-import { itemWaits, type ItemWaits } from './waits.ts';
+import { itemWaits, manualWait, type ItemWaits } from './waits.ts';
 import type { Dispatch } from './dispatch.ts';
 import type { PromotionFacts } from './promotion-facts.ts';
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -22,16 +22,17 @@ type Json = Record<string, unknown>;
 export interface Evidence { command: string; sha?: string; result: "pass" | "fail"; at: string; ref?: string }
 /** A pi-todo-ledger task without `id`, `status`, `blockedBy`, `origin` and `moved`: every other field passes through as it is (§2). */
 export interface PoolTask { uid?: string; subject: string; description?: string; activeForm?: string; anchor?: string; points?: number; owner?: string; graph?: string; metadata?: Json; evidence?: Evidence[]; [key: string]: unknown }
-export interface Claim { n: number; by: string; at: number; /** Satisfied at claim and still on the copy. Absent on older claims. */ inherited?: string[]; /** The uid of the claim file's task. */ uid?: string; imported?: number; /** The copy carries a ticket. Its id stays in the holder's ledger. */ ticketed?: true; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number; /** The `car:` links the copy was handed over to and that have not landed (docs/specs/2026-12-23-car-settle.md): what the server goes by once the holder is gone, since a wrap leaves no list to read. */ cars?: string[] }
+export interface Claim { n: number; by: string; at: number; /** Satisfied at claim and still on the copy. Absent on older claims. */ inherited?: string[]; /** The uid of the claim file's task. */ uid?: string; imported?: number; /** The copy carries a ticket. Its id stays in the holder's ledger. */ ticketed?: true; pid?: number; /** A script's lease end. */ lease?: number; /** When the server first saw the holder dead. */ deadSince?: number; /** When the import reminder went. */ reminded?: number; /** A main opened for the claim (`boss_open_main {pool}`): held until then while its pi starts (review F007). */ opening?: number; /** An unconfirmed core launch must be absent before this lease can lapse. */ corePane?: string; coreWorkspace?: string; coreTold?: true; /** The `car:` links the copy was handed over to and that have not landed (docs/specs/2026-12-23-car-settle.md): what the server goes by once the holder is gone, since a wrap leaves no list to read. */ cars?: string[] }
 /** Phase C (§8): `sending` while a teammate's device has not acked the push, `sent` once it did; both on the item's home only. */
 export type ItemState = "open" | "claimed" | "done" | "dropped" | "sending" | "sent";
 export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dropped", "sending", "sent"];
 /** A worker main the target opens for the item (§8, Phase C): its branch, base and model, checked there as a worker slip is. */
 export interface PoolWorker { branch: string; base?: string; model?: string }
 /** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
-export interface Away { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
+import type {Give,Progress} from './give.ts';
+export interface Away extends Progress { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
-export interface From { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
+export interface From extends Progress { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 /** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */
 export interface ItemSource { id: string; type?: string; mine?: boolean; assignee?: string; priority?: number; created?: number }
 export interface Item extends ItemWaits {
@@ -46,7 +47,7 @@ export interface Item extends ItemWaits {
 	runs: number; last?: { at: number; outcome: "done" | "returned" | "dropped"; by?: string; sha?: string };
 	/** Returns in a row of a standing item (three hold it), and when it was held and its poster and tower told (§6). */ returns?: number; held?: { at: number; told?: number };
 	history: { at: number; what: string; n?: number; by?: string; why?: string }[];
-	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker };
+	/** Where the post sends it (Phase C): a teammate's device id or `auto`, and a worker for it there. */ device?: { to: string; worker?: PoolWorker; give?:Give };
 	away?: Away; from?: From;
 	/** A record assigned to a person through ttt (`for {user}`): never offered or claimable (B1). */ forUser?: string;
 	/** When the holder or the poster of an item someone else ended was told: dropped (B2, docs/specs/2026-12-11-work-store.md §6, Order) or closed at its ticket's source (§13.3); the sidecar claim or push goes after the notice. */ dropTold?: number;
@@ -69,11 +70,12 @@ export type Links = (token: string) => LinkState | undefined;
  * Other blocks take precedence over waits. Return only a category, never the store's raw text or tokens. */
 export function claimBlock(it: Item, pool: readonly Item[], now: number, who: string | undefined, link: Links, opening = false): "other" | "time" | "waits" | undefined {
 	// A dispatched item (tower dispatch D2, rule kept as today, RV-F019): only the offered lineage while its offer is pending or after its return, else only an opener's claim; never once withdrawn or held.
+	if (who && it.dispatch?.authors?.includes(who)) return 'other';
 	if (it.dispatch && (it.state !== "open" || it.dispatch.withdrawn || it.dispatch.held || (opening ? it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome === undefined) : !it.dispatch.offers.some((o) => o.round === it.dispatch!.round && o.outcome !== "failed" && o.to === who)))) return "other";
 	if (it.state !== "open" || (it.from && it.from.confirmed === undefined)) return "other";
 	const states = new Map(pool.map((x) => [x.id, x.state]));
 	const reasons = blocks(blockRecord(it), { now, ...(it.dispatch ? { offered: offeredTo1(it.dispatch, who, opening) } : {}), ...(who !== undefined ? { who: { session: who } } : {}), link: (t) => (t.startsWith("item:") && states.has(t.slice(5)) ? itemLink(states.get(t.slice(5))) : link(t)) });
-	if (!reasons.length) return;
+	if (!reasons.length) return manualWait(it) ? 'waits' : undefined;
 	if (reasons.some(b => b.kind !== "time" && b.kind !== "after" && b.kind !== "link")) return "other";
 	return reasons.some(b => b.kind === "time") ? "time" : "waits";
 }
@@ -114,6 +116,7 @@ export function mayClaim(m: PoolMain, it: Item): string | undefined {
 	if (!m.tabMain) return "only its tab's main claims pool work";
 	if (it.dispatch?.withdrawn) return "this dispatched item was withdrawn by its requester";
 	if (it.dispatch?.held) return "this dispatched item is held for the boss";
+	if (it.from?.give) return 'a give is claimed by the named report only';
 	if (it.from?.worker) return "a pushed item with a worker is opened by the sb server for its worker (Phase C)";
 	const kind = m.kind ?? "coordinator";
 	if (kind === "standing") { if (it.kind !== "standing" && it.for?.session !== m.session) return "a standing main claims standing items and items for it only"; }

@@ -11,7 +11,8 @@ import { dice } from "./dice.ts";
 
 const root = [process.env.SB_LEDGER, resolve(import.meta.dirname, "../../../pi-todo-ledger/handed-over"), resolve(import.meta.dirname, "../node_modules/pi-todo-ledger")].find((d) => d && existsSync(join(d, "src/state/handover.ts")));
 
-test("the fake ledger answers and writes as pi-todo-ledger does", { skip: root ? false : "no pi-todo-ledger source here" }, async () => {
+test("the fake ledger answers and writes as pi-todo-ledger does", { skip: root ? false : "no pi-todo-ledger source here" }, async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 24) }); // the day of the `until` below: past it, a wait that was free to end is over
 	const real = await import(pathToFileURL(join(root!, "src/state/handover.ts")).href), kinds = new Set<string>();
 	const A = "a".repeat(40), B = "b".repeat(40), at = (n: number) => new Date(Date.UTC(2026, 11, 24, 0, n)).toISOString(), plain = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "refusal" ? undefined : v)));
 	for (let seed = 1; seed <= 400; seed++) {

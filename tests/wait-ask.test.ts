@@ -7,6 +7,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { underBoss } from "../src/autoscope.ts";
 import { cancelledText, refusedText, tailOf } from "../src/autotext.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
+import { digestOf } from "../src/owners.ts";
 import type { Here } from "../src/heremark.ts";
 import { HEAD_TOWER_TOOLS, RUN_TOWER_TOOLS } from "../src/runallow.ts";
 import { UNATTENDED } from "../src/server/autoops.ts";
@@ -19,7 +20,9 @@ import { serverSource } from "../src/towerprompt/serversource.ts";
 import { askRefused, lateNotice, pressRequest } from "../src/server/waitpress.ts";
 import { PARENT_ONLY } from "../src/tools.ts";
 import { createWaitAsk, type Scope, WAIT_ASK, type WaitAskDeps, waitAskParameters } from "../src/waitask.ts";
-import type { WaitUi } from "../src/waitcmd.ts";
+import { waitUi, type WaitUi } from "../src/waitcmd.ts";
+import type { Component } from "@earendil-works/pi-tui";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { settle, World } from "./fakes.ts";
 import { type Answer, rig as makeRig, type Request, scratchRoot } from "./run-rig.ts";
 import { type Running, until } from "./server-world.ts";
@@ -30,7 +33,7 @@ import { TowerWorld } from "./tower-world.ts";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
 const NO_RELAY = Symbol.for("pi-straw-boss.no-relay");
-const FROM = { id: "main-1", name: "mp3946-print", role: "main", workspace: "Alpha", tab: "MP-3946" };
+const FROM = { id: "main-1", name: "app12-print", role: "main", workspace: "Alpha", tab: "APP-12" };
 const card = (over: Record<string, unknown> = {}) => ({ type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", after: "The tower asks the main to test.", from: FROM, ...over });
 const CHOICE = { type: "choice", do: "Deploy the build now?", options: [{ label: "Deploy", then: "The main deploys." }, { label: "Hold", then: "The main waits." }] };
 const STAYS = "it stays open for the GUI and /boss wait; do not ask it again for 10 minutes.";
@@ -40,7 +43,7 @@ type Dialog = { kind: "select" | "input" | "confirm"; title: string; options?: s
 const HOLD = Symbol("hold");
 type Step = string | RegExp | typeof HOLD | ((d: Dialog) => unknown) | undefined | boolean;
 
-function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; auto?: boolean; refusal?: string; unattended?: boolean; hereFails?: boolean; head?: boolean; onClear?: () => void } = {}) {
+function harness(over: { /** From the second read on, the server never answers. */ mute?: boolean; scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; auto?: boolean; refusal?: string; unattended?: boolean; hereFails?: boolean; head?: boolean; onClear?: () => void } = {}) {
 	const slot = { dir: mkdtempSync(join(tmpdir(), "psb-waitask-")) } as Slot, told: string[] = [], dialogs: Dialog[] = [], sent: Request[] = [], asked: Request[] = [], events: string[] = [], notices: string[] = [], ticks: (() => void)[] = [];
 	let hereOpen = false, script: Step[] = [], auto = over.auto === true, clock = NOW, stops = 0;
 	const here: Here = async (fn) => {
@@ -75,6 +78,7 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 			// The server's own rule for a device with no boss at it (main.ts asks it before the list is read or a card pressed).
 			const no = askRefused(request, () => over.unattended === true);
 			if (no) return { ok: false, error: no };
+			if (over.mute && request.cmd === "boss-waits" && asked.filter((r) => r.cmd === "boss-waits").length > 1) return new Promise(() => {});
 			if (request.cmd === "boss-waits") return { ok: true, ...waitList({ slot, now: () => clock, locale: "en", auto: () => ({ on: auto }) }, [{ workspace: "wA", label: "Alpha" }, { workspace: "wB", label: "Beta" }], over.head ? {} : undefined, typeof request.workspace === "string" ? request.workspace : undefined) };
 			if (request.cmd === "tower-memory" && (request.json as { op?: string; clear?: boolean }).clear === true) over.onClear?.();
 			if (request.cmd === "tower-memory" && (request.json as { op?: string }).op === "wait-notice") return { ok: true, ...(await lateNotice({ slot, now: () => clock, log: { line() {}, hide() {} }, locale: "en", live: async () => true, send: async (to, text) => (notices.push(`${to}: ${text}`), { status: "sent" }), boss: () => {}, autoOn: () => auto }, String(request.workspace), request.json as Record<string, unknown>, "ask")) };
@@ -97,10 +101,10 @@ function harness(over: { scope?: Scope; lang?: "en" | "zh-TW"; hasUI?: boolean; 
 	};
 }
 
-test("the model names cards and nothing else: the schema takes only ids, and an act, an option, or a reason in the arguments chooses nothing; the press is the row the boss picked", async () => {
+test("the model names cards and nothing else: the schema takes ids and the two words of a settle, and an act, an option, or a reason in the arguments chooses nothing; the press is the row the boss picked", async () => {
 	const schema = waitAskParameters() as unknown as { properties: Record<string, { maxItems?: number; minItems?: number; items?: { pattern?: string } }>; required?: string[] };
-	assert.deepEqual(Object.keys(schema.properties), ["ids"], "ids is the only parameter");
-	assert.deepEqual([schema.properties.ids!.minItems, schema.properties.ids!.maxItems, schema.properties.ids!.items?.pattern, schema.required ?? []], [1, 4, "^W[0-9]+$", []]);
+	assert.deepEqual(Object.keys(schema.properties), ["ids", "quote", "where"], "quote and where write down what he said elsewhere (tests/answered-cards.test.ts); nothing here is a choice");
+	assert.deepEqual([schema.properties.ids!.minItems, schema.properties.ids!.maxItems, schema.properties.ids!.items?.pattern, schema.required ?? []], [1, 4, "^[WQ][0-9]+$", []]);
 	const h = harness();
 	h.plant("wA", { id: "W1", card: card(CHOICE) as never });
 	const out = await h.text({ ids: ["W1"], act: "choose", option: 0, choose: "Deploy", reason: "the model says so", answer: "Deploy" }, /2\) Hold/);
@@ -165,7 +169,22 @@ test("the result says per card what the boss did: an option, done, a skip with i
 	assert.equal(esc.sent.length, 0);
 	const none = harness();
 	assert.equal(await none.text({}), "No open wait card in your scope.");
+	assert.equal(await none.text({ ids: ["Q5"] }), "Q5: a need card is answered in a main's pane or with /boss auto ask, not here.", "a tower's run has none");
 	assert.equal(none.dialogs.length, 0);
+});
+
+test("boss_wait_ask: a draft protects the whole dialog from quiet close; the five-minute cap prints it locally only", async () => {
+	const h = harness(); let view: Component | undefined;
+	for (const id of ["W1", "W2"]) h.plant("wA", { id, card: card() as never });
+	const custom = (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
+		view = factory({ requestRender() {}, terminal: { rows: 32 } } as never, {} as never, {} as never, resolve) as Component;
+	});
+	h.ui.question = waitUi({ events: { emit() {} }, getAllTools: () => [{ name: "ask_user_question", sourceInfo: { source: "npm:@juicesharp/rpiv-ask-user-question" } }] } as never, { mode: "tui", ui: { ...h.ui, custom } } as never).question;
+	const result = h.text({}); await until(() => !!view, "first card"); const first = view!;
+	for (const k of ["\x1b[A", "unsubmitted words", "\x1b[A", "\t"]) first.handleInput!(k);
+	await until(() => view !== first, "second card"); h.advance(61000); await h.look(); assert.equal(h.stops(), 1);
+	h.advance(240000); await h.look(); assert.doesNotMatch(await result, /unsubmitted words/); assert.match(h.told.join("\n"), /not sent[\s\S]*unsubmitted words/i);
+	assert.doesNotMatch(JSON.stringify(h.asked), /unsubmitted words/);
 });
 
 test("boss_wait_ask: a local tab switch presses neither card; starting auto before the next poll discards the questionnaire answer", async () => {
@@ -186,6 +205,19 @@ test("boss_wait_ask: a stale questionnaire is aborted and a late answer is ignor
 	const result = h.text({}); await until(() => !!signal, "the questionnaire");
 	await h.press("wA", { id: "W1", act: "done" }, "gui"); await h.look();
 	assert.match(await result, /answered elsewhere first/); assert.equal(h.sent.length, 0);
+});
+
+test("the sheet's press binds to the exact row even between a refresh and Enter, and a stale decline cannot undo another answer", async () => {
+	const h = harness(); h.plant("wA", { id: "W1", card: card(CHOICE) as never });
+	const read = () => waitList({ slot: h.slot, now: () => NOW, locale: "en" }, [{ workspace: "wA", label: "Alpha" }], undefined).towers[0]!.waits[0]!;
+	const old = digestOf([read()]);
+	updateMemory(h.slot, "wA", NOW, m => { m.entries[0]!.card!.do = "New choice?"; });
+	const send = (sheetDigest: string) => h.press("wA", { id: "W1", act: "choose", option: 1, sheetDigest }, "ask");
+	assert.equal((await send(old)).status, 409);
+	const fresh = digestOf([read()]); h.setAuto(true); assert.equal((await send(fresh)).status, 409);
+	h.setAuto(false); assert.equal((await send(fresh)).status, 200);
+	assert.equal((await h.press("wA", { id: "W1", act: "decline", sheetDigest: fresh }, "ask")).status, 409);
+	assert.equal(h.wait("wA", "W1").press?.act, "choose"); assert.equal(h.notices.length, 1);
 });
 
 test("the scope: a main is shown only the cards it raised, a tower run its tower's, the head's run any; an id outside the scope or pressed already is said and not drawn", async () => {
@@ -262,9 +294,9 @@ test("the asker is the raiser: its own result is its notice, so no wait_card is 
 	assert.deepEqual(main.sent, [{ cmd: "tower-memory", workspace: "wA", json: { op: "press", id: "W1", act: "choose", option: 0, asker: "main-1" }, via: "ask" }]);
 	assert.deepEqual(main.notices, [], "no wait_card intercom to the session that asked");
 	assert.equal(main.wait("wA", "W1").press!.main!.status, "asked");
-	assert.deepEqual(main.events, ['The boss chose "Deploy" on wait W1 (Deploy the build now?): The main deploys. Act on it, then resolve W1. mp3946-print got it.'], "the tower is told as for every press");
+	assert.deepEqual(main.events, ['The boss chose "Deploy" on wait W1 (Deploy the build now?): The main deploys. Act on it, then resolve W1. app12-print got it.'], "the tower is told as for every press");
 	assert.equal(out, 'W1: the boss chose "Deploy" (then: The main deploys.); the tower was told.\nThis is the boss\'s answer: no wait_card message follows.');
-	assert.match(main.told.at(-1)!, /^W1 chose "Deploy": mp3946-print was told\.$/);
+	assert.match(main.told.at(-1)!, /^W1 chose "Deploy": app12-print was told\.$/);
 	// an asker that is not the raiser (another session's id, or a tower run, which names none) is told nothing less
 	const other = harness({ scope: { kind: "raised", by: "main-9" } });
 	other.plant("wA", { id: "W1", card: card({ from: { ...FROM, id: "main-9" } }) as never });
@@ -325,7 +357,7 @@ test("auto mode starting while the dialog is open aborts it at the next look: th
 	await until(() => h.dialogs.length === 1, "the dialog");
 	h.setAuto(true);
 	await h.look();
-	assert.deepEqual((await pending).split("\n"), [`W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}`, "W1: not shown (auto mode started); it stays parked for the boss."]);
+	assert.equal(await pending, `W2: ${cancelledText(iso(NOW), WAIT_ASK, "main")}\nW1: not shown (auto mode started); it stays parked for the boss.`);
 	assert.equal(h.dialogs.length, 1);
 	assert.equal(h.sent.length, 0);
 });
@@ -392,7 +424,7 @@ test("the lists: a local and a head run's --tools name it, sb's parent-only tool
 	assert.ok(PARENT_ONLY.includes(WAIT_ASK));
 });
 
-const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "mp3946-print", role: "main" } };
+const CARD = { type: "action", lang: "en", happened: "The key expired.", do: "Re-authorize the machine.", from: { id: "main-1", name: "app12-print", role: "main" } };
 type Event = { id: string; kind: string; text: string; door?: string; press?: true };
 /** The server a session or a run talks to: scripted, every request kept. */
 function fakeServer(over: { kind?: "local" | "head"; hand?: boolean } = {}) {
@@ -674,4 +706,15 @@ test("RV-F001: two pressed cards, the stop lands during card 2's clear: the rais
 	n.plant("wA", { id: "W2", card: card(CHOICE) as never });
 	await n.callWith(new AbortController().signal, { ids: ["W1", "W2"] }, (d) => d.options!.find((o) => o.includes("Deploy")), (d) => d.options!.find((o) => o.includes("Deploy")));
 	assert.deepEqual(n.notices, []);
+});
+
+test("a server that never answers the look does not hold the turn: the quiet limit ends the dialog all the same", async () => {
+	const h = harness({ mute: true });
+	h.plant("wA", { id: "W1", card: card(CHOICE) as never });
+	const done = h.text({ ids: ["W1"] }, HOLD);
+	await settle();
+	await h.look(); // this read stays open
+	h.advance(60_000);
+	await h.look();
+	assert.match(await done, /^W1: no answer \(the dialog stood 60 s with no key\)/);
 });

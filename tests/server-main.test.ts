@@ -44,6 +44,7 @@ test("a started server writes server.json (mode 600) with its identity, answers 
 	assert.equal(s.client.connected, true);
 	assert.equal(s.client.sessionId, record.intercomId, "the server registered its own intercom id");
 	assert.ok(!logText().includes(record.secret), "the secret never reaches the log");
+	assert.deepEqual((await ask(s, { cmd: "core-move", target: "wA:p1" })).reply, { ok: false, error: "offline" });
 });
 
 test("while it starts the record says restarting (reason starting, the starter as by) with since moving, hello says ready is false, and ready clears it", async () => {
@@ -549,4 +550,23 @@ test("F3: a server that cannot protect the folder leaves with 3 and writes start
 	assert.equal(error.code, "acl");
 	assert.match(error.text, /grants WD, who is neither the owner nor SYSTEM/);
 	assert.deepEqual(readdirSync(world.stateDir), ["start-error.json"], "nothing else was written");
+});
+
+test("a live server whose start time text stepped with the clock is a rival to a start, though its hello does not answer; this server's own record names its birth", async () => {
+	const other = 7791, endpoint = join(world.root, "stepped.sock"), mute = createServer(() => {});
+	world.live.add(other);
+	mkdirSync(world.root, { recursive: true });
+	await new Promise<void>((resolve) => mute.listen(endpoint, resolve));
+	const seam = (birth: string) => ({ startOf: (p: number) => (p === other ? "T-stepped" : undefined), birthOf: (p: number) => (p === other ? birth : `b:${p}`) });
+	try {
+		mkdirSync(world.slot.dir, { recursive: true });
+		writeRecord(world.slot, recordOf(other, endpoint, { started: "T-other", birth: "b:1" }));
+		assert.equal(await finished(await world.start(seam("b:1"))), 1);
+		assert.equal(world.record()?.pid, other);
+		const next = await world.start(seam("b:9"));
+		assert.equal(await next.handle.ready, true, "a pid of another birth is no rival");
+		assert.deepEqual([world.record()?.pid, world.record()?.birth], [next.pid, `b:${next.pid}`]);
+	} finally {
+		mute.close();
+	}
 });

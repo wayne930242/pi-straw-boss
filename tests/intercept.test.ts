@@ -66,6 +66,32 @@ const pending = (r: Rig) => r.sent("pending")[0] as { id: string; toolCallId: st
 const confirm = (r: Rig, title = "mp-infra command review", message = "Reason\n\nssh box ls", opts?: { signal?: AbortSignal }) => (r.ui.confirm as (...a: unknown[]) => Promise<unknown>)(title, message, opts);
 const select = (r: Rig, title = "Pick one", options = ["a", "b", "c"], opts?: { signal?: AbortSignal }) => (r.ui.select as (...a: unknown[]) => Promise<unknown>)(title, options, opts);
 
+for (const kind of ['select', 'confirm', 'input', 'editor', 'custom'] as const) test(`a yielding dialog leaves before ${kind} opens`, async () => {
+	const { makeWay } = await import('../src/intercept.ts');
+	const r = rig(), gate = Promise.withResolvers<void>(), ac = new AbortController(); let yields = 0, opened = false;
+	for (const k of ['custom', 'input', 'editor'] as const) r.original[k] = async () => { opened = true; return 'ok'; };
+	await r.start(); const release = makeWay(r.ui, ac.signal, () => { yields++; return gate.promise; });
+	const own = select(r, 'first', ['a'], { signal: ac.signal }); assert.equal(yields, 0);
+	const other = kind === 'select' ? select(r) : kind === 'confirm' ? confirm(r) : r.ui[kind]();
+	assert.equal(yields, 1); assert.equal(opened, false); assert.equal(r.dialogs.length, 1);
+	ac.abort(); await own; release(); gate.resolve(); await new Promise<void>(resolve => setImmediate(resolve));
+	if (kind === 'confirm' || kind === 'select') { assert.equal(r.dialogs.length, 2); r.dialogs[1]!.settle(true); } else assert.ok(opened);
+	await other;
+});
+test('two dialogs that wait for the yielding one open one after the other', async () => {
+	const { makeWay } = await import('../src/intercept.ts'); const r = rig(); await r.start(); const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+	const gate = Promise.withResolvers<void>(), release = makeWay(r.ui, new AbortController().signal, () => gate.promise);
+	const first = select(r, 'first'), second = select(r, 'second'); release(); gate.resolve(); await tick();
+	assert.deepEqual(r.dialogs.map(d => d.title), ['first']); r.dialogs[0]!.settle('a'); assert.equal(await first, 'a'); await tick();
+	assert.deepEqual(r.dialogs.map(d => d.title), ['first', 'second']); r.dialogs[1]!.settle('b'); assert.equal(await second, 'b');
+});
+test('a waiting confirm can abort before the yielding input returns', async () => {
+	const { makeWay } = await import('../src/intercept.ts'); const r = rig(); await r.start();
+	const gate = Promise.withResolvers<void>(), release = makeWay(r.ui, new AbortController().signal, () => gate.promise);
+	const caller = new AbortController(), result = confirm(r, 'cancel', 'wait', { signal: caller.signal }); caller.abort();
+	assert.equal(await result, false); release(); gate.resolve(); await Promise.resolve(); assert.equal(r.dialogs.length, 0);
+});
+
 test("a confirm inside the one tool call in flight is relayed as Yes and No bound to that call; the terminal dialog opens as always", async () => {
 	const r = rig();
 	await r.start("c1", "bash");

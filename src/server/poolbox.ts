@@ -16,15 +16,19 @@ type Log = (event: string, facts: Record<string, string | number | boolean>) => 
 /** What the door gets for a pool item's worker. */
 export interface PoolWorkerOpen { project: string; team: string; device: string; label: string; spec: WorkerSpec; brief: string; ask?: string; claim: PoolOpen }
 /** No tower of the item's project runs here yet: the open asked for one, and the item waits for the next minute. */
-export class NoTowerYet extends Error {}
+export {NoTowerYet,TOWER_WAIT_MS} from './gives.ts';
 /** How long a confirmed worker item waits for a tower of its project before it goes home. */
-export const TOWER_WAIT_MS = 15 * 60_000;
+
 /** An unconfirmed copy is acked again this long after it came (then every PUSH_ACK_MS). */
 const REACK_FIRST_MS = 60_000;
 
+import {NoTowerYet,TOWER_WAIT_MS,giveTick,type GiveDeps} from './gives.ts';
 export interface PoolBoxDeps {
+	reports?(team:string,device:string):GiveDeps|undefined;
+	tellEnded?:GiveDeps['tell'];
 	stateDir: string; now(): number; log: Log;
 	checkReceived?: typeof receivedRefusal;
+	/** While the saved car book cannot be read, no give ends by what its main or its cars look like (gives.ts). */ unread?(): boolean;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
 	/** Opens the worker main for the claim (towers.ts `poolWorker`); throws NoTowerYet when no tower of the project runs here. */ open(o: PoolWorkerOpen): Promise<{ main: string }>;
 }
@@ -42,7 +46,10 @@ export function createPoolBox(d: PoolBoxDeps) {
 	async function sendHome(it: Item, why: string): Promise<void> {
 		why = cutBytes(why, 300);
 		const found = findItem(d.stateDir, it.id), f = it.from!, now = d.now();
-		if (found) updateItem(d.stateDir, found.key, it.id, undefined, (x) => (x.state === "done" || !x.from ? undefined : { ...(({ claim: _c, ...rest }) => rest)(x), state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: f.label, why: `sent home: ${why}`.slice(0, 200) }) }));
+		if(!found)return;
+		const dropped=updateItem(d.stateDir,found.key,it.id,undefined,x=>x.state==='done'||x.state==='dropped'||x.from?.pushId!==f.pushId||x.claim?.n!==it.claim?.n||(!f.finished&&x.from.finished)||(f.give&&(x.claim?.by!==it.claim?.by||JSON.stringify(x.from.observed)!==JSON.stringify(f.observed)))?undefined:{...x,claim:undefined,state:'dropped',from:f.give?{...x.from,recipient:x.claim?.by,ending:why}:x.from,history:withHistory(x,{at:now,what:f.give?'refused':'dropped',by:f.label,why:f.give?why:`sent home: ${why}`.slice(0,200)})});
+		if(!dropped)return;
+		if(f.give)return giveTick(d,dropped,sendHome);
 		d.log("pool-sent-home", { item: it.id, why: why.slice(0, 160) });
 		try { await d.send(f.team, f.device, { op: "refuse", pushId: f.pushId, item: it.id, why }); } catch (error) { return void d.log("pool-report-failed", { item: it.id, text: (error as Error).message.slice(0, 160) }); }
 		if (found) markReported(found.key, it.id);
@@ -58,6 +65,9 @@ export function createPoolBox(d: PoolBoxDeps) {
 	/** A confirmed item with worker fields: claimed for a reserved id, then its worker opened. Nothing when it is no longer open and unclaimed (another look took it). */
 	async function confirmed(it: Item): Promise<void> {
 		const f = it.from, found = findItem(d.stateDir, it.id), now = d.now();
+		if(f?.give&&f.confirmed!==undefined&&found&&!opening.has(it.id)){
+			opening.add(it.id);try{await giveTick(d,found.item,sendHome);}finally{opening.delete(it.id);}return;
+		}
 		if (!f?.worker || f.confirmed === undefined || opening.has(it.id) || !found || found.item.state !== "open" || found.item.claim) return;
 		let spec: WorkerSpec;
 		try { spec = workerSpec({ branch: f.worker.branch, ...(f.worker.base ? { base: f.worker.base } : {}), ...(f.worker.model ? { model: f.worker.model } : {}), points: it.task.points ?? 1 }); } catch (error) { return sendHome(found.item, (error as Error).message.replace(/^sb: /, "")); }
@@ -89,10 +99,13 @@ export function createPoolBox(d: PoolBoxDeps) {
 	return {
 		confirmed: (it: Item) => confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) })),
 		/** The minute (poolwatch.ts): what ended here goes home once; a worker item that waits for a tower is tried again. */
-		async tick(round = poolRound(d.stateDir)): Promise<void> {
+		async tick(round = poolRound(d.stateDir), held?: (it: Item) => boolean): Promise<void> {
 			for await (const { key, items } of round.projects()) for (const it of items) {
-				if (it.state === "dropped" || it.state === "done") await report(key, it);
+				if (held?.(it)) continue;
+				if ((it.state === 'dropped'||it.state==='done') && it.from?.give && it.from.ending&&(it.from.reported===undefined||it.from.recipient&&!it.from.notified))await giveTick(d,it,sendHome).catch((e:Error)=>d.log('give-retry',{item:it.id,text:e.message}));
+				else if (it.state === "dropped" || it.state === "done") await report(key, it);
 				else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);
+				else if(it.from?.give&&it.from.confirmed!==undefined)await confirmed(it).catch((e:Error)=>d.log('give-error',{item:it.id,text:e.message}));
 				else if (it.from?.worker && it.from.confirmed !== undefined && it.state === "open" && !it.claim) await confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 			}
 		},

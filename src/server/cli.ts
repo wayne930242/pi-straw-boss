@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { stateDirOf } from "./paths.ts";
 import { readAttention } from "./attentionfile.ts";
 import { legacyInventory } from "./towerhistory.ts";
-import { herdrCall, herdrRun, type HerdrRun, panes, type Session, socketRun, workspaces } from "../herdr.ts";
+import { type HerdrRun, panes, type Session, workspaces } from "../herdr.ts";
+import { hostFor } from "../hostpick.ts";
 import { loadIntercom } from "./intercom.ts";
 import { pruneState } from "./stateprune.ts";
 import { formatWorktrees, scanWorktrees, worktreeRoot } from "./worktreeprune.ts";
@@ -39,9 +40,13 @@ import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
 import { runHeavy } from "./heavycli.ts";
+import { runHold } from "./holdcli.ts";
 import { runTurn } from "./turncli.ts";
+import { runSkylink } from "../skylink/client.ts";
 import { runReload } from "./reloadcli.ts";
+import { readInput, runAuto } from "./autocli.ts";
 import { runQueue } from "./queuecli.ts";
+import { runPast } from '../past/cli.ts';
 
 // `up --dir <folder> --label <name>` adds the desk steps (docs/specs/2026-10-26-desk-mode.md S5, S6; desk.ts): Herdr's pi integration, the home base, and its tower, which the server makes.
 // `cli.mjs` handles both server lifecycle (`run --detached` is internal) and offline commands such as `tower-inventory`.
@@ -56,7 +61,7 @@ const FLAGS: Record<string, { value: string[]; switch: string[] }> = {
 	attention: { value: [], switch: [] }, "tower-inventory": { value: [], switch: [] }, worktrees: { value: [], switch: ["json", "apply"] },
 	park: { value: [], switch: ["all", "json"] }, unpark: { value: [], switch: ["all", "json"] },
 	up: { value: ["timeout", "dir", "label", "reason"], switch: ["exact", "force"] }, serve: { value: [], switch: [] }, stop: { value: [], switch: [] }, status: { value: [], switch: ["url"] },
-	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["json"] },
+	restart: { value: ["reason", "by"], switch: ["downgrade", "force"] }, logs: { value: ["lines"], switch: ["follow"] }, prompt: { value: ["workspace", "state-dir"], switch: [] }, procs: { value: ["owner", "checkout"], switch: [] }, pane: { value: ["checkout"], switch: ["force"] }, ward: { value: ["item", "until"], switch: ["stop"] }, doctor: { value: ["session"], switch: ["json"] }, train: { value: [], switch: [] }, run: { value: ["by", "detach", "detach-reason", "acl-token"], switch: ["detached"] }, prune: { value: [], switch: ["dry-run"] }, owner: { value: [], switch: ["here", "json"] },
 };
 // `train` has a word of its own, and each word its flags.
 const TRAIN: Record<string, { value: string[]; switch: string[] }> = {
@@ -88,7 +93,7 @@ export function parseArgs(argv: string[]): Args {
 	if (command === "pane") flags.pane = rest.shift()!;
 	if (command === "ward" && (rest[0] === undefined || rest[0].startsWith("--"))) throw new UsageError(`ward needs the pane: ward PANE [--item ID] [--until 2h] [--stop]\n${USAGE}`);
 	if (command === "ward") flags.pane = rest.shift()!;
-	if (command === "owner" && (rest[0] === undefined || rest[0].startsWith("--"))) throw new UsageError(`owner needs the ticket id: owner <id> [--json]\n${USAGE}`);
+	if (command === "owner" && (rest[0] === undefined || rest[0].startsWith("--"))) throw new UsageError(`owner needs the ticket id: owner <id> [--here] [--json]\n${USAGE}`);
 	if (command === "owner") flags.ticket = rest.shift()!;
 	for (let i = 0; i < rest.length; i++) {
 		const flag = rest[i]!.replace(/^--/, "");
@@ -113,6 +118,7 @@ export function parseArgs(argv: string[]): Args {
 }
 
 export interface CliDeps {
+	cwd?: string;
 	env?: NodeJS.ProcessEnv;
 	/** Replaces the context requesters work in (clock, spawn, liveness); the slot and package are filled in. */
 	ctx?: Partial<Ctx>;
@@ -166,12 +172,26 @@ const CANNOT_RUN = new Set(["acl", "loader", "intercom"]);
 /** Runs one command; resolves with its exit code. */
 export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	const env = deps.env ?? process.env, out = deps.out ?? ((text) => void process.stdout.write(text)), err = deps.err ?? ((text) => void process.stderr.write(text));
+	// Leave a wrapped program's own -h/--help after the -- separator alone.
+	const end = argv.indexOf('--');
+	if (argv.slice(0, end < 0 ? undefined : end).some(arg => arg === '-h' || arg === '--help')) {
+		out(`${USAGE}\n`);
+		return 0;
+	}
 	if (argv[0] === "capacity") return ((slot) => runCapacity(argv.slice(1), { stateDir: slot.stateDir, logFile: fileOf(slot, "log"), now: Date.now, out, err }))(slotOf(deps.stateDir ?? stateDirOf(env), env)); // the load monitor's reports (capcli.ts)
 	if (argv[0] === "heavy") return runHeavy(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // heavy-job slots (heavycli.ts): a heavy MonitorCreate's wrapper, and the table
+	if (argv[0] === "hold") return runHold(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // a hold on heavy work (holdcli.ts)
+	if (argv[0] === "skylink") return runSkylink(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err });
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
-	if (argv[0] === "reload") return runReload(argv.slice(1), { env, out, err, ask: (request) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by: "cli reload", ...deps.ctx }), request) }); // the reload pass (reloadcli.ts), its own words and flags
-	if (argv[0] === "pool") return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err }); // the work pool (pool/cli.ts), its own words and flags
+	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
+	if (argv[0] === 'past') return runPast(argv.slice(1), { env, cwd: deps.cwd ?? process.cwd(), state: deps.stateDir ?? stateDirOf(env), out, err, ask: askAs('cli past') });
+	if (argv[0] === "reload") return runReload(argv.slice(1), { env, lang: localeOf(env, deps.stateDir ?? stateDirOf(env)), out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags
+	if (argv[0] === "auto") return runAuto(argv.slice(1), { env, out, err, ask: askAs("cli auto"), input: () => readInput(deps.stdin ?? process.stdin) }); // the round before he rests (autocli.ts): a main's plan and need cards
+	if (argv[0] === "pool") {
+		const live = argv[1] === "return" && argv.includes("--nothing-running-in") ? await brokerSessions().catch(() => undefined) : undefined;
+		return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err, live });
+	}
 	let args: Args;
 	try {
 		args = parseArgs(argv);
@@ -217,11 +237,11 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 			case "run": return await runDetached();
 			case "prompt": return await promptCommand();
 			case "procs": return await runProcs(ctx, flags, { out: json, err });
-			case "owner": return await runOwner((request) => askProcs(ctx, request), String(flags.ticket), flags.json === true, { out, err }); // who owns a ticket now (ownercli.ts)
-			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? herdrRun, ...(deps.pane ? { over: deps.pane } : {}) });
+			case "owner": return await runOwner((request) => askProcs(ctx, request), String(flags.ticket), flags.json === true, { out, err }, flags.here === true); // who owns a ticket now (ownercli.ts)
+			case "pane": return await runPane(ctx, flags, { out, err, env, run: deps.herdrCli ?? hostFor("cli"), ...(deps.pane ? { over: deps.pane } : {}) });
 			case "park": case "unpark": return await runParkAll(ctx, command, flags.json === true, { out, err });
 			case "ward": return runWard({ err });
-			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? herdrRun }, { out, err });
+			case "doctor": return await runDoctor(flags, { env, run: deps.herdrCli ?? hostFor("cli") }, { out, err });
 			case "train": return await runTrain(flags, { clashQueue: project => askProcs(ctx,{cmd:'cars-clash',project}), out, err, env, stateDir: slot.stateDir, ...(deps.out ? {} : { stream: process.stdout }), ...deps.train });
 		}
 	} catch (error) {
@@ -245,19 +265,22 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 		return await runPrompt({ workspace, source: serverSource(ctx, workspace), input: deps.stdin ?? process.stdin, output: deps.stdout ?? process.stdout, locale: localeOf(env, slot.stateDir), env, signal: ended.signal });
 	}
 
+	async function brokerSessions() {
+		if (deps.pruneSessions) return deps.pruneSessions();
+		const client = await (await loadIntercom({ env, root: packageRoot(), startBroker: false })).connect();
+		client.on("error", () => {});
+		try {
+			const now = Date.now();
+			await client.connect({ name: argv[0] === "pool" ? "sb pool" : "sb prune", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
+			return await client.listSessions();
+		} finally { await client.disconnect(); }
+	}
+
 	async function prune() {
-		const run = deps.herdrCli ?? socketRun(herdrRun, herdrCall(slot.herdr), undefined);
-		const sessions = deps.pruneSessions ?? (async () => {
-			const client = await (await loadIntercom({ env, root: packageRoot(), startBroker: false })).connect();
-			client.on("error", () => {});
-			try {
-				const now = Date.now();
-				await client.connect({ name: "sb prune", cwd: process.cwd(), model: "straw-boss-cli", pid: process.pid, startedAt: now, lastActivity: now });
-				return await client.listSessions();
-			} finally { await client.disconnect(); }
-		});
+		const run = deps.herdrCli ?? hostFor({ socket: slot.herdr }).run;
+		const sessions = brokerSessions;
 		if (command === "worktrees") {
-			const report = await scanWorktrees({ root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
+			const report = await scanWorktrees({ slot, root: worktreeRoot(env), now: ctx.now, sessions, panes: async () => { worktreeScope(slot); return panes(run); } }, flags.apply === true);
 			if (flags.json) json(report); else out(`${formatWorktrees(report)}\n`);
 			return report.failures.length || report.problems.length ? 1 : 0;
 		}
@@ -370,7 +393,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 				if (found && found.herdr !== slot.herdr) throw new StepError("herdr", `the record in ${slot.dir} serves ${found.herdr}, not ${slot.herdr}`);
 				return { value: undefined };
 			});
-			const cli = deps.herdrCli ?? herdrRun, herdr: HerdrRun = (args, ms) => cli(args, within(ctx, deadline, ms ?? 5000)), deskSteps = flags.dir !== undefined;
+			const cli = deps.herdrCli ?? hostFor("cli"), herdr: HerdrRun = (args, ms) => cli(args, within(ctx, deadline, ms ?? 5000)), deskSteps = flags.dir !== undefined;
 			const integration = deskSteps ? await stepOf("integration", async () => {
 				const state = await ensureIntegration(herdr, (ms) => within(ctx, deadline, ms)).catch((error: Error) => { throw new StepError("integration", error.message); });
 				if (state === "installed") warnings.push({ code: "integration_installed", text: "installed Herdr's pi integration for this agent directory (herdr integration install pi)" });
@@ -533,6 +556,8 @@ if (process.argv[1] && realpath(selfPath()) === realpath(process.argv[1])) {
 	// On Windows the reads this process waits on (a PowerShell child for a start time) are unref'd so that pi may leave with one pending, and a process that only waits on them
 	// runs out of work and ends with its top-level await unsettled (exit 13, seen in the VM). A timer that is not unref'd holds it until `run` has an answer; `process.exit` ends it.
 	setInterval(() => {}, 2 ** 30);
+	// A reader that left early (`hold list | grep -q …`) ends the command without a stack trace, with the exit code it always had. The server lives on without its starter's output.
+	if (process.argv[2] !== "serve") process.stdout.on("error", (cause: NodeJS.ErrnoException) => { if (cause.code === "EPIPE") process.exit(1); throw cause; });
 	const code = await run(process.argv.slice(2));
 	await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
 	process.exit(code);

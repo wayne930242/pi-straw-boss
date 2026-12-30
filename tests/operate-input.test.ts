@@ -138,6 +138,18 @@ test("probe.ts: with the flags asked, a `command` draft says whether it is a she
 	assert.ok(BOSS_LINE.test("/boss") && !BOSS_LINE.test("/bossy"));
 });
 
+test("a command button's press on an operate session probes once for its own check and the operate one, and as every write once more right before it", async () => {
+	const probed: unknown[] = [], w = (editor: Editor) => direct({ answers: { has: () => false, target: async () => undefined, probe: async (...a: unknown[]) => (probed.push(a), editor) } as never }), press = { text: "/tree", as: "send", clean: true }, ready: Editor = { editor: "empty", covered: false, keys: [], holds: {}, raw: true };
+	const ok = w(ready);
+	assert.equal((await ok.run(["sessions", "sess-1", "input"], press, FLAGS)).status, 200);
+	assert.deepEqual([probed.length, ok.written()], [2, [["agent.prompt", "/tree"]]]);
+	for (const [editor, code] of [[{ ...ready, covered: true }, "covered"], [{ ...ready, keys: ["enter"] }, "operate_refused"], [{ editor: "empty", covered: false }, "operate_refused"]] as [Editor, string][]) {
+		const no = w(editor);
+		assert.equal(((await no.run(["sessions", "sess-1", "input"], press, FLAGS)).body as { error: string }).error, code);
+		assert.deepEqual(no.written(), []);
+	}
+});
+
 // The control split: the very guards of remote mode run for an operate request, driven through `control.run` as the seam does.
 const FILE = "/s/2026_sess-1.jsonl", PANE = "wA:p1", FLAGS = { remote: true, secure: true, operate: true as const, foreground: async () => true };
 const found = (): Found => ({ key: "sess-1", base: "wA", name: "billing", role: "main", file: FILE, pane: PANE, live: true });

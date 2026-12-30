@@ -1,14 +1,14 @@
 import type { ModeName } from "../src/views.ts";
 import { m } from "./sentences.ts";
 
-// The page's modes (`MODES`, src/views.ts) as one control (`#mode-switch`, first in the header): Dashboard, the page in the device's theme, and Zen (boss, 2026-12-24: 「就當成一般的模式切換」). A mode is one button of the group with its `data-mode`, so another mode is another
+// The page's modes (`MODES`, src/views.ts) as one control (`#mode-switch`, first in the header): ADE, the agents beside one conversation, Dashboard, the whole page, and Zen (boss, 2026-12-24: 「就當成一般的模式切換」). A mode is one button of the group with its `data-mode`, so another mode is another
 // button and its glyph. It is the same element in every mode: Zen hides the rest of the header around it (style.css), so it stays on the same pixels.
 // What is lit is `data-mode` on <html>, which boot.js sets for the first frame; `aria-pressed` says the same to a reader. On the settings page a device in Zen still has Zen lit: the page only sets it aside (viewface.ts).
 
 const DWELL_MS = 400; // the second of two quick presses (Zen's cards hold off as long: zen.ts)
 
 export interface ModeDeps {
-	root: Pick<HTMLElement, "dataset">;
+	root: Pick<HTMLElement, "dataset" | "classList">;
 	/** The page's mode (mode.ts). */
 	now(): ModeName;
 	pick(name: ModeName): void;
@@ -22,6 +22,7 @@ export function mountModes(group: HTMLElement, d: ModeDeps) {
 	const sync = () => {
 		const now = d.now(), on = buttons.find((b) => b.dataset.mode === now);
 		d.root.dataset.mode = now;
+		d.root.classList.toggle("A", now === "ade"); // what the built sheets of ADE ask for (scripts/ade-scope.ts)
 		for (const b of buttons) b.setAttribute("aria-pressed", String(b === on));
 		if (told && told !== now) d.said.textContent = m.mode_now({ mode: on?.textContent.trim() || now }); // the mode a page opens in is no news
 		told = now;

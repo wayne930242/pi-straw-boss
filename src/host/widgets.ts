@@ -2,7 +2,8 @@
 import type { RunRows } from "./run-rows.ts";
 import type { Nudger } from "./nudge.ts";
 import { rollupOf, rollupText } from "./rollup.ts";
-import { cachedHeavyWaits, waitDetail } from "../heavy/waits.ts";
+import { cachedWaits, waitDetail } from "../heavy/waits.ts";
+import { queueWaits } from "../queued.ts";
 import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -168,7 +169,7 @@ export function createWidgetController(
 	stateDir?: string,
 ) {
 	const runningSubagents = runtime.runningSubagents;
-	const queueSnapshot = stateDir ? cachedHeavyWaits(stateDir) : undefined;
+	const queueSnapshot = stateDir ? cachedWaits(stateDir, queueWaits) : undefined;
 
 	/** Interval timer for widget re-renders. */
 	let widgetInterval: ReturnType<typeof setInterval> | null = null;
@@ -232,7 +233,7 @@ export function createWidgetController(
 					? "cancel unconfirmed"
 					: agent.cancelState
 						? "cancelling…"
-						: waiting ? `queued for a heavy slot (${waitDetail(waiting, now)})` : statusConfig.enabled
+						: waiting ? `${waiting.words ? "queued" : "queued for a heavy slot"} (${waitDetail(waiting, now)})` : statusConfig.enabled
 							? formatLifecycleWidgetLabel(projection, now).trim()
 							: "starting…";
 			const child = rollupOf(agent.id, now); // the child's own todos on its parent item (rollup.ts)

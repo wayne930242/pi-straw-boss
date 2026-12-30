@@ -3,7 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { startOf } from "../src/startof.ts";
+import { beganOf, startOf } from "../src/startof.ts";
 import { until } from "./server-world.ts";
 
 // The guard of a turn's program (src/procs/program.ts) when `ps` fails or is cut off: real processes of this test, and a `ps` of its own first in the PATH.
@@ -24,7 +24,7 @@ function leader(t: TestContext, script: string): ChildProcess & { pid: number } 
 	return child as ChildProcess & { pid: number };
 }
 /** A `turn run` that told its guard `known` and was killed; the guard's pid. */
-async function killedWrapper(path: string, program: { pid: number; started: string }, known: { pid: number; started: string }[]): Promise<number> {
+async function killedWrapper(path: string, program: { pid: number; started?: string; birth?: string }, known: { pid: number; started?: string; birth?: string }[]): Promise<number> {
 	const code = `const { guardProgram } = await import(${JSON.stringify(URL_OF)}); process.env.PATH = ${JSON.stringify(`${path}:${process.env.PATH}`)}; const g = guardProgram(${JSON.stringify(program)}); g.tell(${JSON.stringify(known)}); console.log(g.pid); setTimeout(() => process.kill(process.pid, "SIGKILL"), 300);`;
 	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] });
 	let out = "";
@@ -50,7 +50,7 @@ for (const [what, bad] of [["fails", "exit 1"], ["is cut off", '/bin/ps "$@" | h
 		await until(() => existsSync(inner) && readFileSync(inner, "utf8").trim(), "the inner group");
 		const pid = Number(readFileSync(inner, "utf8"));
 		t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } });
-		const known = { pid: program.pid, started: startOf(program.pid)! }, guard = await killedWrapper(ps.dir, known, [known]);
+		const known = { pid: program.pid, ...beganOf(program.pid) }, guard = await killedWrapper(ps.dir, known, [known]);
 		await until(() => !alive(pid) && !alive(guard), "the end of the inner group and of the guard", 15_000);
 		assert.ok(ps.calls() > 1 && existsSync(termed), "it could clean up");
 	});
@@ -60,7 +60,7 @@ test("a guard whose first looks all fail does not give up when the program itsel
 	const ps = brokenPs(0, "exit 1", 3), inner = join(ps.dir, "inner");
 	const program = leader(t, `perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'echo $$ > ${inner}; while :; do sleep 0.1; done'; :`);
 	await until(() => existsSync(inner) && readFileSync(inner, "utf8").trim(), "the inner group");
-	const pid = Number(readFileSync(inner, "utf8")), known = [program.pid, pid].map((p) => ({ pid: p, started: startOf(p)! }));
+	const pid = Number(readFileSync(inner, "utf8")), known = [program.pid, pid].map((p) => ({ pid: p, ...beganOf(p) }));
 	t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } });
 	const guard = await killedWrapper(ps.dir, known[0]!, known);
 	await until(() => !alive(guard), "the guard's end", 15_000);

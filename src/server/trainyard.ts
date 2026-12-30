@@ -35,7 +35,7 @@ export interface YardDeps {
 	/** The load now: waits on the load of a step are made only with a reading. */
 	load?: NetLoad;
 	/** The server's own book of cars (§5.5): a car it holds is told from its record, which a train cannot write. A car it has not seen (the server restarted) is told from the journal on disk and marked so. Left out, the journal alone is read. */
-	book?: { viewOf(project: string, app: string, head: string): CarView | undefined; /** Every life of every car of a project the book holds (the car rows' source of cars no board lists). */ read?(project: string): BookView[] };
+	book?: { acceptances?(): Map<string, NonNullable<YardTrainRow['acceptance']>>; viewOf(project: string, app: string, head: string): CarView | undefined; /** Every life of every car of a project the book holds (the car rows' source of cars no board lists). */ read?(project: string): BookView[] };
 	/** When a step in progress was first seen, by key (a step whose gate recorded no start); the process's own memory when left out. */
 	seen?: (key: string, now: number) => number;
 	/** Bytes one reading may read from car, notice, evidence and gate files (`READ_BUDGET_BYTES`; tests give less). */
@@ -221,7 +221,7 @@ export function readYards(deps: YardDeps, join_: YardJoin, files?: TrainFiles): 
 	const facts: TrainFacts[] = reads.map((read) => factsOf(read, { now, alive: () => (read.ok ? live(read) : false), ...(keptOf.has(read) ? {} : { opened }) }));
 	const load = deps.load ? { now: deps.load.now, cores: deps.load.cores } : undefined;
 	const budget: ReadBudget = { left: deps.budget ?? READ_BUDGET_BYTES, files };
-	const projects: ProjectYard[] = [];
+	const projects: ProjectYard[] = [], acceptances = deps.book?.acceptances?.();
 	for (const project of names) {
 		const mine = reads.flatMap((read, i) => (read.project === project ? [{ read, fact: facts[i]! }] : []));
 		const yard = readYard(yardPath(stateDir, project), files), missing = !yard.ok && yard.reason === "cannot read: ENOENT";
@@ -252,6 +252,7 @@ export function readYards(deps: YardDeps, join_: YardJoin, files?: TrainFiles): 
 			};
 			const steps = board.steps.toSorted((a, b) => a.id - b.id), shown = steps.slice(-MAX_VIEW_STEPS), held = holding(fact);
 			return {
+				...(acceptances?.has(`${project}/${board.code}`) && { acceptance: acceptances.get(`${project}/${board.code}`) }),
 				code: board.code, app: board.app, state: fact.state === "unreadable" ? "unreadable" : fact.state, ...(key ? { key } : {}), writerLive: live(read), round: board.round, updated: board.updated,
 				...(board.removed?.length ? { removed: board.removed.slice(0, MAX_VIEW_CARS).map((r) => ((notice) => ({ ticket: clean(r.ticket, 64), why: clean(r.why, 300), ...(notice ? { notice } : {}) }))(r.head ? noticeOf(board.app, r.head, kept) : undefined)) } : {}),
 				cars: board.cars.slice(0, MAX_VIEW_CARS).map((c) => carView(c, board.app, nods, kept)), steps: shown.map(view), ...(steps.length > shown.length ? { stepsCut: steps.length - shown.length } : {}),

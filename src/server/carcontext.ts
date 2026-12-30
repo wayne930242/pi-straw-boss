@@ -26,6 +26,8 @@ export interface BookDeps {
 	checkoutOf?(look: Look): Promise<string | undefined>;
 	/** The start time of a process, in the form `register` is given; undefined when it cannot be told. The server reads it without blocking (S5): a promise. */
 	startOf(pid: number): string | undefined | Promise<string | undefined>;
+	/** The birth of a process (procs/birth.ts), as `register` is given it; undefined off Linux. */
+	birthOf?(pid: number): string | undefined;
 	/** Windows: when the start-time cache is cold, wait for the read already in flight before refusing a registered pi. */
 	pendingStart?(pid: number): Promise<string | undefined>;
 	/** git in a folder, with the folder's own configuration kept out of it (carops.ts `runGit`), and `env` added to the environment the server scrubbed; rejects when git exits non-zero. */
@@ -47,6 +49,9 @@ export interface BookDeps {
 	keepTrain?(project: string, code: string): () => void;
 	/** One message from the server to a train's session (boardpanel.ts `tellVia`): how it was taken, false when it was not. A car that joined the train is told this way (carjoin.ts). */
 	tellTrain?(session: string, text: string): Promise<string | false>;
+	/** The last session in the handover chain of a session, itself when none (peertargets.ts `successorOf`), and the project's one live integrator: together they move a receipt on when its integrator handed over. Left out, only a restart does. */
+	successor?(id: string, path?: string[]): Promise<string>;
+	integrator?(project: string): Promise<string | undefined>;
 	/** Called when a state was added or a slip came in: the sender looks at once. */
 	onChange?(): void;
 	/** The saved copy of the book (carstore.ts): read when the book is made, written after each change. Left out, the book keeps everything in memory only. */

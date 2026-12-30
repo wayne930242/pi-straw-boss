@@ -9,7 +9,11 @@ import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { pushItem } from "../src/pool/away.ts";
 import { bossPool } from "../src/pool/boss.ts";
+import { reservePromotion } from "../src/pool/promote.ts";
 import { claimItem, poolKey, postItem, readItem, returnItem, updateItem, type PostInput } from "../src/pool/store.ts";
+import { promotionWorkspace } from "../src/server/promotewatch.ts";
+import { changeRules } from "../src/server/ruleops.ts";
+import { runTool } from "../src/server/runtools.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 import { type Agent, World } from "./fakes.ts";
 import { fakeClock } from "./fake-clock.ts";
@@ -75,6 +79,37 @@ test("D7/D8: age starts at availability, holder and poster follow lineage, tower
 	a.clock.advance(DAY - 2); await a.tick(); assert.deepEqual(a.notices(timed), []);
 	a.clock.advance(1); await a.tick(); await a.tick(); assert.equal(a.notices(timed).length, 1);
 	a.clock.advance(DAY + 1); await a.tick(); assert.equal(a.notices(long).length, 1);
+});
+
+test("a local tower run can execute the parked item's notice itself, only for its project and with no live poster or holder", async t => {
+	const a = await rig(t), id = a.post({ by: "boss", until: a.now + 2 * DAY }), mine = a.post({ now: a.now - DAY });
+	await a.tick();
+	const notice = a.notices(id)[0]!;
+	assert.equal(notice.to, "tower:wA");
+	const args = JSON.parse(notice.text.split("Create its ticket: pool ")[1]!.slice(0, -1));
+	const ps = [{ workspace_id: "wB", cwd: a.r.wt }];
+	assert.equal(promotionWorkspace(a.key, "wA", ["wA"], ps), undefined);
+	assert.equal(promotionWorkspace(a.key, "wA", ["wA", "wB"], ps), "wB");
+	const host = { boardDir: join(a.dir, "board"), identity: "sb-tower-wa", now: a.clock.now, who: { workspace: "wA" }, reach: { read: async () => ({ ps, sessions: Array.from(a.live, id => ({ id })) }) } } as never;
+	const run = a.w.agent({ id: "run1", pane: "wA:p8", tab: "wA:t8", deps: { now: a.clock.now, runSide: { ask: async q => {
+		if (q.cmd === "claim") return { ok: true, token: "TOKEN", kind: "local", run: "RUN", workspace: "wA", identity: "sb-tower-wa", label: "Alpha", brief: "test" };
+		if (q.cmd === "run-tool") return { ok: true, ...await runTool(host, "local", String(q.tool), q.args as Record<string, unknown>) };
+		return { ok: true };
+	} } } });
+	run.flags.set("sb-run", "RUN"); await run.start(); a.listen(a.bind, run);
+	assert.ok(run.tools.has("pool"), "the tool named by the promotion notice must be available");
+	for (const kind of ["head", "ally"] as const) await assert.rejects(runTool(host, kind, "pool", args), /local/);
+	assert.match(text(await run.call("pool", args)), /own workspace/);
+	ps[0]!.workspace_id = "wA";
+	assert.match(text(await run.call("pool", { ...args, item: mine })), /live holder/);
+	assert.match(text(await run.call("pool", { ...args, item: a.post({ by: "boss" }) })), /notice/);
+	assert.match(text(await run.call("pool", { ...args, action: "drop" })), /promote/);
+	assert.deepEqual(a.calls, []);
+	const result = await run.call("pool", args);
+	assert.equal(result.isError, false, text(result));
+	assert.equal(a.get(id).source?.id, "APP-1");
+	assert.equal((await run.call("pool", args)).isError, true);
+	assert.deepEqual(a.calls, [{ v: 1, cwd: a.r.sb, item: id, priority: 3 }]);
 });
 
 test("D10: no binding means only the poster, only at 24 h, no automatic drop or T5; a failed delivery is not a receipt", async t => {
@@ -184,7 +219,7 @@ test("T5 binds as sync outside the lock. Same item, claim, ledger UID, wait link
 	assert.equal((await promote(a.m, id)).isError, true); assert.equal(a.calls.length, 1);
 	a.store.transactSteps(id, "sync", [r => releaseOp(r, { now: a.clock.now(), outcome: "done", why: "closed at source" })]);
 	await a.tick(caps); await a.tick(caps);
-	assert.equal(wakes().length, 2); assert.match(wakes().join(" "), /item:p_.*clear waitsOn/); assert.match(wakes().join(" "), /ticket:APP-1.*clear waitsOn/);
+	assert.equal(wakes().length, 1, "one message, a line for each wait"); assert.match(wakes().join(" "), /item:p_.*clear waitsOn/); assert.match(wakes().join(" "), /ticket:APP-1.*clear waitsOn/);
 	assert.deepEqual(a.get(waiting).waitsOn, [`item:${id}`, "ticket:APP-1"]);
 });
 
@@ -289,4 +324,28 @@ test("one durable attempt even across overlapping calls and lost, malformed, con
 		if (reply !== undefined) assert.equal(overlap, true);
 		assert.equal(a.calls.length, before + 1); assert.equal(a.get(id).source, undefined); off();
 	}
+});
+
+test("a rule of the boss against new tickets holds the promotion and its notice until the lift; one he asked for himself passes", async t => {
+	const a = await rig(t), id = a.post(), his = a.post();
+	changeRules(a.dir, f => void f.rules.push({ id: "R1", rev: 1, kind: "rule", effect: "stop", quote: "先不開新票", means: "先不開新票", acts: ["ticket.create"], scope: {}, since: 1, end: {}, said: { via: "typed", at: 1, session: "s" }, by: { session: "s", name: "s" } }));
+	a.listen(); a.take(id); a.take(his);
+	a.clock.advance(DAY);
+	await a.tick();
+	assert.deepEqual(a.notices(id), []);
+	bossPool(`promote ${his}`, a.dir, a.r.sb, a.clock.now());
+	await a.tick();
+	assert.equal(a.notices(his).length, 1);
+	await promote(a.m, his);
+	assert.deepEqual(a.calls.map(c => c.item), [his]);
+	changeRules(a.dir, f => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	await a.tick();
+	assert.equal(a.notices(id).length, 1);
+	changeRules(a.dir, f => void delete f.rules[0]!.ended);
+	assert.match(text(await promote(a.m, id)), /Not promoted: sb: the boss's rule R1 .*stays in the pool/);
+	changeRules(a.dir, f => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
+	const loose = a.post({ by: "boss", now: a.now });
+	await a.tick();
+	changeRules(a.dir, f => { delete f.rules[0]!.ended; f.rules[0]!.except = [{ text: "客戶回報" }]; });
+	assert.throws(() => reservePromotion(a.dir, { key: a.key, project: a.r.sb, id: loose, cwd: a.r.sb }, a.live, a.clock.now(), "tower-run"), (e: Error) => /R1/.test(e.message) && !/boss_rule/.test(e.message), "a tower run has no such tool");
 });

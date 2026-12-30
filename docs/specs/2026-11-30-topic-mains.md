@@ -36,6 +36,8 @@ One file per main: `<state>/topics/<session id>.json`, in the state folder (besi
 
 **Defaults and migration.** A main with no file gets one derived once (`by: "derived"`, published under the file's lock by a hard link of a whole temporary file, so it never replaces the tower's and is never read half written): its name is the session's name (else `main of <tab>`), its scope says it was derived, and its repos are the repository of its folder plus those its open todos already target (each anchor's paths and `metadata.cwd`). The board flags it provisional until the tower records one.
 
+**The name of a derived topic** follows the main's name (2026-12-30: 26 of 135 files held `subagent-chat-<id>`, pi-intercom's stand-in for a session with no name yet, because a session gets its first name a second or two after its first turn begins). That stand-in is never taken: the name is `main of <tab>` until there is one. The main corrects its file when it is renamed and at each turn, and the server once a minute for every main it knows by name, parked and idle ones too (`followNames` in `src/topic.ts`). The file's `at` stays, so it still runs out after a week. A tower's record and a proposal are never changed, nor is a derived topic the main reworded or narrowed itself, unless its name is still the stand-in.
+
 **A provisional topic never refuses** (review F001; the parent's decision, 2026-11-30: stop guessing). A derived or proposed topic is a guess, and a guess that refuses locks a main out of work it already has (a worktree written only in a todo's description) or lets the wrong work in. So the gate refuses only against a topic the tower recorded (`by: tower`, which a successor inherits). Outside a provisional topic the call passes; each pass is logged to `<state>/topics/overrides.jsonl` (`provisional: derived|proposed`), and the main is told once per repository (every repository one call reaches), appended to the result of that very call (by its id; a ledger change is the running `todo` or `flow` call whose input is its params, else the only one running; one sb cannot tie to a call is sent as a message of its own):
 
 ```
@@ -61,11 +63,11 @@ Refusal starts once the tower records the topic.
 | A tower routing work or asked to widen | `tower_topic {main, name?, scope?, repos?, why}`: sets, confirms, or widens a main of its workspace | `tower` |
 | A session promoting itself | `boss_promote` `topic` (optional): a proposal; a tower's record is never replaced by one | `proposed` |
 | The main itself | `boss_topic {name?, scope?, repos?}`: rewording or narrowing only | unchanged |
-| sb | the migration above, once | `derived` |
+| sb | the migration above, once; after that only its name, as above | `derived` |
 
 ## Where the topic shows
 
-- `board_read`: each local row of a main carries `topic` (`name`, `scope`, `repos` by folder name, `provisional` when not the tower's), and `owed` (below). Never in a remote turn.
+- `board_read`: each local row of a main carries `topic` (`name`, `scope`, `repos` by folder name, `provisional` when not the tower's), and `owed` (below). Never in a remote turn. A query by `topic` also finds a main by its own name.
 - The tower run's brief: each main's line names its topic, `[provisional]` when it is one, and `owes N replies`.
 - `tower_list`: each tab's `topic`.
 - The main's own handoff from `boss_open_main`: `Topic: <name>: <scope> (repos …)`.

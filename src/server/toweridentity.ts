@@ -4,10 +4,14 @@ import type { Live } from "./towertypes.ts";
 import { phrase } from "./phrase.ts";
 import { dropReason } from "./intercom.ts";
 import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { readCaps } from "../capacity.ts";
+import { owesCarry } from "../carry.ts";
 import { createHeadlessKit, type Incoming, type IntercomLike } from "./kit.ts";
 import { createCloseMain } from "../closemain.ts";
 import { report, type Session, workspaces } from "../herdr.ts";
 import { opener } from "../opener.ts";
+import { sendWake } from './parkwatch.ts';
 import { netTokens } from "../order.ts";
 import { createReach } from "../reach.ts";
 import { integrationOff } from "../trainswitch.ts";
@@ -20,6 +24,7 @@ import { forwardOpenedWait, forwardWait, raisedWait } from "./allywait.ts";
 import { workerPanes, workerReport } from "./workerwire.ts";
 import { addAnswer, ALLY_LEDGER, openedFor, routeOf, spendRoute } from "./allyroute.ts";
 import type { RouteDeps, SlipDeps, WaitDeps } from "./towerdirect.ts";
+import { unsentWaits } from "./waitunsent.ts";
 import type { TrainDeps } from "./towertrain.ts";
 import type { NoticeDeps } from "./towernotice.ts";
 import { handovers, successorOf } from "../peertargets.ts";
@@ -58,7 +63,7 @@ export function createTowerIdentity(core: TowersCore) {
 		return {
 			door: { reach: l.reach!, identity: l.record.id, ...(l.open ? { openIntegrator: l.open } : {}), openedFor: (session) => openedFor(slot, ws, session, now()), openedAnywhere: openedAnywhere(l) },
 			noteForward: (f) => core.o.cars?.noteForward(f),
-			integrationOff: () => integrationOff(core.o.env, slot.stateDir),
+			integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd,
 			read: () => l.reach!.read(),
 		};
@@ -71,7 +76,20 @@ export function createTowerIdentity(core: TowersCore) {
 			tell: (to, line, wait, quiet) => l.reach!.post(to, line, "link_wait_state", "session", false, undefined, undefined, { ...(wait ? { wait } : {}) }, false, false, quiet === true),
 			...(core.o.link ? { link: core.o.link } : {}), ...(core.o.asks ? { asks: core.o.asks } : {}), ...(core.o.waits ? { waits: core.o.waits } : {}),
 		}, from, event, text),
+		keep: (from, event, text) => unsent.keep(l.record.workspace, { event, from, short: raisedWait(text)!.short, text, at: now() }),
+		drop: (from, short) => void unsent.drop(l.record.workspace, from, short),
+		withdraw: async (from, short, wait) => core.o.waits?.cancel(from, short, wait),
 	});
+	const unsent = unsentWaits({
+		slot, now, log: (e, facts) => log.line(e, facts), heir: (id) => successorOf(id, handovers(slot.stateDir), ""),
+		went: (ws, event) => core.o.waits?.eventSent(ws, event) !== undefined,
+		open: (id) => owesCarry(slot.stateDir, id, now()) ? undefined : readCaps(join(slot.stateDir, "capacity"), now(), true).find((c) => c.session === id)?.open,
+	});
+	const dropWaits = (from: string, short: string): number => [...services.values()].reduce((n, l) => n + (isHeadL(l) ? 0 : unsent.drop(l.record.workspace, from, short)), 0);
+	/** The kept waits of every live tower, tried again (linkwaitsops.ts, once a minute). */
+	const retryWaits = async (): Promise<void> => {
+		for (const l of services.values()) if (l.reach && l.state === "live" && !l.stopped && !isHeadL(l)) await unsent.retry(l.record.workspace, waitDeps(l), (to, text) => l.reach!.post(to, text, "link_wait_state", "session", false)).catch((cause: Error) => error("wait-unsent", cause.message));
+	};
 	/** What a route's direct path reads (towerdirect.ts `directRoute`): the topics, the net, the hand-off as a `tower_reply` its target confirms, and the logbook, where the hand-off is recorded for the next run's brief. */
 	const routeDeps = (l: Live): RouteDeps => ({
 		stateDir: slot.stateDir,
@@ -163,7 +181,7 @@ export function createTowerIdentity(core: TowersCore) {
 					if (!isHeadL(l)) (l.control = createCloseMain(kit, { closeSelf: () => "A tower service closes no mains for itself; ask it to close one.", check: () => undefined }), l.control.register());
 					// Two openers over the same tower: the local run's, whose ledger the local brief lists, and the ally runs', whose ledger is their own (allyroute.ts).
 					const openerFor = (file?: string) => opener({
-						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message) => l.reach!.send(to, message),
+						run, sleep, workspaceId: l.record.workspace, cwd: l.record.cwd ?? slot.stateDir, sessions: () => (l.client ?? client).listSessions(), send: (to, message, parkId) => parkId ? sendWake(l.client ?? client, to, message, parkId) : l.reach!.send(to, message),
 						tower: () => ({ id: l.record.id, name: l.record.name }), trustDir: trustDir(slot.stateDir), integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 						sessionsRoot: sessionsDir(core.o.env), recovering: () => now() < core.n.recoverUntil, waitsOf: (session) => waitsHeld(l.record.workspace, session), workerPanes: () => workerPanes(slot, l.record.workspace, now()),
 						pendingRouteEvent: (runId, senderId) => pendingRouteEvent(slot, l.record.workspace, runId, senderId),
@@ -220,7 +238,7 @@ export function createTowerIdentity(core: TowersCore) {
 		if (!l.seated) return;
 		// A live foreign holder keeps the workspace: this service steps back and waits for it (a hand-over whose reply was lost leaves the resident running and publishing its own token).
 		const foreign = await core.hub.residentOf(l);
-		if (foreign) return void (await yieldTo(l, foreign));
+		if (foreign) return void (await yieldTo(l, foreign.id));
 		// The head's pane is always first in the net view; a tower's key depends on its place in Herdr's order.
 		const own: Record<string, string | null> = isHeadL(l) ? { sb_order: HEAD_ORDER } : await netTokens(run, place(l), "tower", l.record.name, now(), cfg.world).then((net) => net.own, () => ({}));
 		const key = JSON.stringify(own);
@@ -246,8 +264,7 @@ export function createTowerIdentity(core: TowersCore) {
 	const yieldTo = async (l: Live, holder: string) => {
 		if (l.stopped || services.get(l.record.workspace) !== l) return;
 		log.line("tower-yield", { workspace: l.record.workspace, resident: holder });
-		await release(l);
-		services.set(l.record.workspace, core.hub.adopt(l.record));
+		await core.hub.readopt(l);
 	};
-	return { release, publish, register };
+	return { release, publish, register, retryWaits, dropWaits, answeredWait: unsent.answered, keptWait: unsent.has };
 }

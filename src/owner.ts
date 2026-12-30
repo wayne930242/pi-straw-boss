@@ -56,7 +56,7 @@ export function ownersOf(o: { ticket: string; at: number; hits: readonly Hit[]; 
 	const owners = o.hits.map(({ at, ...h }, i): Owner & { i: number } => {
 		const chain = h.session ? o.lineage(h.session) : [], session = chain.at(-1) ?? h.session, via = chain.length > 1 ? chain.slice(0, -1) : undefined, live = session ? o.live?.get(session) : undefined;
 		const named = live && (h.kind === "main" || h.kind === "closeout" || !h.name) ? { name: clean(live.name, 40), ...(live.workspace ? { workspace: clean(live.workspace, 40) } : {}), ...(live.tab ? { tab: clean(live.tab, 40) } : {}) } : {};
-		const state = (h.kind === "main" || h.kind === "closeout") && o.live ? (live ? live.state : h.kind === "main" ? "dead" : "closed") : h.state;
+		const state = (h.kind === "main" || h.kind === "closeout") && o.live ? (live ? live.state : h.state === 'parked' ? 'parked' : h.kind === "main" ? "dead" : "closed") : h.state;
 		const child = h.child && live ? { ...h.child, ...(live.workers?.some((w) => nameKey(w) === nameKey(h.child!.name)) ? { state: "running" } : {}) } : h.child;
 		return { ...h, ...(session ? { session } : {}), ...(via ? { via } : {}), ...named, ...(state ? { state } : {}), ...(child ? { child } : {}), ...(at !== undefined ? { since: iso(at) } : {}), i };
 	});

@@ -2,12 +2,15 @@ import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Heavy, heavyOf, matched } from "./heavy.ts";
 import { checkFlights } from "./heavy/attempts.ts";
+import { allPassed } from "./heavy/passed.ts";
+import { idsOf, refusalText } from "./heavyhold.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
-import { type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
+import { full, type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, hearersOf, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
 import { readJobThreads } from "./host/jobenv.ts";
 import { isTier } from "./priority.ts";
 import { lockDirOf } from "./server/trainlock.ts";
-import { serverCli } from "./server/version.ts";
+import { cliCommand, serverCli } from "./server/version.ts";
+import { projectOf } from "./lead.ts";
 import type { Kit } from "./state.ts";
 import type { TurnProof } from "./todoledger.ts";
 import { snapshotScan } from "./todo.ts";
@@ -19,6 +22,7 @@ import { ownTodo, turnMark } from "./turnmark.ts";
 // the tool runs (no process is added, Escape ends the wait), and holds it in this process until that call's `tool_result`, or its `tool_execution_end` when it never ran; a heavy `MonitorCreate`, which
 // outlives its call, is rewritten to `cli.mjs heavy run`, which waits and holds the slot for the command's life. A train gate's command is the train guard's (registered before this one) and takes its
 // own slot. The command sb lets run carries `SB_HEAVY_HELD`, so a heavy command inside it takes no second slot, and `SB_HEAVY_ID`, by which the server measures its processes (server/slotuse.ts). The boss's own turns and towers pass the line and still count.
+// A hold on heavy work (heavyhold.ts) refuses the `bash` call at once, since nobody can leave one waiting for hours; a `MonitorCreate` waits it out in its wrapper.
 // A `bash` call that waited in line also gets its runner's caps at the level its slot was taken at (heavycaps.ts; docs/specs/2026-12-09-load-allocation.md §1), and its result says what was set.
 
 const STATUS = "sb-heavy", GATE = / train gate --spec /, WRAPPED = / heavy run --class /;
@@ -39,18 +43,26 @@ interface GuardPi { on: ExtensionAPI["on"]; getSessionName?(): string | undefine
 interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string; getSessionFile?(): string | undefined } }
 export interface HeavyGuardDeps {
 	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean; train?(): boolean;
-	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`) and the log. */
-	table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string; threads?(): number; log?: HeavyLog;
+	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`), the log, and how long still-green may take to answer. */
+	askMs?: number; table?: Table; config?(): HeavyConfig; now?(): number; sleep?(ms: number): Promise<void>; node?: string; cli?: string; threads?(): number; log?: HeavyLog;
 	/** Says `LEDGER_ORDER` once, at the first command rewritten after pi-todo-ledger was heard loading after sb. */
 	warn?(text: string): void;
+}
+
+/** Whether one of `sessions` holds a started turn of a resource line. Everybody behind that turn waits for its command, so the command goes first at the slots too: the two queues would else hold each other up
+ * (2026-12-27: 23 waited in line `mac` while its holder stood 20 minutes behind others' slots). */
+function inTurn(stateDir: string, sessions: readonly (string | undefined)[], env: NodeJS.ProcessEnv, now: () => number): boolean {
+	try {
+		return lineNames(stateDir).some((name) => lineOf(stateDir, name, env, now).look().holders.some((h) => h.entry?.state === "held" && !h.gone && sessions.includes(h.entry.session)));
+	} catch { return false; } // a line that does not read puts nobody first
 }
 
 export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	const now = d.now ?? Date.now, sleep = d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))), config = d.config ?? (() => readHeavyConfig(d.stateDir));
 	let table = d.table;
-	const tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), ...stateReadings(d.stateDir, now), now, log: heavyLog(d.stateDir, d.env) }));
+	const log = d.log ?? heavyLog(d.stateDir, d.env), tableOf = () => (table ??= openTable({ dir: heavyDirOf(lockDirOf(d.stateDir)), ...stateReadings(d.stateDir, now, log), now, log }));
 	// A slot and how many open calls hold it: the calls of one batch share one (pi runs each call's preflight before any of them, so a second call could never wait for the first one's run).
-	const refs = new Map<Held, number>(), log = d.log ?? heavyLog(d.stateDir, d.env), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
+	const refs = new Map<Held, number>(), calls = new Map<string, { held: Held; line?: string; parent?: string }>();
 	const status = (ctx: Ctx, text: string | undefined) => { try { ctx.ui?.setStatus?.(STATUS, text); } catch { /* no UI */ } };
 	const drop = (held: Held) => { const n = (refs.get(held) ?? 1) - 1; if (n > 0) refs.set(held, n); else (refs.delete(held), held.release()); };
 	const flights = checkFlights(pi.events, d.stateDir, now, log, () => d.warn?.(LEDGER_ORDER));
@@ -66,8 +78,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	const requestOf = (ctx: Ctx, found: Heavy, command: string): HeavyRequest => {
 		let session = d.env.PI_SUBAGENT_ID || "session";
 		try { session = (!d.env.PI_SUBAGENT_ID && d.env.PI_INTERCOM_SESSION_ID) || ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
-		const bypass = d.tower() ? "tower" : d.bossTurn() ? "boss" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
-		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
+		const bypass = d.bossTurn() ? "boss" : d.tower() ? "tower" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
+		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: inTurn(d.stateDir, [session, d.env.PI_SUBAGENT_PARENT_SESSION], d.env, now) ? "urgent" : isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), hears: hearersOf(session, d.env), ...(bypass ? { bypass } : {}) };
 	};
 
 	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.
@@ -84,16 +96,25 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		const decision = flights.start(event, plain && !d.train?.() ? attempt : undefined, req, wrapper, ctx.signal);
 		if (decision) { const blocked = await decision; if (blocked) return blocked; }
 		if (wrapper) return void (input.command = wrapper, flights.rewritten());
-		let held: Held | undefined = [...refs.keys()][0], line: string | undefined;
+		const asks = { ...req, command: input.command, ids: idsOf(d.env, req.session) }, shared = [...refs.keys()][0];
+		let holds = shared ? ((): ReturnType<Table["heldBy"]> => { try { return tableOf().heldBy(asks); } catch { return []; } })() : [], held = holds.length ? undefined : shared, line: string | undefined; // what a hold stops does not go in on the slot of another call
 		if (held) refs.set(held, refs.get(held)! + 1);
 		else {
+			// Where this call would wait: a pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
+			const asked = ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
+			if (asked && await asked) return undefined;
 			const seen: { first?: Waiting } = {};
-			try {
-				held = await tableOf().take({ ...req, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });
+			if (!holds.length) try {
+				held = await tableOf().take({ ...asks, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onHold: (by) => { holds = [...by]; }, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });
 			} catch {
 				held = undefined; // a table that cannot be read or written gates nothing
 			} finally {
 				if (seen.first) status(ctx, undefined);
+			}
+			if (holds.length) {
+				flights.end(event.toolCallId);
+				log("heavy-held", { session: req.session, hold: holds[0]!.id, class: req.class });
+				return { block: true, reason: refusalText(`this ${req.class} run (${req.matched ?? found.program})`, holds, asks.ids, cliCommand(), now()) };
 			}
 			if (!held) { if (ctx.signal?.aborted) flights.end(event.toolCallId); return; } // With slots off or unavailable, bash still runs.
 			refs.set(held, 1);
@@ -129,6 +150,6 @@ export const towerRun = (run: RunLike | undefined) => Boolean(run?.active() && r
  * registered, so its `tool_call` refusals come first and a call it refuses never waits for a slot. */
 export function registerHeavy(kit: Kit, proof?: TurnProof, run?: RunLike): void {
 	const bossTurn = () => proof?.(undefined) === "boss-turn", scan = snapshotScan();
-	turnMark(kit.pi, { env: kit.cfg.env, bossTurn, closed: (uids) => void askClosed(lineNames(kit.guiDir).map((name) => lineOf(kit.guiDir, name, kit.cfg.env)), uids).catch(() => { /* a busy line: the entry waits on unasked */ }), ...(kit.cfg.env.PI_SUBAGENT_ID ? {} : { todo: (ctx) => ownTodo(scan(ctx.sessionManager.getBranch())) }) });
+	turnMark(kit.pi, { env: kit.cfg.env, bossTurn, remote: () => Boolean(kit.s.remoteOrigin || (run?.active() && run.kind === "ally")), closed: (uids) => void askClosed(lineNames(kit.guiDir).map((name) => lineOf(kit.guiDir, name, kit.cfg.env)), uids).catch(() => { /* a busy line: the entry waits on unasked */ }), ...(kit.cfg.env.PI_SUBAGENT_ID ? {} : { project: () => projectOf(kit.cfg.cwd()), todo: (ctx) => ownTodo(scan(ctx.sessionManager.getBranch())) }) });
 	heavyGuard(kit.pi, { env: kit.cfg.env, stateDir: kit.guiDir, bossTurn, train: () => Boolean(kit.s.isTrain), tower: () => Boolean(kit.s.isTower || towerRun(run)), warn: (text) => kit.tell(text, "warning") });
 }

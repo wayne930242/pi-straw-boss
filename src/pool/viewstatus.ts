@@ -2,7 +2,7 @@ import { ticketField } from '../boardticket.ts';
 import { parseLinks } from './links.ts';
 import type { Item } from './rule.ts';
 import { timeBlocked } from './timeblock.ts';
-import { itemWaits, waitStates } from './waits.ts';
+import { itemWaits, manualWait, waitStates } from './waits.ts';
 import { projectLinks } from './waitstore.ts';
 
 export interface PoolStatus {
@@ -27,9 +27,9 @@ export function poolStatus(links = projectLinks()) {
 		if (it.state !== 'open' && it.state !== 'claimed') return status;
 		if (it.until !== undefined) status.until = it.until;
 		if (it.after?.length) status.after = it.after.length;
-		if (itemWaits(it).length) {
+		if (itemWaits(it).length || manualWait(it)) {
 			const resolve = (link: string) => /^(item|ticket):/.test(link) ? links(it.project)(link) : undefined;
-			status.waitsOn = waitStates(it, resolve).map(({ link, state }) => ({ link: displayLink(link), state, blocking: state !== 'landed' }));
+			status.waitsOn = waitStates(it, resolve).map(({ link, state }) => ({ link: link === 'approval' ? link : displayLink(link), state, blocking: state !== 'landed' }));
 		}
 		return status;
 	};

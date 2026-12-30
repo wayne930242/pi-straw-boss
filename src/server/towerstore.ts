@@ -157,6 +157,8 @@ export function writeService(slot: Slot, service: ServiceRecord): void {
 }
 /** Deletes `service.json` only: the queue stays for a reopened tower. `kind` is the record's: the head's is in `head/`, a tower's in `tower/<id>/`. */
 export const deleteService = (slot: Slot, workspace: string, kind?: "head") => rmSync(join(recordDir(slot, workspace, kind), SERVICE), { force: true });
+/** Every workspace with a folder here, its tower open or not. */
+export const towerKeys = (slot: Slot): string[] => { try { return readdirSync(towersDir(slot)); } catch { return []; } };
 /** Every workspace that has a service record, a workspace tower's: a `kind: "head"` record found in `tower/<id>/` (a write that raced a close) is not a second head. */
 export function listServices(slot: Slot): ServiceRecord[] {
 	let names: string[] = [];

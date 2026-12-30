@@ -3,7 +3,7 @@ title: 手機與遠端存取
 description: 透過你的 tailnet 或同一個 Wi-Fi，用手機連到瀏覽器檢視，並保持配對。
 ---
 
-瀏覽器檢視能在手機上使用：地圖、單位的通訊畫面、警示與禪都適應窄螢幕，手機回答智慧體等待的事，和桌機一樣。
+瀏覽器檢視能在手機上使用：地圖、單位的通訊畫面、警示與禪都適應窄螢幕，手機回答 agent 等待的事，和桌機一樣。
 手機有兩種方式連到頁面。
 
 <p align="center"><img src="/pi-straw-boss/docs/img/gui-phone-map-zh-TW.png" width="220" alt="手機上的地圖，附標題列與各基地的 ⋯ 選單"> <img src="/pi-straw-boss/docs/img/gui-phone-comms.png" width="220" alt="手機上單位的通訊畫面：記錄占滿螢幕"> <img src="/pi-straw-boss/docs/img/gui-phone-zen-item.png" width="220" alt="手機上只有一個項目的禪檢視"></p>

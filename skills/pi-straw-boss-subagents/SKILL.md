@@ -1,6 +1,6 @@
 ---
 name: pi-straw-boss-subagents
-description: Operate sb's subagent host (pi-straw-boss). Use when asked to launch, delegate to, steer, cancel, resume, or list Pi subagents; to pick a model or task:<category> for one; to tie a worker to a todo; when a worker ended without a result; or when the subagent tools are missing or sb_doctor says the host stood down.
+description: Use when asked to launch, delegate to, steer, cancel, resume, or list Pi subagents through sb (pi-straw-boss), to pick a model or task:<category> for one, to tie a worker to a todo, when a worker ended without a result, or when the subagent tools are missing or sb_doctor says the host stood down.
 ---
 
 # Subagents with Straw Boss

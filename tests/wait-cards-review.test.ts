@@ -23,10 +23,10 @@ import { TowerWorld } from "./tower-world.ts";
 const slotIn = () => ({ dir: mkdtempSync(join(tmpdir(), "psb-rv-")) }) as Slot;
 const NOW = Date.parse("2026-11-07T10:41:00Z");
 const SENDER = "4f1c9a20-1111-4222-8333-444455556666";
-const raiser: Raiser = { id: SENDER, name: "mp3946-print", role: "main" };
+const raiser: Raiser = { id: SENDER, name: "app12-print", role: "main" };
 const env = (slot: Slot) => ({
 	slot, workspace: "wA", run: "r1", now: () => NOW, bossEvents: () => [], session: async (q: string) => ({ id: q, name: q }), log: { line() {}, hide() {} },
-	intercomEvents: () => [{ id: "e1", from: { id: SENDER, name: "mp3946-print" } }], raiser: async () => raiser, locale: () => "en" as const,
+	intercomEvents: () => [{ id: "e1", from: { id: SENDER, name: "app12-print" } }], raiser: async () => raiser, locale: () => "en" as const,
 });
 const base = { op: "add", kind: "wait", for: "boss", type: "action", from: SENDER, happened: "The key expired and the machine is offline.", do: "Re-authorize the machine in the admin page.", url: "https://example.org/admin", after: "The tower asks the main to test again." };
 const ctx = { senders: new Set([SENDER]), restates: () => undefined };
@@ -57,7 +57,7 @@ describe("RV-F001 a reply in the box is not a press", () => {
 		const slot = slotIn();
 		await memoryTool(env(slot), base);
 		updateMemory(slot, "wA", NOW, (m) => answerBossWait(m, "W1", NOW + 30_000));
-		assert.match(rowOf(slot), /\[W1\] for boss \(action, from mp3946-print\): answered by the boss at \d\d:\d\d, check their message: Re-authorize the machine/);
+		assert.match(rowOf(slot), /\[W1\] for boss \(action, from app12-print\): answered by the boss at \d\d:\d\d, check their message: Re-authorize the machine/);
 		const done = await pressRequest(pdeps(slot), "wA", { op: "press", id: "W1", act: "done" });
 		assert.equal(done.status, 200, JSON.stringify(done.body));
 		assert.match(rowOf(slot), /pressed I'm done at/);

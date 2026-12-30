@@ -5,12 +5,14 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
        cli.mjs logs [--lines N] [--follow]
        cli.mjs worktrees prune [--json] [--apply]   (report idle linked worktrees; --apply attempts safe removal)
+       cli.mjs past QUERY | past fill [--dry-run]   (search local history or import finished work from main sessions)
        cli.mjs prune --dry-run   (count stale server state without changing it)
        cli.mjs queue --workspace ID (--dry-run | --quarantine SNAPSHOT | --restore SNAPSHOT) [--ids ID,ID]   (offline; restore to parked review only)
        cli.mjs park --all [--json]   (park the subagents of every live main on this computer)
        cli.mjs unpark --all [--json]   (ask those mains to resume their parked subagents)
-       cli.mjs owner ID [--json]   (local owners and trusted peers' replies for one ticket; repeat in 5 seconds for pending replies; needs the server)
-       cli.mjs reload [--session ID|NAME[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--watch] | reload cancel PASS   (a reload pass: idle mains, chatters and trains reload the sb on disk; --watch: one JSONL progress line per look)
+       cli.mjs owner ID [--here] [--json]   (local owners and trusted peers' replies for one ticket; repeat in 5 seconds for pending replies; --here: this computer alone, no peer is asked; needs the server)
+       cli.mjs reload [--session ID|NAME[,…]] [--except ID[,…]] [--stale] [--include-armed] [--deadline 30m] [--why TEXT] [--watch] [--json] | reload status [PASS] [--watch] | reload cancel PASS   (a reload pass: name trains, integrators and acceptance mains explicitly; --watch: one JSONL progress line per look)
+       cli.mjs auto report | ask | withdraw Q12 | show Q12 | until 11:00   (a main's plan and its questions for the boss before he rests, JSON on stdin; nothing here answers one; a wrong word prints the fields)
        cli.mjs procs [list]
        cli.mjs doctor --session ID|PREFIX|PANE [--json]   (another session's tools and loads: a fresh load, its session file, its pane; exit 1 on a fault)
        cli.mjs procs reap (--owner ID | --checkout PATH)   (kill what an ended worker left; refused while a live worker works in the checkout)
@@ -30,5 +32,8 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs capacity load | waits [--since 24h] [--json]   (the load monitor's samples: hourly load and memory, hours per level, admission waits)
        cli.mjs heavy run --class C --tier T --session ID [--name N] [--label L] [--bypass boss|tower] -- PROGRAM [ARG...]   (a heavy MonitorCreate's wrapper: waits for a heavy slot and holds it)
        cli.mjs heavy list [--json]   (the heavy slots' holders and waiters)
+       cli.mjs hold start --scope test|build|browser|all --why TEXT --until 12:30|2h [--disk 40G] [--pressure 1|2] | except | extend | end | list   (stops the heavy work of this computer for a while; cli.mjs hold for its usage)
+       cli.mjs skylink add HOST [--closed] | status [HOST] | remove HOST [--stop] | reset COMMAND [ARG...]   (pair, inspect, remove or reset a disabled check)
+       cli.mjs turn run --line mac --anywhere [--fresh] -- PROGRAM [ARG...]   (try a configured host when the line is busy)
        cli.mjs turn run --line NAME --what TEXT --est 10-20m [--cap 30m] [--key KEY] [--after 08:00|ENTRY] [--urgent WHY] -- PROGRAM [ARG...]   (waits for its turn on a shared machine or database, runs the program, stops it at its cap, passes the turn on)
        cli.mjs turn list [--line NAME] [--json]   (the lines: who has the turn, who waits, and the forecast)`;

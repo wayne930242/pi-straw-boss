@@ -5,6 +5,7 @@ import { checkTask, withoutProof } from "./task.ts";
 import { ingestMove } from './movejournal.ts';
 export { dueMoves, PendingMoves } from './movejournal.ts';
 import { isItemId, postItem, preparePost, storeBound } from "./store.ts";
+import { backWhy } from "./backnote.ts";
 import { movePhase, untilOf } from './timeblock.ts';
 import { taskTargets } from "../topic.ts";
 import { readRecords } from "../roles.ts";
@@ -69,8 +70,11 @@ export function postMove(stateDir: string, file: string, o: PostOpts & { from?: 
 		movePhase(untilOf((t.metadata as Json | undefined)?.until), o.now, true) === 'ttt-blocked')))) {
 		throw new Error('Retry the original pool move with the whole batch.');
 	}
+	// Completed work that came along only so that no edge was cut is no work for the pool: what it blocked may start.
+	const was = (t: Json) => (isObject(t.moved) ? t.moved.status : t.status), done = new Set(m.tasks.filter((t) => was(t) === "completed").map((t) => t.id));
+	if (done.size && done.size < m.tasks.length) m.tasks = m.tasks.filter((t) => !done.has(t.id)).map((t) => (Array.isArray(t.blockedBy) ? { ...t, blockedBy: t.blockedBy.filter((id) => !done.has(id)) } : t));
 	const items = ingestMove(stateDir, m, { ...o, file, verified }, (t, after, id, post) => preparePost({
-		...common(post), movedUid: movedUid(t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
+		...common(post), movedUid: movedUid(t), why: backWhy(stateDir, m.from, t), ...(isObject(t.metadata) && t.metadata.priority === 'urgent' ? { priorityProof: 'ledger' } : {}),
 		task: aimed(withoutProof(poolTaskOf(t)), post), after: [...after, ...(post.after ?? [])],
 	}, id));
 	if (items.length) rmSync(file, { force: true });

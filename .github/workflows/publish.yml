@@ -13,10 +13,29 @@ jobs:
     uses: ./.github/workflows/windows.yml
   lan:
     uses: ./.github/workflows/lan.yml
+  # A green Test run of this very commit still holds; the suite runs here only when there is none.
+  tested:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      green: ${{ steps.look.outputs.green }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          echo "Green Test runs of $GITHUB_SHA: $count"
+          if [ "$count" -gt 0 ]; then echo green=true >> "$GITHUB_OUTPUT"; else echo green=false >> "$GITHUB_OUTPUT"; fi
   test:
+    needs: tested
+    if: needs.tested.outputs.green != 'true'
     uses: ./.github/workflows/test.yml
   publish:
-    needs: [windows, lan, test]
+    needs: [windows, lan, tested, test]
+    # A skipped job would skip this one too, so each result is named: Test passed here, or was green before.
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.lan.result == 'success' && needs.tested.result == 'success' && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.tested.outputs.green == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { paneWarnings } from "./pane-warnings.ts";
 import type { startDashboard } from "./dashboard.ts";
+import type { CommandSeat } from "./commandseat.ts";
 import type { MainKind } from "./duty.ts";
 import type { StartRead } from "./handover.ts";
 import type { Ask } from "./host.ts";
@@ -20,8 +21,7 @@ import type { HerdrEvents, HerdrWatch } from "./server-watch.ts";
 
 // Modules share a fixed Config and one mutable State. Timers, in-flight work and fields read by only one module stay local.
 
-/** The session entry the extension writes to the pi session (a tower's mark, an orphan nudge) and the key of its system prompt section. */
-export const ENTRY = "straw-boss";
+export { ENTRY } from "./sessionentry.ts";
 /** The entry an ally run writes into its own session: a mark that outlives the server's run records, so a pi that later resumes the session is told to quit (the server grants nothing else on its word). */
 export const ALLY_ENTRY = "straw-boss-ally";
 // pi-intercom's extension API as constants and minimal types: intercom is a runtime requirement, not an import.
@@ -34,8 +34,8 @@ export interface Channel {
 }
 export interface SendResult { requestId?: string; status: string; code?: string; detail?: string }
 /** `duty*`: the main's kind and why it has it, written whole at each switch (docs/specs/2026-11-09-agent-kinds.md §2: entries merge field by field, so every entry carries all four). */
-export interface PendingHandoff { from: string; file?: string | null; to: string; pane: string; tab: string; handoff: string; through: number; preparing?: true; transferId?: string; returned?: string; delivered?: boolean; todos: ReturnType<typeof import('./handovertodo.ts').writeHandoverTodos> }
-export interface Saved { manualThrough?: number; pendingTransfer?: PendingHandoff | null; pendingRotation?: { from: string; file: string; transferId: string; live?: true } | null; tower?: boolean; openedBy?: string | null; openedPane?: string; /** The boss wrote to the main whose work this session took over (a rotation, a handover). */ bossWrote?: true; train?: TrainId; duty?: MainKind; dutyFrom?: MainKind | null; dutyWhy?: string; dutyAt?: number; /** The lead seat the boss gave this main (lead.ts), good while `at` is the kind entry's own `dutyAt`: a kind entry written since without it ends the claim. */ lead?: { project: string; at: number } | null; /** When a tower revived this session (docs/specs/2026-11-23-tower-revive.md §6): its inherited subagents are looked at from every start after. */ revived?: number; /** The successor this main opened with boss_handover (handover.ts): its pane, while it lives, refuses a second one. */ successor?: { pane: string; tab: string; at: number; transferId?: string; /** Its session id: the role record's `handedOver` mark (roles.ts). */ main?: string; /** When the successor's own extension said it took over (rotclose.ts): this main closes itself once nothing of it runs. */ took?: number; /** When the tower was told this main still could not close 6 hours after (rotclose.ts): it waits no longer. */ blockedTold?: number }; /** A successor: the main that handed over to it (its pane's `sb_handover_from`), until that main heard it took over (rotclose.ts). */ handoverFrom?: string | null; /** When boss_wrap's milestone reached the tower (wrapup.ts): the workspace's tower or the device's standing main may close this main from then on (closemain.ts; boss 2026-12-02). */ wrapped?: number | null; poolWrapAsked?: string; /** A session a rotation started in its predecessor's pane (rotate.ts), until it claimed the role and took its first message (rotatestart.ts). */ rotation?: Rotation | null; /** When this session first made an sb call (engaged.ts): the idle nudge goes only to an engaged main (boss 2026-12-05). */ engaged?: number }
+export interface PendingHandoff { forwardedInput?: string; from: string; file?: string | null; to: string; pane: string; tab: string; handoff: string; through: number; preparing?: true; transferId?: string; returned?: string; delivered?: boolean; todos: ReturnType<typeof import('./handovertodo.ts').writeHandoverTodos> }
+export interface Saved { pendingClose?: { session: string; kind: 'wrap' | 'pause' } | null; commandAt?: number; /** The todos that wait and were in the last advice on waits, each with when it was told (pool/timehint.ts). */ waitHint?: Record<string, number>; /** The waits of other mains on todos of this list that it was told of (pool/waitedby.ts). */ waitedFor?: string[]; manualThrough?: number; pendingTransfer?: PendingHandoff | null; pendingRotation?: { from: string; file: string; transferId: string; live?: true } | null; tower?: boolean; openedBy?: string | null; openedPane?: string; /** The boss wrote to the main whose work this session took over (a rotation, a handover). */ bossWrote?: true; train?: TrainId; duty?: MainKind; dutyFrom?: MainKind | null; dutyWhy?: string; dutyAt?: number; /** The lead seat the boss gave this main (lead.ts), good while `at` is the kind entry's own `dutyAt`: a kind entry written since without it ends the claim. */ lead?: { project: string; at: number } | null; /** When a tower revived this session (docs/specs/2026-11-23-tower-revive.md §6): its inherited subagents are looked at from every start after. */ revived?: number; /** The successor this main opened with boss_handover (handover.ts): its pane, while it lives, refuses a second one. */ successor?: { forwardingInput?: string; forwardedInput?: string; pane: string; tab: string; at: number; transferId?: string; /** Its session id: the role record's `handedOver` mark (roles.ts). */ main?: string; /** When the successor's own extension said it took over (rotclose.ts): this main closes itself once nothing of it runs. */ took?: number; /** When the tower was told this main still could not close 6 hours after (rotclose.ts): it waits no longer. */ blockedTold?: number }; /** A successor: the main that handed over to it (its pane's `sb_handover_from`), until that main heard it took over (rotclose.ts). */ handoverFrom?: string | null; heirWorked?: true; /** When boss_wrap's milestone reached the tower (wrapup.ts): the workspace's tower or the device's standing main may close this main from then on (closemain.ts; boss 2026-12-02). */ wrapped?: number | null; poolWrapAsked?: string; /** A session a rotation started in its predecessor's pane (rotate.ts), until it claimed the role and took its first message (rotatestart.ts). */ rotation?: Rotation | null; /** When this session first made an sb call (engaged.ts): the idle nudge goes only to an engaged main (boss 2026-12-05). */ engaged?: number }
 /** Whether the boss wrote to this main, in this session or in one whose work it took over: what a tower opened ends without him only until then. */
 export const bossWrote = (s: Pick<State, "saved" | "branch">): boolean => s.saved.bossWrote === true || s.branch().some((e) => (e as { type?: string; message?: { role?: string } }).type === "message" && (e as { message?: { role?: string } }).message?.role === "user");
 /** What a rotation's `setup` writes into the new session (docs/specs/2026-11-30-boss-rotate.md): the session it replaces, where, when, and the first message. */
@@ -66,9 +66,14 @@ export interface State {
 	holdsTower: boolean;
 	/** This main stepped down for boss_rotate's new session (membership.ts `resign`): its guard crowns no one meanwhile; a rotation that fails before pi's teardown clears it and claims again. */
 	rotating?: boolean;
+	/** The todos sb itself gives back to the pool now (pool/tool.ts `giveBack`): the guard sb-pool lets a copy of a pool item go with them. */
+	giving?: ReadonlySet<unknown>;
+	handedHere?: { from: string; to: string }; // current process, not a fork or a resume of a handed-over session
 	handing?: boolean; // prevents a competing rotation or close while opening the successor
 	/** Why this session cannot join: it sits in a sub workspace, or Herdr could not say whether it does. */
 	barred: string | undefined;
+	/** Herdr reopened this pane of a subagent, and it still is that worker (reopened.ts): barred until the boss makes it a main (`release`, which answers why it cannot be one here). */
+	worker?: { denied: string[]; /** Its main's session file. */ launcher: string; /** The main at the top, by session id. */ top?: string; release(): Promise<string | undefined> };
 	/** While the sub workspace check has no definitive answer: asks Herdr again (or joins the one in flight) and settles `barred`. A caller that needs the net waits for it first (membership.ts). */
 	recheck: (() => Promise<void>) | undefined;
 	/** Set at shutdown: a refresh still in flight must not write tokens after they are cleared. */
@@ -94,11 +99,20 @@ export interface State {
 	duty: MainKind | undefined;
 	/** The project whose lead seat this main holds now (mainduty.ts). */
 	lead?: string;
+	command?: CommandSeat;
+	boxes?: ReturnType<typeof import('./boxseat.ts').createBoxSeat>;
 	/** The session's branch of entries now (set at each start), for the todo list a plan and a train sign are read from. */
 	branch: () => readonly unknown[];
+	/** First entry of the live turn, including all of pi's retries. */
+	turnFrom?: number;
+	/** When this pi opened the session: its loops are armed from then on (parkloops.ts). Unset after a reload, which opens nothing. */ startedAt?: number;
+	/** Last boss input in the turn the tower asked pi to interrupt. */
+	interrupt?: { index: number; settled?: true };
 	/** The pi session file, the key of this session's role record (roles.ts), and whether the role being taken is one a Herdr restore gave back. */
 	file: string | undefined;
 	restored: boolean;
+	coreMainReady?(rearm: string): void;
+	displaced?: boolean;
 	/** Claims, refreshes, and guard checks run one at a time through this chain. */
 	queue: Promise<void>;
 	/** Set while this session holds the tower role. */
@@ -109,7 +123,7 @@ export interface State {
 	remoteOrigin: string | undefined;
 	// Closing: `quit` is pi's shutdown for this session, `closing` says it was asked for (and whether the pane stays).
 	quit: (() => void) | undefined;
-	closing: { keepPane: boolean; wrapSession?: string; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
+	closing: { keepPane: boolean; quitRequested?: boolean; wrapSession?: string; handedCars?: string[]; parking?: boolean; /** sb wrapped it by itself: what the waiting list keeps of it (selfwrap.ts). */ own?: { at: number; why: string; done: string[] }; /** Something reached pi after its quit was asked: the tab is opened again for it (parkmain.ts `cancel`). */ late?: true; /** A close-out started and wrote no record: the role record stays, so the main is no silent `closed` (closeout.ts). */ keepRole?: true } | undefined;
 	/** Whether auto mode is on as this session last read it (auto.ts); the Straw Link gate asks it. */
 	autoOn: () => boolean;
 }

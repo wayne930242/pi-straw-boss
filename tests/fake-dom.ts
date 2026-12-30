@@ -21,7 +21,7 @@ export class El {
 	/** The inline style: properties set by name, and `setProperty` for a custom property (a plain assignment of `--x` does nothing in the DOM). */
 	style: Record<string, string> & { setProperty(name: string, value: string): void } = Object.defineProperty({} as Record<string, string>, "setProperty", { value(this: Record<string, string>, name: string, value: string) { this[name] = value; } }) as never;
 	handlers: Record<string, ((e: any) => void)[]> = {};
-	onclick: (() => void) | null = null;
+	onclick: ((event?: any) => void) | null = null;
 	oninput: (() => void) | null = null;
 	hidden = false;
 	title = "";
@@ -131,6 +131,10 @@ export class El {
 		for (const node of nodes) if (node instanceof El) node.parent = parent;
 		parent.kids.splice(parent.kids.indexOf(this), 0, ...nodes);
 	}
+	/** As the DOM's: the node stands behind this one, in its parent. */
+	after(node: El) {
+		if (node !== this) this.parent?.insertBefore(node, this.nextElementSibling === node ? node.nextElementSibling : this.nextElementSibling);
+	}
 	/** As the DOM's: this node leaves its parent and `next` takes its place. */
 	replaceWith(next: El) {
 		const parent = this.parent;
@@ -158,7 +162,11 @@ export class El {
 		for (let at: El | undefined = this; at; at = at.parent) if (at === page.body) return true;
 		return false;
 	}
+	/** A browser focuses nothing inside an `inert` part, and no disabled control. */
+	/** Whether a focus on it shows: false stands for one a mouse press left. */
+	focusVisible = true;
 	focus() {
+		if (this.off || this.closest("[inert]")) return;
 		page.focused = this;
 		this.bubble("focusin");
 	}
@@ -175,13 +183,13 @@ export class El {
 	bubble(type: string, extra: object = {}) {
 		for (let at: El | undefined = this; at; at = at.parent) for (const on of at.handlers[type] ?? []) on({ target: this, preventDefault() {}, ...extra });
 	}
-	/** A browser drops the focus from a control that becomes disabled (to the body). */
+	/** A browser drops the focus from a control that becomes disabled (to the body), but only when it next draws: until then the control is still `document.activeElement`, and one enabled again by then keeps it. */
 	get disabled() {
 		return this.off;
 	}
 	set disabled(v: boolean) {
 		this.off = v;
-		if (v && page.focused === this) page.focused = undefined;
+		if (v && page.focused === this) setImmediate(() => this.off && page.focused === this && (page.focused = undefined));
 	}
 	scrollIntoView() {}
 	scrollTo(o: { top?: number; behavior?: string }) {
@@ -204,6 +212,7 @@ export class El {
 		return selector.split(",").some((part) => this.is(part.trim()));
 	}
 	private is(compound: string): boolean {
+		if (compound === ":focus-visible") return page.focused === this && this.focusVisible;
 		const m = /^([a-z][\w-]*|\*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*"|=[\w-]+)?\]|:not\([^()]*\))*)$/i.exec(compound);
 		if (!m) throw new Error(`fake-dom: unsupported selector ${compound}`);
 		if (m[1] && m[1] !== "*" && this.tagName !== m[1]) return false;
@@ -235,7 +244,7 @@ export class El {
 	}
 	click() {
 		if (this.disabled) return;
-		this.onclick?.();
+		this.onclick?.({ detail: 1 });
 		this.bubble("click");
 	}
 	type(text: string) {
@@ -262,6 +271,7 @@ export const page = {
 	hidden: false,
 	focus: true,
 	on: {} as Record<string, ((e: { target: unknown }) => void)[]>,
+	dispatchEvent: () => true,
 	get activeElement(): El {
 		return page.focused ?? page.body;
 	},
@@ -299,7 +309,10 @@ class Parser {
 			if (el.className === "comms-head" || (el.className === "tower-notices" && stack.some((open) => open.className === "tower-notes"))) { // the session view's; a base card's notices (render.ts) are drawn
 				const skipped = new El("skipped"), info = new El("button");
 				info.setAttribute("class", "head-info");
-				stack.at(-1)?.append(info);
+				const modes = new El("div"); // its switch, which sets what the view shows
+				modes.setAttribute("class", "modes");
+				for (const mode of ["chat", "term"]) (modes.append(new El("button")), (modes.children.at(-1)!.dataset.mode = mode));
+				stack.at(-1)?.append(info, modes);
 				stack.push(skipped);
 				continue;
 			}

@@ -2,16 +2,17 @@ import { randomUUID } from "node:crypto";
 import { isPromise } from "node:util/types";
 import type { WorkRecord } from "@weihung1017/work-store";
 import { ticketField } from "../boardticket.ts";
+import { ruleStop } from "../rules/gate.ts";
 import { readSent } from "../capacity.ts";
 import { ledgerList } from "../forkimport.ts";
 import type { Kit } from "../state.ts";
 import { slipsInText } from "../train/cars.ts";
 import { holdsFor, lineageHead } from "./lineage.ts";
-import { excluded, promotionDue, promotionKey, promotionRecipient } from "./promotion-facts.ts";
+import { excluded, namesTicket, promotionDue, promotionKey, promotionRecipient } from "./promotion-facts.ts";
 import { claimPriority } from "./rank.ts";
 import type { Item } from "./rule.ts";
 import { itemOf, readSide } from "./side.ts";
-import { findItem, homeOf, isItemId, poolDir, poolEnabled, poolKey, poolsDir, readItem, storeOf } from "./store.ts";
+import { findItem, homeOf, isItemId, poolDir, poolEnabled, poolKey, poolsDir, readItem, storeOf, ticketsOff } from "./store.ts";
 import { poolMark } from "./waits.ts";
 import { longPark } from './timeblock.ts';
 
@@ -114,9 +115,9 @@ interface Caller {
 /** A post or wait serves the poster its long-park notice in the same call. Persist the whole batch first:
  * a refused or uncertain write for one item must not lose its siblings, or send any of them through post again. */
 export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: readonly Item[], reply: { text: string; details: object }, hint?: (local: Item[]) => string) {
-	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it));
+	const parked = items.filter(it => longPark(it, kit.cfg.now()) && !excluded(it) && !namesTicket(it));
 	const text = (bound: Set<string>) => reply.text + (hint?.(items.filter(it => !it.source && !bound.has(it.id))) ?? '');
-	if (!parked.length || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
+	if (!parked.length || ticketsOff(kit.guiDir, caller.project) || !storeOf(caller.project).info()?.binding) return { ...reply, text: text(new Set()) };
 	const tickets: { item: string; ticket: string }[] = [], messages: string[] = [];
 	for (const it of parked) {
 		try {
@@ -134,33 +135,53 @@ export async function promoteParks(kit: Kit, caller: Omit<Caller, 'id'>, items: 
 
 /** D8. Save one attempt on the shared record, not a session or process lock. A crash after this point cannot license another issue. */
 export async function promote(kit: Kit, caller: Caller, parked?: Item) {
-	const { guiDir: dir, cfg, pi, s, me } = kit, { key, project, cwd, id } = caller, session = me(), role = caller.role();
+	const { guiDir: dir, cfg, s, me } = kit, { key, project, cwd, id } = caller, session = me(), role = caller.role();
 	const invalid = () => new Error(`No promotable pool item ${id} in ${project}`);
 	if (!isItemId(id) || !session || !role || !readItem(dir, key, id)) throw invalid();
 	if (role === "tower") await caller.towerMay(key, project);
 	const live = new Set((await s.c.listSessions()).map(x => x.id));
 	if (caller.role() !== role || caller.remote() || me() !== session || s.closing || s.rotating || s.saved.successor || !poolEnabled(dir) || poolKey(cwd).project !== project) throw invalid();
-	const store = storeOf(project), attempt = randomUUID(), boss = caller.bossTurn();
+	const reservation = reservePromotion(dir, { key, project, id, cwd }, live, cfg.now(), { kit, session, role, boss: caller.bossTurn(), parked });
+	return finishPromotion(kit, reservation);
+}
+
+type Target = Pick<Caller, "key" | "project" | "id" | "cwd">;
+interface SessionCaller { kit: Kit; session: string; role: "main" | "tower"; boss: boolean; parked?: Item }
+/** A run has no session ledger or broker. Its server checks the project and live sessions, then reserves the same attempt as a resident tower. */
+export function reservePromotion(dir: string, target: Target, live: ReadonlySet<string>, now: number, source: SessionCaller | "tower-run") {
+	const caller = source === "tower-run" ? undefined : source;
+	const { key, project, id } = target, parked = caller?.parked;
+	const invalid = () => new Error(`No promotable pool item ${id} in ${project}`);
+	if (!poolEnabled(dir)) throw invalid();
+	const store = storeOf(project), attempt = randomUUID();
 	const noticed = readSent(poolsDir(dir))[promotionKey(key, id, true)] !== undefined;
 	let priority: number | undefined;
 	const reserved = store.transact(id, "pool", r => {
 		const it = view(dir, key, project, r);
 		if (!it || r.uid !== id || r.local.reach !== undefined) throw invalid();
 		const recipient = promotionRecipient(it, true, x => lineageHead(dir, x), live);
-		if (recipient ? recipient !== session : role !== "tower") throw new Error("Only the live holder, else the poster, else the project's tower promotes this item.");
+		if (recipient ? recipient !== caller?.session : caller?.role === "main") throw new Error("Only the live holder, else the poster, else the project's tower promotes this item.");
 		// The holder may have added the ticket before this sb version, or while the sidecar was busy.
-		const metadata = myCopy(kit, key, it)?.metadata;
+		const metadata = caller && myCopy(caller.kit, key, it)?.metadata;
 		const refusal = object(metadata) && metadata.ticket !== undefined ? "the item already has a ticket" : excluded(it);
-		if (refusal) throw new Error(`Not promoted: ${refusal}.${it.source ? todoHint(kit, key, it, it.source.id) : ""}`);
+		if (refusal) throw new Error(`Not promoted: ${refusal}.${it.source && caller ? todoHint(caller.kit, key, it, it.source.id) : ""}`);
 		if (!store.info()?.binding) throw new Error(`No tracker binding for ${project}. ${id} stays in the pool.`);
 		if (parked) {
-			if (it.posted.by !== `session:${session}` || it.until !== parked.until || !longPark(it, cfg.now())) throw invalid();
-		} else if (!boss && (!noticed || !promotionDue(it, cfg.now(), true))) throw new Error("Promote only on the pool's notice or the boss's request.");
+			if (it.posted.by !== `session:${caller?.session}` || it.until !== parked.until || !longPark(it, now)) throw invalid();
+		} else if (!caller?.boss && (!noticed || !promotionDue(it, now, true))) throw new Error("Promote only on the pool's notice or the boss's request.");
 		priority = claimPriority(it);
+		const stop = it.promotion?.boss ? undefined : ruleStop(dir, "ticket.create", { projects: [project], path: target.cwd, role: caller?.role ?? "tower", ...(caller ? { sessions: [caller.session] } : {}), urgent: priority === 1, now, ...(caller ? { key: id } : {}) }); // the promotion he asked for himself is his own act
+		if (stop) throw new Error(`Not promoted: ${stop} ${id} stays in the pool.`);
 		localFacts(r).promoting = attempt;
 		return r;
 	});
 	if (!reserved || !priority) throw invalid();
+	return { ...target, attempt, priority };
+}
+
+/** pi-team-work listens on the calling pi's bus, not in the sb server. */
+export async function finishPromotion(kit: Kit, reservation: ReturnType<typeof reservePromotion>) {
+	const { key, project, cwd, id, attempt, priority } = reservation, { guiDir: dir, pi } = kit, store = storeOf(project);
 	// ttt needs this very record's lock to bind it as sync. No pool lock spans emit or the response.
 	const result = await create(pi.events, { v: 1, cwd, item: id, priority });
 	const record = store.get(id), remote = record?.remote, binding = store.info()?.binding;

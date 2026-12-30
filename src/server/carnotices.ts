@@ -1,4 +1,7 @@
 import { iso } from "./phrase.ts";
+import { carDuty } from './carduty.ts';
+import { roleFiles, wakeParked } from '../roles.ts';
+import { putAway } from '../waitparking.ts';
 import { addEntry, cutText } from "./logbook.ts";
 import { createHash } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
@@ -31,6 +34,9 @@ export type Intercom = Pick<IntercomLike, "listSessions" | "send">;
 
 export interface NoticeDeps {
 	book: CarBook;
+	stateDir?: string;
+	head?(): string | undefined;
+	duty?(project: string, workspace: string): Promise<{ checkout: string; lead?: string } | undefined>;
 	wrap?: { ended(id: string): Promise<boolean>; logDir: string };
 	now(): number;
 	/** The server's own intercom connection; undefined while the broker is not connected. */
@@ -48,8 +54,8 @@ export interface NoticeDeps {
 	post?(file: CarFile, entry: StateEntry, steps: Steps): Promise<boolean>;
 	/** Whether the sender's own list has them already. */
 	listed?(file: CarFile, steps: Steps): boolean;
-	/** The pool item that brings a returned car's work up again, when its sender claimed one for it. */
-	item?(file: CarFile): string | undefined;
+	/** The pool item that brings a returned car's work up again, when its sender claimed one for it; `by`: the session whose list has it now. */
+	item?(file: CarFile): { id: string; by?: string } | undefined;
 	/** Whether the direct path takes car slips and their notices (`towerRuns.direct`, docs/specs/2026-12-02-tower-direct.md): off, a coordinator that cannot be told goes to the tower as before. */
 	direct?(): boolean;
 }
@@ -59,7 +65,8 @@ const short = (text: string, n = 160) => text.replace(/[\u0000-\u001f\u007f-\u00
  * The stem of the message ids of one state's notice: the car and the moment the state was set. The broker keeps the ids a sender used for an hour and does not deliver one again, so a state of a car's later life (#14), or one set again after a
  * restart, needs ids the earlier one did not use; the time the state was set tells them apart.
  */
-const idStem = (item: { project: string; file: { app: string; car: { head: string } }; entry: { state: string; at: string } }) => `car-${createHash("sha256").update(`${item.project}/${item.file.app}/${item.file.car.head}/${item.entry.at}`).digest("hex").slice(0, 12)}-${item.entry.state}`;
+/** The message id of what sb says of one state of one car starts with this, the same at every try. */
+export const idStem = (item: { project: string; file: { app: string; car: { head: string } }; entry: { state: string; at: string } }) => `car-${createHash("sha256").update(`${item.project}/${item.file.app}/${item.file.car.head}/${item.entry.at}`).digest("hex").slice(0, 12)}-${item.entry.state}`;
 
 export class CarNotices {
 	private busy = false;
@@ -90,6 +97,7 @@ export class CarNotices {
 				await this.d.todos?.correct();
 				for (const item of this.d.book.pending()) await this.step(item);
 				for (const u of this.d.book.lapsed()) await this.lapsed(u);
+				await carDuty(this.d);
 				await this.d.after?.();
 			} while (this.again);
 		} finally { this.busy = false; }
@@ -107,6 +115,8 @@ export class CarNotices {
 			return !!next && next !== id && ended(next);
 		};
 		if (wrap && await wrapped(file.coordinator, wrap.ended)) {
+			// The duty sweep owns rework and the single wake. Leave the reopen move for the revived ledger.
+			if (file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 			// Its list is closed: a receipt or a landing needs nobody, what is still to do goes to the pool, and only a car that came back (or steps the pool did not take) wakes the tower.
 			if (this.needsNobody(item) || (state === "landed" && await this.toPool(item))) this.record(item, true);
 			else if (entry.by.workspace) await this.escalate(item, "", "wrapped");
@@ -126,6 +136,17 @@ export class CarNotices {
 		if (gone && now < gone.next && !towerDue) return;
 		let live: boolean;
 		try { live = (await intercom.listSessions()).some((s) => s.id === file.coordinator); } catch { return; } // the broker cannot be asked: not the coordinator's absence
+		// Keep the notice due while the server waits for room to reopen its owner. The usual delivery resumes after it joins.
+		if (!live && !this.needsNobody(item) && this.d.stateDir) {
+			const records = await roleFiles(this.d.stateDir);
+			const owner = records.map(r => putAway(r.record)).find(r => r?.park.session === file.coordinator);
+			if (owner && !record.waivedAt && wakeParked(this.d.stateDir, file.coordinator, `Your car ${file.car.head.slice(0, 12)} ${state}. A notice is waiting.`)) {
+				this.away.delete(key);
+				return this.record(item, false, true); // let the train go; keep delivery due
+			}
+			// One retry per notice, even across restart. A second failure takes the normal absent-owner path below.
+			if (owner && !owner.park.failed) return;
+		}
 		if (live) this.away.delete(key);
 		else { const wait = gone ? Math.min(gone.wait * 2, MAX_AWAY_MS) : AWAY_MS; this.away.set(key, { next: now + wait, wait }); }
 		const over = record.escalatedAt ?? (this.needsNobody(item) ? record.waivedAt : undefined), sends = record.attempts.filter((a) => a.outcome !== "not-live");
@@ -161,15 +182,16 @@ export class CarNotices {
 	private async lapsed(u: Unconfirmed): Promise<void> {
 		const { file } = u, { by, train } = file.states[0]!, intercom = this.d.intercom(), pooled = this.d.item?.(file);
 		if (!by.workspace || !intercom) return;
-		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and for a day, since a start of the sb server, nobody has taken it back or given it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled} stays claimed.` : ""}`;
+		const to = this.d.tower(by.workspace), text = `${u.project}/${file.app} ${file.car.tickets[0]} at ${file.car.head} was received by ${by.session} for train ${String(train)}, and for a day, since a start of the sb server, nobody has taken it back or given it an end. sb cannot tell whether it landed. Have its slip sent again, so that the integrator receives it and sets its end.${pooled ? ` Until then its pool item ${pooled.id} stays claimed.` : ""}`;
 		const sent = await intercom.send(to, { text: stamp({ from: { name: by.name, id: by.session, role: by.role }, kind: "call_tower", scope: "tower", to: [{ name: "tower", id: to, role: "tower" }], reply: false, why: "blocked" }, text), messageId: `${idStem({ project: u.project, file, entry: file.states[0]! })}-unclaimed` }).catch(() => undefined);
 		if (sent?.delivered === true) this.d.book.noteLapsed(u, to);
 	}
 
 	/** How a session that moves its own todos hears of a state (cartodos.ts); undefined for one that does not, which is told as it always was. */
-	private voice(session: string, { entry }: Item): Voice | undefined {
+	private voice(session: string, { entry, file }: Item): Voice | undefined {
 		const todos = this.d.todos;
-		return todos && (todos.settles(session) ? todos.voice(entry) : todos.early() ? { wait: true } : undefined);
+		if (file.handoff && entry.state === 'landed' && todos) return todos.voice(entry, session);
+		return todos && (todos.settles(session) ? todos.voice(entry, session) : todos.early() ? { wait: true } : undefined);
 	}
 	/** Nobody is sent this state, and no gate waits for it any more. A landing whose sender is gone is a line in the logbook; `waived`: a sender that comes back still hears it. */
 	private record(item: Item, gone = false, waived = false): void {
@@ -201,8 +223,12 @@ export class CarNotices {
 	private async heir(coordinator: string): Promise<string | undefined | null> {
 		const next = this.d.direct?.() !== false ? await this.d.successor?.(coordinator) : undefined;
 		if (next === undefined || next === coordinator) return undefined;
+		return this.ifLive(next);
+	}
+	/** The session when it is live; null when the broker cannot be asked. */
+	private async ifLive(id: string): Promise<string | undefined | null> {
 		const all = await this.d.intercom()?.listSessions().catch(() => undefined);
-		return !all ? null : all.some((x) => x.id === next) ? next : undefined;
+		return !all ? null : all.some((x) => x.id === id) ? id : undefined;
 	}
 
 	private async send(intercom: Intercom, item: Item, messageId: string, voice?: Voice, to = item.file.coordinator): Promise<{ delivered: boolean; attempt: Pick<Attempt, "outcome" | "answer"> }> {
@@ -222,8 +248,8 @@ export class CarNotices {
 
 	/** `whole`: with the steps of the head's other apps, which nobody else is told of. The notice line of a state, with the train it concerns (the received state of the same car names it), and the coordinator's next step: the same words when the tower relays it (RV-F002). */
 	private line(item: Item, voice?: Voice, whole = false): string {
-		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
-		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by.head);
+		const { file, entry } = item, line = stateLine(file, entry), steps = entry.state !== "landed" || file.handoff ? undefined : file.then?.length && !whole ? file.then.join("; ") : this.steps(item)?.lines.slice(1).join("; ");
+		const by = this.d.todos?.replaced(entry), next = voice && "next" in voice ? voice.next : by && replacedWord(by, by.from === file.coordinator);
 		return next ? `${line.replace(/[\s.]+$/, "")}. ${next}` : `${withNext(entry.state, line)}${steps ? ` You still do: ${steps}` : ""}`;
 	}
 
@@ -249,9 +275,13 @@ export class CarNotices {
 			if (done.delivered) return;
 			why = `${why}; its successor ${next} did not take it (${done.attempt.answer ?? done.attempt.outcome})`;
 		}
+		// The duty routes a handoff's repair, but only after the normal second look and successor delivery.
+		if (file.handoff && state !== 'received' && this.d.duty) return this.record(item);
 		const to = this.d.tower(workspace), by = entry.by;
-		// A later slip that waits for its answer has nobody left to ask for it.
-		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, route = later ? `Its later slip for this branch (head ${later.head}) has no answer yet: see that the integrator answers it. There is nothing to rework.` : pooled ? `Its pool item ${pooled} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
+		// A later slip that waits for its answer has nobody left to ask for it. An item stays with a live main that has it, and nobody else tells that main.
+		const later = this.d.todos?.replaced(entry), pooled = absent && state !== "landed" ? this.d.item?.(file) : undefined, keeper = pooled?.by && !(await this.d.wrap?.ended(pooled.by)) ? await this.ifLive(pooled.by) : undefined;
+		if (keeper === null) return;
+		const route = later ? `Its later slip for this branch (${later.app}, head ${later.head}) ${later.held ? "was sent before the sb server started and has to be sent again: see that this is done" : "has no answer yet: see that the integrator answers it"}. There is nothing to rework.` : keeper ? `Its pool item ${pooled!.id} is with main ${keeper}, which is live, so it does not open again now: tell that main (intercom send) that this car came back and why, since the rework is its own. No second copy.` : pooled ? `Its pool item ${pooled.id} opens again with the reason: place that one, no second copy.` : ROUTE_REWORK;
 		const rework = absent === "gone" && (state === "returned" || state === "dropped") ? ` Head: ${file.car.head}. ${route}` : "";
 		const text = absent === "wrapped"
 			? state === "landed" ? `${project}/${file.app} ${file.car.tickets[0]} at ${file.car.head}: ${this.line(item, undefined, true)}. Its coordinator ${file.coordinator} wrapped and the pool did not take these steps: route them.`

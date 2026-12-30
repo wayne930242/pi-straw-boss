@@ -7,6 +7,53 @@ Auto mode is for when you are away, asleep or out.
 While it is on, nothing may wait for you: agents keep working, and what needed you is parked until you are back.
 It covers this computer; Straw Link teammates are not told.
 
+## Answer tonight’s questions first
+
+Type `/boss auto alert I’ll be back at 11` in a local pi terminal.
+You can keep typing while the mains report their plans and questions. The status line counts replies and open cards.
+The alert grants nothing and leaves auto mode off. Send another alert to change your instructions.
+
+Open `/boss auto ask` whenever you like, even before everyone replies.
+
+If the agent opens the sheet, **press ↑ or ↓ to begin, or Esc to close it**.
+The first arrow moves the cursor. Waiting, typing or pasting won’t unlock the sheet, nor will an arrow you were already holding if your terminal reports held keys.
+The same rule applies when a draft reopens, a refresh returns you to the list, the card under the cursor changes or closes, or cards arrive in an empty list.
+Otherwise, you can use the sheet immediately when you open it yourself.
+
+- Move with ↑↓. The arrows and counts show how many cards are above or below the screen.
+  Press Space to toggle a card, `a` to mark recommendations in this project or `A` for all projects.
+  Both shortcuts apply only to cards that have appeared on screen and leave your choices intact.
+- Press Enter for details. Use PgUp and PgDn to scroll.
+  If you haven’t seen all the options, Enter shows the missing ones before you can choose.
+  Pick an option, press `n` to add a condition, write your own answer or decline.
+  Choose separately for each wait card.
+- Press `s` to review the counts, then Enter to send your answers directly to the askers.
+  If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Send** first, then Enter.
+  This way, a sentence you were typing for the prompt can’t send anything.
+  An Enter in the first second sends nothing and takes you back to the list. Press ↑ or ↓ to go on.
+  If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
+  Press ← to edit or Esc to leave without sending. Other keys return to the list; in a sheet the agent opened, ↑ and ↓ move between the two rows.
+  Pasting or holding a key cannot confirm a batch.
+- Esc from the list and ten minutes of inactivity both close the sheet without sending.
+  Marks survive `/reload` in the same session, but a changed card comes back unmarked.
+
+A condition can take 2,048 bytes and an answer in your own words 8,192.
+The editor estimates how many characters will fit and keeps any excess for you to edit.
+Pasting preserves tabs and line breaks and reports how many other control characters it removed.
+If someone answers or withdraws the card while you type, you can still copy your text, but Enter won’t send it.
+
+If the server stops responding, the sheet pauses sending while it retries.
+After a minute without a reply it closes and tells you what it kept.
+Reopen the sheet in the same session to resume the draft if the card is unchanged.
+If the card changes or closes, the terminal shows your words for you to copy instead: the draft, and any condition or answer you wrote in a mark.
+If you switch sessions with `/new` or `/resume`, the new session shows them. If you quit, they are printed in the terminal after pi closes.
+The result of answers still being sent reaches you the same way.
+Neither drafts nor marks carry over to another session.
+
+Check the target time and outstanding cards when you start `/boss auto on`.
+Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
+The sheet is available only in the terminal.
+
 ## Turning it on and off
 
 ```mermaid

@@ -31,7 +31,29 @@ type Opts = { signal?: AbortSignal; timeout?: number } | undefined;
 type Result = string | boolean | undefined;
 type Call = (title: string, second: unknown, opts?: Opts) => Promise<Result>;
 const PASS = ["input", "editor", "custom"] as const;
-type Wrapped = Record<Kind, Call> & Record<(typeof PASS)[number], (...a: never[]) => unknown> & { [MARK]?: { restore(): void } };
+interface Yielding { signal: AbortSignal; leave(): Promise<void>; /** The dialog that waited before this one: pi has one slot, so they open one by one. */ last?: Promise<unknown> }
+type Wrapped = Record<Kind, Call> & Record<(typeof PASS)[number], (...a: never[]) => unknown> & { [MARK]?: { restore(): void; yielding?: Yielding } };
+/** One interruptible owner of pi's single dialog slot. Its signal identifies its own calls. */
+export function makeWay(ui: object, signal: AbortSignal, leave: Yielding['leave']) {
+	const mark = MARK in ui && ui[MARK];
+	if (!mark || typeof mark !== 'object') return () => {};
+	const owner = Object.assign(mark, { yielding: { signal, leave } });
+	return () => { if (owner.yielding?.signal === signal) Reflect.deleteProperty(owner, 'yielding'); };
+}
+function afterOwner(owner: Yielding, opts: unknown, cancel: false | undefined, run: () => unknown) {
+	const signal = opts && typeof opts === 'object' && 'signal' in opts && opts.signal instanceof AbortSignal ? opts.signal : undefined;
+	if (signal === owner.signal) return run();
+	if (signal?.aborted) return Promise.resolve(cancel);
+	return new Promise((resolve, reject) => {
+		const abort = () => resolve(cancel);
+		signal?.addEventListener('abort', abort, { once: true });
+		owner.last = Promise.all([owner.leave(), owner.last]).then(() => {
+			signal?.removeEventListener('abort', abort);
+			if (signal?.aborted) return;
+			const shown = run(); resolve(shown); return Promise.resolve(shown).catch(() => undefined);
+		}).catch(reject);
+	});
+}
 /** A dialog on the bus: `answer` is the choice the GUI took, set once, before its terminal twin is aborted. */
 interface Relay { id: string; digest: string; count: number; ac: AbortController; by?: string; answer?: number; cancelled?: true; close(by: string): void }
 
@@ -171,7 +193,11 @@ export function interceptUi(pi: ExtensionAPI, auto?: { escape(flying: ReadonlyMa
 			const ui = ctx.ui as unknown as Wrapped;
 			if (ui[MARK]) return;
 			const [select, confirm] = [ui.select, ui.confirm], origs = Object.fromEntries(PASS.map((k) => [k, ui[k]])) as Pick<Wrapped, (typeof PASS)[number]>;
-			const mine = { select: dialog("select", (t, s, o) => select.call(ui, t, s, o)), confirm: dialog("confirm", (t, s, o) => confirm.call(ui, t, s, o)), ...Object.fromEntries(PASS.filter((k) => typeof origs[k] === "function").map((k) => [k, ((fn) => (k !== "custom" && auto ? (...args: never[]) => (auto.escape(flying) ? Promise.resolve(undefined) : fn(...args)) : fn))(counted(origs[k]).bind(ui))])) };
+			const calls = { select: dialog("select", (t, s, o) => select.call(ui, t, s, o)), confirm: dialog("confirm", (t, s, o) => confirm.call(ui, t, s, o)), ...Object.fromEntries(PASS.filter((k) => typeof origs[k] === "function").map((k) => [k, ((fn) => (k !== "custom" && auto ? (...args: never[]) => (auto.escape(flying) ? Promise.resolve(undefined) : fn(...args)) : fn))(counted(origs[k]).bind(ui))])) };
+			const mine = Object.fromEntries(Object.entries(calls).map(([kind, fn]) => [kind, (...args: never[]) => {
+				const owner = ui[MARK]?.yielding, run = () => Reflect.apply(fn, ui, args);
+				return owner ? afterOwner(owner, args[kind === 'custom' ? 1 : 2], kind === 'confirm' ? false : undefined, run) : run();
+			}]));
 			reset(); // a new ui object starts with no dialog open; one the old object never ended is forgotten
 			Object.assign(ui, mine);
 			ui[MARK] = { restore: () => ui.select === mine.select && ui.confirm === mine.confirm && (Object.assign(ui, { select, confirm }, origs), delete ui[MARK]) } as never;

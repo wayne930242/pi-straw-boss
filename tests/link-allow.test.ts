@@ -50,6 +50,28 @@ before(() => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const verdict = (tool: string, input: Record<string, unknown>) => decide(tool, input, [sender], scope).kind;
+test('remote help needs no approval, but extra action fields still do', () => {
+	assert.equal(verdict('call_tower', {why:'help'}), 'allow');
+	assert.equal(verdict('pool', {action:'help', topic:'done'}), 'allow');
+	assert.equal(verdict('pool', {action:'help'}), 'allow');
+	assert.equal(verdict('team_work', {action:'help'}), 'allow');
+	assert.equal(verdict('team_work', {action:'help', topic:'start'}), 'allow');
+	assert.equal(verdict('team_work', {action:'help', ticket:'EX-9'}), 'gate');
+	assert.equal(verdict('team_work', {action:'help', topic:7}), 'gate');
+	assert.equal(verdict('unknown', {action:'help'}), 'gate');
+	assert.equal(verdict('pool', {action:'help', item:'x'}), 'gate');
+	assert.equal(verdict('call_tower', {why:'help', message:'send'}), 'gate');
+});
+
+test('remote help flags allow just the verified read-only calls', () => {
+	for (const name of ['show_doc', 'robot_hand', 'secret_drop']) {
+		assert.equal(verdict(name, {help:true}), 'allow', name);
+		assert.equal(verdict(name, {help:false}), 'gate');
+		assert.equal(verdict(name, {help:true, command:'ls'}), 'gate');
+	}
+	assert.equal(verdict('unknown', {help:true}), 'gate');
+	assert.equal(verdict('link_request', {help:true}), 'refuse');
+});
 
 test("read: a tracked file inside the project is allowed, in any spelling pi's own read accepts", () => {
 	assert.equal(verdict("read", { path: "src/a.ts" }), "allow");

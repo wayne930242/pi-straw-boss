@@ -7,6 +7,10 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
+import { keepAnswer } from './parkboss.ts';
+import { parkedRoles } from './roles.ts';
+import { sending } from "./commandmail.ts";
+import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
 import type { Reach } from "./reach.ts";
 import type { Kit, Role } from "./state.ts";
@@ -15,14 +19,15 @@ import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 // `call_peer`: a session's way to a peer of the sb net, found by sb when it is called (the boss, 2026-11-26: 「sb 包一個工具，當下找 main」, then 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」).
 
 export const PEER_TOOL = "call_peer";
-const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead"] as const;
+const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead", "command"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message sender (last writer), caller (opener), main (your tab; of: name/item/tab/board_read session ID or unique 8+ prefix), or project integrator/releaser/lead. ask for reply.";
+export const PEER_DESCRIPTION = "Message a peer. main of: name/item/tab/session. command: boss questions only. ask for reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
 	of: Type.Optional(Type.String()),
 	message: Type.String(),
+	quote: Type.Optional(Type.String()),
 	ask: Type.Optional(Type.Boolean()),
 });
 /** The roles that send to peers: not a tower (tower_send, tower_reply), and a subagent never registers it. */
@@ -44,6 +49,12 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 	const resolve = async (to: To, of: string | undefined): Promise<{ id: string; what: string }> => {
 		const handed = handovers(guiDir), next = (id: string) => successorOf(id, handed, me());
 		const after = (id: string, what: string) => ((now) => ({ id: now, what: now === id ? what : `${what} (the successor of ${id.slice(0, 8)})` }))(next(id));
+		if (to === "command") {
+			if (s.remoteOrigin) throw new Error("A teammate's turn cannot reach the command center");
+			const id = commandOwner(guiDir, cfg.now());
+			if (!id) throw new Error("No command center on this computer. No message sent.");
+			return { id, what: "the command center" };
+		}
 		if (to === "sender") {
 			const w = lastWriter(s.branch(), me());
 			if (!w) throw new Error("No session has written to you in this session yet, so there is no sender. Name the main with to: main and of, or use call_tower.");
@@ -108,16 +119,33 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 		registered = true;
 		pi.registerTool({
 			name: PEER_TOOL, label: PEER_TOOL, description: PEER_DESCRIPTION, parameters: peerParameters(), defaultActive: false,
-			execute: async (_id, { to, of, message, ask }) => {
+			execute: async (_id, { to, of, message, ask, quote }) => {
 				if (!HAS.has(role())) throw new Error(`${PEER_TOOL} is for the sessions of a tab's net; this session is ${role() ?? "in no tab's net"}. ${role() === "tower" ? "Use tower_send or tower_reply." : "Use intercom."}`);
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
 				if (of !== undefined && to !== "main") throw new Error("of names a main: use it with to: main");
-				const target = await resolve(to, of?.trim());
+				const parked = quote !== undefined && to === 'main' && of && s.command?.held() ? parkedRoles(guiDir) : [];
+				const named = parked.filter(r => r.park.name === of?.trim());
+				const asleep = parked.find(r => r.park.session === of?.trim()) ?? named[0];
+				if (asleep && asleep.park.session !== of?.trim() && (named.length > 1 || (await read()).sessions.some(x => x.name === of?.trim() && x.id !== asleep.park.session))) throw new Error('Ambiguous name. Use the full session ID.');
+				const target = asleep ? { id: asleep.park.session, what: 'the parked main' } : await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
-				const result = await post(target.id, message, "call_peer", to === "main" && of === undefined ? "tab" : to, ask === true);
+				let receipt: ReturnType<typeof sending> | undefined;
+				if (quote !== undefined) {
+					if (to !== "main" || !of || ask || !s.command?.held()) throw new Error("Only the command center passes a quote to one named main without asking for a reply");
+					const { at, part } = s.command.quote(quote);
+					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
+					if (asleep) {
+						const card = asleep.park.boss?.card;
+						if (!keepAnswer(guiDir, asleep, me(), message, cfg.now())) throw new Error('The parked wait changed. Check the board; nothing sent.');
+						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.${card ? ` ${card} stays open. If his words answer it, settle it with boss_wait_ask using quote and where.` : ''}` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
+					}
+					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
+				}
+				const result = await post(target.id, message, "call_peer", receipt ? "command-out" : to === "main" && of === undefined ? "tab" : to, ask === true, undefined, undefined, receipt ? { dlv: receipt.dlv } : {});
 				if (result.status !== "sent") throw new Error(`${name} (${target.id.slice(0, 8)}), ${target.what}, did not take the message: ${[result.status, result.code, result.detail].filter(Boolean).join(" ")}`);
+				receipt?.sent();
 				return {
 					content: [{ type: "text", text: `Sent to ${name}, ${target.what}. ${ask ? "Its reply comes by intercom." : "No reply is expected."}` }],
 					details: { to, id: target.id, name, status: result.status, ask: ask === true },

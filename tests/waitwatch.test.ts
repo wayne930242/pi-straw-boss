@@ -26,11 +26,11 @@ function rig() {
 	const cap = { v: 1 as const, session: waiter, open: 1, updated: deps.now(), ready: [], doing: [], waits: [{ id: 38, uid: 't_abcdefghij', links: ['car:817d7ebf1', 'car:a2e6a6c1e'] }] };
 	return { dir, live, told, end, deps, cap };
 }
-test('a deadline wakes a timed todo and item once; landed links cannot clear a future deadline',async()=>{
+test('a deadline wakes a timed todo and item once; links that land before a todo\'s date free it, and never what a claim holds',async()=>{
  const w=rig(); let now=w.deps.now();w.deps.now=()=>now;const until=now+50;const it=postItem(w.dir,{project:w.dir,by:`session:${waiter}`,task:{subject:'timed'},now,until});
- const cap={...w.cap,waits:[{id:2,links:[],until},{id:3,links:['car:817d7ebf1'],until}]};w.end(0,'landed');
- const tick=()=>createPoolWatch(w.deps).tick([],[cap],undefined,[it]);await tick();assert.ok(!w.told.some(m=>/clear waitsOn|time reached/.test(m.text)));
- now=until;await tick();await tick();assert.equal(w.told.filter(m=>/time reached/.test(m.text)).length,3);
+ const cap={...w.cap,waits:[{id:2,links:[],until},{id:3,links:['car:817d7ebf1'],until},{id:4,links:['car:817d7ebf1','car:a2e6a6c1e'],until},{id:5,links:['car:817d7ebf1'],until,poolCopy:true as const}]};w.end(0,'landed');
+ const tick=()=>createPoolWatch(w.deps).tick([],[cap],undefined,[it]);await tick();assert.equal(w.told.length,1);const lines=w.told[0]!.text.split('\n');assert.deepEqual(lines.filter(l=>/clear waitsOn/.test(l)).map(l=>l.slice(0,10)),['- todo #3 ']);assert.match(lines.find(l=>/#3/.test(l))!,/before its date; clear waitsOn and until/);assert.ok(!w.told.some(m=>/time reached/.test(m.text)));
+ now=until;await tick();await tick();assert.equal(w.told.flatMap(m=>m.text.match(/time reached/g)??[]).length,5);assert.match(w.told.at(-1)!.text,/#4: time reached .*Its links have not all ended: look where that stands/);assert.match(w.told.at(-1)!.text,/#3: time reached .*All links reached; clear the wait/);
 });
 test('only known candidates count in the denominator of a prose wait', async () => {
 	const w = rig(); w.end(0, 'landed');
@@ -73,15 +73,15 @@ test('car settle: a todo whose list is gone with it handed over tells what waits
 		if (said) assert.match(w.told[0]!.text, said);
 	}
 });
-test('train end, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
+test('a landed train, pool state, closed todo by id and uid are proofs; ticket, release and missing todos stay open', async () => {
 	const w = rig(), watch = createPoolWatch(w.deps), code = '2026-12-09-a';
-	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'none', reason: 'no cars', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });
+	writeEnd(w.dir, 'mp', code, { v: 1, outcome: 'landed', commit: 'a'.repeat(40), reason: 'merged', evidence: 'yard', at: '2026-12-10T12:00:00Z', by: other });
 	const item = postItem(w.dir, { project: w.dir, task: { subject: 'follow up' }, now: w.deps.now(), by: 'boss' });
 	updateItem(w.dir, poolKey(w.dir).key, item.id, undefined, it => ({ ...it, state: 'dropped' }));
 	const links = [`train:${code}`, `item:${item.id}`, `todo:${other}#42`, 'todo:t_zyxwvutsrq', `todo:${other}#43`, 'ticket:MP-6804', 'release:v3/prod@1.65'];
 	const caps = [{ ...w.cap, waits: [{ ...w.cap.waits[0]!, links }] }, { ...w.cap, session: other, waits: [], closed: [{ id: 42, uid: 't_zyxwvutsrq' }] }];
 	await watch.tick([], caps, undefined, devicePool(w.dir));
-	assert.equal(w.told.length, 4); for (const m of w.told) assert.match(m.text, /3 of 7/); assert.match(w.told[1]!.text, /dropped/);
+	assert.equal(w.told.length, 1); assert.match(w.told[0]!.text, new RegExp(`waits on train:${code}: landed; item:${item.id}: dropped, not done; todo:${other}#42: landed; todo:t_zyxwvutsrq: landed \\(3 of 7`));
 });
 test('two moves close the source numbers, but the UID wakes its waiter only on actual completion', async () => {
 	const w = rig(), dir = join(w.dir, 'capacity'), final = '01ab0000', uid = 't_zyxwvutsrq';
@@ -153,9 +153,8 @@ test('ambiguous car prefix, train code and session8: one actionable notice each,
 	const car = w.deps.waitCars()[0]!; w.deps.waitCars().push({ ...car, car: { ...car.car, head: '817d7ebf1'.padEnd(40, 'f') } });
 	const caps = [wait, ...['-one', '-two'].map(suffix => ({ ...w.cap, waits: [], session: other + suffix, closed: [{ id: 42 }] }))];
 	await createPoolWatch(w.deps).tick([], caps); await createPoolWatch(w.deps).tick([], caps);
-	const messages = w.told.slice(1).map(m => m.text); assert.equal(messages.length, 3);
-	for (const m of messages) { assert.match(m, /ambiguous.*0 of 3/); assert.doesNotMatch(m, /clear waitsOn/); }
-	assert.match(messages[0]!, /longer.*SHA/i); assert.match(messages[1]!, /car:/); assert.match(messages[2]!, /todo:<uid>/);
+	assert.equal(w.told.length, 2); const said = w.told[1]!.text;
+	assert.equal(said.match(/ambiguous/g)!.length, 3); assert.match(said, /longer.*SHA.*car:.*todo:<uid>.*0 of 3/i); assert.doesNotMatch(said, /clear waitsOn/);
 });
 
 for (const sequence of ['AL', 'LA', 'LAL', 'ALA']) test(`when the car book loses a prefix, only its latest unambiguous landing counts (${sequence})`, async () => {
@@ -173,6 +172,6 @@ for (const sequence of ['AL', 'LA', 'LAL', 'ALA']) test(`when the car book loses
 test('returned is announced but not reached; an absent waiter goes to the tower', async () => {
 	const w = rig(); w.live.delete(waiter); w.end(0, 'returned'); w.end(1, 'landed');
 	await createPoolWatch(w.deps).tick([], [w.cap]);
-	assert.deepEqual(w.told.map(t => t.to), ['tower', 'tower']); assert.match(w.told[0]!.text, /returned/);
-	for (const m of w.told) { assert.match(m.text, /1 of 2/); assert.doesNotMatch(m.text, /clear waitsOn/); }
+	assert.deepEqual(w.told.map(t => t.to), ['tower']);
+	assert.match(w.told[0]!.text, /returned.*landed.*1 of 2/); assert.doesNotMatch(w.told[0]!.text, /: clear waitsOn/);
 });

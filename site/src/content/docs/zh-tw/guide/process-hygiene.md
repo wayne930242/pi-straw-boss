@@ -11,7 +11,7 @@ description: 工作者的 shell 啟動的東西，會在工作者結束時被停
 
 ## 停放與恢復
 
-機器負載過大時，在主智慧體的 pane 輸入 `/boss park`：它正在跑的子智慧體會先被記錄再取消，worktree、checkout 與 commit 都留著。主智慧體不會把它們當成失敗。`/boss unpark` 讓每一個從自己的 session 檔、在同一個待辦上恢復，並告訴它 monitor 與 loop 已不在，請它重建還需要的那些。`/boss park all` 與 `/boss unpark all` 在這台電腦上每個活著的主智慧體裡做同樣的事。見[停放與恢復](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#停放與恢復)。
+機器負載過大時，在主 agent 的 pane 輸入 `/boss park`：它正在跑的子 agent 會先被記錄再取消，worktree、checkout 與 commit 都留著。主 agent 不會把它們當成失敗。`/boss unpark` 讓每一個從自己的 session 檔、在同一個待辦上恢復，並告訴它 monitor 與 loop 已不在，請它重建還需要的那些。`/boss park all` 與 `/boss unpark all` 在這台電腦上每個活著的主 agent 裡做同樣的事。見[停放與恢復](/pi-straw-boss/docs/zh-tw/reference/how-it-works/the-subagent-host/#停放與恢復)。
 
 ## pi 反覆重試時
 

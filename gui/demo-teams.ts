@@ -74,7 +74,7 @@ export function demoTeams(io: LinkDemoIo, params: URLSearchParams) {
 			return reply(200, {});
 		}
 		const zh = document.documentElement.lang === "zh-TW";
-		if (op === "unit-stop") return reply(403, { error: "demo_only", reason: zh ? "示範版無法停止主智慧體。" : "The demo cannot stop a main agent." });
+		if (op === "unit-stop") return reply(403, { error: "demo_only", reason: zh ? "示範版無法停止主 agent。" : "The demo cannot stop a main agent." });
 		// Never send a visitor's form data to the static site or claim that it changed a real team.
 		return reply(403, { error: local ? "demo_only" : "local_only", reason: zh ? "示範版不會變更團隊設定。" : "The demo does not change team settings." });
 	};

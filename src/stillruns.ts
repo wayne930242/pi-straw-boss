@@ -25,11 +25,11 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		return { watches, all };
 	};
 	/** The verdict on gathered facts, with the sync blockers (a dialog or monitor, a loop) read now, after every await. `pane`: a pane Herdr shows blocked counts; `sure`: a watch list that does not answer counts too (T4 review F002), and so does a pane list that fails or lacks this pane. */
-	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean, transferring = false, verified?: ReadonlySet<string>): string[] => {
+	const verdict = ({ watches, all }: Awaited<ReturnType<typeof gather>>, pane: boolean, sure: boolean, transferring = false, verified?: ReadonlySet<string>, loops = !transferring): string[] => {
 		const out: string[] = [];
 		const b = d.blockers(transferring);
 		if (b) out.push(b);
-		if (!transferring && armedLoop(d.loopsDir ?? join(homedir(), ".pi", "loops"), me(), cfg.now())) out.push("a loop is active");
+		if (loops && armedLoop(d.loopsDir ?? join(homedir(), ".pi", "loops"), me(), cfg.now())) out.push("a loop is active");
 		if (watches?.ok && Array.isArray(watches.watches) && watches.watches.length) out.push(`${watches.watches.length} boss_watch watch${watches.watches.length > 1 ? "es run" : " runs"} (boss_watch stop ends one)`);
 		else if (sure && !(watches?.ok && Array.isArray(watches.watches))) out.push("the watch list does not answer");
 		const mine = all?.find((p) => p.pane_id === s.at?.paneId);
@@ -45,11 +45,23 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 		nudge: () => why(true, false),
 		/** The standing main's wake and the old main's close: a read that fails counts as running. */
 		strict: async (transferred = false) => verdict(await gather(), true, true, transferred),
+		/** A model switch can leave named background work on the old main. Its close still uses strict. */
+		async switching(transfers: boolean) {
+			const facts = await gather(), w = facts.watches;
+			const keys = w?.ok && Array.isArray(w.watches) ? w.watches.map(x => String(x.key ?? x.id)) : [];
+			if (keys.length) facts.watches = { ...w!, watches: [] };
+			const busy = verdict(facts, true, true, true);
+			const monitor = !transfers && !!d.blockers(false) && !d.blockers(true);
+			const loop = !transfers && armedLoop(d.loopsDir ?? join(homedir(), '.pi', 'loops'), me(), cfg.now());
+			return { busy, keys, monitor, loop };
+		},
 		/** boss_wrap's checks: its own dialog is the pane's, so a blocked pane does not count. */
 		wrap: () => why(false, false),
 		/** strict in two halves, for a caller that must act with no await after its verdict (boss_rotate): `gather` awaits, `verdict` does not. */
 		gather,
 		verdict: (facts: Awaited<ReturnType<typeof gather>>, transferring = false, verified?: ReadonlySet<string>) => verdict(facts, true, true, transferring, verified),
+		/** The same for a main that pauses: its loops are judged apart, since a time loop outlives the pause (parkloops.ts). */
+		parking: (facts: Awaited<ReturnType<typeof gather>>) => verdict(facts, true, true, false, undefined, false),
 	};
 }
 export type Probe = ReturnType<typeof createProbe>;

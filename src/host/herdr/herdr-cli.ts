@@ -4,10 +4,15 @@ import { accessSync, constants, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 import { Deadline } from "@weihung1017/maestro/core/deadline";
 import { gitEnvironment } from "@weihung1017/maestro/core/git-environment";
+import { where } from "../../where.ts";
 import { resolveExe } from "../../exe.mjs";
 
 /** The herdr program by its full path (`HERDR_BIN_PATH`, else PATH), as sb starts every program; a bare name is never started. */
-const herdrBin = () => resolveExe(process.env.HERDR_BIN_PATH || "herdr");
+const herdrBin = (args: string[]) => {
+	const id = args.find((v, i) => (i === 2 || ["--pane", "--tab", "--target"].includes(args[i - 1]!)) && v.startsWith("core:"));
+	if (id) throw new Error(`Herdr cannot address ${id}`);
+	return resolveExe(process.env.HERDR_BIN_PATH || "herdr");
+};
 
 export const HERDR_RPC_TIMEOUT_MS = 10_000;
 export const HERDR_PLACEMENT_TIMEOUT_MS = 30_000;
@@ -57,7 +62,7 @@ export function isHerdrAvailable(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	if (env.HERDR_ENV !== "1") return false;
+	if (!where(env).herdrEnv) return false;
 	const names = herdrExecutableNames(platform);
 	const windows = platform === "win32";
 	// An empty POSIX entry means the current directory and spawn honours it, so
@@ -93,7 +98,7 @@ export function herdrExec(
 	timeout = HERDR_RPC_TIMEOUT_MS,
 ): string {
 	Deadline.after(timeout);
-	const bin = herdrBin();
+	const bin = herdrBin(args);
 	return execFileSync(bin, args, {
 		stdio: "pipe",
 		encoding: "utf8",
@@ -129,7 +134,7 @@ export async function herdrExecAsync(
 	const remaining = deadline.remainingMs();
 	let bin: string;
 	try {
-		bin = herdrBin();
+		bin = herdrBin(args);
 	} catch (error) {
 		throw new HerdrClientError("not-spawned", (error as Error).message, "", "");
 	}

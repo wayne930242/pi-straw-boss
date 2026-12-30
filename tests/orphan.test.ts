@@ -36,6 +36,7 @@ function rig(phase = "waiting", status = "done") {
 		infos: 0,
 		hold: undefined as Promise<void> | undefined,
 		transcript: [] as Entry[],
+		queued: false,
 		sent: [] as { to: string; message: string }[],
 		notes: [] as { text: string; level?: string }[],
 		lists: 0,
@@ -55,6 +56,7 @@ function rig(phase = "waiting", status = "done") {
 		remember: (key) => state.transcript.push({ type: "custom", customType: "straw-boss", data: { nudged: key } }),
 		me: () => "launcher-1",
 		tell: (text, level) => state.notes.push({ text, level }),
+		queued: () => state.queued,
 	});
 	const watcher = watch();
 	/** n polls in a row. */
@@ -181,6 +183,17 @@ test("a child that is still working, asking a question, or has not started is no
 	await polls(4);
 	assert.equal(state.sent.length, 0, "a child that has not started yet is idle too");
 	writeFileSync(activity, JSON.stringify({ version: 1, runningChildId: "kid-1", createdAt: 111, phase: "waiting" }));
+	await polls(2);
+	assert.equal(state.sent.length, 1);
+});
+
+test("a child that waits in a queue is not finished: it is asked once it left the queue", async () => {
+	registry();
+	const { state, polls } = rig();
+	state.queued = true;
+	await polls(4);
+	assert.equal(state.sent.length, 0);
+	state.queued = false;
 	await polls(2);
 	assert.equal(state.sent.length, 1);
 });

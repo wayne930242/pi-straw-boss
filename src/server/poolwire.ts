@@ -1,6 +1,9 @@
+import {draining} from '../boxstart.ts';
 import { randomBytes } from "node:crypto";
 import { heldHere } from "../hold.ts";
 import type { LinkHolder } from "../link/holder.ts";
+import {handleOf} from './unitstop.ts';
+import {noteContact,receiveNight} from './boxnight.ts';
 import { createPoolLink } from "../pool/away.ts";
 import { homeRefusal, type PlaceDeps, placeItem, targetOf, targetRefusal } from "../pool/place.ts";
 import type { Item } from "../pool/rule.ts";
@@ -14,10 +17,17 @@ type Log = (event: string, facts: Record<string, string | number | boolean>) => 
 interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
 
 /** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
-export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): void }) => createPoolLink({
+export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): unknown }) => createPoolLink({
+	contact:(id,receipt)=>{const box=o.holder()?.deviceId;if(box)noteContact(o.stateDir,handleOf(box,id),o.now(),receipt);},
+	night:m=>{
+		const h=o.holder();if(!h?.capsFor(m.team,m.from,true).includes('report.v1'))return [];
+		const peer=!o.attended()&&h.deviceId&&h.boxPeers(m.team).includes(m.from)?{box:h.deviceId,tell:o.tell}:undefined;
+		return receiveNight(o.stateDir,m,!o.attended()&&h.reportDelegate(m.team,m.from),o.attended()&&h.attendedOf(m.team,m.from)===false&&h.policyOf(m.team)?.share==='status',o.now(),peer,h.deviceId);
+	},
+	giveAllowed:m=>!o.attended()&&m.fromAttended&&m.level==='dispatch'&&o.holder()?.reportDelegate(m.team,m.from)===true,
 	stateDir: o.stateDir, now: o.now, log: o.log, project: (team) => o.holder()?.policyOf(team)?.project,
 	pullRefusal:(m,item)=>{ const h=o.holder(), target=h?.poolTargets().find(t=>t.device===m.from && t.team===m.team); return h?.deviceId && target && h.dispatchPeer(m.from) ? homeRefusal({attended:o.attended(),self:h.deviceId,target,item,teamProject:h.policyOf(m.team)?.project}) : 'no dispatch peer'; },
-	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
+	refuse: (m) => targetRefusal(m, heldHere(o.stateDir, o.now())?.device)??draining(o.stateDir,o.now()), ...(o.confirmed ? { confirmed: o.confirmed } : {}), ...(o.tell ? { tell: o.tell } : {}),
 });
 /** What the placement reads of the holder: this device, whether it is attended, its teammates, a team's folder, and the send. */
 export const placeOf = (o: Wire & { attended(): boolean }): PlaceDeps => ({

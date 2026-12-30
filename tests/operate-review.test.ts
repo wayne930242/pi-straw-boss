@@ -204,3 +204,14 @@ test("the table has explicit head and tower rows, not only the default", () => {
 	assert.ok(ROUTES.some((r) => r.path === "head/**" && r.cross === "refused"));
 	assert.ok(ROUTES.some((r) => r.path.startsWith("tower/") && r.box));
 });
+
+test("an edit's diff stays on the box: neither the page of history, the entry, nor the watch carries it", async () => {
+	const x = await world({ entries: [message("a1", "u1", { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "edit", arguments: { path: "a.ts" } }], timestamp: 1 }), message("r1", "a1", { role: "toolResult", toolCallId: "t1", toolName: "edit", content: [{ type: "text", text: "Edited a.ts" }], details: { diff: "+1 SECRETLINE" }, isError: false, timestamp: 1 })] });
+	const page = await x.session.request("GET", ["history", "sess-1"], Q, {}, scope), entry = await x.session.request("GET", ["entry", "sess-1", "r1"], Q, {}, scope);
+	await x.session.watch("w", "sess-1", true, scope);
+	await x.wait(() => x.seen.some(([id, e]) => id === "w" && e === "history"));
+	for (const [what, sent] of [["history", page.body], ["entry", entry.body], ["watch", x.seen]] as const) {
+		const said = JSON.stringify(sent);
+		assert.deepEqual([said.includes("Edited a.ts"), said.includes("SECRETLINE"), said.includes('"edits"')], [true, false, false], what);
+	}
+});

@@ -1,9 +1,12 @@
 import type { Net } from "../src/contracts/snapshot.ts";
+import { listed } from "../src/lineforecast.ts";
+import { backShuts } from "./backstack.ts";
 import type { EntryView, HeavyJob, HolderView, LineView, LinesView, WaiterView } from "../src/lineview.ts";
+import { psheet, raise } from "./psheet.ts";
 import { h, type Kid } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { formatRoute } from "./router.ts";
-import { clock, type Fact, type HolderSay, sayHolder, sayPast, sayPause, sayRelated, sayWaiters, span, type WaiterSay } from "./rosterwords.ts";
+import { clock, type Fact, type HolderSay, sayHold, sayHolder, sayPast, sayPause, sayRelated, sayWaiters, span, type WaiterSay } from "./rosterwords.ts";
 import { m } from "./sentences.ts";
 import { unitsOf } from "./units.ts";
 
@@ -56,6 +59,7 @@ function askPause(line: string): Promise<{ why: string; minutes?: number } | und
 		d.addEventListener("close", () => (d.remove(), done(undefined)));
 		document.body.append(d);
 		d.showModal();
+		backShuts(d);
 		times.focus();
 	});
 }
@@ -75,7 +79,8 @@ export function mountRoster(io: RosterIo): Roster {
 			if (!want) return;
 			const a = await io.post(`line/${want.op}`, want.body).catch((): Answer => ({ ok: false, status: 0, body: {} }));
 			status.toggleAttribute("data-bad", !a.ok);
-			status.textContent = a.ok ? want.said : a.body.error === "changed" ? m.roster_changed() : a.body.error === "started" ? m.roster_started() : a.body.reason ?? m.no_answer();
+			const booked = a.body.booked as { what: string; at: number } | undefined; // a move does not put it behind (server/linepanel.ts)
+			status.textContent = a.ok ? (booked ? m.roster_did_move_booked({ what: booked.what, time: clock(booked.at, now()) }) : want.said) : a.body.error === "changed" ? m.roster_changed() : a.body.error === "started" ? m.roster_started() : a.body.reason ?? m.no_answer();
 		} finally {
 			busy = false;
 			draw(mark, line);
@@ -84,11 +89,12 @@ export function mountRoster(io: RosterIo): Roster {
 	const stop = (l: LineView, e: EntryView) => run(`stop ${e.id}`, l.line, async () => (await io.choose(e.kind === "join" ? m.roster_stop_ask_join({ what: e.what, line: l.line }) : m.roster_stop_ask_command({ what: e.what, line: l.line }), [{ label: m.roster_stop(), value: "stop", tone: "danger" }]))
 		? { op: "stop", body: { line: l.line, entry: e.id }, said: m.roster_did_stop({ what: e.what }) } : undefined);
 	const adjust = (l: LineView, i: number) => {
-		const ids = l.waiters.map((w) => w.entry.id), e = l.waiters[i]!.entry, line = l.line;
+		// A kept place is listed last and counts where it stood: beside it there is no one earlier or later to choose.
+		const { entry: e, kept } = l.waiters[i]!, ids = l.waiters.filter((w) => !w.kept).map((w) => w.entry.id), { line } = l;
 		return run(`adjust ${e.id}`, line, async () => {
 			const pick = await io.choose(m.roster_adjust_ask({ what: e.what, line }), [
-				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
-				...(i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
+				...(i > 0 ? [{ label: m.roster_first(), value: "first" as const, tone: "plain" as const }] : []), ...(!kept && i > 1 ? [{ label: m.roster_earlier(), value: "earlier" as const, tone: "plain" as const }] : []),
+				...(!kept && i < ids.length - 1 ? [{ label: m.roster_later(), value: "later" as const, tone: "plain" as const }] : []), { label: m.roster_drop(), value: "drop" as const, tone: "danger" as const },
 			]);
 			if (!pick) return undefined;
 			if (pick === "drop") return (await io.choose(m.roster_drop_ask({ what: e.what, line }), [{ label: m.roster_drop(), value: "drop", tone: "danger" }])) ? { op: "drop", body: { line, entry: e.id }, said: m.roster_did_drop({ what: e.what }) } : undefined;
@@ -112,8 +118,8 @@ export function mountRoster(io: RosterIo): Roster {
 		return d;
 	};
 	function section(all: LineView, find: (session: string) => Who | undefined, at: number) {
-		const left = all.waiters.filter((w) => w.parted), l = left.length ? { ...all, waiters: all.waiters.filter((w) => !w.parted) } : all; // one that left waits for nothing: it has no place, no count and no way to move it
-		const p = sayPause(l, at), turns = l.holders.map((x) => sayHolder(l, x, at)), waits = sayWaiters(l, at), related = sayRelated(l);
+		const left = all.waiters.filter((w) => w.parted), line = left.length ? { ...all, waiters: all.waiters.filter((w) => !w.parted) } : all, says = new Map(sayWaiters(line, at).map((s, i) => [line.waiters[i], s])), l = { ...line, waiters: listed(line.waiters) }; // one that left waits for nothing: it has no place, no count and no way to move it
+		const p = sayPause(l, at), turns = l.holders.map((x) => sayHolder(l, x, at)), waits = l.waiters.map((w) => says.get(w)!), related = sayRelated(l);
 		return h("section", { class: "ln", "data-line": l.line, "aria-label": l.line, ...(p ? { "data-paused": "" } : {}), ...(turns.some((t) => t.needs) ? { "data-needs": "" } : {}) },
 			h("header", { class: "ln-head" }, h("h3", null, l.line), h("p", { class: "ln-count" }, l.waiters.length ? h("span", null, m.roster_waiting({ count: l.waiters.length })) : null, l.width > 1 ? h("span", null, m.roster_at_once({ count: l.width })) : null),
 				p ? act(m.roster_resume(), m.roster_resume_label({ line: l.line }), `pause ${l.line}`, () => void resume(l), "ln-go") : act(m.roster_pause(), m.roster_pause_label({ line: l.line }), `pause ${l.line}`, () => void pause(l))),
@@ -126,9 +132,10 @@ export function mountRoster(io: RosterIo): Roster {
 		);
 	}
 	function heavy(v: NonNullable<LinesView["heavy"]>, find: (session: string) => Who | undefined, at: number) {
-		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text));
+		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text), j.asleep ? h("span", null, (j.asleep.lent ? m.roster_asleep_lent : m.roster_asleep)({ time: span(at - j.asleep.since) })) : null);
 		return h("section", { class: "ln ln-heavy", "aria-label": m.roster_heavy() },
-			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
+			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.filter((j) => !j.asleep?.lent).length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
+			...(v.holds ?? []).map((x) => h("p", { class: "ln-paused" }, h("b", null, sayHold(x, at)))),
 			h("p", { class: "ln-hint" }, m.roster_heavy_note()),
 			v.holders.length ? h("ul", null, ...v.holders.map((j) => job(j, m.roster_ran({ time: span(at - j.since) })))) : null,
 			v.waiters.length ? h("ol", { "aria-label": m.roster_wait_label({ line: m.roster_heavy() }) }, ...v.waiters.map((j) => job(j, m.roster_waited({ time: span(at - j.since) })))) : null);
@@ -142,8 +149,8 @@ export function mountRoster(io: RosterIo): Roster {
 		if (next !== sig) {
 			sig = next;
 			const held = document.activeElement as HTMLElement | null, inside = held && body.contains(held), its = held?.closest<HTMLElement>("[data-line]")?.dataset.line;
-			const find = (session: string) => who.get(session), empty = !v || (!v.lines.length && !v.heavy?.holders.length && !v.heavy?.waiters.length);
-			settle(body, h("div", { class: "ln-body" }, ...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length) ? [heavy(v.heavy, find, at)] : [])])));
+			const find = (session: string) => who.get(session), empty = !v || (!v.lines.length && !v.heavy?.holders.length && !v.heavy?.waiters.length && !v.heavy?.holds);
+			settle(body, h("div", { class: "ln-body" }, ...(empty ? [h("p", { class: "ln-empty" }, m.roster_empty())] : [...v.lines.map((l) => section(l, find, at)), ...(v.heavy && (v.heavy.holders.length || v.heavy.waiters.length || v.heavy.holds) ? [heavy(v.heavy, find, at)] : [])])));
 			if (inside && !focus && !body.contains(held)) [focus, line] = [held.dataset.mark, its];
 		}
 		if (!focus) return;
@@ -171,12 +178,14 @@ export function mountRosterSheet(io: RosterIo): RosterSheet {
 	dialog.addEventListener("click", (e) => { const at = e.target as Element | null; if (at === dialog || at?.closest?.("a[data-route]")) dialog.close(); });
 	dialog.addEventListener("close", () => { roster.show(false); if (opener?.isConnected && !opener.closest("[inert]")) opener.focus(); opener = undefined; }); // Safari does not focus a clicked button, so its own restore cannot be trusted
 	document.body.append(dialog);
+	psheet(dialog, { shut: () => dialog.close(), tab: "more" });
 	return {
 		open(from) {
 			roster.show(true);
 			if (dialog.open) return;
 			opener = from;
-			dialog.showModal();
+			raise(dialog);
+			backShuts(dialog);
 			close.focus();
 		},
 		net: roster.net,

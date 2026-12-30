@@ -19,8 +19,7 @@ export type SlotLog = (event: string, facts: Record<string, Fact>) => void;
 export type Pass = "evict" | "read" | "wake";
 
 export const hex = (bytes: number) => randomBytes(bytes).toString("hex");
-/** `1st`, `2nd`, `11th`: a waiter's place. */
-export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+export { ordinal } from "./activity/facts.ts";
 export const pidAlive = (pid: number) => {
 	try { return process.kill(pid, 0); }
 	catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }

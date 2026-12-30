@@ -36,12 +36,24 @@ export function waitFields(waitsOn: string[], reached?: Item['reached']) {
 	return { waitsOn, after: after.length ? after : undefined, links: links.length ? links : undefined };
 }
 
-/** As in work-store blocks(): a live source (including a reopened item) beats a saved observation. */
-export function waitStates(it: Item, resolve: Links): { link: string; state: LinkState }[] {
-	return itemWaits(it).map(link => ({ link, state: resolve(link) ?? it.reached?.[link]?.state ?? 'open' }));
+/** Keep the waiter's words in metadata, separate from typed links and the shared approval token. */
+export function manualWait(it: Pick<Item, 'task'>): boolean {
+	const on = it.task.metadata?.waitsOn;
+	return typeof on === 'string' && !!on.trim() && on.trim() !== 'timer';
 }
 
-/** Only typed ledger waits and valid deadlines belong to the store. Preserve prose and old unparseable metadata verbatim. */
+/** A blocker every work-store client understands without publishing the waiter's words. */
+export const APPROVAL = 'approval';
+export function sharedWaits(it: Item, links = itemWaits(it)) {
+	return it.state === 'open' && manualWait(it) && !links.includes(APPROVAL) ? [...links, APPROVAL] : links;
+}
+
+/** As in work-store blocks(): a live source (including a reopened item) beats a saved observation. */
+export function waitStates(it: Item, resolve: Links): { link: string; state: LinkState }[] {
+	return sharedWaits(it).map(link => ({ link, state: resolve(link) ?? it.reached?.[link]?.state ?? 'open' }));
+}
+
+/** Move typed links and deadlines out of the task; leave the original wording of other conditions intact. */
 export function taskWaits(task: PoolTask) {
 	const parsed = parseLinks(task.metadata?.waitsOn), until = untilOf(task.metadata?.until);
 	const waitsOn = parsed && parsed !== 'invalid' ? parsed.links : undefined;
@@ -52,7 +64,7 @@ export function taskWaits(task: PoolTask) {
 	return { task: { ...task, metadata }, waitsOn, until };
 }
 
-/** Claim moves use the ledger's string form. A free-text wait on the task stays the holder's own reminder. */
+/** Claim moves use the ledger's string form. A literal timer is not a link. */
 export function claimMetadata(it: Item) {
 	const links = itemWaits(it);
 	return { ...(links.length && { waitsOn: links.join(' ') }), ...(it.until !== undefined && { until: new Date(it.until).toISOString() }), ...it.task.metadata };
@@ -84,5 +96,10 @@ export function backTask(it: Item, copy?: Record<string, unknown>): PoolTask {
 /** A ledger tombstone clears wait marks. Keep the last mirror instead; dispatched tasks keep their original text. */
 export function returnedCopy(it: Item, copy: Record<string, unknown>): Item {
 	const { task, ...waits } = copyWaits(it, backTask(it, copy));
+	// A holder's own CI, monitor or other private wait does not belong to the next claimant.
+	if (manualWait({ task }) && !manualWait(it)) {
+		const { waitsOn: _on, ...metadata } = task.metadata!;
+		task.metadata = metadata;
+	}
 	return { ...it, ...(copy.status === 'deleted' ? {} : waits), ...(it.dispatch ? {} : { task }) };
 }

@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { execFileExe, execFileSyncExe } from "./exe.mjs";
+import { birthOf } from "./procs/birth.ts";
+import { type Began, sameBegan } from "./procs/proc.ts";
 import { POWERSHELL_FLAGS, PROGRESS_OFF, START_OF_PS } from "./server/acl.ts";
 import { powershellEnv, powershellPath, system32 } from "./winpath.ts";
 
@@ -158,3 +160,27 @@ export const startedOrWait = shared.startedOrWait;
 export const forgetStart = shared.forget;
 /** Starts reading this process's own start time in the background (Windows; `ps` is instant elsewhere), so the first record it writes already has it. */
 export const warmStart = () => void startedLater(process.pid, { hold: false });
+
+/** How a caller reads when a process started. A test that replaces `startOf` alone has made-up pids: no birth is read for those, so what /proc says of a real process with that number never mixes in. */
+export interface StartReads { startOf?: ((pid: number) => string | undefined) | undefined; birthOf?: ((pid: number) => string | undefined) | undefined }
+const none = () => undefined;
+/** The reader of births that goes with a reader of start times. */
+export const birthsFor = (d: StartReads): ((pid: number) => string | undefined) => d.birthOf ?? (d.startOf === undefined || d.startOf === startOf ? birthOf : none);
+/** What a record keeps of a process beside its pid: the start time text, and on Linux the birth. A field that cannot be told is left out. */
+export function beganOf(pid: number, d: StartReads = {}): { started?: string; birth?: string } {
+	const started = (d.startOf ?? startOf)(pid), birth = birthsFor(d)(pid);
+	return { ...(started ? { started } : {}), ...(birth ? { birth } : {}) };
+}
+/**
+ * Whether the process that has the record's pid now is the one the record names; undefined when that cannot be told (it is gone, `ps` failed, Windows has not read it yet, the record has neither). The birth
+ * decides where the record has one and /proc answers, and then no `ps` is started; a record of an older version, and any record off Linux, is compared by its start time text.
+ */
+export function sameNow(r: { pid: number } & Began, d: StartReads = {}): boolean | undefined {
+	const birth = r.birth ? birthsFor(d)(r.pid) : undefined;
+	return sameBegan(r, birth ? { birth } : r.started ? { started: (d.startOf ?? startOf)(r.pid) } : {});
+}
+/** `sameNow`, with a start time that is read without blocking. */
+export async function sameLater(r: { pid: number } & Began, d: Pick<StartReads, "birthOf"> & { startedLater?: ((pid: number) => Promise<string | undefined>) | undefined } = {}): Promise<boolean | undefined> {
+	const birth = r.birth ? (d.birthOf ?? (d.startedLater ? none : birthOf))(r.pid) : undefined;
+	return sameBegan(r, birth ? { birth } : r.started ? { started: await (d.startedLater ?? startedLater)(r.pid) } : {});
+}

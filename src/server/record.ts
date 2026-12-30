@@ -3,7 +3,7 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstat
 import { dirname, join, sep } from "node:path";
 import { herdrSocket } from "../endpoint.ts";
 import { alive as pidAlive } from "../remote.ts";
-import { startedOrWait, startOf } from "../startof.ts";
+import { birthsFor, sameNow, startedOrWait, type StartReads } from "../startof.ts";
 import { protectFolder, refuseLink, resetFileAcl, type RunNative } from "./winprep.ts";
 
 // What the sb server leaves on disk (docs/specs/2026-10-26-sb-backend.md, Process model and lifecycle): `server.json`, the record of the running server;
@@ -58,6 +58,8 @@ export interface IntercomScope { scope?: string; transport?: string; tcp?: strin
 export interface ServerRecord {
 	pid: number;
 	started?: string;
+	/** Linux: the start as /proc tells it (procs/birth.ts), which a correction of the wall clock does not move as it moves `started`. A record of 0.188.x has none. */
+	birth?: string;
 	version: string;
 	herdr: string;
 	mode: "detached" | "serve";
@@ -318,11 +320,10 @@ export function clearStopped(slot: Slot, keepGui = false): boolean {
 
 // --- server.lock ---
 
-export interface LockInfo { pid: number; started?: string; by: string; since: string }
-export interface LockDeps {
+export interface LockInfo { pid: number; started?: string; birth?: string; by: string; since: string }
+export interface LockDeps extends StartReads {
 	now?: () => number;
 	alive?: (pid: number) => boolean;
-	startOf?: (pid: number) => string | undefined;
 	/** This process's pid and start time, as the lock records them. */
 	self?: { pid: number; started: () => Promise<string | undefined> };
 	sleep?: (ms: number) => Promise<void>;
@@ -364,13 +365,8 @@ export class LockBusy extends Error {
 }
 export interface Lock { info: LockInfo; release(): void }
 
-/** Whether the process that took the lock still runs: its pid is alive and started when the lock says (a pid reused after a crash started later). When `ps` cannot say, the lock stands. */
-export function holderAlive(info: LockInfo, deps: Pick<LockDeps, "alive" | "startOf"> = {}): boolean {
-	if (!(deps.alive ?? pidAlive)(info.pid)) return false;
-	if (!info.started) return true;
-	const now = (deps.startOf ?? startOf)(info.pid);
-	return now === undefined || now === info.started;
-}
+/** Whether the process that took the lock still runs: its pid is alive and is not shown to be another process (`sameNow`; a pid reused after a crash). When that cannot be told, the lock stands. */
+export const holderAlive = (info: LockInfo, deps: Pick<LockDeps, "alive" | keyof StartReads> = {}): boolean => (deps.alive ?? pidAlive)(info.pid) && sameNow(info, deps) !== false;
 
 const SELF_START_GRACE_MS = 20_000;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -390,7 +386,7 @@ export async function takeLock(slot: Slot, by: string, deps: LockDeps = {}, wait
 	const startedSoon = Promise.resolve(self.started()).then((started) => ((settled = true), (known = started)), () => ((settled = true), undefined));
 	await undefined; // one turn of the microtask queue: an answer that is already in has been taken by then
 	const first = settled ? known : undefined;
-	const info: LockInfo = { pid: self.pid, ...(first ? { started: first } : {}), by, since: at(now()) };
+	const birth = birthsFor(deps)(self.pid), info: LockInfo = { pid: self.pid, ...(first ? { started: first } : {}), ...(birth ? { birth } : {}), by, since: at(now()) };
 	let body = JSON.stringify(info);
 	(deps.prepare ?? prepareSlot)(slot);
 	const temp = `${lock}.${self.pid}.${randomBytes(4).toString("hex")}.tmp`;

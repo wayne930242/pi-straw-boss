@@ -3,6 +3,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSyn
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { BACK_MS, LONGEST_WAIT_MS } from "../src/server/trainarchive.ts";
+import { birthOf } from "../src/procs/birth.ts";
+import { startOf } from "../src/startof.ts";
+import { startMs } from "../src/server/traingate.ts";
 import { trainSettled } from "../src/server/trainsettled.ts";
 import { archiveIndex, archivePath, indexPath, leavingDir, liveFolder, offMarker, readArchived, readTrain, restoreTrain } from "../src/train/archive.ts";
 import { type BoardRead, carsDir, readTrainboards, trainboardDir, writeBoard, writeEnd } from "../src/train/board.ts";
@@ -98,6 +101,19 @@ test("guard session: a train whose writer still runs stays, however long ago it 
 	assert.deepEqual(w.logs.map((l) => [l.event, l.facts.guard]), [["train-archive-held", "session"]]);
 	runs = false;
 	assert.equal(await w.look(), 1);
+});
+
+test("guard session, with the real look at the writer: a clock step after the last board write does not make a running session's train leave", { skip: process.platform === "linux" ? false : "the birth is read on Linux only" }, async () => {
+	const dir = newState(), pid = process.pid, wrote = { session: "s-train", pane: "p", pid, started: new Date(startMs(startOf(pid)!) - 30_000).toISOString() };
+	plantTrain(dir, A, [one], { writer: { ...wrote, birth: birthOf(pid)! }, updated: ago(5 * HOUR) });
+	plantCar(dir, one, { end: "landed" });
+	const w = archiver(dir, { alive: undefined });
+	assert.equal(await w.look(), 0);
+	assert.deepEqual([liveCodes(dir), w.logs.map((l) => l.facts.guard)], [[A], ["session"]]);
+	plantTrain(dir, B, [two], { writer: { ...wrote, birth: "another-boot:1" }, updated: ago(5 * HOUR) });
+	plantCar(dir, two, { end: "landed" });
+	assert.equal(await w.look(), 1, "a pid that another process has now holds nothing");
+	assert.deepEqual(liveCodes(dir), [A]);
 });
 
 test("guard stack: a base stays while an open train is stacked on it, or while a board or stack of the project does not read", async () => {

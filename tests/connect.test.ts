@@ -51,15 +51,15 @@ class Dialog extends Part {
 }
 
 /** The page: the overlay in `window`, an app element, and the handlers main.ts keeps on the window. */
-function page(preopen = true) {
-	const win = new Target(), dialog = new Dialog(), text = new Part(), retry = new Part(), shell = new Part(), dock = new Part(), app = new Part(), reached: string[] = [];
+function page(preopen = true, ade = false) {
+	const win = new Target(), dialog = new Dialog(), text = new Part(), retry = new Part(), more = new Part(), help = new Part(), shell = new Part(), dock = new Part(), app = new Part(), reached: string[] = [];
 	[text.parent, retry.parent, app.parent] = [dialog, dialog, shell];
 	dialog.open = preopen; // index.html ships it open (not yet modal) so that nothing can be tapped before the script runs
 	let retries = 0;
 	const doc = { activeElement: app, body: new Part() };
 	Object.assign(dialog, { ownerDocument: doc });
 	for (const element of [app, text, retry]) Object.assign(element, { focus() { doc.activeElement = element; } });
-	const status = mountConnect(() => retries++, { win, dialog, text, retry, guarded: [shell, dock] } as never);
+	const status = mountConnect(() => retries++, { win, dialog, text, retry, more, help, ade: () => ade, guarded: [shell, dock] } as never);
 	for (const type of ["click", "keydown", "pointerdown", "touchstart"]) win.addEventListener(type, () => reached.push(type));
 	/** One event from `target`: the window's capture phase, the target's own handlers, the overlay's bubble phase when inside it, then the window's bubble phase. */
 	const fire = (type: string, target: Part) => {
@@ -71,7 +71,7 @@ function page(preopen = true) {
 		if (!event.stopped) win.run(event, false);
 		return event;
 	};
-	return { win, dialog, doc, text, retry, shell, dock, app, reached, status, fire, retries: () => retries };
+	return { win, dialog, doc, text, retry, more, help, shell, dock, app, reached, status, fire, retries: () => retries };
 }
 const of = (state: Status["state"], attempt = 0): Status => ({ state, attempt });
 
@@ -263,4 +263,15 @@ test("the booted page takes the Reload link away: mountConnect removes it", () =
 	const win = new Target(), dialog = new Dialog(), text = new Part(), retry = new Part(), shell = new Part(), dock = new Part();
 	mountConnect(() => {}, { win, dialog, text, retry, guarded: [shell, dock], reload: { remove: () => removed++ } } as never);
 	assert.equal(removed, 1);
+});
+
+test("in ADE a stream that gave up says it plainly, that the agents go on, and what is left to try (frame 18); the other modes keep their one line", () => {
+	const p = page(true, true);
+	p.status(of("reconnecting", 1));
+	assert.deepEqual([p.text.textContent, p.more.hidden, p.help.hidden], [m.connect_reconnecting(), true, true]);
+	p.status(of("offline", 9));
+	assert.deepEqual([p.text.textContent, p.more.textContent, p.help.textContent, p.more.hidden, p.help.hidden, p.retry.hidden], [m.ade_offline(), m.ade_offline_more(), m.ade_offline_help(), false, false, false]);
+	const other = page();
+	other.status(of("offline", 9));
+	assert.deepEqual([other.text.textContent, other.more.hidden, other.help.hidden], [m.banner_offline({ tries: 8 }), true, true]);
 });

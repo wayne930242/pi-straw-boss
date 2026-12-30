@@ -37,6 +37,7 @@
 	--err: #ee6b76;
 	--err-soft: #f592a0;
 	--violet: #b994dc;
+	--waiting: #86b6c2; /* its violet and its working colour are nearly one */
 	--idle: #aaa4b8;
 	--unknown: #a29cb0;
 	--paper-hi: #f1e4bc;
@@ -511,5 +512,7 @@ html[data-view="raven"] :is(.board-pause, .board-row[data-stale] .board-state) {
 html[data-view="raven"] .board-ally { border-style: solid; background: color-mix(in srgb, var(--sunken) 60%, transparent); } html[data-view="raven"] :is(.board-ally-cap, .supply-fog) { display: inline; } html[data-view="raven"] .supply-fog { width: 44px; height: 30px; color: var(--dim); opacity: 0.8; }
 @media (max-width: 640px) { html[data-view="raven"] .supply-tray .supply-cells { display: grid; } html[data-view="raven"] :is(.supply-cell svg, .supply-slot .supply-icon) { height: 30px; } }
 @keyframes rk-grave-mist { from { opacity: 0.25; transform: translateY(2px) scaleX(0.9); } to { opacity: 0.7; transform: translateY(-3px) scaleX(1.05); } }
+/* ADE: the open row stands clear of a hovered one. */
+html[data-view="raven"][data-mode="ade"] { --ade-open: #2a2036; }
 }
 }

@@ -168,6 +168,14 @@ test("the head's conversation actions are one row: End and New while a conversat
 	globalThis.fetch = real;
 });
 
+test("F014: naming an occupied or vacant seat never hides a held or crashed head", () => {
+	for (const command of ["Sketches", null]) {
+		const line = headLine(head({ command, state: "held", service: svc({ state: "held", lastRun: { endedAt: new Date(NOW).toISOString(), outcome: "crashed" } }) }));
+		assert.match(line, /held.*last run crashed/);
+		assert.match(line, command ? /Sketches/ : /vacant/);
+	}
+});
+
 test("the header says Head tower with its state, or that the first message opens it; the title is the same in zh-TW", () => {
 	assert.equal(headLine(head({ state: "absent", service: undefined })), m.head_state_absent());
 	assert.equal(headLine(head({ state: "absent", service: undefined })), "not open");
@@ -177,13 +185,23 @@ test("the header says Head tower with its state, or that the first message opens
 	assert.equal(m.head_tower({}, zh), "主塔台");
 	const root = new El("div"), icon = new El("use"), title = new El("span"), small = new El("small"), line = new El("p"), absent = new El("p");
 	icon.className = "head-icon"; title.className = "head-title"; small.className = "head-kicker"; line.className = "head-line"; absent.className = "head-absent";
-	root.append(icon, title, small, line, absent);
+	const receipts = new El("p"); receipts.className = "command-receipts";
+	root.append(icon, title, small, line, absent, receipts);
 	small.dataset.m = "comms"; // the session template's kicker word, which retranslate() would write back on a view switch (RRB2-F001)
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", service: undefined }));
 	assert.equal(small.dataset.m, undefined, "the head's kicker stays empty under every view");
 	assert.deepEqual([title.textContent, small.textContent, absent.hidden, absent.textContent, icon.getAttribute("href")], ["Head tower", "", false, "The head tower opens with your first message", "#i-crown"]);
 	fillHeadTitle(root as unknown as HTMLElement, head({ state: "standing" }));
 	assert.equal(absent.hidden, true, "the line is for the head that is not open");
+	fillHeadTitle(root as unknown as HTMLElement, head({ state: "absent", command: "Sketches", commandReceipts: [{ name: "Sketches", at: NOW, received: true }, { name: "Print", at: NOW, received: false }] }));
+	assert.match(line.textContent, /Messages go to Sketches/);
+	assert.doesNotMatch(line.textContent, /received|unconfirmed/, "F005: neither receipt lives in the ellipsized title line");
+	assert.match(receipts.textContent, /delivery to Print unconfirmed.*Sketches received it/, "F013: an unconfirmed leg comes first");
+	fillHeadTitle(root as unknown as HTMLElement, head({ command: null }));
+	assert.equal(receipts.textContent, "");
+	assert.equal(absent.hidden, true);
+	assert.match(headLine(head({ command: "Sketches" }), zh), /指揮中心：Sketches/);
+	assert.match(headLine(head({ command: null }), zh), /目前沒人接手/);
 });
 
 test("the session view finds the head by its key as a tower of its own: a stand-in base that is not a base of the net, no Quit tower, and its buttons are api/head/…", () => {
@@ -233,6 +251,12 @@ test("the head's words are named for the head, its chapter divider speaks the pa
 	const unit = { name: "head tower", wakes: true, conversation: true, head: true } as Parameters<typeof placeholderOf>[0];
 	assert.equal(placeholderOf({ ...unit, conversation: false }), m.head_wakes(), "an absent or asleep head is woken");
 	assert.equal(placeholderOf(unit), m.head_continues(), "a live head continues the conversation, named for the head, never woken");
+	const { composerUnit } = await import("../gui/sessionfacts.ts");
+	const net = { bases: [], head: head({ command: "Sketches" }) } as unknown as Net;
+	const u = locate(net, "sb-head")!.u;
+	const { targetsOf } = await import("../gui/targets.ts");
+	assert.equal(targetsOf(net, [], "Head tower")[0]!.label, "Sketches", "F011: the target picker names the actual recipient");
+	assert.match(placeholderOf(composerUnit(u, { name: u.name, mk: u.mark, online: true, head: true })), /Sketches/, "F011: the box names the holder");
 	assert.match(m.head_continues({}, { locale: "zh-TW" }), /主塔台/);
 	assert.match(m.head_continues({}, { locale: "en" }), /head tower/);
 });

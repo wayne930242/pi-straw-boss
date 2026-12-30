@@ -14,7 +14,10 @@ El.prototype.addEventListener = function (this: InstanceType<typeof El>, type: s
 	all.set(this, by);
 	by.set(type, [...(by.get(type) ?? []), run as (e: object) => void]);
 };
-const fire = (el: InstanceType<typeof El>, type: string) => { for (const run of all.get(el)?.get(type) ?? []) run({}); };
+const fire = (el: InstanceType<typeof El>, type: string, extra: object = {}) => {
+	let stopped = false;
+	for (const run of all.get(el)?.get(type) ?? []) if (!stopped) run({ preventDefault() {}, stopImmediatePropagation: () => (stopped = true), ...extra });
+};
 Object.defineProperty(El.prototype, "children", { get(this: InstanceType<typeof El>) { return this.kids.map((k) => (typeof k === "string" ? k : Object.assign(k, { scrollIntoView() {} }))); } });
 const unit = { name: "kid", control: true, live: true, mark: "done" as const, online: true };
 const boxOf = (root: InstanceType<typeof El>) => Object.assign(root.find((el) => el.tag === "textarea")[0]!, { value: "" });
@@ -46,4 +49,54 @@ test("the menu shows for a match and hides again when the box no longer holds a 
 	box.value = "/review done";
 	fire(box, "input");
 	assert.equal(list.hidden, true, "hidden once it closes");
+});
+
+test("Enter on a name typed in full sends it at once; on a part of one it picks the entry", async () => {
+	const sent: unknown[] = [], post = (action: string, body: { text?: string }) => (action === "input" && sent.push(body.text), Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact", source: "builtin" }] } }));
+	const root = new El("div"), composer = mountComposer(root as never, "k3", post as never), box = boxOf(root), list = listOf(root);
+	composer.update(unit);
+	const type = async (text: string) => {
+		box.value = text;
+		fire(box, "input");
+		await new Promise((r) => setTimeout(r, 200));
+		assert.equal(list.hidden, false);
+	};
+	await type("/comp");
+	fire(box, "keydown", { key: "Enter" });
+	assert.deepEqual([box.value, sent], ["/compact ", []]);
+	await type("/compact");
+	fire(box, "keydown", { key: "Enter" });
+	assert.deepEqual([sent, list.hidden], [["/compact"], true]);
+});
+
+test("on a touch screen, where the composer's Enter adds a line, Enter on a name typed in full picks it; Alt+Enter sends", async () => {
+	const kept = globalThis.matchMedia, sent: unknown[] = [];
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	try {
+		const post = (action: string, body: { text?: string }) => (action === "input" && sent.push(body.text), Promise.resolve({ ok: true, status: 200, body: { commands: [{ name: "compact", source: "builtin" }] } }));
+		const root = new El("div"), composer = mountComposer(root as never, "k4", post as never), box = boxOf(root);
+		composer.update(unit);
+		for (const [altKey, holds, went] of [[false, "/compact ", []], [true, "/compact", ["/compact"]]] as const) {
+			let prevented = false;
+			box.value = "/compact";
+			fire(box, "input");
+			await new Promise((r) => setTimeout(r, 200));
+			fire(box, "keydown", { key: "Enter", altKey, preventDefault: () => (prevented = true) });
+			assert.deepEqual([prevented, box.value, sent], [true, holds, went]);
+		}
+	} finally {
+		Object.assign(globalThis, { matchMedia: kept });
+	}
+});
+
+test("the menu starts on the name typed in full, though a built-in that starts with it stands first", async () => {
+	const sent: unknown[] = [], commands = [{ name: "model", source: "builtin" }, { name: "mod", source: "prompt" }], post = (action: string, body: { text?: string }) => (action === "input" && sent.push(body.text), Promise.resolve({ ok: true, status: 200, body: { commands } }));
+	const root = new El("div"), composer = mountComposer(root as never, "k5", post as never), box = boxOf(root);
+	composer.update(unit);
+	box.value = "/mod";
+	fire(box, "input");
+	await new Promise((r) => setTimeout(r, 200));
+	assert.deepEqual(listOf(root).children.map((li) => li.getAttribute("aria-selected")), ["false", "true"]);
+	fire(box, "keydown", { key: "Enter" });
+	assert.deepEqual(sent, ["/mod"]);
 });

@@ -55,6 +55,7 @@
     <i class="deco" data-slot="hud" aria-hidden="true"></i>
     <!-- The modes (modeswitch.ts), on every route and in Zen, which hides the rest of this header around it. First, so no theme's fonts move it. -->
     <div class="mode-switch" id="mode-switch" role="group" aria-label="Mode" data-m-label="mode_label">
+      <button type="button" data-mode="ade" aria-pressed="false" aria-label="ADE: your agents side by side with one conversation" title="ADE: your agents side by side with one conversation" data-m-label="mode_ade_title" data-m-title="mode_ade_title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4.5v14H4zM10.5 5H20v14h-9.5z"/></svg><span data-m="mode_ade">ADE</span></button>
       <button type="button" data-mode="dashboard" aria-pressed="true" aria-label="Dashboard: the whole page" title="Dashboard: the whole page" data-m-label="mode_dashboard_title" data-m-title="mode_dashboard_title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg><span data-m="mode_dashboard">Dashboard</span></button>
       <button type="button" data-mode="zen" aria-pressed="false" aria-label="Zen: one waiting item at a time" title="Zen: one waiting item at a time" data-m-label="mode_zen_title" data-m-title="mode_zen_title"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zen"/></svg><span data-m="view_zen">Zen</span></button>
     </div>
@@ -131,12 +132,13 @@
         <section class="set-group" id="set-device" aria-labelledby="set-device-h">
           <h3 id="set-device-h" data-m="set_device">This device</h3>
           <p class="set-note" data-m="set_device_note">These stay on this device and this browser.</p>
-          <div class="view-pick" id="view-pick" role="group" aria-labelledby="view-label" data-m-title="view_title"><span id="view-label" data-m="view_label">View</span><div>
+          <div class="view-pick" id="view-pick" role="group" aria-labelledby="view-label" data-m-title="view_title"><span id="view-label" data-m="view_of_dashboard">Dashboard's view</span><div>
             <button class="pair-btn" type="button" data-choice="auto" aria-pressed="true" data-m="view_auto">Auto</button>
             <button class="pair-btn" type="button" data-choice="standard" aria-pressed="false" data-m="view_standard">Standard</button>
             <button class="pair-btn" type="button" data-choice="geek" aria-pressed="false" data-m="view_geek">Geek</button>
             <button class="pair-btn" type="button" data-choice="raven" aria-pressed="false" data-m="view_raven">Raven Keep</button>
             <button class="pair-btn" type="button" data-choice="storybook" aria-pressed="false" data-m="view_storybook">Storybook</button>
+            <button class="pair-btn" type="button" data-choice="quiet" aria-pressed="false" data-m="view_quiet">Quiet</button>
           </div></div>
           <div class="set-row"><span id="remind-label" data-m="remind">Remind</span><button class="pair-btn tog" id="remind" type="button" aria-pressed="true" aria-labelledby="remind-label"></button></div>
           <p class="set-note" id="remind-note" role="status"></p>
@@ -172,7 +174,7 @@
 <div class="dock" id="dock" aria-label="Alerts" data-m-label="alerts" role="region" inert></div>
 <!-- The Reload link is the way out of a page whose scripts never ran (a chunk that failed to load): CSS reveals it after 10 s, connect.ts removes it once the page has booted, and being a plain link to the same URL it needs no script and keeps the token path and query. Both languages, since no script has chosen one. -->
 <!-- The page has no live state yet (connect.ts): open from the first byte, with the app root above inert, until the stream's first snapshot; it comes back whenever the stream is lost. -->
-<dialog class="connect" id="connect" open aria-labelledby="connect-text" data-state="connecting"><div id="connect-stack"><div id="link-wait"></div><div class="connect-card"><i class="connect-ring" aria-hidden="true"></i><p id="connect-text" tabindex="-1" role="status" data-m="connect_connecting">Connecting…</p><p id="map-paused"></p><button class="pair-btn connect-retry" id="connect-retry" type="button" data-m="connect_retry" hidden>Try again</button><a class="pair-btn connect-reload" id="connect-reload" href="">Reload · 重新載入</a></div></div></dialog>
+<dialog class="connect" id="connect" open aria-labelledby="connect-text" data-state="connecting"><div id="connect-stack"><div id="link-wait"></div><div class="connect-card"><i class="connect-ring" aria-hidden="true"></i><p id="connect-text" tabindex="-1" role="status" data-m="connect_connecting">Connecting…</p><p id="map-paused"></p><p id="connect-more" hidden></p><button class="pair-btn connect-retry" id="connect-retry" type="button" data-m="connect_retry" hidden>Try again</button><p id="connect-help" hidden></p><a class="pair-btn connect-reload" id="connect-reload" href="">Reload · 重新載入</a></div></div></dialog>
 <!-- The return panel (autoback.ts): what auto mode left, when the boss is back. Opened by the page, from a chunk of its own. -->
 <dialog class="auto-back" id="auto-back" hidden></dialog>
 <script type="module" src="./main.ts"></script>

@@ -36,6 +36,7 @@ export interface YardStep {
 
 export interface YardTrainRow {
 	code: string;
+	acceptance?: import('./cars.ts').Acceptance;
 	app?: string;
 	/** `unreadable`: the board failed to read; `reason` says why and nothing else of the train is shown. */
 	state: "live" | "stale" | "ended" | "unreadable";

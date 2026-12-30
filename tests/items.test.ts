@@ -73,3 +73,21 @@ test("bash executions, displayed custom messages, compactions, branch summaries,
 	assert.deepEqual([k.kind, k.type, k.tokens, k.text], ["divider", "compaction", 90_000, "## Goal"]);
 	assert.deepEqual([(item({ type: "branch_summary", id: "bs", parentId: null, summary: "side quest" }) as Item).type, (item({ type: "model_change", id: "m", provider: "p", modelId: "x" }) as Item).text, (item({ type: "thinking_level_change", id: "t", thinkingLevel: "high" }) as Item).text, (item({ type: "session_info", id: "i", name: "Work" }) as Item).text], ["branch", "model p/x", "thinking high", "session named Work"]);
 });
+
+const edited = (diff: string | undefined, extra: object = {}) => message("r1", "a1", { role: "toolResult", toolCallId: "t1", toolName: "edit", content: [text("Edited a.ts")], isError: false, ...(diff === undefined ? {} : { details: { diff, patch: "@@", firstChangedLine: 1 } }), ...extra });
+test("an edit's result carries pi's own diff and its counts, cut at a line's end past 4 KB with the counts of the whole; the full entry has it all", () => {
+	const small = item(edited(" 1 a\n-2 b\n+2 c\n+3 d")) as Item;
+	assert.deepEqual([small.diff, small.edits, small.diffMore], [" 1 a\n-2 b\n+2 c\n+3 d", [2, 1], undefined]);
+	const long = Array.from({ length: 1000 }, (_, i) => `+${i + 1} line`).join("\n"), cut = item(edited(long)) as Item;
+	assert.deepEqual([cut.diff!.length <= 4096, long.startsWith(`${cut.diff}\n`), cut.edits, cut.diffMore], [true, true, [1000, 0], true]);
+	const full = item(edited(long), true) as Item;
+	assert.deepEqual([full.diff, full.edits, full.diffMore], [long, [1000, 0], undefined]);
+});
+
+test("an edit without a diff says so only when its details may have been left out; a failed edit and another tool have none", () => {
+	assert.deepEqual([(item(edited(undefined)) as Item).diffMore, (item(edited(undefined), true) as Item).diffMore], [true, undefined]);
+	for (const none of [edited("+1 a", { isError: true }), edited("+1 a", { toolName: "bash" })]) {
+		const r = item(none) as Item;
+		assert.deepEqual(["diff" in r, "edits" in r, "diffMore" in r], [false, false, false]);
+	}
+});

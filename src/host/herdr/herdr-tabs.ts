@@ -3,6 +3,7 @@ import {
 	DEFAULT_MIN_SPLIT_COLS,
 	parsePaneConfig,
 } from "@weihung1017/maestro/core/config/pane-config";
+import { where } from "../../where.ts";
 import { canSplitParent } from "./split-capacity.ts";
 import { placement, withPlacement } from "./placement-queue.ts";
 import { resolve, relative, isAbsolute, sep } from "node:path";
@@ -418,7 +419,7 @@ export async function createHerdrSurfaceSplit(
 ): Promise<string> {
 	const deadline = Deadline.after(HERDR_PLACEMENT_TIMEOUT_MS);
 	const paneId = await withPlacement(deadline, control?.signal, async () => {
-		const parentPaneId = process.env.HERDR_PANE_ID;
+		const parentPaneId = where(process.env).paneId;
 		if (!parentPaneId && direction === "down")
 			throw new Error("HERDR_PANE_ID not set");
 		if (

@@ -7,7 +7,8 @@ import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
 import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet, SLOW_TICK_MS } from "./procs.ts";
 import { slotUseWatch } from "./slotuse.ts";
-import { heavyDirOf, openTable } from "../heavyslots.ts";
+import { asleepTell, type AsleepDeps } from "./heavyasleep.ts";
+import { heavyDirOf, heavyLook, openTable } from "../heavyslots.ts";
 import { lockDirOf } from "./trainlock.ts";
 import type { Reply, Request } from "./socket.ts";
 import type { CostMeter } from "./costmeter.ts";
@@ -24,7 +25,7 @@ export function procsReply(reg: Procs | undefined, request: Request): Promise<Re
 	if (!reg) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "procs-hello":
-			return reg.hello({ pid: Number(request.pid), id: str(request.id, 64), started: str(request.started, 64), subagentId: str(request.subagentId), role: request.role === "train" ? "train" : undefined, sessionFile: str(request.sessionFile), pane: str(request.pane), terminal: str(request.terminal), cwd: str(request.cwd) }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
+			return reg.hello({ pid: Number(request.pid), id: str(request.id, 64), started: str(request.started, 64), birth: str(request.birth, 64), subagentId: str(request.subagentId), role: request.role === "train" ? "train" : undefined, sessionFile: str(request.sessionFile), pane: str(request.pane), terminal: str(request.terminal), cwd: str(request.cwd) }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
 		case "procs-beat":
 			return Promise.resolve({ ok: true, known: reg.beat(String(request.id)) });
 		case "procs-bye":
@@ -38,9 +39,9 @@ export function procsReply(reg: Procs | undefined, request: Request): Promise<Re
 		}
 		case "procs-reap-bounded": {
 			// A pane close's bounded checkout reap (procs.ts `reapCheckout`), which spares the caller it names. A command of its own: a server older than it answers `unknown command` and never runs the unbounded reap in its place (kit2-F003).
-			const checkout = str(request.checkout), caller = request.caller as { pid?: unknown; started?: unknown } | undefined, started = str(caller?.started, 64);
+			const checkout = str(request.checkout), caller = request.caller as { pid?: unknown; started?: unknown; birth?: unknown } | undefined, started = str(caller?.started, 64), birth = str(caller?.birth, 64);
 			if (!checkout || typeof caller?.pid !== "number" || !Number.isSafeInteger(caller.pid) || caller.pid <= 1 || !started || request.owner !== undefined) return Promise.resolve({ ok: false, error: "procs-reap-bounded needs a checkout and its caller { pid, started }" });
-			return reg.reapCheckout(checkout, { caller: { pid: caller.pid, started } }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
+			return reg.reapCheckout(checkout, { caller: { pid: caller.pid, started, ...(birth ? { birth } : {}) } }).then((r) => ({ ok: true, ...r }), (error: unknown) => (error instanceof ProcsRefusal ? { ok: false, error: error.message, refused: true } : refusal(error)));
 		}
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });
@@ -62,6 +63,8 @@ export interface StartProcs {
 	watch?: ProcsDeps["watch"];
 	/** The primary server's: it measures the heavy slots' use from the table of each tick too (slotuse.ts). */
 	primary?: boolean;
+	/** One message to a live session: a heavy slot's holder that sleeps is told so (heavyasleep.ts). */
+	heavyTell?: AsleepDeps;
 	/** The seams of a test (the process table, the kill sequence, the tick); the registry reads no table of this machine in a test run unless the test gives one. */
 	over?: Partial<ProcsDeps> & { tickMs?: number };
 	stops: (() => void)[];
@@ -79,11 +82,11 @@ export function startProcs(o: StartProcs): Procs {
 	const error = (e: unknown) => o.log("error", { code: "procs", text: phrase(e) });
 	const quiet: Partial<ProcsDeps> = inTestRun() && !o.over?.read ? { read: async () => [], startOf: () => undefined } : {};
 	const heavy = heavyDirOf(lockDirOf(o.stateDir)), slots = openTable({ dir: heavy, slots: () => ({ total: 0, inForce: 0, level: "green" }) });
-	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
+	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch, look: () => heavyLook(o.stateDir, o.now()), tell: o.heavyTell && asleepTell(o.heavyTell) });
 	const procs = createProcs({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], platform: o.platform, ...(process.getuid ? { ownUid: process.getuid() } : {}),
 		protect: (table) => protectedSet(table, { run: o.run, readProcesses: o.readProcesses, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),
-		panes: async () => (await herdrPanes(o.run)).map((p) => ({ pane_id: p.pane_id, ...(p.terminal_id ? { terminal_id: p.terminal_id } : {}), ...(p.cwd ? { cwd: p.cwd } : {}), ...(p.workspace_id ? { workspace_id: p.workspace_id } : {}) })),
+		panes: () => herdrPanes(o.run),
 		workspaces: async () => (await herdrWorkspaces(o.run)).flatMap((w) => (w.worktree?.is_linked_worktree && w.worktree.checkout_path ? [{ workspace_id: w.workspace_id, checkout_path: w.worktree.checkout_path }] : [])),
 		...(watch ? { watch } : {}), ...quiet, ...o.over,
 	});

@@ -262,6 +262,15 @@ Routine milestones and heads-ups go to the logbook without waking the tower. Rea
 - **`boss_broadcast`**: a message to a tab, a workspace, every tower, or every session.
 - Every such message opens with a header the code writes: who sent it, in what role, to whom, and whether a reply is expected. See [Talking between towers](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#talking-between-towers).
 
+## Two mains on the same work
+
+Straw Boss tells a main when it is about to do work that another has begun. It only tells: nothing is refused, and nobody has to answer.
+
+- **A task starts** while another live main on this computer has a task in progress on the same branch. A task on the same ticket counts too, once it has a branch or a running worker. The one starting gets a line naming that main and how to ask it.
+- **A main claims pool work that already has a branch.** It hears the branch, its last commit, where it is checked out, and who works there, so it can continue there and not start over.
+
+The full rules are in [Two mains on the same work](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#two-mains-on-the-same-work).
+
 ## What a tower knows
 
 - **The work board.** A main's line is its todo list and its name, kept in its capacity file; nobody writes it by hand (`board_set` went in 0.134.0, its snooze is `boss_snooze`). A tower calls `board_read` for one line per main, `level:"query"` with a name, topic, ticket or repository to narrow the list, and `level:"detail"` with `name` to open one row. Teammates see only an automatic entry's name and progress. The boss's head page draws an automatic entry's open todos as a plan: steps by dependency, each todo's state in words, its owner (a link to that agent's session, with Focus), and what it waits on and until when. Teammates never get the plan. See [The work board](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#the-work-board).

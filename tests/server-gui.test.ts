@@ -936,3 +936,17 @@ test("RVD27-F006: GUI commands wait for a rotation in flight: a gui and a gui-st
 	assert.equal(stopped?.ok, true);
 	assert.equal(shown?.token, rotated.token, "the ask saw the rotated listener, not one beside it");
 });
+
+test("a host whose start time text stepped with the clock hands its GUI over; one of another birth is sent nothing, and gui.json names this server's birth", async () => {
+	const h = await crashedHost({ pid: 4251 }), from = (birth: string) => ({ options: { startOf: (p: number) => (p === 4251 ? "T-stepped" : undefined), birthOf: (p: number) => (p === 4251 ? birth : `b:${p}`) } });
+	const plant = () => { h.plant("T-recorded"); writeRecordFile(h.dir, { ...JSON.parse(readFileSync(join(h.dir, "gui.json"), "utf8")), birth: "b:1" }); };
+	plant();
+	const reused = await host(from("b:9"));
+	assert.deepEqual(h.seen, [], "another process has the pid");
+	assert.equal(reused.gui().birth, `b:${reused.pid}`);
+	await reused.ask("restart", { reason: "test", by: "test" });
+	await reused.handle.done;
+	plant();
+	await host(from("b:1"));
+	assert.ok(h.seen.length > 0, "it is asked");
+});

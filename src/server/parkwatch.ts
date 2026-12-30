@@ -1,0 +1,203 @@
+import { execFileExe, resolveExe } from '../exe.mjs';
+import { type DeadRow, readLedger, ReviveBusy, sessionHeader, takeLock } from '../revive.ts';
+import { changePark, loadRecord, parkedRoles, recordPath } from '../roles.ts';
+import type { ReviveRequest } from '../opener.ts';
+import { openCommand, recovery } from '../away.ts';
+import { deliverPark } from '../parkdelivery.ts';
+import { confirmSend } from './confirmsend.ts';
+import type { IntercomLike } from './kit.ts';
+import type { CarFile } from '../train/cars.ts';
+import { BY_HAND, DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
+import { endText, type Fact, type TodoFate, parkResolver } from './waitresolve.ts';
+
+/** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
+export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
+	const target = (await client.listSessions()).find(s => s.id === to);
+	if (!target) throw new Error('The parked conversation disconnected before delivery');
+	return confirmSend(client, target, messageId, () => client.send(to, { messageId, text }));
+}
+
+
+export interface ParkingHost {
+	present?(): boolean;
+	red(): boolean;
+	/** Memory is critically short: nothing opens however late it is. */ critical?(): Promise<boolean>;
+	answered(workspace: string, session: string, since: number, card?: string): boolean | string;
+	/** Why these links or a wait with a teammate's device keep a session from being put away (claimops.ts). */ refuses?(session: string, links: readonly string[], since?: number): Promise<string | undefined>;
+	revive(workspace: string, request: ReviveRequest): Promise<unknown>;
+	deliver?(workspace: string, to: string, text: string, id: string): Promise<{ status: string; detail?: string }>;
+	cars?(): readonly CarFile[];
+	todoFate?: TodoFate;
+	run?(check: Check): Promise<{ code: number | string; output: string }>;
+}
+interface Dependencies {
+	stateDir: string;
+	now(): number;
+	recovering(): boolean;
+	notice(workspace: string, text: string, key: string): boolean;
+	parking?: ParkingHost;
+	head?(): string | undefined;
+}
+
+/** execFileExe owns the process group and a hard deadline. The watchdog also ends the group if the server itself dies. */
+const guarded = `
+"$3" -e 'setTimeout(() => process.kill(-Number(process.argv[1]), "SIGKILL"), 65000)' "$$" </dev/null >/dev/null 2>&1 &
+watchdog=$!
+"$1" -c "$2" </dev/null
+result=$?
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+exit "$result"`;
+async function run(check: Check) {
+	return new Promise<{ code: number | string; output: string }>(done => {
+		const child = execFileExe('sh', ['-c', guarded, 'park-check', resolveExe('sh'), check.command, process.execPath], { cwd: check.cwd, deadline: 60000, maxBuffer: 65536 }, (err, out, stderr) => {
+			const code = err ? err.code ?? 'timeout' : 0;
+			const output = `${out}\n${stderr}`.trim().replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(-1200);
+			done({ code, output });
+		});
+		// The shell may finish while a grandchild holds a pipe open. End its group on exit, not on close or the next timeout.
+		child?.once('exit', () => {
+			if (child.pid && process.platform !== 'win32') try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already empty */ }
+		});
+	});
+}
+const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p.failed!, openCommand(file))}`;
+
+/** What to do about an end, once for each kind: the look at waits says no more of it. */
+const ADVICE: Record<Exclude<Fact['state'], 'open'> | 'time', string> = {
+	landed: 'Clear that link from the todos that wait on it, and take those that then wait for nothing.',
+	dropped: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	returned: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	ambiguous: 'The todos that wait on it stay blocked until their link names one thing.',
+	time: 'A date is no answer: if a todo waits for anything besides it, look where that stands first; then go on or set a new wait.',
+};
+
+/** Two slots for the whole server. No backlog: choose the oldest due checks on each fresh look. */
+export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (cause: Error) => void) {
+	const running = new Map<string, Promise<void>>();
+	async function check(r: DeadRow) {
+		const { file, record, session } = r, since = record.ended!.at, dir = d.stateDir, now = d.now();
+		if (d.recovering()) return;
+		let release: () => void;
+		try { release = takeLock(dir, file, now); } catch (err) { if (err instanceof ReviveBusy) return; throw err; }
+		let ready = false;
+		try {
+			const current = putAway(loadRecord(recordPath(dir, file))), p = current?.park;
+			if (current?.ended.at !== since || !p?.check || p.session !== session || p.wake || p.failed || now < (p.next ?? 0)) return;
+			const check = p.check;
+			if (!changePark(dir, file, since, x => ({ ...x, next: now + check.minutes * 60000 }))) return;
+			const { code, output } = await (d.parking?.run ?? run)(check);
+			const errors = code === 0 || code === 75 ? 0 : (p.errors ?? 0) + 1;
+			const reason = code === 0 ? 'The check completed.' : errors >= 2 ? `The check failed twice (last: ${code}).` : undefined;
+			ready = !!changePark(dir, file, since, x => ({ ...x, output, errors, wake: x.wake ?? reason }))?.wake;
+		} finally { release(); }
+		if (ready) await wake(); // re-read the workspace and live sessions before opening anything
+	}
+	return {
+		start(due: DeadRow[]) {
+			for (const r of due.sort((a, b) => (a.record.park?.next ?? 0) - (b.record.park?.next ?? 0))) {
+				if (running.size >= 2) break;
+				if (running.has(r.session)) continue;
+				running.set(r.session, check(r).catch(error).finally(() => running.delete(r.session)));
+			}
+		},
+		async settled() { while (running.size) await Promise.all(running.values()); },
+	};
+}
+
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. What the boss pressed open himself waits for no turn and takes none (`Parked.pressed`). `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
+export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>, live: ReadonlySet<string> = new Set()) {
+	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.pressed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	let critical: Promise<boolean> | undefined;
+	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
+}
+/** One pass per absolute time, never replaying the checks a sleeping machine missed. */
+export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow[], served = true, room = redRoom(d)) {
+	const host = d.parking, dir = d.stateDir;
+	if (!host || d.recovering()) return;
+	let resolve: ReturnType<typeof parkResolver> | undefined;
+	for (const r of rows) {
+		const away = putAway(r.record);
+		if (r.waitingCore || !away) continue;
+		const { file, session } = r, { workspace } = away, since = away.ended.at;
+		const edit = (fn: (p: Parked) => Parked | undefined) => changePark(dir, file, since, fn);
+		const announce = (p: Parked) => {
+			const to = served ? workspace : d.head?.();
+			if (to && p.failed && !p.told && d.notice(to, failureLine(p, file), `park-failed:${session}:${since}`)) edit(x => x.failed === p.failed ? { ...x, told: true } : x);
+		};
+		const fail = (reason: string) => edit(p => {
+			const failures = (p.failures ?? 0) + 1;
+			return { ...p, failures, ...(failures >= 2 && { failed: reason.slice(0, 300) }) };
+		});
+		let p = away.park;
+		const unserved = `No tower serves workspace ${workspace}`;
+		if (served && (p.unservedAt !== undefined || p.failed === unserved)) {
+			const current = edit(x => ({ ...x, unservedAt: undefined, ...(x.failed === unserved && { failed: undefined, failures: 0, told: undefined }) }));
+			if (!current) continue;
+			p = current;
+		}
+		if (r.verdict.state === 'live') {
+			// A hand start may not be main. Only the original pane can still be draining its quit.
+			if (r.originalPane && !p.joined && r.record.at <= since) continue;
+			let release: () => void;
+			try { release = takeLock(dir, file, d.now()); } catch { continue; }
+			try {
+				if (!host.deliver) throw new Error('No tower can deliver the pending message');
+				await deliverPark(dir, r, (to, text, id) => host.deliver!(workspace, to, text, id), d.now);
+			} catch (err) {
+				const changed = fail((err as Error).message);
+				if (changed) announce(changed);
+			} finally { release(); }
+			continue;
+		}
+		if (!p.failed) {
+			try {
+				const header = sessionHeader(file);
+				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
+				const now = d.now();
+				let wake = p.wake, unmet = false;
+				const ends: string[] = [], advice = new Set<string>();
+				if (!wake && now >= p.until) { wake = 'The wake deadline arrived.'; ends.push('time'); advice.add(ADVICE.time); }
+				if (!wake && readLedger(dir, file, session).missed.some(m => m.at >= since)) wake = 'A message arrived.';
+				const answer = !wake && host.answered(workspace, session, since, p.boss?.card);
+				if (answer) wake = typeof answer === 'string' ? answer : 'A wait card was answered.';
+				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
+				if (!p.ends && !p.hand && p.links.length) { // whatever wakes it, its links that ended are part of the one wake
+					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
+					const over: string[] = [];
+					for (const link of p.links) {
+						const fact = await resolve(link);
+						if (fact.state === 'open') continue;
+						over.push(endText(link, fact)); ends.push(`${link} ${fact.state}`); advice.add(ADVICE[fact.state]);
+						if (fact.state !== 'landed') unmet = true;
+					}
+					const pressed = wake?.endsWith(BY_HAND), cause = pressed ? wake!.slice(0, -BY_HAND.length).trim() : wake; // his press stays the last word: it counts as his input (waitparking.ts `byHisHand`)
+					if (over.length) wake = [cause, over.join('; ') + (pressed ? '.' : ''), pressed && BY_HAND].filter(Boolean).join(' ');
+				}
+				if (!wake && p.check && now >= (p.next ?? 0)) due.push(r);
+				if (!wake) continue;
+				const why = { wake, ...(unmet && { unmet: true as const }), ...(ends.length && { ends, advice: [...advice].join(' ') }) }, asked = (x: Parked): Parked => (x.wake === p.wake ? { ...x, ...why } : x);
+				if (!served) {
+					// A service can disappear briefly while its tower registers again. Count elapsed time, not sweeps.
+					const failed = edit(x => ({ ...asked(x), unservedAt: x.unservedAt ?? now,
+						...(x.unservedAt !== undefined && now - x.unservedAt >= 60000 && { failed: unserved }) }));
+					if (failed) announce(failed);
+					continue;
+				}
+				const red = host.red(), wakeAt = p.wakeAt ?? (now >= p.until ? p.until : now), turn = red && (!!p.pressed || now - wakeAt >= ROOM_MS), critical = turn && await room.critical();
+				const waiting = edit(x => ({ ...asked(x), wakeAt: x.wakeAt ?? wakeAt, red: red && (critical || !p.pressed), critical: critical || undefined }));
+				if (!waiting || critical || red && !p.pressed && !(turn && room.next === session) || d.recovering()) continue;
+				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
+				edit(() => undefined);
+				continue;
+			} catch (err) {
+				if (err instanceof ReviveBusy) continue;
+				const changed = fail((err as Error).message);
+				if (!changed) continue;
+				p = changed;
+			}
+		}
+		announce(p);
+	}
+}

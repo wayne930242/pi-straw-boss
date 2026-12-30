@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { startOf } from "../startof.ts";
+import { birthsFor, startOf } from "../startof.ts";
 
 // The one place a test run is kept off the developer's machine: a run of the tests starts no sb server in a folder outside the run's own temp root. tests/setup.ts makes the root, points
 // HOME and the agent folder into it, and names it in SB_TEST_ROOT; the spawn that starts a detached server (client.ts `makeCtx`) asks here first and records the pid it got, so the
@@ -79,14 +79,14 @@ export function guardSpawn(spec: { cwd: string; env: NodeJS.ProcessEnv }, proc: 
 
 /**
  * Records the pid of a server a test run started, for the check at the end of the run that nothing it started remains. The file holds the pid of the process that started it and, on the next line,
- * the start time of the server (empty when it is not known yet): the check kills a pid only while it is still that process. `read` tells the start time (the process's own by default); it returns
+ * the start time of the server (empty when it is not known yet), then its birth on Linux (procs/birth.ts): the check kills a pid only while it is still that process. `read` tells the start time (the process's own by default); it returns
  * what was noted, undefined when nothing is known. A pid that is no process's (0: a start that failed) is never noted: reaping it would signal this process's own group.
  */
-export function noteStarted(pid: number | undefined, proc: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv, read: (pid: number) => string | undefined = startOf): string | undefined {
+export function noteStarted(pid: number | undefined, proc: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv, read: (pid: number) => string | undefined = startOf, births = birthsFor({ startOf: read })): string | undefined {
 	if (pid === undefined || pid <= 0 || !inTestRun(proc, argv) || !proc[TEST_ROOT]) return undefined;
 	const time = read(pid);
 	mkdirSync(join(proc[TEST_ROOT], PIDS_DIR), { recursive: true });
-	writeFileSync(join(proc[TEST_ROOT], PIDS_DIR, String(pid)), `${process.pid}\n${time ?? ""}\n`);
+	writeFileSync(join(proc[TEST_ROOT], PIDS_DIR, String(pid)), `${process.pid}\n${time ?? ""}\n${births(pid) ?? ""}\n`);
 	return time;
 }
 
@@ -105,7 +105,7 @@ export const guarded = <S extends { cwd: string; env: NodeJS.ProcessEnv }, L ext
 	const launched = base(spec);
 	let unchecked: number | undefined;
 	const note = (pid: number | undefined, told?: string) => {
-		const time = noteStarted(pid, proc, argv, (p) => told ?? read(p));
+		const time = noteStarted(pid, proc, argv, (p) => told ?? read(p), told === undefined ? birthsFor({ startOf: read }) : () => undefined);
 		unchecked = time === undefined ? pid : unchecked === pid ? undefined : unchecked;
 		void launched.exited.then(() => forgetStarted(pid, proc));
 	};
