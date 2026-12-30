@@ -289,6 +289,12 @@ export function createLinkWaits(d: WaitsDeps) {
 		const prefix = o.length >= 4 ? mains.filter((m) => fold(m.name).startsWith(o)) : [];
 		return prefix.length === 1 ? prefix[0] : undefined;
 	};
+	/** The workspace of the one main of this box that `owner` names and this device may reach (`report`); undefined for none, several, or one it may not. */
+	const ownerWorkspace = async (item: Pick<InboxItem, "team" | "from">, owner: string): Promise<string | undefined> => {
+		const net = await d.net(), candidates = d.workspaces().flatMap((ws) => waitMains(ws, net, d.deviceId()).map((m) => ({ ...m, ws }))), handle = boardHandle(owner), id = handle ? undefined : ownerOf(owner, candidates)?.id;
+		const [target, ...more] = candidates.filter((m) => (handle ? m.board === `b:${handle}` : m.id === id));
+		return target && !more.length && !target.worker && d.report?.(target.id, target.opener, item.team, item.from) ? target.ws : undefined;
+	};
 
 	// Keep retry queues at the arrival ledger. A retired tower has no sending identity.
 	const receipts = waitAcks({...d, async send(ws, req) {
@@ -829,6 +835,9 @@ export function createLinkWaits(d: WaitsDeps) {
 				// A note (0.93.0): a notice about a wait this computer sent that device is kept in that wait's workspace, for its raiser.
 				const on = wire.kind === "notice" && wire.re ? find((e) => e.dir === "out" && isOpen(e) && e.wait === wire.re && e.device === item.from && e.team === item.team && e.kind !== "approval") : undefined;
 				let at = on?.ws ?? ws, re = on?.w.n, noteOn: string | undefined, via = on && ws !== undefined && ws !== on.ws ? ws : undefined;
+				// On a box, a wait for one main it may reach goes to that main's workspace, wherever the message arrived and whether or not a tower serves the project; any other wait keeps the old way.
+				const ownerAt = wire.owner && !wire.re && d.unattended?.() ? await ownerWorkspace(item, wire.owner) : undefined, plainWait = !wire.kind;
+				if (plainWait && ownerAt !== undefined) at = ownerAt;
 				if (at === undefined) return false;
 				// T5R-F002: a note whose wait's workspace has neither its raiser nor a standing main live goes to a standing main of the workspace the message arrived in, as a note that names no wait would; with none there either, the tower.
 				if (on && ws !== undefined && ws !== on.ws) {
@@ -846,16 +855,11 @@ export function createLinkWaits(d: WaitsDeps) {
 				const kind: WaitKind = wire.kind === "question" ? "question" : wire.kind === "notice" ? "notice" : wire.kind === "approval" ? "approval" : "wait", ask = kind !== "notice" && kind !== "approval" ? item.awaitsReply : undefined;
 				const named = wire.owner && (wire.kind === 'notice' || wire.kind === 'question') && !wire.re && d.unattended?.();
 				if (named) {
-					const net = await d.net(), candidates = d.workspaces().flatMap(ws => waitMains(ws, net, d.deviceId()).map(m => ({...m, ws})));
-					const handle = boardHandle(wire.owner);
-					const id = handle ? undefined : ownerOf(wire.owner, candidates)?.id;
-					const matches = candidates.filter(m => handle ? m.board === `b:${handle}` : m.id === id);
-					const target = matches.length === 1 ? matches[0] : undefined;
-					if (!target || target.worker || !d.report?.(target.id, target.opener, item.team, item.from)) {
+					if (ownerAt === undefined) {
 						const sent = await receipts.send(at,item.team,item.from,{id:wire.id,state:'declined',owner:'',what:wire.what,handle:''},'No eligible box main took this message. Check the name and delegate.');
 						return sent ? true : 'held';
 					}
-					at = target.ws;
+					at = ownerAt;
 				}
 				const admitted = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" && !named ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(on ? { noteSlot: wire.re } : {}), ...(via ? { via } : {}) });
 				if ("id" in admitted) return true;
