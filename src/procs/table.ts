@@ -30,7 +30,7 @@ export function parsePs(text: string): Proc[] {
 		const m = ROW.exec(line);
 		const cpu = m ? cpuSeconds(m[8]!) : undefined;
 		if (!m || cpu === undefined) continue;
-		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[7]!, cpu, ...(m[6] ? { rssKb: Number(m[6]) } : {}), comm: m[9]!, zombie: m[5]!.startsWith("Z"), ...(m[5]!.includes("s") ? { session: true as const } : {}) });
+		table.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), started: m[7]!, cpu, ...(m[6] ? { rssKb: Number(m[6]) } : {}), comm: m[9]!, zombie: m[5]!.startsWith("Z"), ...(/^[RUD]/.test(m[5]!) ? { running: true as const } : {}), ...(m[5]!.includes("s") ? { session: true as const } : {}) });
 	}
 	return table;
 }

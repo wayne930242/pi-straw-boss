@@ -5,7 +5,7 @@ import { checkFlights } from "./heavy/attempts.ts";
 import { allPassed } from "./heavy/passed.ts";
 import { idsOf, refusalText } from "./heavyhold.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
-import { full, type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
+import { full, type HeavyConfig, heavyDirOf, heavyLog, type HeavyLog, type HeavyRequest, type Held, hearersOf, openTable, ordinal, readHeavyConfig, stateReadings, type Table, type Waiting } from "./heavyslots.ts";
 import { readJobThreads } from "./host/jobenv.ts";
 import { isTier } from "./priority.ts";
 import { lockDirOf } from "./server/trainlock.ts";
@@ -79,7 +79,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		let session = d.env.PI_SUBAGENT_ID || "session";
 		try { session = (!d.env.PI_SUBAGENT_ID && d.env.PI_INTERCOM_SESSION_ID) || ctx.sessionManager?.getSessionId() || session; } catch { /* a replaced session */ }
 		const bypass = d.bossTurn() ? "boss" : d.tower() ? "tower" : undefined, name = d.env.PI_SUBAGENT_NAME || pi.getSessionName?.() || session.slice(0, 8);
-		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: inTurn(d.stateDir, [session, d.env.PI_SUBAGENT_PARENT_SESSION], d.env, now) ? "urgent" : isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), ...(bypass ? { bypass } : {}) };
+		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: inTurn(d.stateDir, [session, d.env.PI_SUBAGENT_PARENT_SESSION], d.env, now) ? "urgent" : isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), hears: hearersOf(session, d.env), ...(bypass ? { bypass } : {}) };
 	};
 
 	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.

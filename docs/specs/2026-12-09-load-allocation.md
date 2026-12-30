@@ -115,6 +115,24 @@ Awake time, not wall time: on 12-09 every hold that spanned the sleep would have
 
 Today every holder counts 1. Proposed ([Q5](#open-questions-for-the-boss)): a holder counts `weight = clamp(1, max(ceil(cores used / T), ceil(peak RSS / 12 GiB)), slots in force)`, where cores used is its CPU over the last minute. The waiters' free count becomes `slots in force − Σ weight`. Weight only delays new starts; it never takes a slot back. A usage file over 2 minutes old, or a holder not yet measured, weighs 1. With caps by level (§1) most holders weigh 1; the weight catches the runs a cap cannot reach (a Playwright script, a `next dev` inside an e2e run, a container build).
 
+### A holder that sleeps
+
+Amended 2026-12-30. That day a hung `node --test` (3 s of CPU in 15 minutes) held the only slot in force at red while seven waited; `heavy list` showed its 0.0 cores, and nothing acted on them.
+
+A holder sleeps once its whole tree has stayed under 0.05 cores for 10 awake minutes. While it sleeps it counts as no holder, so the free count becomes `slots in force − holders + sleepers`. That gives the rules without a record of who borrowed from whom:
+
+- One sleeper lets one waiter in, since that waiter counts as a holder at once.
+- A sleeper that works again counts again. The count is then over by at most the lent slots, and nobody is let in until it is back in bounds. Nothing is taken back and nothing is ended.
+- A wait for the network or another computer is a sleep too: it needs no slot.
+
+**What is not a sleep.** CPU per tree is a lower bound (see [Risks](#risks)), so four things that look like one end it: a program that came since the last look and is running, which may be one of many that live for less than a tick; a process that waits for a CPU, the disk or memory at two looks in a row, which the machine starves; a program whose work runs in a process outside the tree, as a `docker build` does in the engine's virtual machine (`src/heavy/outside.ts`, the one list; a new entry of the heavy table is looked at there too); and a tree with no process in it. A `bash` holder's tree now starts at the call's own shell, once one process below it shows its id, so an Apple program at work beside an idle node counts. A usage file that is missing, over 2 minutes old or unreadable names no sleeper. The server writes the file at the tick where a sleep begins or ends, not only once a minute.
+
+**Who hears of it.** The holder's session and the main at the top of its launches, once in a hold, while somebody waits. The word has the label, the entry of the heavy table that matched and the programs' file names, and no command line: a secret can stand in one in too many forms to take out. For the same reason a label holds only words of the table and a script's name. The slot's file names them (`hears`), and the usage file keeps who was told, so a restart repeats nothing.
+
+**Train gates: told, not lent.** A gate's slot also keeps other heavy gates out. The load gate spec (§4.5) lets a project drop a machine-wide lock it kept only to run one heavy gate at a time, because "the slots now do that job", and [Q2](#open-questions-for-the-boss) was approved on the ground that "at red only one heavy command runs anyway". If a second gate were let in beside a sleeping one, two of the largest suites would run at once as soon as the first went on. So a gate marks its slot (`gate`), and it stays taken. A gate may still be the waiter that is let in beside another holder: that puts no two gates on one slot.
+
+**A turn's program on an idle slot.** `turn run` already lets the program of a turn run on the slot of a command that waits for the same line, since the two would otherwise wait for each other. That program holds no slot of its own, so the table did not show it. It now notes itself in `locks/heavy/lent/<holder>.json` while it runs, and a slot has one borrower: that program, or the next waiter.
+
 ## 3. The light lane
 
 ### What enters it
@@ -225,7 +243,7 @@ New `server.log` lines: `device-slept`, `heavy-measured`, `heavy-cap-kept`, `lig
 - **A cap the runner ignores.** A project config that sets its count in a way no variable reaches (Playwright behind a script) keeps its own count. The 1 h report and the weight show it; the remedy is a line in that project's config.
 - **Shape learning can be gamed** by running a command once small and then large. Demotion follows the first large run, and the lane is capped at 2 workers, so a large run in the lane costs one run's overshoot.
 - **CPU per tree is a lower bound.** Short-lived workers that exit between ticks take their CPU with them. Weight uses peak memory too, which `ps` sees while they live.
-- **Environment markers on macOS.** Apple's own shells show none. A bash holder whose runner is an Apple binary (`make` from the Command Line Tools) is seen only through its children. Such a tree is undercounted, never overcounted.
+- **Environment markers on macOS.** Apple's own shells show none. A bash holder whose runner is an Apple binary (`make` from the Command Line Tools) is seen only through its children (since 2026-12-30 one process that shows the id brings in the whole call). Such a tree is undercounted, never overcounted.
 - **The wake rule delays starts by 60 s after any long stall**, sleep or not. That is the point: a process that stood still cannot trust what it read.
 
 ## Open questions for the boss

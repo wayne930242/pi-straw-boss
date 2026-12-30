@@ -132,9 +132,9 @@ export function mountRoster(io: RosterIo): Roster {
 		);
 	}
 	function heavy(v: NonNullable<LinesView["heavy"]>, find: (session: string) => Who | undefined, at: number) {
-		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text));
+		const job = (j: HeavyJob, text: string) => h("li", null, h("b", null, j.label), whose(`open heavy ${j.id}`, find(j.session), j.name), h("span", null, text), j.asleep ? h("span", null, (j.asleep.lent ? m.roster_asleep_lent : m.roster_asleep)({ time: span(at - j.asleep.since) })) : null);
 		return h("section", { class: "ln ln-heavy", "aria-label": m.roster_heavy() },
-			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
+			h("header", { class: "ln-head" }, h("h3", null, m.roster_heavy()), h("p", { class: "ln-count" }, h("span", null, m.roster_slots({ used: v.holders.filter((j) => !j.asleep?.lent).length, total: v.inForce })), v.waiters.length ? h("span", null, m.roster_waiting({ count: v.waiters.length })) : null)),
 			...(v.holds ?? []).map((x) => h("p", { class: "ln-paused" }, h("b", null, sayHold(x, at)))),
 			h("p", { class: "ln-hint" }, m.roster_heavy_note()),
 			v.holders.length ? h("ul", null, ...v.holders.map((j) => job(j, m.roster_ran({ time: span(at - j.since) })))) : null,

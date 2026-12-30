@@ -6,7 +6,7 @@ import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
 import { passed } from "../heavy/passed.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
 import { heldBy, idsOf, waitsText } from "../heavyhold.ts";
-import { full, heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, type HeavyRequest, type Holder, JITTER_MS, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, type SlotWho, stateReadings, type Table } from "../heavyslots.ts";
+import { full, heavyDirOf, heavyLines, heavyLog, type HeavyLog, type Held, hearersOf, type HeavyRequest, type Holder, JITTER_MS, type Loan, type Look, openTable, ordinal, POLL_MS, readHeavyConfig, type SlotWho, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
@@ -36,7 +36,7 @@ const realSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, m
 const usage = (io: HeavyIo, why?: string) => (io.err(`${why ? `${why}\n` : ""}${USAGE}\n`), 2);
 
 function listText(l: Look, now: number, use: ReturnType<typeof readSlotUse>): string {
-	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000)), used = (id: string) => ((u) => (u ? [useText(u), `peak ${megabytes(u.peakRssMb)}, ${u.peakProcs} procs`, `cpu ${Math.round(u.cpuS)} s`] : []))(use?.get(id));
+	const min = (at: number) => Math.max(0, Math.floor((now - at) / 60_000)), used = (id: string) => ((u) => (u ? [useText(u, now), `peak ${megabytes(u.peakRssMb)}, ${u.peakProcs} procs`, `cpu ${Math.round(u.cpuS)} s`] : []))(use?.get(id));
 	return [
 		...heavyLines(l, now, use), ...(l.holders.length || l.waiters.length ? [] : [`heavy 0/${l.count.inForce}: nothing held or waiting`]), `slots ${l.count.inForce} of ${l.count.total} in force (${l.count.level})`,
 		...l.holders.map((h) => `held ${h.k}: ${h.label} (${[h.name, h.tier, h.class, ...(h.bypass ? [`bypass ${h.bypass}`] : []), `pid ${h.pid}`, `${Math.floor(heldDuration(now - Date.parse(h.since), use?.get(h.id)?.awakeMs) / 60_000)} min`, ...used(h.id)].filter(Boolean).join(", ")}): ${h.head}`),
@@ -103,23 +103,24 @@ export const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@
 /** What a hold is asked for a program: the text it runs, the words as they were `typed`, and every id of its session. */
 export const heldFor = (program: readonly string[], env: NodeJS.ProcessEnv, session: string, typed: readonly string[] = program) => ({ command: program[1] === "-c" ? program[2] ?? "" : quoted(program), typed: typed.join(" "), ids: idsOf(env, session) });
 
-export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** A held slot whose command is idle until this program ended (turncli.ts): the program runs on it when none is free. */ lend?(holders: readonly Holder[]): { k: number; id?: string } | undefined }
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** The session's intercom id, where that is another one. */ to?: string; /** A held slot whose command is idle until this program ended (turncli.ts), of those that are lent to nobody: the program runs on it when none is free. */ lend?(holders: readonly Holder[]): Holder | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
-export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: { k: number; id?: string } | undefined; caps?: Caps | undefined } | "stopped"> {
+export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: Loan | undefined; caps?: Caps | undefined } | "stopped"> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
-	let held: Held | undefined, lent: { k: number; id?: string } | undefined, level: Held["level"], caps: Caps | undefined, { matched } = ask;
+	let held: Held | undefined, lent: Loan | undefined, level: Held["level"], caps: Caps | undefined, { matched } = ask;
 	try {
 		const t = tableOf(io);
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
 			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, hears: hearersOf(ask.to ?? session, io.env), ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity, said = ""; ;) {
 					const a = ticket.try(), by = a.held || a.off ? undefined : a.holds;
 					if (a.held || a.off) { held = a.held; level = held?.level; break; } // turned off meanwhile: it runs with no slot (review F003)
-					if (!by && (lent = ask.lend?.(a.holders))) { level = a.count.level; break; }
+					const idle = by ? undefined : ask.lend?.(a.holders.filter((h) => !a.lent.has(h.id)));
+					if (idle && (lent = t.borrow(idle))) { level = a.count.level; break; }
 					const ids = by?.map((h) => h.id).join() ?? "";
 					if (ids !== said && (said = ids)) (told = -Infinity, io.out(`sb: ${waitsText(by!, idsOf(io.env, session), cliCommand(), now())}\n`));
 					if (now() - told >= BEAT_MS) (told = now(), io.out(`${JSON.stringify({ progress: { message: by ? `waiting: ${by.map((h) => heldBy(h, now())).join(", ")}: ${by[0]!.why}` : `waiting for a heavy slot: ${ordinal(a.place)} of ${a.waiting}${matched ? ` · matched: ${matched.slice(0, 100)}` : ""}` } })}\n`));

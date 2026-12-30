@@ -159,3 +159,15 @@ test("capacity.heavy add and skip extend or trim the table per machine; a regex 
 	assert.equal(classOf("ls", { add: ["("], skip: ["["] }), undefined);
 	assert.equal(classOf("npm test", { add: ["("], skip: ["["] }), "test");
 });
+
+test("the name of a heavy command, which goes into labels and notices, holds no value of an option", () => {
+	const names: Record<string, string> = {
+		"gradle --password hunter2 test": "gradle test", "gradle -P token=hunter2 :app:check": "gradle check", "./gradlew -u hunter2 assemble": "gradle build",
+		"mvn --token testhunter2 verify": "mvn verify", "mvn -Dx=1 clean install": "mvn package",
+		"pnpm --token testhunter2 build": "pnpm test", "npm run --token testhunter2 build": "npm run test", "yarn test:unit": "yarn test:unit", "npm run -w web test:unit": "npm run test:unit", "pnpm --filter=web build:web": "pnpm build:web", "pnpm -r build:web": "pnpm build:web",
+		"playwright hunter2 test": "playwright", "playwright screenshot a b": "playwright screenshot",
+	};
+	for (const [cmd, want] of Object.entries(names)) assert.equal(heavyOf(cmd)?.program, want, cmd);
+	assert.equal(heavyOf("npx --token hunter2 suite.sh", { add: ["suite\\.sh"] })?.program, "command", "a rule of config.json: a word it does not name may be a value");
+	assert.equal(heavyOf("./suite.sh --token hunter2", { add: ["suite\\.sh"] })?.program, "suite.sh");
+});

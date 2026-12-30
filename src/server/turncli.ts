@@ -364,6 +364,7 @@ async function inTurn(turn: Turn | undefined, { line, program, typed, req }: Ask
 	} finally {
 		quit.done();
 		held?.release();
+		lent?.release();
 	}
 }
 const endOf = (code: number): End => (code === 0 ? "done" : "failed");
@@ -373,8 +374,8 @@ const endOf = (code: number): End => (code === 0 ? "done" : "failed");
 async function slotFor({ program, typed, line, req }: Asked, io: TurnIo, stop: Stop) {
 	const found = heavyIn(program, io);
 	if (!found) return {};
-	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).find((s) => s && holders.some((h) => h.k === s.k && h.id === s.id)); } catch { return undefined; } };
-	return takeSlot(program, { typed, class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
+	const waits = lineOf(io.stateDir, line, io.env, io.now), lend = (holders: readonly SlotHolder[]) => { try { return waits.look().waiters.map((w) => (w.kept ? undefined : w.entry.slot)).flatMap((s) => holders.find((h) => h.k === s?.k && h.id === s?.id) ?? [])[0]; } catch { return undefined; } };
+	return takeSlot(program, { typed, class: found.class, tier: "urgent" /* the whole line waits for it (heavyguard.ts `inTurn`) */, session: req.session, ...(req.to !== undefined ? { to: req.to } : {}), name: req.name ?? "", label: `${basename(io.cwd ?? process.cwd())} ${found.program}`.trim(), ...(req.boss ? { bypass: "boss" as const } : {}), lend }, { ...io, out: io.err }, stop);
 }
 
 function list(argv: readonly string[], io: TurnIo, open: (name: string) => Line, now: number): number {

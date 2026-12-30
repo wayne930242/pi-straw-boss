@@ -2036,6 +2036,8 @@
 	"roster_held": "等吃重工作恢復才開始",
 	"roster_slots": "{total} 個名額用了 {used} 個",
 	"roster_waited": "等了 {time}",
+	"roster_asleep": "已經 {time}沒有動靜",
+	"roster_asleep_lent": "已經 {time}沒有動靜，名額先讓給下一個",
 	"roster_under_min": "不到 1 分鐘",
 	"roster_min": "{n} 分鐘",
 	"roster_hour": "{n} 小時",

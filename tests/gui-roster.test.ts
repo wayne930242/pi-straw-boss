@@ -68,6 +68,14 @@ test("a hold on heavy work is one line above the heavy jobs: whose, what, why an
 	assert.doesNotMatch(first.textContent, /輪到/);
 });
 
+test("a heavy job that sleeps says for how long, and that its place is lent: it takes none then", () => {
+	const busy = demoLines("busy", NOW), [first, ...rest] = busy.heavy!.holders, seen = (lent: boolean) => desk({ ...busy, heavy: { ...busy.heavy!, holders: [{ ...first!, asleep: { since: NOW - 14 * MIN, lent } }, ...rest] } }).has("ln-heavy")[0]!.textContent;
+	assert.match(seen(true), /3 個名額用了 1 個.*已經 14 分鐘沒有動靜，名額先讓給下一個/);
+	assert.match(seen(false), /3 個名額用了 2 個.*已經 14 分鐘沒有動靜(?!，)/);
+	locale = "en";
+	assert.match(seen(true), /asleep for 14 min, its place is lent/);
+});
+
 test("one line when nothing is held and nobody waits; a server with no lines says the same", () => {
 	assert.deepEqual(desk(demoLines("empty", NOW)).el.find((x) => x.classes.has("ln-body"))[0]!.textContent, "目前沒有人在用共用資源，也沒有人在等。");
 	assert.deepEqual(desk(undefined).text("ln-empty").length, 1);

@@ -11,10 +11,10 @@ import { departedApp } from "../train/departure.ts";
 import { type Json, isObject, validateStep } from "../train/spec.ts";
 import { loadLimit, stepWaits, type FactStep, type TrainFacts, type Wait, waitMessage } from "../train/waits.ts";
 import { holderAlive, holderOf, lockDirOf, takeLock, type Taken } from "./trainlock.ts";
-import { heavyOf } from "../heavy.ts";
+import { heavyOf, matched } from "../heavy.ts";
 import { capLine, capsOf } from "../heavycaps.ts";
 import { holdText, idsOf } from "../heavyhold.ts";
-import { type Attempt, heavyDirOf, heavyLog, type Held, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
+import { type Attempt, hearersOf, heavyDirOf, heavyLog, type Held, JITTER_MS, openTable, ordinal, POLL_MS, readHeavyConfig, stateReadings, type Table } from "../heavyslots.ts";
 import { readJobThreads } from "../host/jobenv.ts";
 
 // The train gate wrapper (docs/specs/2026-11-07-train-workers.md §8): `cli.mjs train gate --spec <file>` is the process a train's `MonitorCreate` runs for a `run` step. It reads the step's frozen spec, waits while a load, lock, lane or target
@@ -420,7 +420,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 				const heavy = unread ? undefined : heavyOf(run, readHeavyConfig(stateDir).rules);
 				if (!heavy || !(table ??= d.heavy?.(stateDir, dir)) || table.count().total <= 0) return undefined;
 				const name = `train ${String(sb.app)} #${id}`;
-				return { table, req: { threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, tier: "high" as const, head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid, command: run, ids: idsOf(d.env, code), ...(queuedAt !== undefined ? { queuedAt } : {}) } };
+				return { table, req: { threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, matched: matched(heavy), tier: "high" as const, head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid, gate: true as const, hears: hearersOf(d.env.PI_INTERCOM_SESSION_ID || d.env.PI_SESSION_ID, d.env), command: run, ids: idsOf(d.env, code), ...(queuedAt !== undefined ? { queuedAt } : {}) } };
 			} catch { return undefined; }
 		};
 		const held = (a = asks()) => { try { return Boolean(a?.table.heldBy(a.req).length); } catch { return false; } };

@@ -46,18 +46,23 @@ export function heavySlots(cap: { heavySlots?: unknown }, cores: number, memGiB:
 }
 
 const found = (cls: HeavyClass, program: string): Heavy => ({ class: cls, program });
+/** Options of the package managers that take no value. */
+const BARE = new Set(["--", "-s", "--silent", "-q", "--quiet", "-r", "--recursive", "--if-present", "--ws", "--workspaces"]);
+/** `sure`: no option stands before the script that may have it for its value (`pnpm --token testing build`); only the table's own word is shown of one that is not. */
+export interface ScriptCall { script: string; via: string; sure: boolean }
 /** A package script's class: `test*`, then `build*`, `check*`, `typecheck*`, `lint*`; a dev server's (`dev`, `start`) matches nothing. */
-const scriptOf = (tool: string, script: string, via: string): Heavy | undefined =>
-	SCRIPT_TEST.test(script) ? found("test", `${tool} ${via}${script}`) : SCRIPT_BUILD.test(script) ? found("build", `${tool} ${via}${script}`) : undefined;
+const scriptOf = (tool: string, { script, via, sure }: ScriptCall): Heavy | undefined =>
+	((test, build) => (test ? found("test", `${tool} ${via}${sure ? script : test}`) : build ? found("build", `${tool} ${via}${sure ? script : build}`) : undefined))(SCRIPT_TEST.exec(script)?.[0], SCRIPT_BUILD.exec(script)?.[0]);
 /** The package script a package manager's words run (`npm run build`, `npm start`, `pnpm dev`, `yarn test:unit`) and how they name it; none for a command of the manager's own (`npm install`). */
-export function scriptCall(prog: string, rest: readonly string[]): { script: string; via: string } | undefined {
+export function scriptCall(prog: string, rest: readonly string[]): ScriptCall | undefined {
 	const own = prog === "npm" ? ["--prefix", "-C", "-w", "--workspace"] : ["--filter", "-F", "--dir", "-C", "--cwd", ...(prog === "pnpm" ? [] : ["-w", "--workspace"])], w = dropFlags([...rest], own);
+	const sure = (left: number) => ((before = "") => !before.startsWith("-") || before.includes("=") || BARE.has(before))(rest[rest.length - left - 1]);
 	if (w[0] === "run" || (prog === "npm" && w[0] === "run-script")) {
-		const [script] = dropFlags(w.slice(1), own); // `npm run -s test`
-		return script ? { script, via: "run " } : undefined;
+		const left = dropFlags(w.slice(1), own), [script] = left; // `npm run -s test`
+		return script ? { script, via: "run ", sure: sure(left.length) } : undefined;
 	}
-	if (prog === "npm") return w[0] === "test" || w[0] === "t" || w[0] === "tst" ? { script: "test", via: "" } : w[0] === "start" ? { script: "start", via: "" } : undefined;
-	return w[0] ? { script: w[0], via: "" } : undefined;
+	if (prog === "npm") return w[0] === "test" || w[0] === "t" || w[0] === "tst" ? { script: "test", via: "", sure: true } : w[0] === "start" ? { script: "start", via: "", sure: true } : undefined;
+	return w[0] ? { script: w[0], via: "", sure: sure(w.length) } : undefined;
 }
 
 /** `--watch`, `--watchAll`, `--watch-all`, or any of them `=` something other than `false` or `0`. */
@@ -87,27 +92,28 @@ function serves(words: readonly string[], visible: string): boolean {
 	}
 }
 
-/** One segment's program against the table (a segment that serves never comes here). */
+const BROWSE = new Set(["cr", "ff", "wk", "screenshot", "pdf", "install", "install-deps", "uninstall", "merge-reports", "clear-cache"]);
+/** One segment's program against the table (a segment that serves never comes here). Its name goes into labels and notices: words of the table and a script's name, never another word of the command, which may be an option's value. */
 function match(words: readonly string[]): Heavy | undefined {
 	const [first, ...rest] = words;
 	if (!first) return undefined;
 	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r));
 	if (has("--version", "--help")) return undefined;
-	const goals = rest.filter((r) => !r.startsWith("-")), goal = (...names: string[]) => goals.some((g) => names.some((n) => g === n || g.endsWith(`:${n}`)));
+	const goals = rest.filter((r) => !r.startsWith("-")), goal = (...names: string[]) => names.find((n) => goals.some((g) => g === n || g.endsWith(`:${n}`)));
 	switch (prog) {
 		case "vitest": case "mocha": case "jest": case "pytest": return found("test", prog);
-		case "playwright": return rest[0] === "test" ? found("test", "playwright test") : rest[0] && !rest[0].startsWith("-") ? found("browser", `playwright ${rest[0]}`) : undefined;
+		case "playwright": return rest[0] === "test" ? found("test", "playwright test") : rest[0] && !rest[0].startsWith("-") ? found("browser", BROWSE.has(rest[0]) ? `playwright ${rest[0]}` : "playwright") : undefined;
 		case "go": case "cargo": return rest[0] === "test" ? found("test", `${prog} test`) : rest[0] === "build" ? found("build", `${prog} build`) : undefined;
 		case "dotnet": return rest[0] === "test" ? found("test", "dotnet test") : rest[0] === "build" || rest[0] === "publish" ? found("build", `dotnet ${rest[0]}`) : undefined;
-		case "mvn": case "mvnw": return goal("test", "verify") ? found("test", `mvn ${goals.find((g) => /test|verify/.test(g))}`) : goal("package", "install") ? found("build", "mvn package") : undefined;
-		case "gradle": case "gradlew": return goal("test", "check") ? found("test", `gradle ${goals[0]}`) : goal("build", "assemble") ? found("build", "gradle build") : undefined;
+		case "mvn": case "mvnw": return goal("test", "verify") ? found("test", `mvn ${goal("test", "verify")}`) : goal("package", "install") ? found("build", "mvn package") : undefined;
+		case "gradle": case "gradlew": return goal("test", "check") ? found("test", `gradle ${goal("test", "check")}`) : goal("build", "assemble") ? found("build", "gradle build") : undefined;
 		case "node": return has("--test") ? found("test", "node --test") : undefined;
 		case "tsc": case "vue-tsc": return has("-v", "-h") ? undefined : found("build", prog);
 		case "make": case "gmake": return found("build", "make");
 		case "docker": return rest[0] === "build" || (rest[0] === "buildx" && rest[1] === "build") ? found("build", "docker build") : rest[0] === "compose" && goals.includes("build") ? found("build", "docker compose build") : undefined;
 		case "docker-compose": return goals.includes("build") ? found("build", "docker compose build") : undefined;
 		case "next": case "vite": return rest[0] === "build" ? found("build", `${prog} build`) : undefined;
-		case "npm": case "pnpm": case "yarn": case "bun": { const s = scriptCall(prog, rest); return s && scriptOf(prog, s.script, s.via); }
+		case "npm": case "pnpm": case "yarn": case "bun": { const s = scriptCall(prog, rest); return s && scriptOf(prog, s); }
 		default: return CHROME.has(prog) && rest.some((r) => r.startsWith("--headless")) ? found("browser", prog) : undefined;
 	}
 }
@@ -118,6 +124,9 @@ const inLine = (argv: readonly string[]) => { const at = argv.findIndex((w) => /
 const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 50).flatMap((source) => {
 	try { return typeof source === "string" && source.length <= 500 ? [new RegExp(source)] : []; } catch { return []; } // a regex that does not compile is left out
 });
+
+/** The program of a command that a rule of config.json matches, when the rule names it; another first word may be an option's value (`npx --token … suite.sh`). */
+const nameIn = (rule: RegExp, name: string) => (rule.test(name) || rule.source.replaceAll("\\", "").includes(name) ? name : "command");
 
 /** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
  * one `rules.add` matches is a build unless the table says more. */
@@ -134,7 +143,7 @@ export function runners(command: string, rules: HeavyRules = {}) {
 	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
 		if (!argv[0] || inLine(argv) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
-		return hit ? [hit] : rule ? [{ class: "build", program: nameOf(argv[0]), pattern: rule.source }] : [];
+		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});
 	return { hits, assignments: calls.flatMap(c => c.assignments) };
 }
