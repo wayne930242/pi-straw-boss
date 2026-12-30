@@ -226,7 +226,7 @@ export function createGuiHost(o: GuiHostOptions) {
 	const toolbox = createToolbox({ env: cfg.env, stateDir: slot.stateDir, sessions, reloads: () => o.reloads?.() });
 	/** The sessions of this computer whose sb is older than the rules: what he rules does not reach them. */
 	const oldSessions = async () => {
-		const at = theHub(), net = await sharedNet().read();
+		const at = theHub(), net = await sharedNet().recent(SHARE_MS);
 		return net.bases.filter((b) => !b.box).flatMap((b) => [...(b.tower ? [b.tower] : []), ...b.tabs.flatMap((t) => t.units), ...b.outside]).flatMap((u) => ((b) => (b && (!b.sb?.version || newer(RULES_SINCE, b.sb.version)) ? [{ session: u.key, agent: ("agent" in u && u.agent) || u.key, name: u.name }] : []))(at.bridgeOf(u.key)));
 	};
 	const rulesPage = createRulesPage({ slot, now: () => cfg.now(), locale: () => localeOf(cfg.env, slot.stateDir), oldSessions });

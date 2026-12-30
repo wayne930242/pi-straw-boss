@@ -64,9 +64,9 @@ test("undo of a lift is refused while another stop covers the same act there", a
 
 test("each entry says when and how it last changed, in his words where there are some", async () => {
 	const m = await banned();
-	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "先不開新票" });
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "先不開新票", by: "main-1 main" });
 	await says(m, "可以開票了"); await lift(m);
-	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "可以開票了" });
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "可以開票了", by: "main-1 main" });
 	w.now += 1000;
 	await m.a.command("rule undo R1");
 	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "command" });

@@ -31,7 +31,7 @@ function spend(stateDir: string, file: string, key: string, now: number): boolea
 	} catch { return spentOn(file) === key; } // spent, or no disk: read which
 }
 /** A ticket is made with a priority sb can see, so an urgent one is never declared there; a start does not show it. What he let through on the card is checked by its scope, never declared. */
-const usable = (r: Rule, act: Act, at: ActAt): Use[] => (at.key === undefined ? [] : (r.uses ?? []).filter((u) => u.session === at.sessions?.[0] && at.now - u.at < USE_MS && ((e) => !e?.scope && !(act === "ticket.create" && e?.urgent))(r.except?.[u.exception - 1])));
+const usable = (r: Rule, act: Act, at: ActAt): Use[] => (at.key === undefined ? [] : (r.uses ?? []).filter((u) => u.session === at.sessions?.[0] && at.now - u.at < USE_MS && ((e) => e && !e.scope && !(act === "ticket.create" && e.urgent))(r.except?.[u.exception - 1])));
 
 /** The refusal, which names the way out the reader has: only a main and a tower can declare an exception. */
 function stopText(r: Rule, at: ActAt): string {

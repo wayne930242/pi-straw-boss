@@ -1,16 +1,16 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { clean } from "../boardtext.ts";
 import type { RuleAct, RulesCount, RulesView, RuleView } from "../contracts/rules.ts";
 import type { Locale } from "../locale.ts";
 import { readPools } from "../pool/store.ts";
-import { ACTS, type Change, type Exception, expired, inForce, projectOf, readRules, type Rule, type RulesFile, scopeKey, understood } from "../rules/record.ts";
+import { ACTS, type Change, type Exception, expired, inForce, parseRules, projectOf, readRules, rulesFile, type Rule, type RulesFile, scopeKey, understood } from "../rules/record.ts";
 import { mask } from "../rules/said.ts";
 import { ruleWords } from "../rules/words.ts";
 import type { Reply } from "../towerroute.ts";
 import type { Slot } from "./record.ts";
 import { closeCards } from "./rulecard.ts";
-import { changeRules, clashOf, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused } from "./ruleops.ts";
+import { changeRules, clashOf, endSaid, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused } from "./ruleops.ts";
 
 // The boss's page of his rules (src/contracts/rules.ts; docs/specs/2026-12-29-rules.md, The page): the list, and his acts on it. The record and its one writer are ruleops.ts's. Only this computer's page and its paired
 // phones reach it (control.ts `rules`): never an agent, a teammate or an operated box. No quote of his is ever edited here.
@@ -20,6 +20,7 @@ export const RULES_SINCE = "0.206.0";
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const textOf = (v: unknown) => (typeof v === "string" ? v : "");
 const refuse = (status: number, error: string, reason: string, extra: Json = {}): Reply => ({ status, body: { error, reason, ...extra } });
 export interface RulesPageDeps { slot: Pick<Slot, "stateDir"> & Slot; now(): number; locale(): Locale; /** The sessions whose sb is older than the rules. */ oldSessions?(): Promise<RulesView["oldSessions"]> }
 
@@ -33,17 +34,18 @@ const mayOf = (r: Rule, now: number): RuleAct[] => (inForce(r, now) ? ["lift", .
 /** New to him: what an agent recorded, or a lift it recorded, since he last left the page. A record from before the page has no number, and is new until he was there once. */
 const unseen = (f: RulesFile, r: Rule) => (r.news !== undefined ? r.news > (f.seen ?? 0) : f.seen === undefined && r.changed?.how === "said");
 
+const changeOf = ({ changed, by }: Rule) => { const { by: who, ...c } = changed!; return { ...c, ...(c.how === "said" ? { name: who ?? by.name } : {}) }; };
 /** One entry as the page takes it: whatever an older record leaves out is filled in. */
 function viewOf(f: RulesFile, r: Rule, now: number, locale: Locale, main: (session: string) => string | undefined): RuleView {
-	const words = ruleWords(locale), his = r.ended?.said, said = his && his.via !== "own" && his.quote !== "sb's card" ? his.quote : undefined, at = r.ended?.at ?? (expired(r, now) ? r.end.at : undefined), over = r.ended?.said?.name ?? r.ended?.by;
+	const words = ruleWords(locale), his = r.ended?.said, said = his?.quote && his.via !== "own" && his.quote !== "sb's card" ? his.quote : undefined, at = r.ended?.at ?? (expired(r, now) ? r.end.at : undefined), over = r.ended?.said?.name ?? r.ended?.by;
 	return {
 		id: r.id, rev: r.rev, kind: r.kind, effect: r.effect, quote: r.quote, ...(r.about ? { about: r.about } : {}), means: r.means,
 		scope: { keys: [...(r.scope.projects ?? [])], words: scopeKey(r.scope) === scopeKey({}) ? "" : words.scope(r) }, except: (r.except ?? []).map((e) => e.text),
 		since: r.since, end: r.end.at !== undefined ? { at: r.end.at } : { word: true }, state: stateOf(r, now),
 		...(at !== undefined ? { ended: { at, ...(said ? { words: said } : {}), ...(over && said ? { name: over } : {}) } } : {}),
 		by: { name: r.by.name, ...(r.by.him ? { him: true as const } : {}) }, said: { at: r.said.at, name: r.said.name ?? r.by.name }, stops: [...(r.acts ?? [])],
-		uses: { declared: (r.uses ?? []).map((u) => ({ at: u.at, name: main(u.session) ?? u.session.slice(0, 8), except: r.except?.[u.exception - 1]?.text ?? "", what: u.for, why: u.why })), checked: [] },
-		...(r.changed ? { changed: { ...r.changed, ...(r.changed.how === "said" ? { name: r.ended?.by ?? r.by.name } : {}) } } : {}), ...(unseen(f, r) ? { unseen: true as const } : {}), may: mayOf(r, now),
+		uses: { declared: (r.uses ?? []).map((u) => ({ at: u.at, name: main(u.session) ?? u.session.slice(0, 8), except: u.text ?? r.except?.[u.exception - 1]?.text ?? "", what: u.for, why: u.why })), checked: [] },
+		...(r.changed ? { changed: changeOf(r) } : {}), ...(unseen(f, r) ? { unseen: true as const } : {}), may: mayOf(r, now),
 	};
 }
 
@@ -62,9 +64,10 @@ function scopesOf(stateDir: string, rules: readonly Rule[]): RulesView["scopes"]
 export function createRulesPage(d: RulesPageDeps) {
 	const dir = d.slot.stateDir, w = () => WORDS[d.locale()], main = () => nameOfMain(dir);
 	async function read(): Promise<Reply> {
-		const { file, problem } = readRules(dir), now = d.now(), locale = d.locale(), name = main();
+		const { file, odd, problem } = readRules(dir), now = d.now(), locale = d.locale(), name = main();
 		if (problem && !file.rules.length) return refuse(503, "unreadable", problem);
 		const rules = file.rules.flatMap((r) => { try { return [viewOf(file, r, now, locale, name)]; } catch { return []; } }); // one damaged entry hides itself alone
+		if (odd.length) try { rules.push(...parseRules(readFileSync(rulesFile(dir), "utf8")).rules.filter((r) => odd.includes(r.id)).map((r) => ({ id: r.id, quote: textOf(r.quote), means: textOf(r.means) }) as RuleView)); } catch { /* it changed meanwhile: the next read has them */ } // the page says that it does not know these
 		return { status: 200, body: { rev: file.rev, rules, mayAdd: true, scopes: scopesOf(dir, file.rules), stoppable: ACTS.map((act) => ({ act, label: w().acts[act], group: w().group })), oldSessions: (await d.oldSessions?.().catch(() => [])) ?? [] } satisfies RulesView };
 	}
 
@@ -75,8 +78,8 @@ export function createRulesPage(d: RulesPageDeps) {
 		return v.map((x) => { const t = typeof x === "string" ? clean(x, 121) : "", old = was.find((e) => e.text === x); if (old) return old; if (!t || Array.from(t).length > 120) throw new Refused(w().except); if (mask(t) !== t) throw new Refused(w().secret); return { text: t }; });
 	};
 	const projectsOf = (v: unknown, rules: readonly Rule[]): string[] => {
-		const known = new Set(scopesOf(dir, rules).map((s) => s.key));
-		if (!Array.isArray(v) || !v.every((k) => typeof k === "string" && known.has(k))) throw new Refused(w().scope);
+		const names = new Set(scopesOf(dir, rules.filter((r) => understood(r as never))).map((s) => s.key));
+		if (!Array.isArray(v) || !v.every((k) => typeof k === "string" && names.has(k))) throw new Refused(w().scope);
 		return [...new Set(v as string[])];
 	};
 	const endOf = (v: unknown, now: number, was?: Rule["end"]): Rule["end"] => {
@@ -120,8 +123,9 @@ export function createRulesPage(d: RulesPageDeps) {
 			if (!r) return { reply: refuse(404, "unknown", w().none) };
 			const drawn = () => viewOf(f, r, now, d.locale(), main());
 			if (q.rev !== r.rev) { const v = drawn(); return { reply: { status: 409, body: { error: "changed", rule: v, changed: v.changed } } }; }
+			if (what !== "delete" && !r.ended && expired(r, now)) return { reply: { status: 409, body: { error: "changed", rule: drawn(), changed: { at: r.end.at!, how: "sb" } } } }; // it ran out meanwhile
 			if (!mayOf(r, now).includes(what)) return { reply: refuse(403, "forbidden", w().may) };
-			const next = (over: Partial<Rule> = {}) => (delete r.news, Object.assign)(r, { rev: r.rev + 1, changed: { at: now, how } satisfies Change }, over);
+			const next = (over: Partial<Rule> = {}) => Object.assign(r, { rev: r.rev + 1, changed: { at: now, how } satisfies Change }, over);
 			switch (what) {
 				case "lift": case "undo":
 					if (what === "undo") delete r.uses; // a rule he never stated: what it let through counts for nothing
@@ -134,15 +138,22 @@ export function createRulesPage(d: RulesPageDeps) {
 					delete r.ended;
 					return { rule: next({ again: now }) };
 				}
-				case "delete":
-					// The words go for good. What stays names no word: the row and the time, so the same old words make no new rule.
-					f.gone = [...(f.gone ?? []).filter((g) => now - g.at < 48 * 3_600_000), { at: now, id: r.id, ...(r.said.row ? { row: r.said.row } : {}), ...(r.effect === "stop" ? { acts: r.acts ?? [], scope: r.scope } : {}) }];
+				case "delete": {
+					// The words go for good, also where another entry quotes them. What stays names no word: the row and the times, so the same old words make no new rule.
+					const base = { at: now, id: r.id, kind: r.kind }, ban = r.effect === "stop" ? { acts: r.acts ?? [], scope: r.scope } : {};
+					for (const x of known(f)) if (x.replacedBy === r.id) { if (x.changed?.words === r.quote) delete x.changed.words; if (x.ended?.said) (x.ended.said.quote = ""), delete x.ended.said.about; }
+					f.gone = [...(f.gone ?? []).filter((g) => now - g.at < 48 * 3_600_000), { ...base, ...ban, until: endSaid(r, now)?.at ?? now, ...(r.said.row ? { row: r.said.row } : {}) },
+						...(r.opened ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: r.scope })), ...(r.edited ?? []).map((x) => ({ ...base, ...ban, until: x.at, scope: x.scope }))];
 					f.rules.splice(f.rules.indexOf(r), 1);
 					return { over: r.id };
+				}
 				case "edit": {
 					const over: Partial<Rule> = { ...(q.means !== undefined ? { means: meansOf(q.means) } : {}), ...(q.end !== undefined ? { end: endOf(q.end, now, r.end) } : {}) };
 					if (q.scope !== undefined) { const projects = projectsOf(q.scope, f.rules); over.scope = projects.length ? { projects } : {}; delete r.mainNames; }
 					const except = q.except !== undefined ? exceptOf(q.except, r.except) : undefined;
+					if (r.effect === "stop" && (over.scope || over.end)) over.edited = [...(r.edited ?? []), { at: now, scope: r.scope }].slice(-10);
+					// A use stands on its exception's place in the list, which may have moved or gone.
+					if (except) r.uses = r.uses?.map((u) => { const was = r.except?.[u.exception - 1], at = was ? except.findIndex((e) => e.text === was.text) : -1; return at < 0 ? { ...u, exception: 0, ...(was ? { text: was.text } : {}) } : { ...u, exception: at + 1 }; });
 					if (except) { if (except.length) over.except = except; else delete r.except; }
 					return { rule: next({ ...over, again: now }), over: r.id };
 				}

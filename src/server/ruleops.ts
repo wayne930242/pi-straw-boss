@@ -42,7 +42,7 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 		try { file = parseRules(readFileSync(rulesFile(stateDir), "utf8")); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused(`${rulesFile(stateDir)} cannot be read (${(error as Error).message}): nothing was changed`); file = NO_RULES(); }
 		const before = JSON.stringify(file), was = new Map(file.rules.map((r) => [r.id, JSON.stringify(r.changed)])), out = fn(file);
-		for (const r of file.rules) if (r.changed?.how === "said" && JSON.stringify(r.changed) !== was.get(r.id)) r.news = file.rev + 1;
+		for (const r of file.rules) if (JSON.stringify(r.changed) !== was.get(r.id)) { if (r.changed?.how === "said") r.news = file.rev + 1; else delete r.news; }
 		if (JSON.stringify(file) !== before) (file.rev++, writeDurableText(rulesFile(stateDir), JSON.stringify(file)));
 		return out;
 	}, 500);
@@ -154,7 +154,7 @@ const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 export const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule, after = 0) => known(f).find((x) => x !== but && x.since >= after && x.effect === "stop" && inForce(x, now) && meets(x, r));
 const meets = (a: Pick<Rule, "acts" | "scope">, b: Pick<Rule, "acts" | "scope">) => Boolean(a.acts?.some((x) => b.acts?.includes(x))) && overlap(a.scope, b.scope);
 /** When he said that a rule ends, and in which row; for one that ran out, when he stated it: words from before that bring no ended ban back. When an agent recorded it says nothing. */
-const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
+export const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
 
 const find = (f: RulesFile, id: unknown): Rule => known(f).find((r) => typeof id === "string" && r.id === id.trim().toUpperCase()) ?? no(`No rule ${clean(id, 12)}. boss_rule {"action":"list","all":true} shows them.`);
 const saidOf = ({ via, at, session, row }: Row, name: string): Said => ({ via, at, session, name, row });
@@ -174,11 +174,13 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	return changeRules(o.slot.stateDir, (f) => {
 		const same = known(f).find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
 		if (same) return inForce(same, now) ? { rule: same, was: true } : no(`These words made ${same.id}, which ended${same.ended ? ` at ${stamp(same.ended.at)} (${same.ended.why})` : ""}. A new rule needs new words of his.`);
-		const gone = f.gone?.find((g) => (g.row !== undefined && g.row === row.row) || (acts && g.acts && row.at < g.at && meets({ acts: g.acts, scope: g.scope ?? {} }, { acts, scope })));
-		if (gone) no(`He deleted ${gone.id}, which these words had made, at ${stamp(gone.at)}. A new rule needs new words of his.`);
+		const gone = f.gone?.find((g) => (g.row !== undefined && g.row === row.row && g.kind === kind && JSON.stringify(g.acts) === JSON.stringify(acts)) || (acts && g.acts && g.until !== undefined && row.at <= g.until && meets({ acts: g.acts, scope: g.scope ?? {} }, { acts, scope })));
+		if (gone) no(`He deleted ${gone.id}, which had ended after these words, at ${stamp(gone.at)}. A new rule needs new words of his.`);
 		const named = q.replaces === undefined ? undefined : find(f, q.replaces), beside = named?.effect === "stop" ? named : undefined, old = beside ? undefined : named; // a ban ends by his own act alone, never by a record of an agent
 		if (named && !inForce(named, now)) no(`${named.id} is not in force: leave replaces out`);
-		if (old && (row.at <= old.said.at || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
+		if (old && (row.at <= Math.max(old.said.at, old.again ?? 0, old.past?.at(-1)?.back ?? 0) || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
+		const edited = acts && known(f).find((r) => r.effect === "stop" && r.edited?.some((x) => x.at >= row.at && meets({ acts: r.acts, scope: x.scope }, { acts, scope })));
+		if (edited) no(`He changed what ${edited.id} covers on his page after these words. ${ruleLine(edited)} A wider one needs new words of his.`);
 		const over = acts && known(f).find((r) => r.effect === "stop" && (r.opened?.some((x) => x.at >= row.at && meets({ acts: x.acts, scope: r.scope }, { acts, scope })) || (meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))))); // one dialog answers two questions at one moment
 		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
 		const back = acts && takenBack(rows, row, acts);
@@ -194,9 +196,9 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		}
 		const rule: Rule = {
 			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(mainNames ? { mainNames } : {}), ...(except ? { except } : {}),
-			since: now, changed: { at: now, how: "said", words: quote }, end, ...(old ? { replaces: old.id } : {}), by,
+			since: now, changed: { at: now, how: "said", words: quote, by: by.name }, end, ...(old ? { replaces: old.id } : {}), by,
 		};
-		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, changed: { at: now, how: "said", words: quote } satisfies Change, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
+		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, changed: { at: now, how: "said", words: quote, by: by.name } satisfies Change, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
 		f.rules.push(rule);
 		return { rule, ...(beside ? { beside: beside.id } : {}) };
 	});
@@ -214,7 +216,7 @@ function lift(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		const others = known(f).filter((x) => x !== r && inForce(x, now)), after = Math.max(r.said.at, r.again ?? 0, r.past?.at(-1)?.back ?? 0, r.opened?.at(-1)?.at ?? 0);
 		const [hit] = rows.filter((x) => x.at > after).flatMap((row) => ((l) => (l ? [{ row, ...l }] : []))(liftOf(r, others, row.text)));
 		if (!hit || hit.fits || saidSince(o.slot, hit.row.at).some((x) => cancels(r, hit.acts ?? r.acts ?? [], x.text))) return no(`No line he typed ends ${r.id} 「${r.means}」 by itself${hit?.fits ? `: his words fit ${[r, ...hit.fits].map((x) => x.id).join(" and ")}` : hit ? ": a later line of his speaks of it again" : ""}. Call ${askCall(r)}: sb asks him.`);
-		const { row, acts } = hit, quote = clean(row.text, WORDS_MAX), changed: Change = { at: now, how: "said", words: quote };
+		const { row, acts } = hit, quote = clean(row.text, WORDS_MAX), changed: Change = { at: now, how: "said", words: quote, by: by.name };
 		if (acts) return { rule: Object.assign(r, { rev: r.rev + 1, changed, acts: r.acts!.filter((a) => !acts.includes(a)), opened: [...(r.opened ?? []), { acts, at: row.at }] }), opened: acts };
 		return { rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] }) };
 	});

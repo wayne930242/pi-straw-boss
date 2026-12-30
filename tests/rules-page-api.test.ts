@@ -111,7 +111,8 @@ test("an edit changes what it names alone, and an exception that was there keeps
 	w.now += 1000;
 	const over = await one();
 	assert.deepEqual([over.state, over.may], ["expired", ["delete"]]);
-	assert.equal((await post("R1/edit", { rev: over.rev, means: "x" })).status, 403);
+	const late = await post("R1/edit", { rev: over.rev, means: "x" });
+	assert.deepEqual([late.status, late.body.rule.state, late.body.changed?.how], [409, "expired", "sb"]);
 	assert.equal(page.count().inForce, 0);
 });
 
@@ -129,6 +130,89 @@ test("seen marks what he was shown, and no more", async () => {
 	assert.equal(page.count().unseen, 0, "an older page takes nothing back");
 	assert.ok(w.file()!.seen! <= now.rev, "nothing to come is seen beforehand");
 	assert.equal((await post("seen", { rev: "x" })).status, 400);
+});
+
+test("a session that was told a rule hears that the last one is gone", async () => {
+	const m = await told();
+	await m.begins();
+	const a = await post("R1/lift", { rev: (await one()).rev });
+	await post("R1/delete", { rev: a.body.rule.rev });
+	assert.ok(await m.begins(), "told that none is in force");
+});
+
+test("words from before his edit or restore end nothing and ban nothing he had opened", async () => {
+	const m = await w.main("main-1"), project = projectOf(w.r.ttt), old = "回覆改成用英文說白話", ban = "先不要開新票，等我說。";
+	await m.a.promote();
+	openPool(w.stateDir, project);
+	await m.says("回覆說白話一點");
+	await m.rule({ action: "add", quote: "回覆說白話一點", means: "回覆說白話", kind: "preference" });
+	later();
+	await m.says(old);
+	later();
+	await post("R1/edit", { rev: (await one()).rev, means: "說白話" });
+	await assert.rejects(m.rule({ action: "add", quote: old, means: "回覆用英文說白話", kind: "preference", replaces: "R1" }), /do not say/);
+	await m.says(`${ban}這段時間都不要開新票。`);
+	await m.rule({ action: "add", quote: ban, means: "先不開新票", acts: ["ticket.create"] });
+	later();
+	await post("R2/edit", { rev: (await one("R2")).rev, scope: [project], end: { at: w.now + 60_000 } });
+	const again = { action: "add", quote: "這段時間都不要開新票。", means: "不開新票", acts: ["ticket.create"] };
+	await assert.rejects(m.rule(again), /changed what R2 covers/);
+	w.now += 120_000;
+	await assert.rejects(m.rule(again), /changed what R2 covers/, "nor once its new end came");
+	await post("R2/delete", { rev: (await one("R2")).rev });
+	await assert.rejects(m.rule(again), /deleted R2/);
+});
+
+test("deleting an old entry leaves newer words of his alone, and takes its own words out of the entry it replaced", async () => {
+	const m = await told();
+	const a = await post("R1/lift", { rev: (await one()).rev });
+	later();
+	const fresh = "從現在起又不要開新票了";
+	await m.says(fresh);
+	later();
+	await post("R1/delete", { rev: a.body.rule.rev });
+	assert.match(await m.rule({ action: "add", quote: fresh, means: "不開新票", acts: ["ticket.create"] }), /Recorded R2/);
+	await m.says("回覆說白話一點");
+	await m.rule({ action: "add", quote: "回覆說白話一點", means: "回覆說白話", kind: "preference" });
+	later();
+	const next = "回覆說白話，也要短";
+	await m.says(next);
+	await m.rule({ action: "add", quote: next, means: "回覆說白話又短", kind: "preference", replaces: "R3" });
+	const b = await post("R4/lift", { rev: (await one("R4")).rev });
+	await post("R4/delete", { rev: b.body.rule.rev });
+	assert.equal(JSON.stringify(w.file()).includes(next), false);
+	assert.equal((await one("R3")).state, "replaced");
+});
+
+test("a declared exception he takes out opens nothing more, and the use keeps its words", async () => {
+	const m = await told(), use = () => m.rule({ action: "except", id: "R1", exception: 2, for: "x", why: "客戶在等" });
+	await use();
+	await post("R1/edit", { rev: (await one()).rev, except: ["客戶回報"] });
+	assert.equal((await one()).uses.declared[0]!.except, "客戶回報");
+	assert.equal(await stopped(m), undefined, "it moved up, and still holds");
+	await m.rule({ action: "except", id: "R1", exception: 1, for: "y", why: "客戶在等" });
+	await post("R1/edit", { rev: (await one()).rev, except: [] });
+	assert.ok(await stopped(m));
+	assert.deepEqual((await one()).uses.declared.map((u) => u.except), ["客戶回報", "客戶回報"]);
+});
+
+test("an entry this sb does not understand is shown as one, and blocks no act of his", async () => {
+	const { writeFileSync } = await import("node:fs"), { join } = await import("node:path");
+	await told();
+	const f = w.file()!;
+	f.rules.push({ id: "R2", means: "x", quote: "y", new: 1 } as never);
+	f.rev++;
+	writeFileSync(join(w.stateDir, "rules.json"), JSON.stringify(f));
+	assert.equal(entryOf((await read()).rules[1]).odd, true);
+	assert.equal((await post("", NEW)).status, 200);
+	assert.equal((await post("R1/edit", { rev: (await one()).rev, scope: [] })).status, 200);
+});
+
+test("his own command on an entry leaves nothing new to him", async () => {
+	const m = await told();
+	assert.equal(page.count().unseen, 1);
+	await m.a.command("rule lift R1");
+	assert.equal(page.count().unseen, 0);
 });
 
 test("an unreadable file is said, never replaced", async () => {

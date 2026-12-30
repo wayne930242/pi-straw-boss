@@ -13,9 +13,9 @@ export type SaidVia = "typed" | "answer" | "form" | "own";
 export interface Said { via: SaidVia; at: number; session: string; name?: string; /** The witness row (said.ts), or the question card. */ row?: string }
 export interface Scope { projects?: string[]; paths?: string[]; roles?: string[]; tickets?: string[]; mains?: string[] }
 export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true; /** What he let through on sb's card: an act in it passes by itself. */ scope?: Scope; /** Number of typed partial lifts before this press, for undo even on equal timestamps. */ afterOpenings?: number }
-export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string }
+export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string; /** The exception's words, kept once he took it out of the list (`exception` is then 0). */ text?: string }
 /** `how`, as the page names it: `said` (an agent recorded his words) or `command` (he typed `/boss rule`) here; `page`, `phone` and `sb` come with the page. */
-export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string }
+export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string; /** The agent that recorded it. */ by?: string }
 export interface Ended { at: number; why: "lifted" | "replaced" | "undone"; by?: string; said?: Said & { quote: string; about?: string } }
 export interface Rule {
 	id: string; rev: number;
@@ -31,6 +31,8 @@ export interface Rule {
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
 	opened?: { acts: string[]; at: number }[];
+	/** What it covered until he changed its scope or end on his page: older words of his ban nothing there again. */
+	edited?: { at: number; scope: Scope }[];
 	/** When he last said it again, or kept it on sb's card: older words do not end it. */
 	again?: number;
 	/** The ends he took back since, and when. */
@@ -45,8 +47,10 @@ export interface Rule {
 	news?: number;
 	uses?: Use[];
 }
+/** `at`: when he deleted it. Words from up to `until` ban none of `acts` in `scope` again, and the line in `row` makes no such entry again. */
+export interface Gone { at: number; id: string; kind: Rule["kind"]; row?: string; until?: number; acts?: string[]; scope?: Scope }
 /** `seen`: the rev his page last showed him. `gone`: what he deleted within two days, without a word of it, so the same old words make no new rule. */
-export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[]; seen?: number; gone?: { at: number; id: string; row?: string; acts?: string[]; scope?: Scope }[] }
+export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[]; seen?: number; gone?: Gone[] }
 
 export const rulesFile = (stateDir: string) => join(stateDir, "rules.json");
 export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
