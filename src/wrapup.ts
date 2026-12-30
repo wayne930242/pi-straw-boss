@@ -23,8 +23,8 @@ import { todoDeadlines } from "./todoledger.ts";
 import type { Reach } from "./reach.ts";
 import { noteLedger } from "./server/ledger.ts";
 import type { Control } from "./closemain.ts";
-import { dropWrapped, markWrapped } from "./roles.ts";
-import { bossWrote, ENTRY, type Kit } from "./state.ts";
+import { dropWrapped, recordWrapped } from "./roles.ts";
+import { bossWrote, type Kit } from "./state.ts";
 import { createProbe, type ProbeDeps } from "./stillruns.ts";
 import { parkMain, RETRY_MS } from './parkmain.ts';
 import { localTime } from './parkboard.ts';
@@ -167,9 +167,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			if (delivery) await delivery.verify();
 			current();
 			// Only a main whose milestone was accepted may be closed by the tower or standing main.
-			pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = cfg.now()) });
-			d.past?.(s.saved.wrapped, text);
-			if (s.file) try { markWrapped(guiDir, s.file, s.saved.wrapped); } catch { /* the entry above keeps it for the next record this session writes */ }
+			const at = cfg.now();
+			recordWrapped(kit, at);
+			d.past?.(at, text);
 			try { d.control?.register(); } catch { /* no pi-intercom channel: the close is asked and goes unanswered, and says so */ }
 			parking.requireReply(alone);
 			const refused = d.closeSelf(false, 'wrap', parking.beforeQuit(alone)); // a normal end: no close-out (closing.ts)
@@ -199,7 +199,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			await parking.checkBoss();
 			const later = parking.afterAnswer(c);
 			if (!later && request.backlog !== 'preview') parking.requireReply();
-			const result = flow(c, request, signal, undefined, later && { check: later.check, accept: run => later.accept(() => noted(run())) });
+			const result = flow(c, request, signal, undefined, later && { check: later.check, accept: (run, recheck) => later.accept(() => noted(run()), async () => {
+				await recheck();
+				return (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id); // a car sent in the turn after the milestone closes with the tab too
+			}) });
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
 	};

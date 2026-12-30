@@ -31,7 +31,7 @@ import { TRAIN, type TrainId, trainFromToken, trainLabel, trainToken } from "./t
  * How a session with a record ended without a close on purpose (docs/specs/2026-11-23-tower-revive.md §2): `quit` is a /quit, Ctrl-D, or another session of the same pi (/new, /resume, /fork), `signal` a SIGHUP or SIGTERM
  * pi turned into a quit. A crash, a kill -9, and a pane or tab Herdr closed leave no mark: pi never runs its shutdown then (§1, P0). The mark says nothing to `held`: a Herdr restore brings the session back whatever it says, and the next record a start writes has none.
  */
-export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[]; /** He ended pi while every open todo waited: the server puts the main away (server/handclose.ts). */ waits?: true }
+export interface Ended { at: number; reason: "quit" | "new" | "resume" | "fork" | "signal" | "parked" | "handed-over-car"; cars?: string[]; /** He ended pi while every open todo waited: the server puts the main away (server/handclose.ts). */ waits?: true; openLinks?: readonly string[] }
 export interface Moving {
 	from: string; to: "core" | "herdr"; at: number; pid: number; terminal: string; tab: string;
 	/** A start may have reached the host. The containing record names its pane. */
@@ -96,6 +96,11 @@ function patchRecord(stateDir: string, file: string, patch: Partial<RoleRecord>)
 export const markHandedOver = (stateDir: string, file: string, h: HandedOver): void => patchRecord(stateDir, file, { handedOver: h });
 /** The main of `file` sent its wrap milestone (wrapup.ts); the records it writes later keep the mark from its session's `wrapped` entry. */
 export const markWrapped = (stateDir: string, file: string, at: number | undefined): void => patchRecord(stateDir, file, { wrapped: at });
+/** The tower has the milestone and this main is ready to close. */
+export function recordWrapped({ pi, s, guiDir }: Pick<Kit, 'pi' | 's' | 'guiDir'>, at: number) {
+	pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = at) });
+	if (s.file) try { markWrapped(guiDir, s.file, at); } catch { /* the next record this session writes keeps the entry */ }
+}
 /** RV-F001: the main is no longer done (new input after its wrap, a close of its own that failed, a start that is not the same pi in its pane): the mark goes from its entries, its state and its record. */
 export function dropWrapped(k: { pi: { appendEntry(type: string, data: unknown): void }; s: { saved: { wrapped?: number | null }; file?: string }; guiDir: string }): void {
 	if (!k.s.saved.wrapped) return;
@@ -234,10 +239,10 @@ export function createRoles({ cfg, s, guiDir, tell }: Kit) {
 		 * The session ended without a close on purpose (session.ts, `session_shutdown`): its record, if it has one, keeps how (`Ended`). A tower's revive reads it (dead.ts): a quit is no death. Written in place, nothing else changed,
 		 * so a Herdr restore that follows still finds the record as `held` reads it.
 		 */
-		markEnded(reason: Ended["reason"], waits = false) {
+		markEnded(reason: Ended["reason"], waits: boolean | readonly string[] = false) {
 			if (!s.file) return;
 			try {
-				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason, ...(waits && { waits: true as const }) } });
+				if (!putAway(load(path(s.file), true))) patchRecord(guiDir, s.file, { ended: { at: cfg.now(), reason, ...(waits && { waits: true as const }), ...(Array.isArray(waits) && waits.length && { openLinks: waits }) } });
 			} catch { /* a mark that is not written leaves the session looking dead: the tower run that hears of it decides */ }
 		},
 	};
