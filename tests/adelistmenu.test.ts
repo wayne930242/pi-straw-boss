@@ -307,5 +307,5 @@ test("an overdue one's late line joins its two sentences by the page's language"
 
 test("a row's menu on a phone is the list's: it does not light 更多 in the bar", () => {
 	const css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), lights = css.split("\n").find((l) => l.includes(".roster-sheet[open]") && l.includes(`[data-act="more"]`))!;
-	assert.match(lights, /\.ade-sheet:not\(\[hidden\], \.ade-pop\)/);
+	assert.match(lights, /\.ade-sheet:not\(\[hidden\], \.ade-pop, \[data-aside\]\)/);
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { visibleWidth } from '@earendil-works/pi-tui';
@@ -163,12 +163,37 @@ for (const how of ['/model', '!ls', '/boss'] as const) test(`${how} sent while i
 	if (how === '/model') { w.editor.key('down', ''); await w.minute(READ_MS - 5000); assert.equal(w.a.stopped, false, 'he moves in the picker'); }
 	await w.minute(); await w.parked();
 });
-test('a command in the last second before the quit holds the close too, also of a finished tab', async () => {
+test('a shell command with no execution entry gives up the close after thirty minutes', async () => {
+	const w = await turn(); w.editor.key('x', '!ls'); await w.wrap(); await w.answer(); w.editor('!ls');
+	await w.a.fire('user_bash', { command: 'ls', cwd: w.cwd }); await w.minute(DRAFT_MS - 1);
+	assert.match(w.pane(), /your command/); await w.minute(1); assert.equal(w.a.stopped, false);
+	assert.equal(w.pane(), ''); assert.match(w.refused().join(''), /30 minutes/);
+	await w.minute(); assert.equal(loadRecord(w.role)?.park, undefined, 'no self-park over the running command');
+	await assert.rejects(w.wrap(), /command is running/);
+	w.a.transcript.push(said({ role: 'bashExecution', command: 'ls', timestamp: w.clock.now }));
+	assert.match(await w.wrap(), /Parking accepted/);
+});
+test('a command in the last second before the quit holds the close too', async () => {
 	const w = await turn(); await w.wrap(); w.a.transcript.push(said({ role: 'assistant', content: 'Noted.', stopReason: 'stop' })); w.a.idle = true; await w.a.fire('agent_settled'); await until(() => loadRecord(w.role)?.park, 'about to quit');
 	w.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.park, undefined); assert.deepEqual(w.refused(), []); await w.minute(); await w.parked(); await reset();
+});
+for (const [work, reason] of [['nothing', undefined], ['todo', /open todos #5/], ['monitor', /monitor/], ['child', /1 subagent is running/]] as const) test(`after the milestone a notice starts ${work}: check again without another milestone`, async () => {
 	const f = await turn(); f.ledger.commit([]); const call = f.wrap({ summary: 'Done.' }); await until(() => f.a.dialogs.length, 'the wrap asks him'); f.a.dialogs[0]!.settle(true); await call;
 	f.a.transcript.push(said({ role: 'assistant', content: 'Done.', stopReason: 'stop' })); f.a.idle = true; await f.a.fire('agent_settled'); await until(() => f.a.entries.some(e => (e.data as { wrapped?: number })?.wrapped), 'the milestone went out');
-	f.editor('/model'); await new Promise(r => setTimeout(r, 120)); assert.equal(f.a.stopped, false); assert.deepEqual(f.refused(), []); await f.minute(); await until(() => f.a.stopped, 'wrapped');
+	await until(() => f.a.tokens.sb_closing, 'about to quit'); f.editor('/model'); await until(() => !f.a.tokens.sb_closing && /about a minute/.test(f.pane()), 'the picker holds the close');
+	f.a.idle = false; await f.a.fire('agent_start'); await f.a.fire('message_start', { message: { role: 'custom', customType: work === 'monitor' ? 'pi-loop-monitor' : 'straw-boss-cards', content: 'x' } });
+	if (work === 'todo') f.ledger.commit([{ id: 5, subject: 'Fix the footer', status: 'pending' }]);
+	if (work === 'monitor') f.a.emit('monitor:started', { monitorId: '1', command: 'npm test' });
+	if (work === 'child') {
+		const art = join(f.root, 'sessions', 'artifacts', f.a.id, 'subagent-activity'); mkdirSync(art, { recursive: true });
+		writeFileSync(join(art, 'kid1.json'), JSON.stringify({ phase: 'working' }));
+		world.herdr.pane('wA:p1').agent_session = { value: f.file };
+		world.herdr.addTab('wA:t55', 'kid', 'wA:p55');
+		Object.assign(world.herdr.pane('wA:p55'), { agent: 'pi', agent_session: { value: join(f.root, 'sessions', 'kid_kid1.jsonl') }, agent_status: 'working' });
+	}
+	await f.answer(); await f.minute(); await until(() => f.a.stopped || f.refused().length, 'wrapped or refused');
+	assert.equal(f.a.stopped, !reason); if (reason) { assert.match(f.refused().join(''), reason); assert.ok(!loadRecord(f.role)?.wrapped); }
+	assert.equal(world.broker.delivered.filter(m => m.message.includes('wrapped up')).length, 1, 'only one milestone despite the notice');
 });
 test('sb’s own notice delays a close he asked for and never cancels it, also in the last second', async () => {
 	for (const type of ['straw-boss-claims', 'straw-boss-cards', 'straw-boss-wrap', 'straw-boss-arm']) for (const last of [false, true]) {
@@ -180,4 +205,18 @@ test('sb’s own notice delays a close he asked for and never cancels it, also i
 	}
 	const b = await turn(); await b.wrap(); await b.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-claims', content: 'x' } });
 	await b.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { name: 'Build' } } } }); await b.answer(); assert.match(b.refused()[0]!, /message from Build cancelled/);
+});
+test('a car handed over in the turn after the milestone is kept with the closed tab, so its return can bring the tab back', async () => {
+	const row = (id: string) => ({ id, app: 'shop', head: id, ticket: 'none', landed: false }), cars = [row('car1')], make = world.agent.bind(world);
+	world.agent = ((o: { deps?: { ask?: (r: { cmd: string; handoffs?: boolean }, x: unknown) => unknown } }) => {
+		const ask = o.deps?.ask; if (ask) o.deps!.ask = (r, x) => r.cmd === 'cars-rows' ? Promise.resolve({ ok: true, cars: [], receipts: r.handoffs ? [...cars] : undefined }) : ask(r, x);
+		return make(o as never);
+	}) as typeof world.agent;
+	const f = await turn(); f.ledger.commit([]); const call = f.wrap({ summary: 'Done.' }); await until(() => f.a.dialogs.length, 'the wrap asks him'); f.a.dialogs[0]!.settle(true); await call;
+	f.a.transcript.push(said({ role: 'assistant', content: 'Done.', stopReason: 'stop' })); f.a.idle = true; await f.a.fire('agent_settled');
+	await until(() => f.a.tokens.sb_closing, 'about to quit'); f.editor('/model'); await until(() => !f.a.tokens.sb_closing, 'the picker holds the close');
+	f.a.idle = false; await f.a.fire('agent_start'); await f.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-cards', content: 'x' } });
+	cars.push(row('car2'));
+	await f.answer(); await f.minute(); await until(() => f.a.stopped, 'wrapped'); await f.a.stop('quit');
+	assert.deepEqual((loadRecord(f.role)?.ended as { cars?: string[] } | undefined)?.cars, ['car1', 'car2']);
 });

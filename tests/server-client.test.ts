@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createConnection, createServer, Socket } from "node:net";
 import { join } from "node:path";
@@ -383,6 +384,15 @@ test("a restart holds the lock until hello, and the new server is a new process 
 	assert.equal(world.record()?.pid, done.record.pid);
 	assert.equal(world.record()?.restarting, undefined, "cleared by the new server's hello");
 	assert.match(logText(), /restart reason="for testing" by="cli restart"/);
+});
+
+test("no restart gives up the live server for a package that is not whole on disk", async () => {
+	const s = await world.start({ version: "0.43.0" });
+	await s.handle.ready;
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss"), ctx = { ...world.ctx({ version: "0.44.0" }), cli: join(root, "dist/server/cli.mjs") };
+	for (const how of [{ reason: "upgrade", upgrade: true }, { reason: "restart", boss: true }]) await assert.rejects(restart(ctx, how), (e: ServerError) => e.code === "package" && /not whole on disk \(missing: package\.json\)/.test(e.message));
+	assert.equal(world.record()?.pid, s.pid, "it goes on");
+	assert.equal(world.record()?.restarting, undefined);
 });
 
 test("every kind of restart keeps the gui port the old server ran and its token (D27): restart, upgrade, and the desk switch", async () => {

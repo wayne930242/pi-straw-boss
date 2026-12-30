@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,13 +32,14 @@ test("the module loads, its factory runs, and outside Herdr it registers nothing
 	assert.deepEqual(registered, []);
 });
 
-test("the manifest ships only src, the built GUI and server bundles, prompts, the role pack (roles/), the subagent host's skill (skills/), README, NOTICE (the QR encoder's and pi-herdr-agents' MIT notices), the Maestro host's config example, and LICENSE, has only tsx, the Maestro engine, the work store, Jev picks and the shell parser as runtime dependencies, builds the bundles before packing and the page before testing, and points at a real entry", () => {
+test("the manifest ships only src, the built GUI and server bundles, prompts, the role pack (roles/), the subagent host's skill (skills/), README, NOTICE (the QR encoder's and pi-herdr-agents' MIT notices), the Maestro host's config example, and LICENSE, has only tsx, the Maestro engine, the work store, Jev picks and the shell and YAML parsers as runtime dependencies, builds the bundles before packing and the page before testing, and points at a real entry", () => {
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	assert.deepEqual(manifest.files, ["src", "dist/gui", "dist/server", "orca-plugin", "prompts", "roles", "skills", "README.md", "NOTICE.md", "config.json.example", "LICENSE"]);
 	assert.deepEqual(manifest.pi.skills, ["./skills"], "the subagent host's operating skill");
 	// tsx: the server loads pi-intercom's TypeScript client through it (docs/specs/2026-10-26-sb-backend.md, Process model). @weihung1017/maestro: the subagent engine src/host/ hosts, an exact npm release.
 	// @weihung1017/work-store: the pool's records, shared with ttt (docs/specs/2026-12-11-work-store.md), an exact npm release.
-	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@weihung1017/maestro", "@weihung1017/work-store", "pi-jev-picks", "tsx", "unbash"]);
+	assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@weihung1017/maestro", "@weihung1017/work-store", "pi-jev-picks", "tsx", "unbash", "yaml"]);
+	assert.match(manifest.dependencies.yaml, /^\d+\.\d+\.\d+$/, "the TTSR role-list parser is pinned to an exact npm release");
 	assert.match(manifest.dependencies["pi-jev-picks"], /^\d+\.\d+\.\d+$/, "Jev picks is pinned to an exact npm release");
 	assert.match(manifest.dependencies["@weihung1017/maestro"], /^\d+\.\d+\.\d+$/, "Maestro is pinned to an exact npm release");
 	assert.match(manifest.dependencies["@weihung1017/work-store"], /^\d+\.\d+\.\d+$/, "the work store is pinned to an exact npm release");
@@ -78,7 +80,6 @@ test("only the fast check may omit artifact checks, and only without dist/gui", 
 test("NOTICE.md carries the notices of what the block chunk bundles, with the version and licence text of each", guiArtifactTest, () => {
 	const notice = readFileSync(join(root, "NOTICE.md"), "utf8");
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { devDependencies: Record<string, string> };
-	const shipped = (name: string) => JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")) as { version: string };
 	const chunk = readdirSync(join(root, "dist/gui/assets")).find((name) => /^blockschunk-.*\.js$/.test(name));
 	assert.ok(chunk, "the build has a block chunk");
 	assert.match(notice, /## pi-better-show/);
@@ -87,9 +88,10 @@ test("NOTICE.md carries the notices of what the block chunk bundles, with the ve
 	assert.match(notice, /yaml\]\(https:\/\/github\.com\/eemeli\/yaml\) library \d+\.\d+\.\d+/);
 	assert.match(notice, /ISC License, Copyright Eemeli Aro/);
 	assert.match(notice, /Permission to use, copy, modify, and\/or distribute this software for any purpose/);
-	const yaml = JSON.parse(readFileSync(join(root, "node_modules/pi-better-show/node_modules/yaml/package.json"), "utf8")) as { version: string };
-	assert.ok(notice.includes(`library ${yaml.version}`), "the bundled yaml's version (the package's own copy)");
-	void shipped;
+	// npm can hoist yaml when the extension and pi-better-show pin the same version.
+	const fromShow = createRequire(join(root, "node_modules/pi-better-show/package.json"));
+	const yaml = fromShow("yaml/package.json") as { version: string };
+	assert.ok(notice.includes(`library ${yaml.version}`), "the version of yaml resolved by pi-better-show");
 });
 
 test("no file in src or gui passes 1,100 lines (docs/specs/2026-11-30-file-split.md)", () => {

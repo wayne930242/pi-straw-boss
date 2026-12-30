@@ -24,6 +24,7 @@ const WORDS = {
 		answer: () => 'Answering you first; this tab closes after that',
 		read: () => 'This tab closes in about a minute · typing holds it',
 		stale: 'Your draft stood for 30 minutes, so this tab stays open.',
+		noResult: 'No command result after 30 minutes, so this tab stays open.',
 	},
 	'zh-TW': {
 		wrap: () => '這個分頁講完就關 · 你打字時不會關',
@@ -35,6 +36,7 @@ const WORDS = {
 		answer: () => '先回答你，答完再收起這個分頁',
 		read: () => '大約一分鐘後收起這個分頁 · 你打字時不會關',
 		stale: '草稿放了 30 分鐘沒動，這個分頁就不收了。',
+		noResult: '等了 30 分鐘還沒有指令結果，這個分頁就不收了。',
 	},
 };
 
@@ -64,5 +66,6 @@ export function closeLine({ cfg, s, guiDir }: Kit) {
 		},
 		clear: () => put(),
 		stale: () => words().stale,
+		noResult: () => words().noResult,
 	};
 }

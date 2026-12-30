@@ -55,7 +55,7 @@ export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspac
 	const [all, here] = how === "new" ? [[], []] : await Promise.all([workspaces(d.run), panes(d.run)]);
 	// A name is a workspace id first (a reply to an ask a tower made for a main), else a label.
 	const byId = !!toWorkspace && all.some((w) => w.workspace_id === toWorkspace);
-	const found = all.find((w) => !isSub(w) && !isHead(w) && (!toWorkspace || (byId ? w.workspace_id === toWorkspace : w.label === toWorkspace)) && here.some((p) => p.workspace_id === w.workspace_id && p.cwd !== undefined && inside(p.cwd, root)));
+	const found = servingOf(all, here, root).find((w) => !toWorkspace || (byId ? w.workspace_id === toWorkspace : w.label === toWorkspace));
 	if (found) {
 		await d.ensure({ workspace: found.workspace_id, cwd: root });
 		return { workspace: found.workspace_id, created: false };
@@ -75,6 +75,18 @@ export async function openTowerFor(d: OpenTowerDeps, project: string, toWorkspac
 		throw cause;
 	}
 	return { workspace, created: true };
+}
+
+/** The workspaces that serve a project: a pane of theirs is inside it, wherever the workspace itself was made. */
+const servingOf = (all: Awaited<ReturnType<typeof workspaces>>, here: Awaited<ReturnType<typeof panes>>, root: string) =>
+	all.filter((w) => !isSub(w) && !isHead(w) && here.some((p) => p.workspace_id === w.workspace_id && p.cwd !== undefined && inside(p.cwd, root)));
+
+/** Their ids, for a caller that looks for the tower `openTowerFor` would reuse. */
+export async function servingWorkspaces(run: HerdrRun, project: string): Promise<string[]> {
+	const root = realpathOr(project);
+	if (!root) return [];
+	const [all, here] = await Promise.all([workspaces(run), panes(run)]);
+	return servingOf(all, here, root).map((w) => w.workspace_id);
 }
 
 const realpathOr = (path: string): string | undefined => {

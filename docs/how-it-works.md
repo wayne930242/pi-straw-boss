@@ -1799,7 +1799,7 @@ A main that dies (a crash, a kill, its pane or tab closed in Herdr) is brought b
 
 #### Closed by hand
 
-When the boss closes a coordinator's pane or tab, or ends its pi with `/quit` or Ctrl-D, and each of its open todos waits on something sb can follow, sb records it as put away, as if it had [parked](#wrapping-up-an-idle-main) (`src/server/handclose.ts`): it is on the folded line of the board, a link or its time reopens it, and its time loops fire after that. A link that ends between the close and the server's next look reopens it at once. If a todo is ready, waits in words or has a link that had ended by then, if there is no open todo, or if a subagent still works or an event loop is active, a closed pane is a death and a `/quit` a quit, as before. A tab closed for good (**End this agent**, `/boss close`, a finished wrap) has no record and never comes back.
+When the boss closes a coordinator's pane or tab, or ends its pi with `/quit` or Ctrl-D, and each of its open todos waits on something sb can follow, sb records it as put away, as if it had [parked](#wrapping-up-an-idle-main) (`src/server/handclose.ts`): it is on the folded line of the board, a link or its time reopens it, and its time loops fire after that. At `/quit` or Ctrl-D, the main checks its links and records which are open. If one of those ends before the server's next look, it reopens the tab at once. If the server is down or takes more than two seconds to answer, including connection retries, the main checks the records on disk. It leaves links it could not identify for the server to check. For a link it could not check, or a pane closed without a quit record, the server uses the recorded end time if there is one. Otherwise it treats a link already settled at its first look as having ended before the close only if that look came within five seconds. If a todo is ready, waits in words or has a link that had ended by then, if there is no open todo, or if a subagent still works or an event loop is active, a closed pane is a death and a `/quit` a quit, as before. A tab closed for good (**End this agent**, `/boss close`, a finished wrap) has no record and never comes back.
 Herdr sends `pane_closed` or `tab_closed` only when somebody asks it to close one. A pi or shell that ends or is killed sends `pane_exited`, and a Herdr stop, an update or a reboot sends neither, so none of these puts a tab away. The event does not say who asked: an agent that runs `herdr pane close` looks like the boss. A crash whose leftover pane he closes keeps its revive if the once-a-minute look saw the main dead first; closed sooner than that, the tab counts as put away. Closing a whole workspace, or a tab in the first minute after a start of Herdr or of the sb server, is read as a death.
 
 #### Who acts on a death
@@ -3240,6 +3240,34 @@ The toolbox buttons open the corresponding entry without changing it.
 If the session still runs an older bridge, choose **Reload** below the message box.
 If pi itself lacks the required interfaces, update pi, end the agent, and resume the same conversation.
 
+#### Rules and preferences in ADE
+
+**Rules** in the foot of the agent list, and **Rules and preferences** under **More** on a phone, opens the page of what you told the agents to do.
+The button is there while the snapshot carries `rules: { rev, inForce, unseen }`, and shows `unseen` above 0; a server that keeps no rules sends no such field.
+The page loads as a chunk of its own, reads `GET /<token>/api/rules`, and reads again ten seconds after each reply while it is visible.
+The reply has the entries, the projects an entry can hold in (`scopes`), the acts sb can stop (`stoppable`), and the sessions whose sb knows no rules (`oldSessions`).
+
+| Request | What it does |
+|---|---|
+| `POST /<token>/api/rules/<id>/lift` | Ends an entry in force. Deleting a preference sends this too. |
+| `POST /<token>/api/rules/<id>/undo` | Says that you never said it. |
+| `POST /<token>/api/rules/<id>/restore` | Puts a lifted or undone entry in force again. |
+| `POST /<token>/api/rules/<id>/edit` | Changes `means`, `scope`, `except` or `end`; the page sends only what you changed. |
+| `POST /<token>/api/rules/<id>/delete` | Removes the record of an entry that has ended. |
+| `POST /<token>/api/rules` | Adds an entry of your own. |
+| `POST /<token>/api/rules/seen` | Marks everything up to `rev` as seen, sent as you leave the page. |
+
+Every act on an entry carries the `rev` you saw.
+A 409 with `rule` brings the entry as it is now: the page shows it and waits for another press.
+In the form, a field that changed only elsewhere takes the new value, and one that you changed too becomes a question.
+A 409 with `clash` names the rule that already stops the same act.
+Each entry's `may` lists the acts this viewer is offered, for drawing only; the server judges every request.
+
+If no answer comes, the page says so and does not claim that anything was done.
+It never repeats an act: it reads the entries again and then tells you whether the act arrived.
+What you type stays in the tab's session storage until it is saved or you press **Cancel**.
+The types are in `src/contracts/rules.ts`.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
@@ -4069,12 +4097,13 @@ From the accepted call until the pane is gone, one line above the input box says
 |---|---|
 | Types and does not send | Waits, and the line says so. Clearing the box closes the tab at once. A draft nobody touches for 30 minutes ends the close with one line |
 | Sends a message to a tab that would come back | His message is answered first. The answer stays on the screen for a minute, then the close goes on by itself |
-| Runs a command (`/model`, `/boss …`, `!ls`) | Waits until it has ended, then leaves its picker or output on the screen for a minute; keys pressed in that minute start it anew |
+| Runs a command (`/model`, `/boss …`, `!ls`) | Waits until it has ended, then leaves its picker or output on the screen for a minute; keys pressed in that minute start it anew. After 30 minutes without a `!` result, sb cancels the close and says why. The command still keeps the tab open until pi records its result |
 | Sends a message that leads to ready work, a running monitor or subagent, a question back, a page or a card, or an answer that failed | The tab stays open and says why |
 | Asks for the tab to stay | The main calls `boss_wrap { park: false }` |
 | Sends a message to a finished tab, which would not come back | The close is cancelled, and the main is told so |
 
-sb's own notices (an idle reminder, an open card, claimed work) delay an accepted close and never cancel it. A message of another agent does.
+sb's own notices (an idle reminder, an open card, claimed work) delay an accepted close. A message from another agent cancels it.
+After a notice starts a turn, sb checks again whether the tab can close. A new todo, monitor or subagent keeps it open even if the tower already has the milestone. The tower gets that milestone only once.
 
 A pause that sb started by itself still ends at his first key or word, and is tried again after the idle time.
 
@@ -4632,7 +4661,7 @@ A pi session with a screen in Herdr looks at session start and every 2 s: when n
 <details>
 <summary>Details</summary>
 
-**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older.
+**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older. A restart, an upgrade, a `serve` takeover and a reload pass wait while the installed package is not whole on disk: a file or a dependency is missing, or npm is still replacing it. The live server goes on, whoever asked is told what is missing, and a session says so once after five minutes.
 
 </details>
 
@@ -5426,6 +5455,8 @@ A rule or preference the boss states in one tab holds in every tab it covers, un
 - An urgent exception passes by the ticket's priority. Any other exception he named is declared by the agent for one act, and he sees it.
 - `/boss rule` lists what is in force, `/boss rule lift R1` ends one everywhere, and `/boss rule undo R1` takes back its last opening, a part let through or a lift; a rule that was never opened is taken back whole, as never stated.
 - A line you type that says only 「可以開票」, 「可以派工」 or 「R1 解除」 ends the ban. For anything longer, sb asks with its own card, in the pane and on the page and phone: end it for all, keep it, or let one part through. After *keep* the same question waits ten minutes; `/boss rule lift R1` works at once.
+
+ADE lists them all under **Rules and preferences**, on this computer and on a paired phone: your words, what the agents read, the scope, the exceptions and who used one. There you can lift one, take back one you never said, bring back a lifted one, change its line, scope, exceptions or end, add one yourself, and delete one that has ended. Your quote is never edited. What you change there counts as your newest word: older words neither end the rule nor ban again what you opened. The number on the button counts what an agent recorded since you last looked.
 
 Not stopped: a script that creates tickets inside, a ticket made in the browser, Linear's own tool, and work on another device. A tower's own runs are stopped too, but cannot record a rule.
 

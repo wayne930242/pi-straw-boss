@@ -51,6 +51,8 @@ export interface DoctorFacts {
 	errors?: readonly { path: string; error: string }[];
 	/** sb's subagent host in this process (src/host/state.ts), and the Maestro build it pins; undefined out of process. */
 	host?: { state?: HostState; maestro?: string };
+	/** When another extension owns /ttsr, the reason sb is not watching the stream. */
+	ttsr?: string;
 }
 
 export type ToolState = "active" | "inactive" | "unregistered";
@@ -75,6 +77,7 @@ export interface DoctorReport {
 	host: { owner: "pi-straw-boss" | "pi-herdr-agents"; line?: string; maestro?: string };
 	/** pi-intercom is not in the settings: the sb server cannot start, the host works. */
 	intercom?: string;
+	ttsr?: string;
 	/** One line: what is wrong. */
 	finding: string;
 	/** One line: what to do next. */
@@ -159,7 +162,7 @@ export function diagnose(f: DoctorFacts): DoctorReport {
 	const host = { owner, ...(f.host?.state || f.host ? { line: describeHost(f.host?.state) } : {}), ...(f.host?.maestro ? { maestro: f.host.maestro } : {}) };
 	// The sb server needs pi-intercom (its sessions, the net, the GUI); the subagent host does not. A plain npm install brings no pi-intercom.
 	const intercom = f.host && !f.packages.includes("pi-intercom") && !f.tools.some((t) => t.name === "intercom") ? "pi-intercom is not installed: the sb server, net, GUI and subagent steering need it (pi install npm:pi-intercom); launching a subagent does not." : undefined;
-	const base = { role: f.role, expected, missing, loaded, silent, stamp, stale, pi: f.pi, provider: f.provider, model: f.model, errors, host, ...(intercom ? { intercom } : {}) };
+	const base = { role: f.role, expected, missing, loaded, silent, stamp, stale, pi: f.pi, provider: f.provider, model: f.model, errors, host, ...(intercom ? { intercom } : {}), ...(f.ttsr ? { ttsr: f.ttsr } : {}) };
 	const list = (ts: { name: string }[]) => ts.map((t) => t.name).join(", ");
 	const unregistered = missing.filter((t) => t.state === "unregistered"), inactive = missing.filter((t) => t.state === "inactive");
 	if (unregistered.length || stamp?.failed) {
@@ -180,6 +183,7 @@ export function renderDoctor(r: DoctorReport): string {
 	if (r.host.line) lines.push(`Subagent host: ${r.host.line}`);
 	if (r.host.maestro) lines.push(r.host.maestro);
 	if (r.intercom) lines.push(r.intercom);
+	if (r.ttsr) lines.push(r.ttsr);
 	const loader = r.host.owner === "pi-straw-boss" ? "sb host" : "pi-herdr-agents";
 	if (r.stamp) lines.push(`${loader} load: ${r.stamp.wrapperVersion ?? "?"} @${short(r.stamp.wrapperHead) ?? "?"}, maestro ${r.stamp.maestroVersion ?? "?"}, generation ${r.stamp.generation ?? "?"}, at ${r.stamp.loadedAt ?? "?"}${r.stamp.failed ? `, failed: ${r.stamp.failed}` : ""}`);
 	else if (r.expected.some((t) => t.package === r.host.owner && DISPATCH.includes(t.name))) lines.push(`${loader} load: no stamp (a build before the stamp, or it never loaded)`);

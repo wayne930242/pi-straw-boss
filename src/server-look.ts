@@ -13,6 +13,7 @@ import { PACKAGE, packageRoot, serverCli } from "./server/version.ts";
 import type { Kit } from "./state.ts";
 import type { Here } from "./heremark.ts";
 import { hereOnlyOpts } from "./intercept.ts";
+import { gapText, packageGap, rootOfCli } from "./server/whole.ts";
 import { type RunningTrain, runningTrains, trainsRefusal, upgradeWaits } from "./server/restartguard.ts";
 
 // A pi session's part in the sb server (docs/specs/2026-10-26-sb-backend.md, Starting, Stopping, Seeing and restarting the server): at session start, and then every 2 s, it
@@ -21,6 +22,8 @@ import { type RunningTrain, runningTrains, trainsRefusal, upgradeWaits } from ".
 
 export { RESTART_EVERY_MS };
 const RETRY_FAILED_MS = 60_000;
+/** An install takes a minute or two: a package still broken after this long is told. */
+const GAP_TOLD_MS = 5 * 60_000;
 const MAX_LOG_LINES = 200;
 const STOP_WARNING = "Every workspace then loses its live tower, and mains are demoted 15 s later. The server stays down until /boss server or `cli.mjs up` starts it again.";
 
@@ -39,7 +42,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 	// Only a session with a screen looks: a print run is short-lived, and a subagent never gets here (index.ts).
 	// A tower run (runmode.ts) looks at nothing: it could start or upgrade a server that was stopped, and a run of a server that is gone has nothing to run for.
 	let quiet: () => boolean = () => false;
-	let timer: ReturnType<typeof setInterval> | undefined, looking = false, failedAt: number | undefined, failedUpgrade: string | undefined, stopped = false, interactive = false;
+	let timer: ReturnType<typeof setInterval> | undefined, looking = false, failedAt: number | undefined, gapAt: number | undefined, failedUpgrade: string | undefined, stopped = false, interactive = false;
 
 	const slot = () => slotOf(cfg.stateDir ?? guiDir, cfg.env);
 	const cli = () => deps.cli ?? serverCli();
@@ -77,6 +80,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			// A look still in flight when the session shuts down does nothing more: it would make the folder again after the session closed.
 			if (stopped) return;
 			verdictWas = verdict.do;
+			if (verdict.do !== "upgrade") gapAt = undefined; // another session upgraded: the next gap counts from its own start
 			if (seen.runs && !seen.live && !seen.denied && seen.record) {
 				// A legacy server that can be replaced is not held. Under the lock ensure checks whether it can leave.
 				if (!seen.legacy) warnings?.server(seen.record.pid, heldText(ctx, seen), Boolean(seen.unread));
@@ -96,6 +100,13 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 				const pair = `${seen.record!.version}|${ctx.version}`;
 				if (failedUpgrade === pair) return;
 				if (upgradeWaits(ctx.log, ctx.slot.stateDir, trains(ctx), ctx.by)) return; // A3: a train live across a restart cannot land; the upgrade waits, logged once, and a later look asks again.
+				const root = rootOfCli(ctx.cli), gap = packageGap(root);
+				if (gap) {
+					gapAt ??= cfg.now();
+					if (cfg.now() - gapAt >= GAP_TOLD_MS) tellOnce(`gap:${ctx.version}`, `Straw Boss: ${gapText(root, gap)}.`);
+					return;
+				}
+				gapAt = undefined;
 				upgradePair = pair;
 				const before = seen.record!.version, done = await restart(ctx, { reason: "upgrade", upgrade: true, lockWaitMs: 0 }); if (stopped) return;
 				// An upgrade that starts a server no newer than the one it replaced would be asked for again at every look.
@@ -105,7 +116,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			failedUpgrade = undefined;
 		} catch (error) {
 			// Another session holds the lock (it starts or restarts the server); the next look finds the result. A session that shut down meanwhile tells nothing.
-			if (stopped || (error instanceof ServerError && error.code === "busy")) return;
+			if (stopped || (error instanceof ServerError && (error.code === "busy" || error.code === "package"))) return;
 			if (verdictWas === "upgrade") failedUpgrade = upgradePair;
 			else failedAt = cfg.now();
 			if (warnings?.background(error)) return;

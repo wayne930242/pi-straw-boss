@@ -7,6 +7,7 @@ import { afterEach, test } from 'node:test';
 import { awayOf } from '../src/away.ts';
 import { writeCap } from '../src/capacity.ts';
 import type { ReviveRequest } from '../src/opener.ts';
+import { postItem } from '../src/pool/store.ts';
 import { parkWelcome, type DeadRow } from '../src/revive.ts';
 import { loadRecord, recordPath, rolesDir } from '../src/roles.ts';
 import { commandRecord } from '../src/seat.ts';
@@ -96,7 +97,7 @@ test('a main that is no coordinator of his, or that was closed, handed over, wra
 		const w = rig(undefined, record); await w.sweep(); await w.closed(); assert.equal(w.read()?.park, undefined, JSON.stringify(record));
 	}
 	const gone = rig(); await gone.sweep(); rmSync(gone.role); await gone.closed(); assert.equal(gone.read(), undefined, 'ended for good: no record, nothing comes back');
-	const seat = rig(); const lock = commandRecord(seat.dir).lock(seat.session); assert.ok(lock.ok); commandRecord(seat.dir).write({ at: 1, holder: seat.session }); await seat.sweep(); await seat.closed(); lock.release(); assert.equal(seat.read()?.park, undefined, 'the command center');
+	const seat = rig(); const lock = commandRecord(seat.dir).lock(seat.session); assert.ok(lock.ok); commandRecord(seat.dir).write({ at: 1, holder: seat.session }); await seat.sweep(); lock.release(); await seat.closed(); assert.equal(seat.read()?.park, undefined, 'the command center even when its process released the lock');
 });
 test('a server that was down when he ended pi puts the tab away at its next look; one whose link had ended stays a plain quit', async () => {
 	for (const refusal of [undefined, 'car:aabbccd already settled (landed)']) {
@@ -136,6 +137,54 @@ test('pi ended by him marks a list that only waits; /new, a signal and a list wi
 		const { ended } = loadRecord(w.role)!; assert.equal(ended?.reason, how === 'new' || how === 'signal' ? how : 'quit', how); assert.equal(ended?.waits, how === 'quit' ? true : undefined, how);
 		noteSignal(undefined); await world.stopAll(); world = new World();
 	}
+});
+test('closing a core view leaves its pi alone, but quitting that pi puts the main away and wakes it on time', async () => {
+	const pane = 'core:weekly', view = rig(undefined, { pane }); await view.sweep();
+	await view.closed('tab_closed', { tab_id: 'wA:t40' }); assert.equal(view.read()?.park, undefined);
+	const quit = rig(undefined, { pane, ended: { at: Date.now(), reason: 'quit', waits: true } }); quit.dies();
+	const run = quit.d.run;
+	quit.d.run = async args => args[0] === 'pane' && args[1] === 'list' ? JSON.stringify({ result: { panes: [], coreRead: 'ok', coreRows: [] } }) : run(args);
+	quit.restart(); await quit.sweep(); assert.equal(quit.read()?.park?.byHim, true);
+	await quit.sweep(7 * hour); assert.equal(quit.calls.length, 1);
+});
+test('a command center that quits releases its seat without leaving a return mark', async () => {
+	const w = await parkRig(world), take = w.a.tool('boss_duty', { command: true, reason: 'take questions' });
+	await until(() => w.a.dialogs.length, 'the command confirm'); w.a.dialogs[0]!.settle(true); await take;
+	await w.a.stop('quit'); assert.equal(loadRecord(w.role)?.ended?.waits, undefined);
+});
+test('a train confirmed open at quit can land before the very first look', async () => {
+	const link = 'train:2026-12-26-a', w = await parkRig(world, link); await w.a.stop('quit');
+	const ended = loadRecord(w.role)!.ended!; assert.deepEqual(ended.openLinks, [link]);
+	const server = rig({ waitsOn: link }, { ended }); server.dies();
+	server.d.parking!.refuses = async (_, links) => links.includes(link) ? 'already settled' : undefined;
+	await server.sweep(); assert.equal(server.read()?.park?.byHim, true);
+});
+test('a slow server at quit gets two seconds in all, then the disk decides and the quit is marked', async t => {
+	const make = world.agent.bind(world), asked = Promise.withResolvers<{ deadline?: number; timeoutMs?: number }>();
+	t.mock.method(world, 'agent', (options: Parameters<World['agent']>[0]) => {
+		const ask = options.deps?.ask;
+		if (options.deps && ask) options.deps.ask = (r, opts) => {
+			if (r.cmd !== 'park-links') return ask(r, opts);
+			asked.resolve(opts); return new Promise(resolve => setTimeout(() => resolve({ ok: true, bossWait: true }), 3000));
+		};
+		return make(options);
+	});
+	const w = await parkRig(world, 'todo:t_abcdefghij');
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const quit = w.a.stop('quit'), options = await asked.promise; t.mock.timers.tick(3000); t.mock.timers.reset(); await quit;
+	assert.deepEqual([options.timeoutMs, options.deadline], [2000, w.now + 2000]);
+	assert.deepEqual(loadRecord(w.role)?.ended, { at: w.now, reason: 'quit' }, 'the late reply cannot overrule the completed todo on disk');
+});
+test('without a current server, quit records an open pool item but not an unknown car', async () => {
+	const item = postItem(world.stateDir, { project: world.stateDir, task: { subject: 'Build it' }, by: 'session:x', now: Date.now() });
+	const link = `item:${item.id}`, w = await parkRig(world, `${link} car:fffffff`, 0, false, true);
+	await w.a.stop('quit'); assert.deepEqual(loadRecord(w.role)?.ended?.openLinks, [link]);
+});
+test('a todo already done at quit leaves no return mark for a later look', async () => {
+	const w = await parkRig(world, 'todo:t_abcdefghij');
+	writeCap(join(w.dir, 'capacity'), { v: 1, session: 'project-a', updated: w.now, open: 0, doing: [], ready: [], closed: [{ id: 1, uid: 't_abcdefghij' }] });
+	await w.a.stop('quit'); assert.deepEqual(loadRecord(w.role)?.ended, { at: w.now, reason: 'quit' });
 });
 test('a new main in the tab he quit in keeps the waits of the one before, until the server has put that away', async () => {
 	const w = await parkRig(world, 'timer', 6); w.a.transcript.push(answer('Noted.')); await w.a.stop('quit'); const old = loadRecord(w.role)!; assert.equal(old.ended?.waits, true);

@@ -53,6 +53,8 @@ export interface PassDeps {
 	trainsRun(): boolean;
 	/** A maintenance hold lives (C4 is not built: none). */
 	hold(): boolean;
+	/** What of the package on disk is missing (whole.ts): nobody is asked to load it until it is whole. */
+	gap?(): string | undefined;
 	/** The pi-straw-boss version on disk, which `--stale` compares a session's loaded one with. */
 	version(): string;
 	/** Who may start a pass, judged on the look the start makes (reloadgate.ts `starterGate` by default). */
@@ -206,7 +208,7 @@ export function createReloadPasses(d: PassDeps) {
 	async function lookOnce() {
 		const p = active;
 		if (!p) return disarm();
-		const seen = await d.look(p.deadline), now = d.now(), by = new Map(seen.map((s) => [s.session, s])), past = now >= p.deadline, red = d.red(), trains = d.trainsRun(), hold = d.hold();
+		const seen = await d.look(p.deadline), now = d.now(), by = new Map(seen.map((s) => [s.session, s])), past = now >= p.deadline, red = d.red(), trains = d.trainsRun(), hold = d.hold(), gap = d.gap?.();
 		// A cancel may land during any await of a look: from then on the look acts on nothing and writes nothing (the cancel wrote the pass).
 		const cut = (t?: Target) => Boolean(p.ended) || (t !== undefined && t.state !== "waiting");
 		if (cut()) return;
@@ -268,6 +270,7 @@ export function createReloadPasses(d: PassDeps) {
 			// The editor is read only for a target the gate would type into, or hold for its focus alone: a busy pane's is never asked.
 			if (verdict.do === "type" || (verdict.do !== "request" && verdict.why === "focused")) verdict = reloadGate({ ...facts, editor: await d.editor(t.session) });
 			if (cut(t)) return;
+			if (gap && (verdict.do === "request" || verdict.do === "type")) verdict = { do: past ? "skip" : "wait", why: "package" };
 			if (verdict.do === "skip") { end(t, "skipped", verdict.why); continue; }
 			if (verdict.do === "wait") { t.why = verdict.why satisfies WaitReason; continue; }
 			if (verdict.do === "request") {
