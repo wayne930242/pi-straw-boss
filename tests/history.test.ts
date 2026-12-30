@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { open as openFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -31,12 +32,12 @@ function reference(path: string, text: string) {
 	return chain.map((e) => toItem(e as never, 0)).filter(Boolean).map((i) => i!.id);
 }
 
-test("the index agrees with a full parse on a file with every kind of entry, a 1.5 MB line, and lines across chunk boundaries", async () => {
+test("the index agrees with a full parse on a file with every kind of entry, 1.5 MB lines, and lines across chunk boundaries", async () => {
 	const path = file();
 	const entries: unknown[] = [header(), { type: "model_change", id: "m0", parentId: null, timestamp: "t", provider: "p", modelId: "x" }, user("u1", "m0", "hi")];
 	let parent = "u1";
 	for (let i = 0; i < 30; i++) {
-		entries.push(assistant(`a${i}`, parent, [text(`reply ${i}`), call(`c${i}`, "bash", { command: `echo ${i}` })]), result(`r${i}`, `a${i}`, `c${i}`, i === 7 ? "y".repeat(1_500_000) : `out ${i}`));
+		entries.push(assistant(`a${i}`, parent, [text(`reply ${i}`), call(`c${i}`, "bash", { command: `echo ${i}` })]), result(`r${i}`, `a${i}`, `c${i}`, i % 5 === 2 ? "y".repeat(1_500_000) : `out ${i}`));
 		parent = `r${i}`;
 		if (i === 10) (entries.push(custom("n1", parent, "intercom_message", "m", true, { from: { name: "ops" } })), (parent = "n1"));
 		if (i === 11) (entries.push(custom("n2", parent, "memory-context", "hidden", false)), (parent = "n2"));
@@ -47,7 +48,7 @@ test("the index agrees with a full parse on a file with every kind of entry, a 1
 	const r = reader(path);
 	const { items } = await r.page(undefined, 1000);
 	assert.deepEqual(ids(items), reference(path, lines(entries)));
-	assert.ok(statSync(path).size > 1 << 20, "the file spans more than one 1 MB chunk");
+	assert.ok(statSync(path).size > 8 << 20, "the file spans more than one 8 MB chunk");
 	assert.deepEqual([r.header(), r.unreadable()], [{ id: "sess-1", cwd: "/work/demo" }, 0]);
 	const big = items.find((i) => i.id === "r7")!;
 	assert.deepEqual([big.text!.length, big.more, big.callId, big.isError, big.bytes! > 1_500_000], [2048, true, "c7", false, true], "a huge result reads a preview, not the line");
@@ -247,13 +248,33 @@ test("a 50 MB session indexes inside the budget and its first page is quick", { 
 	assert.equal(first.items.length, 150);
 });
 
+test("a page, its todo list and the index wait for few reads one after another: on a busy server each of those waits is a turn of 100 ms and more", async () => {
+	const path = file(), entries: unknown[] = [header(), custom("k", null, "x", "", false)], ledger = (id: string, parentId: string, customType: string, data: object) => ({ type: "custom", customType, data, id, parentId, timestamp: "2026-12-30T09:00:00.000Z" });
+	let parent = "k";
+	const add = (e: { id?: unknown }) => (entries.push(e), (parent = e.id as string));
+	add(ledger("d0", parent, "todo/v1", { v: 1, tasks: [], nextId: 1, sessionId: "s" }));
+	for (let i = 1; i <= 30; i++) add(ledger(`d${i}`, parent, "todo/delta-v1", { v: 1, base: `d${i - 1}`, nextId: i + 1, sessionId: "s", changes: [{ id: i, subject: `task ${i}`, status: "pending" }] }));
+	for (let i = 0; i < 100; i++) (add(assistant(`a${i}`, parent, [text("one"), call(`c${i}`, "bash", { command: "echo" })])), add(result(`r${i}`, parent, `c${i}`, i % 3 ? "out" : "z".repeat(50_000))));
+	writeFileSync(path, lines(entries));
+	const fh = await openFile(path), way = Object.getPrototypeOf(fh) as { read: (...a: unknown[]) => Promise<unknown> }, read = way.read;
+	await fh.close();
+	let now = 0, waits = 0;
+	way.read = async function (...a) { if (!now++) waits++; try { return await read.apply(this, a); } finally { now--; } };
+	const count = async <T>(run: () => Promise<T>) => ((waits = 0), [await run(), waits] as const);
+	try {
+		const r = reader(path), [, index] = await count(() => r.ready), [page, some] = await count(() => r.page()), [todos, few] = await count(() => r.todos());
+		assert.deepEqual([page.items.length, todos?.length], [150, 30]);
+		assert.ok(index <= 3 && some <= 8 && few <= 5, `waits: index ${index}, page ${some}, todos ${few}`);
+	} finally { way.read = read; }
+});
+
 test("a picture an agent read shows however large it is; its words, and a copy in the details, are no picture", async () => {
 	const path = file(), picture = (size: number) => ({ type: "image", data: "A".repeat(size), mimeType: "image/png" });
 	const read = (id: string, parentId: string, content: unknown[], details?: unknown) => message(id, parentId, { role: "toolResult", toolCallId: `c-${id}`, toolName: "read", content, ...(details !== undefined && { details }), isError: false, timestamp: 1 });
 	const said = text(`{"type":"image"} ${"w".repeat(40_000)}`);
-	// The second picture's marker lies across the end of the reader's first 1 MB.
-	const pair = (n: number) => read("r2", "r1", [text("two"), picture(n), picture(50)]), across = (1 << 20) - 5 - JSON.stringify(pair(0)).lastIndexOf('"type":"image"');
-	assert.equal(JSON.stringify(pair(across)).lastIndexOf('"type":"image"'), (1 << 20) - 5);
+	// The second picture's marker lies across the end of the reader's first 8 MB.
+	const pair = (n: number) => read("r2", "r1", [text("two"), picture(n), picture(50)]), across = (8 << 20) - 5 - JSON.stringify(pair(0)).lastIndexOf('"type":"image"');
+	assert.equal(JSON.stringify(pair(across)).lastIndexOf('"type":"image"'), (8 << 20) - 5);
 	writeFileSync(path, lines([header(), user("u1", null, "look"), read("r1", "u1", [text("Read image file"), picture(300_000)]), pair(across), read("r3", "r2", [said]), read("r4", "r3", [said, picture(10)], { copy: [picture(10)] })]));
 	const r = reader(path);
 	await r.ready;
