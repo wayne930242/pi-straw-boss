@@ -15,6 +15,8 @@ import { slipRefusals } from "../train/slipcheck.ts";
 
 /** How long an integrator may be missing at the start before its car is returned: one look misses a session while the broker reconnects (the notice sender waits as long, carnotices.ts). */
 export const AWAY_MS = 30_000;
+/** How long an integrator no look finds may stay away before his cars wait on his resend list instead. After a restart every session asks at once, and a look can fail for a minute (2026-12-30: seven cars of a live integrator went back). */
+export const MISSING_MS = 10 * 60_000;
 const REASON_CHARS = 600;
 
 export interface RehydrateDeps {
@@ -48,8 +50,8 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
 }
 
 /**
- * The held cars of the book's start, looked at until none is left: `tick` resolves true once every one was taken back or returned. A car whose integrator a look misses waits `AWAY_MS` for a second look; a broker that cannot be
- * asked decides nothing.
+ * The held cars of the book's start, looked at until none is left: `tick` resolves true once every one was taken back, returned for a fault of its own, or left on the resend list. A car whose integrator the looks miss waits
+ * `MISSING_MS`, then stays held for a resend and is never returned; a broker that cannot be asked decides nothing.
  */
 export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 	const missed = new Map<Unconfirmed, number>(), waiting = new WeakMap<Unconfirmed, number>();
@@ -99,7 +101,11 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 				}
 				waiting.delete(u);
 				const found = rule ?? await verdict(d, u, live, session);
-				if ("missing" in found && found.missing && now - (missed.get(u) ?? (missed.set(u, now), now)) < AWAY_MS) continue;
+				// A session nobody found says nothing about the car, so it never goes back for that: a return tells its author to rework it.
+				if ("missing" in found && found.missing) {
+					if (now - (missed.get(u) ?? (missed.set(u, now), now)) >= MISSING_MS) d.book.holdForResend(u, found.why);
+					continue;
+				}
 				const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 				if ("session" in found) {
 					const { life, forward } = riding(u, found.session, route.path);

@@ -11,7 +11,7 @@ import { carLineages, savedHolders } from "../src/server/wrapprune.ts";
 import { readYards } from "../src/server/trainyard.ts";
 import { carRows } from "../src/carline.ts";
 import type { SavedBook } from "../src/server/carstore.ts";
-import { AWAY_MS, rehydrator } from "../src/server/carrehydrate.ts";
+import { AWAY_MS, MISSING_MS, rehydrator } from "../src/server/carrehydrate.ts";
 import { boardPath, carsDir, writeBoard, writeEnd } from "../src/train/board.ts";
 import { carFileName, type CarView } from "../src/train/cars.ts";
 import { type CarCtx, type CarParams, type CarToolDeps, trainCar } from "../src/traincar.ts";
@@ -378,16 +378,30 @@ test("a successor's checkout can refuse a previously valid slip", async () => {
 	assert.match(String(book.viewOf("acme", "web", SHA_A)?.file.states[1]?.reason), /train check: .*risk/);
 });
 
-for (const online of [true, false]) test(`a ${online ? "wrong-project" : "missing"} successor cannot take a receipt and the return waits for reconnect`, async () => {
+for (const online of [true, false]) test(`a ${online ? "wrong-project" : "missing"} successor cannot take a receipt, and the car waits on the resend list, never returned`, async () => {
 	const { w, book } = await restarted();
 	const { look } = takeover(w, "someone-else", online);
 	assert.equal(await look.tick(), false);
-	w.tick(AWAY_MS - 1);
+	w.tick(MISSING_MS - 1);
 	assert.equal(await look.tick(), false);
 	w.tick(1);
 	assert.equal(await look.tick(), true);
 	assert.equal(book.forwardOf(SHA_A, NEXT), undefined);
-	assert.match(String(book.viewOf("acme", "web", SHA_A)?.file.states[1]?.reason), online ? /sess-integ-3.*not.*integrator.*acme/ : /sess-integ-3.*not live/);
+	assert.equal(book.viewOf("acme", "web", SHA_A), undefined, "the car is no life of the book, so nobody is told it came back");
+	assert.deepEqual(book.pending().map((p) => p.entry.state), []);
+	assert.ok(w.logs.some((line) => line.includes("held") && (online ? /sess-integ-3.*not.*integrator.*acme/ : /sess-integ-3.*not live/).test(line)));
+});
+
+test("a live integrator whose checkout no look can read for minutes after a restart keeps his cars, and takes them back when it can (2026-12-30)", async () => {
+	const { w, book } = await restarted();
+	let jammed = true;
+	const look = rehydrator({ book, now: w.now, integrator: async () => INTEG, sessions: async () => [COORD, COORD2, INTEG], successor: (id) => id,
+		checkout: async () => { if (jammed) throw new Error("List sessions timeout"); return w.checkout; } });
+	for (let i = 0; i < 6; i++) { assert.equal(await look.tick(), false); w.tick(AWAY_MS); }
+	assert.deepEqual(states(await w.integ.read("acme")).filter((s) => s.includes("returned")), []);
+	jammed = false;
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-16:received"]);
 });
 
 test("todo #256: a received car whose slip passes and whose coordinator is live comes back as the book's own, with no second received notice; a second look and a second start take nothing twice", async () => {
