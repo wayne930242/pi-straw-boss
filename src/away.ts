@@ -119,34 +119,38 @@ export function lookAway(dir: string, who: string, now: number, workspace?: stri
 
 /**
  * The wake by hand, by the boss or a tower: the server's next look reopens the same session in its folder. It settles no wait. `words` say what to do there and reach it as a message. A second press, and a press while its timer fires, find the
- * wake already asked for: there is one reopening. Undefined when nothing put away goes by that name; a refusal throws.
+ * wake already asked for: there is one reopening. His own press (`by` BOSS, set where the page or his terminal proved him, and no `why`) does not wait for a red device.
+ * Undefined when nothing put away goes by that name; a refusal throws.
  */
 export function wakeAway(dir: string, who: string, o: { by: string; words?: string; workspace?: string; /** Said instead of whose hand it was. */ why?: string }, now: number): { session: string; name: string; status: 'asked' | 'waiting for room' | 'already asked'; text: string } | undefined {
 	const hit = find(dir, who, now, o.workspace);
 	if (!hit) return;
-	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, reason = o.why ?? (o.by === BOSS ? BY_HAND : `${line(o.by)} opened it by hand.`);
+	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, his = o.by === BOSS && o.why === undefined, reason = o.why ?? (his ? BY_HAND : `${line(o.by)} opened it by hand.`), pressed = his ? true as const : undefined;
 	const note = (file: string) => { if (words && !readLedger(dir, file, session).missed.some(m => m.from === o.by.slice(0, 80) && m.text === words)) noteMissed(dir, file, now, o.by, words); };
-	let already = false;
+	let already = false, critical = false, free = his;
 	if ('parked' in hit) {
 		const { file, ended } = hit.parked;
 		const kept = changePark(dir, file, ended.at, p => {
 			already = !!p.wake && !p.failed;
-			if (already && reason === BY_HAND && !p.wake!.endsWith(BY_HAND)) p = { ...p, wake: `${p.wake} ${BY_HAND}` }; // the first cause stays; his press counts as his input
+			if (already && his && !p.pressed) p = { ...p, pressed, red: p.critical && p.red, wake: p.wake!.endsWith(BY_HAND) ? p.wake : `${p.wake} ${BY_HAND}` }; // the first cause stays; his press counts as his input, and it waits for room no longer
+			if (already) { critical = !!p.critical; free ||= !!p.pressed; }
 			note(file);
-			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 };
+			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, pressed, red: undefined, unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 };
 		});
 		if (!kept) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
 	} else {
 		const { role, cwd, at } = hit.closed;
 		if (!existsSync(role.file)) throw new ReviveRefused(`The conversation file of ${line(name)} is gone: ${role.file}`);
 		if (cwd && !existsSync(cwd)) throw new ReviveRefused(`The folder of ${line(name)} is gone, and pi cannot reopen it without one: ${cwd}. Its conversation is still in ${role.file}`);
-		if (!reopenRole(dir, role, now, { session, name, ...(cwd && { cwd }), why: 'It is opened again.', until: now + DAY, links: [], tickets: [], wake: reason, wakeAt: now, hand: true, closed: at })) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
+		if (!reopenRole(dir, role, now, { session, name, ...(cwd && { cwd }), why: 'It is opened again.', until: now + DAY, links: [], tickets: [], wake: reason, wakeAt: now, hand: true, ...(pressed && { pressed }), closed: at })) throw new ReviveRefused(`${line(name)} is open again: write to it there.`);
 		note(role.file);
 		forgetClosed(dir, session);
 	}
-	const red = redNow(dir, now), label = line(name);
-	return { session, name, status: red ? 'waiting for room' : already ? 'already asked' : 'asked',
-		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${red ? `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.` : 'It reopens within a minute or two.'} Its waits stay as they were.` };
+	const red = redNow(dir, now), label = line(name), held = free ? critical : red;
+	const when = free && critical ? 'Memory is critically short, so nothing opens now; it reopens as soon as that passes.' : !red ? 'It reopens within a minute or two.'
+		: free ? 'It reopens within a minute or two, though the device is red; only critically short memory can hold it back, and the board then says so.' : `The device is red, so it waits up to ${ROOM_MS / 60_000} minutes for room.`;
+	return { session, name, status: held ? 'waiting for room' : already ? 'already asked' : 'asked',
+		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : `Wake requested for ${label}.`} ${when} Its waits stay as they were.` };
 }
 /** A tower's `boss_revive_main` on a put-away main of its workspace; undefined, at once, when `session` names none. A dead or quit main of that name there comes first: `rows` lists them. */
 export function wakeByTower(dir: string, session: string, reason: string, o: { by: string; workspace?: string }, now: number, rows: () => Promise<DeadRow[]>) {

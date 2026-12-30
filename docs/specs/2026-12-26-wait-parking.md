@@ -136,7 +136,10 @@ A plain main reads of a put-away main what `board_read` gives it of a live one: 
 
 A wake by hand takes an optional line of what to do. It goes through the ordinary wake: one mark on the role record, one reopening however often it is pressed or if the deadline falls at the same moment.
 The reopened session reads who woke it and the line. Its waits stay as they were, and sb does not park it again for an hour.
-On a red device the wake is kept and the answer says that it waits up to 10 minutes for room.
+On a red device a wake by a tower is kept, and the answer says that it waits up to 10 minutes for room.
+The boss's own press opens the tab at the next look, also on a red device (2026-12-30: 「你親手按的不再等 10 分鐘；只有記憶體嚴重不足時才先擋，並告訴你原因。agent 或排程要開的照舊等候。」). So does his press on one that already waits for room for another cause.
+It neither waits for the one turn in each minute's sweep nor takes it. Only critically short memory holds it: the row then stands outside the fold and says so, on the page and in the terminal, and the tab opens once that passes.
+sb knows his press by `pressed` in the park record, which `wakeAway` (`src/away.ts`) sets for the page's button and his `/boss board wake`. The words of a wake prove nothing, since an agent can word one the same way.
 
 A tab that closed by itself is opened again the same way, for 14 days: its role returns as a parked one that is due.
 One that a tower opened is wrapped again only after a new wait has ended; one the boss opened, as above.
@@ -167,7 +170,7 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
    Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.
    After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
 3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
-   It waits at most 10 minutes from its due time, because that time can be a customer's update window. Then it opens anyway: one tab in each minute's sweep, the longest due first.
+   It waits at most 10 minutes from its due time, because that time can be a customer's update window. A tab the boss [opened by hand](#the-list) does not wait. Then it opens anyway: one tab in each minute's sweep, the longest due first.
    One that joined and closed again has its turn like any other; one whose session is still listed as open has none, so it does not hold up the rest.
    Only critical memory (`kern.memorystatus_vm_pressure_level` 4 on macOS) still holds it, and the row then stands outside the fold as overdue.
    The server uses the workspace opener, the revive lock, pi file and identity checks, not a tower run or a new main. This path spends no crash retries.
@@ -183,7 +186,9 @@ If the broker has forgotten the session, sb saves the text before requesting a w
 It sends kept messages to that session id even if the user reopened the conversation by hand outside Herdr.
 Before each send, sb saves the batch text and length so a retry uses the same message id and text and leaves later arrivals for the next batch.
 Direct broker mail from a plain CLI or another machine cannot: the broker holds it in memory for at most 24 hours and loses it on restart.
-It delivers retained mail to the same session on reconnect. Refuse a pause that depends on such a reply and show this limit on every parked row.
+The sender's own session wakes the main instead: after an `intercom` message to a parked main that the broker queued, or refused because it no longer knew the session, sb asks for the wake (`src/parkmail.ts`). A message with `noWake`, an `ask`, and a short id or name that fits several mains wake nobody.
+So that the sender knows which it was, the result of a queued or refused message gets one more line: the main's name, its full session id and its workspace, whether sb asked for its wake and, if not, what does: its workspace's tower, or a send to the full id without `noWake`. If several sessions share the short id, the line lists the full id and name of each one sb knows. A delivered message gets no line, nor does a teammate's turn.
+The broker delivers retained mail to the same session on reconnect. Refuse a pause that depends on such a reply and show this limit on every parked row.
 Retain the role, topic and claim lease until the owner returns, the boss drops the wait, or final recovery fails past the deadline without a successor.
 No handoff file, ticket or pool post is made.
 A plain wrap still ends the role. A quit with work left still needs an explicit revive.

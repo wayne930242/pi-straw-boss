@@ -1,0 +1,67 @@
+import type { ToolResultEvent } from '@earendil-works/pi-coding-agent';
+import { idOfName, noteMissed, sessionNotes } from './revive.ts';
+import { parkedRoles, readRecords, type Sleeping, wakeParked } from './roles.ts';
+import { line } from './safetext.ts';
+import { closedTabs } from './selfwrap.ts';
+import type { Kit } from './state.ts';
+
+// What pi-intercom's own tool does with a message to a parked main (docs/specs/2026-12-26-wait-parking.md, "From the last turn to the next"). The broker knows only that the session is not connected, so sb wakes the main for
+// mail that waits for it, and tells the sender whom it wrote to and whether that wakes it. pi-intercom is a foreign package: this reads its result and changes nothing there.
+
+interface Details { delivered?: boolean; delivery?: string; outcomeKnown?: boolean; error?: boolean; reason?: string; recipientLabel?: string; messageId?: string }
+interface Input { to?: unknown; action?: string; noWake?: boolean; message?: unknown; attachments?: unknown[] }
+interface Known { session: string; name: string; parked?: string }
+
+const LISTED = 8;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** What `to` names, in the broker's order: a full id, else a name in any case, else the first 8 or more characters of an id. */
+function matches<T extends Known>(rows: readonly T[], to: string): T[] {
+	const by = [rows.filter(r => same(r.session, to)), rows.filter(r => same(r.name, to)), to.length >= 8 ? rows.filter(r => r.session.toLowerCase().startsWith(to.toLowerCase())) : []];
+	return by.find(found => found.length) ?? [];
+}
+/** Every session that goes by `to`, as far as sb knows: put away, open now, closed by itself, and any other whose role record is still here. */
+function known(dir: string, to: string, open: readonly Known[], asleep: readonly Known[], now: number): Known[] {
+	const rows = new Map<string, Known>([...closedTabs(dir, now).map(({ session, name }) => ({ session, name })), ...asleep, ...open].map(r => [r.session, r])); // the last word on a session is that it is open
+	if (to.length >= 8) for (const { record: { file } } of readRecords(dir)) {
+		const session = idOfName(file);
+		if (session?.toLowerCase().startsWith(to.toLowerCase()) && !rows.has(session)) rows.set(session, { session, name: sessionNotes(file).name ?? session.slice(0, 8) });
+	}
+	return matches([...rows.values()], to).sort((a, b) => Number(b.parked !== undefined) - Number(a.parked !== undefined));
+}
+
+/** `remote`: a teammate's turn, which hears nothing of this computer's mains. */
+export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' | 'guiDir' | 'me'>, e: Pick<ToolResultEvent, 'content' | 'details' | 'input'>, remote: () => boolean) {
+	const details = (e.details ?? {}) as Details, input = (e.input ?? {}) as Input, raw = input.to ?? details.recipientLabel;
+	if (typeof raw !== 'string' || !raw.trim() || raw.includes('@')) return;
+	const to = raw.trim(), queued = details.delivery === 'queued';
+	// Delivered, answered, unconfirmed (it may still arrive), or asked and then given up: nothing to add.
+	const refused = !queued && (details.delivered === false || details.delivery === 'failed' ? details.outcomeKnown !== false : details.error === true && details.delivered === undefined && details.messageId === undefined);
+	if (!queued && !refused) return;
+	const roles = parkedRoles(guiDir), owner = input.noWake ? undefined : wakes(roles, raw);
+	const say = (text: string) => ({ content: [...e.content, { type: 'text' as const, text }] });
+	let woke = false;
+	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in the broker mailbox.');
+	else if (owner && details.reason === 'Session not found' && input.action === 'send' && typeof input.message === 'string') {
+		noteMissed(guiDir, owner.file, cfg.now(), me(), input.message);
+		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
+		return { content: [{ type: 'text' as const, text: `sb kept the text for ${remote() ? owner.park.session : label(rowOf(owner))} and requested a wake.${input.attachments?.length ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
+	}
+	if (remote() || !matches(roles.map(rowOf), to).length) return;
+	// One he opened by hand keeps its record until it took its first message: the live list says that it is open.
+	const open = (await s.c?.listSessions().catch(() => undefined))?.map(x => ({ session: x.id, name: x.name ?? x.id })), live = new Set(open?.map(x => x.session));
+	const asleep = roles.filter(r => (open ? !live.has(r.park.session) : !r.park.joined)).map(rowOf);
+	const all = known(guiDir, to, open ?? [], asleep, cfg.now()), one = all[0];
+	if (!one || !all.some(r => r.parked !== undefined)) return;
+	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}`);
+	const head = `sb: ${label(one)} is a parked main: its tab is closed until its wait ends.`;
+	return say(woke ? `${head} sb has asked for its wake, and it reads this message once its tab is open; on a red device that can take a while.`
+		: queued ? `${head} This message does not wake it, and the broker keeps it for at most 24 hours. ${HOW}` : `${head} The message did not reach it and does not wake it. ${HOW}`);
+}
+const HOW = 'What wakes a parked main: the tower of its workspace (boss_revive_main), or a send to its full id without noWake.';
+const rowOf = (r: Sleeping): Known => ({ session: r.park.session, name: r.park.name, parked: r.workspace });
+const label = (r: Known) => `«${line(r.name)}» (session ${r.session}${r.parked === undefined ? '' : `, parked in workspace ${r.parked}`})`;
+/** The one main such mail wakes. */
+function wakes(roles: readonly Sleeping[], to: string) {
+	const rows = roles.filter(r => r.park.session === to || r.park.name === to || to.length >= 8 && r.park.session.startsWith(to));
+	return rows.length === 1 ? rows[0] : undefined;
+}

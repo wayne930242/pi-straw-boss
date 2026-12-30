@@ -6,6 +6,7 @@ import { tellOnce } from "../sbcore/recovery.ts";
 import { displaced } from "../sbcore/moved.ts";
 import { checkParked, parkChecks, type ParkingHost, redRoom } from './parkwatch.ts';
 import { parkedRoles } from '../roles.ts';
+import { followNames, topicsDir } from '../topic.ts';
 import { putAway } from '../waitparking.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
@@ -76,6 +77,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 			}
 			const rows = new Map<string, DeadRow[]>(), pending: DeadRow[] = [];
 			const sessions = await d.sessions(), room = redRoom(d, new Set(sessions.map(s => s.id)));
+			followNames(topicsDir(d.stateDir), new Map([...parkedRoles(d.stateDir).map(r => [r.park.session, r.park.name] as const), ...sessions.flatMap(s => s.name ? [[s.id, s.name] as const] : [])])); // open now: the name it has now
 			for (const { workspace, checkout } of served) {
 				const found = await gatherDead({ stateDir: d.stateDir, run: d.run, now: d.now(), sessions: async () => sessions, sessionList: sessions, root: d.root, workspace, ...(checkout ? { checkout } : {}), recovering: d.recovering(), seen: (file) => seen.get(file) ?? { first: d.now(), looks: 0 } });
 				rows.set(workspace, found);
