@@ -845,17 +845,19 @@ export function createLinkWaits(d: WaitsDeps) {
 				// D14: an approval names the owner the raising device's delegate entry gives (none: the standing main) and carries no ask; its answer is the wait's state.
 				const kind: WaitKind = wire.kind === "question" ? "question" : wire.kind === "notice" ? "notice" : wire.kind === "approval" ? "approval" : "wait", ask = kind !== "notice" && kind !== "approval" ? item.awaitsReply : undefined;
 				const named = wire.owner && (wire.kind === 'notice' || wire.kind === 'question') && !wire.re && d.unattended?.();
-				if (named) {
+				// A wait for one main of this box goes to that main's workspace too, under the same check. With no such main it stays where it arrived.
+				if (named || (kind === "wait" && wire.owner && !wire.re && d.unattended?.())) {
 					const net = await d.net(), candidates = d.workspaces().flatMap(ws => waitMains(ws, net, d.deviceId()).map(m => ({...m, ws})));
 					const handle = boardHandle(wire.owner);
 					const id = handle ? undefined : ownerOf(wire.owner, candidates)?.id;
 					const matches = candidates.filter(m => handle ? m.board === `b:${handle}` : m.id === id);
 					const target = matches.length === 1 ? matches[0] : undefined;
-					if (!target || target.worker || !d.report?.(target.id, target.opener, item.team, item.from)) {
+					const eligible = target && !target.worker && d.report?.(target.id, target.opener, item.team, item.from);
+					if (!eligible && named) {
 						const sent = await receipts.send(at,item.team,item.from,{id:wire.id,state:'declined',owner:'',what:wire.what,handle:''},'No eligible box main took this message. Check the name and delegate.');
 						return sent ? true : 'held';
 					}
-					at = target.ws;
+					if (eligible) at = target.ws;
 				}
 				const admitted = await open(at, { wait: wire.id, ...(ask ? { ask } : {}), kind, device: item.from, team: item.team, label: item.fromLabel, short: item.fromShort, owner: wire.kind && wire.kind !== "approval" && !named ? "" : waitOwner(wire.owner), what: waitWhat(wire.what) || "(no summary)", text: item.text, ...(wire.handle ? { handle: wire.handle } : {}), ...(re !== undefined ? { re } : {}), ...(noteOn ? { noteOn } : {}), ...(on ? { noteSlot: wire.re } : {}), ...(via ? { via } : {}) });
 				if ("id" in admitted) return true;

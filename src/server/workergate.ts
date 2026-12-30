@@ -1,9 +1,12 @@
 import { join } from "node:path";
-import { capDir, readBudget } from "../capacity.ts";
+import { capDir, readBudget, readDevice } from "../capacity.ts";
+import { createReservations } from "../capres.ts";
 import { readHold } from "../hold.ts";
 import { OpenLimitError } from "../openlimits.ts";
 import type { PeerSender } from "../opener.ts";
-import { readWorkers } from "./workeropen.ts";
+import { admitPoints } from "../workercap.ts";
+import type { WorkerSpec } from "../workerslip.ts";
+import { modelRefusal, readWorkers } from "./workeropen.ts";
 import type { WorkerDoor } from "./workerally.ts";
 
 /** A repeat of a slip already opened: its ask has a worker. Thrown before any reply, so the ask stays the worker's. */
@@ -32,5 +35,15 @@ export function gate(d: WorkerDoor, peer: PeerSender): { config: { models: strin
 	const passed = boxGate(d, peer), full = d.room();
 	if (full) throw new OpenLimitError(full);
 	return passed;
+}
+/**
+ * What a new worker is refused for whatever tower takes it: the box's own checks, its model, and its points now (the trial reservation is dropped at once). An item so refused goes home before a tower is opened for it.
+ */
+export function openGate(d: Pick<WorkerDoor, "stateDir" | "now">, peer: Pick<PeerSender, "id">, spec: Pick<WorkerSpec, "model" | "points">): void {
+	const { config, budget } = boxGate(d, peer), model = modelRefusal(config.models, spec.model);
+	if (model) throw new OpenLimitError(model);
+	const dir = capDir(join(d.stateDir, "board")), store = createReservations(dir, d.now), got = admitPoints({ room: () => readDevice(dir, d.now()), store }, budget, spec.points, { session: "", worker: "", self: true });
+	if ("refusal" in got) throw new OpenLimitError(`${got.refusal}: this worker needs ${spec.points}`);
+	store.drop(got.id);
 }
 export const turnOfDoor = turnOf;

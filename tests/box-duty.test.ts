@@ -261,3 +261,14 @@ test('sleep does not count toward the two-hour reminder or the four-hour card', 
 	r.step(2*hour); await r.router.tick(); await r.router.tick(); assert.equal(r.cards().length, 1);
 	assert.doesNotMatch(JSON.stringify(r.cards()), /secret/);
 });
+
+test('on a box, a wait for one main it may reach goes to that main in its own workspace; for another it stays where it arrived', async t => {
+	const r = rig(t, false, { unattended: () => true, box: () => false, report: id => id === 'gamma' });
+	const at = (ws: string) => readWaits(r.slot, ws).entries.map(w => [w.owner, w.toldTo?.map(m => m.name)]);
+	await r.take('', 'mac', 'gamma');
+	assert.deepEqual([at('w1'), at('w2')], [[], [['gamma', ['gamma']]]]);
+	await r.take('', 'mac', 'beta');
+	assert.deepEqual(at('w1').map(([owner]) => owner), ['beta'], 'a main this device may not reach keeps the old way');
+	await r.take('', 'mac', 'alpha');
+	assert.deepEqual(at('w1').at(-1), ['alpha', ['alpha']], 'an owner where it arrived is told there');
+});

@@ -138,12 +138,16 @@ test("a pool worker with no tower asks the server terminal for its project works
 	const towers = await start(true);
 	const item = postItem(world.stateDir, { project, task: { subject: "build" }, by: "boss", now: Date.now() });
 	const claim = { key: poolKey(project).key, item, id: item.id, n: 1, file: join(world.root, "claim") };
-	const open = () => towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } });
+	const open = (spec: object = {}) => towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1, ...spec } });
 	const config = join(world.stateDir, "config.json"), before = existsSync(config) ? JSON.parse(readFileSync(config, "utf8")) : {};
 	await assert.rejects(open(), /config\.json has no workers section/);
 	await new Promise((done) => setTimeout(done, 200));
 	assert.deepEqual(terminal.calls, [], "a box that takes no workers opens no tower for the item");
 	writeFileSync(config, JSON.stringify({ ...before, workers: { models: [] }, capacity: { ...before.capacity, budget: 8 } }));
+	await assert.rejects(open({ model: "no/such" }), /not in this box's workers\.models/);
+	await assert.rejects(open({ points: 20 }), /this worker needs 20/);
+	await new Promise((done) => setTimeout(done, 200));
+	assert.deepEqual(terminal.calls, [], "nor for a model or points it cannot take");
 	await assert.rejects(open(), NoTowerYet);
 	await until(() => towers.status().some(row => row.label === "project" && row.state === "live"), "pool tower opened");
 	assert.deepEqual(terminal.calls, [["create", project, "project"]]);
@@ -165,6 +169,8 @@ test("a tower made above the project takes its pool worker: the item waits for n
 		return true;
 	});
 	assert.equal(terminal.calls.length, calls);
+	const given = { ...claim, item: { ...item, from: { give: { name: "x" } } } } as unknown as typeof claim;
+	await assert.rejects(towers.poolWorker({ project, claim: given, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } }), NoTowerYet, "a given item opens its main in the tower's own folder, so it takes no tower above the project");
 });
 
 test("the server's link holder opens an unattended project through the selected terminal", async () => {

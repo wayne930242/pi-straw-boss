@@ -8,7 +8,7 @@ import { addRoute, type answeredAsks, markFinal, openedRoom, type Peer, readRout
 import { createWorkerEnds } from "./workerrelay.ts";
 export { workerReport } from "./workerrelay.ts";
 import type { Slot } from "./record.ts";
-import { boxGate } from "./workergate.ts";
+import { openGate } from "./workergate.ts";
 import { servingWorkspaces } from "./opentower.ts";
 import type { RunWho } from "./rungate.ts";
 import { openWorker, type WorkerSlip } from "./workerally.ts";
@@ -72,16 +72,16 @@ async function workerDoor(d: Deps): Promise<Opened> {
 export async function poolWorkerDoor(t: { slot: Slot; live(): (LiveLike & { record: { cwd?: string } })[]; answered: ReturnType<typeof answeredAsks>; o: Deps["o"]; now(): number; log: Deps["log"]; run?: HerdrRun; tower?(project: string): void }, w: PoolWorkerOpen): Promise<Opened> {
 	const live = () => t.live().filter((x) => x.openAlly);
 	let l = live().find((x) => x.record.cwd !== undefined && inside(x.record.cwd, w.project)), checkout: string | undefined;
-	if (!l && t.run) {
+	const give = w.claim.item.from?.give;
+	if (!l && t.run && !give) {
 		// A tower made above the project serves it too: opening one would only find it again, so the item would wait for nothing (box 2, 12/30).
 		const serving = await servingWorkspaces(t.run, w.project).catch(() => [] as string[]);
 		if ((l = live().find((x) => serving.includes(x.record.workspace)))) checkout = w.project;
 	}
 	// Refused by the box itself, an item opens no tower: the workspace and tower opened for it would stay behind, and draw the waits of the project's other mains (box 1, 12/30).
-	if (!l && !w.claim.item.from?.give) boxGate({ stateDir: t.slot.stateDir, now: t.now }, { id: `link:${w.device}` });
+	if (!l && !give) openGate({ stateDir: t.slot.stateDir, now: t.now }, { id: `link:${w.device}` }, w.spec);
 	if (!l) throw (t.tower?.(w.project), new NoTowerYet(`no tower of ${w.project.split("/").at(-1)} runs on this computer yet`));
 	const short = shortId(w.device), peer = { device: w.device, label: w.label, short, team: w.team, teamName: w.team.slice(0, 6) };
-	const give=w.claim.item.from?.give;
 	if(give&&l.openAlly)return l.openAlly({request:w.brief,sender:`link:${w.device}`,peer:{id:`link:${w.device}`,label:w.label,short},duty:'coordinator',poolClaim:w.claim,label:give.name,model:w.spec.model});
 	const who: RunWho = { id: `pool-${w.claim.item.id}`, kind: "ally", workspace: l.record.workspace, device: w.device, deviceLabel: w.label, deviceShort: short, team: w.team, level: "dispatch", pane: "" };
 	return workerDoor({ slot: t.slot, ws: l.record.workspace, who, peer, answered: t.answered, l, o: t.o, now: t.now, log: t.log, ...(t.run ? { run: t.run } : {}), ...(checkout ? { checkout } : {}),

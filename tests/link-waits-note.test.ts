@@ -146,7 +146,7 @@ test("a sender note reaches the taker, not the standing main, without closing or
 });
 
 test("the moment a main sends a standing notice to a device whose wait it holds, the result says a note on it goes in its thread", async () => {
-	const link = { holder: { resolveTeammate: () => ({ ok: true, id: BOX, short: "n2knna", label: "waydosoft", team: "t1" }), capsFor: () => NOTE_CAPS, deviceId: MAC }, request: async () => ({ ok: true, text: "Sent.", details: { team: "t1", device: BOX, id: "e".repeat(32), waited: true } }) };
+	const link = { holder: { resolveTeammate: () => ({ ok: true, id: BOX, short: "n2knna", label: "waydosoft", team: "t1" }), capsFor: () => NOTE_CAPS, deviceId: MAC }, policyMode: () => "attended", request: async () => ({ ok: true, text: "Sent.", details: { team: "t1", device: BOX, id: "e".repeat(32), waited: true } }) };
 	const panes = [{ pane_id: "p1", workspace_id: "wA", tokens: { sb_role: "main" } }];
 	const hub = startLinkWaits({ slot, env: {}, now: Date.now, log: () => {}, run: (async () => JSON.stringify({ result: { panes } })) as never, sessions: async () => [{ id: "main-1", name: "box main", herdrLocation: { paneId: "p1" } }] as never, towers: () => ({ identityOf: () => "sb-tower-wa", post: async () => true }) as never, link: () => link as never, stops: [], asks: createAsks(slot), tickMs: false });
 	writeService(slot, { workspace: "wA", label: "Alpha", id: "sb-tower-wa", name: "tower", pane: "wA:p0", tab: "wA:t0", created: new Date().toISOString(), seq: 1 });
