@@ -2383,7 +2383,7 @@
 	"ru_asked": "{who} asked you",
 	"ru_told": "You told {who}",
 	"ru_wrote": "You wrote",
-	"ru_does_stop": "When an agent starts on {acts}, sb stops it and shows it this one.",
+	"ru_does_stop": "sb stops an agent from {acts} and shows it this one.",
 	"ru_does_stop_it": "When an agent does this, sb stops it and shows it this one.",
 	"ru_does_note": "sb tells the agents this one, but no tool can stop them. Whether they follow it is up to them.",
 	"ru_does_allow": "sb tells the agents this one: they may do it without asking you.",

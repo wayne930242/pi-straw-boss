@@ -40,7 +40,8 @@ html[data-mode="ade"] .ru-group > h3 { display: flex; align-items: center; justi
 .ru-row .ru-line > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ru-line > .ade-ico { margin-right: -8px; }
 .ru-row > .ru-line + .ru-line { color: var(--text); }
-.ru-tag { flex: none; padding: 0 8px; border: 1px solid var(--dim); border-radius: 12px; color: var(--text); font-weight: 600; font-size: var(--ru-s); line-height: calc(var(--ru-s) + 5px); }
+.ru-tag, .ru-word { flex: none; padding: 0 8px; border: 1px solid var(--dim); border-radius: 12px; color: var(--text); font-weight: 600; font-size: var(--ru-s); line-height: calc(var(--ru-s) + 5px); }
+.ru-word { margin: 2px 0 auto; }
 html[data-mode="ade"] .ru-new { flex: none; min-width: 24px; color: var(--text); font: 600 12px/24px var(--sans); text-align: center; }
 html[data-mode="ade"] .ru-page .ru-new::before { animation: none !important; } /* the list is drawn anew under him */
 .ru-page .ru-turn { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 12px; color: var(--dim); font-size: 13px; }
@@ -102,7 +103,7 @@ html[data-mode="ade"] .ru-card > h3 { display: flex; align-items: center; gap: 6
 .ru-pick > input:not([type="date"]) { flex: none; width: 14px; height: 14px; appearance: none; border: 1px solid var(--dim); border-radius: 3px; }
 .ru-pick > input[type="radio"] { border-radius: 50%; }
 .ru-pick > :checked { padding: 2px; background: var(--text) content-box; }
-.ru-pick > small { margin-left: 6px; font-size: 13px; }
+.ru-pick > small { padding-left: 6px; font-size: 13px; }
 .ru-pick > [type="date"] { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color-scheme: light dark; }
 .ru-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ru-ex { padding-left: 13px; }
@@ -122,7 +123,7 @@ html[data-mode="ade"] .ru-ask > h3 { font: 700 17px/26px var(--serif, var(--sans
 .ru-ask > div { display: grid; gap: 8px; }
 .ru-ask .ru-pick { flex-wrap: wrap; gap: 0 10px; padding-block: 8px; }
 .ru-ask .ru-pick > span { flex: 1; }
-.ru-ask .ru-pick > small { flex: 1 0 100%; margin-left: 24px; }
+.ru-ask .ru-pick > small { flex: 1 0 100%; padding-left: 24px; }
 
 /* Nothing yet, or nothing to be read. */
 .ru-none > * + * { margin-top: 12px; }
@@ -188,7 +189,7 @@ html[data-mode="ade"] .ru-none > h2 { font: 700 17px/26px var(--serif, var(--san
 	.ru-page .ru-box > textarea { padding-block: 10px; }
 	.ru-pick { flex-wrap: wrap; gap: 0 10px; }
 	.ru-pick > span { flex: 1; }
-	.ru-pick > small { flex: 1 0 100%; margin-left: 24px; line-height: 18px; }
+	.ru-pick > small { flex: 1 0 100%; padding-left: 24px; line-height: 18px; }
 	.ru-page .ru-x { width: 44px; height: 44px; }
 	.ru-page .ru-plus { min-height: 44px; font-size: 15px; }
 	/* Put aside: a line of its own under the others', and what stands under the header begins below it (ade.css has the rest). */

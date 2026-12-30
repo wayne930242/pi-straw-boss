@@ -188,8 +188,12 @@ test("the list has the rules and the preferences in force, the new ones first, t
 	assert.equal(w.row("R9").querySelector(".ru-tag"), null, "only what sb stops has the pill");
 	assert.match(w.row("R9").textContent, says(m.ru_allows()));
 	assert.match(w.row("R16").textContent, says(m.ru_notes()));
-	assert.equal(w.row("R16").querySelector(".ru-new")!.textContent, m.ru_new());
+	assert.equal(w.row("R16").querySelector(".ru-word")!.textContent, m.ru_new());
 	assert.match(w.row("R13").textContent, says(m.ru_end_at({ day: "12/31" })), "an end at midnight closes the day before");
+});
+test("the mark of a new one is the ring round a single sign, as in Chinese", async () => {
+	const { mark } = await import("../gui/ruleread.ts"), classes = (said: string) => (mark({ unseen: true } as RuleView, said) as unknown as El).className;
+	assert.deepEqual([classes("新"), classes("New")], ["ade-needs-count ru-new", "ru-word"]);
 });
 test("an entry shows his words whole, what he answered, what it does, its facts and each exception used", async (t) => {
 	const w = await world(t), r = w.rule("R12");
@@ -1024,6 +1028,7 @@ test("a first read that fails says the rules still hold and offers another try, 
 test("agents on an older sb are named; 重新載入 is the toolbox's", async (t) => {
 	const w = await world(t, { state: "old" });
 	assert.match(w.text(".ru-list .ru-card"), /site-main and images-main/);
+	assert.doesNotMatch(w.text(".ru-list .ru-card"), /main · /, "named as in the list");
 	await w.press(m.tb_reload());
 	assert.deepEqual(w.acts(), [{ path: "toolbox/reload", body: {} }]);
 	assert.match(w.text(".ru-list .ru-card"), says(m.tb_now({ names: "site-main" })));
