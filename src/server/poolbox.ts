@@ -63,10 +63,10 @@ export function createPoolBox(d: PoolBoxDeps) {
 		try { await d.send(f.team, f.device, { op: "ack", pushId: f.pushId, item: it.id }); d.log("pool-reack", { item: it.id }); } catch (error) { d.log("pool-reack-failed", { item: it.id, text: (error as Error).message.slice(0, 160) }); }
 	}
 	/** A confirmed item with worker fields: claimed for a reserved id, then its worker opened. Nothing when it is no longer open and unclaimed (another look took it). */
-	async function confirmed(it: Item): Promise<void> {
+	async function confirmed(it: Item, bookUnread?: boolean): Promise<void> {
 		const f = it.from, found = findItem(d.stateDir, it.id), now = d.now();
 		if(f?.give&&f.confirmed!==undefined&&found&&!opening.has(it.id)){
-			opening.add(it.id);try{await giveTick(d,found.item,sendHome);}finally{opening.delete(it.id);}return;
+			opening.add(it.id);try{await giveTick(d,found.item,sendHome,bookUnread);}finally{opening.delete(it.id);}return;
 		}
 		if (!f?.worker || f.confirmed === undefined || opening.has(it.id) || !found || found.item.state !== "open" || found.item.claim) return;
 		let spec: WorkerSpec;
@@ -99,13 +99,13 @@ export function createPoolBox(d: PoolBoxDeps) {
 	return {
 		confirmed: (it: Item) => confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) })),
 		/** The minute (poolwatch.ts): what ended here goes home once; a worker item that waits for a tower is tried again. */
-		async tick(round = poolRound(d.stateDir), held?: (it: Item) => boolean): Promise<void> {
+		async tick(round = poolRound(d.stateDir), held?: (it: Item) => boolean, bookUnread = d.unread?.() ?? false): Promise<void> {
 			for await (const { key, items } of round.projects()) for (const it of items) {
 				if (held?.(it)) continue;
-				if ((it.state === 'dropped'||it.state==='done') && it.from?.give && it.from.ending&&(it.from.reported===undefined||it.from.recipient&&!it.from.notified))await giveTick(d,it,sendHome).catch((e:Error)=>d.log('give-retry',{item:it.id,text:e.message}));
+				if ((it.state === 'dropped'||it.state==='done') && it.from?.give && it.from.ending&&(it.from.reported===undefined||it.from.recipient&&!it.from.notified))await giveTick(d,it,sendHome,bookUnread).catch((e:Error)=>d.log('give-retry',{item:it.id,text:e.message}));
 				else if (it.state === "dropped" || it.state === "done") await report(key, it);
 				else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);
-				else if(it.from?.give&&it.from.confirmed!==undefined)await confirmed(it).catch((e:Error)=>d.log('give-error',{item:it.id,text:e.message}));
+				else if(it.from?.give&&it.from.confirmed!==undefined)await confirmed(it,bookUnread).catch((e:Error)=>d.log('give-error',{item:it.id,text:e.message}));
 				else if (it.from?.worker && it.from.confirmed !== undefined && it.state === "open" && !it.claim) await confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) }));
 			}
 		},

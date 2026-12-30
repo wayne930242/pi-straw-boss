@@ -102,7 +102,7 @@ export function recoveredGive(dir:string,key:string,it:Item,copy:Record<string,u
 }
 
 export interface GiveDeps {box:string; facts:readonly Pick<MainFacts,'session'|'role'|'duty'|'name'|'openedFor'>[];allowed(id:string,opener?:string):boolean;cwd(id:string):string|undefined;tell(id:string,text:string):Promise<unknown>}
-export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>Promise<void>){
+export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>Promise<void>,bookUnread?:boolean){
  const f=it.from!,g=f.give!,dir=d.stateDir,now=d.now(),local=d.reports?.(f.team,f.device),found=findItem(dir,it.id);
  if(!found)return;
  const {key}=found;
@@ -129,7 +129,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  // Do not apply a look after a concurrent journal event or a handover.
  const settle=async(main:GiveFacts['main'],refused?:string,item=it)=>{
   // The lease keeps no observation while the car book cannot be read: a car may ride unseen. Only a refusal ends the give then.
-  if(!refused&&d.unread?.())return false;
+  if(!refused&&(bookUnread??d.unread?.()))return false;
   const answer=giveEnd({...observation,main,refused});
   if(answer.kind==='hold')return false;
   if(answer.kind==='home')await home(item,answer.why);
@@ -138,7 +138,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
     if(x.from?.ending||x.from?.finished||x.claim?.by!==item.claim?.by||JSON.stringify(x.from?.observed)!==JSON.stringify(f.observed))return;
     return {...x,from:{...x.from!,observed:undefined,finished:answer.report}};
    });
-   if(done)await giveTick(d,done,home);
+   if(done)await giveTick(d,done,home,bookUnread);
   }
   return true;
  };
@@ -233,5 +233,5 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
   }
   await refuse((e as Error).message,got.item);
  }}
- else await giveTick(d,got.item,home);
+ else await giveTick(d,got.item,home,bookUnread);
 }
