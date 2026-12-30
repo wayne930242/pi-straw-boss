@@ -7,7 +7,7 @@ import type { Reach } from "../reach.ts";
 import { missingReceiptFields, withoutSenderKeys } from "../train/accept.ts";
 import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
-import { slipHome } from "../sliphome.ts";
+import { slipPlace } from "../sliphome.ts";
 import { clean } from "../board.ts";
 import { nameOf } from "../reach.ts";
 import { isAbsolute } from "node:path";
@@ -132,7 +132,7 @@ export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 	if (d.integrationOff()) return refuse("integration off", "sb: your car slip was not forwarded: integration is off on this computer.");
 	const dir = await d.checkout().catch(() => undefined);
 	if (!dir) return fallback("checkout", "the workspace's checkout could not be read. Handle it as before: boss_open_main with role \"integrator\", the slip, and its sender.");
-	const missing = missingReceiptFields(body), home = missing.length ? { here: true as const } : slipHome({ dir, apps: slipsInText(body).map((s) => s.app), net, stateDir: d.stateDir });
+	const missing = missingReceiptFields(body), home = missing.length ? { here: true as const } : await slipPlace({ dir, slips: slipsInText(body), net, stateDir: d.stateDir });
 	if ("refusal" in home) return refuse("apps", `sb: your car slip was refused and went nowhere: ${home.refusal}.`);
 	const refusals = missing.length ? missing : slipRefusals(body, c.from.id, "here" in home ? dir : home.dir);
 	if (!Array.isArray(refusals)) return fallback("apps", `${refusals.unread} Handle it as before.`);

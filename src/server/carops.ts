@@ -227,11 +227,16 @@ export function startCars(o: StartCars): Cars {
 		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
 		return found && "session" in found ? found.session.id : undefined;
 	};
-	const back = rehydrator({ book, now: o.now, log: o.log, tell: tellVia(o.client, serverId(o.slot), "car_notice"), successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
-	// A saved copy this start refused: a tower hears of it once.
-	const lost = book.lostCopy;
-	if (lost && o.tellTower) {
-		const telling = setInterval(() => { if (o.tellTower!(lost, `car-book-refused:${o.startedAt ?? 0}`)) clearInterval(telling); }, TICK_MS);
+	const say = tellVia(o.client, serverId(o.slot), "car_notice");
+	const back = rehydrator({ book, now: o.now, log: o.log, tell: (to, text, messageId) => say(to, text, undefined, { messageId }), successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	// A saved copy this start refused, or cannot read: a tower hears of it once, and once more if what could not be read turns out bad.
+	if (book.lostCopy && o.tellTower) {
+		let said: string | undefined;
+		const telling = setInterval(() => {
+			const lost = book.lostCopy, unread = book.unread !== undefined, key = unread ? "unread" : "refused";
+			if (lost && said !== key && o.tellTower!(lost, `car-book-${key}:${o.startedAt ?? 0}`)) said = key;
+			if (!unread && (!lost || said === key)) clearInterval(telling);
+		}, TICK_MS);
 		telling.unref?.();
 		o.stops.push(() => clearInterval(telling));
 	}

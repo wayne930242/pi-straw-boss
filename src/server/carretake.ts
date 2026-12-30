@@ -37,6 +37,8 @@ export function riding(u: { project: string; key: string; file: CarFile; slip?: 
 }
 
 export type ReceiptWeight = Pick<CarFile, "effectiveTier" | "retained" | "bumped">;
+/** What a car carries of an earlier ride. */
+export const weightOf = ({ effectiveTier, retained, bumped }: CarFile): ReceiptWeight => ({ ...(effectiveTier ? { effectiveTier } : {}), ...(retained ? { retained } : {}), ...(bumped ? { bumped } : {}) });
 /** The tier an ending car rode with: what the integrator's yard gave it on its train, else what the car has already. */
 export function rideTier(yardOf: () => ReturnType<typeof readYard>, file: CarFile): Pick<CarFile, "effectiveTier"> {
 	const train = endOf(file)?.carrier ?? file.states.find((s) => s.state === "received")?.train;
@@ -50,8 +52,12 @@ export async function receiptWeight(d: BookDeps, lives: Iterable<ReceiptLife>, p
 	if (!config.ok || config.sizing?.budget === undefined) return {};
 	const declared = slip.risk.split(" ")[0] as Tier;
 	const tickets = JSON.stringify([...slip.tickets].sort());
-	// A car sb itself returned at a restart was turned down by nobody: its return is no retake.
-	const previous = [...lives].filter(life => !life.file.sbReturned && holderOf(life) === integrator && life.file.coordinator === slip.coordinator && life.file.app === slip.app && JSON.stringify([...life.file.car.tickets].sort()) === tickets).sort((a,b) => b.file.states.at(-1)!.at.localeCompare(a.file.states.at(-1)!.at))[0];
+	const all = [...lives].filter(life => holderOf(life) === integrator && life.file.coordinator === slip.coordinator && life.file.app === slip.app && JSON.stringify([...life.file.car.tickets].sort()) === tickets).sort((a,b) => b.file.states.at(-1)!.at.localeCompare(a.file.states.at(-1)!.at));
+	// A car sb itself returned at a restart was turned down by nobody: its return is no retake. The retake it was already goes on.
+	const bySb = all[0]?.file.sbReturned ? all[0].file : undefined;
+	if (bySb?.bumped) return { effectiveTier: bumpedTier(declared), bumped: bySb.bumped };
+	if (bySb?.retained && bySb.effectiveTier && bySb.car.head === slip.head) return { ...weightOf(bySb), effectiveTier: heavierTier(bySb.effectiveTier, declared) };
+	const previous = all.find(life => !life.file.sbReturned);
 	if (!previous) return { effectiveTier: declared };
 	const { file } = previous, end = endOf(file), head = file.car.head;
 	if (!end || (end.state !== "returned" && end.state !== "dropped")) return { effectiveTier: declared };

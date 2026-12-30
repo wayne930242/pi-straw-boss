@@ -7,6 +7,7 @@ import { CarBook } from "../src/server/carbook.ts";
 import { CarNotices } from "../src/server/carnotices.ts";
 import { createReturnWatch } from "../src/carwait.ts";
 import { successorOf } from "../src/peertargets.ts";
+import { tellVia } from "../src/server/boardpanel.ts";
 import { carLineages, savedHolders } from "../src/server/wrapprune.ts";
 import { readYards } from "../src/server/trainyard.ts";
 import { carRows } from "../src/carline.ts";
@@ -79,6 +80,9 @@ test("a removed head with no recorded fate gets a return notice", async () => {
 	writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [], steps: [], removed: [{ ticket: "T-16", head: SHA_B, why: "failed assemble" }] });
 	assert.equal(await back(w, book, [INTEG, COORD, COORD2]).tick(), true);
 	assert.ok(book.pending().some(p => p.file.car.head === SHA_B && p.entry.state === "returned" && String(p.entry.reason).includes("car dropped from train")));
+	const reason = String(book.pending().find((p) => p.file.car.head === SHA_B && p.entry.state === "returned")!.entry.reason);
+	assert.doesNotMatch(reason, /no new slip/, "its integrator cannot receive it again (CR-F006)");
+	assert.match(reason, /send the slip to the tower again/);
 });
 
 test("an open train keeps its missing coordinator's receipt held until a fresh receipt allows landing", async () => {
@@ -408,9 +412,9 @@ test("a live integrator whose checkout no look can read for minutes after a rest
 
 /** The server's looks with what they tell, and a checkout that can be unreadable. */
 function telling(w: CarWorld, book: CarBook, live: string[], o: { heir?: string; owner?: () => string | undefined } = {}) {
-	const at = { jammed: true, told: [] as { to: string; text: string }[], refuse: false };
+	const at = { jammed: true, told: [] as { to: string; text: string }[], sent: [] as { to: string; text: string; id: string }[], refuse: false };
 	const look = rehydrator({ book, now: w.now, sessions: async () => live, successor: (id) => (id === INTEG && o.heir ? o.heir : id), integrator: async () => (o.owner ? o.owner() : INTEG), log: w.deps.log,
-		checkout: async () => (at.jammed ? undefined : w.checkout), tell: async (to, text) => (at.refuse ? false : (at.told.push({ to, text }), "delivered")) });
+		checkout: async () => (at.jammed ? undefined : w.checkout), tell: async (to, text, id) => (at.sent.push({ to, text, id }), at.refuse ? false : (at.told.push({ to, text }), "delivered")) });
 	return { at, look };
 }
 
@@ -424,9 +428,10 @@ test("#199: a held car is told once to its sender and once to its integrator, wh
 	await later(w, look, LOOK_MS);
 	at.refuse = false;
 	await later(w, look, 5 * LOOK_MS);
-	assert.deepEqual(at.told.map((t) => t.to), [COORD, COORD2, INTEG], "a send that was not taken is tried again, one that was is not");
+	assert.deepEqual(at.told.map((t) => t.to), [COORD, COORD2, INTEG, INTEG], "a send that was not taken is tried again, one that was is not");
 	assert.match(at.told[0]!.text, /holds a car you sent.*\n- acme\/web T-15 at a{12}: .*No new slip is needed/s);
-	assert.match(at.told[2]!.text, /holds 2 cars received by you.*T-15.*T-16/s);
+	assert.match(at.told[2]!.text, /holds a car received by you.*T-15/s);
+	assert.match(at.told[3]!.text, /holds a car received by you.*T-16/s);
 	assert.match(String((await w.integ.restart())?.entries[0]?.held), /apps\.json cannot be read.*sb takes it back itself/);
 	book.flush();
 	const next = w.book = w.cars.book = new CarBook(w.deps);
@@ -452,7 +457,7 @@ test("#199: a successor hears of the held cars and reads them in state=restart; 
 	const { at, look } = telling(w, book, [COORD, COORD2, NEXT], { heir: NEXT, owner: () => owner });
 	await look.tick();
 	await later(w, look, MISSING_MS);
-	assert.deepEqual(at.told.map((t) => t.to), [COORD, COORD2, NEXT]);
+	assert.deepEqual(at.told.map((t) => t.to), [COORD, COORD2, NEXT, NEXT]);
 	assert.equal(await client.restart(), undefined, "not the project's live integrator");
 	owner = NEXT;
 	assert.deepEqual((await client.restart())?.entries.map((e) => [e.head, e.integrator]), [[SHA_A, INTEG], [SHA_B, INTEG]]);
@@ -487,6 +492,111 @@ test("#199: a train that lands while the server holds its car leaves the car on 
 	assert.match(String((await w.integ.restart())?.entries[0]?.held), /landed with this head while/);
 	w.tick(24 * 3600_000);
 	assert.deepEqual(book.lapsed().map((u) => u.file.car.head), [SHA_A]);
+});
+
+test("CR-F004: a train that lands while a car nobody could be told of is held, and a second start within the day: the car stays on the list, and a tower hears of it", async () => {
+	const { w, book } = await restarted(), at = new Date(w.now()).toISOString();
+	const rider = { head: SHA_A, tickets: ["T-15"], branch: "fix/t-15", coordinator: COORD, departs: "next", accept: "none" };
+	const board = (steps: unknown[]) => writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [rider], steps } as never);
+	await w.opened("develop", [SHA_A]);
+	board([]);
+	const look = back(w, book, []);
+	await look.tick();
+	await later(w, look, AWAY_MS);
+	board([{ id: 1, kind: "land", name: "land", status: "completed", round: 1, outcome: "passed" }]);
+	w.tick(3600_000);
+	book.flush();
+	const next = w.book = w.cars.book = new CarBook(w.deps);
+	await next.restored;
+	await back(w, next, [COORD, COORD2, INTEG]).tick();
+	assert.match(String((await w.integ.restart())?.entries.find((e) => e.head === SHA_A)?.held), /landed with this head while/);
+	w.tick(24 * 3600_000);
+	assert.deepEqual(next.lapsed().map((u) => u.file.car.head), [SHA_A]);
+	// Once a tower has it, a later start lets it go.
+	next.noteLapsed(next.lapsed()[0]!, "sb-tower-wa");
+	next.flush();
+	const last = w.book = w.cars.book = new CarBook(w.deps);
+	await last.restored;
+	await back(w, last, [COORD, COORD2, INTEG]).tick();
+	assert.equal(last.heldCars().some((u) => u.file.car.head === SHA_A), false);
+	assert.deepEqual(last.lapsed(), []);
+});
+
+test("CR-F005: a notice whose answer was lost goes again under the same id with the same words, and not at every look", async () => {
+	const { w, book } = await restarted();
+	const { at, look } = telling(w, book, [COORD, COORD2, INTEG]);
+	at.refuse = true;
+	await look.tick();
+	await later(w, look, MISSING_MS + 9 * LOOK_MS);
+	const of = (to: string) => at.sent.filter((s) => s.to === to);
+	assert.ok(of(COORD).length >= 2 && of(COORD).length <= 4, `${of(COORD).length} sends in 90 s`);
+	assert.equal(new Set(of(COORD).map((s) => `${s.id} ${s.text}`)).size, 1);
+	assert.equal(new Set(of(INTEG).map((s) => s.id)).size, 2, "one id for each car");
+	assert.equal(new Set(at.sent.map((s) => s.id)).size, 4, "and for each recipient");
+	const sent: { messageId?: string }[] = [];
+	await tellVia(() => ({ isConnected: () => true, send: async (_to: string, m: { messageId?: string }) => (sent.push(m), { id: "x", delivered: true, delivery: "queued" }) }) as never, "sb", "car_notice")(COORD, "x", undefined, { messageId: "car-1-held" });
+	assert.equal(sent[0]!.messageId, "car-1-held");
+});
+
+const SHA_NEW = "d".repeat(40);
+/** The sender sends a later head of T-15's work while the server holds the car, and the integrator receives it. */
+async function replacedBy(w: CarWorld, book: CarBook, branch: string, to = INTEG) {
+	w.tick(1000);
+	book.noteForward({ fwd: "d".repeat(16), from: COORD, to: [to], text: slipBlock({ head: SHA_NEW, branch }) });
+	await w.integ.set({ state: "received", car: { project: "acme", app: "web", head: SHA_NEW }, fields: { train: "2026-11-06-z", departs: "next" } });
+}
+test("CR-F002: a held car is not taken back beside a later head of its branch: it goes back, and only the later one rides", async () => {
+	const { w, book } = await restarted();
+	const { at, look } = telling(w, book, [COORD, COORD2, INTEG]);
+	await look.tick();
+	await later(w, look, MISSING_MS);
+	await replacedBy(w, book, "fix/t-15");
+	at.jammed = false;
+	assert.equal(await look.tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-15:received,returned", "T-16:received"]);
+	assert.match(String(book.viewOf("acme", "web", SHA_A)!.file.states[1]!.reason), /later slip of its branch.*d{12}/);
+	assert.doesNotMatch(String(book.viewOf("acme", "web", SHA_A)!.file.states[1]!.reason), /receive it again|to the tower again/);
+});
+
+test("CR-F002: with a later slip of its ticket on another branch sb cannot tell: the car stays held over a restart too, and its integrator is told", async () => {
+	const { w, book } = await restarted();
+	const { at, look } = telling(w, book, [COORD, COORD2, INTEG]);
+	await look.tick();
+	await later(w, look, MISSING_MS);
+	await replacedBy(w, book, "fix/t-15-b");
+	at.jammed = false;
+	at.told.length = 0;
+	assert.equal(await look.tick(), false);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-15:received (restart)", "T-16:received"]);
+	assert.ok(at.told.some((t) => t.to === INTEG && /cannot tell whether.*fix\/t-15-b/s.test(t.text)), "told although it heard of the held car before");
+	assert.match(String((await w.integ.restart())?.entries.find((e) => e.head === SHA_A)?.held), /cannot tell/);
+	const n = at.told.length;
+	await later(w, look, 2 * AWAY_MS);
+	assert.equal(at.told.length, n, "once");
+	book.flush();
+	const next = w.book = w.cars.book = new CarBook(w.deps);
+	await next.restored;
+	await back(w, next, [COORD, COORD2, INTEG]).tick();
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-15:received (restart)", "T-16:received"]);
+	// The slip sent again says that both ride.
+	w.tick(1000);
+	next.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock() });
+	await trainCar(integratorDeps(w), { ...received("T-15"), head: SHA_A } as never, ctx(forwardEntry(COORD)));
+	assert.deepEqual(next.viewOf("acme", "web", SHA_A)!.file.states.map((s) => s.state), ["received"]);
+});
+
+test("CR-F002: two cars of one ticket that both rode before the start both come back", async () => {
+	const w = world();
+	repo(w);
+	w.forwarded();
+	await trainCar(integratorDeps(w), received("T-15"), ctx(forwardEntry(COORD)));
+	await replacedBy(w, w.book, "fix/t-15-b");
+	w.tick(1000);
+	w.book.flush();
+	const book = w.book = w.cars.book = new CarBook(w.deps);
+	await book.restored;
+	assert.equal(await back(w, book, [COORD, INTEG]).tick(), true);
+	assert.deepEqual(states(await w.integ.read("acme")), ["T-15:received", "T-15:received"]);
 });
 
 /** A start whose check of the slips fails for a fault that is gone afterwards. */
@@ -533,6 +643,38 @@ test("#199: a car sb returned is not received again by a stranger, by a train, o
 	await assert.rejects(successor.set(again(SHA_A)), /later slip took its place/);
 	await trainCar({ ...integratorDeps(w), client: successor }, received("T-16"), ctx());
 	assert.deepEqual(book.viewOf("acme", "web", SHA_B)?.file.states.map((s) => s.by.session), [NEXT]);
+});
+
+test("CR-F002: a car sb returned is not received again once a later slip of its ticket came, on another branch too", async () => {
+	const { w, book } = await restarted(0, false);
+	await turnedDown(w, book).tick();
+	await replacedBy(w, book, "fix/t-15-b");
+	await assert.rejects(w.integ.set({ state: "received", car: { project: "acme", app: "web", head: SHA_A }, fields: { train: CODE, departs: "next" } }), /cannot tell whether.*fix\/t-15-b/);
+});
+
+test("CR-F001: a real retake that sb returned at a start keeps its tier and the train it came back from, received again or sent again", async () => {
+	for (const how of ["received again", "received again after one more start", "sent again"]) {
+		const w = world();
+		repo(w);
+		apps(w, { budget: 8 });
+		w.forwarded();
+		await trainCar(integratorDeps(w), received("T-15"), ctx(forwardEntry(COORD)));
+		await trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "rework", project: "acme" }, ctx(forwardEntry(COORD)));
+		w.tick(1000);
+		w.forwarded(COORD, SHA_B);
+		const receive = () => w.integ.set({ state: "received", car: { project: "acme", app: "web", head: SHA_B }, fields: { train: CODE, departs: "next" } });
+		await receive();
+		const weight = () => (({ effectiveTier, bumped }) => [effectiveTier, bumped])(w.book.viewOf("acme", "web", SHA_B)!.file);
+		assert.deepEqual(weight(), ["medium", CODE], "the fixture is a retake");
+		const start = async () => { w.book.flush(); const book = w.book = w.cars.book = new CarBook(w.deps); await book.restored; return book; };
+		assert.equal(await turnedDown(w, await start()).tick(), true);
+		assert.equal(w.book.viewOf("acme", "web", SHA_B)!.file.states.at(-1)!.state, "returned");
+		if (how.endsWith("start")) await start();
+		w.tick(1000);
+		if (how === "sent again") w.forwarded(COORD, SHA_B);
+		await receive();
+		assert.deepEqual(weight(), ["medium", CODE], how);
+	}
 });
 
 test("#199: a new slip after sb's own return is no retake, and its train that never opened takes it", async () => {

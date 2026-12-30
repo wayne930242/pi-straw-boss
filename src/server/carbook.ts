@@ -1,4 +1,4 @@
-import { blockKey, holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight, rideTier, riding } from "./carretake.ts";
+import { blockKey, holderOf, type ReceiptLife, receiptWeight, type ReceiptWeight, rideTier, riding, weightOf } from "./carretake.ts";
 import { projectAppsDir, enclosingAppsDir } from "../train/appsconfig.ts";
 import { iso } from "./phrase.ts";
 import { CarRegistration } from "./carregistration.ts";
@@ -9,9 +9,9 @@ import { type BookDeps, type Look, type TrainRecord, refusal } from "./carcontex
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from 'node:crypto';
 import { handoffText } from '../train/handoff.ts';
-import { trainRestartRule } from "./carrestartrule.ts";
+import { type RestartRule, trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
-import { type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
+import { inPlace, type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -43,8 +43,8 @@ import type { Loaded, SavedForward } from "./carstore.ts";
 //   - A per-session secret that `register` hands the pi process, once. It is defense in depth, not proof: a registration is not replaced while its process lives, the start time of the process is required, and nothing above depends on it.
 // The car files and notice records under the trainboard are a display journal for the yard (never evidence of a state or delivery): a train can write there. The book's own saved copy (todo #189, carstore.ts) is another file, in the server's
 // own folder. A restart resumes tracked terminal notifications separately from car authority (caroutbox.ts). Only carrehydrate.ts can readmit a checked receipt. Cars come back as
-// history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator) reads it in the `restart` section of
-// `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
+// history, `unconfirmed (restart)`, on which nothing rests, and its forwards as slips held, never as forwards. A session a held car or slip names (its coordinator, the forward's sender, or its integrator), or the live integrator who took over from the one it names, reads it in the
+// `restart` section of `cars-read` (`restartFor`); nobody else does. The coordinator's resend and the tower's forward set everything again. Train opens do not come back from it: a train is this book's again when its integrator asks the tower to open it again on the same manifest, and the opener takes the live train back (train/takeback.ts). So a forward made before the start
 // is gone, and the integrator's refusal says so (todo #154): for as long as such a forward would have been kept, it names the server's start and the way back, which is the fact again (the coordinator sends the slip, the tower forwards it).
 
 const KEEP_MS = FORWARD_KEEP_MS;
@@ -65,12 +65,16 @@ export interface CarRef { project?: string; app?: string; head: string; tickets?
 export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fields?: Record<string, unknown> }
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
 export interface SetResult { clash?: Clash; retained?: CarFile["retained"]; /** A retake: the tier the car rides at, and the train it came back from. */ bumped?: { tier: NonNullable<CarFile["effectiveTier"]>; train: string }; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
+/** Who was told of a held car (carrehydrate.ts). */
+export type HeldTold = "heldSender" | "heldIntegrator" | "heldDoubt";
 interface Held extends ReceiptLife { notice?: NoticeRecord; /** The slip block it was received from: what a restart checks again before it takes the car back (carrehydrate.ts). */ slip?: string }
 /** The slip of a car sb itself returned at a start, as a forward that came in now: its own words, and the file of the ride that goes on. */
 interface SbReturned extends Pick<ForwardRecord, "from" | "at" | "blocks"> { slip: SlipFacts; text: string; file: CarFile }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
 interface Checked { clash?: Clash; head: string; app: string; unchecked?: string }
 
+/** Why sb does not say which of two heads of a ticket rides. */
+const doubtWord = (file: CarFile, slip: Slip) => `sb cannot tell whether a later slip of ticket ${file.car.tickets.find((t) => slip.tickets.includes(t)) ?? file.car.tickets[0]} took its place (branch ${slip.branch}, head ${slip.head.slice(0, 12)})`;
 const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
@@ -115,8 +119,10 @@ export class CarBook {
 	private readonly since: number;
 	/** What the start took back from the saved copy (todo #189): the restart word of a refusal tells it. */
 	private kept: Kept = { kind: "memory" };
-	/** What a tower is told of a saved copy this start refused (carops.ts), undefined when there is none. */
+	/** What a tower is told of a saved copy this start refused, or cannot read yet (carops.ts); undefined when there is none. */
 	lostCopy: string | undefined;
+	/** Why the saved copy could not be read so far: nothing is saved, and `reread` tries again. */
+	unread: string | undefined;
 	/** The cars a start took back as history, by `<project>\0<key>`: shown `unconfirmed (restart)` until the integrator sets the car again, granting nothing. */
 	private readonly unconfirmed = new Map<string, Unconfirmed>();
 	/** The slips a start took back as held (one slip to one integrator each): saved again until a live forward or a car of the same head reaches that integrator, or a day after the forward. They grant nothing. */
@@ -152,10 +158,26 @@ export class CarBook {
 
 	// ---- the saved copy (todo #189): carstore.ts writes and reads the file, carkeep.ts says what is saved and what a start makes of it: a private resend list, not restored trust.
 
-	/** Takes back what the saved copy holds: its cars as history (`unconfirmed`), its forwards as slips held, and the resend list made of both. Never throws: a copy that fails is logged and set aside, and the book starts empty. */
-	private restore(): Promise<void> {
+	/** Tries a saved copy again that could not be read; true once nothing is left to read. The cars and forwards that came in meanwhile stay, and the copy's own come beside them. */
+	reread(): boolean {
+		if (this.unread === undefined) return true;
+		void this.restore(1);
+		if (this.unread !== undefined) return false;
+		queueMicrotask(() => { this.d.onChange?.(); for (const fn of this.listeners) fn(); });
+		return true;
+	}
+	/** Takes back what the saved copy holds: its cars as history (`unconfirmed`), its forwards as slips held, and the resend list made of both. Never throws: a copy that fails is logged and set aside, and the book starts empty; one that cannot be read stays where it is (`reread`). */
+	private restore(tries = 3): Promise<void> {
 		const store = this.d.store;
 		if (!store) return Promise.resolve();
+		const later = (reason: string) => {
+			const why = reason.slice(0, 200);
+			if (this.unread === undefined) this.d.log?.("cars-store-unread", { reason: why });
+			this.unread = why;
+			this.kept = { kind: "refused", reason: why };
+			this.lostCopy = `sb: the saved car book is there, but ${why}, since the sb server started at ${iso(this.since)}. The cars it holds are not back yet. sb left the file as it is, saves nothing over it, and reads it again every few seconds: once it can, those cars come back and saving goes on. Until then a car received now is lost if the sb server stops. Nobody has to send a slip again; make the file in the sb server's carbook folder readable.`;
+			return Promise.resolve();
+		};
 		const refuse = (reason: string) => {
 			const why = reason.slice(0, 200);
 			let where: string;
@@ -167,13 +189,18 @@ export class CarBook {
 			return Promise.resolve();
 		};
 		let loaded: Loaded, got: ReturnType<typeof restoredOf>;
-		try { loaded = store.load(); } catch (error) { return refuse(`it cannot be read (${(error as Error).message})`); }
+		try { loaded = store.load(tries); } catch (error) { return later(`it cannot be read (${(error as Error).message})`); }
+		if (loaded.unread !== undefined) return later(loaded.unread);
+		this.unread = this.lostCopy = undefined;
 		if (loaded.refused !== undefined) return refuse(loaded.refused);
 		if (loaded.book === undefined) { this.kept = { kind: "none" }; return Promise.resolve(); }
 		try { got = restoredOf(loaded.book, this.d.now()); } catch (error) { return refuse(`its content cannot be read (${(error as Error).message})`); }
 		if ("refused" in got) return refuse(got.refused);
 		for (const d of got.dropped) this.d.log?.("cars-restore-dropped", { what: d.what.slice(0, 120), why: d.why.slice(0, 300) });
 		for (const life of got.lives) {
+			// Taken again while the copy could not be read: it is this book's, as in `keep`.
+			const now = life.delivery ? undefined : [...(this.cars.get(life.project)?.values() ?? [])].find(({ file }) => file.app === life.file.app && file.car.head === life.file.car.head);
+			if (now) { sameCargo(now, life, this.d.now()); continue; }
 			this.unconfirmed.set(`${life.project}\0${life.key}`, life);
 			if (life.endedAt) this.logRestart(life, "skipped", "car already ended");
 		}
@@ -566,7 +593,8 @@ export class CarBook {
 					if (!Array.isArray(checked)) throw refusal(`sb: the slip of car ${label} cannot be checked now (${checked.unread}): try again`);
 					if (checked.length) throw refusal(checked.join("; "));
 				}
-				weight = await receiptWeight(this.d, this.cars.get(project)?.values() ?? [], project, setter.session, slip, look.cwd, checkout);
+				// sb's own return changes nothing of the ride: a retake keeps the tier and the train it came back from.
+				weight = again?.file.effectiveTier ? weightOf(again.file) : await receiptWeight(this.d, [...(this.cars.get(project)?.values() ?? []), ...(await this.returnedBySb(project, setter.session))], project, setter.session, slip, look.cwd, checkout);
 			}
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.landing.unlanded(project, slip.app, head, label, look)).unchecked;
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
@@ -669,18 +697,34 @@ export class CarBook {
 	lapsed(): Unconfirmed[] { const now = this.d.now(); return now - this.since < SETTLE_MS ? [] : this.unclaimed().filter(({ told }) => ((done) => !done?.unclaimed && now - Date.parse(done?.left?.at ?? iso(this.since)) >= RESTART_KEEP_MS)(told?.todo?.done)); }
 	/** A tower has it; kept with the car, for the starts to come. */
 	noteLapsed(u: Unconfirmed, how: string): void { this.note(u, "unclaimed", how); this.dirty(); }
-	private note(u: Unconfirmed, step: "left" | "unclaimed" | "heldSender" | "heldIntegrator", how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(this.d.now()), how }; }
+	private note(u: Unconfirmed, step: "left" | "unclaimed" | HeldTold, how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(this.d.now()), how }; }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}
-	/** A board can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
-	restartRule(u: Unconfirmed) {
+	/**
+	 * A slip of the same work that came after `since` with another head: `same` when it took this car's place (a later head of its branch), else nobody can tell, since one ticket may ride on two branches. Two heads of one ticket that rode
+	 * together before are no later slip of each other.
+	 */
+	private laterSlip({ project, app, car }: CarFile, mine: Slip, since: number): { slip: Slip; same: boolean } | undefined {
+		const later = this.slips().filter((s) => s.app === app && (!s.project || s.project === project) && s.head !== car.head && s.at > since && (s.branch === car.branch || s.tickets.some((t) => car.tickets.includes(t))));
+		const same = later.findLast((s) => inPlace(s, mine)), slip = same ?? later.at(-1);
+		return slip && { slip, same: same !== undefined };
+	}
+	/** A board, or a later slip of the same work, can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
+	restartRule(u: Unconfirmed): "skip" | Exclude<RestartRule, "landed"> {
 		const code = String(u.file.states[0]!.train), { project } = u;
 		const key = `${project}\0${u.key}`;
 		if (this.unconfirmed.get(key) !== u || this.passed.has(u)) return "skip" as const;
 		const rule = trainRestartRule(this.d, u, code, this.trainOf(project, code));
-		if (rule !== "landed") return rule;
-		if (this.heldWhy.has(u)) {
+		const done = u.told?.todo?.done, leftAt = Date.parse(done?.left?.at ?? iso(this.since));
+		if (rule !== "landed") {
+			const later = rule ? undefined : this.laterSlip(u.file, slipOf({ project, key: u.key, file: u.file, ...(u.told ? { notice: u.told } : {}) }), leftAt);
+			if (!later) return rule;
+			const { slip, same } = later, at = `head ${slip.head.slice(0, 12)}`;
+			return same ? { why: `a later slip of its branch ${slip.branch} took its place (${at})`, replaced: true } : { wait: doubtWord(u.file, slip), doubt: true };
+		}
+		// Held by this start, or left by an earlier one, and no tower knows of it yet: the landing was told to nobody.
+		if (!done?.unclaimed && (this.heldWhy.has(u) || leftAt < this.since || done?.heldSender || done?.heldIntegrator)) {
 			this.passed.add(u);
 			this.hold(u, `train ${code} landed with this head while the sb server held the car, so nobody was told of the landing`);
 			return "skip" as const;
@@ -695,9 +739,9 @@ export class CarBook {
 		if (!this.heldWhy.has(u)) this.logRestart(u, "held", why.slice(0, 120));
 		this.heldWhy.set(u, itself ? `${why}; no slip is needed, sb takes it back itself` : why);
 	}
-	/** Whether a held car's sender (`heldSender`) or integrator (`heldIntegrator`) was told of it; kept with the car, so a later start does not tell them again. */
-	heldTold(u: Unconfirmed, who: "heldSender" | "heldIntegrator"): boolean { return u.told?.todo?.done[who] !== undefined; }
-	noteHeld(u: Unconfirmed, who: "heldSender" | "heldIntegrator", session: string): void { this.note(u, who, session); this.dirty(); }
+	/** Whether a held car's sender (`heldSender`) or integrator (`heldIntegrator`) was told of it, and he that a later slip of its ticket is there (`heldDoubt`); kept with the car, so a later start does not tell them again. */
+	heldTold(u: Unconfirmed, who: HeldTold): boolean { return u.told?.todo?.done[who] !== undefined; }
+	noteHeld(u: Unconfirmed, who: HeldTold, session: string): void { this.note(u, who, session); this.dirty(); }
 	/** A car a start took back made this book's life again (carrehydrate.ts): with the forward of its slip when it rides on, and the sender looks at once. False when the car is held no longer (the integrator set it again meanwhile). */
 	adopt(u: Unconfirmed, life: Held, forward?: ForwardRecord): boolean {
 		const rule = this.restartRule(u);
@@ -741,7 +785,7 @@ export class CarBook {
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
 		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) { sameCargo(stored, u, this.d.now()); this.unconfirmed.delete(key); }
-		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator"] as const) delete stored.notice.todo.done[step];
+		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator", "heldDoubt"] as const) delete stored.notice.todo.done[step];
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
@@ -778,8 +822,11 @@ export class CarBook {
 		if (found.length > 1) throw refusal("sb: several returned cars have that head: give app");
 		const life = found[0], facts = life && slipFacts(life.slip);
 		if (!life || !facts) return undefined;
+		if (facts.head !== life.file.car.head || facts.app !== life.file.app) return undefined; // another car's slip
 		const { file, slip: text, notice } = life, mine = slipOf(life), slips = [mine, ...this.slips().filter((s) => s.life?.file !== file)], now = whereOf(mine, slips);
 		if (now?.slip !== mine) throw refusal(`sb: car ${file.car.tickets[0]} came back when the sb server restarted, and a later slip took its place${now ? ` (${now.slip.app}, head ${now.slip.head})` : ""}: receive that one`);
+		const doubt = this.laterSlip(file, mine, Date.parse(endOf(file)!.at));
+		if (doubt) throw refusal(`sb: car ${file.car.tickets[0]} came back when the sb server restarted, and ${doubtWord(file, doubt.slip)}: its sender sends its slip again if both ride`);
 		const todo = notice?.todo?.uid ?? file.todo;
 		return { file, text, from: file.coordinator, at: Math.max(this.d.now(), Date.parse(endOf(file)!.at) + 1), blocks: { [blockKey(file.app, head)]: text }, slip: { ...facts, coordinator: file.coordinator, ...(todo ? { todo } : {}), ...(file.then ? { then: file.then } : {}) } };
 	}

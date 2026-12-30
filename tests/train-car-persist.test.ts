@@ -7,6 +7,7 @@ import { createReturnWatch, type ReturnWait } from "../src/carwait.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { MAX_HELD_ROWS, MAX_RESTART_READ, savedOf } from "../src/server/carkeep.ts";
 import type { Intercom } from "../src/server/carnotices.ts";
+import { rehydrator } from "../src/server/carrehydrate.ts";
 import { startCars } from "../src/server/carops.ts";
 import { bookPath, carStore, keyPath, type SavedBook, type SavedForward } from "../src/server/carstore.ts";
 import { type CarView, noticeSatisfied, receivedTold } from "../src/train/cars.ts";
@@ -402,6 +403,72 @@ test("#199: a saved book cut short is kept under a name of its own, said once in
 	assert.ok(logged(w, "cars-store-refused")[0]!.includes(kept()[0]!));
 	await restart(w);
 	assert.deepEqual([kept().length, logged(w, "cars-store-refused").length], [1, 1], "a later start has a good book");
+});
+
+for (const which of ["book.json", "seal.key"] as const) test(`CR-F003: a ${which} that cannot be read is no corrupt book: nothing is moved, replaced or saved, the server starts, and the cars of both sides come back once it reads`, async (t) => {
+	const { w } = await riding();
+	const file = bookPath(w.dir), key = keyPath(w.dir), before = [file, key].map((f) => readFileSync(f, "utf8")), jammed = which === "book.json" ? file : key;
+	const names = () => readdirSync(dirname(file)).filter((n) => /^(book|seal)/.test(n)).sort();
+	chmodSync(jammed, 0);
+	t.after(() => existsSync(jammed) && chmodSync(jammed, 0o600));
+	const { book } = await restart(w);
+	assert.deepEqual([logged(w, "cars-store-unread").length, logged(w, "cars-store-refused").length], [1, 0]);
+	assert.match(book.lostCopy!, /cannot be read \(EACCES\).*reads it again/s);
+	const look = rehydrator({ book, now: w.now, sessions: async () => [COORD, COORD2, INTEG], successor: (id) => id, integrator: async () => INTEG, checkout: async () => w.checkout, check: () => [] });
+	assert.equal(await look.tick(), false, "the looks go on although no car is held yet");
+	// Work goes on meanwhile, and is not saved over the file.
+	w.tick(1000);
+	const D = "d".repeat(40);
+	book.noteForward({ fwd: "a".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ tickets: "T-40", head: D, branch: "fix/t-40" }) });
+	await w.integ.set({ state: "received", car: { project: "acme", app: "web", head: D }, fields: { train: "2026-11-06-z", departs: "next" } });
+	book.flush();
+	chmodSync(jammed, 0o600);
+	assert.deepEqual([[file, key].map((f) => readFileSync(f, "utf8")), names()], [before, ["book.json", "seal.key"]]);
+	w.tick(5000);
+	assert.equal(await look.tick(), true);
+	assert.equal(book.lostCopy, undefined);
+	assert.deepEqual((await w.integ.read("acme")).map((v) => `${v.file.car.tickets[0]} ${v.file.states.at(-1)!.state} ${v.unconfirmed ?? ""}`).sort(), ["T-15 received ", "T-40 received "]);
+	assert.equal((await main(w, COORD, 333).restart())?.entries.length, 1, "the slip that waited is on the resend list again");
+	book.flush();
+	const saved = carStore(w.dir).load().book as SavedBook;
+	assert.deepEqual(saved.cars.map((c) => c.file.car.tickets[0]).sort(), ["T-15", "T-40"]);
+	assert.equal(readFileSync(key, "utf8"), before[1]);
+});
+
+test("CR-F003: a car taken again while the book could not be read stays the car it is now, and a book that turns out bad is set aside then", async (t) => {
+	const { w } = await riding();
+	const file = bookPath(w.dir);
+	chmodSync(file, 0);
+	t.after(() => existsSync(file) && chmodSync(file, 0o600));
+	const { book } = await restart(w);
+	w.tick(1000);
+	w.forwarded();
+	await trainCar(integratorDeps(w), received(), integratorCtx(forwardEntry(COORD)));
+	const at = book.viewOf("acme", "web", SHA_A)!.file.states[0]!.at;
+	chmodSync(file, 0o600);
+	assert.equal(book.reread(), true);
+	assert.deepEqual([book.heldCars().length, book.viewOf("acme", "web", SHA_A)!.file.states.map((s) => s.at)], [0, [at]]);
+	book.flush();
+	chmodSync(file, 0);
+	const next = (await restart(w)).book;
+	w.forwarded();
+	chmodSync(file, 0o600);
+	writeFileSync(file, "{cut");
+	assert.equal(next.reread(), true);
+	assert.match(next.lostCopy!, /book\.refused-/);
+	next.flush();
+	assert.ok(carStore(w.dir).load().book);
+	assert.deepEqual(readdirSync(dirname(file)).filter((n) => n.startsWith("book.refused-")).map((n) => readFileSync(join(dirname(file), n), "utf8")), ["{cut"]);
+});
+
+test("CR-F003: a seal key that cannot be read stops a save in the middle of a run too, and is never replaced", async (t) => {
+	const { w } = await riding();
+	const key = keyPath(w.dir), before = readFileSync(key, "utf8"), store = carStore(w.dir), book = store.load().book as SavedBook;
+	chmodSync(key, 0);
+	t.after(() => existsSync(key) && chmodSync(key, 0o600));
+	assert.throws(() => store.save(book));
+	chmodSync(key, 0o600);
+	assert.equal(readFileSync(key, "utf8"), before);
 });
 
 test("#199: a refused book that cannot be moved stops every save until it can be", async () => {
