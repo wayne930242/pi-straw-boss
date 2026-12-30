@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -26,22 +26,32 @@ test("an installed package is whole with its files and its dependencies, its own
 	assert.equal(packageGap(checkout), undefined);
 });
 
-test("each part the broken install of 12/30 lost is named, and a dependency of another version", () => {
+test("each part the broken install of 12/30 lost is named", () => {
 	for (const [gone, said] of [["package.json", /package\.json/], ["dist/gui", /dist\/gui/], ["node_modules/pi-jev-picks", /pi-jev-picks/], ["../@x/store", /@x\/store/]] as const) {
 		const root = installed();
 		rmSync(join(root, gone), { recursive: true });
 		assert.match(packageGap(root) ?? "", said, gone);
 	}
-	const root = installed();
-	put(join(dirname(root), "@x/store/package.json"), '{"version":"0.2.2"}');
-	assert.match(packageGap(root)!, /@x\/store@0\.2\.3 \(0\.2\.2 is there\)/);
 });
 
-test("a folder npm is moving it through means an install runs; one a killed npm left long ago means nothing", () => {
-	const root = installed(), moving = join(dirname(root), ".pi-straw-boss-aB3dE");
-	mkdirSync(moving);
+test("a dependency any node_modules above holds is there, in whatever version; a linked checkout is a checkout", () => {
+	const root = installed(), nested = join(dirname(root), "host/node_modules/pi-straw-boss");
+	mkdirSync(dirname(nested), { recursive: true });
+	renameSync(root, nested);
+	assert.equal(packageGap(nested), undefined);
+	put(join(dirname(root), "@x/store/package.json"), '{"version":"9.0.0"}');
+	assert.equal(packageGap(nested), undefined);
+	const checkout = installed("projects"), link = join(dirname(root), "pi-straw-boss");
+	rmSync(join(checkout, "dist"), { recursive: true });
+	symlinkSync(checkout, link, "junction");
+	assert.equal(packageGap(link), undefined);
+});
+
+test("the old copy npm renamed away means an install runs, however old the copy; one a killed npm left long ago means nothing", () => {
+	const root = installed(), copy = join(dirname(root), "copy"), moving = join(dirname(root), ".pi-straw-boss-aB3dE"), old = new Date(Date.now() - 58 * 3_600_000);
+	mkdirSync(copy);
+	utimesSync(copy, old, old);
+	renameSync(copy, moving);
 	assert.match(packageGap(root)!, /npm is moving/);
-	const old = new Date(Date.now() - 10 * 60_000);
-	utimesSync(moving, old, old);
-	assert.equal(packageGap(root), undefined);
+	assert.equal(packageGap(root, Date.now() + 10 * 60_000), undefined);
 });

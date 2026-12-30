@@ -270,7 +270,7 @@ export function createReloadPasses(d: PassDeps) {
 			// The editor is read only for a target the gate would type into, or hold for its focus alone: a busy pane's is never asked.
 			if (verdict.do === "type" || (verdict.do !== "request" && verdict.why === "focused")) verdict = reloadGate({ ...facts, editor: await d.editor(t.session) });
 			if (cut(t)) return;
-			if (gap && (verdict.do === "request" || verdict.do === "type")) verdict = { do: "wait", why: "package" };
+			if (gap && (verdict.do === "request" || verdict.do === "type")) verdict = { do: past ? "skip" : "wait", why: "package" };
 			if (verdict.do === "skip") { end(t, "skipped", verdict.why); continue; }
 			if (verdict.do === "wait") { t.why = verdict.why satisfies WaitReason; continue; }
 			if (verdict.do === "request") {

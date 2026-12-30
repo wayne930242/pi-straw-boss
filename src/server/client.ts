@@ -1,4 +1,4 @@
-import { packageGap, rootOfCli } from "./whole.ts";
+import { gapText, packageGap, rootOfCli } from "./whole.ts";
 import { spawn } from "node:child_process";
 import { isLocationKey } from "../where.ts";
 import { randomBytes } from "node:crypto";
@@ -41,7 +41,7 @@ export const within = (ctx: Pick<Ctx, "now">, deadline: number | undefined, ms: 
  */
 export const lockWaitFor = (ctx: Pick<Ctx, "timers">) => ctx.timers.start + ctx.timers.exit;
 
-export type Refusal = "stopped" | "older" | "scope" | "herdr" | "busy" | "serve" | "start-failed" | "exit-timeout" | "restarting" | "unreachable" | "rate";
+export type Refusal = "stopped" | "older" | "scope" | "herdr" | "busy" | "serve" | "start-failed" | "exit-timeout" | "restarting" | "unreachable" | "rate" | "package";
 /** An agent's restarts are taken once a minute at most, for the whole machine (the server records the last one that counts). */
 export const RESTART_EVERY_MS = 60_000;
 /** A request the server's state turns down, or a start that failed; `startError` is what the new server wrote when it could not run. */
@@ -636,7 +636,8 @@ export async function restart(ctx: Ctx, { reason, downgrade = false, upgrade = f
 	}
 }
 /** The restart itself; the caller holds `server.lock`. */
-const refuseGap = (ctx: Ctx, gap: string): never => { throw new ServerError("busy", `the sb server goes on as it is: the package at ${rootOfCli(ctx.cli)} is not whole on disk (missing: ${gap}). An npm install may still run there; when none does, install the package again`); };
+/** The live server is the one that works: it is not given up for a package that npm has not finished, or broke. */
+const wholeOrRefuse = (ctx: Ctx) => { const root = rootOfCli(ctx.cli), gap = packageGap(root); if (gap) throw new ServerError("package", gapText(root, gap)); };
 async function restartLocked(ctx: Ctx, { reason, downgrade, upgrade, boss, limit, counts, deadline }: Required<Omit<RestartOptions, "lockWaitMs" | "deadline">> & { deadline?: number }, hold: Hold, first: Probe): Promise<Restarted> {
 	const seen = await settleLegacy(ctx, await probe(ctx, deadline), deadline, first);
 	const record = seen.record;
@@ -663,9 +664,7 @@ async function restartLocked(ctx: Ctx, { reason, downgrade, upgrade, boss, limit
 		const last = Date.parse(record.lastRestart.at);
 		if (Number.isFinite(last) && ctx.now() - last < RESTART_EVERY_MS) throw new ServerError("rate", `The sb server was restarted ${Math.round((ctx.now() - last) / 1000)} s ago (${record.lastRestart.reason}, by ${record.lastRestart.by}); restarts are taken once a minute at most.`);
 	}
-	// The live server is the one that works: it is not given up for a package that npm has not finished, or broke. A look asks again a minute later.
-	const gap = packageGap(rootOfCli(ctx.cli));
-	if (gap) (ctx.log.line("restart-deferred", { why: `the package is not whole: ${gap}`, by: ctx.by }), refuseGap(ctx, gap));
+	wholeOrRefuse(ctx);
 	const began = await retire(ctx, record, reason, counts, deadline, limit && !boss);
 	if (record.mode === "serve") {
 		const back = await supervised(ctx, hold, old!, began, deadline);
@@ -760,6 +759,7 @@ export async function stop(ctx: Ctx): Promise<Stopped> {
 export async function takeOver(ctx: Ctx, old: ServerRecord): Promise<void> {
 	if (!sameBroker(old.intercom, intercomOf(ctx.env, ctx.platform))) throw new ServerError("scope", "the sb server runs in another pi-intercom scope or transport than this serve, so serve does not take it over");
 	if (newer(old.version, ctx.version)) throw new ServerError("older", `the sb server runs pi-straw-boss ${old.version}, newer than this serve's ${ctx.version}; serve never replaces a newer server`);
+	wholeOrRefuse(ctx);
 	await retire(ctx, old, "serve takes over", false);
 }
 

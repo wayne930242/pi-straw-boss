@@ -56,6 +56,7 @@ import { linesView } from "../lineview.ts";
 import type { WatchBook } from "../restnet.ts";
 import { parkAll } from "./parkall.ts";
 import { createToolbox } from "../toolbox/panel.ts";
+import { gapText, packageGap, rootOfCli } from "./whole.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -585,6 +586,8 @@ export type GuiHost = ReturnType<typeof createGuiHost>;
  * (the spawned CLI's refusal would reach nobody); a tower run's restart is checked before it gets here.
  */
 export function spawnRestart(cli: string, reason: string, by: string, env: NodeJS.ProcessEnv, cwd: string, start: typeof spawn = spawn, force = false): HttpReply {
+	const root = rootOfCli(cli), gap = packageGap(root); // the command it starts would refuse too, and nobody would read that
+	if (gap) return { status: 409, body: { error: "package", reason: gapText(root, gap) } };
 	try {
 		const child = start(process.execPath, [cli, "restart", "--reason", reason, "--by", by, ...(force ? ["--force"] : [])], { detached: true, stdio: "ignore", windowsHide: true, env, cwd });
 		child.on("error", () => {});

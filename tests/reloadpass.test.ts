@@ -60,6 +60,13 @@ test("nobody is asked to load a package that is not whole on disk; the pass goes
 	w.gap = undefined;
 	await settle(passes);
 	assert.deepEqual(asked(), ["a"]);
+	const late = world([unit("b")]);
+	late.w.gap = "dist/gui";
+	const { pass: over } = await late.passes.start({ starter: boss });
+	await settle(late.passes);
+	late.w.t += DEADLINE_MS;
+	await settle(late.passes);
+	assert.deepEqual(late.passes.status(over.id)!.targets.map((t) => [t.state, t.why]), [["skipped", "package"]], "the deadline ends it");
 });
 
 test("a manual pass keeps its targets, results and deadline across an install, even with old discovery fields", async () => {

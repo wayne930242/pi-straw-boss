@@ -390,7 +390,7 @@ test("no restart gives up the live server for a package that is not whole on dis
 	const s = await world.start({ version: "0.43.0" });
 	await s.handle.ready;
 	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss"), ctx = { ...world.ctx({ version: "0.44.0" }), cli: join(root, "dist/server/cli.mjs") };
-	for (const how of [{ reason: "upgrade", upgrade: true }, { reason: "restart", boss: true }]) await assert.rejects(restart(ctx, how), (e: ServerError) => e.code === "busy" && /not whole on disk \(missing: package\.json\)/.test(e.message));
+	for (const how of [{ reason: "upgrade", upgrade: true }, { reason: "restart", boss: true }]) await assert.rejects(restart(ctx, how), (e: ServerError) => e.code === "package" && /not whole on disk \(missing: package\.json\)/.test(e.message));
 	assert.equal(world.record()?.pid, s.pid, "it goes on");
 	assert.equal(world.record()?.restarting, undefined);
 });
