@@ -45,7 +45,10 @@ export function liveFacts(pi: ExtensionAPI, ctx: Pick<ExtensionContext, "model">
 	const agentDir = agentDirOf(d.env), entries = settingsPackages(agentDir), herdr = entries.find((e) => packageName(e) === "pi-herdr-agents");
 	const stamp = (globalThis as Record<symbol, LoadStamp | undefined>)[LOAD_STAMP_KEY];
 	const install = deep && herdr !== undefined ? gitInstallDir(agentDir, herdr) : undefined;
+	let ttsr: string | undefined;
+	if (deep) pi.events?.emit("sb:ttsr:status", (reason: string) => { ttsr = reason; });
 	return {
+		...(ttsr ? { ttsr } : {}),
 		role: d.role(),
 		denied: (d.env.PI_DENY_TOOLS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 		packages: entries.map(packageName).filter((n): n is string => Boolean(n)),

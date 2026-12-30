@@ -11,6 +11,8 @@ The Herdr network and tower commands below do not apply to Orca.
 `/boss` commands are the boss's typed input only: a tower run, an ally run, or a paired device's composer cannot type them, except where a row says otherwise.
 `/boss` and `boss_promote` are unavailable in a sub workspace.
 
+`/ttsr` lists the [stream rules](/pi-straw-boss/docs/guide/stream-rules/) for the current role and any rule-file problems, even outside Herdr.
+
 Use `tool_search {query:"boss_fork"}` to load a tool by name, then call it on the next turn.
 Pi loads `boss_fork`, `boss_rotate`, `boss_duty`, `sb_ward`, `sb_doctor`, `link_request` and `link_job` on demand where the role permits them.
 When an sb notice asks the agent to use one, sb loads it with the notice.
