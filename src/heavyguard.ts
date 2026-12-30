@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type Heavy, heavyOf, matched } from "./heavy.ts";
+import { type Heavy, matched, runners } from "./heavy.ts";
 import { checkFlights } from "./heavy/attempts.ts";
 import { savePlace } from "./heavy/place.ts";
 import { allPassed } from "./heavy/passed.ts";
@@ -93,8 +93,14 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
 		const input = event.input as Record<string, unknown>, attempt = flights.read(event, ctx.sessionManager, input?.command);
 		if (typeof input?.command !== "string" || d.env.SB_HEAVY_HELD) return undefined;
-		let found: Heavy | undefined, cfg: HeavyConfig;
-		try { cfg = config(); found = cfg.slots > 0 ? heavyOf(input.command, cfg.rules) : undefined; } catch { return undefined; }
+		let found: Heavy | undefined, cfg: HeavyConfig, readScript: boolean;
+		try {
+			cfg = config();
+			if (!cfg.slots) return undefined;
+			const parsed = runners(input.command, cfg.rules, ctx.cwd ?? process.cwd());
+			found = parsed.hits[0];
+			readScript = parsed.readScript;
+		} catch { return undefined; }
 		if (!found) return undefined;
 		const req = requestOf(ctx, found, input.command), plain = !GATE.test(input.command) && !WRAPPED.test(input.command);
 		if (event.toolName === "MonitorCreate" && (input.herdrPaneId !== undefined || !plain)) return undefined;
@@ -107,7 +113,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		if (held) refs.set(held, refs.get(held)! + 1);
 		else {
 			// Where this call would wait: a pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
-			const asked = ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
+			// still-green sees only the typed text, not other runs inside a local script.
+			const asked = !readScript && ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
 			if (asked && await asked) return undefined;
 			const seen: { first?: Waiting; last?: Waiting } = {}, queuedAt = now(), wait = new AbortController();
 			const signal = ctx.signal ? AbortSignal.any([ctx.signal, wait.signal]) : wait.signal;

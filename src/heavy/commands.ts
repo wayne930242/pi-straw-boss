@@ -26,11 +26,11 @@ function script(argv: string[], stdin: string | undefined, file: (name?: string)
 }
 
 /** Parse, never expand or execute. Only known producer output that reaches a shell is read as source. */
-export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[], byteBudget = source.length + 512 * 1024): Call[] {
+export function shellCalls(source: string, core: (w: string[]) => string[], fallback: (s: string) => Call[], byteBudget = source.length + 512 * 1024, local?: (path: string) => string | undefined): Call[] {
 	const calls: Call[] = [], streams = shellStreams(), activeSource = new Set<string>();
 	let expansions = 0, remaining = byteBudget;
 	const charge = (length: number) => { if (++expansions > 512 || (remaining -= length) < 0) throw new Error("shell expansion limit"); };
-	function read(text: string, depth: number) {
+	function read(text: string, depth: number, fromDisk = false) {
 		const recover = () => { for (const c of fallback(text)) calls.push(c); };
 		if (activeSource.has(text)) return;
 		if (depth > 0) charge(text.length);
@@ -70,8 +70,14 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 				charge(fn.body.end - fn.body.pos);
 				active.add(fn); visit(fn.body, level + 1, input); active.delete(fn);
 			} else if (!fn) {
-				const inner = script(argv, stdin, streams.file);
-				if (inner) read(inner, depth + 1);
+				let disk = fromDisk;
+				const inner = script(argv, stdin, path => {
+					if (!path || fromDisk || !local || streams.written(path)) return streams.file(path);
+					if (!shell.test(argv[0] ?? "") && !(path.includes("/") && path.endsWith(".sh") && path === argv[0])) return;
+					disk = true;
+					return local(path);
+				});
+				if (inner) read(inner, depth + 1, disk);
 				consume(input, argv);
 			}
 			return streams.output(n, argv, words, stdin);

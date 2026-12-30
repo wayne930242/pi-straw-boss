@@ -1,4 +1,5 @@
 import { shellCalls, type Call } from "./heavy/commands.ts";
+import { localScripts } from "./heavy/local.ts";
 import { core, dropFlags, nameOf } from "./heavy/prefix.ts";
 
 // Heavy commands (docs/specs/2026-12-05-load-gate.md §4.1). Only argv from executable shell syntax reaches the table; a long-lived server still vetoes a slot for the batch.
@@ -136,8 +137,10 @@ const nameIn = (rule: RegExp, name: string) => (rule.test(name) || rule.source.r
 
 /** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
  * one `rules.add` matches is a build unless the table says more. */
-export function runners(command: string, rules: HeavyRules = {}) {
+export function runners(command: string, rules: HeavyRules = {}, cwd?: string) {
 	const add = compile(rules.add), skip = compile(rules.skip);
+	const local = cwd === undefined ? undefined : localScripts(cwd);
+	let readScript = false;
 	const calls = shellCalls(command, core, raw => {
 		// On incomplete syntax keep the old segment match and check raw command boundaries without trusting their quotes.
 		const old = segments(raw), loose = raw.split(/[\n;|&()'"`]+/).map(s => s.trim().split(/\s+/));
@@ -145,13 +148,18 @@ export function runners(command: string, rules: HeavyRules = {}) {
 		const words = raw.match(/[^\s'"`;|&()]+/g) ?? [];
 		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [], hitOnly: true }); }
 		return calls;
-	});
+	}, undefined, local && (path => {
+		const text = local(path);
+		if (text !== undefined) readScript = true;
+		return text;
+	}));
 	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
 		if (!argv[0] || inLine(argv, command) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});
-	return { hits, assignments: calls.flatMap(c => c.assignments) };
+	return { hits, assignments: calls.flatMap(c => c.assignments), readScript };
 }
-export const heavyOf = (command: string, rules?: HeavyRules) => runners(command, rules).hits[0];
+/** Pass null for callers that inspect command text alone (including the monitor's second look for its label). */
+export const heavyOf = (command: string, rules?: HeavyRules, cwd: string | null = process.cwd()) => runners(command, rules, cwd ?? undefined).hits[0];
 export const matched = (h: Heavy) => (h.pattern ? `${h.program} /${h.pattern}/` : h.program).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 100);

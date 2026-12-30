@@ -632,6 +632,19 @@ async function pass(w: World, ms: number, looks: () => number, beat: () => void)
 }
 const result = (pi: ReturnType<typeof fakePi>, id: string, input: Record<string, unknown>) => pi.fire("tool_result", { toolName: "bash", toolCallId: id, input, content: [{ type: "text", text: "ok" }], isError: false }, ctxOf());
 
+test("bash and MonitorCreate detect scripts relative to the session directory", async () => {
+	const w = world(1), pi = guard(w), ctx = { ...ctxOf(), cwd: w.base };
+	writeFileSync(join(w.base, "x.sh"), "npm test");
+	for (const command of ["sh x.sh", "./x.sh", `bash '${join(w.base, "x.sh")}'`]) {
+		for (const toolName of ["bash", "MonitorCreate"]) {
+			const input = { command };
+			await pi.fire("tool_call", { toolName, toolCallId: "script", input }, ctx);
+			assert.match(input.command, toolName === "bash" ? /^export SB_HEAVY_HELD=/ : / heavy run --class test /);
+			await result(pi, "script", input);
+		}
+	}
+});
+
 test("bash yields at two minutes or on user input; only its session's matching monitor resumes its place once", async () => {
 	for (const cause of ["timeout", "interactive", "rpc", "expired"]) {
 		const w = world(1), table = w.table(), start = w.t, x = table.ticket(req("x")).try().held!;

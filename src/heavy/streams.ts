@@ -30,14 +30,14 @@ function printed(args: string[]): string | undefined {
 
 /** Text from this tool call only. Record a literal producer's stdout when redirected; an unknown writer invalidates that path. Never open files or run commands. */
 export function shellStreams() {
-	const files = new Map<string, string>();
+	const files = new Map<string, string | undefined>();
 	const file = (path: string | undefined) => path === undefined ? undefined : files.get(pathKey(path));
 	function store(path: string, body: string | undefined, append: boolean) {
 		if (path === "/dev/null") return;
 		const key = pathKey(path), previous = append ? files.get(key) : "";
 		if (body !== undefined && previous === "") files.set(key, body);
 		else if (body !== undefined && previous !== undefined && previous.length + body.length <= maxText) files.set(key, previous + body);
-		else files.delete(key);
+		else files.set(key, undefined); // even an unknown write shadows a pre-existing script
 	}
 	function input(n: Pick<Command, "redirects">, pipe: Pipe | undefined): Pipe | undefined {
 		const r = n.redirects.findLast(r => fd(r) === 0);
@@ -66,5 +66,5 @@ export function shellStreams() {
 		}
 		return outs.length ? undefined : text;
 	}
-	return { file, input, output };
+	return { file, written: (path: string) => files.has(pathKey(path)), input, output };
 }

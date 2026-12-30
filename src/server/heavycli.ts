@@ -115,7 +115,7 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 		if (!io.env.SB_HEAVY_HELD && t.count().total > 0) {
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
-			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
+			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules, null); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
 			const ticket = t.ticket({ ...(ask.queuedAt !== undefined ? { queuedAt: ask.queuedAt } : {}), threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, hears: hearersOf(ask.to ?? session, io.env), ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity, said = ""; ;) {

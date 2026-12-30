@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { shellCalls } from "../src/heavy/commands.ts";
 import { heavyOf, heavySlots } from "../src/heavy.ts";
@@ -90,6 +92,25 @@ exit "$d"''')
 open(p,'w').write(s)
 EOF
 cat $S/full.sh | head -12; ls tests | grep Unit`;
+test("existing local scripts are parsed one file deep, at most 64 KiB, only when invoked", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), file = join(dir, "x.sh");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(file, "#!/bin/bash\nbash -c 'vitest run'\n");
+	for (const cmd of [`bash '${file}'`, `sh -e '${file}'`, `'${file}'`]) assert.equal(classOf(cmd), "test", cmd);
+	assert.equal(classOf(`cat '${file}'`), undefined);
+	assert.equal(classOf(`echo 'echo nothing' > '${file}'; sh '${file}'`), undefined);
+	assert.equal(classOf(`unknown > '${file}'; sh '${file}'`), undefined);
+	const nested = join(dir, "nested.sh");
+	writeFileSync(nested, `sh '${file}'`);
+	assert.equal(classOf(`bash '${nested}'`), undefined);
+	for (const body of ["npm test\n\0", "npm test\n#".padEnd(65537), "npm test && npm start"]) {
+		writeFileSync(file, body);
+		assert.equal(classOf(`bash '${file}'`), undefined);
+	}
+	writeFileSync(file, "npm test\n#".padEnd(65536));
+	assert.equal(classOf(`bash '${file}'`), "test");
+});
+
 test("1207zu writes a script, but runs no test", () => {
 	assert.equal(heavyOf(writer), undefined);
 	assert.equal(heavyOf(writer, { add: ["dotnet test"] }), undefined);
