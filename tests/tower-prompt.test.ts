@@ -65,7 +65,7 @@ function screen(source: PromptSource, over: { locale?: "en" | "zh-TW"; pollMs?: 
 const ended = (done: Promise<number>) => Promise.race([done, new Promise<number>((_, reject) => setTimeout(() => reject(new Error("the prompt did not end")), 3000).unref())]);
 
 /** A screen that is a terminal: readline then edits the line itself, and the prompt must never touch it after it closed. */
-function terminal(source: PromptSource, over: { pasteCapMs?: number } = {}) {
+function terminal(source: PromptSource, over: { pasteCapMs?: number; clock?: PromptClock } = {}) {
 	const input = new PassThrough(), output = Object.assign(new PassThrough(), { isTTY: true, columns: 80, rows: 24 });
 	let text = "";
 	output.on("data", (chunk) => void (text += String(chunk)));
@@ -259,11 +259,12 @@ function manualClock(start = 1_000_000) {
 	const clock: PromptClock & { advance(ms: number): void; next(): { ms: number } | undefined; fire(): Promise<void>; run(): void } = {
 		now: () => at,
 		after(fn, ms) {
+			if (ms === 40) return setTimeout(fn, ms); // the paste window is no poll
 			const timer = { fn, ms, live: true };
 			timers.push(timer);
 			return timer;
 		},
-		cancel: (handle) => void ((handle as { live: boolean }).live = false),
+		cancel: (handle) => (handle instanceof Object && "live" in handle ? void (handle.live = false) : clearTimeout(handle as NodeJS.Timeout)),
 		advance: (ms) => void (at += ms),
 		next: () => timers.filter((t) => t.live).at(-1),
 		/** Runs the poll that is waiting, without waiting for another to be set (the poll that ends the prompt sets none). */
@@ -914,6 +915,16 @@ test("RV18-F002: a bracketed paste whose tail chunk comes after the paste window
 	assert.deepEqual(source.posted, ["a\nb\nthird"]);
 });
 
+/** A clock whose paste window (40 ms) ends only when the test lets that much time pass; the polls run on the real one. */
+function pasteClock() {
+	let now = 1_000_000, held: { fn: () => void; at: number } | undefined;
+	const clock: PromptClock = {
+		now: () => now, after: (fn, ms) => (ms === 40 ? (held = { fn, at: now + ms }) : setTimeout(fn, ms)),
+		cancel: (h) => (h === held ? (held = undefined) : clearTimeout(h as NodeJS.Timeout)),
+	};
+	return { clock, pass(ms: number) { now += ms; const due = held && held.at <= now ? held : undefined; if (due) (held = undefined), due.fn(); } };
+}
+
 test("RV18-F003: an unmarked paste whose read after the last newline is one character, or one byte of a split character, is one message", async () => {
 	const zh = Buffer.from("中");
 	const cases: [string, (string | Buffer)[], string][] = [
@@ -923,19 +934,22 @@ test("RV18-F003: an unmarked paste whose read after the last newline is one char
 		["split character in three reads", [Buffer.from("a\r\nb\r\nth"), zh.subarray(0, 1), zh.subarray(1, 2), zh.subarray(2)], "a\nb\nth中"],
 		["tail in two short reads", ["a\r\nb\r\nth", "i", "rd"], "a\nb\nthird"],
 	];
-	for (const [name, parts, whole] of cases) {
+	for (const slow of [0, 200]) for (const [name, parts, whole] of cases) {
 		const source = new FakeSource();
-		const p = terminal(source);
+		const w = pasteClock(), p = terminal(source, { clock: w.clock });
 		await until(() => p.text().includes("tower> "), "the prompt");
 		for (const [i, part] of parts.entries()) {
-			if (i) await sleep(5);
 			p.input.write(part);
+			w.pass(5);
+			await sleep(i === 1 ? slow : 0); // how long the machine takes between two reads decides nothing
 		}
-		await settle();
+		w.pass(100);
+		await sleep(0);
 		assert.deepEqual(source.posted, [], name);
 		p.input.write("\r");
+		await sleep(0);
+		w.pass(100);
 		await until(() => source.posted.length === 1, `the post: ${name}`);
-		await settle();
 		assert.deepEqual(source.posted, [whole], name);
 	}
 });

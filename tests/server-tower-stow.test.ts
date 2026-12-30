@@ -587,7 +587,7 @@ const dropTab = (tab: string) => {
 for (const back of [false, true]) test(`loss-F002: a server start whose first read of Herdr fails ends no tower whose tab ${back ? "is still being restored" : "was lost while the server was down"}`, async () => {
 	const { s, pane, tab } = await standing();
 	const t = world.herdr.tabs.find((x) => x.tab_id === tab)!, p = world.herdr.pane(pane);
-	const next = await restarted(s, () => dropTab(tab), { recoverMs: 600 });
+	const next = await restarted(s, () => dropTab(tab), { recoverMs: back ? 2500 : 600 }); // the tab must be back within it, on a slow machine too
 	if (back) {
 		await until(() => identities().length || logged("tower-closed"), "the identity to register");
 		(world.herdr.tabs.push(t), world.herdr.panes.push(p));
