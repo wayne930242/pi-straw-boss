@@ -48,7 +48,7 @@ function endPart(r: RuleView, now: number, whole = false): Kid[] {
 }
 /** 會擋下 stands in a pill, since the word alone would read as 只提醒 does. */
 const tag = (r: RuleView) => (r.effect === "stop" ? hc("b", "ru-tag", m.ru_stops()) : h("span", null, r.effect === "allow" ? m.ru_allows() : m.ru_notes()));
-export const mark = (r: RuleView) => r.unseen && hc("b", "ade-needs-count ru-new", m.ru_new());
+export const mark = (r: RuleView, said: string = m.ru_new()) => r.unseen && hc("b", said.length > 1 ? "ru-word" : "ade-needs-count ru-new", said); // the ring holds one sign (新), a word takes an outline
 
 export type Ending = "lift" | "undo" | "delete";
 /** How it ended. `just`: his own press on this page, a moment ago. */

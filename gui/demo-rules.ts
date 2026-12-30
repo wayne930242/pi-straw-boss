@@ -56,7 +56,7 @@ export function demoRulesView(state: RulesState, now: number): RulesView {
 	return {
 		rev: 40, rules: state === "empty" ? [] : rules, mayAdd: state !== "look", scopes: SCOPES,
 		stoppable: [{ act: "ticket.create", label: open, group: said("票", "Tickets") }, { act: "work.start", label: start, group: said("票", "Tickets") }, { act: "merge", label: said("合併分支", "merging branches"), group: said("上線", "Going live") }, { act: "deploy", label: said("部署到正式站", "deploying"), group: said("上線", "Going live") }],
-		oldSessions: state === "old" ? [{ session: "s-old-1", agent: "a-old-1", name: site }, { session: "s-old-2", agent: "a-old-2", name: said("影像整理", "images-main") }] : [],
+		oldSessions: state === "old" ? [{ session: "s-old-1", agent: "a-old-1", name: `main · ${site}` }, { session: "s-old-2", agent: "a-old-2", name: said("影像整理", "images-main") }] : [],
 	};
 }
 export const countOf = (v: RulesView): RulesCount => ({ rev: v.rev, inForce: v.rules.filter((r) => r.state === "in-force").length, unseen: v.rules.filter((r) => r.unseen).length });

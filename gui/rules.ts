@@ -1,6 +1,6 @@
 import type { RuleAct, RuleChange, RulesView, RuleView } from "../src/contracts/rules.ts";
 import { drawState, iconSlot } from "./adestate.ts";
-import { narrow, onNarrow } from "./adelimits.ts";
+import { bare, narrow, onNarrow } from "./adelimits.ts";
 import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { type Answer, get, post } from "./post.ts";
@@ -229,7 +229,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 		const a = await said("toolbox/reload", {});
 		if (closed) return;
 		busy = false;
-		const agents = a?.ok ? ((a.body.question as { agents?: { name: string; busy: boolean }[] } | undefined)?.agents ?? []) : [], of = (b: boolean) => listed(agents.filter((x) => x.busy === b).map((x) => x.name));
+		const agents = a?.ok ? ((a.body.question as { agents?: { name: string; busy: boolean }[] } | undefined)?.agents ?? []) : [], of = (b: boolean) => listed(agents.filter((x) => x.busy === b).map((x) => bare(x.name)));
 		reloaded = [of(false) && m.tb_now({ names: of(false) }), of(true) && m.tb_after({ names: of(true) })].filter(Boolean).join(" ") || m.ru_old_not();
 		draw();
 	}
@@ -262,7 +262,7 @@ export function mountRules({ stand, gone, now = Date.now, ask = fromServer }: Pa
 	function old() {
 		const olds = view!.oldSessions, key = olds.map((o) => o.session).sort().join(" ");
 		if (!olds.length || waved === key) return;
-		const names = olds.length > 3 ? m.ru_names({ names: listed(olds.slice(0, 2).map((o) => o.name)), n: olds.length - 2 }) : listed(olds.map((o) => o.name), "and");
+		const names = olds.length > 3 ? m.ru_names({ names: listed(olds.slice(0, 2).map((o) => bare(o.name))), n: olds.length - 2 }) : listed(olds.map((o) => bare(o.name)), "and");
 		return card(m.ru_old({ n: olds.length }), reloaded ?? m.ru_old_more({ names }), { acts: [!reloaded && button(m.tb_reload(), "reload", () => void reload(), { cls: "ru-solid", off: Boolean(failed) }), button(reloaded ? m.close() : m.tb_later(), "later", () => ((waved = key), draw("title")))] });
 	}
 	const empty = () => hc("div", "ru-none", hc("span", "ru-circle"), h("h2", null, m.ru_none()), h("p", null, m.ru_none_more()), !narrow() && addButton());
