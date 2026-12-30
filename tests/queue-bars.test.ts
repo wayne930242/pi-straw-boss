@@ -42,6 +42,7 @@ class El {
 }
 Object.assign(globalThis, { document: { createElement: (tag: string) => new El(tag), createTextNode: (s: string) => s } });
 const { drawQueued, foldQueue, mountQueueEdit, mountQueueFold } = await import("../gui/bars.ts");
+const { useSentences } = await import("../gui/sentencepack.ts");
 
 test("todo details stay off the summary and are both hoverable and accessible", async () => {
 	const { drawTodos } = await import("../gui/bars.ts");
@@ -263,4 +264,69 @@ test("HP-F002: a message that waits for a tower to start is labelled as that, ne
 	}
 	drawQueued(view, [{ text: "later", as: "followUp" }], "", true);
 	assert.match(box.text, /Queued · next run/, "a running tower's rows keep their word");
+});
+
+test("a queue that did not change is not drawn again: its rows stay the ones he may be pressing, and nothing is measured anew", () => {
+	const frames: (() => void)[] = [], box = new El("div");
+	Object.assign(globalThis, { document: { createElement: (t: string) => new El(t) }, requestAnimationFrame: (f: () => void) => frames.push(f) });
+	const run = (list: Queued[], session = "s", server = false) => (drawQueued({ querySelector: () => box } as unknown as HTMLElement, list, session, server), [...box.kids] as El[]);
+	const [first] = run([{ text: "one", as: "steer" }]);
+	assert.equal(frames.length, 1);
+	assert.equal(run([{ text: "one", as: "steer" }])[0], first);
+	assert.equal(frames.length, 1);
+	for (const [list, session, server] of [[[{ text: "one", as: "followUp" }]], [[{ text: "two", as: "followUp" }]], [[{ text: "two", as: "followUp" }], "t"], [[{ text: "two", as: "followUp" }], "t", true], [[{ text: "two", as: "followUp", why: "off" }], "t", true]] as [Queued[], string?, boolean?][]) {
+		const was = box.kids[0];
+		assert.notEqual(run(list, session, server)[0], was, JSON.stringify([list, session, server]));
+	}
+});
+
+test("a theme that changes the words or the letters draws an unchanged queue again", () => {
+	const root = { dataset: { view: "quiet" } }, box = new El("div");
+	Object.assign(globalThis, { document: { documentElement: root, createElement: (t: string) => new El(t) }, requestAnimationFrame: () => 0 });
+	const run = () => (drawQueued({ querySelector: () => box } as unknown as HTMLElement, [{ text: "wake up", as: "start" }]), box.kids[0] as El);
+	const first = run();
+	assert.equal(run(), first);
+	try {
+		useSentences({ en: { queued_start: "The keep wakes" } } as never, () => "en");
+		assert.match(run().text, /^The keep wakes/);
+	} finally {
+		useSentences(undefined, () => "en");
+	}
+	const plain = run();
+	assert.match(plain.text, /^Tower starting/);
+	root.dataset.view = "geek";
+	assert.notEqual(run(), plain, "other letters may take a fourth line in a row of the same size, which no observer reports");
+});
+
+test("in a browser each row is measured by its observer, and a row he had open is drawn open before that", () => {
+	class ElC extends El {
+		on = new Map<string, (e: unknown) => void>();
+		removeAttribute(k: string) { this.attrs.delete(k); }
+		getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+		addEventListener(t: string, f: (e: unknown) => void) { this.on.set(t, f); }
+		scrollHeight = 90;
+		clientHeight = 60;
+	}
+	const saved = globalThis.ResizeObserver, seen: { el: ElC; tell(): void }[] = [], box = new ElC("div");
+	Object.assign(globalThis, {
+		document: { createElement: (t: string) => new ElC(t) }, requestAnimationFrame: () => assert.fail("a frame would lay the page out once more"),
+		ResizeObserver: class { tell: () => void; constructor(f: () => void) { this.tell = f; } observe(el: ElC) { seen.push({ el, tell: this.tell }); } },
+	});
+	const run = (...list: Queued[]) => (drawQueued({ querySelector: () => box } as unknown as HTMLElement, list, "observed"), box.kids as ElC[]);
+	try {
+		const [row] = run({ text: "long", as: "steer" });
+		assert.deepEqual([seen.length, seen[0]!.el, row!.getAttribute("role")], [1, row, null]);
+		seen[0]!.tell();
+		assert.deepEqual([row!.getAttribute("role"), row!.attrs.has("data-open")], ["button", false]);
+		row!.on.get("click")!({});
+		assert.ok(row!.attrs.has("data-open"));
+		const [again, other] = run({ text: "long", as: "steer" }, { text: "short", as: "steer" });
+		assert.notEqual(again, row);
+		assert.deepEqual([again!.attrs.has("data-open"), other!.attrs.has("data-open")], [true, false], "before any notice");
+		(other!.kids[0] as ElC).scrollHeight = 60;
+		seen.slice(1).forEach((s) => s.tell());
+		assert.deepEqual([again!.getAttribute("aria-expanded"), other!.getAttribute("role")], ["true", null]);
+	} finally {
+		globalThis.ResizeObserver = saved;
+	}
 });

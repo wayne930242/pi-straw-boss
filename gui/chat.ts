@@ -12,7 +12,7 @@ import type { Away } from "./blocks.ts";
 import { copyButton } from "./copy.ts";
 import { mdBody } from "./mdbody.ts";
 import { post } from "./post.ts";
-import { onSelectionEnd, selectedIn } from "./selection.ts";
+import { onSelectionEnd, selectedIn, selectionEnds } from "./selection.ts";
 import type { Post } from "./composer.ts";
 import { peek, readBody, readLine, readOf } from "./readcard.ts";
 import { m } from "./sentences.ts"; import { noun, roleName } from "./nouns.ts";
@@ -168,7 +168,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	/** Scrolls the anchor into view and lights it; older pages load first when it is not mounted. Gone from the history, the log opens at the end. */
 	async function anchor(at: string) {
 		loading = true;
-		const found = await reach(model, data, at, (d) => (paint(d), touch(d))).finally(() => (loading = false));
+		const found = await reach(model, data, at, (d) => change(d)).finally(() => (loading = false));
 		const el = els.get(at);
 		if (target !== at) return;
 		if (!found || !el) return toBottom();
@@ -338,6 +338,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		}
 		const made = d.added.map((it) => (els.set(it.id, render(it)), els.get(it.id)!));
 		if (d.front) list.prepend(...made);
+		else if (live.isConnected) live.before(...made); // it stays where it is: moving it would end a selection in it
 		else list.append(...made);
 		// A message that just arrived or went out comes in with a motion; older pages and a redraw do not.
 		if (loaded && !d.front && !d.rebuild) made.forEach((el, i) => d.added[i]!.id !== quietId && el.classList.add("fresh")); // a quiet log (Zen) takes the entry that replaces the live text in place, with no fade
@@ -388,11 +389,11 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	}
 	// A call that just received a result is drawn again in its entry; the entry's other calls stay as they are, open or folded as he left them. An entry that holds the reader's selection waits until the selection is gone (a redraw would drop it).
 	const later = new Set<string>();
-	const redraw = (id: string) => {
+	const redraw = (id: string, ends: Node[]) => {
 		const old = els.get(id), it = model.items.find((x) => x.id === id);
 		later.delete(id);
 		if (!old || !it) return;
-		if (selectedIn(old)) return void later.add(id);
+		if (selectedIn(old, ends)) return void later.add(id);
 		for (const row of old.querySelectorAll<HTMLElement>(".act")) {
 			const was = calls.get(row), t = it.tools?.find((x) => x.id === row.dataset.call), open = row.hasAttribute("open");
 			if (!was || !t || was.r === model.result(t.id)) continue;
@@ -404,8 +405,9 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		const box = old.querySelector<HTMLElement>(".reads"), pics = bare() ? null : gallery(it, box);
 		if (pics && !box) old.querySelector(".tx-body")?.append(pics);
 	};
-	const touch = (d: Delta) => d.touched.forEach(redraw);
-	onSelectionEnd(scroller, () => ([...later].forEach(redraw), follow.pinned && !model.detached && !touching() && toBottom()));
+	/** Draws what came in; what is selected is asked first. */
+	const change = (d: Delta, quietId?: string, ends = selectionEnds()) => (paint(d, quietId), d.touched.forEach((id) => redraw(id, ends)));
+	onSelectionEnd(scroller, () => (((ends) => [...later].forEach((id) => redraw(id, ends)))(selectionEnds()), follow.pinned && !model.detached && !touching() && toBottom()));
 	/** Whether the browser keeps the reader's place itself; Safari does not. */
 	const anchors = globalThis.CSS?.supports?.("overflow-anchor", "auto") === true;
 	/** Changes the log and leaves the entry he reads where it is on the screen. Past the cap entries come in front and go at the end at once, so how much the log grew does not say how far that entry moved. While he reads, a browser with scroll anchoring does it itself (style.css, `data-reading`), except at the very top. */
@@ -435,11 +437,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				page = await data.older(from!);
 				if (!model.before || (read && follow.pinned)) return; // he went to the end meanwhile, and the page would push it out
 			} while (from !== model.before); // past the cap an entry that arrived took the first with it: that one belongs to the page too
-			still(() => {
-				const d = model.prepend(page);
-				paint(d);
-				touch(d);
-			});
+			still(() => change(model.prepend(page)));
 		} finally {
 			loading = false;
 		}
@@ -453,11 +451,11 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	});
 	// Whether the log is near its top (two screens, so he does not run into it and wait; without `anchors` at it, as the offset written then stops a fling) or at its end is read off two sentinels (the end's is in its last pixel, with 80 px of margin below the log), so no geometry is read while it scrolls; a log that is not
 	// rendered says nothing. An observer that watches anything makes every running animation cost a frame per vsync, so they watch only while the log scrolls and for a moment after (`watch`).
-	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller, rootMargin: anchors ? "200% 0px 0px" : "0px" }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
+	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller, rootMargin: anchors ? "200% 0px 0px" : "0px" }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting, () => scroller.scrollTop), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
 	let watching: ReturnType<typeof setTimeout> | undefined;
 	const rest = () => ((watching = undefined), sentries.forEach((s) => s.disconnect()));
 	const watch = () => (watching ?? (sentries[0]!.observe(top), sentries[1]!.observe(foot)), clearTimeout(watching), (watching = setTimeout(rest, 600)));
-	scroller.addEventListener("scroll", () => (watch(), follow.moved(scroller.scrollTop, () => scroller.scrollHeight - scroller.clientHeight) && button(), !down && coast !== undefined && coasting()), { passive: true });
+	scroller.addEventListener("scroll", () => (watch(), !follow.far && follow.moved(scroller.scrollTop, () => scroller.scrollHeight - scroller.clientHeight) && button(), !down && coast !== undefined && coasting()), { passive: true });
 	scroller.addEventListener("wheel", (e) => e.deltaY < 0 && coasting(), { passive: true });
 	scroller.addEventListener("keydown", (e) => (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) && coasting(), { passive: true });
 	scroller.addEventListener("touchstart", () => ((down = true), clearTimeout(coast), (coast = undefined)), { passive: true });
@@ -519,12 +517,12 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				loaded = true;
 				settle();
 			} else if (more?.length) {
-				const d = model.append(more), add = () => (paint(d, replacement?.id), touch(d));
-				follow.pinned && !touching() ? add() : still(add); // past the cap the oldest go, over what he reads or holds
-				if (follow.arrived(d.added.length, selecting()) && !model.detached && !touching()) toBottom();
+				const d = model.append(more), ends = selectionEnds(), holds = touching(), add = () => change(d, replacement?.id, ends);
+				follow.pinned && !holds ? add() : still(add); // past the cap the oldest go, over what he reads or holds
+				if (follow.arrived(d.added.length, selectedIn(scroller, ends)) && !model.detached && !holds) toBottom();
 				else button();
 			}
-			if (live.isConnected) list.append(live); // the message under way stays the last thing in the log
+			if (live.isConnected && live.nextSibling) list.append(live); // the message under way stays the last thing in the log
 		},
 		reveal(at) {
 			target = at;

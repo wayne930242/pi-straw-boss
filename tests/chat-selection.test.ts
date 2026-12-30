@@ -175,3 +175,46 @@ test("each message has a Copy control that holds the message's own text: the bos
 		r.done();
 	}
 });
+
+test("an arriving entry asks for no selection when none has changed; a changed one is asked for once, before the entry is drawn: the browser lays the page out for the answer", () => {
+	const call = (n: number): Item => ({ id: `a${n}`, kind: "assistant", text: "Runs it.", at: "2026-11-07T08:00:00.000Z", tools: [{ id: `c${n}`, name: "bash", summary: "date", args: "{}" }] } as Item);
+	const r = rig({ entries: [user(1), call(1), call(2), call(3), call(4)] }), real = globalThis.getSelection, at: number[] = [];
+	const rows = () => r.list.find((el) => el.className.split(" ").includes("tx")).length;
+	const arrive = (...calls: number[]) => r.chat.apply({ key: "a1", items: calls.map((n) => ({ id: `r${n}`, kind: "result", callId: `c${n}`, name: "bash", text: "ok" }) as Item).concat(user(90 + calls[0]!)) });
+	try {
+		select(undefined);
+		globalThis.getSelection = (() => ({ get isCollapsed() { at.push(rows()); return !selected; }, get anchorNode() { return selected?.node ?? null; }, get focusNode() { return selected?.node ?? null; } })) as never;
+		arrive(1, 2);
+		assert.deepEqual(at, []);
+		const before = rows();
+		select(r.list.find((el) => el.className === "bubble")[0]);
+		const told = at.length;
+		arrive(3, 4);
+		assert.equal(rows(), before + 1);
+		assert.equal(at.length, told, "the change itself was the time to ask");
+		assert.deepEqual(at.filter((n) => n !== before), []);
+		assert.equal(r.writes.length > 0, true);
+	} finally {
+		globalThis.getSelection = real;
+		select(undefined);
+		r.done();
+	}
+});
+
+test("an entry arriving over the message being written goes in before it and does not move it: a move would end the selection in it", () => {
+	const r = rig();
+	try {
+		r.chat.apply({ key: "a1", live: "still writing" });
+		const live = r.list.children.at(-1)!, moved: El[] = [], append = r.list.append.bind(r.list);
+		assert.ok(live.className.includes("live"));
+		r.list.append = (...kids: Parameters<El["append"]>) => (moved.push(...kids.filter((k): k is El => k === live)), append(...kids));
+		select(live.find((el) => el.className === "live-text")[0]!);
+		r.arrive();
+		assert.deepEqual([moved.length, r.list.children.at(-1) === live, r.list.children.at(-2)!.dump().includes("message 101")], [0, true, true]);
+		assert.equal(r.top, 700, "the selection still holds the log");
+		select(undefined);
+		assert.equal(r.top, 800);
+	} finally {
+		r.done();
+	}
+});
