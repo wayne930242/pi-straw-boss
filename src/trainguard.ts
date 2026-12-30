@@ -593,6 +593,17 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 
 	// ---- monitor calls
 
+	/**
+	 * Why a run would not count, told before it starts: an assemble that removes cars passes only on the sb server's word of them (`passRefusals`), and the evidence of a run lives only as long as this process. Train 2026-12-31-iq ran its
+	 * round 2 to the end while the server refused this session, could not complete the step, and lost the run with its process. Only an answer that refuses counts: a server that does not answer now may answer at the end.
+	 */
+	async function uncounted(input: Json, ctx: Ctx, me: TrainId): Promise<string | undefined> {
+		const id = Number(/#(\d+) /.exec(typeof input.description === "string" ? input.description : "")?.[1]), sb = sbOf(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id));
+		if (sb?.kind !== "assemble" || !removedTickets(sb).length || !env.cars) return undefined;
+		try { await env.cars.read(me.project); return undefined; } catch (error) {
+			return (error as { refused?: unknown }).refused === true ? `sb: a run of step #${id} would not count now: it removes cars, so it passes only with the sb server's word of them, and the server refuses this session (${(error as Error).message}). Start it once train_car and this read work; if they stay refused, tell the tower (call_tower why=blocked)` : undefined;
+		}
+	}
 	function monitorCall(event: Json, input: Json, ctx: Ctx, me: TrainId): string | undefined {
 		if (input.herdrPaneId !== undefined) return "sb: a train's monitor runs a step's command; herdrPaneId is refused";
 		const generic = GENERIC(me.code), found = /^train (\S+) #(\d+) (\S+)$/.exec(typeof input.description === "string" ? input.description.trim() : "");
@@ -699,12 +710,12 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 			return [couldNot(error)];
 		}
 	}
-	function monitorReasons(event: Json, input: Json, ctx: Ctx): string[] {
+	async function monitorReasons(event: Json, input: Json, ctx: Ctx): Promise<string[]> {
 		const me = env.train();
 		try {
 			if (!me && env.pending?.()) return [UNSETTLED];
 			if (!me) return [];
-			const reason = monitorCall(event, input, ctx, me);
+			const reason = await uncounted(input, ctx, me) ?? monitorCall(event, input, ctx, me); // the wait comes first: nothing is awaited between the look for a running monitor and its entry in the book
 			return reason ? [reason] : contractRefusal();
 		} catch (error) {
 			return [couldNot(error)];
@@ -778,7 +789,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 		let reasons: string[];
 		// Beside the ledger, a train's steps register their check as sb's runner check before the tool sees the call (train/runnercheck.ts).
 		if (event.toolName === "todo" && ledger && env.train()) { const refused = withRunnerChecks(input, (id) => ((row) => row !== undefined && isStep(row))(rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())).rows.find((r) => r.id === id))); if (refused.length) return { block: true, reason: refused.join("\n") } satisfies Block; }
-		if (event.toolName === "MonitorCreate") reasons = monitorReasons(event, input, ctx);
+		if (event.toolName === "MonitorCreate") reasons = await monitorReasons(event, input, ctx);
 		else if (event.toolName === "todo" && !ledger) reasons = await todoReasons(input, ctx, () => rowsOfSnapshot(snapshotOfBranch(ctx.sessionManager.getBranch())));
 		else return undefined; // beside the ledger, its guard judges the todo call
 		return reasons.length ? ({ block: true, reason: reasons.join("\n") } satisfies Block) : undefined;

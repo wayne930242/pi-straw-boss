@@ -70,7 +70,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	if (!cars) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "cars-register":
-			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
+			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane, request: request.request }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-check":
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
 		// Stacked trains §3: the base train's code and a head, with the secret; the server resolves that train's base and remote from its open, never from the caller.
@@ -146,6 +146,8 @@ export interface StartCars extends ProcessSource {
 	/** The merge train is off or the server is leaving: no finished train is moved. */
 	keepTrains?(): boolean;
 	stops: (() => void)[];
+	/** A notice to the head tower, or to any tower when there is none; false when none took it. */
+	tellTower?(text: string, key: string): boolean;
 	/** Replaces the book's seams (tests). */
 	over?: Partial<ConstructorParameters<typeof CarBook>[0]>;
 }
@@ -225,7 +227,14 @@ export function startCars(o: StartCars): Cars {
 		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
 		return found && "session" in found ? found.session.id : undefined;
 	};
-	const back = rehydrator({ book, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const back = rehydrator({ book, now: o.now, log: o.log, tell: tellVia(o.client, serverId(o.slot), "car_notice"), successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	// A saved copy this start refused: a tower hears of it once.
+	const lost = book.lostCopy;
+	if (lost && o.tellTower) {
+		const telling = setInterval(() => { if (o.tellTower!(lost, `car-book-refused:${o.startedAt ?? 0}`)) clearInterval(telling); }, TICK_MS);
+		telling.unref?.();
+		o.stops.push(() => clearInterval(telling));
+	}
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));

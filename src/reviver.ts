@@ -5,7 +5,7 @@ import { coreHolder } from "./sbcore/facts.ts";
 import { randomUUID } from "node:crypto";
 import { putAway } from "./waitparking.ts";
 import { deliverPark } from './parkdelivery.ts';
-import { alive } from "./remote.ts";
+import { writerAlive } from "./server/traingate.ts";
 import { readTrain } from "./train/archive.ts";
 import { boardState } from "./train/board.ts";
 import { createTab, HerdrError, type Pane, panes, report, type HerdrRun, type Session, type Sleep, startPi, workspaces } from "./herdr.ts";
@@ -122,7 +122,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			if (!read?.ok) throw new ReviveRefused(`the trainboard of ${trainLabel(train.code)} of project ${train.project} cannot be read${read && !read.ok ? `: ${read.reason}` : ""}`);
 			if (read.end || boardState(read.board, { now, alive: false, ...(read.end ? { end: read.end } : {}) }) === "ended") throw new ReviveRefused(`${trainLabel(train.code)} of project ${train.project} has ended (its board says so); a new train takes a new code`);
 			if (read.board.writer.session !== row.session) throw new ReviveRefused(`the trainboard of ${trainLabel(train.code)} was written by session ${read.board.writer.session.slice(0, 8)}, not this one`);
-			if (alive(read.board.writer.pid)) throw new ReviveRefused(`the writer of ${trainLabel(train.code)}'s board (pid ${read.board.writer.pid}) is still running`);
+			if (writerAlive(read.board.writer)) throw new ReviveRefused(`the writer of ${trainLabel(train.code)}'s board (pid ${read.board.writer.pid}) is still running`);
 			if (rivals.some((p) => trainFromToken(p.tokens?.sb_train)?.code === train.code && trainFromToken(p.tokens?.sb_train)?.project === train.project)) throw new ReviveRefused(`a live pane carries ${trainLabel(train.code)} of project ${train.project}`);
 			if (env.integrationOff?.()) throw new ReviveRefused("a train is not revived: integration is off on this computer");
 		}

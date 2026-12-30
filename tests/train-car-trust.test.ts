@@ -59,6 +59,33 @@ test("CR-F001: a registration is refused without a start time that matches the p
 	assert.notEqual(next?.secret, first?.secret);
 });
 
+test("a registration whose answer was lost is given again to the process that asked, and to nobody else (train 2026-12-31-iq)", async () => {
+	const w = world(), held = new Map<string, string>(), said: Record<string, unknown>[] = [];
+	let lose = 1;
+	const call = async (request: Record<string, unknown>) => { said.push(request); const reply = await w.call(request); return request.cmd === "cars-register" && lose-- > 0 ? undefined : reply as never; };
+	const deps = { call, session: () => INTEG, pane: () => "wA:p1", pid: 111, started: startOf, held };
+	await assert.rejects(createCarClient(deps).ensure(), /did not answer/);
+	// The server has the registration and the pi has no secret. A shell knows the session, the pid, the pane and the start time, and not the value the pi made.
+	for (const extra of [{}, { request: "" }, { request: "0".repeat(64) }]) assert.match(String((await w.call({ cmd: "cars-register", session: INTEG, pid: 111, pane: "wA:p1", started: startOf(111), ...extra }))?.error), /already registered to a live process/);
+	// A /reload loads the client anew over the same store of the process.
+	const secret = await createCarClient(deps).ensure();
+	const [first, second] = said.filter((r) => r.cmd === "cars-register");
+	assert.match(String(first!.request), /^[0-9a-f]{64}$/);
+	assert.equal(second!.request, first!.request, "one value for the life of the process");
+	assert.equal(w.book.check(secret), true);
+	assert.equal(w.looks.get(INTEG)!.foreground.push(112), 2);
+	assert.match(String((await w.call({ cmd: "cars-register", session: INTEG, pid: 112, pane: "wA:p1", started: startOf(112), request: first!.request }))?.error), /already registered to a live process/, "another process of the pane, even with the value");
+	assert.equal((await w.call({ cmd: "cars-register", session: INTEG, pid: 111, pane: "wA:p1", started: startOf(111), request: first!.request }))?.secret, secret, "a repeat is the same registration, not a new one");
+});
+
+test("a repeat that comes while the first registration is still being checked gets the same one", async () => {
+	const w = world(), who = { cmd: "cars-register", session: INTEG, pid: 111, pane: "wA:p1", started: startOf(111), request: "a".repeat(64) };
+	const [one, two] = await Promise.all([w.call(who), w.call(who)]);
+	assert.deepEqual([one?.ok, two?.ok, one?.secret === two?.secret], [true, true, true], String(two?.error));
+	const [mine, other] = await Promise.all([w.call({ ...who, session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222) }), w.call({ ...who, session: TRAIN, pid: 222, pane: "wA:p2", started: startOf(222), request: "b".repeat(64) })]);
+	assert.deepEqual([mine?.ok, other?.ok], [true, false]);
+});
+
 test("a forwarded slip missing required fields cannot start a received life", async () => {
 	const w = world(), secret = (await register(w, INTEG, 111, "wA:p1", startOf(111)))?.secret;
 	w.book.noteForward({ fwd: "e".repeat(16), from: COORD, to: [INTEG], text: slipBlock({ deploy: undefined, migrations: undefined }) });

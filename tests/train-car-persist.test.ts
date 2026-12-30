@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { createReturnWatch, type ReturnWait } from "../src/carwait.ts";
@@ -387,6 +387,54 @@ test("todo #189 R2: a tampered or corrupt copy loads as an empty book with a log
 	assert.ok(carStore(w.dir).load().book, "the next save is a good copy");
 });
 
+
+test("#199: a saved book cut short is kept under a name of its own, said once in the log and once to a tower, and never written over", async () => {
+	const { w } = await riding();
+	const file = bookPath(w.dir), cut = readFileSync(file, "utf8").slice(0, 300), kept = () => readdirSync(dirname(file)).filter((n) => n.startsWith("book.refused-"));
+	writeFileSync(file, cut);
+	const { book } = await restart(w);
+	assert.equal(kept().length, 1);
+	w.forwarded();
+	book.flush();
+	assert.equal(readFileSync(join(dirname(file), kept()[0]!), "utf8"), cut, "the next save leaves it alone");
+	assert.ok(carStore(w.dir).load().book);
+	assert.equal(logged(w, "cars-store-refused").length, 1);
+	assert.ok(logged(w, "cars-store-refused")[0]!.includes(kept()[0]!));
+	await restart(w);
+	assert.deepEqual([kept().length, logged(w, "cars-store-refused").length], [1, 1], "a later start has a good book");
+});
+
+test("#199: a refused book that cannot be moved stops every save until it can be", async () => {
+	const { w } = await riding();
+	const file = bookPath(w.dir), store = carStore(w.dir), book = store.load().book as SavedBook;
+	writeFileSync(file, "{cut");
+	assert.match(String(store.load().refused), /not JSON/);
+	chmodSync(dirname(file), 0o500);
+	try {
+		assert.throws(() => store.setAside());
+		assert.throws(() => store.save(book));
+	} finally { chmodSync(dirname(file), 0o700); }
+	assert.equal(readFileSync(file, "utf8"), "{cut");
+	store.save(book);
+	assert.deepEqual(readdirSync(dirname(file)).filter((n) => n.startsWith("book.refused-")).map((n) => readFileSync(join(dirname(file), n), "utf8")), ["{cut"]);
+	assert.ok(store.load().book);
+});
+
+test("#199: a tower that is not there yet is asked again, and one that took the word is not told twice", async (t) => {
+	const { w } = await riding();
+	writeFileSync(bookPath(w.dir), "");
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const told: string[] = [], stops: (() => void)[] = [];
+	let there = false;
+	startCars({ slot: { stateDir: w.stateDir, dir: w.dir, herdr: "/nowhere", primary: true, hash: "0".repeat(16), slot8: "0".repeat(8) }, run: async () => "{}", now: w.now, client: () => undefined, startOf, log: () => {}, stops, tellTower: (text) => there && told.push(text) > 0, over: { look: w.deps.look, paneOf: w.deps.paneOf, git: w.deps.git, exists: w.deps.exists } as never });
+	try {
+		t.mock.timers.tick(5000);
+		there = true;
+		for (let i = 0; i < 3; i++) t.mock.timers.tick(5000);
+		assert.equal(told.length, 1);
+		assert.match(told[0]!, /saved car book could not be read.*book\.refused-/);
+	} finally { stops.forEach((stop) => stop()); }
+});
 
 test("todo #189 R2: the copy is private and whole (folder 700, file 600, no temp file), a missing one is no refusal, and the journal under the trainboard is never read back", async () => {
 	const { w } = await riding();

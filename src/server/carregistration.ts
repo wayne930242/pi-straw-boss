@@ -6,8 +6,10 @@ import { iso } from "./phrase.ts";
 import { sameBegan } from "../procs/proc.ts";
 import { sameLater } from "../startof.ts";
 
-interface Registration { session: string; pid: number; started: string; birth?: string | undefined; pane: string; at: number }
+interface Registration { session: string; pid: number; started: string; birth?: string | undefined; pane: string; at: number; /** The value the process made for its request (traincar.ts): only it can ask for this registration again. */ request?: string | undefined }
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
+
+const REQUEST = /^[0-9a-f]{64}$/;
 
 type TrainOf = (project: string, code: string) => TrainRecord | undefined;
 
@@ -22,13 +24,14 @@ export class CarRegistration {
 
 	/**
 	 * Hands the pi process its secret, once. The session must be live, in a pane Herdr knows, and `pid` one of that pane's foreground processes with the birth (Linux, procs/birth.ts) or the start time the server reads for it. A registration whose process still runs in the pane is not replaced
-	 * (by that process or by another); a pi that started again (a new pid) replaces the old one. This proves nothing about who asks (the caller can name all of it); see the trust model in carbook.ts.
+	 * (by that process or by another); a pi that started again (a new pid) replaces the old one. A repeat with the `request` value of the registration, from its pid and pane, is the pi whose answer was lost (a server that lagged past the
+	 * client's wait, train 2026-12-31-iq): it gets the same registration, never a new one, and without that value the refusal stands. This proves nothing about who asks (the caller can name all of it); see the trust model in carbook.ts.
 	 */
-	async register(req: { session: unknown; pid: unknown; started?: unknown; birth?: unknown; pane: unknown }): Promise<{ secret: string }> {
+	async register(req: { session: unknown; pid: unknown; started?: unknown; birth?: unknown; pane: unknown; request?: unknown }): Promise<{ secret: string }> {
 		const session = req.session, pid = req.pid, pane = req.pane;
 		if (!text(session, 128) || !Number.isSafeInteger(pid) || (pid as number) <= 1 || !text(pane, 64)) throw refusal("sb: cars-register needs the session id, the pid of the pi and its pane");
 		if (!text(req.started, 128)) throw refusal("sb: cars-register needs the start time of the pi process (started)");
-		const started = req.started, said = text(req.birth, 64) ? req.birth : undefined;
+		const started = req.started, request = typeof req.request === "string" && REQUEST.test(req.request) ? req.request : undefined, said = text(req.birth, 64) ? req.birth : undefined;
 		const look = await this.d.look(session);
 		if (!look) throw refusal(`sb: session ${session} is not live on the net, so it cannot register`);
 		if (look.pane !== pane) throw refusal(`sb: session ${session} does not run in pane ${pane}`);
@@ -37,14 +40,22 @@ export class CarRegistration {
 		if (real === undefined) throw refusal(`sb: the start time of pid ${pid} cannot be read, so it cannot register`);
 		const birth = this.d.birthOf?.(pid as number);
 		if (sameBegan({ started, birth: said }, { started: real, birth }) === false) throw refusal(said && birth ? `sb: pid ${pid} is not the process that asks (its birth is ${birth}, not ${said})` : `sb: pid ${pid} started at ${real}, not ${started}`);
+		const again = (): { secret: string } | undefined => {
+			const secret = this.bySession.get(session), reg = secret ? this.regs.get(secret) : undefined;
+			return reg && request && reg.request === request && reg.pid === pid && reg.pane === pane && sameBegan(reg, { started: real, birth }) !== false ? { secret: secret! } : undefined;
+		};
+		const repeat = again();
+		if (repeat) return repeat;
 		const known = this.bySession.get(session), old = known ? this.regs.get(known) : undefined;
 		const oldRuns = Boolean(old && look.foreground.includes(old.pid) && (await sameLater(old, { startedLater: async (n) => this.d.startOf(n), birthOf: this.d.birthOf ?? (() => undefined) })));
+		const meanwhile = again();
+		if (meanwhile) return meanwhile;
 		// The read of the old start time is the one wait between the check and the replace: a registration of the same session that landed meanwhile is not overwritten.
 		if (this.bySession.get(session) !== known) throw refusal(`sb: session ${session} registered meanwhile; try again`);
 		if (old && oldRuns) throw refusal(`sb: session ${session} is already registered to a live process (pid ${old.pid}); a registration is not replaced while that process runs`);
 		if (known) this.regs.delete(known);
 		const secret = this.d.secret?.() ?? randomBytes(32).toString("hex");
-		this.regs.set(secret, { session, pid: pid as number, started: real, birth, pane, at: this.d.now() });
+		this.regs.set(secret, { session, pid: pid as number, started: real, birth, pane, at: this.d.now(), request });
 		this.bySession.set(session, secret);
 		this.d.log?.("cars-register", { session: session.slice(0, 40), pid: pid as number, pane });
 		return { secret };

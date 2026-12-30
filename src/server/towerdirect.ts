@@ -7,6 +7,7 @@ import type { Reach } from "../reach.ts";
 import { missingReceiptFields, withoutSenderKeys } from "../train/accept.ts";
 import { slipsInText } from "../train/cars.ts";
 import { slipRefusals } from "../train/slipcheck.ts";
+import { slipHome } from "../sliphome.ts";
 import { clean } from "../board.ts";
 import { nameOf } from "../reach.ts";
 import { isAbsolute } from "node:path";
@@ -69,10 +70,10 @@ export function askOpener(host: SlipDoor, { project, event }: { project?: string
  * The project's one integrator found or opened as the tower's own main, and the slip forwarded to it as its sender wrote it, under the stamp a forward carries (`fwd`, `fwd-from`), so the car book and the integrator's guard know
  * its coordinator. It goes without the lines only its sender and the book read (`body` has them, for the book). Nothing of the forwarded text is the caller's: a run that a peer's words reach cannot change a slip's `auth`. Throws when the door refuses, or the integrator did not take the slip.
  */
-export async function deliverSlip(host: SlipDoor, slip: { project?: string; event: SlipEvent }, ally: boolean): Promise<{ opened: Opened; named: string; body: string; stamped: { fwd: string; fwdFrom: string } }> {
+export async function deliverSlip(host: SlipDoor, slip: { project?: string; event: SlipEvent; /** The live integrator of another project, whose app the slip names (sliphome.ts): nothing is opened. */ to?: { main: string; project: string } }, ally: boolean): Promise<{ opened: Opened; named: string; body: string; stamped: { fwd: string; fwdFrom: string } }> {
 	const { project, event } = slip;
 	const body = bodyOf(event.text), sent = withoutSenderKeys(body), stamped = { fwd: event.fwd, fwdFrom: event.from.id };
-	const opened = await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
+	const opened: Opened = slip.to ? { tab: "", pane: "", main: slip.to.main, sender: event.from.id, integrator: slip.to.project, repeated: true } : await askOpener(host, slip, ally), named = opened.integrator ?? project ?? "";
 	// The route tables are the second witness that the main found is no device's (the first is its pane token, integrator.ts): a peer's main takes no project's slips, whatever name and kind it carries, in whichever workspace it was opened.
 	if ((host.openedAnywhere ?? host.openedFor)?.(opened.main) !== undefined) throw new Error(`The main that answers as the integrator of project ${named} (session ${opened.main}) was opened for a teammate's device, so no slip goes to it; a project's integrator is this computer's own. The boss closes it or renames it.`);
 	const result = await host.reach.post(opened.main, sent, "tower_reply", "session", false, ally && host.device ? `remote:${host.device}` : undefined, undefined, { ...stamped, dlv: deliveryId(event.dlv ?? stamped.fwd, sendOf("tower_reply", opened.main, sent, { reply: false })) }, true);
@@ -100,6 +101,8 @@ export interface SlipDeps {
 	noteForward(f: { fwd: string; from: string; to: string[]; text: string }): void;
 	integrationOff(): boolean;
 	checkout(): Promise<string | undefined>;
+	/** The state folder, whose ledgers say which project an app's trains belong to. */
+	stateDir: string;
 	read(): Promise<{ sessions: Session[]; ps: Pane[] }>;
 }
 
@@ -115,7 +118,7 @@ export const isSlipCall = (body: string) => slipsInText(body).length > 0;
 
 /**
  * A car slip delivered by code (§1): checked, then sent through the door to the project's integrator as it came, the forward noted in the car book, and the sender told. A bad slip goes back to its sender and integration off is
- * said to it; anything code cannot decide (a peer's main, a checkout or apps.json that cannot be read, kept integrators, a refused or failed open, a forward not taken) goes to the tower once, with sb's note on the event.
+ * said to it. A slip whose app another project runs goes to that project's integrator, and one no project here can take goes back with the reason (sliphome.ts). Anything code cannot decide (a peer's main, a checkout that cannot be read, kept integrators, a refused or failed open, a forward not taken) goes to the tower once, with sb's note on the event.
  * The call is marked seen only after it was delivered, refused, or queued: the intake's receipt comes after that. So the receipt waits as long as an open does (RV-F005, the spec's change log): a sender's retry meanwhile joins this call by its base id.
  */
 export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
@@ -129,12 +132,14 @@ export async function directSlip(d: SlipDeps, c: DirectCall): Promise<boolean> {
 	if (d.integrationOff()) return refuse("integration off", "sb: your car slip was not forwarded: integration is off on this computer.");
 	const dir = await d.checkout().catch(() => undefined);
 	if (!dir) return fallback("checkout", "the workspace's checkout could not be read. Handle it as before: boss_open_main with role \"integrator\", the slip, and its sender.");
-	const missing = missingReceiptFields(body), refusals = missing.length ? missing : slipRefusals(body, c.from.id, dir);
+	const missing = missingReceiptFields(body), home = missing.length ? { here: true as const } : slipHome({ dir, apps: slipsInText(body).map((s) => s.app), net, stateDir: d.stateDir });
+	if ("refusal" in home) return refuse("apps", `sb: your car slip was refused and went nowhere: ${home.refusal}.`);
+	const refusals = missing.length ? missing : slipRefusals(body, c.from.id, "here" in home ? dir : home.dir);
 	if (!Array.isArray(refusals)) return fallback("apps", `${refusals.unread} Handle it as before.`);
 	if (refusals.length) return refuse(refusals[0]!, `sb: your car slip was refused and went nowhere; fix it and send it again with call_tower (why shared):\n- ${refusals.join("\n- ")}`);
 	const event: SlipEvent = { fwd: derivedId(c.message.id), from: c.from, text: c.message.text };
 	try {
-		const { opened, named, stamped } = await deliverSlip(d.door, { event }, false);
+		const { opened, named, stamped } = await deliverSlip(d.door, { event, ...("here" in home ? {} : { to: home }) }, false);
 		try { d.noteForward({ fwd: stamped.fwd, from: stamped.fwdFrom, to: [opened.main], text: body }); } catch (cause) { c.log("tower-direct-error", { workspace: c.ws, error: cut((cause as Error).message, 200) }); }
 		c.seen();
 		directLine(c, "slip", "delivered", `integ ${named}`);

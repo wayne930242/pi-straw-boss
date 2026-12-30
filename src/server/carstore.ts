@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { CarFile, LaterFields, NoticeRecord } from "../train/cars.ts";
 import { isObject } from "../train/spec.ts";
@@ -8,7 +8,7 @@ import { writePrivate } from "../trainboard.ts";
 // The saved copy of the server's book of cars (todo #189): `carbook/book.json` in the server's own folder (mode 700, the file 600), written whole by rename. It keeps what a restart would lose (the slips the tower forwarded and the cars' states and
 // notices) as a private resend list, never the trust: a process of the same user can write the file and read the key, so the book takes nothing from it as a fact (carkeep.ts says what comes back, and how). The seal (an
 // HMAC-SHA-256 under `carbook/seal.key`) only tells a copy this server wrote whole from one that was cut short, mixed up or edited by hand; such a copy, one of another version, one over the cap, or a path that is no regular file is refused
-// whole, and the book starts empty. One byte cap holds for the write and the read, and both files are opened without blocking (a FIFO there never holds the start).
+// whole and set aside beside it (`book.refused-<time>.json`), never written over, and the book starts empty. One byte cap holds for the write and the read, and both files are opened without blocking (a FIFO there never holds the start).
 
 /** A slip as a resend list names it: its app, tickets and head (its coordinator is the forward's sender). */
 export interface SavedSlip { app: string; tickets: string[]; head: string; branch?: string; todo?: string } // Copies through 0.130.0 did not save the branch, those through 0.187.0 not the todo.
@@ -19,7 +19,7 @@ export interface SavedLife { project: string; key: string; /** As 0.186.0 reads 
 export interface SavedBook { v: 3; savedAt: string; forwards: SavedForward[]; cars: SavedLife[] }
 /** What the load found: the content under a matching seal, or why the file is refused; neither when there is no file. */
 export interface Loaded { book?: unknown; refused?: string }
-export interface BookStore { load(): Loaded; save(book: SavedBook, retained?: ReadonlySet<string>): void; /** The most bytes the file may hold, read and written. */ readonly maxBytes: number }
+export interface BookStore { load(): Loaded; /** Moves a copy the book refused out of the way of the next save; its new path, or undefined when it is there no more. */ setAside(): string | undefined; save(book: SavedBook, retained?: ReadonlySet<string>): void; /** The most bytes the file may hold, read and written. */ readonly maxBytes: number }
 
 /** The cap of the copy: the save keeps the newest records under it (carkeep.ts `savedOf`) and the load refuses a file over it. */
 export const MAX_BOOK_BYTES = 16 * 1024 * 1024;
@@ -65,9 +65,22 @@ export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
 		const name = basename(path);
 		return path === join(dir, FOLDER, name) && /-[a-f0-9]{12}\.json-[a-f0-9-]{36}\.md$/.test(name) ? [path] : [];
 	}) : []);
-	let previous = new Set<string>();
+	let previous = new Set<string>(), inTheWay = false;
+	const setAside = (): string | undefined => {
+		inTheWay = true;
+		const at = new Date().toISOString().replace(/[:.]/g, "-");
+		for (let n = 1; ; n++) {
+			const to = join(dir, FOLDER, `book.refused-${at}${n > 1 ? `-${n}` : ""}.json`);
+			if (lstatSync(to, { throwIfNoEntry: false })) continue;
+			let gone = false;
+			try { renameSync(bookPath(dir), to); } catch (error) { if (codeOf(error) !== "ENOENT") throw error; gone = true; }
+			inTheWay = false;
+			return gone ? undefined : to;
+		}
+	};
 	return {
 		maxBytes,
+		setAside,
 		load(): Loaded {
 			let got: ReturnType<typeof readBounded>;
 			try { got = readBounded(bookPath(dir), maxBytes); } catch (error) { return { refused: `it cannot be read (${codeOf(error)})` }; }
@@ -87,6 +100,8 @@ export function carStore(dir: string, maxBytes = MAX_BOOK_BYTES): BookStore {
 			let key = readKey(dir);
 			const text = JSON.stringify(book), sealed = (k: string) => `${JSON.stringify({ v: 3, mac: macOf(k, text), book: text })}\n`, size = Buffer.byteLength(sealed(key ?? "0".repeat(64)));
 			// Never a copy the next start would refuse: the caller keeps under the cap (`savedOf`), and this is the last word.
+			// A refused copy that could not be moved at the start is still the only one: moved now, or nothing is written.
+			if (inTheWay) setAside();
 			if (size > maxBytes) throw new Error(`sb: the saved car book would be ${size} bytes, more than ${maxBytes}; the copy before it is kept`);
 			if (!key) {
 				key = randomBytes(32).toString("hex");

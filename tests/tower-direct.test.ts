@@ -298,13 +298,65 @@ test("a forward the integrator did not confirm is no delivery: the slip goes to 
 	assert.deepEqual(noted, []);
 });
 
-test("an apps.json that cannot be read is no refusal: the slip goes to the tower with sb's note", async () => {
+/** Another workspace, whose checkout has no apps.json, with a main in it. */
+function elsewhere() {
+	const other = join(dir, "elsewhere");
+	mkdirSync(join(other, ".git"), { recursive: true });
+	world.herdr.workspace("wA").worktree = { checkout_path: other };
+}
+
+test("#199: a slip from a workspace with no apps.json goes to the integrator of its app's project, checked against that project's apps.json", async () => {
 	await started();
 	integrator("integ-1", "wA:p9", true);
-	rmSync(join(dir, ".straw-boss", "apps.json"));
+	elsewhere();
 	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
-	await until(() => readQueue(world.slot, "wA").length === 1, "one event");
-	assert.match(logLines("tower-direct")[0]!, /outcome=fallback why=apps/);
+	await until(() => logLines("tower-direct").length === 1, "the direct line");
+	assert.match(logLines("tower-direct")[0]!, /outcome=delivered/);
+	assert.equal(bodyOf(sentTo("integ-1").at(-1)!), good);
+	assert.deepEqual(noted.map((n) => n.to), [["integ-1"]]);
+	tower().incoming(COORD, { id: "m2", content: { text: callTower(COORD, slip({ car: "api", coordinator: "main-1", accept: "none", risk: undefined })) } } as never);
+	await until(() => logLines("tower-direct").length === 2, "the second line");
+	assert.match(logLines("tower-direct")[1]!, /outcome=refused/);
+	assert.deepEqual([readQueue(world.slot, "wA"), runs()], [[], []]);
+});
+
+test("#199: a slip no project here can take goes back with the reason, and is queued for no tower", async () => {
+	await started();
+	elsewhere();
+	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, good) } } as never);
+	await until(() => sentTo("main-1").length === 1, "the refusal");
+	assert.match(bodyOf(sentTo("main-1")[0]!), /refused and went nowhere: this workspace has no apps\.json .*no project on this computer runs trains for app web/);
+	assert.deepEqual([readQueue(world.slot, "wA"), noted], [[], []]);
+});
+
+test("#199: the call itself refuses such a slip, and says whose app it is", async () => {
+	const { slipHome, unsendable } = await import("../src/sliphome.ts");
+	const root = join(dir, "homes"), state = join(root, "state"), away = join(root, "away"), home = (name: string) => join(root, name);
+	const project = (name: string, apps: unknown[]) => { mkdirSync(join(home(name), ".git"), { recursive: true }); mkdirSync(join(home(name), ".straw-boss")); writeFileSync(join(home(name), ".straw-boss", "apps.json"), JSON.stringify({ integration: { project: name }, apps })); };
+	mkdirSync(join(away, ".git"), { recursive: true });
+	project("one", [{ name: "web", integration: {} }, { name: "tool" }]);
+	project("two", [{ name: "web", integration: {} }, { name: "db", integration: {} }]);
+	const integ = (name: string) => ({ session: { id: `i-${name}`, name: `integ ${name}`, herdrLocation: { paneId: `p-${name}` } }, pane: { pane_id: `p-${name}`, tab_id: "t", cwd: home(name), tokens: { sb_role: "main", sb_duty: "integrator" } as Record<string, string> } });
+	const net = (...of: ReturnType<typeof integ>[]) => ({ sessions: of.map((x) => x.session) as never, ps: of.map((x) => x.pane) as never });
+	const at = (dirOf: string, apps: string[], n: ReturnType<typeof net>) => slipHome({ dir: dirOf, apps, net: n, stateDir: state });
+	const one = integ("one"), two = integ("two");
+	assert.deepEqual(at(home("one"), ["web"], net()), { here: true });
+	assert.deepEqual(at(away, ["db"], net(one, two)), { main: "i-two", project: "two", dir: home("two") });
+	const said = (x: ReturnType<typeof at>) => ("refusal" in x ? x.refusal : JSON.stringify(x));
+	assert.match(said(at(away, ["web"], net(one, two))), /app web is an app of projects one, two/);
+	mkdirSync(join(state, "trains", "two"), { recursive: true });
+	writeFileSync(join(state, "trains", "two", "web.json"), "{}");
+	assert.match(said(at(away, ["web"], net(one))), /projects two, one/, "the only live one is not enough while another project keeps that app's trains");
+	assert.match(said(at(away, ["web"], net())), /integrator of its project two does not run now/);
+	assert.match(said(at(home("one"), ["web", "db"], net(one, two))), /belong to two projects/);
+	assert.match(said(at(home("one"), ["tool"], net(one))), /has no integration/);
+	const peer = { ...two, pane: { ...two.pane, tokens: { ...two.pane.tokens, sb_opened_by: "link:dev" } } };
+	assert.match(said(at(away, ["db"], net(peer))), /no project on this computer/, "a teammate's main is no project's integrator");
+	writeFileSync(join(home("one"), ".straw-boss", "apps.json"), "{");
+	assert.match(said(at(home("one"), ["web"], net(one))), /cannot be parsed/);
+	const call = (text: string, checkout?: string) => unsendable(text, { net: async () => ({ ...net(), all: [{ workspace_id: "w", label: "w", ...(checkout ? { worktree: { checkout_path: checkout } } : {}) }] }), workspace: "w", stateDir: state });
+	assert.match(String(await call(slip({ car: "nope" }), away)), /runs trains for app nope/);
+	assert.deepEqual([await call("port 5432 until 14:30", away), await call(slip({ car: "nope" }))], [undefined, undefined], "no slip, or nothing to judge it by: the server says");
 });
 
 /** A direct call with fakes for the gate's steps. */
@@ -316,7 +368,7 @@ const net = (tokens: Record<string, string> = {}) => async () => ({ sessions: [{
 
 test("the slip path's own refusals and fallbacks: integration off is told the sender, an unreadable net or checkout goes to the tower", async () => {
 	const { directSlip } = await import("../src/server/towerdirect.ts");
-	const deps = (over: Record<string, unknown>) => ({ door: { identity: "t", reach: { post: async () => ({ status: "sent" }) } as never }, noteForward() {}, integrationOff: () => false, checkout: async () => dir, read: net(), ...over });
+	const deps = (over: Record<string, unknown>) => ({ door: { identity: "t", reach: { post: async () => ({ status: "sent" }) } as never }, stateDir: world.stateDir, noteForward() {}, integrationOff: () => false, checkout: async () => dir, read: net(), ...over });
 	const off = fakeCall(callTower(COORD, good));
 	await directSlip(deps({ integrationOff: () => true }), off.call);
 	assert.deepEqual([off.got.queued.length, off.got.seen, off.got.lines[0]!.outcome], [0, 1, "refused"]);

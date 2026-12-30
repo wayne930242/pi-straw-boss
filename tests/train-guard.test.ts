@@ -653,6 +653,19 @@ test("an assemble whose removed cars the server cannot be asked about is refused
 	await refused(blind.complete(bid, result({ head: b.head })), "sb: this guard has no link to the sb server, so it cannot read the car notices a step waits for");
 });
 
+test("a run that could not count is refused before it starts: an assemble that removes cars, while the server refuses this session (train 2026-12-31-iq)", async () => {
+	const cars = { views: [] as CarView[], error: "sb: session x is already registered to a live process (pid 1)", refused: true }, r = rig({ cars });
+	const step = (spec: Json) => sb({ kind: "assemble", name: "round 1" }, { check: runCheck({ cwd: r.cwd, run: "true", log: join(r.cwd, "a.log") }), on: { head: SHA_A }, ...spec });
+	const input = (id: number): Json => ({ description: r.describe(id), command: "true", timeout: 300_000 });
+	const id = await r.begin(step({ removed: [{ ticket: "T-16", why: "x" }] }));
+	await refused(r.monitor(input(id)), /^sb: a run of step #1 would not count now: .*already registered to a live process/);
+	assert.equal(existsSync(r.frozen(id)), false, "nothing was started");
+	cars.refused = false; // nobody answered: it may answer by the end
+	assert.equal((await r.monitor(input(id))).ok, true);
+	const plain = rig({ cars: { views: [], error: "refused", refused: true } }), other = await plain.begin(sb({ kind: "assemble", name: "round 1" }, { check: runCheck({ cwd: plain.cwd, run: "true", log: join(plain.cwd, "a.log") }), on: { head: SHA_A } }));
+	assert.equal((await plain.monitor({ description: plain.describe(other), command: "true", timeout: 300_000 })).ok, true, "a run that needs no word of the server");
+});
+
 test("round 1's assemble cannot pass until the notice for a car returned from the manifest is delivered (D13 + D14)", async () => {
 	const views = { views: [] as CarView[] };
 	const r = rig({ manifest: MANIFEST, cars: views });

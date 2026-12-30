@@ -265,12 +265,13 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
  * The resend list (see the header), oldest first: each car taken back that had not ended, and each slip held, unless it aged out by `now` or `reached` (`routeOf`) shows a forward of this server's life or a car of the book took its place. A car's
  * coordinator is the one its file names (the forward's sender, written when the integrator received it); a slip's is the forward's sender.
  */
-export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>, now: number): RestartEntry[] {
+export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>, now: number, heldWhy?: (u: Unconfirmed) => string | undefined): RestartEntry[] {
 	const out: RestartEntry[] = [];
 	for (const u of unconfirmed) {
 		const first = u.file.states[0];
 		if (!first || u.endedAt || endOf(u.file) || !liveLife(u, now) || reached.has(routeOf(u.file.app, u.file.car.head, first.by.session))) continue;
-		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project });
+		const why = heldWhy?.(u);
+		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project, ...(why ? { held: why } : {}) });
 	}
 	for (const f of held) {
 		const slip = f.slips[0], to = f.to[0];

@@ -297,6 +297,16 @@ test("a board whose writer is gone and that nobody updated for ten minutes is st
 	await assert.rejects(tower.tool("boss_open_main", { role: "train", request: manifest("2026-11-06-r"), sender: "sender-1" }), /Project acme already has 3 live trains \(maxTrains is 3\)/);
 });
 
+test("a pid that another process has now keeps no train live, and the refusal names the trains it counted", async () => {
+	world.autoMains();
+	const { tower } = await net();
+	const old = new Date(Date.now() - 24 * 3600_000).toISOString(); // this process has the pid, and started long after the writer did
+	for (const code of [M, N]) writtenBoard(code, { writer: { session: "dead-train", pid: process.pid, started: old }, updated: old });
+	writtenBoard(O);
+	for (const code of [P, "2026-11-06-q"]) await tower.tool("boss_open_main", { role: "train", request: manifest(code), sender: "sender-1" });
+	await assert.rejects(tower.tool("boss_open_main", { role: "train", request: manifest("2026-11-06-r"), sender: "sender-1" }), new RegExp(`already has 3 live trains \\(maxTrains is 3\\): ${[O, P, "2026-11-06-q"].sort().join(", ")}; try again`));
+});
+
 test("a train with a live pane and a live board counts once", async () => {
 	world.autoMains();
 	const { tower } = await net();
