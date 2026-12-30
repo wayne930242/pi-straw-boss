@@ -6,7 +6,7 @@ import { type Level, LEVELS } from "./config.ts";
 import type { RosterState } from "./roster.ts";
 import { inside, towersFor, type NetView } from "./routing.ts";
 
-import { SERVED_TOWER, OPEN_BACKOFF_MS, WAKE_GRACE_MS, WAKE_BACKOFF_MS, WAKE_CAP_MS, WAKES_PER_SENDER, type WakeReason, WAKE_WHY, type WakeState, SERVED_RUN, type Waiting, REPLY_OFFER_MS, REPLY_HOLD_MS, STUCK_MS, INBOX_MAX_AGE_MS } from "./holdertypes.ts";
+import { SERVED_TOWER, OPEN_BACKOFF_MS, WAKE_GRACE_MS, WAKE_BACKOFF_MS, WAKE_CAP_MS, WAKES_PER_SENDER, type WakeReason, WAKE_WHY, type WakeState, SERVED_RUN, type Waiting, REPLY_OFFER_MS, REPLY_ABSENT_MS, REPLY_HOLD_MS, STUCK_MS, INBOX_MAX_AGE_MS } from "./holdertypes.ts";
 import type { HolderDialogs } from "./holddialogs.ts";
 
 export class TowerInbox {
@@ -18,6 +18,8 @@ export class TowerInbox {
 
 	private offered = new Map<string, { tower: string; at: number; /** When the first offer of this reply went to this main. */ first?: number }>();
 	private draining: Promise<void> | undefined;
+	/** Since when every reading missed the main a reply is for, by message. */
+	private absent = new Map<string, number>();
 	private again = false;
 	/** Inbox messages no tower has taken yet: no tower open, or offered and not taken. For the GUI's notices. */
 	/** The main whose reply fell back to an ally run, per inbox id: a `taken` of that main that arrives afterwards (it read the item before the rewrite) does not remove the item an ally run is to get. */
@@ -61,6 +63,7 @@ export class TowerInbox {
 		await store.withLock(() => void (store.purgeInbox(INBOX_MAX_AGE_MS, this.c.now()), this.c.admin.purgeInvites(), this.purgeThreads()));
 		const ids = store.inboxIds();
 		for (const id of this.waiting.keys()) if (!ids.includes(id)) this.waiting.delete(id);
+		for (const id of this.absent.keys()) if (!ids.includes(id)) this.absent.delete(id);
 		const wanted = new Set([...this.waiting.values()].map((w) => w.wakeKey));
 		for (const key of this.wakes.keys()) if (!wanted.has(key) && !this.opening.has(key)) this.wakes.delete(key);
 		// The pi notice for ghost names is told again once no ghost message of the team waits.
@@ -117,11 +120,18 @@ export class TowerInbox {
 				if (took !== false) continue;
 			}
 			if (item.reply) {
-				// An answer to an ask a local tower made for a main goes to that main, as peer data. A main that is gone (not live, or no longer its tab's main) hands it to the wait router, which looks again and
+				// An answer to an ask a local tower made for a main goes to that main, as peer data. A main that is gone (for a minute no reading showed it as a live main; one that shows nobody says nothing) hands it to the wait router, which looks again and
 				// tells it, a standing main, or the tower (C2, docs/specs/2026-11-21-box-mac-waits.md §4); only a build with no router hands it to an ally run, which is told who asked. A live main keeps the offer, again every 30 s, until the ask's 24 hours end.
 				const main = net.sessions.find((s) => s.id === item.reply!.main), mainPane = main && net.panes.find((p) => p.pane_id === main.herdrLocation?.paneId);
 				const live = !!main && mainPane?.tokens?.sb_role === "main", was = this.offered.get(id), first = live && was?.tower === main.id ? (was.first ?? was.at) : this.c.now();
 				const over = live && !this.c.o.waits && this.c.now() - first >= REPLY_OFFER_MS, expired = this.c.now() - item.received >= REPLY_HOLD_MS;
+				if (live) this.absent.delete(id);
+				else if (!expired && this.c.o.waits) {
+					if (!net.sessions.length || !net.panes.length) continue;
+					const since = this.absent.get(id) ?? this.c.now();
+					this.absent.set(id, since);
+					if (this.c.now() - since < REPLY_ABSENT_MS) continue; // it stays here whole, and goes to that main in any workspace once it is seen
+				}
 				if (!live || over || expired) {
 					const { reply, ...plain } = item, why = !main ? "gone" : !live ? "not-main" : expired ? "expired" : "not-taken";
 					this.offered.delete(id);

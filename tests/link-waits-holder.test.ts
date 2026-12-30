@@ -249,12 +249,47 @@ test("C2: a reply for a live main that does not take it stays offered for hours 
 	}
 	assert.ok(!events(b).some((e) => e.event === "reply-fallback"), "no fallback while the main is live");
 	b.net = { ...b.net, sessions: b.net.sessions.filter((s) => s.id !== "main-1") };
+	await b.holder.drain();
+	assert.deepEqual([b.orphans.length, b.store.readInbox(id)?.text], [0, "the answer"], "one reading without it proves nothing: the answer stays here");
+	b.skew += 61_000;
 	void b.holder.drain();
 	await until(() => b.orphans.length === 1, 3000, "the router to get it");
 	assert.deepEqual([b.orphans[0]!.asker, b.orphans[0]!.item.text, b.orphans[0]!.ws], ["docs-main", "the answer", "w-b"]);
 	await until(() => b.store.inboxIds().length === 0, 3000, "it leaves the inbox");
 	assert.ok(events(b).some((e) => e.event === "reply-routed" && e.why === "gone"));
 	assert.equal(b.holder.servedFor("tower-b").length, 0);
+});
+
+test("C2: a main one reading missed gets its answer whole when it is seen again, in another workspace too; a reading that shows nobody counts for nothing", async () => {
+	const { a, b } = await pair({ served: false, waits: { b: true } });
+	await until(() => capsOf(a, bob.id).includes("tower-reply"), 3000, "caps");
+	b.open = { main: "main-1", mainName: "docs-main", tower: "sb-tower-wb", workspace: "label-b" };
+	const base = netOf([["tower-b", "w-b", "label-b", b.project]]), pane = { pane_id: "p9", tab_id: "w-z:t1", workspace_id: "w-z", cwd: "/elsewhere", agent_status: "working", tokens: { sb_role: "main" } };
+	const tower = { id: "tower-b", herdrLocation: { status: "current", paneId: "p0" } }, asker = { id: "main-1", name: "docs-main", herdrLocation: { status: "current", paneId: "p9" } };
+	const seen = { ...base, sessions: [tower, asker], panes: [...base.panes, pane] } as never, missing = { ...base, sessions: [tower], panes: [...base.panes, pane] } as never, blank = { ...base, sessions: [], panes: [] } as never;
+	const long = `the answer ${"x".repeat(5000)} its end`;
+	b.net = missing;
+	await sendTo(a, long, { inReplyTo: ASK });
+	await until(() => b.store.inboxIds().length === 1, 3000, "the answer in the inbox");
+	const id = b.store.inboxIds()[0]!;
+	await b.holder.drain();
+	b.net = blank;
+	b.skew = 10 * 60_000;
+	await b.holder.drain();
+	assert.equal(b.orphans.length, 0, "nobody shown: nobody gone");
+	b.net = seen;
+	void b.holder.drain();
+	await until(() => b.offers.some((x) => x.tower === "main-1" && x.id === id), 3000, "the offer to the main that is back");
+	assert.equal(b.store.readInbox(id)?.text, long, "whole");
+	b.net = missing;
+	b.skew += 1000;
+	await b.holder.drain();
+	b.skew += 59_000;
+	await b.holder.drain();
+	assert.equal(b.orphans.length, 0, "the minute starts again after it was seen");
+	b.skew += 2000;
+	void b.holder.drain();
+	await until(() => b.orphans.length === 1, 3000, "the router to get it");
 });
 
 test("BMWR-F002: an open wait no tower here routes is a tower message that found no tower (the boss is told), goes to a tower the server does not run, and never to an ally run", async () => {
