@@ -170,7 +170,7 @@ The page's snapshot carries the list as `away`: `rows`, `needs` and `closed`, wi
    Exit 75 means wait, 0 means wake, two consecutive errors mean wake with the error. At seven days wake even if the check still says wait.
    After sleep or restart, compare absolute times and run at most one due check, never a backlog of checks.
 3. The first wake reason sticks. At red pressure the board says the main is waiting for room.
-   It waits at most 10 minutes from its due time, because that time can be a customer's update window. A tab the boss [opened by hand](#the-list) does not wait. Then it opens anyway: one tab in each minute's sweep, the longest due first.
+   It waits at most 10 minutes from its due time, because that time can be a customer's update window. Then it opens anyway: one tab in each minute's sweep, the longest due first. A tab the boss [opened by hand](#the-list) waits for neither.
    One that joined and closed again has its turn like any other; one whose session is still listed as open has none, so it does not hold up the rest.
    Only critical memory (`kern.memorystatus_vm_pressure_level` 4 on macOS) still holds it, and the row then stands outside the fold as overdue.
    The server uses the workspace opener, the revive lock, pi file and identity checks, not a tower run or a new main. This path spends no crash retries.

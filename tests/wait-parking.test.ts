@@ -366,6 +366,14 @@ test('mail to a parked main says which main it is, by its full id, and what wake
 	assert.equal((await mail({ to: 'nobody here' }, refused('E_TARGET_NOT_FOUND'))).all, undefined);
 	world.broker.sessions.set(to, { id: to, name: 'Patreon 公告', regs: new Map() } as never); assert.equal((await mail({ to }, refused('E_MUTUAL_ASK'))).all, undefined, 'it is open: its record stays until it took its first message');
 });
+test('a chatter, who sees no main on the board, learns none from the answer to its mail', async () => {
+	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, `stamp_${to}.jsonl`), path = recordPath(w.dir, file);
+	const chatter = world.agent({ id: 'chatter-1', name: 'helper', pane: 'wA:p7', tab: 'wA:t1' }); world.herdr.addPane('wA:p7', 'wA:t1', 'pi'); await chatter.start(); assert.equal(world.herdr.pane('wA:p7').tokens.sb_role, 'member');
+	const mail = async (input: object, details: object) => { writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wB', tab: 'wB:t10', file, at: w.now })); parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Secret plan', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] });
+		return JSON.stringify(await chatter.fireResult('tool_result', { toolName: 'intercom', input: { action: 'send', to: 'abcdef01', message: 'hello', ...input }, details, content: [{ type: 'text', text: 'broker' }] }) ?? ''); };
+	for (const got of [await mail({}, { delivered: true, delivery: 'queued' }), await mail({ noWake: true }, { delivered: true, delivery: 'queued' }), await mail({}, { delivered: false, delivery: 'failed', outcomeKnown: true, reason: 'Session not found' })]) assert.doesNotMatch(got, /Secret plan|wB/);
+	assert.match(loadRecord(path)?.park?.wake ?? '', /in sb/, 'the message still wakes it');
+});
 test('a short id that several sessions share lists each full id and name sb knows, once', async () => {
 	const w = await rig(), ids = ['1111', '2222', '3333', '4444'].map(n => `abcdef01-${n}-4000-8000-000000000000`), short = 'abcdef01', at = (id: string) => join(w.root, `stamp_${id}.jsonl`);
 	const role = (id: string, pane: string) => writeFileSync(recordPath(w.dir, at(id)), JSON.stringify({ role: 'main', pane, workspace: 'wB', tab: `wB:${pane}`, file: at(id), at: w.now }));

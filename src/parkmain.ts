@@ -437,7 +437,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	});
 	pi.on('tool_result', e => {
 		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); const p = outlives(); if (p) hear(p); else cancel(undefined, cancelledBy("the boss's answer")); }
-		return e.toolName === 'intercom' ? parkedMail(kit, e, () => Boolean(s.remoteOrigin || d.remote())) : undefined;
+		return e.toolName === 'intercom' ? parkedMail(kit, e, () => Boolean(s.remoteOrigin || d.remote() || role() === 'member')) : undefined;
 	});
 	const settle = (c: ExtensionContext, aborted = false) => {
 		const p = pending; if (p?.state !== 'asked') return;

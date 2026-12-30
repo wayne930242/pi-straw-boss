@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
+import { changePark, loadRecord, parkedRoles, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { redRoom } from '../src/server/parkwatch.ts';
 import { noteMissed, parkWelcome, readLedger, takeLock, type DeadRow } from '../src/revive.ts';
@@ -13,6 +13,7 @@ import { boardSeam } from '../src/boardview.ts';
 import { awayOf, wakeAway } from '../src/away.ts';
 import { boardCommand } from '../src/boardcmd.ts';
 import { awayText } from '../src/parkboard.ts';
+import { keepAnswer } from '../src/parkboss.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
 import { BOSS, BY_HAND, DAY, HOUR, type Parked } from '../src/waitparking.ts';
@@ -181,6 +182,7 @@ test('red: critically short memory holds his press too, the board says why, and 
 test('red: a press whose reopening failed for good is not carried into another’s wake', async () => {
 	const w = rig(); wakeAway(w.dir, id, { by: BOSS }, w.at); assert.equal(w.read()!.pressed, true); w.edit({ failed: 'gone' });
 	wakeParked(w.dir, id, 'A message arrived.'); assert.equal(w.read()!.pressed, undefined);
+	wakeAway(w.dir, id, { by: BOSS }, w.at); w.edit({ failed: 'gone' }); keepAnswer(w.dir, parkedRoles(w.dir)[0]!, 'outside', 'done', w.at); assert.equal(w.read()!.pressed, undefined, 'an answer after his press failed waits as before');
 	wakeAway(w.dir, id, { by: BOSS }, w.at); w.edit({ failed: 'gone' }); wakeAway(w.dir, id, { by: 'tower a' }, w.at); assert.equal(w.read()!.pressed, undefined);
 });
 test('the look once a minute gives a parked main’s derived topic its name; a tower’s stays', async () => {

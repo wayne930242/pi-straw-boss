@@ -210,10 +210,11 @@ test("a derived topic never takes pi-intercom's stand-in name, and follows the m
 test("topics follow the names sb knows: a stand-in heals, also with no name known; a tower's, a proposed and a reworded topic stay, and the file keeps its age", () => {
 	const dir = topicsDir(mkdtempSync(join(tmpdir(), "sb-topics-"))), id = (n: number) => `01a2bc1${n}-f4c0-7397-ad01-8192c131fdd7`, bad = "subagent-chat-01a2bc1a";
 	const put = (n: number, by: Topic["by"], name: string, more: Partial<Topic> = {}) => writeTopic(dir, { v: 1, session: id(n), name, scope: "x", repos: ["/w/sb"], by, at: 5, ...more });
-	put(1, "derived", bad); put(2, "derived", "old name"); put(3, "tower", "releases"); put(4, "proposed", "posts"); put(5, "derived", "posts", { narrowed: 6 }); put(6, "derived", bad); put(7, "derived", "kept"); put(8, "derived", bad, { narrowed: 6 });
+	put(1, "derived", bad); put(2, "derived", "old name"); put(3, "tower", "releases"); put(4, "proposed", "posts"); put(5, "derived", "posts", { narrowed: 6 }); put(6, "derived", bad); put(7, "derived", "kept"); put(8, "derived", bad, { narrowed: 6 }); put(9, "derived", bad, { narrowed: 6 });
 	followNames(dir, new Map([[id(1), "Patreon"], [id(2), "new name"], [id(3), "x3"], [id(4), "x4"], [id(5), "x5"], [id(6), bad], [id(7), id(7).slice(0, 8)], [id(8), "x8"]]));
 	const got = (n: number) => readTopic(dir, id(n))!;
 	assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => got(n).name), ["Patreon", "new name", "releases", "posts", "posts", "main of 01a2bc16", "kept", "x8"]);
+	assert.equal(got(9).name, bad, "narrowed, and no name known yet"); followNames(dir, new Map([[id(9), "x9"]])); assert.equal(got(9).name, "x9", "so its first name still reaches it");
 	assert.deepEqual([got(1).at, got(1).by, got(1).repos], [5, "derived", ["/w/sb"]]);
 	const rev = got(1).rev; followNames(dir, new Map([[id(1), "Patreon"]])); assert.equal(got(1).rev, rev, "nothing to change, nothing written");
 });

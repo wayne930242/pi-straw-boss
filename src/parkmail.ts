@@ -29,7 +29,7 @@ function known(dir: string, to: string, open: readonly Known[], asleep: readonly
 	return matches([...rows.values()], to).sort((a, b) => Number(b.parked !== undefined) - Number(a.parked !== undefined));
 }
 
-/** `remote`: a teammate's turn, which hears nothing of this computer's mains. */
+/** `remote`: a teammate's turn, or a chatter, whom the board shows towers only: they hear nothing of this computer's mains. */
 export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' | 'guiDir' | 'me'>, e: Pick<ToolResultEvent, 'content' | 'details' | 'input'>, remote: () => boolean) {
 	const details = (e.details ?? {}) as Details, input = (e.input ?? {}) as Input, raw = input.to ?? details.recipientLabel;
 	if (typeof raw !== 'string' || !raw.trim() || raw.includes('@')) return;
