@@ -7,7 +7,8 @@ import type { HerdrEvents } from "../server-watch.ts";
 import { inTestRun } from "./testguard.ts";
 import { createProcs, type Procs, type ProcsDeps, ProcsRefusal, protectedSet, SLOW_TICK_MS } from "./procs.ts";
 import { slotUseWatch } from "./slotuse.ts";
-import { heavyDirOf, openTable } from "../heavyslots.ts";
+import { asleepTell, type AsleepDeps } from "./heavyasleep.ts";
+import { heavyDirOf, heavyLook, openTable } from "../heavyslots.ts";
 import { lockDirOf } from "./trainlock.ts";
 import type { Reply, Request } from "./socket.ts";
 import type { CostMeter } from "./costmeter.ts";
@@ -62,6 +63,8 @@ export interface StartProcs {
 	watch?: ProcsDeps["watch"];
 	/** The primary server's: it measures the heavy slots' use from the table of each tick too (slotuse.ts). */
 	primary?: boolean;
+	/** One message to a live session: a heavy slot's holder that sleeps is told so (heavyasleep.ts). */
+	heavyTell?: AsleepDeps;
 	/** The seams of a test (the process table, the kill sequence, the tick); the registry reads no table of this machine in a test run unless the test gives one. */
 	over?: Partial<ProcsDeps> & { tickMs?: number };
 	stops: (() => void)[];
@@ -79,7 +82,7 @@ export function startProcs(o: StartProcs): Procs {
 	const error = (e: unknown) => o.log("error", { code: "procs", text: phrase(e) });
 	const quiet: Partial<ProcsDeps> = inTestRun() && !o.over?.read ? { read: async () => [], startOf: () => undefined } : {};
 	const heavy = heavyDirOf(lockDirOf(o.stateDir)), slots = openTable({ dir: heavy, slots: () => ({ total: 0, inForce: 0, level: "green" }) });
-	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch });
+	const watch = slotUseWatch({ stateDir: o.stateDir, dir: heavy, holders: () => slots.look().holders, now: o.now, every: SLOW_TICK_MS, log: o.log, on: Boolean(o.primary && !quiet.read), also: o.watch, look: () => heavyLook(o.stateDir, o.now()), tell: o.heavyTell && asleepTell(o.heavyTell) });
 	const procs = createProcs({
 		dir: o.dir, now: o.now, log: o.log, self: [o.pid], platform: o.platform, ...(process.getuid ? { ownUid: process.getuid() } : {}),
 		protect: (table) => protectedSet(table, { run: o.run, readProcesses: o.readProcesses, stateDir: o.stateDir, agentDir: o.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), self: o.pid }),

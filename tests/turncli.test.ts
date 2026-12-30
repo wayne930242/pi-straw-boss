@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -329,12 +329,14 @@ test("a program inside its turn stands first for a heavy slot: the whole line wa
 
 test("no deadlock: a turn's program that needs a slot runs on the one a heavy job holds idle while it waits for the same line", { skip: SKIP }, async (t) => {
 	const w = world(t), x = w.table.ticket(slotReq("monitor")).try().held!;
-	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held\n'));
+	const a = w.turn("a", "", heavyJob(w, "a", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > a.held; ls heavy/lent > lent\n'));
 	await until(() => a.progress().some((m) => m.startsWith("waiting for a heavy slot")), "a waits for a slot");
 	const b = w.turn("b", "", { ...heavyJob(w, "b", 'echo "$SB_HEAVY_HELD $SB_HEAVY_ID" > b.held\n'), env: { SB_HEAVY_HELD: String(x.k), SB_HEAVY_ID: x.id } }); // inside `heavy run`, as `npm run build && … turn run` is
 	assert.deepEqual([await a.code, await b.code], [0, 0]);
 	assert.deepEqual([w.text("a.held"), w.text("b.held")], [`1 ${x.id}\n`, `1 ${x.id}\n`]);
 	assert.ok(w.at("b.held") >= w.at("a.held"));
+	assert.equal(w.text("lent"), `${x.id}.json\n`, "noted while it runs, so the slot is lent to nobody else");
+	assert.deepEqual(readdirSync(join(w.base, "heavy", "lent")), []);
 	assert.equal(w.table.look().holders[0]?.id, x.id, "the slot is still its holder's");
 	x.release();
 });

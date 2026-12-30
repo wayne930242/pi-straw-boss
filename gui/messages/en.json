@@ -2267,6 +2267,8 @@
 	"roster_held": "waits until heavy work goes on",
 	"roster_slots": "{used} of {total} places taken",
 	"roster_waited": "waited {time}",
+	"roster_asleep": "asleep for {time}",
+	"roster_asleep_lent": "asleep for {time}, its place is lent",
 	"roster_under_min": "under a minute",
 	"roster_min": "{n} min",
 	"roster_hour": "{n} h",

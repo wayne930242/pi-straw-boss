@@ -55,6 +55,7 @@ import { answerForPeer, ownerAnswer, type OwnerOps, ownerReply } from "./ownerop
 import { ruleReply } from "./ruleops.ts";
 import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
+import { lineageHead } from "../pool/lineage.ts";
 import { procsReply, startProcs, type StartProcs } from "./procsops.ts";
 import { socketProcessReader } from "../terminal/herdr-processes.ts";
 import { createMover, moveNotice } from "./movehost.ts";
@@ -794,7 +795,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	if (auto) ((stop) => stop && stops.push(stop))(startAutoWatch({ auto, lines: () => lines?.reading(), slot, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, world: cfg.world, sessions: () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), towers: () => towers, stalls: () => stall?.list() ?? [], book: () => cars?.book, attended: () => !unattended(), ...(o.autoWatch ? { over: o.autoWatch } : {}) }));
 	// A test supplying only its own run must never reach the real socket.
 	const readProcesses = o.herdr?.run && !o.herdr.call ? undefined : socketProcessReader(cfg.call);
-	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
+	procs = startProcs({ meter, readProcesses, dir: slot.dir, stateDir: slot.stateDir, env, pid, platform, now, log: (event, facts) => log.line(event, facts), run: cfg.run, events: cfg.events, ...(stall ? { watch: (table) => stall.sample(table) } : {}), primary: slot.primary, heavyTell: { tell: async (to, text) => (await tellVia(() => client, serverId(slot), "capacity_notice")(to, text)) !== false, head: (session) => lineageHead(slot.stateDir, session) }, ...(o.procs ? { over: o.procs } : {}), stops, leaving: () => Boolean(leaving) || phase === "stopping" || phase === "restarting" });
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));
 	const lineSign = startSign({ stateDir: slot.stateDir, env, now, run: cfg.run, world: () => cfg.world(), sessions: listed, unitPane: (key) => guiHost!.watchNet().lookup(key)?.pane });

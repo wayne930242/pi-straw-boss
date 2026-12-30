@@ -1,5 +1,6 @@
 import type { HeavyHold } from "./heavyhold.ts";
 import type { heavyLook } from "./heavyslots.ts";
+import type { SlotUse } from "./server/slotuse.ts";
 import type { LineReading } from "./lineboard.ts";
 import { pairsOf } from "./lineops.ts";
 import type { Entry, Holder, LineLook, Past, Pause, Waiter } from "./lines.ts";
@@ -17,8 +18,8 @@ export type PastView = Pick<Past, "id" | "what" | "est" | "end" | "ms" | "at">;
 /** Two waiting entries one run could serve: the same job of one repository, or what they both name (`names`). */
 export interface PairView { a: string; b: string; names?: string[] }
 export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause" | "holds"> { pause?: Pick<Pause, "why" | "until" | "at" | "boss">; holders: HolderView[]; waiters: WaiterView[]; related: PairView[]; /** The last ended ones, newest first. */ past: PastView[] }
-/** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. */
-export interface HeavyJob { id: string; session: string; name?: string; label: string; since: number }
+/** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. `asleep`: it has used no CPU since then, and whether its slot is lent. */
+export interface HeavyJob { id: string; session: string; name?: string; label: string; since: number; asleep?: { since: number; lent: boolean } }
 /** A hold on heavy work: whose, why, and when it ends at the latest. */
 export type HoldView = Pick<HeavyHold, "id" | "name" | "boss" | "why" | "scope" | "until" | "extended" | "disk" | "pressure">;
 export interface LinesView { lines: LineView[]; heavy?: { inForce: number; holders: HeavyJob[]; waiters: HeavyJob[]; holds?: HoldView[] } }
@@ -37,13 +38,13 @@ function lineView({ look: { holders, waiters, pause, holds: _h, ...look }, past 
 const jobOf = (j: { id: string; session: string; name: string; label: string }, since: number): HeavyJob => ({ id: j.id, session: j.session, ...(j.name ? { name: j.name } : {}), label: j.label, since });
 const views = new WeakMap<readonly LineReading[], LinesView>();
 /** The view of one reading of the lines (server/linewatch.ts), made once however many snapshots and pages ask; `heavy` is looked at with it. */
-export function linesView(rows: readonly LineReading[], heavy?: () => ReturnType<typeof heavyLook>): LinesView {
+export function linesView(rows: readonly LineReading[], heavy?: () => ReturnType<typeof heavyLook> & { use?: ReadonlyMap<string, SlotUse> | undefined }): LinesView {
 	const known = views.get(rows);
 	if (known) return known;
 	const slots = (() => { try { return heavy?.(); } catch { return undefined; } })(); // slots that cannot be read leave the lines in view
 	const view: LinesView = {
 		lines: rows.map(lineView),
-		...(slots ? { heavy: { inForce: slots.count.inForce, holders: slots.holders.map((h) => jobOf(h, Date.parse(h.since))), waiters: slots.waiters.map((w) => jobOf(w, w.queuedAt)), ...(slots.holds ? { holds: slots.holds.map((h) => pick(h, ["id", "name", "boss", "why", "scope", "until", "extended", "disk", "pressure"])) } : {}) } } : {}),
+		...(slots ? { heavy: { inForce: slots.count.inForce, holders: slots.holders.map((h) => ({ ...jobOf(h, Date.parse(h.since)), ...((a) => (a ? { asleep: { since: a.at, lent: a.lent } } : {}))(slots.use?.get(h.id)?.asleep) })), waiters: slots.waiters.map((w) => jobOf(w, w.queuedAt)), ...(slots.holds ? { holds: slots.holds.map((h) => pick(h, ["id", "name", "boss", "why", "scope", "until", "extended", "disk", "pressure"])) } : {}) } } : {}),
 	};
 	views.set(rows, view);
 	return view;

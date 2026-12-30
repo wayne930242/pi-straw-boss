@@ -18,6 +18,8 @@ export interface Proc {
 	/** Linux only, set by `named` (not by `readTable`): the file name of the program, from the link `/proc/<pid>/exe`. There `comm` is the name of the main thread, which a program may set for itself (node 24 sets "MainThread"), so `programOf` prefers this. Absent where the link cannot be read (another account's process, a kernel thread, a zombie). */
 	exe?: string;
 	zombie: boolean;
+	/** It ran, or waited for a CPU, when the table was read (`R` in `ps` stat); absent otherwise. */
+	running?: true;
 	/** It leads a session of its own (`s` in `ps` stat); absent otherwise. */
 	session?: true;
 }

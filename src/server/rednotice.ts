@@ -57,7 +57,7 @@ export function parseMem(text: string): MemProc[] {
 		return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), rssKb: Number(m[3]), comm: utf8(l.slice(from, to)).trimEnd(), args: utf8(l.slice(to)).trim() }] : [];
 	});
 }
-const psMem = () => new Promise<MemProc[]>((resolve, reject) => void execFileExe("ps", ["-A", "-o", `pid=,ppid=,rss=,comm=${"C".repeat(COMM_WIDTH)},args=`], { encoding: "latin1", maxBuffer: 1 << 26, deadline: 5000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => (error && !out ? reject(error) : resolve(parseMem(String(out))))));
+export const psMem = () => new Promise<MemProc[]>((resolve, reject) => void execFileExe("ps", ["-A", "-o", `pid=,ppid=,rss=,comm=${"C".repeat(COMM_WIDTH)},args=`], { encoding: "latin1", maxBuffer: 1 << 26, deadline: 5000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => (error && !out ? reject(error) : resolve(parseMem(String(out))))));
 const lsofCwds = async (pids: readonly number[]) => new Map([...(await readCwds(pids))].map(([pid, c]) => [pid, c.path] as const));
 
 const INTERPRETER = /^(?:node|bun|deno|tsx|python[\d.]*|ruby|perl)$/, SCRIPT = /^[\w.@+-]+\.(?:[cm]?[jt]s|py|rb|pl)$/, PATH = /^[\w.@+~-]*\/[\w./@+~-]*[\w.+~-]$/;
