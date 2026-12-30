@@ -30,7 +30,7 @@ export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dr
 export interface PoolWorker { branch: string; base?: string; model?: string }
 /** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
 import type {Give,Progress} from './give.ts';
-export interface Away extends Progress { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number } }
+export interface Away extends Progress { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number; /** Local only; a changed observation resets the warning. */ warnedBy?: string } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
 export interface From extends Progress { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
 /** A ticket record's facts at its source (docs/specs/2026-12-11-work-store.md §13.2): its id and what ttt's last read cached (`remote.cache`), and when the ticket was made (`remote.created`). */

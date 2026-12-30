@@ -5589,6 +5589,8 @@ The refusal does not repeat the name; a target that does not exist or is ambiguo
 
 An attended main sends a task to a teammate with `pool post` and `device`. On a fresh `worker` post, `brief` becomes the task description and reaches the worker in full. For `move`, put it in the todo description instead. The tool refuses fields its selected action and form cannot use and names them before posting. With `worker {branch, base?, model?}`, the receiving sb server checks dispatch trust, capacity and branch, claims the item and opens a worker in its own worktree. Without `worker`, a main there can claim it.
 
+If this device last saw the box claim a worker post, the first drop stops short and shows the box, when this device observed the claim, the branch and the expected worktree folder. This is not a live check. Repeat the drop to stop the worker anyway. Uncommitted files stay in that worktree on the box.
+
 The worker reports with a `call_tower` milestone. The server returns the report or end receipt to the poster; `Session:` identifies the worker. Post a new pool item for follow-up work.
 
 #### The car slip of that main
