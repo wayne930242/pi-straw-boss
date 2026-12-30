@@ -64,7 +64,8 @@ html[data-mode="ade"] .ru-page :is(.ru-top > h2, .ru-read > h2) { font: 700 18px
 .ru-page dt { color: var(--dim); font-size: var(--ru-s); }
 .ru-page dd { display: flex; align-items: center; gap: 4px; }
 html[data-mode="ade"] .ru-uses > h3 { margin-bottom: 6px; font: 600 var(--ru-n)/20px var(--sans); }
-.ru-uses > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); padding: 3px 0 7px; font-size: var(--ru-n); line-height: 20px; }
+.ru-uses > div { display: grid; grid-template-columns: minmax(88px, max-content) minmax(0, 1fr); padding: 3px 0 7px; font-size: var(--ru-n); line-height: 20px; }
+.ru-uses time { padding-right: 8px; }
 .ru-uses small, .ru-card > small { display: block; }
 
 /* A card that says what is so; what he can press. */
@@ -171,7 +172,7 @@ html[data-mode="ade"] .ru-none > h2 { font: 700 17px/26px var(--serif, var(--san
 	.ru-page .ru-held { width: 100%; margin: 0 0 8px; }
 	.ru-list > .ru-card { margin-inline: 0; }
 	.ru-page dl > div { grid-template-columns: 78px minmax(0, 1fr); }
-	.ru-uses > div { grid-template-columns: 90px minmax(0, 1fr); }
+	.ru-uses > div { grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); }
 	html[data-mode="ade"] .ru-page :is(.ru-top > h2, .ru-read > h2) { font: 700 18px/28px var(--sans); }
 	.ru-page .ru-btn { min-height: 44px; font-size: 15px; }
 	.ru-foot { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); }
