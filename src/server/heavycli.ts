@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { isatty } from "node:tty";
 import { type HeavyClass, heavyOf, matched as matchedOf } from "../heavy.ts";
+import { resumePlace } from "../heavy/place.ts";
 import { passed } from "../heavy/passed.ts";
 import { type Caps, capLine, capsOf } from "../heavycaps.ts";
 import { heldBy, idsOf, waitsText } from "../heavyhold.ts";
@@ -65,7 +66,8 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	const stop = stopOf(io);
 	if (!bypass && await answered(program, io, stop, () => slotsFull(io, { class: cls as HeavyClass, session, ...heldFor(program, io.env, session) }))) return 0;
 	if (stop.came()) return STOPPED;
-	const taken = await takeSlot(program, { class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
+	const place = !bypass && program[0] === "sh" && program[1] === "-c" && program.length === 3 ? resumePlace(io.stateDir, session, program[2]!, now()) : {};
+	const taken = await takeSlot(program, { ...place, class: cls as HeavyClass, tier, session, name: flags.name ?? "", ...(flags.label !== undefined ? { label: flags.label } : {}), ...(flags.matched !== undefined ? { matched: flags.matched } : {}), ...(bypass ? { bypass } : {}) }, io, stop);
 	if (taken === "stopped") return STOPPED;
 	const { held, caps } = taken;
 	try {
@@ -103,7 +105,7 @@ export const quoted = (program: readonly string[]) => program.map((w) => (/^[\w@
 /** What a hold is asked for a program: the text it runs, the words as they were `typed`, and every id of its session. */
 export const heldFor = (program: readonly string[], env: NodeJS.ProcessEnv, session: string, typed: readonly string[] = program) => ({ command: program[1] === "-c" ? program[2] ?? "" : quoted(program), typed: typed.join(" "), ids: idsOf(env, session) });
 
-export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** The session's intercom id, where that is another one. */ to?: string; /** A held slot whose command is idle until this program ended (turncli.ts), of those that are lent to nobody: the program runs on it when none is free. */ lend?(holders: readonly Holder[]): Holder | undefined }
+export interface SlotAsk extends Pick<HeavyRequest, "class" | "tier" | "session" | "name" | "bypass" | "matched" | "queuedAt"> { label?: string; /** The program as it was typed, where that differs. */ typed?: readonly string[]; /** The session's intercom id, where that is another one. */ to?: string; /** A held slot whose command is idle until this program ended (turncli.ts), of those that are lent to nobody: the program runs on it when none is free. */ lend?(holders: readonly Holder[]): Holder | undefined }
 /** Waits for the program's heavy slot, with a progress line at once and then one a minute; nothing is held when it needs none (it runs inside a slot, or the slots are off) or the table cannot be read. The caps of the level it was taken at are said on `out`. */
 export async function takeSlot(program: readonly string[], ask: SlotAsk, io: HeavyIo, stop: Stop): Promise<{ held?: Held | undefined; lent?: Loan | undefined; caps?: Caps | undefined } | "stopped"> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep, { session, tier, bypass } = ask;
@@ -114,7 +116,7 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 			const head = (program[1] === "-c" ? program[2] ?? "" : program.join(" ")).replace(/\s+/g, " ").trim().slice(0, 80), cwd = io.cwd ?? process.cwd();
 			// sb's own wrapper passes no --matched (CONTRACT.md's form of pi-todo-ledger): the rule that matched is found again from the command.
 			if (matched === undefined) try { const found = heavyOf(program[1] === "-c" ? program[2] ?? "" : program.join(" "), readHeavyConfig(io.stateDir).rules); if (found) matched = matchedOf(found); } catch { /* no rule read: no matched */ }
-			const ticket = t.ticket({ threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, hears: hearersOf(ask.to ?? session, io.env), ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
+			const ticket = t.ticket({ ...(ask.queuedAt !== undefined ? { queuedAt: ask.queuedAt } : {}), threads: () => io.threads?.() ?? readJobThreads(io.stateDir), session, matched: matched?.slice(0, 100), unit: io.env.PI_SUBAGENT_ID ?? session, name: ask.name.slice(0, 80), label: (ask.label ?? `${basename(cwd)} ${basename(program[0]!)}`).slice(0, 80), class: ask.class, tier, head, hears: hearersOf(ask.to ?? session, io.env), ...heldFor(program, io.env, session, ask.typed), ...(bypass ? { bypass } : {}) });
 			try {
 				for (let told = -Infinity, said = ""; ;) {
 					const a = ticket.try(), by = a.held || a.off ? undefined : a.holds;

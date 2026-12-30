@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Heavy, heavyOf, matched } from "./heavy.ts";
 import { checkFlights } from "./heavy/attempts.ts";
+import { savePlace } from "./heavy/place.ts";
 import { allPassed } from "./heavy/passed.ts";
 import { idsOf, refusalText } from "./heavyhold.ts";
 import { capExports, capLine, capsOf } from "./heavycaps.ts";
@@ -82,6 +83,11 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		return { session, matched: matched(found), unit: d.env.PI_SUBAGENT_ID ?? session, name: name.slice(0, 80), label: `${basename(ctx.cwd ?? "")} ${found.program}`.trim().slice(0, 80), class: found.class, tier: inTurn(d.stateDir, [session, d.env.PI_SUBAGENT_PARENT_SESSION], d.env, now) ? "urgent" : isTier(d.env.SB_TIER) ? d.env.SB_TIER : "normal", head: command.replace(/\s+/g, " ").trim().slice(0, 80), hears: hearersOf(session, d.env), ...(bypass ? { bypass } : {}) };
 	};
 
+	const waiting = new Set<AbortController>();
+	pi.on("input", ({ source }) => {
+		if (source === "interactive" || source === "rpc") for (const wait of waiting) wait.abort();
+	});
+
 	// Reserve a ledger check before waiting for a slot. A refused sibling never takes a slot or runs a command.
 	pi.on("tool_call", async (event, ctx: Ctx) => {
 		if (event.toolName !== "bash" && event.toolName !== "MonitorCreate") return undefined;
@@ -103,13 +109,33 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			// Where this call would wait: a pass that still-green knows needs no slot. The command stays as it is and still-green answers again in it, so an input that changed meanwhile is tested (this once with no slot), and the ledger sees the check itself end with 0.
 			const asked = ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
 			if (asked && await asked) return undefined;
-			const seen: { first?: Waiting } = {};
+			const seen: { first?: Waiting; last?: Waiting } = {}, queuedAt = now(), wait = new AbortController();
+			const signal = ctx.signal ? AbortSignal.any([ctx.signal, wait.signal]) : wait.signal;
 			if (!holds.length) try {
-				held = await tableOf().take({ ...asks, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, { sleep, signal: ctx.signal, onHold: (by) => { holds = [...by]; }, onWait: (a) => { seen.first ??= a; status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`); } });
+				held = await tableOf().take({ ...asks, queuedAt, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, {
+					signal, onHold: (by) => { holds = [...by]; },
+					onWait: (a) => {
+						seen.first ??= a;
+						seen.last = a;
+						waiting.add(wait);
+						status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`);
+					},
+					sleep: async (ms) => {
+						const deadline = queuedAt + 120_000;
+						await sleep(Math.max(0, Math.min(ms, deadline - now())));
+						if (now() >= deadline) wait.abort();
+					},
+				});
 			} catch {
 				held = undefined; // a table that cannot be read or written gates nothing
 			} finally {
+				waiting.delete(wait);
 				if (seen.first) status(ctx, undefined);
+			}
+			if (!held && seen.last && wait.signal.aborted && !ctx.signal?.aborted) {
+				flights.end(event.toolCallId);
+				const saved = savePlace(d.stateDir, req.session, input.command, queuedAt, now());
+				return { block: true, reason: `sb: not run: waiting for a heavy slot (${ordinal(seen.last.place)} of ${seen.last.waiting}). This is not a failed run. Start the same command with MonitorCreate; its wrapper waits by itself. ${saved ? "Your place is saved for 10 minutes." : "Could not save your place."}` };
 			}
 			if (holds.length) {
 				flights.end(event.toolCallId);

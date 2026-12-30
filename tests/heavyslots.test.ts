@@ -601,7 +601,7 @@ test("/boss board prints the heavy line of the state folder's table, sized from 
 
 // ---- the guard in a session
 
-interface Fired { block?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown }
+interface Fired { reason?: string; block?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown }
 function fakePi() {
 	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	return {
@@ -632,6 +632,36 @@ async function pass(w: World, ms: number, looks: () => number, beat: () => void)
 }
 const result = (pi: ReturnType<typeof fakePi>, id: string, input: Record<string, unknown>) => pi.fire("tool_result", { toolName: "bash", toolCallId: id, input, content: [{ type: "text", text: "ok" }], isError: false }, ctxOf());
 
+test("bash yields at two minutes or on user input; only its session's matching monitor resumes its place once", async () => {
+	for (const cause of ["timeout", "interactive", "rpc", "expired"]) {
+		const w = world(1), table = w.table(), start = w.t, x = table.ticket(req("x")).try().held!;
+		const pi = guard(w, { env: { PI_SUBAGENT_ID: "child" } }), statuses: (string | undefined)[] = [], input = { command: "npm test" };
+		const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "b", input }, ctxOf(statuses));
+		await until(() => statuses.length > 0, "waiting");
+		await pi.fire("input", { source: "extension" }, ctxOf());
+		await pass(w, cause === "timeout" || cause === "expired" ? 2 * MIN : 1000, () => statuses.length, () => x.beat());
+		if (cause === "interactive" || cause === "rpc") await pi.fire("input", { source: cause }, ctxOf());
+		await until(() => statuses.at(-1) === undefined, "the session is free without a slot");
+		const refused = await call;
+		assert.equal(refused?.block, true);
+		assert.match(refused!.reason!, /not run.*1st of 1.*MonitorCreate.*10 min/);
+		assert.equal(input.command, "npm test");
+		assert.equal(waits(w).length, 0);
+		w.t += cause === "expired" ? 10 * MIN + 1 : 1000;
+		x.beat();
+		const resume = async (session: string, command: string) => {
+			let queued: number | undefined, stop = () => {};
+			await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", session, "--", "sh", "-c", command], { stateDir: w.base, env: {}, out: () => {}, err: () => {}, table, now: () => w.t, signals: f => { stop = () => f("SIGTERM"); }, sleep: async () => { queued = table.look().waiters[0]?.queuedAt; stop(); } });
+			return queued;
+		};
+		assert.equal(await resume("another", "npm test"), w.t);
+		assert.equal(await resume("sess-1", "npm test --silent"), w.t);
+		assert.equal(await resume("sess-1", "npm test"), cause === "expired" ? w.t : start);
+		assert.equal(await resume("sess-1", "npm test"), w.t);
+		x.release();
+	}
+});
+
 test("a heavy bash call waits inside tool_call, shows its place, holds its slot with SB_HEAVY_HELD for the call's life, and its result says how long it waited", async () => {
 	const w = world(1), other = w.table();
 	const x = other.ticket(req("x")).try().held!;
@@ -643,7 +673,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.equal(statuses[0], "waiting for a heavy slot · 1st of 1 · matched: npm test");
 	assert.deepEqual(queueActivities(w.base, w.t).get("sess-1"), { kind: "heavy", place: 1, waiting: 1, label: "npm test", at: w.t });
 	assert.equal(done, false);
-	await pass(w, 3 * MIN + 12_000, () => statuses.length, () => x.beat());
+	await pass(w, MIN + 12_000, () => statuses.length, () => x.beat());
 	x.release();
 	assert.equal(await call, undefined);
 	assert.equal(noId(input.command), "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");
@@ -652,7 +682,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.deepEqual(locks(w), ["1.lock"]);
 	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "web-test");
 	const end = await result(pi, "b1", input);
-	assert.equal(end?.content?.[0]?.text, "sb: waited 3 min 12 s for a heavy slot (green: 1 of 1 slots; ahead: x).\nok");
+	assert.equal(end?.content?.[0]?.text, "sb: waited 1 min 12 s for a heavy slot (green: 1 of 1 slots; ahead: x).\nok");
 	assert.deepEqual(locks(w), [], "released at its result");
 	const quick = { command: "npm test" };
 	assert.equal(await pi.fire("tool_call", { toolName: "bash", toolCallId: "b2", input: quick }, ctxOf()), undefined);
