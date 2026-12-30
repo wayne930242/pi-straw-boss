@@ -206,3 +206,17 @@ test('sb’s own notice delays a close he asked for and never cancels it, also i
 	const b = await turn(); await b.wrap(); await b.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-claims', content: 'x' } });
 	await b.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', content: 'FYI', details: { from: { name: 'Build' } } } }); await b.answer(); assert.match(b.refused()[0]!, /message from Build cancelled/);
 });
+test('a car handed over in the turn after the milestone is kept with the closed tab, so its return can bring the tab back', async () => {
+	const row = (id: string) => ({ id, app: 'shop', head: id, ticket: 'none', landed: false }), cars = [row('car1')], make = world.agent.bind(world);
+	world.agent = ((o: { deps?: { ask?: (r: { cmd: string; handoffs?: boolean }, x: unknown) => unknown } }) => {
+		const ask = o.deps?.ask; if (ask) o.deps!.ask = (r, x) => r.cmd === 'cars-rows' ? Promise.resolve({ ok: true, cars: [], receipts: r.handoffs ? [...cars] : undefined }) : ask(r, x);
+		return make(o as never);
+	}) as typeof world.agent;
+	const f = await turn(); f.ledger.commit([]); const call = f.wrap({ summary: 'Done.' }); await until(() => f.a.dialogs.length, 'the wrap asks him'); f.a.dialogs[0]!.settle(true); await call;
+	f.a.transcript.push(said({ role: 'assistant', content: 'Done.', stopReason: 'stop' })); f.a.idle = true; await f.a.fire('agent_settled');
+	await until(() => f.a.tokens.sb_closing, 'about to quit'); f.editor('/model'); await until(() => !f.a.tokens.sb_closing, 'the picker holds the close');
+	f.a.idle = false; await f.a.fire('agent_start'); await f.a.fire('message_start', { message: { role: 'custom', customType: 'straw-boss-cards', content: 'x' } });
+	cars.push(row('car2'));
+	await f.answer(); await f.minute(); await until(() => f.a.stopped, 'wrapped'); await f.a.stop('quit');
+	assert.deepEqual((loadRecord(f.role)?.ended as { cars?: string[] } | undefined)?.cars, ['car1', 'car2']);
+});

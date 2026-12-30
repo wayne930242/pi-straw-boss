@@ -382,7 +382,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			for (const link of links) {
 				const fact = await resolve(link);
 				if (fact.state !== 'open') return false;
-				if (!fact.unknown) open.push(link);
+				if (!fact.unknown && !fact.unmet) open.push(link);
 			}
 			return open;
 		} catch { return true; }
@@ -482,7 +482,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 					await checkBoss();
 					if (gone() || waits() || holds()) return;
 					if (p.milestone && !s.saved.wrapped) {
-						await p.recheck!();
+						p.cars = await p.recheck!() || p.cars;
 						if (gone() || waits() || holds()) return;
 						recordWrapped(kit, p.milestone);
 					}

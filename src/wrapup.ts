@@ -199,7 +199,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 			await parking.checkBoss();
 			const later = parking.afterAnswer(c);
 			if (!later && request.backlog !== 'preview') parking.requireReply();
-			const result = flow(c, request, signal, undefined, later && { check: later.check, accept: (run, recheck) => later.accept(() => noted(run()), recheck) });
+			const result = flow(c, request, signal, undefined, later && { check: later.check, accept: (run, recheck) => later.accept(() => noted(run()), async () => {
+				await recheck();
+				return (await receiptsOf(me()).catch(() => undefined))?.filter(r => !r.landed).map(r => r.id); // a car sent in the turn after the milestone closes with the tab too
+			}) });
 			return await (request.backlog === "preview" && request.mode === undefined ? result : noted(result));
 		} finally { wrapping = false; }
 	};

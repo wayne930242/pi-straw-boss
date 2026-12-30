@@ -14,7 +14,7 @@ import { type OpenWaits, openAtWrap } from "./wraptodos.ts";
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
 type WrapReply = ReturnType<typeof reply>;
 export interface AfterAnswer {
-	accept(commit: () => Promise<WrapReply>, recheck: () => Promise<void>): Promise<WrapReply>;
+	accept(commit: () => Promise<WrapReply>, recheck: () => Promise<string[] | void>): Promise<WrapReply>;
 	check(): void;
 }
 export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
