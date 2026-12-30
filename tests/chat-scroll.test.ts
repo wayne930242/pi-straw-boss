@@ -17,11 +17,13 @@ const VIEW = 300, ROW = 100;
 const user = (n: number): Item => ({ id: `u${n}`, kind: "user", text: `message ${n}`, at: "2026-11-07T08:00:00.000Z" });
 
 /** Mounts a chat over a log of 1000 px, following its end; `tick` moves the clock the chat's timers run on. Restores the globals with `done`. */
-function rig() {
+function rig(touch = true) {
 	let clock = 0, nextTimer = 1;
 	const timers = new Map<number, { at: number; fn: () => void }>(), sentries: ((seen: { isIntersecting: boolean }[]) => void)[] = [], resizes: (() => void)[] = [], firsts: (() => void)[] = [];
 	const globals = globalThis as unknown as Record<string, unknown>, saved = { setTimeout: globals.setTimeout, clearTimeout: globals.clearTimeout, IntersectionObserver: globals.IntersectionObserver, ResizeObserver: globals.ResizeObserver }, now = performance.now;
 	performance.now = () => clock;
+	const screen = globals.matchMedia;
+	globals.matchMedia = (q: string) => ({ matches: touch && q === "(pointer: coarse)" });
 	Object.assign(globals, {
 		setTimeout: (fn: () => void, ms = 0) => (timers.set(nextTimer, { at: clock + ms, fn }), nextTimer++),
 		clearTimeout: (id: number) => void timers.delete(id),
@@ -71,7 +73,7 @@ function rig() {
 		shrink(by: number, late = false) { content -= by; const clamped = top > end(); if (clamped) top = end(); if (clamped && !late) log.bubble("scroll"); frame(); },
 		/** The log's box takes another height, as a phone's keyboard makes it: the browser clamps the offset; `told` runs the frame's resize observers. */
 		resize(to: number, told = true) { view = to; top = Math.min(top, end()); if (told) frame(); },
-		done: () => void (Object.assign(globals, saved), (performance.now = now)),
+		done: () => void (Object.assign(globals, saved), (globals.matchMedia = screen), (performance.now = now)),
 	};
 	chat.apply({ key: "a1", reset: true, items: [user(1), user(2), user(3)] });
 	frame();
@@ -702,5 +704,27 @@ test("the keyboard does not hold him at the end: a finger on the log leaves it a
 		assert.deepEqual([r.top, r.pill.hidden], [r.end - 200, false], "400 ms after the last change of height a move is his again");
 	} finally {
 		r.done();
+	}
+	const mouse = rig(false);
+	try {
+		mouse.tick(1000);
+		mouse.resize(280);
+		mouse.scroll(200); // find in page, a scrollbar, Tab
+		assert.equal(mouse.top, 200, "with a mouse and keys nothing is undone");
+	} finally {
+		mouse.done();
+	}
+	const field = rig(), box = new El("textarea"), was = page.activeElement;
+	try {
+		field.log.append(box);
+		(page as unknown as { activeElement: unknown }).activeElement = box;
+		field.tick(1000);
+		field.resize(120);
+		field.scroll(field.end - 150); // the browser brings the answer's field into view over the keyboard
+		field.sentinel(false);
+		assert.equal(field.top, field.end - 150, "a field in the log stays where he sees it");
+	} finally {
+		(page as unknown as { activeElement: unknown }).activeElement = was;
+		field.done();
 	}
 });

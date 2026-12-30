@@ -181,9 +181,10 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		release = window.setTimeout(() => ((held = undefined), el.classList.remove("lit")), 2000);
 		button();
 	}
-	/** The log's box changed its height (a phone's keyboard, a row over the message box) a moment ago, or did and nobody was told yet: what moves the log then is the layout, unless he has his hand on it. */
+	/** On a touch screen the log's box changed its height (the keyboard, a row over the message box) a moment ago, or did and nobody was told yet: what moves the log then is the layout, unless he has his hand on it or is in a field in it, which the browser brings into view. */
 	let tall = 0, shook = 0;
-	const shaken = () => tall > 0 && !touching() && (scroller.clientHeight !== tall || performance.now() - shook < 400);
+	const inField = () => ((at) => Boolean(at) && at !== scroller && scroller.contains(at))(document.activeElement);
+	const shaken = () => tall > 0 && !touching() && !inField() && matchMedia("(pointer: coarse)").matches && (scroller.clientHeight !== tall || performance.now() - shook < 400);
 	const settle = () => (target ? void anchor(target) : toBottom());
 	const fetchBody = (button: HTMLButtonElement, body: HTMLElement, id: string, pick: (it: Item) => string | undefined) => {
 		button.disabled = true;

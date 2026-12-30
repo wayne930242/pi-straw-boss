@@ -199,7 +199,7 @@ On a phone, what you press most is in a bar at the bottom:
 
 Every panel comes up from that bar and leaves it free. Swipe down on its top edge, or on its content at the top, to close it. A panel that holds a question or a terminal step folds to one line under the header; tap the line to bring it back. A full-screen picture closes with the same swipe.
 
-While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
+While another agent needs you, **See next** stands over the message box; one press goes to it. The todos and the monitors are one row until you open it. Messages you have queued stay in view above the message box, also while you type; press one to take it back into the box and edit it. With several queued, all of them come back at once. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
 
 ### Rules and preferences
 
