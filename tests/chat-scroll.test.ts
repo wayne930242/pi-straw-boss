@@ -99,6 +99,25 @@ test("a reader far from the end scrolls without the page asking where he is; bac
 	}
 });
 
+test("back within 80 px of the end, his very next move up leaves it: the crossing itself noted where he stands", () => {
+	const r = rig();
+	try {
+		for (let i = 0; i < 5; i++) r.arrive(400);
+		r.scroll(r.end - 300);
+		r.sentinel(false);
+		r.scroll(500);
+		r.scroll(r.end - 60);
+		r.sentinel(true);
+		r.scroll(r.end - 70);
+		assert.ok(r.log.hasAttribute("data-reading"));
+		const at = r.top;
+		r.arrive();
+		assert.equal(r.top, at);
+	} finally {
+		r.done();
+	}
+});
+
 const quiet = (r: ReturnType<typeof rig>) => { const n = r.writes.length; r.tick(5000); assert.equal(r.writes.length, n, "nothing writes the offset once the input has ended"); };
 
 test("a short scroll up with the wheel is not pulled back by the next entry (the first 80 px are inside the sentinel's margin)", () => {

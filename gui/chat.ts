@@ -338,6 +338,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		}
 		const made = d.added.map((it) => (els.set(it.id, render(it)), els.get(it.id)!));
 		if (d.front) list.prepend(...made);
+		else if (live.isConnected) live.before(...made); // it stays where it is: moving it would end a selection in it
 		else list.append(...made);
 		// A message that just arrived or went out comes in with a motion; older pages and a redraw do not.
 		if (loaded && !d.front && !d.rebuild) made.forEach((el, i) => d.added[i]!.id !== quietId && el.classList.add("fresh")); // a quiet log (Zen) takes the entry that replaces the live text in place, with no fade
@@ -521,7 +522,7 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 				if (follow.arrived(d.added.length, selectedIn(scroller, ends)) && !model.detached && !holds) toBottom();
 				else button();
 			}
-			if (live.isConnected) list.append(live); // the message under way stays the last thing in the log
+			if (live.isConnected && live.nextSibling) list.append(live); // the message under way stays the last thing in the log
 		},
 		reveal(at) {
 			target = at;

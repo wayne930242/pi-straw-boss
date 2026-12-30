@@ -200,3 +200,21 @@ test("an arriving entry asks for no selection when none has changed; a changed o
 		r.done();
 	}
 });
+
+test("an entry arriving over the message being written goes in before it and does not move it: a move would end the selection in it", () => {
+	const r = rig();
+	try {
+		r.chat.apply({ key: "a1", live: "still writing" });
+		const live = r.list.children.at(-1)!, moved: El[] = [], append = r.list.append.bind(r.list);
+		assert.ok(live.className.includes("live"));
+		r.list.append = (...kids: Parameters<El["append"]>) => (moved.push(...kids.filter((k): k is El => k === live)), append(...kids));
+		select(live.find((el) => el.className === "live-text")[0]!);
+		r.arrive();
+		assert.deepEqual([moved.length, r.list.children.at(-1) === live, r.list.children.at(-2)!.dump().includes("message 101")], [0, true, true]);
+		assert.equal(r.top, 700, "the selection still holds the log");
+		select(undefined);
+		assert.equal(r.top, 800);
+	} finally {
+		r.done();
+	}
+});
