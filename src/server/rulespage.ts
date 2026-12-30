@@ -138,10 +138,10 @@ export function createRulesPage(d: RulesPageDeps) {
 					// Older words of his do not end it again: his press here is the newest word on it.
 					r.past = [...(r.past ?? []), { ...r.ended!, back: now }];
 					// Its undo brought back what it had replaced: only one of the two holds.
-					const old = r.ended!.why === "undone" ? known(f).find((x) => x.id === r.replaces && x.effect === "note" && inForce(x, now)) : undefined;
+					const old = r.ended!.why === "undone" ? known(f).find((x) => x.id === r.replaces && x.effect === "note" && (r.kind === "rule" || x.kind === "preference") && inForce(x, now)) : undefined;
 					if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: r.id, changed: { at: now, how } satisfies Change, ended: { at: now, why: "replaced", said: { via: "own", at: now, session: "", name: "", quote: "" } } satisfies Rule["ended"] });
 					delete r.ended;
-					return { rule: next({ again: now }) };
+					return { rule: next({ again: now }), ...(old ? { over: old.id } : {}) };
 				}
 				case "delete": {
 					eraseRule(f, r, now);

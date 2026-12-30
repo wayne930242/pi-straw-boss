@@ -602,3 +602,23 @@ test("what he let through by a press is not banned again by older words of his t
 	await assert.rejects(n.rule({ action: "add", quote: old, means: "不開新票", acts: ["ticket.create"], replaces: "R1" }), /He changed what R1 covers/);
 	assert.equal(w.rule("R1").ended, undefined);
 });
+test("RC-F001: words from before his undo do not end the rule it brought back", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule({ ...pref, kind: "rule" });
+	await says(m, "測試改成整套都跑。測試報告也要附。"); await m.rule({ ...pref, kind: "rule", quote: "測試改成整套都跑。", means: "測試整套都跑", replaces: "R1" });
+	assert.equal(w.rule("R1").ended?.why, "replaced");
+	w.now += 1000; await says2(m, "rule undo R2");
+	await m.rule({ ...pref, kind: "rule", quote: "測試報告也要附。", means: "測試報告要附", replaces: "R1" }).then(() => assert.fail("older words ended it"), (e: Error) => assert.match(e.message, /R1/));
+	assert.equal(w.rule("R1").ended, undefined);
+});
+test("RC-F002: a partial lift leaves an agent's own card about the rest of the ban", async () => {
+	w.openTower(); const m = await main(), quote = "先不開新票也不開工";
+	await says(m, quote); await m.rule({ ...TICKETS, quote, means: quote, acts: ["ticket.create", "work.start"] });
+	changeRules(w.stateDir, (f) => { f.rules[0]!.review = { kept: w.now }; });
+	(m.a as unknown as { ctx: { hasUI: boolean } }).ctx.hasUI = false; // the card stays open for the page
+	await m.rule({ action: "ask", id: "R1", ...part("MP-1") });
+	const open = () => w.cards().filter((e) => e.state === "open").length;
+	assert.equal(open(), 1);
+	await says(m, "可以開票了"); await m.rule({ action: "lift", id: "R1", quote: "可以開票了", acts: ["ticket.create"] });
+	assert.deepEqual([w.rule("R1").acts, open()], [["work.start"], 1]);
+});

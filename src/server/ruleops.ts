@@ -307,7 +307,7 @@ function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
 export function undoReplacement(f: RulesFile, r: Rule, now: number, changed: Change): { back?: string } {
 	const old = known(f).find((x) => x.id === r.replaces && x.replacedBy === r.id && x.ended?.why === "replaced" && !expired(x, now));
 	if (!old) return {};
-	delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed;
+	delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed; old.again = now; // his undo is the newest word on it
 	return { back: old.id };
 }
 /** `/boss rule lift` and `undo`: the act itself is his. Undo takes back the last thing an agent recorded: a rule he never stated, whose uses then count for nothing, or a lift, after which the rule stands as before. */
@@ -351,7 +351,7 @@ export function ruleReply(o: RuleOps, request: Request): Reply | undefined {
 	if (!session) return { ok: false, error: "rule needs the session" };
 	const by = { session, name: clean(request.name, 80) || session.slice(0, 8) }, q = isObject(request.args) ? request.args : {};
 	/** A card about a rule that ended asks nothing any more. */
-	const done = (d: Done): Reply => { const over = d.rule.ended || (d.opened && d.rule.review) ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); return { ok: true, ...d }; };
+	const done = (d: Done): Reply => { const over = d.rule.ended ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); if (d.opened || d.restored) closeCards(o.slot, [d.rule.id], o.now(), true); return { ok: true, ...d }; };
 	try {
 		switch (request.op) {
 			case "add": return done(((d) => (d.refused ? no(d.refused) : d))(add(o, q, by)));

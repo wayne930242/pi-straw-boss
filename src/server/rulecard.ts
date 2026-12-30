@@ -46,6 +46,6 @@ export function askCard(slot: Slot, q: CardAsk): { workspace: string; id: string
 	return { workspace, id: entry.id };
 }
 /** The rule ended another way: its card asks nothing any more. */
-export function closeCards(slot: Slot, ids: readonly string[], now: number): void {
-	for (const { workspace, entry } of cardsOf(slot, ids)) if (!entry.press && (entry.state === "open" || entry.state === "answered")) try { updateMemory(slot, workspace, now, (m) => void resolveWait(m, entry.id, undefined, now)); } catch { /* it went meanwhile */ }
+export function closeCards(slot: Slot, ids: readonly string[], now: number, weekly = false): void {
+	for (const { workspace, entry } of cardsOf(slot, ids)) if (!entry.press && (!weekly || entry.rule?.review) && (entry.state === "open" || entry.state === "answered")) try { updateMemory(slot, workspace, now, (m) => void resolveWait(m, entry.id, undefined, now)); } catch { /* it went meanwhile */ }
 }
