@@ -24,6 +24,10 @@ import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 import { awayCommand } from '../src/parkboard.ts';
 import { coreClient } from '../src/sbcore/client.ts';
 import { fakeCore } from './fake-core.ts';
+import { createQueue, createQueueWatch, queueDir } from '../src/capqueue.ts';
+import { lineOf } from '../src/lines.ts';
+import { join as enterLine } from '../src/lineops.ts';
+import { startLines } from '../src/server/linewatch.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -32,6 +36,86 @@ test('parking explains the deadline for a delegated timer',()=>{
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const rig = (...a: Parameters<typeof parkRig> extends [unknown, ...infer R] ? R : never) => parkRig(world, ...a);
+
+test('an idle main with an unclear wait is prompted to repair it and park, not to close the todo', async () => {
+	const w = await rig('release desk says so', 0);
+	const [notice] = await w.look();
+	assert.match(String(notice?.content), /unclear wait: #1[^]*boss_wrap[^]*summary/);
+	assert.equal((await w.look()).length, 1);
+	assert.equal(w.a.stopped, false);
+});
+
+test('a dated loop lets the prompt name ready and unclear work; an event loop holds it', async () => {
+	const w = await rig('', 0), at = w.now + 48 * hour;
+	w.ledger.commit([{ id: 1, subject: 'Build', status: 'pending' }, { id: 2, subject: 'Cut', status: 'pending', metadata: { waitsOn: 'timer' } }]);
+	loopFile([loop(at, { trigger: { type: 'event' } })]); assert.equal((await w.look()).length, 0);
+	loopFile([loop(at)]); assert.match(String((await w.look())[0]?.content), /#1[^]*#2[^]*until[^]*boss_wrap/);
+	await assert.rejects(w.ask(), /#1[^]*#2/);
+});
+
+test('a capacity notice alone does not buy a second parking prompt', async () => {
+	const w = await rig('outside', 0);
+	assert.equal((await w.look()).length, 1);
+	await w.a.fire('agent_start'); await w.a.fire('agent_settled');
+	await w.a.fire('agent_start');
+	await w.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', details: { message: { content: { text: '[straw net kind=capacity_notice] room' } } } } });
+	await w.a.fire('agent_settled'); w.clock.now += hour; await w.tick();
+	assert.equal(w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length, 1);
+});
+
+test('a timer alone explains why the board cannot follow a baton', async () => {
+	const w = await rig(); assert.ok(await w.parks(10)); await w.a.stop('quit');
+	assert.match(loadRecord(w.role)?.park?.why ?? '', /Build window.*no .*link/i);
+});
+
+test('a launch is a baton only for its own todo, never a substitute for another wait', async () => {
+	const w = await rig('', 0), todo = { id: 1, uid: 't_abcdefghij', subject: 'Build', status: 'pending' as const };
+	createQueue(queueDir(join(w.dir, 'capacity')), () => w.clock.now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid: todo.uid });
+	w.ledger.commit([todo, { id: 2, subject: 'Read', status: 'pending' }]);
+	await assert.rejects(w.ask(), /ready or due: #2\./);
+	w.ledger.commit([todo]); await w.ask();
+});
+
+test('a held launch survives parking and a server restart; a grant wakes its owner and remains untold', async () => {
+	const w = await rig(), dir = queueDir(join(w.dir, 'capacity')), now = () => w.clock.now;
+	const ticket = createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1 }).ticket;
+	w.ledger.commit([]);
+	assert.match(String((await w.look())[0]?.content), /launch[^]*boss_wrap/);
+	await w.a.tool('boss_wrap', { park: {} }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park with launch'); await w.a.stop('quit');
+	const tick = (watch: ReturnType<typeof createQueueWatch>, level: 'green' | 'red') => watch.tick({ now: now(), level, live: new Set(), caps: [], log() {} });
+	const watch = createQueueWatch(dir, w.dir);
+	tick(watch, 'red'); w.clock.now += hour / 4;
+	assert.deepEqual(tick(watch, 'red').tickets, [ticket]);
+	assert.equal(loadRecord(w.role)?.park?.wake, undefined);
+	const granted = tick(createQueueWatch(dir, w.dir), 'green');
+	assert.equal(granted.tickets[0]?.granted?.untold, true);
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /worker/);
+	assert.equal(granted.notices.length, 0);
+	w.clock.now += hour; tick(watch, 'red');
+	rmSync(w.role);
+	const back = watch.tick({ now: now(), level: 'red', live: new Set([id]), caps: [], log() {} });
+	assert.equal(back.notices[0]?.id, ticket.id); assert.equal(back.tickets[0]?.granted?.at, now());
+});
+
+test('a joined place outlives the dead pid while parked and wakes the main when eligible', async () => {
+	const w = await rig(), now = () => w.clock.now, line = lineOf(w.dir, 'box2', {}, now), at = now() + hour;
+	const entry = line.change(t => enterLine(t, 'box2', { what: 'smoke', key: 'smoke', session: id, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', after: { at } }, { session: id, pid: process.pid, owns: s => s === id }, now()))!.done.id;
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park in line'); await w.a.stop('quit');
+	line.change(t => t.put({ ...t.find(entry)!.entry, pid: 2147483647 }));
+	let back = false;
+	const events: string[] = [];
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log(event, facts) { events.push(`${event}: ${JSON.stringify(facts)}`); }, run: world.herdr.runFor('wA:p1'), sessions: async () => back ? [{ id, pid: process.pid, name: 'Release watch' }] : [], towers: () => undefined, tell: async () => false });
+	await watch.tick(); w.clock.now += hour / 2; await watch.tick();
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+	assert.equal(loadRecord(w.role)?.park?.wake, undefined);
+	w.clock.now = at; await watch.tick();
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /box2/);
+	assert.equal(line.look().holders.length, 0, 'no turn held by a sleeping process');
+	w.clock.now += hour; await watch.tick();
+	w.clock.now += 60_000; // let the simulated machine wake end before a turn passes
+	back = true; rmSync(w.role); await watch.tick();
+	assert.equal(line.look().holders[0]?.entry?.offeredAt, now(), `the answer window starts after adoption: ${events.join('; ')} ${JSON.stringify(line.look())}`);
+});
 
 test('a main whose todos all wait parks after ten idle minutes: no turn, no compaction, nothing posted', async () => {
 	const w = await rig('car:aabbccd'); let compacted = 0;
@@ -450,7 +534,7 @@ test('both reviews: prose cannot prove a timer, in either language or even for d
 		catch (e) { assert.match((e as Error).message, /waitsOn/); }
 	}
 	assert.deepEqual(accepted, []);
-	const text = String((await w.look())[0]?.content); assert.match(text, /timer/); assert.doesNotMatch(text, /boss_wrap/);
+	const text = String((await w.look())[0]?.content); assert.match(text, /timer/); assert.match(text, /Fill missing waits.*boss_wrap/);
 	await w.ask({ watch: { command: 'exit 75', cwd: w.cwd, minutes: 5 } });
 });
 

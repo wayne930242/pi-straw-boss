@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { safeSession } from "./board.ts";
+import { parkedRoles, wakeParked } from "./roles.ts";
 import { nameKey, type Pressure, readCaps, writeJson } from "./capacity.ts";
 import { projectTickets, type QueueCap, raise } from "./queue/tiers.ts";
 import { UID } from "./todo/fields.ts";
@@ -15,7 +16,7 @@ export const QUEUE = { grantMs: 10 * MIN, maxWaitMs: 60 * MIN, maxWaitEveryMs: 1
 /** A timer may fire a little before the minute: a pace is met this much early. */
 const EARLY_MS = 1_000;
 /** A queued launch: its main and worker name (`key` folded), the tier it queued at (its todo's effective tier, `high` at least in a boss turn), its points, and the todo with its open prerequisites by id. */
-export interface Ticket { v: 1; launch?: "main"; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; uid?: string; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait"; /** Its notice reached nobody yet. */ untold?: true }; /** Its launch passed and has not ended. */ starting?: number }
+export interface Ticket { v: 1; launch?: "main"; id: string; session: string; name: string; key: string; tier: Tier; points: number; queuedAt: number; todo?: number; uid?: string; needs?: number[]; unused?: number; granted?: { at: number; level: Pressure; why?: "maxwait"; /** Its notice reached nobody yet. */ untold?: true; /** Start the ten minutes on return. */ parked?: true }; /** Its launch passed and has not ended. */ starting?: number }
 export const queueDir = (capacityDir: string) => join(capacityDir, "_queue");
 const ID = /^q_[0-9a-f]{10}$/, STATE = "_grants.json", NEEDS = 50, NAME = 120;
 /** A worker name as a ticket keeps it (at most 120 characters) and matches it, folded. */
@@ -26,7 +27,7 @@ const read = (file: string): Record<string, unknown> | undefined => { try { cons
 function readTicket(dir: string, n: string, id: string): Ticket | undefined {
 	const t = read(join(dir, n)), g = t?.granted as Record<string, unknown> | undefined, needs = ids(t?.needs);
 	if (t?.v !== 1 || t.id !== id || typeof t.session !== "string" || !safeSession(t.session) || typeof t.name !== "string" || !isTier(t.tier) || !fin(t.queuedAt) || !fin(t.points)) return undefined;
-	const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
+	const granted = g && fin(g.at) && (g.level === "green" || g.level === "amber" || g.level === "red") ? { at: g.at, level: g.level as Pressure, ...(g.why === "maxwait" ? { why: "maxwait" as const } : {}), ...(g.parked === true && { parked: true as const }), ...(g.untold === true ? { untold: true as const } : {}) } : undefined;
 	return { v: 1, ...(t.launch === "main" && { launch: "main" }), id, session: t.session, name: keep(t.name), key: keyOf(t.name), tier: t.tier, points: t.points, queuedAt: t.queuedAt, ...(Number.isSafeInteger(t.todo) ? { todo: t.todo as number } : {}), ...(typeof t.uid === "string" && UID.test(t.uid) && { uid: t.uid }), ...(needs.length ? { needs } : {}), ...(fin(t.unused) && t.unused > 0 ? { unused: t.unused } : {}), ...(granted ? { granted } : {}), ...(fin(t.starting) ? { starting: t.starting } : {}) };
 }
 /** A shortcut around the boss's confirm needs positive evidence, not the UI's best-effort queue read. */
@@ -107,7 +108,7 @@ export interface QueueLook { now: number; slept?: readonly Slept[]; level: Press
 const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; ${t.launch === "main" ? "repeat the same boss_open_main call" : "call subagent with that name"} within 10 min.`;
 
 /** The server's side, once per capacity look. The last grant and the last maximum-wait grant are kept in `_grants.json`, so a restart keeps their pace. */
-export function createQueueWatch(dir: string) {
+export function createQueueWatch(dir: string, stateDir?: string) {
 	const missing = new Map<string, number>(), file = (id: string) => join(dir, `${id}.json`);
 	return {
 		active: (id: string) => activeFiles(dir).includes(`${id}.json`), // recheck just before an asynchronous send
@@ -122,11 +123,22 @@ export function createQueueWatch(dir: string) {
 				if (told) notices.push({ id: t.id, session: t.session, kind: "drop", text: `sb: the queued launch of «${t.name || "unnamed"}» was dropped: ${told}` });
 			};
 			const released = reclaim(dir, (n, id, at) => { const t = readTicket(dir, n, id); return !!t && liveGrant(t, at); }), tickets = stored(dir);
-			for (const s of [...missing.keys()]) if (o.live.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
+			// A parked owner is not missing. Keep the grant untold until its pi is back, even across a restart.
+			const parked = new Set(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed && !r.park.joined).map(r => r.park.session) : []);
+			for (const s of [...missing.keys()]) if (o.live.has(s) || parked.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
 			for (const t of tickets) {
 				// A main missing from one reading (a /reload, a slow broker) keeps its tickets 5 minutes.
-				if (!o.live.has(t.session) && o.now - (missing.get(t.session) ?? (missing.set(t.session, o.now), o.now)) >= QUEUE.goneMs) { drop(t, "main"); continue; }
+				if (!parked.has(t.session) && !o.live.has(t.session) && o.now - (missing.get(t.session) ?? (missing.set(t.session, o.now), o.now)) >= QUEUE.goneMs) { drop(t, "main"); continue; }
 				if (t.todo !== undefined && open(t.session)?.has(t.todo) === false) { drop(t, "todo", "its todo is done or was deleted."); continue; }
+				if (t.granted && !isStarting(t, o.now) && (parked.has(t.session) || t.granted.parked)) {
+					const asleep = parked.has(t.session) || !o.live.has(t.session);
+					if (!!t.granted.parked !== asleep) {
+						const { parked: _p, ...grant } = t.granted;
+						t.granted = { ...grant, at: o.now, untold: true, ...(asleep && { parked: true }) };
+						writeJson(dir, `${t.id}.json`, t);
+					}
+					if (asleep) { kept.push(t); if (stateDir && parked.has(t.session)) wakeParked(stateDir, t.session, grantText(t, t.granted.why)); continue; }
+				}
 				if (t.granted && o.now - t.granted.at >= QUEUE.grantMs && !isStarting(t, o.now)) {
 					const unused = (t.unused ?? 0) + (t.granted.untold ? 0 : 1), { granted: _g, unused: _u, ...back } = t, next: Ticket = { ...back, ...(unused ? { unused } : {}) };
 					if (unused >= QUEUE.unusedDrop) { drop(t, "unused", `its grant went unused ${unused} times; ${t.launch === "main" ? "repeat boss_open_main" : "call subagent again with that name"} to queue it anew.`); continue; }
@@ -148,15 +160,18 @@ export function createQueueWatch(dir: string) {
 			// The pace first: a server that dies between the two never grants again before its time.
 			if (grants.length) writeJson(dir, STATE, { last: o.now, ...(grants.some((p) => p.why) ? { maxwait: o.now } : fin(state.maxwait) ? { maxwait: state.maxwait } : {}) });
 			for (const { t, why } of grants) {
-				const next: Ticket = { ...t, granted: { at: o.now, level, ...(why ? { why } : {}) } };
+				const next: Ticket = { ...t, granted: { at: o.now, level, ...(why ? { why } : {}), ...(parked.has(t.session) && { untold: true, parked: true }) } };
 				const i = view.indexOf(t);
 				writeJson(dir, `${t.id}.json`, { ...kept[i]!, granted: next.granted });
 				view[i] = next;
 				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, awakeMs: awake(t), level, ...(why ? { why } : {}), session: t.session });
 				notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, why) });
 			}
+			if (stateDir && parked.size) for (const n of notices) {
+				if (parked.has(n.session) && (n.kind !== "grant" || existsSync(file(n.id)))) wakeParked(stateDir, n.session, n.text);
+			}
 			const live = notices.length ? new Set(activeFiles(dir)) : undefined;
-			return live ? { notices: notices.filter(n => n.kind !== "grant" || live.has(`${n.id}.json`)), tickets: view.filter(t => live.has(`${t.id}.json`)) } : { notices, tickets: view };
+			return live ? { notices: notices.filter(n => !parked.has(n.session) && (n.kind !== "grant" || live.has(`${n.id}.json`))), tickets: view.filter(t => live.has(`${t.id}.json`)) } : { notices, tickets: view };
 		},
 	};
 }

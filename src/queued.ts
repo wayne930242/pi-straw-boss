@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Background, label } from "./activity/facts.ts";
 import { placeWords, queueActivity, type QueuePlace } from "./activity/place.ts";
 import { capDir } from "./capacity.ts";
-import { liveGrant, placeOf, queueDir, readTickets } from "./capqueue.ts";
+import { isStarting, liveGrant, placeOf, queueDir, readTickets } from "./capqueue.ts";
 import type { HeavyWait } from "./heavy/waits.ts";
 import { heavyDirOf, openTable } from "./heavyslots.ts";
 import { able } from "./lineforecast.ts";
@@ -26,7 +26,7 @@ const rank = (p: QueuePlace) => (p.at === "running" ? -2 : p.at === "offered" ? 
 const lookAt = (stateDir: string, now: number): LineLook[] => lineNames(stateDir).flatMap((name) => { try { return [lineOf(stateDir, name, process.env, () => now).look()]; } catch { return []; } });
 
 /** Every place of this computer's queues, each session's nearest first. A queue whose files do not read shows nobody. */
-export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false } = {}): Queues {
+export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: string[]; todos: Set<string | number>; closing?: boolean } } = {}): Queues {
 	const by = new Map<string, QueuePlace[]>(), add = (ids: readonly (string | undefined)[], p: QueuePlace) => { for (const id of new Set(ids)) if (id) by.set(id, [...(by.get(id) ?? []), p]); };
 	const quiet = (work: () => void) => { try { work(); } catch { /* it shows nobody: today's judgement stands */ } };
 	// A command's place stands under the session that entered it even after that one handed over; the server moves a joined one itself.
@@ -35,7 +35,13 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		const places = l.waiters.filter(able);
 		const entry = (e: NonNullable<LineLook["holders"][number]["entry"]>, at: QueuePlace["at"], place?: number) => add([e.session, head(e.session)], { queue: "line", line: l.line, at, ...(place ? { place } : {}), since: e.queuedAt, ...(e.todo || e.title ? { todo: { ...(e.todo ? { uid: e.todo } : {}), ...(e.title ? { title: e.title } : {}) } } : {}) });
 		for (const h of l.holders) if (h.entry && !h.gone && !h.lapsed) entry(h.entry, h.entry.state === "offered" ? "offered" : "running");
-		for (const w of l.waiters) if (!w.kept && !w.parted) entry(w.entry, "waiting", places.indexOf(w) + 1);
+		for (const w of l.waiters) if (!w.parted) {
+			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing)) {
+				o.park.places.push(`line ${l.line}`);
+				if (w.entry.todo) o.park.todos.add(w.entry.todo);
+			}
+			else if (!w.kept) entry(w.entry, 'waiting', places.indexOf(w) + 1);
+		}
 	});
 	quiet(() => {
 		// A ticket's heartbeat is trusted, as the board and the reminders do: no process is looked at, and nothing is evicted. How many slots there are is not asked.
@@ -44,7 +50,13 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		for (const h of holders) add([h.unit ?? h.session, h.session], { queue: "heavy", line: "heavy", at: "running", since: Date.parse(h.since) || now });
 	});
 	quiet(() => {
-		const all = readTickets(queueDir(capDir(join(stateDir, "board"))), now), held = all.filter((t) => !(liveGrant(t, now) && !t.granted?.untold)); // one that was granted and told is its main's to start
+		const all = readTickets(queueDir(capDir(join(stateDir, "board"))), now), held = all.filter((t) => {
+			if (t.session !== o.park?.session) return !(liveGrant(t, now) && !t.granted?.untold);
+			if (isStarting(t, now) || liveGrant(t, now)) return true;
+			o.park.places.push(`launch ${t.name}`);
+			if (t.uid || t.todo) o.park.todos.add(t.uid ?? t.todo!);
+			return false;
+		}); // one that was granted and told is its main's to start
 		for (const t of held) add([t.session, head(t.session)], { queue: "launch", line: "launch", at: "waiting", place: placeOf(all, t.id, now).place, since: t.queuedAt, ...(t.uid || t.todo !== undefined ? { todo: { ...(t.uid ? { uid: t.uid } : {}), ...(t.todo !== undefined ? { id: t.todo } : {}) } } : {}) });
 	});
 	for (const list of by.values()) list.sort(nearest);
@@ -68,6 +80,11 @@ export function inQueue(stateDir: string, now: number): (ids: Iterable<string | 
 }
 /** Whether a session waits in a queue, by itself or by a child it launched: what it asks of the files before it wakes itself as idle, or asks a child for its report. */
 export const waitsInQueue = (stateDir: string, session: string, file: string | undefined, now: number): boolean => inQueue(stateDir, now)([session, ...(file ? launched(file) : [])]);
+/** A joined place or a held launch travels with its own main. Commands, grants and children do not. */
+export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false) {
+	const places: string[] = [], todos = new Set<string | number>(), q = readQueues(stateDir, now, undefined, { park: { session, places, todos, closing } });
+	return { place: places[0], todos, busy: q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
+}
 /** The run ids of every child a session ever launched: a place names one only while the child is there. */
 const launched = (file: string) => { try { return readdirSync(join(artifacts(file), "subagent-activity")).map((name) => name.replace(/\.json$/, "")); } catch { return []; } };
 

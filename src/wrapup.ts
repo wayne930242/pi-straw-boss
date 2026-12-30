@@ -88,7 +88,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if ((await probe.nudge()).length) return false;
+		if ((await probe.nudge(parking.eligible())).length) return false;
 		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
 		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
 		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
@@ -114,10 +114,11 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const session = me(), epoch = parking.generation();
 		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
 		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;
-		if ((await probe.nudge()).length || !local() || busy() || epoch !== parking.generation() || session !== me() || waitsInQueue(guiDir, session, s.file, cfg.now())) return false as const;
+		if ((await probe.nudge()).length || waitsInQueue(guiDir, session, s.file, cfg.now())) return parking.eligible() ? undefined : false as const;
+		if (!local() || busy() || epoch !== parking.generation() || session !== me()) return false as const;
 		return { content: STOPPED_NUDGE, details: { stopped: free } };
 	};
-	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
+	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, canPark: parking.eligible, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	pi.on("message_start", ({ message }) => {
 		if (bossInput(message.role === "custom" ? { ...message, type: "custom_message" } : { type: "message", message })) nudge.clock.spoke();
 	});

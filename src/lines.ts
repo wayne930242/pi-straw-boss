@@ -8,6 +8,7 @@ import { heavyLog, serverLives } from "./heavyslots.ts";
 import { ANSWER_MS, able, barrier, bookedAt, OLD_PASS_MS, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
 import { lineageHead, lineageOf } from "./pool/lineage.ts";
+import { parkedRoles } from "./roles.ts";
 import { compareRank, type Edge, isTier, orderKey, type OrderItem, type Rank, type Tier } from "./priority.ts";
 import type { Left } from "./procs/family.ts";
 import { groupRuns } from "./procs/group.ts";
@@ -93,7 +94,7 @@ export interface Entry extends TurnRequest {
 /** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. `barred`: a turn that did not start yet and would run into this booking by now. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true; barred?: string }
 /** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. `barred`: it would run into this booking. `held`: this hold on heavy work stops its program. All five let others pass. */
-export interface Waiter { entry: Entry; kept?: true; parted?: true; unmet?: true; carried?: true; barred?: string; held?: string; /** It counts as short, and goes before longer ones (lineforecast.ts `shortFirst`). */ short?: true; /** What waits for it stands at the front, or waits since then: it stands as firmly (`firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where not 15 minutes (`passOf`). */ passMs?: number; /** Its estimate is short and its last runs were not: how long they took. */ overran?: Est; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
+export interface Waiter { entry: Entry; kept?: true; parked?: true; parted?: true; unmet?: true; carried?: true; barred?: string; held?: string; /** It counts as short, and goes before longer ones (lineforecast.ts `shortFirst`). */ short?: true; /** What waits for it stands at the front, or waits since then: it stands as firmly (`firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where not 15 minutes (`passOf`). */ passMs?: number; /** Its estimate is short and its last runs were not: how long they took. */ overran?: Est; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 /** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
 export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
@@ -243,6 +244,9 @@ export function openLine(d: LineDeps) {
 		const pass = wake ? "wake" : "read", waiters: Waiter[] = [], holders: Holder[] = [], dead: Dead[] = [], expired: string[] = [], waits = join(folder, "wait");
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [];
+		// A parked join keeps its rank without taking a turn. Its return, not its old pid's death, starts the ordinary grace period.
+		let sleeping: Set<string> | undefined;
+		const parked = (e: Entry) => d.stateDir && (sleeping ??= new Set(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => r.park.session))).has(e.session);
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
 		for (const name of list(waits)) {
 			const file = join(waits, name), at = mtimeOf(file);
@@ -252,6 +256,10 @@ export function openLine(d: LineDeps) {
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
+			else if (entry.kind === 'join' && !entry.final && parked(entry)) {
+				delete entry.left;
+				waiters.push({ entry, parked: true });
+			}
 			else if (joined ? alive(entry.pid) : entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
 			else if (kept || joined) {
@@ -451,7 +459,7 @@ export function openLine(d: LineDeps) {
 	/** Whether the entry `id` still carries others: not once its process is gone while the line is free or for 15 minutes, or they would wait for nobody. */
 	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && (free(look) > 0 || parted(w.entry))));
 	/** Whether `tend` has something to do: a dead turn or an old place to clear, a session just found gone, a carried entry whose run is over, a joined entry to offer to, an offer to withdraw, a booking nobody came for, a session to tell of one. */
-	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || missed(look).length > 0 || untold(look).length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => w.entry.kind === "join")
+	const due = (s: ReturnType<typeof scan>, look: LineLook) => s.away.length > 0 || missed(look).length > 0 || untold(look).length > 0 || s.dead.length > 0 || s.expired.length > 0 || look.waiters.some((w) => w.entry.with !== undefined && !carrying(look, w.entry.with)) || look.waiters.filter(able).slice(0, free(look)).some((w) => !w.parked && w.entry.kind === "join")
 		|| look.holders.some((h) => h.entry?.state === "offered" && (look.pause || h.barred !== undefined || (h.lapsed && (!alive(h.entry.pid) || look.waiters.some(able)))));
 
 	const past = (): Past[] => ((h) => (object(h) && Array.isArray(h.ran) ? h.ran.filter(isPast) : []))(parse(read(pastFile)));
@@ -531,7 +539,7 @@ export function openLine(d: LineDeps) {
 			log("turn-missed", { id: e.id, misses, next: next.entry.id });
 		}
 		look = lookOf(scan(dir));
-		for (const { entry: { told: _t, unread: _u, left: _l, ...e } } of look.waiters.filter(able).slice(0, free(look))) if (e.kind === "join" && take({ ...e, state: "offered", takenAt: now(), offeredAt: now() }, look.width) !== undefined) log("turn-offered", { id: e.id });
+		for (const { parked, entry: { told: _t, unread: _u, left: _l, ...e } } of look.waiters.filter(able).slice(0, free(look))) if (!parked && e.kind === "join" && take({ ...e, state: "offered", takenAt: now(), offeredAt: now() }, look.width) !== undefined) log("turn-offered", { id: e.id });
 		look = lookOf(scan(dir));
 		for (const w of untold(look)) put({ ...w.entry, toldOf: w.at, news: `${w.entry.news === undefined ? "" : `${w.entry.news}\n`}${barredText(w, look, now())!}` });
 	}

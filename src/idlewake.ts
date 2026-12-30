@@ -1,7 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ARM_TEXT, HELD_ARM_TEXT } from "./moments.ts";
 import { isLongLived } from "./duty.ts";
-import { waitsInQueue } from "./queued.ts";
+import { fieldsOf } from './headerfields.ts';
+import { brought } from './waitparking.ts';
+import { parkQueue, waitsInQueue } from "./queued.ts";
 import type { Kit } from "./state.ts";
 import type { Probe } from "./stillruns.ts";
 
@@ -14,15 +16,23 @@ export const ARM_MESSAGE = "straw-boss-arm", ARM_IDLE_MS = 2 * 3600_000;
 /** The idle clock of one main: when its last turn settled, and whether this idle period had its wake (or the boss's no). */
 export function idleClock(now: () => number, idleMs: number) {
 	let since: number | undefined = now(), ended: number | undefined, busy = false, nudged: boolean | "early" = false, nudgeTurn = false;
+	let before: { since?: number; ended?: number; nudged: boolean | 'early' } | undefined, capacity = false;
 	return {
 		/** A turn starts: one the wake did not start is new work, and opens a new idle period. */
 		start() {
+			before = { since, ended, nudged }; capacity = false;
 			busy = true;
 			if (nudgeTurn) nudgeTurn = false;
 			else nudged = false;
 		},
 		/** The turn and its follow-ups ended: idle from now. */
-		settle() { busy = false; ended = since = now(); },
+		settle() {
+			busy = false;
+			if (capacity && before) ({ since, ended, nudged } = before);
+			else ended = since = now();
+			before = undefined;
+		},
+		input(notice: boolean) { if (!notice) before = undefined; else capacity = true; },
 		/** A queue resets ordinary idle time, not the end of the turn ADE will judge once the queue clears. */
 		queued() { since = now(); },
 		/** On a resume the server knows the last turn end. Once we have seen a turn, check our clock too. */
@@ -50,6 +60,7 @@ export interface WakeSpec {
 	idleMs: number;
 	/** Whether this main gets this wake (its kind). */
 	eligible(): boolean;
+	canPark?(): boolean;
 	/** Nothing of it runs: the wake may go out. */
 	ready(ctx: ExtensionContext): Promise<boolean>;
 	/** Bring this same wake forward. Undefined keeps its ordinary schedule; false holds this look. */
@@ -81,7 +92,7 @@ export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], 
 			if (!w || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			const due = () => w.clock.due(!w.underAuto && s.autoOn()), early = () => w.early && !s.autoOn() && w.clock.early(w.early.after);
 			if (!due() && !early()) return;
-			if (waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.queued();
+			if (w.canPark?.() ? parkQueue(guiDir, me(), s.file, cfg.now()).busy : waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.queued();
 			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
 			const c = ctx, message = early() ? await w.early!.check() : undefined;
 			if (message === false || (!message && (!due() || !(await w.ready(c))))) return;
@@ -99,6 +110,11 @@ export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], 
 	});
 	pi.on("session_shutdown", () => void (stop?.(), (stop = undefined), (ctx = undefined)));
 	pi.on("agent_start", (_e, c) => void ((ctx = c), wakes.forEach((w) => w.clock.start())));
+	pi.on('message_start', ({ message }) => {
+		if (message.role !== 'custom' && message.role !== 'user') return;
+		const notice = fieldsOf(brought({ ...message, type: 'custom_message' }))?.kind === 'capacity_notice';
+		for (const w of wakes) w.clock.input(notice);
+	});
 	pi.on("agent_settled", (_e, c) => void ((ctx = c), wakes.forEach((w) => w.clock.settle())));
 	return look;
 }
