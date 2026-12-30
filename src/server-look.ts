@@ -98,15 +98,15 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 				// An upgrade that failed is asked for again when the record's version or the package's changes, not as time passes: a package whose dist is older than its
 				// package.json (a stale build) would otherwise restart the server once a minute for nothing.
 				const pair = `${seen.record!.version}|${ctx.version}`;
+				// The gap is read at every look with an upgrade due, also one that returns below: one that closed meanwhile starts its 5 minutes anew.
+				const root = rootOfCli(ctx.cli), gap = packageGap(root);
+				gapAt = gap ? (gapAt ?? cfg.now()) : undefined;
 				if (failedUpgrade === pair) return;
 				if (upgradeWaits(ctx.log, ctx.slot.stateDir, trains(ctx), ctx.by)) return; // A3: a train live across a restart cannot land; the upgrade waits, logged once, and a later look asks again.
-				const root = rootOfCli(ctx.cli), gap = packageGap(root);
 				if (gap) {
-					gapAt ??= cfg.now();
-					if (cfg.now() - gapAt >= GAP_TOLD_MS) tellOnce(`gap:${ctx.version}`, `Straw Boss: ${gapText(root, gap)}.`);
+					if (cfg.now() - gapAt! >= GAP_TOLD_MS) tellOnce(`gap:${ctx.version}`, `Straw Boss: ${gapText(root, gap)}.`);
 					return;
 				}
-				gapAt = undefined;
 				upgradePair = pair;
 				const before = seen.record!.version, done = await restart(ctx, { reason: "upgrade", upgrade: true, lockWaitMs: 0 }); if (stopped) return;
 				// An upgrade that starts a server no newer than the one it replaced would be asked for again at every look.

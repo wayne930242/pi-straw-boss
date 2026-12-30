@@ -243,6 +243,70 @@ test("sbr-NEW-4: a failed upgrade is not asked for again while the record's vers
 	}
 });
 
+/** An installed package of 0.44.0 that an npm install has half replaced (`whole(false)`). */
+function installedPackage() {
+	const root = join(sw.root, "node_modules", "pi-straw-boss");
+	const whole = (yes: boolean, version = "0.44.0") => {
+		rmSync(root, { recursive: true, force: true });
+		mkdirSync(join(root, "prompts"), { recursive: true });
+		writeFileSync(join(root, "package.json"), JSON.stringify({ name: "pi-straw-boss", version }));
+		if (!yes) return;
+		mkdirSync(join(root, "dist/server"), { recursive: true });
+		mkdirSync(join(root, "dist/gui"), { recursive: true });
+		mkdirSync(join(root, "src"), { recursive: true });
+		for (const f of ["dist/server/main.mjs", "dist/server/cli.mjs", "dist/gui/index.html", "src/index.ts"]) writeFileSync(join(root, f), "");
+	};
+	return { root, whole, deps: { root, cli: join(root, "dist/server/cli.mjs") } };
+}
+async function upgrading() {
+	const s = await sw.start({ version: "0.43.0" });
+	await s.handle.ready;
+	const pkg = installedPackage(), clock = { now: Date.now() };
+	pkg.whole(false);
+	const a = world.agent({
+		id: "a1", pane: "wA:p1", tab: "wA:t1", ui: true, env: { HOME: sw.env.HOME! },
+		deps: { stateDir: sw.stateDir, version: "0.44.0", adoptMs: 30, now: () => clock.now, server: sw.server(reaching("0.44.0"), pkg.deps) },
+	});
+	await a.start();
+	await sleep(200);
+	return { pkg, clock, told: () => a.notices.filter((n) => /not whole on disk/.test(n.text)).length };
+}
+
+test("a package that is not whole is told after 5 minutes of the same gap, once", async () => {
+	const { clock, told } = await upgrading();
+	clock.now += 4 * 60_000;
+	await sleep(200);
+	assert.equal(told(), 0);
+	clock.now += 61_000;
+	await until(() => told() === 1, "the notice");
+	await sleep(150);
+	assert.equal(told(), 1);
+	assert.equal(sw.spawned.length, 0, "nothing was restarted");
+});
+
+test("a look with no upgrade due forgets the gap", async () => {
+	const { pkg, clock, told } = await upgrading();
+	pkg.whole(false, "0.43.0");
+	await sleep(200);
+	clock.now += 10 * 60_000;
+	pkg.whole(false);
+	await sleep(200);
+	assert.equal(told(), 0);
+});
+
+test("a look with no gap forgets it, also while a train holds the upgrade back", async () => {
+	const { pkg, clock, told } = await upgrading();
+	const gone = runningTrain();
+	pkg.whole(true);
+	await sleep(200);
+	clock.now += 10 * 60_000;
+	pkg.whole(false);
+	await sleep(50);
+	gone();
+	await sleep(200);
+	assert.equal(told(), 0);
+});
+
 // --- /boss server ---
 
 test("/boss server shows the state of a live server in one line", async () => {
