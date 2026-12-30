@@ -143,7 +143,7 @@ export function createRulesPage(d: RulesPageDeps) {
 					const base = { at: now, id: r.id, kind: r.kind }, ban = r.effect === "stop" ? { acts: r.acts ?? [], scope: r.scope } : {};
 					for (const x of known(f)) if (x.replacedBy === r.id) { if (x.changed?.words === r.quote) delete x.changed.words; if (x.ended?.said) (x.ended.said.quote = ""), delete x.ended.said.about; }
 					f.gone = [...(f.gone ?? []).filter((g) => now - g.at < 48 * 3_600_000), { ...base, ...ban, until: endSaid(r, now)?.at ?? now, ...(r.said.row ? { row: r.said.row } : {}) },
-						...(r.opened ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: r.scope })), ...(r.edited ?? []).map((x) => ({ ...base, ...ban, until: x.at, scope: x.scope }))];
+						...(r.opened ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope ?? r.scope })), ...(r.edited ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope }))];
 					f.rules.splice(f.rules.indexOf(r), 1);
 					return { over: r.id };
 				}
@@ -151,7 +151,11 @@ export function createRulesPage(d: RulesPageDeps) {
 					const over: Partial<Rule> = { ...(q.means !== undefined ? { means: meansOf(q.means) } : {}), ...(q.end !== undefined ? { end: endOf(q.end, now, r.end) } : {}) };
 					if (q.scope !== undefined) { const projects = projectsOf(q.scope, f.rules); over.scope = projects.length ? { projects } : {}; delete r.mainNames; }
 					const except = q.except !== undefined ? exceptOf(q.except, r.except) : undefined;
-					if (r.effect === "stop" && (over.scope || over.end)) over.edited = [...(r.edited ?? []), { at: now, scope: r.scope }].slice(-10);
+					if (r.effect === "stop" && (over.scope || over.end || except?.some((e) => !r.except?.some((x) => x.text === e.text)))) {
+						const opened = r.opened?.map((x) => ({ scope: r.scope, ...x }));
+						if (opened) over.opened = opened;
+						over.edited = [...(r.edited ?? []), { at: now, acts: [...new Set([...(r.acts ?? []), ...(opened ?? []).flatMap((x) => x.acts)])], scope: r.scope }].slice(-10);
+					}
 					// A use stands on its exception's place in the list, which may have moved or gone.
 					if (except) r.uses = r.uses?.map((u) => { const was = r.except?.[u.exception - 1], at = was ? except.findIndex((e) => e.text === was.text) : -1; return at < 0 ? { ...u, exception: 0, ...(was ? { text: was.text } : {}) } : { ...u, exception: at + 1 }; });
 					if (except) { if (except.length) over.except = except; else delete r.except; }

@@ -30,9 +30,9 @@ export interface Rule {
 	since: number; end: { at?: number };
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
-	opened?: { acts: string[]; at: number }[];
-	/** What it covered until he changed its scope or end on his page: older words of his ban nothing there again. */
-	edited?: { at: number; scope: Scope }[];
+	opened?: { acts: string[]; at: number; /** What the rule covered then, kept once his page changes that. */ scope?: Scope }[];
+	/** What it stopped until he changed its scope or end, or let more through, on his page: older words of his ban nothing there again. */
+	edited?: { at: number; acts: string[]; scope: Scope }[];
 	/** When he last said it again, or kept it on sb's card: older words do not end it. */
 	again?: number;
 	/** The ends he took back since, and when. */

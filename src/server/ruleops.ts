@@ -41,8 +41,8 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 		let file: RulesFile;
 		try { file = parseRules(readFileSync(rulesFile(stateDir), "utf8")); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused(`${rulesFile(stateDir)} cannot be read (${(error as Error).message}): nothing was changed`); file = NO_RULES(); }
-		const before = JSON.stringify(file), was = new Map(file.rules.map((r) => [r.id, JSON.stringify(r.changed)])), out = fn(file);
-		for (const r of file.rules) if (JSON.stringify(r.changed) !== was.get(r.id)) { if (r.changed?.how === "said") r.news = file.rev + 1; else delete r.news; }
+		const before = JSON.stringify(file), told = (r: Rule) => JSON.stringify([r.changed?.at, r.changed?.how, r.changed?.by]), was = new Map(file.rules.map((r) => [r.id, told(r)])), out = fn(file);
+		for (const r of file.rules) if (told(r) !== was.get(r.id)) { if (r.changed?.how === "said") r.news = file.rev + 1; else delete r.news; }
 		if (JSON.stringify(file) !== before) (file.rev++, writeDurableText(rulesFile(stateDir), JSON.stringify(file)));
 		return out;
 	}, 500);
@@ -179,9 +179,9 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		const named = q.replaces === undefined ? undefined : find(f, q.replaces), beside = named?.effect === "stop" ? named : undefined, old = beside ? undefined : named; // a ban ends by his own act alone, never by a record of an agent
 		if (named && !inForce(named, now)) no(`${named.id} is not in force: leave replaces out`);
 		if (old && (row.at <= Math.max(old.said.at, old.again ?? 0, old.past?.at(-1)?.back ?? 0) || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
-		const edited = acts && known(f).find((r) => r.effect === "stop" && r.edited?.some((x) => x.at >= row.at && meets({ acts: r.acts, scope: x.scope }, { acts, scope })));
+		const edited = acts && known(f).find((r) => r.effect === "stop" && r.edited?.some((x) => x.at >= row.at && meets(x, { acts, scope })));
 		if (edited) no(`He changed what ${edited.id} covers on his page after these words. ${ruleLine(edited)} A wider one needs new words of his.`);
-		const over = acts && known(f).find((r) => r.effect === "stop" && (r.opened?.some((x) => x.at >= row.at && meets({ acts: x.acts, scope: r.scope }, { acts, scope })) || (meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))))); // one dialog answers two questions at one moment
+		const over = acts && known(f).find((r) => r.effect === "stop" && (r.opened?.some((x) => x.at >= row.at && meets({ acts: x.acts, scope: x.scope ?? r.scope }, { acts, scope })) || (meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))))); // one dialog answers two questions at one moment
 		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
 		const back = acts && takenBack(rows, row, acts);
 		if (back) no(`He took it back at ${stamp(back.at)}: 「${clean(back.text, 120)}」. A new rule needs new words of his.`);

@@ -163,6 +163,28 @@ test("words from before his edit or restore end nothing and ban nothing he had o
 	await assert.rejects(m.rule(again), /deleted R2/);
 });
 
+test("older words of another main ban again neither an act he had opened nor what an exception of his lets through", async () => {
+	const m = await w.main("main-1"), n = await w.main("main-2", { pane: "wA:p2", tab: "wA:t2" }), project = projectOf(w.r.ttt), old = "先不要開新票也不要開始新工作。";
+	for (const x of [m, n]) await x.a.promote();
+	openPool(w.stateDir, project);
+	await m.says(old);
+	await n.says("這陣子都不要開新票。");
+	await m.rule({ action: "add", quote: old, means: "先不開新票、不開始新工作", acts: ["ticket.create", "work.start"] });
+	later();
+	await m.says("可以開票");
+	await m.rule({ action: "lift", id: "R1" });
+	later();
+	await post("R1/edit", { rev: (await one()).rev, scope: [project] });
+	const again = { action: "add", quote: "這陣子都不要開新票。", means: "不開新票", acts: ["ticket.create"] };
+	await assert.rejects(n.rule(again), /R1/);
+	await post("", { ...NEW, means: "先不開新票", acts: ["ticket.create"] });
+	later();
+	await n.says("真的先不要開新票。");
+	later();
+	await post("R2/edit", { rev: (await one("R2")).rev, except: ["客戶回報"] });
+	await assert.rejects(n.rule({ ...again, quote: "真的先不要開新票。", replaces: "R2" }), /changed what R2 covers/);
+});
+
 test("deleting an old entry leaves newer words of his alone, and takes its own words out of the entry it replaced", async () => {
 	const m = await told();
 	const a = await post("R1/lift", { rev: (await one()).rev });
@@ -179,9 +201,13 @@ test("deleting an old entry leaves newer words of his alone, and takes its own w
 	await m.says(next);
 	await m.rule({ action: "add", quote: next, means: "回覆說白話又短", kind: "preference", replaces: "R3" });
 	const b = await post("R4/lift", { rev: (await one("R4")).rev });
+	await post("seen", { rev: (await read()).rev });
 	await post("R4/delete", { rev: b.body.rule.rev });
+	assert.equal(page.count().unseen, 0, "his own delete is no news");
 	assert.equal(JSON.stringify(w.file()).includes(next), false);
 	assert.equal((await one("R3")).state, "replaced");
+	await post("seen", { rev: (await read()).rev });
+	assert.equal(page.count().unseen, 0);
 });
 
 test("a declared exception he takes out opens nothing more, and the use keeps its words", async () => {
