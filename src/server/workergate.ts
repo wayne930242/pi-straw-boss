@@ -16,16 +16,21 @@ const turnOf = <T>(key: string, f: () => Promise<T>): Promise<T> => {
 	return run;
 };
 
-/** The checks every worker open passes first: the config, the hold, the budget, and the device's room. */
-export function gate(d: WorkerDoor, peer: PeerSender): { config: { models: string[] }; budget: number } {
+/** What the box itself decides, before any tower or workspace is looked for: its workers section, the hold, and the budget. */
+export function boxGate(d: Pick<WorkerDoor, "stateDir" | "now">, peer: Pick<PeerSender, "id">): { config: { models: string[] }; budget: number } {
 	const config = readWorkers(d.stateDir), budget = readBudget(d.stateDir);
 	if (!config) throw new OpenLimitError("this box opens no workers: config.json has no workers section");
 	// A held box opens workers for its holder alone (docs/specs/2026-11-26-device-hold.md, D3): its room is that device's. The opener names a peer `link:<device id>`.
 	const hold = readHold(capDir(join(d.stateDir, "board")), d.now());
 	if (hold && peer.id.replace(/^link:/, "") !== hold.device) throw new OpenLimitError(`held by ${hold.label} (${hold.short}): its capacity is that device's`);
 	if (budget === undefined) throw new OpenLimitError("this box opens no workers: config.json sets no capacity.budget");
-	const full = d.room();
-	if (full) throw new OpenLimitError(full);
 	return { config, budget };
+}
+
+/** The checks every worker open passes first: the box's own, then the device's room. */
+export function gate(d: WorkerDoor, peer: PeerSender): { config: { models: string[] }; budget: number } {
+	const passed = boxGate(d, peer), full = d.room();
+	if (full) throw new OpenLimitError(full);
+	return passed;
 }
 export const turnOfDoor = turnOf;

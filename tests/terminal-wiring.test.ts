@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { HerdrRun } from "../src/herdr.ts";
@@ -138,10 +138,33 @@ test("a pool worker with no tower asks the server terminal for its project works
 	const towers = await start(true);
 	const item = postItem(world.stateDir, { project, task: { subject: "build" }, by: "boss", now: Date.now() });
 	const claim = { key: poolKey(project).key, item, id: item.id, n: 1, file: join(world.root, "claim") };
-	await assert.rejects(towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } }), NoTowerYet);
+	const open = () => towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } });
+	const config = join(world.stateDir, "config.json"), before = existsSync(config) ? JSON.parse(readFileSync(config, "utf8")) : {};
+	await assert.rejects(open(), /config\.json has no workers section/);
+	await new Promise((done) => setTimeout(done, 200));
+	assert.deepEqual(terminal.calls, [], "a box that takes no workers opens no tower for the item");
+	writeFileSync(config, JSON.stringify({ ...before, workers: { models: [] }, capacity: { ...before.capacity, budget: 8 } }));
+	await assert.rejects(open(), NoTowerYet);
 	await until(() => towers.status().some(row => row.label === "project" && row.state === "live"), "pool tower opened");
 	assert.deepEqual(terminal.calls, [["create", project, "project"]]);
 	assert.deepEqual(raw.map(c => c.args), []);
+});
+
+test("a tower made above the project takes its pool worker: the item waits for no second one", async () => {
+	world.unattended = () => true;
+	const towers = await start(true);
+	await towers.ensure({ workspace: "wA", cwd: "/w" });
+	world.herdr.panes.push({ pane_id: "wA:p90", tab_id: "wA:t1", workspace_id: "wA", cwd: project } as (typeof world.herdr.panes)[number]);
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ workers: { models: [] }, capacity: { budget: 8 } }));
+	const item = postItem(world.stateDir, { project, task: { subject: "build" }, by: "boss", now: Date.now() });
+	const claim = { key: poolKey(project).key, item, id: item.id, n: 1, file: join(world.root, "claim") }, calls = terminal.calls.length;
+	// The fixture's project is no git checkout: the door got as far as its worktree, in the project's own folder.
+	await assert.rejects(towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } }), (error: Error) => {
+		assert.ok(!(error instanceof NoTowerYet), error.message);
+		assert.match(error.message, /project/);
+		return true;
+	});
+	assert.equal(terminal.calls.length, calls);
 });
 
 test("the server's link holder opens an unattended project through the selected terminal", async () => {
