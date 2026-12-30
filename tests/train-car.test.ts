@@ -312,6 +312,23 @@ test("#14: a dropped car that is sent again rides another train in a new life; t
 	assert.deepEqual(states(w), [["received", "dropped"], ["received", "landed"]]);
 });
 
+test("#199: a train code that never opened is not burnt: a car returned from its queue and sent again is received for it", async () => {
+	const w = world(), ctx = integratorCtx(forwardEntry(COORD));
+	w.forwarded();
+	await trainCar(integratorDeps(w), received, ctx);
+	await trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "wait for the review", project: "acme" }, ctx);
+	w.tick(LATER);
+	w.forwarded();
+	await trainCar(integratorDeps(w), received, ctx);
+	assert.deepEqual(states(w), [["received"], ["received", "returned"]]);
+	// Once it opened, a car that left it rides another.
+	await trainCar(integratorDeps(w), { car: "T-15", state: "returned", reason: "again", project: "acme" }, ctx);
+	w.opens.set(`acme/${CODE}`, { main: TRAIN, sender: INTEG });
+	w.tick(LATER);
+	w.forwarded();
+	await refused(trainCar(integratorDeps(w), received, ctx), `sb: car T-15 rode train ${CODE} in an earlier life and left it`);
+});
+
 test("#15: a car the book holds as landed is not received again when its slip comes back: the refusal is the word the integrator returns it with, and the coordinator is told that", async () => {
 	const { w, deps, ctx } = await ridden();
 	const { pushed } = repo(w);

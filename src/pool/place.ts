@@ -67,14 +67,14 @@ export async function placeItem(d: PlaceDeps, key: string, id: string, target: P
 	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, allow, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}) });
 }
 /** The server's look (§7): each `auto` item nobody here took in 5 minutes goes to the first box with room. Returns how many went. */
-export async function autoLook(d: PlaceDeps, round = poolRound(d.stateDir)): Promise<number> {
+export async function autoLook(d: PlaceDeps, round = poolRound(d.stateDir), held?: (it: Item) => boolean): Promise<number> {
 	const now = d.now(), self = d.self();
 	if (!self || !d.attended()) return 0;
 	let n = 0;
 	for await (const { key, items: pool, links: resolve } of round.projects()) {
 		const links = resolve();
 		for (const it of pool) {
-			if (!autoDue(it, pool, now, links)) continue;
+			if (held?.(it) || !autoDue(it, pool, now, links)) continue;
 			const to = pickAuto(it, d.targets(), self, now);
 			if (!to) continue;
 			try { await placeItem(d, key, it.id, to); n++; d.log("pool-auto", { item: it.id, to: to.short }); } catch (error) { d.log("pool-auto-failed", { item: it.id, text: (error as Error).message.slice(0, 200) }); }

@@ -65,7 +65,8 @@ const short = (text: string, n = 160) => text.replace(/[\u0000-\u001f\u007f-\u00
  * The stem of the message ids of one state's notice: the car and the moment the state was set. The broker keeps the ids a sender used for an hour and does not deliver one again, so a state of a car's later life (#14), or one set again after a
  * restart, needs ids the earlier one did not use; the time the state was set tells them apart.
  */
-const idStem = (item: { project: string; file: { app: string; car: { head: string } }; entry: { state: string; at: string } }) => `car-${createHash("sha256").update(`${item.project}/${item.file.app}/${item.file.car.head}/${item.entry.at}`).digest("hex").slice(0, 12)}-${item.entry.state}`;
+/** The message id of what sb says of one state of one car starts with this, the same at every try. */
+export const idStem = (item: { project: string; file: { app: string; car: { head: string } }; entry: { state: string; at: string } }) => `car-${createHash("sha256").update(`${item.project}/${item.file.app}/${item.file.car.head}/${item.entry.at}`).digest("hex").slice(0, 12)}-${item.entry.state}`;
 
 export class CarNotices {
 	private busy = false;

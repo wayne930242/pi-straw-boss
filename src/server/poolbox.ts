@@ -28,6 +28,7 @@ export interface PoolBoxDeps {
 	tellEnded?:GiveDeps['tell'];
 	stateDir: string; now(): number; log: Log;
 	checkReceived?: typeof receivedRefusal;
+	/** While the saved car book cannot be read, no give ends by what its main or its cars look like (gives.ts). */ unread?(): boolean;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
 	/** Opens the worker main for the claim (towers.ts `poolWorker`); throws NoTowerYet when no tower of the project runs here. */ open(o: PoolWorkerOpen): Promise<{ main: string }>;
 }
@@ -98,8 +99,9 @@ export function createPoolBox(d: PoolBoxDeps) {
 	return {
 		confirmed: (it: Item) => confirmed(it).catch((error: Error) => d.log("pool-error", { item: it.id, text: error.message.slice(0, 200) })),
 		/** The minute (poolwatch.ts): what ended here goes home once; a worker item that waits for a tower is tried again. */
-		async tick(round = poolRound(d.stateDir)): Promise<void> {
+		async tick(round = poolRound(d.stateDir), held?: (it: Item) => boolean): Promise<void> {
 			for await (const { key, items } of round.projects()) for (const it of items) {
+				if (held?.(it)) continue;
 				if ((it.state === 'dropped'||it.state==='done') && it.from?.give && it.from.ending&&(it.from.reported===undefined||it.from.recipient&&!it.from.notified))await giveTick(d,it,sendHome).catch((e:Error)=>d.log('give-retry',{item:it.id,text:e.message}));
 				else if (it.state === "dropped" || it.state === "done") await report(key, it);
 				else if (it.from && it.from.confirmed === undefined && it.state === "open") await reack(it);

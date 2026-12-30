@@ -195,3 +195,24 @@ test("offerDispatch posts once per event, refuses a second offer in the round, a
 	assert.equal(w.item(made.id).dispatch.offers.filter((o) => o.outcome !== "failed").length, 1);
 	await assert.rejects(offerDispatch(host, made, { id: "m2", name: "x" }, { by: "run", place: w.r.sb }), /offered to m1 until/);
 });
+
+test("R3-F001: while the car book cannot be read, an offer to a new item times out as ever; one of an item claimed before that was not sent yet waits, is told to no tower as unanswered, and goes once the book reads", async () => {
+	const w = world(), fresh = w.post({ to: "m1", event: "fresh" }), before = w.post({ to: "other", event: "before" });
+	let unread = true;
+	w.deps.unread = () => unread;
+	const got = claimItem(w.dir, w.key, before.id, { by: "other", now: w.now() });
+	assert.ok(!("refusal" in got), JSON.stringify(got));
+	returnItem(w.dir, w.key, before.id, { n: got.n, now: w.now(), why: "not now" });
+	const offers: string[] = [];
+	w.deps.offer = async (to, _text, item) => (offers.push(`${to} ${item}`), true);
+	updateItem(w.dir, w.key, before.id, undefined, (x) => ((y) => ({ ...y, dispatch: { ...y.dispatch, offers: y.dispatch.offers.map((o) => ({ ...o, queued: true as const })) } }))(withOffer(x as Dispatched, { to: "m1", at: w.now(), by: "sb", dlv: "fedcba9876543210", tower: "sb-tower-wa" })));
+	const watch = await w.tick();
+	w.step(16 * MIN);
+	await w.tick(watch);
+	assert.equal(w.item(fresh.id).dispatch.offers[0]!.outcome, "timeout");
+	assert.deepEqual([offers, w.item(before.id).dispatch.offers.at(-1)!.outcome], [[], undefined]);
+	assert.ok(!w.towers.some((t) => t.text.includes(before.id)));
+	unread = false;
+	await w.tick(watch);
+	assert.deepEqual(offers, [`m1 ${before.id}`]);
+});

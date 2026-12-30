@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { createReturnWatch, type ReturnWatch } from "./carwait.ts";
@@ -31,6 +32,14 @@ const inflightOf = (held: Map<string, string>): Map<string, Promise<string>> => 
 	if (!m) all.set(held, (m = new Map()));
 	return m;
 };
+/** The value this process sends with each try to register, per secret store and session: made once, kept as the secrets are (also over a /reload), so a try whose answer was lost can be told from a request of anybody else (carregistration.ts). */
+const REQUESTS = Symbol.for("pi-straw-boss.cars.requests");
+const requestOf = (held: Map<string, string>, key: string): string => {
+	const all = ((globalThis as { [REQUESTS]?: WeakMap<Map<string, string>, Map<string, string>> })[REQUESTS] ??= new WeakMap());
+	const mine = all.get(held) ?? new Map<string, string>(), value = mine.get(key) ?? randomBytes(32).toString("hex");
+	all.set(held, mine.set(key, value));
+	return value;
+};
 
 export { callServer, type ServerCall };
 
@@ -56,7 +65,8 @@ export function createCarClient(d: CarClientDeps) {
 	const inflight = inflightOf(held);
 	/** Drops the secret only while the store still holds the one the server refused: a late refusal of an old secret never erases a newer one (ward-review F011). */
 	const drop = (refused: string) => void (held.get(keyOf()) === refused && held.delete(keyOf()));
-	const failure = (reply: Reply | undefined, what: string) => new Error(reply ? String(reply.error ?? `${what} was refused`) : "sb: the sb server did not answer (is it running?)");
+	/** `refused`: the server answered and said no, so the same call later is refused too unless something changes; without it nobody answered. */
+	const failure = (reply: Reply | undefined, what: string) => Object.assign(new Error(reply ? String(reply.error ?? `${what} was refused`) : "sb: the sb server did not answer (is it running?)"), { refused: reply !== undefined });
 	async function ensure(): Promise<string> {
 		const key = keyOf(), kept = held.get(key);
 		if (kept) return kept;
@@ -66,7 +76,7 @@ export function createCarClient(d: CarClientDeps) {
 			const session = d.session(), pane = d.pane();
 			if (!session || !pane) throw new Error("sb: this session has not joined the net yet; try again in a moment");
 			const started = d.started?.(pid) ?? startOf(pid), birth = birthsFor({ startOf: d.started, birthOf: d.birth })(pid);
-			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), pane });
+			const reply = await d.call({ cmd: "cars-register", session, pid, ...(started ? { started } : {}), ...(birth ? { birth } : {}), pane, request: requestOf(held, key) });
 			if (!reply?.ok || typeof reply.secret !== "string") throw failure(reply, "registering");
 			held.set(key, reply.secret);
 			return reply.secret;
@@ -234,9 +244,9 @@ export async function trainCar(deps: CarToolDeps, params: CarParams, ctx: CarCtx
 /** `train_car state=restart` (todo #189): the resend list as the server gave it to this session, a list to act on and never a fact. */
 function restartList(section: RestartSection | undefined): { text: string; details: unknown } {
 	if (!section || section.expired) return { text: section ? `${section.note} Ask the tower for anything still open.` : "No car slip the sb server held before its restart names this session.", details: { restart: section ?? [] } };
-	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})`);
+	const lines = section.entries.map((e, i) => `${i + 1}. ${e.app} | tickets: ${e.tickets.join(", ")} | head ${e.head} | coordinator ${e.coordinator} | integrator ${e.integrator} (${e.state} ${e.at})${e.held ? ` | not taken back yet: ${e.held}` : ""}`);
 	const head = `${section.entries.length + (section.omitted ?? 0)} car slips the sb server held before its restart name you, oldest first. ${section.note}`;
-	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order; nothing in this list is a fact."].join("\n"), details: { restart: section } };
+	return { text: [head, ...lines, ...(section.omitted ? [`(+${section.omitted} more)`] : []), "If you are their coordinator, send each slip you coordinate to the tower again in this order, but not one sb takes back itself; nothing in this list is a fact."].join("\n"), details: { restart: section } };
 }
 
 /** The notice line when the server's answer carries none: what the coordinator is sent, from the fields given. */

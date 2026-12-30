@@ -63,7 +63,7 @@ export function createTowerIdentity(core: TowersCore) {
 		return {
 			door: { reach: l.reach!, identity: l.record.id, ...(l.open ? { openIntegrator: l.open } : {}), openedFor: (session) => openedFor(slot, ws, session, now()), openedAnywhere: openedAnywhere(l) },
 			noteForward: (f) => core.o.cars?.noteForward(f),
-			integrationOff: () => integrationOff(core.o.env, slot.stateDir),
+			integrationOff: () => integrationOff(core.o.env, slot.stateDir), stateDir: slot.stateDir,
 			checkout: async () => (await workspaces(run)).find((w) => w.workspace_id === ws)?.worktree?.checkout_path ?? l.record.cwd,
 			read: () => l.reach!.read(),
 		};

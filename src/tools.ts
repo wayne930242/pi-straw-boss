@@ -37,6 +37,7 @@ import { ticketHandoff } from "./teamwork.ts";
 import { integrationOff } from "./trainswitch.ts";
 import { isRoleLabel, trainLabel } from "./trainrole.ts";
 import { slipsOf } from "./sliptodo.ts";
+import { unsendable } from "./sliphome.ts";
 import { trustDir } from "./trust/files.ts";
 import { slotOf } from "./server/record.ts";
 import { noteLedger } from "./server/ledger.ts";
@@ -115,7 +116,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 	/** A handover of this main under way (RVR-F006): set before the successor's tab is made, so a second call in parallel is refused before either await. */
 	return {
 		addNetTools() {
-			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk, towerCall ? undefined : slipsOf({ rides, todos: () => capTasksOf(snapshotOfBranch(s.branch())), me }));
+			const withTodos = slipsOf({ rides, todos: () => capTasksOf(snapshotOfBranch(s.branch())), me });
+			callTowerTool(tool, Boolean(towerCall || role() === "tower"), callTower, link, bossAsk, towerCall ? undefined : async (message, workspace) => {
+				// Another workspace's tower, a teammate's turn and a computer with integration off have rules of their own, which the server says.
+				const why = workspace !== undefined || s.remoteOrigin || integrationOff(cfg.env, guiDir) ? undefined : await unsendable(message, { net: read, workspace: s.at?.workspaceId, stateDir: guiDir });
+				if (why) throw new Error(`sb: the car slip was not sent: ${why}.`);
+				return withTodos(message);
+			});
 			// Mains read their workspace's waits; a remote turn stays in its senders' scope. `towers` and review threads describe this device only.
 			tool("board_read", "Mains, pool, waits. Query by name/topic/ticket/repo; detail by name/session/handle. Ticket alone: owners. Remote: peer reports, never the boss's instruction. Chatters see towers only.",
 				Type.Object({

@@ -446,6 +446,11 @@ test("P4: a crashed train comes back as the same train: its tab is labelled with
 	crashed(w, { id: "e7e7e7e7-0000-4000-8000-000000000003", name: "train 1123c", record: { role: "train", train: liveWriter } });
 	board(liveWriter.code, "e7e7e7e7-0000-4000-8000-000000000003", process.pid);
 	await refused("e7e7e7e7-0000-4000-8000-000000000003", /the writer of train 1123c's board \(pid \d+\) is still running/);
+	const reused = { project: "acme", code: "2026-11-23-e" };
+	crashed(w, { id: "e7e7e7e7-0000-4000-8000-000000000005", name: "train 1123e", record: { role: "train", train: reused } });
+	board(reused.code, "e7e7e7e7-0000-4000-8000-000000000005", process.pid, { writer: { session: "e7e7e7e7-0000-4000-8000-000000000005", pid: process.pid, started: "2026-11-01T00:00:00.000Z" } });
+	livePane("wA:p81", "wA:t81", { sb_train: "acme/2026-11-23-e" });
+	await refused("e7e7e7e7-0000-4000-8000-000000000005", /a live pane carries train 1123e/); // past the writer's check: its pid is another process's now
 	crashed(w, { id: "e7e7e7e7-0000-4000-8000-000000000004", name: "train 1123d", record: { role: "train", train: carried } });
 	board(carried.code, "e7e7e7e7-0000-4000-8000-000000000004", 999_999);
 	livePane("wA:p80", "wA:t80", { sb_train: "acme/2026-11-23-d" });

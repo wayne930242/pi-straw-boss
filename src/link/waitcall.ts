@@ -53,7 +53,7 @@ export const callTowerParameters = (towerCall: boolean) => {
 		boss: bossParameter(),
 	});
 };
-/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts). */
+/** `bossAsk` (bossask.ts) draws a `boss` question in a local main's pane; without it (a tower run) the question goes to the tower in the message. `slips` names the todo each car slip of a message carries (sliptodo.ts), and refuses a slip that would go nowhere (sliphome.ts). */
 export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["callTower"], link: Pick<Link, "waitOp"> & Partial<Pick<Link, 'remoteScope' | 'reportTo'>>, bossAsk?: BossAsk, slips?: SlipTodos): void {
 	tool("call_tower", CALL_TOWER_DESCRIPTION, callTowerParameters(towerCall),
 		async ({ waitsOn, linkWait, standing, boss, why, message: body, ...rest }, signal, ctx, id) => {
@@ -94,7 +94,7 @@ export function callTowerTool(tool: Tool, towerCall: boolean, callTower: Reach["
 }
 
 // The modes of a call: one function each, after the check that at most one of waitsOn, linkWait, standing, and boss is given.
-type SlipTodos = (message: string) => Promise<{ message: string; note?: string }>;
+type SlipTodos = (message: string, workspace?: string) => Promise<{ message: string; note?: string }>;
 interface Modes { callTower: Reach["callTower"]; link: Pick<Link, "waitOp">; bossAsk?: BossAsk; slips?: SlipTodos }
 interface Call { message: string; why?: "milestone" | "shared" | "blocked" | "route"; workspace?: string; reply?: boolean; route?: string }
 interface WaitsOn { device: string; owner?: string; what?: string; cancel?: boolean; wait?: string }
@@ -107,7 +107,7 @@ async function routeMode({ callTower }: Modes, { message, why, workspace, reply,
 
 /** A call with none of them: to the tower, with the note its moment needs. */
 async function plainMode({ callTower, slips }: Modes, { message, why, workspace, reply }: Call) {
-	const slip = why === "shared" && carriesSlip(message) ? await slips?.(message) : undefined, sent = withMoment(await callTower(slip?.message ?? message, workspace, reply ?? true, why), message, why);
+	const slip = why === "shared" && carriesSlip(message) ? await slips?.(message, workspace) : undefined, sent = withMoment(await callTower(slip?.message ?? message, workspace, reply ?? true, why), message, why);
 	return slip?.note ? { ...sent, text: `${sent.text} ${slip.note}` } : sent;
 }
 

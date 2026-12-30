@@ -92,6 +92,8 @@ export interface CarFile {
 	then?: string[];
 	/** When the slip was sent (its forward): a returned todo goes again only with a car sent since. */
 	sent?: string;
+	/** Its end is the sb server's own, set when a restart could not take the car back: nobody turned the car down, so its integrator may receive it again without a new slip. Only the server writes it. */
+	sbReturned?: true;
 	states: StateEntry[];
 }
 
@@ -103,13 +105,13 @@ export function emptyCar(car: { project: string; app: string; tickets: string[];
 }
 
 /** What sb 0.186.0 does not know of a car file: it refuses a file that has one of these, and so lost the car after a rollback. They are kept beside the file wherever that version reads one (the saved copy, carkeep.ts) and left out of the journal. */
-const LATER = ["todo", "then", "handoff", "sent", "bumped", "priorTrains"] as const;
+const LATER = ["todo", "then", "handoff", "sent", "bumped", "priorTrains", "sbReturned"] as const;
 export type LaterFields = Partial<Pick<CarFile, (typeof LATER)[number]>> & { /** The targets of the landing (`landed.verified`). */ verified?: unknown; notDeployed?: unknown };
 /** A car file as 0.186.0 reads it, and what it does not know of it. */
 export function plainCar(file: CarFile): { file: CarFile; later?: LaterFields } {
-	const { todo, then, handoff, sent, bumped, priorTrains, ...plain } = file, end = endOf(file);
+	const { todo, then, handoff, sent, bumped, priorTrains, sbReturned, ...plain } = file, end = endOf(file);
 	const verified = end?.verified, notDeployed = end?.notDeployed;
-	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, priorTrains, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
+	const later = Object.fromEntries(Object.entries({ todo, then, handoff, sent, bumped, priorTrains, sbReturned, verified, notDeployed }).filter(([, v]) => v !== undefined)) as LaterFields;
 	return { file: verified === undefined && notDeployed === undefined ? plain : { ...plain, states: plain.states.map(({ verified: _v, notDeployed: _n, ...s }) => s as StateEntry) }, ...(Object.keys(later).length ? { later } : {}) };
 }
 /** A car file with what was kept beside it, unchecked: `validateCarFile` reads the whole. */
@@ -162,6 +164,7 @@ export function validateCarFile(value: unknown): string[] {
 	if (value.then !== undefined && !(Array.isArray(value.then) && value.then.length <= MAX_THEN && value.then.every((s) => text(s, MAX_THEN_CHARS)))) out.push(`sb: car.then must be a list of at most ${MAX_THEN} steps`);
 	if (value.handoff !== undefined && !text(value.handoff, 4096)) out.push('sb: car.handoff must name a saved file or none');
 	if (value.sent !== undefined && !isoTime(value.sent)) out.push("sb: car.sent must be an ISO time with its zone");
+	if (value.sbReturned !== undefined && value.sbReturned !== true) out.push("sb: car.sbReturned must be true");
 	if (value.v !== 1) out.push("sb: car.v must be 1");
 	for (const key of ["project", "app"]) if (!(typeof value[key] === "string" && isName(value[key]))) out.push(`sb: car.${key} must be a path-safe name`);
 	const car = isObject(value.car) ? value.car : undefined;
@@ -230,10 +233,10 @@ export interface Attempt { at: string; outcome: Outcome; answer?: string }
 export interface StateNotice { id?: string; attempts: Attempt[]; deliveredAt?: string; escalatedAt?: string; /** Settled for a coordinator that wrapped (landed milestone or rework sent to the tower). */ recordedAt?: string; /** Its sender was away and nobody else had to hear it; a sender that comes back still does. */ waivedAt?: string; tower?: Attempt[] }
 /** `<car file>.notice.json`: per state, what the server sent and what the broker answered (the server is its one writer). */
 export interface NoticeRecord { v: 1; states: Partial<Record<CarState, StateNotice>>; /** Where the sender's todo stands. */ todo?: CarTodo }
-/** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing, `nobody`: a tower knows that there is none (server/landingword.ts); `left`: the first start that did not take the car back, from which its day counts; `unclaimed`: a tower knows that nobody took the car back after a start (server/carnotices.ts). */
+/** What the session that holds the car's todo has made of each state (server/cartodos.ts): the todo it found when the slip named none (`none` when it found none), the session it is with now when it moved, and each move that is done; `releaser`: the project's releaser has the landing, `nobody`: a tower knows that there is none (server/landingword.ts); `left`: the first start that did not take the car back, from which its day counts; `unclaimed`: a tower knows that nobody took the car back after a start (server/carnotices.ts); `heldSender`, `heldIntegrator`: each was told that a start holds the car, `how` ending with the advice it got (server/carrehydrate.ts); `doubt`: why sb leaves a held car to its integrator, which outlives the other head's stay in the book. */
 export interface Acceptance { item: string; closed?: true; state: 'waiting' | 'checking' | 'accepted' | 'failed'; since: number; by?: string; late?: true }
 export const receiptId = (file: CarFile) => `${file.project}/${file.app}/${file.car.head}@${file.states[0]?.at}`;
-export interface CarTodo { acceptance?: Acceptance; uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "placed" | "noLead" | "late" | "rework" | "released" | "releaser" | "nobody" | "left" | "unclaimed", { at: string; how: string; id?: number }>> }
+export interface CarTodo { acceptance?: Acceptance; uid?: string; holder?: string; /** The todo's own words, when the slip said nothing of it. */ text?: string; /** When the sender named another todo for a car that rode already, and the todos it went with until then, each to be given back. */ since?: string; was?: { uid: string; at: string; holder: string }[]; done: Partial<Record<CarState | "then" | "placed" | "noLead" | "late" | "rework" | "released" | "releaser" | "nobody" | "left" | "unclaimed" | "heldSender" | "heldIntegrator" | "doubt", { at: string; how: string; id?: number }>> }
 const MAX_ATTEMPTS = 64, MAX_ANSWER = 600;
 function attemptRefusals(value: unknown, path: string): string[] {
 	if (!isObject(value)) return [`${path} must be an object`];
@@ -332,13 +335,13 @@ export interface CarView {
 	unconfirmed?: "restart";
 	/** Only for a notice check, never a state or a right to set one. */
 	terminalNotice?: { state: TerminalState; at: string; settled: boolean };
-	/** A rechecked slip, only for the successor who holds this live receipt. */
+	/** A rechecked slip, only for the successor who holds this live receipt, or for who may receive again a car sb itself returned. */
 	inherited?: Forward;
 }
 /** The word for a car the server shows only as unconfirmed history: a wait, never a missing or a passing state (todo #189, F004). */
 export const unconfirmedWord = (ticket: string) => `sb: car ${ticket} is unconfirmed (restart): the sb server restarted and holds its states as history only, until its coordinator sends the slip to the tower again (train_car state=restart lists the slips held) and the integrator sets the car from the tower's new forward; wait for that`;
 /** A car slip the sb server held before its restart, from its saved copy (todo #189): a line of a resend list, never a fact. `coordinator` is the forward's sender, `integrator` the session it went to, `at` since when it was held. */
-export interface RestartEntry { app: string; tickets: string[]; head: string; coordinator: string; integrator: string; at: string; state: "received" | "forwarded"; project?: string }
+export interface RestartEntry { app: string; tickets: string[]; head: string; coordinator: string; integrator: string; at: string; state: "received" | "forwarded"; project?: string; /** Why sb has not taken this received car back yet. */ held?: string }
 /** The `restart` section of `cars-read`: the entries that name the reader, oldest first, and how many more there are; or, a day after the start, when the list expired and no entry. */
 export interface RestartSection { note: string; entries: RestartEntry[]; omitted?: number; expired?: string }
 
@@ -385,7 +388,7 @@ export function forwardsOf(entries: readonly unknown[], fields: (text: string) =
 		if (sender === undefined || f.id !== sender) continue;
 		out.push({ fwd: f.fwd, from: f["fwd-from"], sender, role: f.role, text });
 	}
-	return out.concat(views.flatMap(v => v.inherited && !v.unconfirmed && !endOf(v.file) ? [v.inherited] : []));
+	return out.concat(views.flatMap(v => v.inherited && (v.file.sbReturned || !endOf(v.file)) ? [v.inherited] : []));
 }
 
 /** The forwards whose slip carries this head as a `head:` field. */

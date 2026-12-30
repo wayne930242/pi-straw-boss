@@ -8,7 +8,7 @@ import { iso } from "./phrase.ts";
 //   - The public history stays unconfirmed and cuts dropped and landed. A private delivery copy keeps the original words and attempts for the sender only.
 //   - A saved forward comes back as slips held (one slip to one integrator each, at most `MAX_HELD_ROWS`), never as a forward: the book holds no forward the tower did not make in this server's life.
 //   - The cars held (received and not ended) and the slips held (forwarded to an integrator that set no state of them) are the resend list (`restartEntries`). Only a session a line names reads it, in the `restart` section of `cars-read`: the
-//     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, and the integrator. The coordinator's resend and the tower's forward set everything again.
+//     coordinator, which for a slip is the forward's sender (the stamp's fwd-from), never the slip's own field, the integrator, and the project's live integrator who took over from him. The coordinator's resend and the tower's forward set everything again.
 //   - Train opens are not kept here: a train is the book's again only when the tower opens it again (a repeated open, or the opener's take-back of the live train on the same manifest). `landed` is checked only against a remote read before the train existed (F006):
 //     the one an open in this server's life read, or, for a train `train end` ended, the one its open's row in the tower's opener ledger keeps (trainrestart-F002), never what the checkout names after the open.
 // Only live records are saved: a forward for the 24 hours it counts, a received car until it ends, ended cars for three days and other history for a week at most. The newest that fit under the byte cap of the copy are kept (F005).
@@ -47,6 +47,9 @@ export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unc
 	if (isCode(received)) prior.delete(received);
 	if (prior.size) file.priorTrains = [...prior];
 	else delete file.priorTrains;
+	// The same ride: a head sent again for it is no later one than the heads sent since.
+	const sent = u.file.sent ?? u.file.states[0]?.at;
+	if (sent && file.sent && Date.parse(sent) < Date.parse(file.sent)) file.sent = sent;
 	if (next.notice?.todo) return;
 	if (!file.then && u.file.then) file.then = u.file.then;
 	if (!file.handoff && u.file.handoff) file.handoff = u.file.handoff;
@@ -265,12 +268,13 @@ export function restoredOf(saved: unknown, now: number): Restored | { refused: s
  * The resend list (see the header), oldest first: each car taken back that had not ended, and each slip held, unless it aged out by `now` or `reached` (`routeOf`) shows a forward of this server's life or a car of the book took its place. A car's
  * coordinator is the one its file names (the forward's sender, written when the integrator received it); a slip's is the forward's sender.
  */
-export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>, now: number): RestartEntry[] {
+export function restartEntries(unconfirmed: Iterable<Unconfirmed>, held: readonly SavedForward[], reached: ReadonlySet<string>, now: number, heldWhy?: (u: Unconfirmed) => string | undefined): RestartEntry[] {
 	const out: RestartEntry[] = [];
 	for (const u of unconfirmed) {
 		const first = u.file.states[0];
 		if (!first || u.endedAt || endOf(u.file) || !liveLife(u, now) || reached.has(routeOf(u.file.app, u.file.car.head, first.by.session))) continue;
-		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project });
+		const why = heldWhy?.(u);
+		out.push({ app: u.file.app, tickets: [...u.file.car.tickets], head: u.file.car.head, coordinator: u.file.coordinator, integrator: first.by.session, at: first.at, state: "received", project: u.project, ...(why ? { held: why } : {}) });
 	}
 	for (const f of held) {
 		const slip = f.slips[0], to = f.to[0];

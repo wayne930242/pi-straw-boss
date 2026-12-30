@@ -4,8 +4,8 @@ import { carStore } from "./carstore.ts";
 
 /** An offline prune preview uses the same unconfirmed cars a server would restore. A bad copy proves no absence. */
 function savedLives(dir: string, now: number) {
-	const { book, refused } = carStore(dir).load();
-	if (refused) throw new Error(refused);
+	const { book, refused, unread } = carStore(dir).load(), why = refused ?? unread;
+	if (why) throw new Error(why);
 	if (!book) return [];
 	const restored = restoredOf(book, now);
 	if ("refused" in restored) throw new Error(restored.refused);

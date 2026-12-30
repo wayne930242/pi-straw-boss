@@ -70,7 +70,7 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 	if (!cars) return Promise.resolve({ ok: false, error: "the server is still starting" });
 	switch (request.cmd) {
 		case "cars-register":
-			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane }).then((r) => ({ ok: true, ...r }), reply);
+			return cars.book.register({ session: request.session, pid: request.pid, started: request.started, birth: request.birth, pane: request.pane, request: request.request }).then((r) => ({ ok: true, ...r }), reply);
 		case "cars-check":
 			return Promise.resolve(cars.book.check(request.secret) ? { ok: true } : { ok: false, error: "sb: this request is not from a registered session" });
 		// Stacked trains §3: the base train's code and a head, with the secret; the server resolves that train's base and remote from its open, never from the caller.
@@ -146,6 +146,8 @@ export interface StartCars extends ProcessSource {
 	/** The merge train is off or the server is leaving: no finished train is moved. */
 	keepTrains?(): boolean;
 	stops: (() => void)[];
+	/** A notice to the head tower, or to any tower when there is none; false when none took it. */
+	tellTower?(text: string, key: string): boolean;
 	/** Replaces the book's seams (tests). */
 	over?: Partial<ConstructorParameters<typeof CarBook>[0]>;
 }
@@ -186,7 +188,7 @@ function knownHostsOfUser(): string {
 export function startCars(o: StartCars): Cars {
 	let notices: CarNotices | undefined, todos: CarTodos | undefined;
 	// The checkout of the session's workspace, as the tower's open reads it (towers.ts): where the check at `received` finds the project's remote and the app's base, and a restart reads the apps.json a held car is checked against.
-	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true, todos: { open: (file) => todos?.open(file) ?? [], openTrain: (project, code) => todos?.openTrain(project, code) ?? [] },
+	const archiver = trainArchiver({ stateDir: o.slot.stateDir, now: o.now, log: o.log, opens: archivedOpens(o.slot), skip: () => o.keepTrains?.() === true || book.unread !== undefined, todos: { open: (file) => todos?.open(file) ?? [], openTrain: (project, code) => todos?.openTrain(project, code) ?? [] },
 		book: { lifeOn: (project, code, app, head) => book.lifeOn(project, code, app, head), viewOf: (project, app, head) => book.viewOf(project, app, head) } });
 	const checkoutOf = async (seen: Look) => (seen.workspace ? (await workspaces(o.run)).find((w) => w.workspace_id === seen.workspace)?.worktree?.checkout_path : undefined) ?? seen.cwd;
 	const book = new CarBook({
@@ -225,7 +227,19 @@ export function startCars(o: StartCars): Cars {
 		const found = sessions && liveIntegrator(await panes(o.run), sessions, project);
 		return found && "session" in found ? found.session.id : undefined;
 	};
-	const back = rehydrator({ book, now: o.now, log: o.log, successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	const say = tellVia(o.client, serverId(o.slot), "car_notice");
+	const back = rehydrator({ book, now: o.now, log: o.log, tell: (to, text, messageId) => say(to, text, undefined, { messageId }), successor, integrator, sessions: async () => (await o.client()?.listSessions())?.map((x) => x.id), checkout: async (id) => ((seen) => (seen ? checkoutOf(seen) : undefined))(await look(o, id)) });
+	// A saved copy this start refused, or cannot read: a tower hears of it once, and once more if what could not be read turns out bad.
+	if (book.lostCopy && o.tellTower) {
+		let said: string | undefined;
+		const telling = setInterval(() => {
+			const lost = book.lostCopy, unread = book.unread !== undefined, key = unread ? "unread" : "refused";
+			if (lost && said !== key && o.tellTower!(lost, `car-book-${key}:${o.startedAt ?? 0}`)) said = key;
+			if (!unread && (!lost || said === key)) clearInterval(telling);
+		}, TICK_MS);
+		telling.unref?.();
+		o.stops.push(() => clearInterval(telling));
+	}
 	const timer = setInterval(() => void back.tick().then((done) => done && clearInterval(timer), (e: Error) => o.log("cars-rehydrate", { error: e.message.slice(0, 200) })), TICK_MS);
 	timer.unref?.();
 	o.stops.push(() => clearInterval(timer));
