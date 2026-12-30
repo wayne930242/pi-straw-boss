@@ -100,7 +100,7 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 					continue;
 				}
 				waiting.delete(u);
-				const found = rule ?? await verdict(d, u, live, session);
+				const found: { why: string; missing?: true } | { session: string } = rule ?? await verdict(d, u, live, session);
 				// A session nobody found says nothing about the car, so it never goes back for that: a return tells its author to rework it.
 				if ("why" in found && found.missing) {
 					if (now - (missed.get(u) ?? (missed.set(u, now), now)) >= MISSING_MS) d.book.holdForResend(u, found.why);
