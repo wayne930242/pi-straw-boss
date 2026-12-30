@@ -25,9 +25,10 @@ import { randomBytes } from "node:crypto";
 export const SAID_MS = 24 * 3_600_000;
 /** A quote this short says nothing without the question it answered. */
 export const SHORT = 12;
-const MEANS_MAX = 80, WORDS_MAX = 600, EXCEPT_MAX = 6, USES = 20;
+export const MEANS_MAX = 80, EXCEPT_MAX = 6;
+const WORDS_MAX = 600, USES = 20;
 const ROLES = ["main", "tower", "member", "train", "child"];
-class Refused extends Error {}
+export class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -40,7 +41,8 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 		let file: RulesFile;
 		try { file = parseRules(readFileSync(rulesFile(stateDir), "utf8")); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused(`${rulesFile(stateDir)} cannot be read (${(error as Error).message}): nothing was changed`); file = NO_RULES(); }
-		const before = JSON.stringify(file), out = fn(file);
+		const before = JSON.stringify(file), was = new Map(file.rules.map((r) => [r.id, JSON.stringify(r.changed)])), out = fn(file);
+		for (const r of file.rules) if (r.changed?.how === "said" && JSON.stringify(r.changed) !== was.get(r.id)) r.news = file.rev + 1;
 		if (JSON.stringify(file) !== before) (file.rev++, writeDurableText(rulesFile(stateDir), JSON.stringify(file)));
 		return out;
 	}, 500);
@@ -113,6 +115,8 @@ function mainsOf(stateDir: string, by: Rule["by"]): Map<string, string | undefin
 	for (const { record } of readRecords(stateDir)) if (record.role === "main" && !out.has(fileId(record.file))) out.set(fileId(record.file), undefined);
 	return out;
 }
+/** The names of the mains by session, for his page. */
+export const nameOfMain = (stateDir: string): ((session: string) => string | undefined) => { let names: Map<string, string | undefined> | undefined; return (session) => (names ??= mainsOf(stateDir, { session: "", name: "" })).get(session); };
 function mainOf(known: ReadonlyMap<string, string | undefined>, asked: string): string {
 	if (known.has(asked)) return asked;
 	const same = [...known].filter(([, name]) => name?.toLowerCase() === asked.toLowerCase());
@@ -147,7 +151,7 @@ type Done = { rule: Rule; /** Noted, and still refused with these words. */ refu
 /** The records this sb understands; the others stay as they are in the file. */
 const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 /** Another stop in force on one of these acts whose scope can meet this one; `after`: recorded since then. */
-const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule, after = 0) => known(f).find((x) => x !== but && x.since >= after && x.effect === "stop" && inForce(x, now) && meets(x, r));
+export const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule, after = 0) => known(f).find((x) => x !== but && x.since >= after && x.effect === "stop" && inForce(x, now) && meets(x, r));
 const meets = (a: Pick<Rule, "acts" | "scope">, b: Pick<Rule, "acts" | "scope">) => Boolean(a.acts?.some((x) => b.acts?.includes(x))) && overlap(a.scope, b.scope);
 /** When he said that a rule ends, and in which row; for one that ran out, when he stated it: words from before that bring no ended ban back. When an agent recorded it says nothing. */
 const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
@@ -170,6 +174,8 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	return changeRules(o.slot.stateDir, (f) => {
 		const same = known(f).find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
 		if (same) return inForce(same, now) ? { rule: same, was: true } : no(`These words made ${same.id}, which ended${same.ended ? ` at ${stamp(same.ended.at)} (${same.ended.why})` : ""}. A new rule needs new words of his.`);
+		const gone = f.gone?.find((g) => (g.row !== undefined && g.row === row.row) || (acts && g.acts && row.at < g.at && meets({ acts: g.acts, scope: g.scope ?? {} }, { acts, scope })));
+		if (gone) no(`He deleted ${gone.id}, which these words had made, at ${stamp(gone.at)}. A new rule needs new words of his.`);
 		const named = q.replaces === undefined ? undefined : find(f, q.replaces), beside = named?.effect === "stop" ? named : undefined, old = beside ? undefined : named; // a ban ends by his own act alone, never by a record of an agent
 		if (named && !inForce(named, now)) no(`${named.id} is not in force: leave replaces out`);
 		if (old && (row.at <= old.said.at || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);

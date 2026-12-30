@@ -39,10 +39,14 @@ export interface Rule {
 	/** The names of `scope.mains`, for him. */
 	mainNames?: string[];
 	replaces?: string; replacedBy?: string;
-	by: { session: string; name: string };
+	/** `him`: he added it on his page or by a command. */
+	by: { session: string; name: string; him?: true };
+	/** The file's rev at which an agent last recorded something about it (server/ruleops.ts `changeRules`): new to him while his page has not seen that rev. */
+	news?: number;
 	uses?: Use[];
 }
-export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[] }
+/** `seen`: the rev his page last showed him. `gone`: what he deleted within two days, without a word of it, so the same old words make no new rule. */
+export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[]; seen?: number; gone?: { at: number; id: string; row?: string; acts?: string[]; scope?: Scope }[] }
 
 export const rulesFile = (stateDir: string) => join(stateDir, "rules.json");
 export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
