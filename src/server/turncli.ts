@@ -42,10 +42,10 @@ const KILLED = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"
 export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number }
 
 const usage = (io: TurnIo, why: string) => (io.err(`${why}\n${TURN_USAGE}`), 2);
-/** The heavy work a program of a turn is, if any; none inside a heavy slot, which it runs on. */
+/** The heavy work a program of a turn is, if any, a local script's included; none inside a heavy slot, which it runs on. */
 function heavyIn(program: readonly string[], io: TurnIo) {
 	if (io.env.SB_HEAVY_HELD) return undefined;
-	try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules, null); } catch { return undefined; }
+	try { return heavyOf(quoted(program), readHeavyConfig(io.stateDir).rules, io.cwd, true); } catch { return undefined; }
 }
 /** The holds that stop the program now, read anew at each call (heavyhold.ts); none where the heavy slots are off. */
 function holdsOn({ program, typed, req }: Asked, io: TurnIo): () => HeavyHold[] {

@@ -117,8 +117,10 @@ test("a local script is read from the folder its command runs in", t => {
 	mkdirSync(here); mkdirSync(tree);
 	writeFileSync(join(tree, "run.sh"), "npm test\n"); writeFileSync(join(tree, "dev.sh"), "echo hi\n"); writeFileSync(join(here, "dev.sh"), "npm test\n");
 	const run = (command: string) => heavyOf(command, {}, here)?.program;
-	for (const command of [`cd ${tree} && bash run.sh`, `cd ../tree; ./run.sh`, `(cd ${tree}; sh run.sh)`, `cd "$X"; bash ${tree}/run.sh`, `cd "$X"; cd ${tree}; sh run.sh`, `(cd ${tree}); bash dev.sh`, `cd ${tree} | cat; bash dev.sh`]) assert.equal(run(command), "npm test", command);
-	for (const command of [`cd ${tree} && bash dev.sh`, `cd "$X" && bash dev.sh`, `cd - && bash dev.sh`, `pushd ${tree}; bash dev.sh`]) assert.equal(run(command), undefined, command);
+	for (const command of [`cd ${tree} && bash run.sh`, `cd ../tree; ./run.sh`, `(cd ${tree}; sh run.sh)`, `cd "$X"; bash ${tree}/run.sh`, `cd "$X"; cd ${tree}; sh run.sh`, `(cd ${tree}); bash dev.sh`, `cd ${tree} | cat; bash dev.sh`,
+		`V=$(cd ${tree} && pwd); bash dev.sh`, `cat <(cd ${tree}; ls); bash dev.sh`, `cd ${tree} & bash dev.sh`, // a folder of their own
+		`cd "$(git rev-parse --show-toplevel)" && bash dev.sh`, `cd "$X" && bash dev.sh`, `cd - && bash dev.sh`]) assert.equal(run(command), "npm test", command);
+	for (const command of [`cd ${tree} && bash dev.sh`, `pushd ${tree}; bash dev.sh`]) assert.equal(run(command), undefined, command);
 });
 test("a script that takes its own turn on a line holds no slot while it waits there, and a skip rule speaks for the whole script", t => {
 	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), run = (command: string, skip?: string[]) => heavyOf(command, skip && { skip }, dir)?.program;
@@ -127,6 +129,10 @@ test("a script that takes its own turn on a line holds no slot while it waits th
 	writeFileSync(join(dir, "plain.sh"), "npm test\n");
 	assert.equal(run("bash look.sh"), undefined);
 	assert.equal(run("bash look.sh; npm test"), "npm test", "what stands beside it counts");
+	assert.equal(run("bash look.sh; bash plain.sh"), "npm test", "each script speaks for itself");
+	assert.equal(heavyOf("bash look.sh build", {}, dir, true)?.program, "npm run build", "as the program of the turn it takes the slot");
+	writeFileSync(join(dir, "rel.sh"), "npm test\nnode /x/cli.mjs turn run --line box2 --est 20s -- ./deploy.sh\n");
+	assert.equal(run("bash rel.sh"), "npm test", "heavy work outside the turn");
 	assert.equal(run("bash plain.sh"), "npm test");
 	assert.equal(run("bash plain.sh", ["plain\\.sh"]), undefined);
 	assert.equal(run("bash plain.sh", ["other\\.sh"]), "npm test");

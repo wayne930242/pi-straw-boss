@@ -41,7 +41,7 @@ const names = (list: readonly string[]) => (!list.length ? "none" : list.length 
 export const waitedLine = (ms: number, a: Waiting) => `sb: waited ${span(ms)} for a heavy slot (${a.count.level}: ${a.count.inForce} of ${a.count.total} slots; ahead: ${names(a.ahead)}).`;
 
 interface GuardPi { on: ExtensionAPI["on"]; getActiveTools?(): string[]; getSessionName?(): string | undefined; events?: { on(event: string, handler: (data: unknown) => void): unknown } }
-interface Ctx { cwd?: string; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string; getSessionFile?(): string | undefined } }
+interface Ctx { cwd?: string; hasPendingMessages?(): boolean; signal?: AbortSignal | undefined; ui?: { setStatus?(key: string, text: string | undefined): void }; sessionManager?: { getSessionId(): string; getSessionFile?(): string | undefined } }
 export interface HeavyGuardDeps {
 	env: NodeJS.ProcessEnv; stateDir: string; bossTurn(): boolean; tower(): boolean; train?(): boolean;
 	/** For tests: the table, the config, the clock, the poll's sleep, the wrapper's node and cli paths, the job threads (`capacity.jobThreads`), the log, and how long still-green may take to answer. */
@@ -84,12 +84,16 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	};
 
 	const waiting = new Set<AbortController>();
-	// pi prepares the calls of one message one after another and gives the model his words only after the last, so all of them share one limit.
-	let message: { until?: number; spoke?: true } = {};
-	pi.on("turn_start", () => void (message = {}));
-	pi.on("input", ({ source }) => {
+	// pi prepares the calls of one message one after another and gives the model his words only after the last, so all of them share one limit. `waited`: the time any of them waited, up to `at`.
+	let message: { waited: number; at?: number; spoke?: true } = { waited: 0 };
+	/** His messages that pi still holds: it gives the model one a turn. */
+	let unread = 0;
+	pi.on("turn_start", () => void (message = { waited: 0 }));
+	pi.on("message_start", ({ message: m }) => { if (m.role === "user" && unread) unread--; });
+	pi.on("input", ({ source, streamingBehavior }) => {
 		if (source !== "interactive" && source !== "rpc") return;
 		message.spoke = true;
+		if (streamingBehavior === "steer") unread++;
 		for (const wait of waiting) wait.abort();
 	});
 	/** Most subagents have no MonitorCreate: such a call waits as long as it takes. */
@@ -124,7 +128,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			const asked = !readScript && ctx.cwd !== undefined && !req.bypass && allPassed(input.command, { cwd: ctx.cwd, env: d.env, signal: ctx.signal, ms: d.askMs, rules: cfg.rules, waits: () => holds.length > 0 || full(tableOf, asks) });
 			if (asked && await asked) return undefined;
 			const seen: { first?: Waiting; last?: Waiting } = {}, wait = new AbortController(), batch = message, monitor = canMonitor();
-			const queuedAt = (holds.length || req.bypass ? undefined : resumePlace(d.stateDir, req.session, input.command, now()).queuedAt) ?? now();
+			const resumed = holds.length || req.bypass ? undefined : resumePlace(d.stateDir, req.session, input.command, now()).queuedAt, queuedAt = resumed ?? now(), command = input.command;
+			const spoke = () => batch.spoke || (unread > 0 && (ctx.hasPendingMessages?.() ?? false));
 			const signal = ctx.signal ? AbortSignal.any([ctx.signal, wait.signal]) : wait.signal;
 			if (!holds.length) try {
 				held = await tableOf().take({ ...asks, queuedAt, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, {
@@ -136,9 +141,11 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 						status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`);
 					},
 					sleep: async (ms) => {
-						const deadline = monitor ? (batch.until ??= now() + 120_000) : Infinity;
-						if (!batch.spoke) await sleep(Math.max(0, Math.min(ms, deadline - now())));
-						if (batch.spoke || now() >= deadline) wait.abort();
+						const from = now();
+						if (!spoke()) await sleep(Math.max(0, monitor ? Math.min(ms, 120_000 - batch.waited) : ms));
+						batch.waited += Math.max(0, now() - Math.max(from, batch.at ?? from));
+						batch.at = now();
+						if (spoke() || (monitor && batch.waited >= 120_000)) wait.abort();
 					},
 				});
 			} catch {
@@ -147,6 +154,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 				waiting.delete(wait);
 				if (seen.first) status(ctx, undefined);
 			}
+			if (!held && resumed !== undefined && (ctx.signal?.aborted || holds.length)) savePlace(d.stateDir, req.session, command, resumed, now());
 			if (!held && seen.last && wait.signal.aborted && !ctx.signal?.aborted) {
 				flights.end(event.toolCallId);
 				const saved = savePlace(d.stateDir, req.session, input.command, queuedAt, now());
@@ -155,7 +163,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			if (holds.length) {
 				flights.end(event.toolCallId);
 				log("heavy-held", { session: req.session, hold: holds[0]!.id, class: req.class });
-				return { block: true, reason: refusalText(`this ${req.class} run (${req.matched ?? found.program})`, holds, asks.ids, cliCommand(), now()) };
+				return { block: true, reason: refusalText(`this ${req.class} run (${req.matched ?? found.program})`, holds, asks.ids, cliCommand(), now(), monitor) };
 			}
 			if (!held) { if (ctx.signal?.aborted) flights.end(event.toolCallId); return; } // With slots off or unavailable, bash still runs.
 			refs.set(held, 1);
@@ -179,7 +187,7 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 		return { content, ...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}) }; // pi drops it when the content alone is replaced (review F004)
 	});
 	pi.on("tool_execution_end", (event) => void end(event.toolCallId, event.isError));
-	pi.on("agent_end", () => endAll(false));
+	pi.on("agent_end", () => { unread = 0; endAll(false); });
 	pi.on("session_shutdown", () => endAll(true));
 }
 

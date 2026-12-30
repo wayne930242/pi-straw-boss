@@ -136,8 +136,8 @@ const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 5
 const nameIn = (rule: RegExp, name: string) => (rule.test(name) || rule.source.replaceAll("\\", "").includes(name) ? name : "command");
 
 /** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
- * one `rules.add` matches is a build unless the table says more. */
-export function runners(command: string, rules: HeavyRules = {}, cwd?: string) {
+ * one `rules.add` matches is a build unless the table says more. `turned`: it is the program of a turn that has come. */
+export function runners(command: string, rules: HeavyRules = {}, cwd?: string, turned = false) {
 	const add = compile(rules.add), skip = compile(rules.skip);
 	const local = cwd === undefined ? undefined : localScripts();
 	let readScript = false, source = command;
@@ -154,15 +154,16 @@ export function runners(command: string, rules: HeavyRules = {}, cwd?: string) {
 		if (text !== undefined) (readScript = true, source += `\n${text}`);
 		return text;
 	} });
-	// A script that takes its own turn on a line waits there: holding a slot meanwhile would stop everybody. The turn's program takes one itself.
-	const lines = calls.some(c => c.disk && inLine(c.argv, source));
+	// A script that starts itself again as the program of a turn (`turn run … -- bash "$0" build`) waits in that line first: holding a slot meanwhile would stop everybody. That second run takes one itself (server/turncli.ts).
+	const again = (c: Call) => c.disk !== undefined && inLine(c.argv, source) && c.argv.some(w => /^\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?$/.test(w) || nameOf(w) === nameOf(c.disk!));
+	const lines = new Set(turned ? [] : calls.filter(again).map(c => c.disk));
 	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text, disk }): Heavy[] => {
-		if (!argv[0] || (disk && lines) || inLine(argv, source) || skip.some(r => r.test(text))) return [];
+		if (!argv[0] || (disk !== undefined && lines.has(disk)) || inLine(argv, source) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});
 	return { hits, assignments: calls.flatMap(c => c.assignments), readScript };
 }
 /** Pass null for callers that inspect command text alone (including the monitor's second look for its label). */
-export const heavyOf = (command: string, rules?: HeavyRules, cwd: string | null = process.cwd()) => runners(command, rules, cwd ?? undefined).hits[0];
+export const heavyOf = (command: string, rules?: HeavyRules, cwd: string | null = process.cwd(), turned = false) => runners(command, rules, cwd ?? undefined, turned).hits[0];
 export const matched = (h: Heavy) => (h.pattern ? `${h.program} /${h.pattern}/` : h.program).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 100);

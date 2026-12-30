@@ -708,6 +708,33 @@ test("a session without MonitorCreate waits for its slot, and only the user's wo
 	const t = behind(["bash"]), spoken = await t.run(t.bash("a"), (at) => { if (at === 20) void t.pi.fire("input", { source: "rpc" }, ctxOf()); });
 	assert.match(spoken.out!.reason!, /not run.*start the same command again.*10 min/); assert.doesNotMatch(spoken.out!.reason!, /MonitorCreate/);
 });
+test("a second message pi still holds ends the wait of the next calls, one that was read or answered elsewhere does not", async () => {
+	const s = behind(["bash"]); let held = 2;
+	const call = (id: string) => s.pi.fire("tool_call", { toolName: "bash", toolCallId: id, input: { command: "npm test" } }, { ...ctxOf(s.statuses), hasPendingMessages: () => held > 0 });
+	for (let i = 0; i < 2; i++) await s.pi.fire("input", { source: "interactive", streamingBehavior: "steer" }, ctxOf());
+	const read = async () => { held--; await s.pi.fire("turn_start", {}, ctxOf()); await s.pi.fire("message_start", { message: { role: "user" } }, ctxOf()); };
+	await read();
+	const first = await s.run(call("a"));
+	assert.ok(first.seconds <= 20, `${first.seconds} s`); assert.match(first.out!.reason!, /Answer the user first/);
+	await read();
+	const second = await s.run(call("b"), (seconds) => { if (seconds === 600) s.x.release(); });
+	assert.ok(second.seconds >= 600); assert.equal(second.out?.block, undefined);
+});
+test("only waiting counts to the two minutes, not the run of the call before", async () => {
+	const s = behind(["bash", "MonitorCreate"]);
+	const a = await s.run(s.bash("a"), (seconds) => { if (seconds === 40) s.x.release(); });
+	assert.equal(a.out?.block, undefined);
+	s.w.t += 10 * MIN; await result(s.pi, "a", { command: "npm test" });
+	const y = s.table.ticket(req("y")).try().held!, b = s.run(s.bash("b"), (seconds) => { y.beat(); if (seconds === 60) y.release(); });
+	assert.equal((await b).out?.block, undefined);
+});
+test("Escape in a resumed wait keeps the saved place", async () => {
+	const s = behind(["bash", "MonitorCreate"]), places = () => readdirSync(join(s.w.dir, "places")).length, esc = new AbortController();
+	await s.run(s.bash("a")); assert.equal(places(), 1);
+	await s.pi.fire("turn_start", {}, ctxOf());
+	await s.run(s.pi.fire("tool_call", { toolName: "bash", toolCallId: "b", input: { command: "npm test" } }, ctxOf(s.statuses, esc.signal)), () => esc.abort());
+	assert.equal(places(), 1);
+});
 test("the same bash command again goes on at its place, and leaves one receipt", async () => {
 	const s = behind(["bash", "MonitorCreate"]), places = () => readdirSync(join(s.w.dir, "places")).length;
 	await s.run(s.bash("a"));
