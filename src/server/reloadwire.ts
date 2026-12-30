@@ -1,3 +1,4 @@
+import { packageGap } from "./whole.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +93,7 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		versionChanged,
 		dir: o.dir, now: o.now, log: o.log, version: () => diskVersion(o.root, o.version), red: () => redNow(o.stateDir, o.now()), trainsRun: () => trainsRun(o.stateDir, o.now),
 		may: starterGate, // until C1: the boss and this computer's standing main
+		gap: () => packageGap(o.root),
 		hold: () => false, // C4 (the maintenance hold) is not built: a train step holds trains and integrators until it ends
 		zh: () => localeOf(process.env, o.stateDir) === "zh-TW",
 		look: async deadline => {

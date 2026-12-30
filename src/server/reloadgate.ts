@@ -10,7 +10,7 @@ export const TYPE_IDLE_MS = 2 * 60_000;
 /** In-process requests that got no answer before the pass types instead. */
 export const REQUEST_TRIES = 2;
 
-export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "loop" | "unknown" | "train" | "slots" | "red" | "editor" | "focused";
+export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "loop" | "unknown" | "train" | "slots" | "red" | "editor" | "focused" | "package";
 export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason };
 
 export interface ReloadFacts {

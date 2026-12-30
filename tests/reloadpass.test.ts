@@ -14,7 +14,7 @@ const unit = (session: string, over: Partial<Seen> = {}): Seen => ({ session, na
 
 function world(seen: Seen[]) {
 	const w = {
-		t: 1_000_000_000, disk: "2.0.0", seen, red: false, trains: false, hold: false, handed: new Map<string, string>(),
+		t: 1_000_000_000, disk: "2.0.0", seen, red: false, trains: false, hold: false, gap: undefined as string | undefined, handed: new Map<string, string>(),
 		requests: [] as { session: string; note?: string; noteOnly?: true }[], typed: [] as string[], logs: [] as string[],
 		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), during: undefined as ((session: string) => void) | undefined, editors: new Map<string, "empty" | "text" | "unknown">(),
 		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
@@ -22,7 +22,7 @@ function world(seen: Seen[]) {
 	const make = (versionChanged = false) => createReloadPasses({
 		successor: (id) => w.handed.get(id), versionChanged, dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
 		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), await Promise.resolve(), ask.noteOnly ? undefined : w.during?.(session), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
-		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, version: () => w.disk, every: () => () => {},
+		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, gap: () => w.gap, version: () => w.disk, every: () => () => {},
 	});
 	const passes = make();
 	/** The session's sb came back from a reload: a new bridge whose start says so. */
@@ -49,6 +49,17 @@ test("a working pane, a session with live subagents, and one with a running moni
 	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.why]), [["busy", "skipped", "busy"], ["kids", "skipped", "subagents"], ["armed", "skipped", "monitor"]]);
 	assert.equal(endLine(ended), `reload ${pass.id} ended · 0 reloaded · 0 typed · 3 skipped (busy: busy; kids: subagents; armed: monitor) · 0 failed`);
 	assert.deepEqual(w.typed, [], "nothing typed");
+});
+
+test("nobody is asked to load a package that is not whole on disk; the pass goes on once it is", async () => {
+	const { w, passes, asked } = world([unit("a")]);
+	w.gap = "dist/gui";
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual([asked(), pass.targets[0]!.why], [[], "package"]);
+	w.gap = undefined;
+	await settle(passes);
+	assert.deepEqual(asked(), ["a"]);
 });
 
 test("a manual pass keeps its targets, results and deadline across an install, even with old discovery fields", async () => {

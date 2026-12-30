@@ -1,3 +1,4 @@
+import { packageGap, rootOfCli } from "./whole.ts";
 import { spawn } from "node:child_process";
 import { isLocationKey } from "../where.ts";
 import { randomBytes } from "node:crypto";
@@ -635,6 +636,7 @@ export async function restart(ctx: Ctx, { reason, downgrade = false, upgrade = f
 	}
 }
 /** The restart itself; the caller holds `server.lock`. */
+const refuseGap = (ctx: Ctx, gap: string): never => { throw new ServerError("busy", `the sb server goes on as it is: the package at ${rootOfCli(ctx.cli)} is not whole on disk (missing: ${gap}). An npm install may still run there; when none does, install the package again`); };
 async function restartLocked(ctx: Ctx, { reason, downgrade, upgrade, boss, limit, counts, deadline }: Required<Omit<RestartOptions, "lockWaitMs" | "deadline">> & { deadline?: number }, hold: Hold, first: Probe): Promise<Restarted> {
 	const seen = await settleLegacy(ctx, await probe(ctx, deadline), deadline, first);
 	const record = seen.record;
@@ -661,6 +663,9 @@ async function restartLocked(ctx: Ctx, { reason, downgrade, upgrade, boss, limit
 		const last = Date.parse(record.lastRestart.at);
 		if (Number.isFinite(last) && ctx.now() - last < RESTART_EVERY_MS) throw new ServerError("rate", `The sb server was restarted ${Math.round((ctx.now() - last) / 1000)} s ago (${record.lastRestart.reason}, by ${record.lastRestart.by}); restarts are taken once a minute at most.`);
 	}
+	// The live server is the one that works: it is not given up for a package that npm has not finished, or broke. A look asks again a minute later.
+	const gap = packageGap(rootOfCli(ctx.cli));
+	if (gap) (ctx.log.line("restart-deferred", { why: `the package is not whole: ${gap}`, by: ctx.by }), refuseGap(ctx, gap));
 	const began = await retire(ctx, record, reason, counts, deadline, limit && !boss);
 	if (record.mode === "serve") {
 		const back = await supervised(ctx, hold, old!, began, deadline);
