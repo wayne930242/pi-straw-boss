@@ -31,6 +31,23 @@ async function mainAt(id: string, cwd: string, pane = `w${id}:p1`, now = Date.no
 	return { m, ledger, moves };
 }
 
+test('a worker post carries the entire brief to the box', async () => {
+	const r = repos(), { m } = await mainAt('poster', r.sb), brief = 'first\n' + '文'.repeat(4100) + '\nlast';
+	const sent = await m.call('pool', { action: 'post', device: 'auto', what: 'build', worker: { branch: 'fix/work' }, brief });
+	assert.equal(sent.isError, false, text(sent));
+	const [it] = readItems(world.stateDir, poolKey(r.sb).key);
+	assert.ok(it?.task.description === brief);
+	assert.ok((await import('../src/server/poolbox.ts')).poolBrief(it).includes(brief));
+});
+
+test('pool names an unused field before acting', async () => {
+	const { m } = await mainAt('poster', repos().sb);
+	for (const action of ['accept','rule','drain','post','wait','claim','done','return','offer','drop','unplaceable','list','promote','answer','help']) {
+		const reply = await m.call('pool', { action, branch: 'misplaced' });
+		assert.match(text(reply), /branch.*(remove|omit|use)/i, action);
+	}
+});
+
 test('blocked named-device work: fresh posts refuse, moves stay here with an explanation',async()=>{
  const r=repos(),{m}=await mainAt('poster',r.sb),key=poolKey(r.sb).key;
  assert.match(text(await m.call('pool',{action:'post',device:'box',what:'timed',until:'2h'})),/blocked.*without device/);assert.equal(readItems(world.stateDir,key).length,0);

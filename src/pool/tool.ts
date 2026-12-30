@@ -37,6 +37,7 @@ import type { CarRowV1 } from "../carline.ts";
 
 import {giveTicket} from './ticket-start.ts';
 import {checkTask} from './task.ts';
+import { checkPoolFields } from './fields.ts';
 import {giveOf} from './give.ts';
 import {importGives} from './giveimport.ts';
 type Json = Record<string, unknown>;
@@ -183,7 +184,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			if (p.what !== undefined) {
 				const subject=postWhat(p.what);
 				if (p.ticket !== undefined && (typeof p.ticket!=='string' || ticketField(p.ticket).ticket!==p.ticket)) throw new Error('invalid ticket');
-				p = {...p,task:{subject,anchor:p.check,points:p.points,...(p.to!==undefined&&{description:p.brief}),metadata:{...(p.to?{branch:p.branch,base:p.base,limits:p.limits}:{}),...(p.ticket ? {ticket:p.ticket} : {})}}};
+				p = {...p,task:{subject,anchor:p.check,points:p.points,...(p.brief!==undefined&&{description:p.brief}),metadata:{...(p.to?{branch:p.branch,base:p.base,limits:p.limits}:{}),...(p.ticket ? {ticket:p.ticket} : {})}}};
 			}
 			const waits = postWaits(guiDir, at, p, now);
 			// A pi tower's directed post is a dispatched item (docs/specs/2026-12-11-tower-dispatch.md §4, the resident tower): the tower is its requester and places it; the server's look sends the offer.
@@ -356,6 +357,7 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			pi.registerTool({
 				name: "pool", label: "pool", description: POOL_DESCRIPTION + (linked ? ' Box duty: post device,to,ticket claims it.' : ''), parameters: poolParameters(linked), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
+					checkPoolFields(params, who() === 'tower' ? 'tower' : undefined);
 					if (params.action === 'help') return { content: [{ type: 'text', text: poolHelp(linked ? 'linked' : 'local', params.topic) }], details: undefined };
 					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
