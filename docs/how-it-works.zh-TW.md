@@ -4661,7 +4661,7 @@ PowerShell 的失敗文字是從它的 CLIXML stderr 的錯誤紀錄中讀取，
 <details>
 <summary>細節</summary>
 
-**版本。** session 絕不會從比正在執行的更舊的套件啟動 server；它會說一次。較新套件上的 session 會請存活的 server 升級，這會從較新的套件重啟它（log 中的 `restart reason=upgrade`）。回到較舊的套件只能透過 `/boss server restart --downgrade`（或 `cli.mjs restart --downgrade`），並在確認說明它較舊之後。
+**版本。** session 絕不會從比正在執行的更舊的套件啟動 server；它會說一次。較新套件上的 session 會請存活的 server 升級，這會從較新的套件重啟它（log 中的 `restart reason=upgrade`）。回到較舊的套件只能透過 `/boss server restart --downgrade`（或 `cli.mjs restart --downgrade`），並在確認說明它較舊之後。安裝的套件在磁碟上不完整時，也就是少了檔案或相依套件，或 npm 還在替換它，重新啟動、升級、`serve` 接手和整批重新載入都會先等著。原本的 server 繼續運作，提出要求的人會看到缺了什麼；五分鐘後還沒補齊，工作階段會提醒一次。
 
 </details>
 

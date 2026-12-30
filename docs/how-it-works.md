@@ -4661,7 +4661,7 @@ A pi session with a screen in Herdr looks at session start and every 2 s: when n
 <details>
 <summary>Details</summary>
 
-**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older.
+**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older. A restart, an upgrade, a `serve` takeover and a reload pass wait while the installed package is not whole on disk: a file or a dependency is missing, or npm is still replacing it. The live server goes on, whoever asked is told what is missing, and a session says so once after five minutes.
 
 </details>
 
