@@ -343,7 +343,7 @@ test("the boss's link cards name no tool, in either language, and call the butto
 	for (const locale of ["en", "zh-TW"] as const) {
 		for (const kind of ["wait", "incident", "question"] as const) {
 			const w = world({ locale });
-			for (let i = 0; i < 4; i++) await w.router.take(item(kind === "wait" ? {} : { kind }), "w15X");
+			for (let i = 0; i < 4; i++) await w.router.take(item((kind === "wait" ? {} : { kind }) as Partial<WaitWire>), "w15X");
 			for (const { card } of cards()) {
 				const said = [card!.happened, card!.do, card!.after].join("\n");
 				assert.doesNotMatch(said, /board_read|call_tower|linkWait|tower_|\{|\bL\d/, `${locale} ${kind}`);
