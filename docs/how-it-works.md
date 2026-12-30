@@ -5456,6 +5456,8 @@ A rule or preference the boss states in one tab holds in every tab it covers, un
 - `/boss rule` lists what is in force, `/boss rule lift R1` ends one everywhere, and `/boss rule undo R1` takes back its last opening, a part let through or a lift; a rule that was never opened is taken back whole, as never stated.
 - A line you type that says only 「可以開票」, 「可以派工」 or 「R1 解除」 ends the ban. For anything longer, sb asks with its own card, in the pane and on the page and phone: end it for all, keep it, or let one part through. After *keep* the same question waits ten minutes; `/boss rule lift R1` works at once.
 
+ADE lists them all under **Rules and preferences**, on this computer and on a paired phone: your words, what the agents read, the scope, the exceptions and who used one. There you can lift one, take back one you never said, bring back a lifted one, change its line, scope, exceptions or end, add one yourself, and delete one that has ended. Your quote is never edited. What you change there counts as your newest word: older words neither end the rule nor ban again what you opened. The number on the button counts what an agent recorded since you last looked.
+
 Not stopped: a script that creates tickets inside, a ticket made in the browser, Linear's own tool, and work on another device. A tower's own runs are stopped too, but cannot record a rule.
 
 ### Ally runs
