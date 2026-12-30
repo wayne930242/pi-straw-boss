@@ -6,7 +6,7 @@ import { LIST_BYTES } from '../peertargets.ts';
 import { fileRefusal, ReviveBusy, sessionHeader, sessionNotes, takeLock } from '../revive.ts';
 import { dropQuitWaits, loadRecord, parkRole, readRecords, recordPath, type RoleRecord } from '../roles.ts';
 import { inCore } from '../sbcore/ids.ts';
-import { commandOwner, seatSessions } from '../seat.ts';
+import { commandRecord, seatSessions } from '../seat.ts';
 import { readBackApart } from '../todo/readback.ts';
 import { deadline, waiting, waitName } from '../waitparking.ts';
 
@@ -49,7 +49,7 @@ export function createHandClose(d: HandCloseDeps) {
 		try {
 			const record = loadRecord(recordPath(dir, file));
 			if (!record || !free(record) || record.at !== joined) return false;
-			if (fileRefusal(file, { root: d.root, checkout: served.find(w => w.workspace === record.workspace)?.checkout }) || seatSessions(dir, 'leads').has(session) || commandOwner(dir, now) === session) return false;
+			if (fileRefusal(file, { root: d.root, checkout: served.find(w => w.workspace === record.workspace)?.checkout }) || seatSessions(dir, 'leads').has(session) || commandRecord(dir).read().holder === session) return false;
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
 			const { found } = await readBackApart(file, s => s.tasks, LIST_BYTES), loops = loopWaits(undefined, session, at), list = waiting(found ?? [], at, false, undefined, loops);

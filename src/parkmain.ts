@@ -3,7 +3,7 @@ import { getKeybindings } from '@earendil-works/pi-tui';
 import type { AfterAnswer } from './pool/wrapflow.ts';
 import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
-import { changePark, dropWrapped, parkRole, parkedRoles, wakeParked } from './roles.ts';
+import { changePark, dropWrapped, parkRole, parkedRoles, recordWrapped, wakeParked } from './roles.ts';
 import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts';
 import { waitsInQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
@@ -168,7 +168,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		/** He wrote after it was accepted: `now` until that is answered, then until when his answer stays on the screen. */ heard?: 'now' | { until: number };
 		/** He ran a command after it was accepted: until when its picker or output stays on the screen. */ ran?: number;
 		/** The turn that runs was started by a notice of sb or of its own monitors: what extensions add to it asks for nothing either. */ noticed?: true;
-		/** What the close of a finished tab had noted when a draft held it back after the tower had its milestone. */ cars?: string[];
+		/** Keep the tower's receipt separate from the permission to close, which a new turn invalidates. */
+		milestone?: number; cars?: string[]; recheck?: Parameters<AfterAnswer['accept']>[1];
 	}
 	let pending: Request | undefined;
 	let generation = 0;
@@ -225,7 +226,6 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (asked() && barrier(false) === 'command') {
 			// A missing shell and a long-running command both leave no entry. Never quit over either.
 			if (bash && cfg.now() - bash.since >= DRAFT_MS) {
-				bash = undefined;
 				cancel(undefined, 'no shell command result after 30 minutes', undefined, line.noResult());
 			}
 			return true;
@@ -237,6 +237,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const reopen = (p: Request) => {
 		if (p.file && p.closingAt !== undefined) { changePark(guiDir, p.file, p.closingAt, () => undefined); p.closingAt = undefined; }
 		if (!s.closing?.wrapSession && !s.closing?.parking) return;
+		if (p.wrap && s.saved.wrapped) p.milestone = s.saved.wrapped;
 		p.cars = s.closing.handedCars;
 		s.closing = undefined;
 		if (s.at?.paneId) void report(cfg.run, 'pane', s.at.paneId, { sb_closing: null }).catch(() => {});
@@ -341,9 +342,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			if (epoch !== generation || c.hasPendingMessages()) throw new Error('New input while asking to wrap; nothing closed');
 			if (pending?.state === 'closing') requireReply();
 		};
-		return { check, async accept(wrap) {
+		return { check, async accept(wrap, recheck) {
 			check();
-			accept({ file, session, automatic: false, from: s.branch().length, wrap });
+			accept({ file, session, automatic: false, from: s.branch().length, wrap, recheck });
 			return { content: [{ type: 'text', text: 'Wrap accepted. This pane closes after your normal final answer. New input or a failed turn cancels it; a wake of your own monitors or loops does not, and a draft of the boss only delays it.' }], details: { pending: true } };
 		} };
 	}
@@ -367,7 +368,12 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const { links } = list(undefined, self);
 		if (!links.length) return true;
 		// One settled link makes this a plain quit. Keep the open set so a landing even a moment later can wake it.
-		const facts = await d.ask?.({ cmd: 'park-links', sessions: [self], links }, { start: 'never' }).catch(() => undefined);
+		// Bound the whole request, including connection retries, even if the transport never answers.
+		const timeoutMs = 2000, deadline = cfg.now() + timeoutMs;
+		let timer: NodeJS.Timeout | undefined;
+		const timeout = new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), timeoutMs); });
+		const ask = async () => d.ask?.({ cmd: 'park-links', sessions: [self], links }, { start: 'never', timeoutMs, deadline });
+		const facts = await Promise.race([ask(), timeout]).catch(() => undefined).finally(() => clearTimeout(timer));
 		if (facts?.ok && facts.bossWait === true) return facts.refusal ? false : links;
 		// With no server, check the records on disk. Leave unknowns to its next look.
 		try {
@@ -376,7 +382,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 			for (const link of links) {
 				const fact = await resolve(link);
 				if (fact.state !== 'open') return false;
-				if (fact.knownOpen) open.push(link);
+				if (!fact.unknown) open.push(link);
 			}
 			return open;
 		} catch { return true; }
@@ -475,8 +481,13 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 				if (p.wrap) {
 					await checkBoss();
 					if (gone() || waits() || holds()) return;
+					if (p.milestone && !s.saved.wrapped) {
+						await p.recheck!();
+						if (gone() || waits() || holds()) return;
+						recordWrapped(kit, p.milestone);
+					}
 					p.state = 'closing';
-					if (s.saved.wrapped) { // the tower has its milestone: only a draft held the tab
+					if (p.milestone) {
 						const refused = d.closeSelf(false, 'wrap', beforeQuit(false)); if (refused) throw new Error(refused);
 						if (s.closing && p.cars) s.closing.handedCars = p.cars;
 						return;

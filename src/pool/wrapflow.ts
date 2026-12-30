@@ -14,7 +14,7 @@ import { type OpenWaits, openAtWrap } from "./wraptodos.ts";
 const reply = (text: string, details: unknown) => ({ content: [{ type: "text" as const, text }], details });
 type WrapReply = ReturnType<typeof reply>;
 export interface AfterAnswer {
-	accept(commit: () => Promise<WrapReply>): Promise<WrapReply>;
+	accept(commit: () => Promise<WrapReply>, recheck: () => Promise<void>): Promise<WrapReply>;
 	check(): void;
 }
 export type WrapRequest = { mode: WrapMode; summary?: string; command: true; backlog?: never }
@@ -98,7 +98,16 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			return { pool, timed, report: [mode ? first!.text : line, held, timed].filter(Boolean).join("\n"), notes: [held, timed, cleanup, missing].filter(Boolean).join("\n") };
 		};
 		const initial = pending(), { pool, report } = initial, title = `Wrap up ${d.name()}?`, question = `${report}\n\n${pool}`;
-		const commit = afterAnswer?.accept ?? ((run) => run());
+		// A later turn invalidates readiness, not the milestone or an already applied backlog move.
+		let verifyDisposition: (() => void | Promise<void>) | undefined;
+		const recheck = async () => {
+			check();
+			const active = await notReady();
+			if (active.length) throw new Error(`Not ready to wrap up: ${active.join('; ')}`);
+			await verifyDisposition?.();
+			check();
+		};
+		const commit = (run: () => Promise<WrapReply>) => afterAnswer ? afterAnswer.accept(run, recheck) : run();
 		const approved = (auto: boolean, unattended: boolean | "tower", asked: boolean) => commit(async () => {
 			if (!asked && !first && !afterAnswer) return d.finish(report, auto, unattended, initial.notes);
 			check();
@@ -115,7 +124,6 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				const why = command ? "Wrap blocked after approval" : `${auto ? "Auto mode approved" : "The boss said yes"}, but while he was asked`;
 				return reply(`${why}: ${since.join("; ")}. Nothing closed and nothing was sent: handle them, then ${retry}.`, { wrapped: false });
 			}
-			if (!current) return d.finish(latest.report, auto, unattended, latest.notes);
 			const authority = () => {
 				check();
 				if (c.hasPendingMessages()) throw new Error("messages wait in your queue: read them first");
@@ -124,8 +132,11 @@ export function wrapFlow(kit: Kit, d: Steps) {
 				if ((now.pool && now.pool !== pool) || (mode && (now.pool !== pool || now.timed !== initial.timed))) throw new Error("Unclaimed pool work changed. Nothing closed.");
 				if (mode) checkObligations(kit, session);
 			};
+			verifyDisposition = authority;
+			if (!current) return d.finish(latest.report, auto, unattended, latest.notes);
 			authority();
 			const { receipt, reportedSave } = await current.apply();
+			verifyDisposition = () => { authority(); receipt(); };
 			const verify = async () => {
 				const active = await running();
 				if (active.length) throw new Error(active.join("; "));
@@ -151,6 +162,7 @@ export function wrapFlow(kit: Kit, d: Steps) {
 			};
 			try { await verify(); } catch (error) { if (handoff) throw error; missing = `Lead request did not approve this wrap: ${(error as Error).message}.`; }
 			if (!missing) return commit(async () => {
+				verifyDisposition = verify;
 				if (afterAnswer) await verify();
 				return d.finish(report, false, false, initial.notes, { ...(handoff ? { cars: handoff.cars, own: handoff.own } : { lead: true as const }), saved: "", verify, accepted() {} });
 			});

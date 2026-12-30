@@ -96,6 +96,11 @@ function patchRecord(stateDir: string, file: string, patch: Partial<RoleRecord>)
 export const markHandedOver = (stateDir: string, file: string, h: HandedOver): void => patchRecord(stateDir, file, { handedOver: h });
 /** The main of `file` sent its wrap milestone (wrapup.ts); the records it writes later keep the mark from its session's `wrapped` entry. */
 export const markWrapped = (stateDir: string, file: string, at: number | undefined): void => patchRecord(stateDir, file, { wrapped: at });
+/** The tower has the milestone and this main is ready to close. */
+export function recordWrapped({ pi, s, guiDir }: Pick<Kit, 'pi' | 's' | 'guiDir'>, at: number) {
+	pi.appendEntry(ENTRY, { wrapped: (s.saved.wrapped = at) });
+	if (s.file) try { markWrapped(guiDir, s.file, at); } catch { /* the next record this session writes keeps the entry */ }
+}
 /** RV-F001: the main is no longer done (new input after its wrap, a close of its own that failed, a start that is not the same pi in its pane): the mark goes from its entries, its state and its record. */
 export function dropWrapped(k: { pi: { appendEntry(type: string, data: unknown): void }; s: { saved: { wrapped?: number | null }; file?: string }; guiDir: string }): void {
 	if (!k.s.saved.wrapped) return;

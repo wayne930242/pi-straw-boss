@@ -11,7 +11,7 @@ import { type Channel, type Kit, REGISTER } from "./state.ts";
 import { hereOnlyOpts } from "./intercept.ts";
 
 /** How a session reaches the sb server: one JSON request over its control socket. `start` says whether an absent server is started for it (the boss's own command), only when the rules allow (an automatic ask), or not at all. */
-export type Ask = (request: Record<string, unknown>, options: { start: "boss" | "auto" | "never" }) => Promise<{ ok: boolean; error?: string; [key: string]: unknown }>;
+export type Ask = (request: Record<string, unknown>, options: { start: "boss" | "auto" | "never"; timeoutMs?: number; deadline?: number }) => Promise<{ ok: boolean; error?: string; [key: string]: unknown }>;
 
 /** What `/boss gui rotate` tells before it does anything. */
 const ROTATE_WARNING = "The GUI gets a new address and a new CSRF secret: every open page stops working, and every paired phone is unpaired (a phone pairs again with a QR code or the pairing code). Use it when the address may have leaked.";

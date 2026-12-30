@@ -514,7 +514,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 			if (s.closing.late) try { wakeAway(guiDir, self, { by: BOSS, why: "Something arrived while it closed." }, cfg.now()); } catch (error) { tell(`Could not open the tab again: ${(error as Error).message}`, "warning"); }
 		} // closed on purpose: a Herdr restore does not bring it back (roles.ts)
 		// Ended without a close: how is kept on the record, so a tower's revive tells a quit from a death (dead.ts). A crash or a pane Herdr closed runs none of this, and leaves no mark.
-		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit", event.reason === "quit" && !signalSeen() && await onlyWaits?.(self));
+		else if (!s.closing && event.reason !== "reload") roles.markEnded(signalSeen() ? "signal" : event.reason === "new" || event.reason === "resume" || event.reason === "fork" ? event.reason : "quit", event.reason === "quit" && !signalSeen() && await onlyWaits?.(self).catch(() => false));
 		// A closed session, and a tower that quits however it was asked, take their pane with them (and an emptied tab); a /reload, /new, resume or fork keeps it.
 		const { paneId } = where(env);
 		if ((s.closing ? !s.closing.keepPane : s.isTower) && event.reason === "quit" && paneId) {
