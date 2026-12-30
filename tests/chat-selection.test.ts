@@ -176,18 +176,27 @@ test("each message has a Copy control that holds the message's own text: the bos
 	}
 });
 
-test("whether text is selected is asked before an entry is drawn, never after: with the log changed, the browser lays it all out for the answer", () => {
+test("an arriving entry asks for no selection when none has changed; a changed one is asked for once, before the entry is drawn: the browser lays the page out for the answer", () => {
 	const call = (n: number): Item => ({ id: `a${n}`, kind: "assistant", text: "Runs it.", at: "2026-11-07T08:00:00.000Z", tools: [{ id: `c${n}`, name: "bash", summary: "date", args: "{}" }] } as Item);
-	const r = rig({ entries: [user(1), call(1), call(2)] }), real = globalThis.getSelection, at: number[] = [];
-	const rows = () => r.list.find((el) => el.className.split(" ").includes("tx")).length, before = rows();
-	globalThis.getSelection = (() => ({ get isCollapsed() { at.push(rows()); return true; } })) as never;
+	const r = rig({ entries: [user(1), call(1), call(2), call(3), call(4)] }), real = globalThis.getSelection, at: number[] = [];
+	const rows = () => r.list.find((el) => el.className.split(" ").includes("tx")).length;
+	const arrive = (...calls: number[]) => r.chat.apply({ key: "a1", items: calls.map((n) => ({ id: `r${n}`, kind: "result", callId: `c${n}`, name: "bash", text: "ok" }) as Item).concat(user(90 + calls[0]!)) });
 	try {
-		r.chat.apply({ key: "a1", items: [1, 2].map((n) => ({ id: `r${n}`, kind: "result", callId: `c${n}`, name: "bash", text: "ok" }) as Item).concat(user(9)) });
+		select(undefined);
+		globalThis.getSelection = (() => ({ get isCollapsed() { at.push(rows()); return !selected; }, get anchorNode() { return selected?.node ?? null; }, get focusNode() { return selected?.node ?? null; } })) as never;
+		arrive(1, 2);
+		assert.deepEqual(at, []);
+		const before = rows();
+		select(r.list.find((el) => el.className === "bubble")[0]);
+		const told = at.length;
+		arrive(3, 4);
 		assert.equal(rows(), before + 1);
-		assert.ok(at.length > 0);
+		assert.equal(at.length, told, "the change itself was the time to ask");
 		assert.deepEqual(at.filter((n) => n !== before), []);
+		assert.equal(r.writes.length > 0, true);
 	} finally {
 		globalThis.getSelection = real;
+		select(undefined);
 		r.done();
 	}
 });
