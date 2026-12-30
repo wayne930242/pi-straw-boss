@@ -199,12 +199,14 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	assert.deepEqual(acts(), bar);
 });
 
-test("the list's foot is one line: 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
+test("the list's foot is one line: 規定, 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
 	const sheet = css("ade.css"), rules = rulesOf(sheet), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
-	assert.match(of(".ade-tools"), /grid-area: 5 \/ 1/);
-	assert.match(of(".ade-set:not(.ade-tools)"), /grid-area: 5 \/ 2/);
-	assert.match(of(".ade-list > .alert-row"), /grid-area: 5 \/ 3/);
-	assert.match(of(".ade-list > .roster-btn"), /grid-area: 5 \/ 4/);
+	assert.match(of(".ade-rule"), /grid-area: 5 \/ 1/);
+	assert.ok(sheet.indexOf(".ade-rule {") > sheet.indexOf(".ade-tools {"), "it has both classes, and the later rule places it");
+	assert.match(of(".ade-tools"), /grid-area: 5 \/ 2/);
+	assert.match(of(".ade-set:not(.ade-tools)"), /grid-area: 5 \/ 3/);
+	assert.match(of(".ade-list > .alert-row"), /grid-area: 5 \/ 4/);
+	assert.match(of(".ade-list > .roster-btn"), /grid-area: 5 \/ 5/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row #link-alerts :is(.link-wide, .link-compact)"), /display: none/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .link-ade"), /display: inline/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .tog::before"), /content: none/);

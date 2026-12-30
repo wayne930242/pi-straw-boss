@@ -195,11 +195,29 @@ On a phone, what you press most is in a bar at the bottom:
 - **List** brings the list up from the bottom. The number on it counts who needs you.
 - **Terminal** opens the terminal fitted to the width, with two rows of keys and the rest under **More keys**. The same button, then named **Back to chat**, closes it.
 - **Details** shows the agent's facts.
-- **More** has the agent's commands, then **New agent**, **Toolbox**, the notices and **Settings**.
+- **More** has the agent's commands, then **New agent**, **Rules and preferences**, **Toolbox**, the notices and **Settings**.
 
 Every panel comes up from that bar and leaves it free. Swipe down on its top edge, or on its content at the top, to close it. A panel that holds a question or a terminal step folds to one line under the header; tap the line to bring it back. A full-screen picture closes with the same swipe.
 
 While another agent needs you, **See next** stands over the message box; one press goes to it. The queue, the todos and the monitors are one row until you open it. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
+
+### Rules and preferences
+
+When you tell an agent something like “open no new tickets for now”, sb notes it, and the other agents follow it too.
+Open **Rules** at the foot of the agent list (on a phone, **Rules and preferences** under **More**) to see everything noted. The number beside it counts the new ones.
+
+A rule holds for a while: until a day, until something is done, or until you lift it. A preference is what you always want.
+**Stops it** means that sb refuses the act and shows the agent your rule. **Reminder only** means that sb tells the agents, and no tool can stop them.
+
+Press an entry to read your own words, what you were answering, where it holds, and when an exception was used. Then:
+
+- **Lift** ends a rule, and **Delete** ends a preference. **Restore** brings either back.
+- **Change** edits the line the agents read, the projects, the exceptions and the end. Your own words stay as you said them.
+- **I never said this** takes back something an agent noted wrongly.
+- **Add one yourself** writes a new one. Tick what sb should stop, or nothing for a reminder.
+
+If sb can’t be reached, the rules still hold, and you can change them once it is back. If an entry changed elsewhere while you were editing it, the page asks which version you want.
+The button is missing when the sb server is too old to keep rules.
 
 ### Toolbox
 

@@ -49,7 +49,7 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 				if (!d.ask) throw new Error("No sb server answers this session: nothing was recorded");
 				const got = await d.ask({ cmd: "rule", op: action, session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), args: action === "ask" ? { ...args, workspace: s.at?.workspaceId, role: role(), lang: localeOf(cfg.env, guiDir) } : args }, { start: "auto" });
 				if (!got.ok) throw new Error(`Nothing was recorded: ${String(got.error ?? "the sb server gave no answer")}`);
-				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev };
+				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means };
 				if (got.already) return reply(`${r.id} had ended already (${r.ended ? `${r.ended.why} at ${stamp(r.ended.at)} by ${r.ended.by ?? "the boss"}` : `expired at ${stamp(r.end.at!)}`}): it stops nothing now.`, details);
 				if (got.again) return reply(`${r.id} says this already: ${ruleLine(r)} That he said it again is noted.`, details);
 				if (action === "ask") {

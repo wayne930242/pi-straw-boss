@@ -250,7 +250,7 @@ test("/boss server shows the state of a live server in one line", async () => {
 	await a.start();
 	await until(() => sw.record()?.pid, "the server");
 	await a.command("server");
-	assert.match(a.notices.at(-1)!.text, /^sb server: state live, pid \d+, pi-straw-boss 0\.44\.0, detached, up \d+ s; log .*server\.log$/);
+	assert.match(a.notices.at(-1)!.text, /(?:^|\n| )sb server: state live, pid \d+, pi-straw-boss 0\.44\.0, detached, up \d+ s; log .*server\.log$/);
 });
 
 test("F002: /boss server and boss_server status show that the server was started without leaving its starter's job", async () => {

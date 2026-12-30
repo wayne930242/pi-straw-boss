@@ -64,9 +64,9 @@ test("undo of a lift is refused while another stop covers the same act there", a
 
 test("each entry says when and how it last changed, in his words where there are some", async () => {
 	const m = await banned();
-	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "先不開新票" });
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "先不開新票", by: "main-1 main" });
 	await says(m, "可以開票了"); await lift(m);
-	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "可以開票了" });
+	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "said", words: "可以開票了", by: "main-1 main" });
 	w.now += 1000;
 	await m.a.command("rule undo R1");
 	assert.deepEqual(w.rule("R1").changed, { at: w.now, how: "command" });
@@ -302,6 +302,32 @@ test("F017: a ban said again, here, in another tab, or recorded a second time, o
 	assert.equal(w.file()!.rules.length, 1);
 	await says(m, "可以開票");
 	assert.match(await lift(m), /lifted/);
+});
+
+test("R6-F001: a plain repeat of a ban with an exception is noted before it is refused, so the older line ends nothing", async () => {
+	const m = await main();
+	await says(m, "先不開新票，急件除外");
+	await m.rule({ ...TICKETS, quote: "先不開新票，急件除外", exceptions: ["急件"] });
+	await says(m, "可以開票");
+	await answers(m, "還要維持先不開新票嗎？", "繼續維持");
+	await assert.rejects(m.rule({ ...TICKETS, quote: "繼續維持" }), /R1 already stops this there.*replaces.*noted/s);
+	assert.equal(w.rule("R1").again, w.now);
+	await assert.rejects(lift(m), /No line he typed/);
+	await says(m, "先不開新票，也不派工");
+	const before = w.rule("R1").again;
+	await assert.rejects(m.rule({ ...TICKETS, quote: "先不開新票，也不派工", acts: ["ticket.create", "work.start"] }), (e: Error) => /already stops this/.test(e.message) && !/noted/.test(e.message));
+	assert.equal(w.rule("R1").again, before, "a wider ban is no repeat of this one");
+});
+
+test("R6-F002: after keep, his own typed words about the rule bring the card back at once; other words do not", async () => {
+	w.openTower();
+	const m = await banned();
+	await (await asking(m)).pick("2)");
+	const ask = () => ruleReply({ slot: w.slot, now: () => w.now }, { cmd: "rule", op: "ask", session: "main-1", args: { id: "R1" } } as never);
+	await says(m, "午餐吃什麼");
+	assert.match(JSON.stringify(ask()), /He just kept R1.*\/boss rule lift R1/);
+	await says(m, "剛剛按錯了，可以開票沒關係");
+	assert.equal(ask()?.ok, true);
 });
 
 test("F018: a form for one act ends a ban on two for that act alone; his undo puts it back", async () => {

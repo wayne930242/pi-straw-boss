@@ -3240,6 +3240,34 @@ The toolbox buttons open the corresponding entry without changing it.
 If the session still runs an older bridge, choose **Reload** below the message box.
 If pi itself lacks the required interfaces, update pi, end the agent, and resume the same conversation.
 
+#### Rules and preferences in ADE
+
+**Rules** in the foot of the agent list, and **Rules and preferences** under **More** on a phone, opens the page of what you told the agents to do.
+The button is there while the snapshot carries `rules: { rev, inForce, unseen }`, and shows `unseen` above 0; a server that keeps no rules sends no such field.
+The page loads as a chunk of its own, reads `GET /<token>/api/rules`, and reads again ten seconds after each reply while it is visible.
+The reply has the entries, the projects an entry can hold in (`scopes`), the acts sb can stop (`stoppable`), and the sessions whose sb knows no rules (`oldSessions`).
+
+| Request | What it does |
+|---|---|
+| `POST /<token>/api/rules/<id>/lift` | Ends an entry in force. Deleting a preference sends this too. |
+| `POST /<token>/api/rules/<id>/undo` | Says that you never said it. |
+| `POST /<token>/api/rules/<id>/restore` | Puts a lifted or undone entry in force again. |
+| `POST /<token>/api/rules/<id>/edit` | Changes `means`, `scope`, `except` or `end`; the page sends only what you changed. |
+| `POST /<token>/api/rules/<id>/delete` | Removes the record of an entry that has ended. |
+| `POST /<token>/api/rules` | Adds an entry of your own. |
+| `POST /<token>/api/rules/seen` | Marks everything up to `rev` as seen, sent as you leave the page. |
+
+Every act on an entry carries the `rev` you saw.
+A 409 with `rule` brings the entry as it is now: the page shows it and waits for another press.
+In the form, a field that changed only elsewhere takes the new value, and one that you changed too becomes a question.
+A 409 with `clash` names the rule that already stops the same act.
+Each entry's `may` lists the acts this viewer is offered, for drawing only; the server judges every request.
+
+If no answer comes, the page says so and does not claim that anything was done.
+It never repeats an act: it reads the entries again and then tells you whether the act arrived.
+What you type stays in the tab's session storage until it is saved or you press **Cancel**.
+The types are in `src/contracts/rules.ts`.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
@@ -5427,6 +5455,8 @@ A rule or preference the boss states in one tab holds in every tab it covers, un
 - An urgent exception passes by the ticket's priority. Any other exception he named is declared by the agent for one act, and he sees it.
 - `/boss rule` lists what is in force, `/boss rule lift R1` ends one everywhere, and `/boss rule undo R1` takes back its last opening, a part let through or a lift; a rule that was never opened is taken back whole, as never stated.
 - A line you type that says only 「可以開票」, 「可以派工」 or 「R1 解除」 ends the ban. For anything longer, sb asks with its own card, in the pane and on the page and phone: end it for all, keep it, or let one part through. After *keep* the same question waits ten minutes; `/boss rule lift R1` works at once.
+
+ADE lists them all under **Rules and preferences**, on this computer and on a paired phone: your words, what the agents read, the scope, the exceptions and who used one. There you can lift one, take back one you never said, bring back a lifted one, change its line, scope, exceptions or end, add one yourself, and delete one that has ended. Your quote is never edited. What you change there counts as your newest word: older words neither end the rule nor ban again what you opened. The number on the button counts what an agent recorded since you last looked.
 
 Not stopped: a script that creates tickets inside, a ticket made in the browser, Linear's own tool, and work on another device. A tower's own runs are stopped too, but cannot record a rule.
 

@@ -91,7 +91,7 @@ export async function transcript(path: string, measureSince?: number) {
 			if (m.toolName === 'board_read' || m.toolName === 'call_tower' || m.toolName === 'boss_wait_ask' || m.toolName === 'todo') rememberCards(cards,m.details,textOf(m.content));
 			if (m.toolName === 'boss_wait_ask') for (const row of waitLines(source,id,textOf(m.content),cards)) keep(row);
 			if (m.toolName === 'boss_rule' && object(m.details) && /^R\d+$/.test(string(m.details.id))) {
-				const rule = string(m.details.id), first = textOf(m.content).split('\n', 1)[0]!, end = `He ended ${rule}, everywhere.`;
+				const named = string(m.details.id), rule = string(m.details.means) ? `${named} ${string(m.details.means)}` : named, first = textOf(m.content).split('\n', 1)[0]!, end = `He ended ${named}, everywhere.`;
 				// Older results replaced the card line with the outcome when he ended the rule.
 				if (first.startsWith(end)) keep(answered(source,id,rule,end));
 				else {

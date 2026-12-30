@@ -29,6 +29,7 @@ const WORDS = {
 			happened: `On ${at} you said 「${clip(r.quote)}」. An agent asks whether it still holds.`, do: `End the rule 「${r.means}」 (${r.id}, ${whereEn(r)}, since ${at})?`,
 			options: [{ label: "End it for all", then: `${r.id} ends in every session. /boss rule undo ${r.id} puts it back.` }, { label: "Keep it", then: "The rule stays as it is." }, ...(part ? [{ label: `Only allow ${clip(part)}`, then: `The rule stays, and ${part} may go on.` }] : [])],
 		}),
+		scope: whereEn,
 		restored: (r: Rule) => `Rule ${r.id} is in force again: ${r.means}.`,
 		clash: (r: Rule, other: string) => `${r.id} stays lifted: ${other} already stops the same thing there. Lift ${other} first.`,
 		unknown: (id: string) => `There is no rule ${id}. /boss rule lists those in force.`,
@@ -37,7 +38,7 @@ const WORDS = {
 		undone: (r: Rule) => `${r.id} is taken back: it counts as never stated.`,
 		already: (r: Rule) => `${r.id} had already ended${r.ended ? ` at ${stamp(r.ended.at)}, by ${r.ended.by ?? "you"}` : r.end.at !== undefined ? ` at ${stamp(r.end.at)}` : ""}.`,
 		used: (r: Rule) => ((u) => `${r.id} (${r.means}): one exception used, ${r.except?.[u.exception - 1]?.text ?? u.exception}: ${u.for}. Why: ${u.why}`)(r.uses!.at(-1)!),
-		row: (r: Rule) => `${r.id}  ${r.means}${r.effect === "stop" ? "" : r.kind === "preference" ? " (preference)" : " (reminder only)"}\n    You said 「${r.quote}」${r.about ? ` to 「${r.about}」` : ""}, ${stamp(r.said.at)}, noted by ${r.by.name}. For: ${whereEn(r)}. ${ex(r, ", ") ? `Exceptions: ${ex(r, ", ")}. ` : ""}${r.end.at !== undefined ? `Until ${stamp(r.end.at)}.` : r.kind === "preference" ? "" : "Until you lift it."}${r.uses?.length ? ` Exceptions used: ${r.uses.length}.` : ""}`,
+		row: (r: Rule) => `${r.id}  ${r.means}${r.effect === "stop" ? "" : r.kind === "preference" ? " (preference)" : " (reminder only)"}\n    You said 「${r.quote}」${r.about ? ` to 「${r.about}」` : ""}, ${stamp(r.said.at)}${r.by.name ? `, noted by ${r.by.name}` : ", added by you"}. For: ${whereEn(r)}. ${ex(r, ", ") ? `Exceptions: ${ex(r, ", ")}. ` : ""}${r.end.at !== undefined ? `Until ${stamp(r.end.at)}.` : r.kind === "preference" ? "" : "Until you lift it."}${r.uses?.length ? ` Exceptions used: ${r.uses.length}.` : ""}`,
 	},
 	"zh-TW": {
 		usage: "用法：/boss rule [list | lift R1 | undo R1]。lift 讓規定在所有分頁失效；undo 取消你沒說過的規定，或收回一次解除。",
@@ -52,6 +53,7 @@ const WORDS = {
 			happened: `你在 ${at} 說過「${clip(r.quote)}」。有 agent 來問這條規定還要不要。`, do: `要解除「${r.means}」這條規定嗎？（${r.id}，範圍：${whereZh(r)}，${at} 起）`,
 			options: [{ label: "全部解除", then: `${r.id} 在所有分頁失效；打 /boss rule undo ${r.id} 可恢復。` }, { label: "繼續維持", then: "規定照舊。" }, ...(part ? [{ label: `只放行 ${clip(part)}`, then: `規定照舊，只有 ${part} 可以做。` }] : [])],
 		}),
+		scope: whereZh,
 		restored: (r: Rule) => `規定 ${r.id} 恢復生效：${r.means}。`,
 		clash: (r: Rule, other: string) => `${r.id} 維持解除：${other} 已經在擋同一件事。要恢復它，先解除 ${other}。`,
 		unknown: (id: string) => `沒有 ${id} 這條規定。打 /boss rule 看生效中的清單。`,
@@ -60,7 +62,7 @@ const WORDS = {
 		undone: (r: Rule) => `已取消 ${r.id}，當作你沒說過。`,
 		already: (r: Rule) => `${r.id} 先前已經結束${r.ended ? `（${stamp(r.ended.at)}，${r.ended.by ?? "你"}）` : r.end.at !== undefined ? `（${stamp(r.end.at)} 到期）` : ""}。`,
 		used: (r: Rule) => ((u) => `${r.id}（${r.means}）用了一次例外「${r.except?.[u.exception - 1]?.text ?? u.exception}」：${u.for}。理由：${u.why}`)(r.uses!.at(-1)!),
-		row: (r: Rule) => `${r.id}  ${r.means}${r.effect === "stop" ? "" : r.kind === "preference" ? "（偏好）" : "（只提醒，不會擋）"}\n    ${stamp(r.said.at)} ${r.about ? `問你「${r.about}」，` : ""}你說「${r.quote}」，由 ${r.by.name} 記下。範圍：${whereZh(r)}。${ex(r, "、") ? `例外：${ex(r, "、")}。` : ""}${r.end.at !== undefined ? `到 ${stamp(r.end.at)} 為止。` : r.kind === "preference" ? "" : "直到你解除。"}${r.uses?.length ? `已用例外 ${r.uses.length} 次。` : ""}`,
+		row: (r: Rule) => `${r.id}  ${r.means}${r.effect === "stop" ? "" : r.kind === "preference" ? "（偏好）" : "（只提醒，不會擋）"}\n    ${stamp(r.said.at)} ${r.about ? `問你「${r.about}」，` : ""}你說「${r.quote}」，${r.by.name ? `由 ${r.by.name} 記下` : "你自己加的"}。範圍：${whereZh(r)}。${ex(r, "、") ? `例外：${ex(r, "、")}。` : ""}${r.end.at !== undefined ? `到 ${stamp(r.end.at)} 為止。` : r.kind === "preference" ? "" : "直到你解除。"}${r.uses?.length ? `已用例外 ${r.uses.length} 次。` : ""}`,
 	},
 };
 export const ruleWords = (lang: Locale) => WORDS[lang];
