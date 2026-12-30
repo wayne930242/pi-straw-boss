@@ -141,7 +141,8 @@ function exceptOf(v: unknown): Exception[] | undefined {
 	return v.map((e) => { const o = typeof e === "string" ? { text: e } : isObject(e) ? e : no("an exception is a text"); return { text: text(o.text, "an exception", 120), ...(o.urgent === true ? { urgent: true as const } : {}) }; });
 }
 function endOf(v: unknown, now: number): Rule["end"] {
-	if (v === undefined || v === "") return {};
+	if (v === undefined || v === "lift") return {};
+	if (typeof v === "string" && v.startsWith("event:")) return { event: clean(text(v.slice(6), "event", 80), 80) };
 	const at = typeof v === "string" ? Date.parse(/^\d{4}-\d\d-\d\d$/.test(v) ? `${v}T23:59:59` : v) : Number.NaN;
 	return !Number.isFinite(at) ? no("until is a day or time: 2026-12-31 or 2026-12-31T18:00") : at <= now ? no("until is in the past") : { at };
 }
@@ -174,11 +175,13 @@ const light = (r: Rule) => r.kind === "preference" && r.effect === "note";
 const later = (r: Rule, row: Row) => row.at > Math.max(r.since, r.changed?.at ?? 0, r.again ?? 0, r.past?.at(-1)?.back ?? 0) && row.row !== r.said.row;
 function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const now = o.now(), quote = text(q.quote, "quote", WORDS_MAX), means = clean(text(q.means, "means", MEANS_MAX), MEANS_MAX);
-	const kind = q.kind === undefined || q.kind === "rule" ? "rule" : q.kind === "preference" ? "preference" : no("kind is rule or preference");
+	const kind = q.kind === "rule" || q.kind === "preference" ? q.kind : no("Give kind: rule (temporary) or preference (personal). System change: todo/ticket. Lasting team practice: project file.");
+	if (!isObject(q.scope) || Object.values(q.scope).some((v) => Array.isArray(v) && !v.length)) no("Give scope: projects or {} for everyone; no empty lists");
+	if (kind === "rule" && !q.until) no("Give until: a date, event:description or lift (open until he lifts it)");
 	const acts = Array.isArray(q.acts) && q.acts.length ? [...new Set(q.acts as unknown[])].map((a) => ((ACTS as readonly unknown[]).includes(a) ? (a as string) : no(`acts takes ${ACTS.join(", ")}; anything else is a rule without acts, which sb only tells the sessions`))).sort() : undefined;
 	if (acts && kind === "preference") no("a preference stops nothing: leave acts out");
 	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), except = exceptOf(q.exceptions), end = endOf(q.until, now);
-	if ([quote, means, ...(except ?? []).map((e) => e.text)].some((t) => mask(t) !== t)) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
+	if ([quote, means, end.event ?? "", ...(except ?? []).map((e) => e.text)].some((t) => mask(t) !== t)) no("These words look like they hold a secret: a rule never carries one. Ask him to state the rule without it.");
 	const rows = wordsOf(o.slot, by.session, now), row = witness(rows, quote);
 	return changeRules(o.slot.stateDir, (f) => {
 		const named = q.replaces === undefined ? undefined : find(f, q.replaces);
@@ -196,7 +199,7 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
 		const back = acts && takenBack(rows, row, acts);
 		if (back) no(`He took it back at ${stamp(back.at)}: 「${clean(back.text, 120)}」. A new rule needs new words of his.`);
-		const repeat = acts && known(f).find((r) => r.effect === "stop" && inForce(r, now) && row.at > r.said.at && r.end.at === end.at && scopeKey(r.scope) === scopeKey(scope) && JSON.stringify([r.acts, r.except ?? []]) === JSON.stringify([acts, except ?? []]));
+		const repeat = acts && known(f).find((r) => r.effect === "stop" && inForce(r, now) && row.at > r.said.at && r.end.at === end.at && r.end.event === end.event && scopeKey(r.scope) === scopeKey(scope) && JSON.stringify([r.acts, r.except ?? []]) === JSON.stringify([acts, except ?? []]));
 		if (repeat) return { rule: Object.assign(repeat, { again: Math.max(repeat.again ?? 0, row.at) }), again: true };
 		const clash = acts && !beside && clashOf(f, now, { acts, scope });
 		if (clash) {

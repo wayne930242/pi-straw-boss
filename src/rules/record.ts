@@ -27,7 +27,7 @@ export interface Rule {
 	/** One line in his language: what the agents read. */
 	means: string;
 	acts?: string[]; scope: Scope; except?: Exception[];
-	since: number; end: { at?: number };
+	since: number; end: { at?: number; event?: string };
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
 	opened?: { acts: string[]; at: number; /** What the rule covered then, kept once his page changes that. */ scope?: Scope }[];
@@ -120,7 +120,7 @@ export const actWords = (acts: readonly string[] | undefined): string => (acts ?
 /** What a rule says to an agent, in one line. */
 export const ruleLine = (r: Rule): string => {
 	const scope = namesOf(r), ex = exceptions(r);
-	return `${r.id} ${r.kind === "preference" ? "preference" : r.effect === "stop" ? `stops ${actWords(r.acts)}` : "rule"}: ${r.means}${scope ? ` [${scope}]` : ""}${ex ? ` Exceptions: ${ex}.` : ""}${r.end.at !== undefined ? ` Until ${stamp(r.end.at)}.` : ""}`;
+	return `${r.id} ${r.kind === "preference" ? "preference" : r.effect === "stop" ? `stops ${actWords(r.acts)}` : "rule"}: ${r.means}${scope ? ` [${scope}]` : ""}${ex ? ` Exceptions: ${ex}.` : ""}${r.end.at !== undefined ? ` Until ${stamp(r.end.at)}.` : r.end.event ? ` Until ${r.end.event}.` : ""}`;
 };
 export const TEXT_BYTES = 4096;
 /** The rules in force for a session, as it is told them; empty when there are none. A child hears no preference. */
