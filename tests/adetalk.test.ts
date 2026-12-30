@@ -604,7 +604,6 @@ test("on a phone with the keyboard open the log gives way to the box, and while 
 	assert.match(kbd, /> \.chat-root \{ min-height: 0; \}/, "no six lines kept for the log: +, / and Send stay in view");
 	assert.match(kbd, /> \.tower-notes \{ flex: 0 1 auto; min-height: 0; overflow-y: auto; \}/);
 	assert.match(kbd, /&:has\(\.composer:focus-within\) > :is\(\.todos, \.monitors\):not\(:focus-within, :active\) \{ display: none; \}/);
-	assert.match(kbd, /> \.queue-list \{ max-height: 92px; \} \.queue-list p > span \{ -webkit-line-clamp: 1; \}/);
 });
 
 /** A selector's weight as (ids, classes + attributes + pseudo-classes), an `:is()` or `:not()` as its heaviest member. */

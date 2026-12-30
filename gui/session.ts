@@ -291,8 +291,9 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			if (dialogs) fillRunDialogs(dialogs, isHead ? HEAD_KEY : hit?.base.id ?? wsOf(scene), scene.info?.dialogs);
 			drawTodos(view, scene.info?.todos, { net: scene.net, main: u?.key });
 			drawMonitors(view, u?.monitors);
-			drawQueued(view, u?.queued, u?.key, Boolean(u?.service), ade() && narrow());
-			foldQueue(view, u?.queued?.length ?? 0);
+			const back = ade() && narrow(); // there every row stays in view, and nothing folds
+			drawQueued(view, u?.queued, u?.key, Boolean(u?.service), back);
+			foldQueue(view, back ? 0 : u?.queued?.length ?? 0);
 			drawRowsFold(view, ade(), scene.info?.todos, u?.monitors?.length);
 			const notes = view.querySelector<HTMLElement>(".tower-notices");
 			const waitCards = notes && fillNotices(notes, hit?.base.id ?? wsOf(scene), u?.service, u?.key, (k) => locate(scene.net, k)?.base.id, Boolean(hit?.base.box));

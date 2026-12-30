@@ -18,8 +18,8 @@ export function drawQueued(view: HTMLElement, list: Queued[] | undefined, sessio
 	if (!box) return;
 	box.hidden = !list?.length;
 	const act = view.querySelector<HTMLElement>(".queue-act");
-	if (act) act.hidden = !list?.length || server;
 	back &&= !server && Boolean(act);
+	if (act) act.hidden = !list?.length || server || back;
 	const label = (q: Queued) => q.as === "start" ? m.queued_start() : q.why ? { off: m.queued_wait_off, refused: m.queued_wait_refused, full: m.queued_wait_full, offline: m.queued_wait_offline, unproven: m.queued_wait_unproven }[q.why]() : server ? m.queued_server() : q.as === "steer" ? m.queued_steer() : m.queued_follow();
 	const said = JSON.stringify([session, back, document.documentElement?.dataset.view, ...(list ?? []).map((q) => [q.as, label(q), q.text])]);
 	if (drawn.get(box) === said) return;
@@ -34,6 +34,7 @@ export function drawQueued(view: HTMLElement, list: Queued[] | undefined, sessio
 		body.append(Object.assign(document.createElement("b"), { textContent: label(q) }), q.text);
 		p.append(body);
 		if (back) {
+			p.className = "q-back";
 			// The session gives all it has queued back at once, so with several the last row says so.
 			if (i === all.length - 1) p.append(h("i", null, i ? m.queue_edit() : m.ade_edit()));
 			const take = () => act!.querySelector("button")?.click();

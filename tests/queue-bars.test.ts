@@ -343,12 +343,13 @@ test("ADE on a phone: each queued message says it can be edited, and a press on 
 	const show = (q: Queued[], server = false, back = true) => (drawQueued(view as never, q, "s", server, back), [...list.children]), one: Queued = { text: "fix the header", as: "steer" };
 	const [row] = show([one]);
 	assert.match(row!.textContent, new RegExp(`fix the header${m.ade_edit()}$`));
-	assert.deepEqual([row!.getAttribute("role"), row!.getAttribute("tabindex")], ["button", "0"]);
+	assert.deepEqual([row!.getAttribute("role"), row!.getAttribute("tabindex"), act.hidden], ["button", "0", true], "the row is the button, so the line under the list goes");
 	row!.click();
 	assert.equal(takes, 1);
 	await new Promise((r) => setImmediate(r));
 	row!.bubble("keydown", { key: "Enter", preventDefault() {} });
 	assert.equal(takes, 2);
+	assert.deepEqual([declared(".queue-list .q-back span", "-webkit-line-clamp"), declared("[data-kbd] .queue-list .q-back span", "-webkit-line-clamp")], ["2", "1"], "in view while he types too, a line each");
 	const many = show([one, { text: "then ship", as: "followUp" }]);
 	assert.deepEqual(many.map((x) => x.textContent.endsWith(m.queue_edit())), [false, true], "with several it says that all come back, once");
 	for (const [server, back] of [[true, true], [false, false]] as const) assert.equal(show([one], server, back)[0]!.textContent.includes(m.ade_edit()), false, `${server} ${back}`);

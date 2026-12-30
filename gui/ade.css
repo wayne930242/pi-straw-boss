@@ -349,12 +349,6 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	html[data-mode="ade"] .ade-next > b { flex: 1; font: 600 14px var(--sans); white-space: nowrap; }
 	html[data-mode="ade"] .ade-next-go { flex: none; color: var(--ade-state); font: 14px var(--sans); }
 	html[data-mode="ade"] .ade-next-go::after { content: "  ›"; white-space: pre; }
-	/* What he has queued stays in view, a line or two each, and a press on it takes it back (bars.ts). */
-	html[data-mode="ade"] .comms-in > :is(.queue-bar, .queue-act) { display: none; }
-	html[data-mode="ade"] .comms-in > .queue-list:not([hidden]) { display: grid; flex: none; max-height: 132px; overflow-y: auto; }
-	html[data-mode="ade"] .queue-list p[tabindex] { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 44px; max-width: 100%; }
-	html[data-mode="ade"] .queue-list p > span { -webkit-line-clamp: 2; }
-	html[data-mode="ade"] .queue-list i { flex: none; color: var(--text); font-style: normal; }
 	/* 待辦 and 背景 are one row until he opens it. */
 	html[data-mode="ade"] .comms-in > .ade-rows-fold { gap: 14px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); background: none; color: var(--dim); font: 13px var(--sans); white-space: nowrap; cursor: pointer; }
 	html[data-mode="ade"] .ade-rows-fold > :first-child { color: var(--text); font-weight: 600; }
