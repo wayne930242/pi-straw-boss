@@ -15,7 +15,7 @@ import { openWorker, type WorkerSlip } from "./workerally.ts";
 import { integrationBases } from "./workeropen.ts";
 import { renewBook } from "./workerbook.ts";
 import { shortId } from "../link/device.ts";
-import { NoTowerYet, type PoolWorkerOpen } from "./poolbox.ts";
+import { NoTowerYet, TOWER_WAIT_MS, type PoolWorkerOpen } from "./poolbox.ts";
 
 // The towers' side of the worker door (workerally.ts), kept out of towers.ts: the run's peer and asks, the workspace's checkout, the route, and the code's reply to the slip's ask.
 
@@ -65,11 +65,40 @@ async function workerDoor(d: Deps): Promise<Opened> {
 	}, request.peer as OpenerPeer, request as OpenRequest & { slip: WorkerSlip });
 }
 
+/** Pin the project while its tower comes up, then the exact workspace (which can be above the project)
+ * through the last await of the launch. A minute retry replaces only its own item's hold. */
+export function poolLaunches(now: () => number) {
+	const pending = new Map<string, { project: string; workspace?: string; until?: number }>();
+	return {
+		keeps({ record }: LiveLike) {
+			for (const [id, p] of pending) {
+				if (p.until !== undefined && now() >= p.until) { pending.delete(id); continue; }
+				if (p.workspace ? p.workspace === record.workspace : record.cwd && inside(record.cwd, p.project)) return true;
+			}
+			return false;
+		},
+		async open(w: PoolWorkerOpen, launch: (selected: (ws: string) => void) => Promise<Opened>) {
+			const id = w.claim.item.id, project = w.project;
+			pending.set(id, { project });
+			try {
+				const result = await launch(workspace => pending.set(id, { project, workspace }));
+				pending.delete(id);
+				return result;
+			} catch (error) {
+				const confirmed = w.claim.item.from?.confirmed;
+				if (error instanceof NoTowerYet && confirmed !== undefined) pending.set(id, { project, until: confirmed + TOWER_WAIT_MS });
+				else pending.delete(id);
+				throw error;
+			}
+		},
+	};
+}
+
 /**
  * A pool item's worker (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decision 2): opened by code through the same door as a slip's, as the tower identity of a live tower in the item's project, for the
  * device that pushed it, at `dispatch` (the push was judged so by code). No ally run takes part. NoTowerYet when no tower of the project runs here: `tower` is asked for one, and the item waits a minute.
  */
-export async function poolWorkerDoor(t: { slot: Slot; live(): (LiveLike & { record: { cwd?: string } })[]; answered: ReturnType<typeof answeredAsks>; o: Deps["o"]; now(): number; log: Deps["log"]; run?: HerdrRun; tower?(project: string): void }, w: PoolWorkerOpen): Promise<Opened> {
+export async function poolWorkerDoor(t: { selected(ws: string): void; slot: Slot; live(): (LiveLike & { record: { cwd?: string } })[]; answered: ReturnType<typeof answeredAsks>; o: Deps["o"]; now(): number; log: Deps["log"]; run?: HerdrRun; tower?(project: string): void }, w: PoolWorkerOpen): Promise<Opened> {
 	const live = () => t.live().filter((x) => x.openAlly);
 	let l = live().find((x) => x.record.cwd !== undefined && inside(x.record.cwd, w.project)), checkout: string | undefined;
 	const give = w.claim.item.from?.give;
@@ -81,6 +110,7 @@ export async function poolWorkerDoor(t: { slot: Slot; live(): (LiveLike & { reco
 	// Refused by the box itself, an item opens no tower: the workspace and tower opened for it would stay behind, and draw the waits of the project's other mains (box 1, 12/30).
 	if (!l && !give) openGate({ stateDir: t.slot.stateDir, now: t.now }, { id: `link:${w.device}` }, w.spec);
 	if (!l) throw (t.tower?.(w.project), new NoTowerYet(`no tower of ${w.project.split("/").at(-1)} runs on this computer yet`));
+	t.selected(l.record.workspace);
 	const short = shortId(w.device), peer = { device: w.device, label: w.label, short, team: w.team, teamName: w.team.slice(0, 6) };
 	if(give&&l.openAlly)return l.openAlly({request:w.brief,sender:`link:${w.device}`,peer:{id:`link:${w.device}`,label:w.label,short},duty:'coordinator',poolClaim:w.claim,label:give.name,model:w.spec.model});
 	const who: RunWho = { id: `pool-${w.claim.item.id}`, kind: "ally", workspace: l.record.workspace, device: w.device, deviceLabel: w.label, deviceShort: short, team: w.team, level: "dispatch", pane: "" };

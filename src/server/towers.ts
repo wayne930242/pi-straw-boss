@@ -16,7 +16,7 @@ import { createStanding } from "./standing.ts";
 import { createKids } from "./runkids.ts";
 import { resolvePi } from "./runchild.ts";
 import { digestOf, headLabel, openCards, waitList, waitRows } from "./waitlist.ts";
-import { poolWorkerDoor, workerEndsOf } from "./workerwire.ts";
+import { poolLaunches, poolWorkerDoor, workerEndsOf } from "./workerwire.ts";
 import { openTower } from "./opentower.ts";
 import { dropOpened, readRoutes, setStop } from "./allyroute.ts";
 import { createRevoker, type OpenedMain } from "./revoke.ts";
@@ -107,7 +107,8 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 	const gate = createGate({ slot, now, sleep, lines: core.lines, log: (event, facts) => log.line(event, facts), notice: (workspace, text, key) => runs.notice(workspace, text, key) });
 	const standing = createStanding({ meter: o.meter, run, api: cfg.api, world: cfg.world, sleep, now, log, command: core.o.promptCommand ?? (() => undefined), timers: core.o.standing, ...(core.o.standingWait ? { wait: core.o.standingWait } : {}), ...(core.o.runs?.platform ? { platform: core.o.runs.platform } : {}), ...(core.o.runs?.alive ? { alive: core.o.runs.alive } : {}), locale: () => localeOf(core.o.env, slot.stateDir), attended: () => !core.o.unattended?.(), once: () => headless() });
 	const { release, publish, register, retryWaits, dropWaits, answeredWait, keptWait } = createTowerIdentity(core);
-	const { proven, renew, stow, unstow, untab, follow, readopt, settled, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane);
+	const launches = poolLaunches(now);
+	const { proven, renew, stow, unstow, untab, follow, readopt, settled, holds, locate, lose, prove, herdrChanged, look, reseat, unseat } = createTowerSeat(core, closePane, launches.keeps);
 	const { residentOf, adopt, activate, answer, ensure, openHeadless, tabToShow } = createTowerStart(core, closePane);
 
 	// --- the head tower ------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -310,7 +311,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 			if(!service?.revive||service.stopped||service.state!=='live'||isHeadL(service))throw Error('Workspace opener unavailable');
 			await service.revive({session,reason:'Resume open box work',report:{delegate,key}});
 		},
-		poolWorker: (w) => poolWorkerDoor({ slot, live: () => [...services.values()].filter((l) => !l.stopped && l.state === "live" && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, workspaces: terminal, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w), // a pool item's worker, by code (Phase C)
+		poolWorker: (w) => launches.open(w, selected => poolWorkerDoor({ selected, slot, live: () => [...services.values()].filter((l) => !l.stopped && !l.renewing && l.state === "live" && l.client?.isConnected() && !isHeadL(l)), answered, o: core.o, now, log, run, tower: (project) => void openTower({ run, workspaces: terminal, towers: () => api, now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "" }, project, undefined, core.o.unattended?.() !== true).catch((cause: Error) => error("pool-tower", cause.message)) }, w)), // a pool item's worker, by code (Phase C)
 		watchSend: async (workspace, session, text, facts) => ((l) => (l && l.state === "live" && !l.stopped && !isHeadL(l) && l.control ? l.control.notify(session, { text, ...facts }) : Promise.resolve(false)))(services.get(workspace)),
 		async viewExisting(ws, holder) {
 			await activate();
