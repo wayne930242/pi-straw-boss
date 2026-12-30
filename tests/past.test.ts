@@ -280,6 +280,14 @@ test('G07: rule card results preserve choices, including the whole lift, not ord
 	assert.deepEqual(readPast(sw.stateDir).map(x=>x.text).sort(),['He ended R1, everywhere.', 'Keep']);
 });
 
+test('R6-F004: a rule press is titled with the meaning of the rule, and two presses on one rule stay two answers', async t => {
+	const sw = new ServerWorld(); t.after(() => sw.close());
+	const rule = (toolCallId:string,text:string) => message({role:'toolResult',toolName:'boss_rule',toolCallId,details:{id:'R1',rev:1,means:'先不開新票'},content:[{type:'text',text}]});
+	session(sw,'main',[main,rule('c1','W1: the boss chose "Keep" (then: hold); the tower was told.\nR1 stands.'),rule('c2','He ended R1, everywhere. x'),rule('c3','He ended R1, everywhere. x')]);
+	await (await sw.start({gui:false})).handle.ready; await past(sw,'fill');
+	assert.deepEqual(readPast(sw.stateDir).map(x=>x.title),Array(3).fill('R1 先不開新票'));
+});
+
 test('legacy wait results keep the actual question and need answers come from the server, not its acknowledgement', async t => {
 	const sw = new ServerWorld(); t.after(() => sw.close());
 	const waits = message({role:'toolResult', toolName:'board_read', details:{ waits:[{card:'W3',do:'Which field?'}] }});

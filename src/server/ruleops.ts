@@ -143,7 +143,7 @@ function endOf(v: unknown, now: number): Rule["end"] {
 }
 
 export interface RuleOps { slot: Slot; now(): number }
-type Done = { rule: Rule; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
+type Done = { rule: Rule; /** Noted, and still refused with these words. */ refused?: string; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
 /** The records this sb understands; the others stay as they are in the file. */
 const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 /** Another stop in force on one of these acts whose scope can meet this one; `after`: recorded since then. */
@@ -180,7 +180,12 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		const repeat = acts && known(f).find((r) => r.effect === "stop" && inForce(r, now) && row.at > r.said.at && r.end.at === end.at && scopeKey(r.scope) === scopeKey(scope) && JSON.stringify([r.acts, r.except ?? []]) === JSON.stringify([acts, except ?? []]));
 		if (repeat) return { rule: Object.assign(repeat, { again: Math.max(repeat.again ?? 0, row.at) }), again: true };
 		const clash = acts && !beside && clashOf(f, now, { acts, scope });
-		if (clash) no(`${clash.id} already stops this there: ${ruleLine(clash)} Leave it. If his words ban more than it does, add them with replaces: "${clash.id}": both then hold.`);
+		if (clash) {
+			const why = `${clash.id} already stops this there: ${ruleLine(clash)} Leave it. If his words ban more than it does, add them with replaces: "${clash.id}": both then hold.`;
+			// The same ban with an exception, an end or a part let through: that he said it again counts, so no older line ends it. The note is saved first; the refusal follows the write.
+			if (row.at <= clash.said.at || JSON.stringify(clash.acts) !== JSON.stringify(acts) || scopeKey(clash.scope) !== scopeKey(scope)) no(why);
+			return { rule: Object.assign(clash, { again: Math.max(clash.again ?? 0, row.at) }), refused: `${why} That he said it again is noted.` };
+		}
 		const rule: Rule = {
 			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(mainNames ? { mainNames } : {}), ...(except ? { except } : {}),
 			since: now, changed: { at: now, how: "said", words: quote }, end, ...(old ? { replaces: old.id } : {}), by,
@@ -213,7 +218,7 @@ function ask(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const now = o.now(), { rules: all } = readRules(o.slot.stateDir).file, r = all.find((x) => x.id === String(q.id).toUpperCase()) ?? no(`No rule ${clean(q.id, 12)}`), was = ended(r, now);
 	if (was) return was;
 	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), text = namesOf({ scope, mainNames }), role = typeof q.role === "string" ? clean(q.role, 20) : "main";
-	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
+	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, spoke: (since) => saidSince(o.slot, since).some((x) => x.via === "typed" && (cancels(r, r.acts ?? [], x.text) || concerns(r, x.text) || liftOf(r, [], x.text))), ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
 }
 /** His press on that card, by the option's place. A rule that ended meanwhile stays as it ended. */
 export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: RuleAsk, option: number, via: string, by: string | undefined, row: string): void {
@@ -284,7 +289,7 @@ export function ruleReply(o: RuleOps, request: Request): Reply | undefined {
 	const done = (d: Done): Reply => { const over = d.rule.ended ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); return { ok: true, ...d }; };
 	try {
 		switch (request.op) {
-			case "add": return done(add(o, q, by));
+			case "add": return done(((d) => (d.refused ? no(d.refused) : d))(add(o, q, by)));
 			case "lift": return done(lift(o, q, by));
 			case "ask": return done(ask(o, q, by));
 			case "except": return { ok: true, ...except(o, q, by) };
