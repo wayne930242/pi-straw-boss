@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { handoffText } from '../train/handoff.ts';
 import { type RestartRule, trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
-import { flying, type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
+import { cameBack, flying, type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -76,7 +76,7 @@ interface Checked { clash?: Clash; head: string; app: string; unchecked?: string
 /** The slip of a car a start holds, by what is kept of its sender's todo. */
 const slipHeld = ({ project, key, file, told }: Unconfirmed) => slipOf({ project, key, file, ...(told ? { notice: told } : {}) });
 /** Why sb does not say which of two heads rides: both, and when each was first sent. */
-const doubtWord = (mine: Slip, other: Slip) => `sb cannot tell whether both heads ride: ${mine.head} (branch ${mine.branch}) was first sent at ${iso(mine.at)}, ${other.head} (branch ${other.branch}) was first sent at ${iso(other.at)}`;
+const doubtWord = (mine: Slip, other: Slip) => `sb cannot tell whether both heads ride: ${mine.head} (branch ${mine.branch}) was first sent at ${iso(mine.at)}, ${other.head} (branch ${other.branch}) was first sent at ${iso(other.at)}${other.life && endOf(other.life.file) ? " and has landed" : ""}`;
 const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
@@ -178,7 +178,7 @@ export class CarBook {
 			if (this.unread === undefined) this.d.log?.("cars-store-unread", { reason: why });
 			this.unread = why;
 			this.kept = { kind: "refused", reason: why };
-			this.lostCopy = `sb: the saved car book is there, but ${why}, since the sb server started at ${iso(this.since)}. The cars it holds are not back yet. sb left the file as it is, saves nothing over it, and reads it again every few seconds: once it can, those cars come back and saving goes on. Until then a car received now is lost if the sb server stops. Nobody has to send a slip again; make the file in the sb server's carbook folder readable.`;
+			this.lostCopy = `sb: the saved car book is there, but ${why}, since the sb server started at ${iso(this.since)}. The cars it holds are not back yet. sb left the file as it is, saves nothing over it, and reads it again every few seconds: once it can, those cars come back and saving goes on. Until then a car received now is lost if the sb server stops, no pool claim is ended, no ticket is freed, and no pool item that was claimed before is offered; the rest of the pool goes on. Nobody has to send a slip again; make the file in the sb server's carbook folder readable.`;
 			return Promise.resolve();
 		};
 		const refuse = (reason: string) => {
@@ -704,32 +704,39 @@ export class CarBook {
 	lapsed(): Unconfirmed[] { const now = this.d.now(); return now - this.since < SETTLE_MS ? [] : this.unclaimed().filter(({ told }) => ((done) => !done?.unclaimed && now - Date.parse(done?.left?.at ?? iso(this.since)) >= RESTART_KEEP_MS)(told?.todo?.done)); }
 	/** A tower has it; kept with the car, for the starts to come. */
 	noteLapsed(u: Unconfirmed, how: string): void { this.note(u, "unclaimed", how); this.dirty(); }
-	private note(u: Unconfirmed, step: "left" | "unclaimed" | HeldTold, how: string, at = this.d.now()): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(at), how }; }
+	private note(u: Unconfirmed, step: "left" | "unclaimed" | "doubt" | HeldTold, how: string, at = this.d.now()): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(at), how }; }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}
-	/** Another live head of the car's branch or ticket that was first sent after `since`: whether both ride, only a person can say. Heads that rode together before are none, also when one was sent again. */
-	private otherHead({ project, app, car }: CarFile, since: number, slips: readonly Slip[]): Slip | undefined {
+	/** Another live head (with `landed`, also one that landed) of the car's branch or ticket that was first sent after `since`: whether both ride, only a person can say. Heads that rode together before are none, also when one was sent again. */
+	private otherHead({ project, app, car }: CarFile, since: number, slips: readonly Slip[], landed = false): Slip | undefined {
 		const first = (s: Slip) => { const u = this.unconfirmed.get(`${project}\0${carFileName(app, s.head)}`); return u && !endOf(u.file) ? Math.min(s.at, slipHeld(u).at) : s.at; };
-		return slips.filter((s) => flying(s) && s.app === app && (!s.project || s.project === project) && s.head !== car.head && (s.branch === car.branch || s.tickets.some((t) => car.tickets.includes(t))) && first(s) > since).at(-1);
+		return slips.filter((s) => (flying(s) || (landed && !!s.life && endOf(s.life.file)?.state === "landed")) && s.app === app && (!s.project || s.project === project) && s.head !== car.head && (s.branch === car.branch || s.tickets.some((t) => car.tickets.includes(t))) && first(s) > since).at(-1);
 	}
 	/** When a start first left a car. */
 	private leftAt(u: Unconfirmed): number { return Date.parse(u.told?.todo?.done.left?.at ?? iso(this.since)); }
-	/** The other head for which a held car waits for its integrator's word; none while its train rules, or without a slip he could answer. */
-	private doubt(u: Unconfirmed, slips: readonly Slip[] = this.slips()): Slip | undefined {
-		return u.slip && slipFacts(u.slip) ? this.otherHead(u.file, this.leftAt(u), slips) : undefined;
+	/** Why a held car waits for its integrator's word: another head of its work rides or landed. Only that head's return ends it, not its landing leaving the book. None without a slip he could answer. */
+	private doubt(u: Unconfirmed, slips: readonly Slip[] = this.slips()): string | undefined {
+		if (!u.slip || !slipFacts(u.slip)) return undefined;
+		const other = this.otherHead(u.file, this.leftAt(u), slips, true), said = u.told?.todo?.done.doubt?.how;
+		if (other) return doubtWord(slipHeld(u), other);
+		return said && !slips.some((s) => s.head !== u.file.car.head && said.includes(s.head) && s.life && cameBack(s.life)) ? said : undefined;
 	}
 	/** A board, or another live head of the same work, can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
-	restartRule(u: Unconfirmed): "skip" | Exclude<RestartRule, "landed"> {
+	restartRule(u: Unconfirmed): "skip" | RestartRule {
 		const code = String(u.file.states[0]!.train), { project } = u;
 		const key = `${project}\0${u.key}`;
 		if (this.unconfirmed.get(key) !== u || this.passed.has(u)) return "skip" as const;
 		const train = this.trainOf(project, code), rule = trainRestartRule(this.d, u, code, train);
 		if (rule && rule !== "landed") return rule;
-		// A train this server knows sets its car's landing itself, which git proves, once the car is back.
-		if (!rule) { const other = this.doubt(u); return other && { wait: doubtWord(slipHeld(u), other), doubt: true }; }
-		if (train?.heads.includes(u.file.car.head)) return undefined;
 		const done = u.told?.todo?.done;
+		if (!rule) {
+			const why = this.doubt(u);
+			if (why !== done?.doubt?.how) { if (why) this.note(u, "doubt", why); else delete done!.doubt; this.dirty(); }
+			return why === undefined ? undefined : { wait: why, doubt: true };
+		}
+		// A train this server knows sets its car's landing itself, which git proves, once the car is back.
+		if (train?.heads.includes(u.file.car.head)) return "landed";
 		// Held by this start, or left by an earlier one, and no tower knows of it yet: the landing was told to nobody.
 		if (!done?.unclaimed && (this.heldWhy.has(u) || this.leftAt(u) < this.since || done?.heldSender || done?.heldIntegrator)) {
 			this.passed.add(u);
@@ -752,7 +759,7 @@ export class CarBook {
 	/** A car a start took back made this book's life again (carrehydrate.ts): with the forward of its slip when it rides on, and the sender looks at once. False when the car is held no longer (the integrator set it again meanwhile). */
 	adopt(u: Unconfirmed, life: Held, forward?: ForwardRecord): boolean {
 		const rule = this.restartRule(u);
-		if (rule === "skip" || (rule && ("wait" in rule || forward)) || this.viewOf(u.project, u.file.app, u.file.car.head)) return false;
+		if (rule === "skip" || (rule && rule !== "landed" && ("wait" in rule || forward)) || this.viewOf(u.project, u.file.app, u.file.car.head)) return false;
 		if (forward) this.forwards = [...this.forwards, forward].slice(-MAX_FORWARDS);
 		this.keep(u.project, u.key, life, undefined, u.file.car.tickets[0] ?? u.key);
 		return true;
@@ -792,7 +799,7 @@ export class CarBook {
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
 		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) { sameCargo(stored, u, this.d.now()); this.unconfirmed.delete(key); }
-		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator"] as const) delete stored.notice.todo.done[step];
+		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator", "doubt"] as const) delete stored.notice.todo.done[step];
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });

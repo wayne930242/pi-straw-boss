@@ -12,7 +12,7 @@ import type { MainCap, MainFacts } from "../src/capacity.ts";
 import { writeHeir } from "../src/carry.ts";
 import { closeoutPath } from "../src/closeout.ts";
 import { parkRole, recordPath } from "../src/roles.ts";
-import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, homeOf, poolDir, poolKey, postItem, readItem, returnItem, updateItem } from "../src/pool/store.ts";
 import { staleText } from "../src/pool/rule.ts";
 import { CarBook } from "../src/server/carbook.ts";
 import { diskFate } from "../src/server/carfate.ts";
@@ -22,6 +22,8 @@ import { emptyCar } from "../src/train/cars.ts";
 import { topicsDir } from "../src/topic.ts";
 import { changeRules } from "../src/server/ruleops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
+import { startCap } from "../src/server/capops.ts";
+import { until } from "./server-world.ts";
 
 // The server's look at the pools (docs/specs/2026-12-02-todo-pool.md §4): an item is offered once to one idle main whose topic covers its own targets, then after 30 minutes or a decline to the next; an item with no
 // target goes to the project's tower at once; none to a working pane; a 15-minute wait raises one `pool_waits` to the project's tower; an item a tower marked unplaceable reaches the head tower once; the lease: a dead holder's claim returns at 30 minutes with the progress its journal recorded, a journal that shows it completed marks it done, a closed-out holder's claim waits for `taken` or 24 h, a claim
@@ -800,4 +802,50 @@ test("a rule of the boss against starting work holds the pool's offers until its
 	changeRules(w.dir, (f) => void (f.rules[0]!.ended = { at: 2, why: "lifted" }));
 	await tick();
 	assert.deepEqual(w.told.map((t) => t.to), ["idle"]);
+});
+
+test("R3-F001: while the car book cannot be read, an unclaimed item is still offered and a claimed one keeps its lease; no item claimed before is offered or asked to be placed, and all of it goes on once the book reads", async () => {
+	const w = world();
+	let unread = true;
+	const asked: string[] = [];
+	w.deps.unread = () => unread;
+	w.deps.auto = async (_round, held) => { asked.push(...[fresh, before, claimed].filter((it) => held(readItem(w.dir, w.key, it.id)!)).map((it) => it.id)); return 0; };
+	const post = (subject: string) => postItem(w.dir, { project: w.r.sb, task: w.at(subject), by: "boss", now: w.now() });
+	const before = post("Claimed before"), claimed = post("Its holder closed");
+	const n = claimItem(w.dir, w.key, before.id, { by: "gone-0", now: w.now() });
+	assert.ok("n" in n);
+	returnItem(w.dir, w.key, before.id, { n: n.n, now: w.now(), why: "not now" });
+	claimItem(w.dir, w.key, claimed.id, { by: "gone-1", now: w.now() });
+	const fresh = post("Never claimed"), watch = createPoolWatch(w.deps);
+	w.main("idle-1");
+	w.main("idle-2");
+	await watch.tick(w.facts, w.caps);
+	assert.deepEqual(w.told.map((t) => [fresh, before, claimed].findIndex((it) => t.text.includes(it.id))), [0]);
+	w.step(3 * 60 * MIN);
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, claimed.id)!.state, "claimed");
+	assert.ok(![...w.told, ...w.towers].some((t) => t.text.includes(before.id)), "nobody is asked to take or place it");
+	assert.deepEqual(asked, [before.id, before.id], "nor does a teammate's box get it");
+	unread = false;
+	await watch.tick(w.facts, w.caps);
+	assert.equal(readItem(w.dir, w.key, claimed.id)!.state, "open", "its lease ends now");
+	assert.ok([...w.told, ...w.towers].some((t) => t.text.includes(before.id)));
+	assert.equal(asked.length, 2);
+});
+
+test("R3-F001: the server's minute look reaches the pool while the car book cannot be read, and ends no lease then", async () => {
+	const w = world(), it = postItem(w.dir, { project: w.r.sb, task: w.at("Its holder closed"), by: "boss", now: w.now() });
+	claimItem(w.dir, w.key, it.id, { by: "gone-1", now: w.now() });
+	let looks = 0;
+	const book: { unread?: string; onState(): () => void } = { unread: "book.json cannot be read (EACCES)", onState: () => () => {} };
+	const stop = startCap({
+		stateDir: w.dir, now: w.now, log: () => {}, run: async () => '{"result":{"panes":[]}}', sessions: async () => [], towers: () => undefined, unattended: () => false, monitorPanes: () => new Set(), watches: () => [], allies: () => [],
+		tellSession: async () => false, over: {}, every: 20, cars: { book } as never, box: { tick: async () => void looks++ },
+	});
+	try {
+		await until(() => looks >= 2, "the pool's look, box work included");
+		assert.equal(readItem(w.dir, w.key, it.id)!.state, "claimed");
+		book.unread = undefined;
+		await until(() => readItem(w.dir, w.key, it.id)!.state === "open", "the lease to end once the book reads");
+	} finally { stop?.(); }
 });

@@ -417,6 +417,7 @@ for (const which of ["book.json", "seal.key"] as const) test(`CR-F003: a ${which
 	const { book } = await restart(w);
 	assert.deepEqual([logged(w, "cars-store-unread").length, logged(w, "cars-store-refused").length], [1, 0]);
 	assert.match(book.lostCopy!, /cannot be read \(EACCES\).*reads it again/s);
+	assert.match(book.lostCopy!, /no pool claim is ended, no ticket is freed, and no pool item that was claimed before is offered/);
 	const look = rehydrator({ book, now: w.now, sessions: async () => [COORD, COORD2, INTEG], successor: (id) => id, integrator: async () => INTEG, checkout: async () => w.checkout, check: () => [] });
 	assert.equal(await look.tick(), false, "the looks go on although no car is held yet");
 	// Work goes on meanwhile, and is not saved over the file.

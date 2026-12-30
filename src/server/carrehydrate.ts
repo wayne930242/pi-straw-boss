@@ -54,16 +54,17 @@ interface Telling { advice: Advice; id: string; text: string; next: number }
 const carLine = ({ u, why, advice }: HeldCar) => `- ${u.project}/${u.file.app} ${u.file.car.tickets[0]} at ${u.file.car.head.slice(0, 12)}: ${why}. ${ADVICE[advice]}`;
 const heldText = (car: HeldCar, who: string) => [`sb: the sb server restarted and still holds a car ${who}. It did not come back and nothing is to be reworked:`, carLine(car), "train_car state=restart lists it."].join("\n");
 
-/** Who takes the car back, or why not. A first look does not decide a missing session. */
-async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>, session: string): Promise<{ why: string; missing?: true; again?: true } | { session: string }> {
+/** Who takes the car back, or why not. A first look does not decide a missing session. Once a train this server knows has `landed` it, its slip is asked nothing more: the train sets the landing. */
+async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<string>, session: string, landed: boolean): Promise<{ why: string; missing?: true; again?: true } | { session: string }> {
 	const coordinator = u.file.coordinator, integrator = u.file.states[0]!.by.session;
 	const facts = u.slip ? slipFacts(u.slip) : undefined;
-	if (!u.slip || !facts) return { why: "its saved slip cannot be parsed" };
-	if (facts.app !== u.file.app || facts.head !== u.file.car.head || facts.branch !== u.file.car.branch || facts.tickets.join(" ") !== u.file.car.tickets.join(" ")) return { why: "its saved slip names another car" };
+	if (!landed && (!u.slip || !facts)) return { why: "its saved slip cannot be parsed" };
+	if (!landed && (facts!.app !== u.file.app || facts!.head !== u.file.car.head || facts!.branch !== u.file.car.branch || facts!.tickets.join(" ") !== u.file.car.tickets.join(" "))) return { why: "its saved slip names another car" };
 	if (session !== integrator && live.has(session) && await d.integrator(u.project) !== session) return { why: `successor ${session} is not the live integrator of ${u.project}`, missing: true };
+	if (landed && live.has(session)) return { session };
 	const dir = live.has(session) ? await d.checkout(session).catch(() => undefined) : undefined;
 	if (!dir) return { why: `its integrator ${integrator}${session === integrator ? "" : ` and successor ${session}`} ${session === integrator ? "is" : "are"} not live, so its project's apps.json cannot be read`, missing: true };
-	const checked = (d.check ?? slipRefusals)(u.slip, coordinator, dir);
+	const checked = (d.check ?? slipRefusals)(u.slip!, coordinator, dir);
 	if (!Array.isArray(checked)) return { why: `its slip cannot be checked (${checked.unread})`, missing: true }; // not read is not refused, as at the door
 	return checked.length ? { why: `its slip no longer passes train check: ${checked[0]!.replace(/^sb: /, "")}`, again: true } : { session };
 }
@@ -144,14 +145,14 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			} else absent.delete(u);
 			const rule = d.book.restartRule(u);
 			if (rule === "skip") continue;
-			if (rule && "wait" in rule) {
+			if (rule && rule !== "landed" && "wait" in rule) {
 				const since = waiting.get(u) ?? now;
 				waiting.set(u, since);
-				if (rule.doubt || now - since >= AWAY_MS) late.push({ u, why: rule.wait, advice: rule.doubt ? "doubt" : "resend", session });
+				if (rule.doubt || now - since >= AWAY_MS) late.push({ u, why: rule.wait, advice: rule.doubt ? "doubt" : rule.known ? "itself" : "resend", session });
 				continue;
 			}
 			waiting.delete(u);
-			const found: { why: string; missing?: true; again?: true } | { session: string } = rule ?? await verdict(seen, u, live, session);
+			const found: { why: string; missing?: true; again?: true } | { session: string } = rule && rule !== "landed" ? rule : await verdict(seen, u, live, session, rule === "landed");
 			// A session nobody found says nothing about the car, so it never goes back for that: a return tells its author to rework it.
 			if ("why" in found && found.missing) {
 				if (now - (missed.get(u) ?? (missed.set(u, now), now)) >= MISSING_MS) late.push({ u, why: found.why, advice: "itself", session });
@@ -159,7 +160,7 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			}
 			const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 			if ("session" in found) {
-				const { life, forward } = riding(u, found.session, route.path);
+				const { life, forward } = u.slip && slipFacts(u.slip) ? riding(u, found.session, route.path) : { life: { file: u.file, notice: u.told ?? { v: 1 as const, states: {} } }, forward: undefined };
 				if (d.book.adopt(u, life, forward)) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "kept" });
 				continue;
 			}

@@ -92,7 +92,7 @@ test("an open train keeps its missing coordinator's receipt held until a fresh r
 	const look = back(w, book, [COORD2, INTEG]);
 	assert.equal(await look.tick(), false);
 	assert.equal(await later(w, look, AWAY_MS), false, "the looks go on");
-	assert.deepEqual((await w.integ.restart())?.entries.map(e => [e.head, e.held]), [[SHA_A, "car on open train"]]);
+	assert.deepEqual((await w.integ.restart())?.entries.map(e => [e.head, e.held]), [[SHA_A, "car on open train; no slip is needed, sb takes it back itself"]], "R3-F004: this server knows the train, which lands it");
 	assert.ok(!book.pending().some(p => p.file.car.head === SHA_A));
 	assert.equal(w.logs.filter(l => l.includes('"outcome":"held"') && l.includes("open train")).length, 1);
 	w.forwarded();
@@ -615,6 +615,59 @@ test("R2-F005: a later head does not send back a car whose train still runs afte
 	w.merged(repo(w).pushed);
 	await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
 	assert.deepEqual(book.viewOf("acme", "web", SHA_A)!.file.states.map((x) => x.state), ["received", "landed"]);
+});
+
+test("R3-F002, R3-F004: a car held on an open train that lands is taken back although its slip no longer passes the check, or is not there, and the train sets it landed", async () => {
+	for (const slip of ["refused", "gone"]) {
+		const { w, book } = await restarted(0, false), at = new Date(w.now()).toISOString();
+		const { at: seen, look } = telling(w, book, [COORD, COORD2, INTEG]);
+		seen.jammed = false;
+		const board = (steps: unknown[]) => writeBoard(w.stateDir, { v: 1, project: "acme", app: "web", code: CODE, writer: { session: INTEG, pid: 1, started: at }, updated: at, round: 1, cars: [{ head: SHA_A, tickets: ["T-15"], branch: "fix/t-15", coordinator: COORD, departs: "next", accept: "none" }], steps } as never);
+		await w.opened("develop", [SHA_A]);
+		board([]);
+		await look.tick();
+		await later(w, look, AWAY_MS);
+		assert.match(seen.told.find((t) => t.to === COORD)!.text, /car on open train\. No new slip is needed/);
+		const held = book.heldCars().find((u) => u.file.car.head === SHA_A)!;
+		if (slip === "refused") held.slip = held.slip!.replace("fix/t-15", "fix/other"); else delete held.slip;
+		board([{ id: 1, kind: "land", name: "land", status: "completed", round: 1, outcome: "passed" }]);
+		await look.tick();
+		w.merged(repo(w).pushed);
+		await w.train.set({ state: "landed", car: { head: SHA_A }, fields: { version: "1", commit: repo(w).pushed } });
+		assert.deepEqual(book.viewOf("acme", "web", SHA_A)!.file.states.map((x) => x.state), ["received", "landed"], slip);
+	}
+});
+
+test("R3-F003: once the other head landed, the older one stays held for the integrator's word, also over a restart and after the landing left the book", async () => {
+	const { w, book } = await restarted();
+	const { at, look } = telling(w, book, [COORD, COORD2, INTEG]);
+	await look.tick();
+	await replacedBy(w, book, "fix/t-15");
+	at.jammed = false;
+	await look.tick();
+	const code = "2026-11-06-z", url = await book.remoteOf(w.checkout);
+	book.noteTrain({ project: "acme", code, session: TRAIN, pane: "wA:p2", integrator: INTEG, base: "develop", heads: [SHA_NEW], ...(url ? { url } : {}) });
+	w.gone(TRAIN);
+	w.merged(repo(w).pushed, SHA_NEW, code);
+	w.tick(1000);
+	await w.integ.set({ state: "landed", car: { project: "acme", app: "web", head: SHA_NEW }, fields: { version: "1", commit: repo(w).pushed } });
+	assert.equal(await look.tick(), false);
+	assert.equal(book.viewOf("acme", "web", SHA_A), undefined, "sb does not take the replaced head back");
+	assert.match(String((await w.integ.restart())?.entries.find((e) => e.head === SHA_A)?.held), /and has landed; no slip is needed/);
+	book.flush();
+	const next = w.book = w.cars.book = new CarBook(w.deps);
+	await next.restored;
+	const again = telling(w, next, [COORD, COORD2, INTEG]);
+	again.at.jammed = false;
+	assert.equal(await again.look.tick(), false);
+	w.tick(4 * 24 * 3600_000);
+	next.noteForward({ fwd: "9".repeat(16), from: COORD2, to: [INTEG], text: slipBlock({ tickets: "T-40", head: "9".repeat(40), branch: "fix/t-40", coordinator: COORD2 }) }); // a change, so that the book is saved
+	next.flush();
+	assert.ok(!next.slips().some((s) => s.head === SHA_NEW), "its landing aged out");
+	assert.equal(await again.look.tick(), false);
+	assert.equal(next.viewOf("acme", "web", SHA_A), undefined);
+	await w.integ.set({ state: "returned", car: { project: "acme", app: "web", head: SHA_A }, fields: { reason: "the later head replaced it" } });
+	assert.equal(await again.look.tick(), true);
 });
 
 test("R2-F007, R2-F008: each change of the advice goes out once under an id of its own, also when the words before never arrived", async () => {

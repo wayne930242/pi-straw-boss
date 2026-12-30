@@ -9,7 +9,7 @@ import { carStore } from "../src/server/carstore.ts";
 import { createCarClient } from "../src/traincar.ts";
 import { slipBlock } from "./train-guard-rig.ts";
 import type { TrainDeployment } from "../src/train/targets.ts";
-import { CODE, SHA_A, SHA_B } from "./train-fixtures.ts";
+import { CODE, SHA_A } from "./train-fixtures.ts";
 
 // A world for the car book and the `train_car` tool: a book on real folders and real git, the sessions the broker and Herdr would show (`looks`), and clients that reach the book through the same command handler the control socket uses.
 
@@ -67,7 +67,7 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 		opened: async (base: string | null = "develop", heads: string[] = [SHA_A]) => { const url = await cars.book.remoteOf(checkout); cars.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, ...(base ? { base } : {}), heads, ...(url ? { url } : {}) }); },
 		/** Older notice and mirror fixtures use repeated letters as car ids. After receipt only, name the real pushed commit by that id in this world's git. Landing-proof tests use actual hashes throughout. */
 		merged: (pushed: string, head = SHA_A, code = CODE) => {
-			if (head !== SHA_A && head !== SHA_B) throw new Error("only synthetic heads need a git alias");
+			if (!/^(.)\1{39}$/.test(head)) throw new Error("only synthetic heads need a git alias");
 			const record = cars.book.trainOf("acme", code) ?? opens.get(`acme/${code}`)?.kept;
 			if (!record) throw new Error("missing fixture open");
 			record.deployment ??= noTargets([...record.heads, ...("joined" in record ? record.joined ?? [] : [])]);
