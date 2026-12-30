@@ -2,11 +2,13 @@
 // so nothing in the page can tell a selection being adjusted from a finger at rest. The page's own writes (scrolling the log to its end, redrawing a message) are what break it, and they
 // wait for the selection to go.
 
-/** Whether text is selected and touches `el`: the selection's start or its end is inside it. */
-export function selectedIn(el: Node): boolean {
+/** The start and the end of the selected text; none, no node. The browser lays the page out before it answers, so it is asked before the page changes something, not after. */
+export function selectionEnds(): Node[] {
 	const sel = globalThis.getSelection?.();
-	return Boolean(sel && !sel.isCollapsed && ((sel.anchorNode && el.contains(sel.anchorNode)) || (sel.focusNode && el.contains(sel.focusNode))));
+	return sel && !sel.isCollapsed ? [sel.anchorNode, sel.focusNode].filter((node) => node !== null) : [];
 }
+/** Whether text is selected and touches `el`: the selection's start or its end is inside it. */
+export const selectedIn = (el: Node, ends = selectionEnds()): boolean => ends.some((node) => el.contains(node));
 
 interface Watch { root: Node; ended(): void; /** The selection touched it at the last change. */ was: boolean; /** It has been on the page. */ seen: boolean }
 let watched: Watch[] = [];

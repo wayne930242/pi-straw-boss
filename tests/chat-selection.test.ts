@@ -175,3 +175,19 @@ test("each message has a Copy control that holds the message's own text: the bos
 		r.done();
 	}
 });
+
+test("whether text is selected is asked before an entry is drawn, never after: with the log changed, the browser lays it all out for the answer", () => {
+	const call = (n: number): Item => ({ id: `a${n}`, kind: "assistant", text: "Runs it.", at: "2026-11-07T08:00:00.000Z", tools: [{ id: `c${n}`, name: "bash", summary: "date", args: "{}" }] } as Item);
+	const r = rig({ entries: [user(1), call(1), call(2)] }), real = globalThis.getSelection, at: number[] = [];
+	const rows = () => r.list.find((el) => el.className.split(" ").includes("tx")).length, before = rows();
+	globalThis.getSelection = (() => ({ get isCollapsed() { at.push(rows()); return true; } })) as never;
+	try {
+		r.chat.apply({ key: "a1", items: [1, 2].map((n) => ({ id: `r${n}`, kind: "result", callId: `c${n}`, name: "bash", text: "ok" }) as Item).concat(user(9)) });
+		assert.equal(rows(), before + 1);
+		assert.ok(at.length > 0);
+		assert.deepEqual(at.filter((n) => n !== before), []);
+	} finally {
+		globalThis.getSelection = real;
+		r.done();
+	}
+});
