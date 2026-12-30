@@ -9,6 +9,8 @@ function target(url: string): { args: string[]; host: string; user: boolean; por
 	const m = /^ssh:\/\/(?:([^\s/@:]+)(?::[^\s/@]*)?@)?([A-Za-z0-9][A-Za-z0-9.-]*)(?::(\d{1,5}))?(?:\/|$)/i.exec(url) ?? (url.includes("://") ? null : /^(?:([A-Za-z0-9][A-Za-z0-9._-]*)@)?([A-Za-z0-9][A-Za-z0-9.-]*)():/.exec(url));
 	if (!m) return undefined;
 	const [, user, host, port] = m;
+	// A `Match exec` of the user's may put the name into a shell line (`%r`), and an older ssh does not refuse such a name itself.
+	if (user && !USER.test(user)) return undefined;
 	return { args: ["-G", ...(port ? ["-p", port] : []), ...(user ? ["-l", user] : []), "--", host!], host: host!, user: Boolean(user), port: Boolean(port) };
 }
 
@@ -23,11 +25,12 @@ export function soundRoute(r: SshRoute): boolean {
 export const routeHosts = (r: SshRoute): string[] => [r.hostName, ...(r.hostKeyAlias ? [r.hostKeyAlias.replace(/^\[([^\]]*)\](?::\d+)?$/, "$1")] : [])];
 
 /** The route of a remote, or undefined when the URL is not ssh, ssh cannot say, or it names a host that is no plain name or IPv4 address (the fetch then knows the URL's own host only). */
-export async function sshRoute(url: string, ssh: BookDeps["ssh"]): Promise<SshRoute | undefined> {
+export async function sshRoute(url: string, ssh: BookDeps["ssh"], unread?: (error: unknown) => void): Promise<SshRoute | undefined> {
 	const to = target(url);
 	if (!to || !ssh) return undefined;
 	let text: string;
-	try { text = await ssh(to.args); } catch { return undefined; }
+	// Asked twice: an open keeps what it read, so one slow answer would leave its train unable to land.
+	try { text = await ssh(to.args).catch(() => ssh(to.args)); } catch (error) { unread?.(error); return undefined; }
 	const all = (name: string) => text.split(/\r?\n/).flatMap((l) => (l.startsWith(`${name} `) ? [l.slice(name.length + 1).trim()] : []));
 	const one = (name: string, ok: RegExp) => { const v = all(name)[0]; return v !== undefined && ok.test(v) ? v : undefined; };
 	const hostName = one("hostname", HOST_NAME);

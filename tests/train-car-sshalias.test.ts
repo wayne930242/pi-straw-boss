@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CarBook, sshCommand } from "../src/server/carbook.ts";
-import { reachClass } from "../src/server/carmirror.ts";
+import { firstLine, reachClass } from "../src/server/carmirror.ts";
 import { sshRoute } from "../src/server/sshroute.ts";
 import type { Slot } from "../src/server/record.ts";
 import { archivedOpen, archivedOpens, putLedger, trainOpenOf } from "../src/server/towerstore.ts";
@@ -86,7 +86,7 @@ test("#29: a host whose key the server does not know is a remote it could not ge
 
 test("#29: a host that cannot be reached leaves a car of a bare alias received unchecked, as before the alias was known", async () => {
 	for (const line of ["ssh: connect to host 10.0.0.5 port 22: No route to host", "ssh: connect to host 10.0.0.5 port 22: Host is down", "ssh: connect to host h port 22: Network is down", "ssh: connect to host h port 22: Can't assign requested address", "client_loop: send disconnect: Broken pipe"]) assert.equal(reachClass(line), "connection", line);
-	for (const line of ["Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures", "sign_and_send_pubkey: signing failed for ED25519 \"/k\" from agent: agent refused operation", "git@h: Permission denied (password,keyboard-interactive).", "Load key \"/k\": invalid format", "@".repeat(59)]) assert.equal(reachClass(line), "auth", line);
+	for (const line of ["Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures", "git@h: Permission denied (password,keyboard-interactive)."]) assert.equal(reachClass(line), "auth", line);
 	const { w } = aliasWorld(), real = w.deps.git;
 	w.deps.git = async (cwd, args, env) => { if (args.includes("ls-remote")) throw Object.assign(new Error("git"), { stderr: "ssh: connect to host git.example.test port 2222: No route to host\n" }); return real(cwd, args, env); };
 	await open(w);
@@ -211,4 +211,39 @@ test("#29: a kept row whose route is no route is noted whole, without it", async
 	w.book.noteTrain({ project: "acme", code: CODE, session: TRAIN, pane: "wA:p2", integrator: INTEG, base: "develop", heads: [SHA_A], url: ALIAS, apps: ["web"], routes: { [ALIAS]: null } as never });
 	assert.equal(w.book["landing"]["kinds"].get("acme/web")?.own, false);
 	assert.equal(w.book["landing"]["routes"].has(ALIAS), false);
+});
+
+const BANNER = (text: string) => `${"@".repeat(59)}\n@    ${text}     @\n${"@".repeat(59)}\n`;
+test("#57: a changed host key and a git failure behind a warning about one key are refused at received, and the reason names them", async () => {
+	for (const [stderr, reason] of [
+		[`${BANNER("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!")}Host key verification failed.\n`, /REMOTE HOST IDENTIFICATION HAS CHANGED/],
+		[`${BANNER("WARNING: UNPROTECTED PRIVATE KEY FILE!")}fatal: fsck error in packed object\n`, /UNPROTECTED PRIVATE KEY FILE/],
+		["Load key \"/k\": invalid format\nfatal: fsck error in packed object\n", /Load key/],
+		["sign_and_send_pubkey: signing failed for ED25519 \"/k\" from agent: agent refused operation\nfatal: fsck error in packed object\n", /agent refused operation/],
+	] as const) {
+		const { w } = aliasWorld(), real = w.deps.git;
+		w.deps.git = async (cwd, args, env) => { if (args.includes("ls-remote")) throw Object.assign(new Error("git"), { stderr }); return real(cwd, args, env); };
+		await open(w);
+		assert.equal(reachClass(firstLine({ stderr })), undefined);
+		await assert.rejects(receive(w), reason);
+	}
+});
+
+test("#57: a user ssh would not be believed about is not handed to ssh -G either", async () => {
+	const asked: string[][] = [], ssh = async (args: string[]) => { asked.push(args); return "hostname git.example.test\n"; };
+	for (const user of ["$(id)", "`id`", "a;b", "a%r", "-x"]) assert.equal(await sshRoute(`ssh://${user}@forge/acme/web.git`, ssh), undefined, user);
+	assert.deepEqual(asked, []);
+	assert.equal((await sshRoute("ssh://git@forge/acme/web.git", ssh))?.hostName, "git.example.test");
+});
+
+test("#57: one failed ssh -G is asked again, and a second failure is logged", async () => {
+	const { w, remoteOf } = aliasWorld(), real = w.deps.ssh!, logged: string[] = [];
+	let left = 1;
+	w.deps.ssh = async (args) => { if (left-- > 0) throw new Error("timed out"); return real(args); };
+	w.deps.log = (event) => { logged.push(event); };
+	assert.equal(await remoteOf(), ALIAS);
+	assert.deepEqual(logged, []);
+	left = 2;
+	assert.equal(await remoteOf(), undefined);
+	assert.deepEqual(logged, ["cars-ssh-route-unread"]);
 });

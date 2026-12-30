@@ -3,12 +3,12 @@ import { join, parse } from "node:path";
 import { type BookDeps, refusal, type SshRoute } from "./carcontext.ts";
 import { routeOptions } from "./sshroute.ts";
 
-/** git's first line of stderr, else the error's message (sb's own timeout names the command and its URL), with a URL's userinfo blanked (`blankUser`, also on the remotes a moved-remote refusal names): a token used as the https username goes into no tool text or log (R0772-F002, R0773-F001). */
+/** git's first line of stderr that says something (ssh frames a warning in lines of `@`), else the error's message (sb's own timeout names the command and its URL), with a URL's userinfo blanked (`blankUser`, also on the remotes a moved-remote refusal names): a token used as the https username goes into no tool text or log (R0772-F002, R0773-F001). */
 export const blankUser = (text: string) => text.replace(/\/\/[^/@\s'"]+@/g, "//***@");
-export const firstLine = (error: unknown) => blankUser(String((error as { stderr?: unknown }).stderr || (error as Error).message).trim().split("\n")[0]!).slice(0, 200);
-/** Why git could not reach a remote, read from its first line of stderr; undefined for any other failure. Only `received` acts on it (0.77.2). */
+export const firstLine = (error: unknown) => blankUser(String((error as { stderr?: unknown }).stderr || (error as Error).message).trim().split("\n").map((l) => l.replace(/^@+\s*|\s*@+$/g, "")).find(Boolean) ?? "").slice(0, 200);
+/** Why git could not reach a remote, read from its first line of stderr; undefined for any other failure. Only `received` acts on it (0.77.2). A changed host key is none of these, nor is a warning about one key: ssh goes on to the next key, so what failed may be something else. */
 export function reachClass(line: string): "auth" | "connection" | "repository-not-found" | undefined {
-	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(|^Load key "|returned error: 40[13]|Host key verification failed|No \S+ host key is known|Too many authentication failures|agent refused operation|^@{20,}$/i.test(line)) return "auth";
+	if (/could not read (?:Username|Password)|terminal prompts disabled|Authentication failed|Access denied|Permission denied \(|returned error: 40[13]|Host key verification failed|No \S+ host key is known|Too many authentication failures/i.test(line)) return "auth";
 	// A repository the remote says is not there, and no other "not found" (`ssh: command not found` is a broken server, not a gone repository; R0772-F003).
 	if (/Repository not found|repository '[^']*' not found|does not appear to be a git repository|returned error: 404/i.test(line)) return "repository-not-found";
 	if (/^ssh: connect to host |Could not resolve host|Connection refused|Connection timed out|timed out|Failed to connect|Network is unreachable|Could not read from remote repository|unable to access|Connection reset|Connection closed|Broken pipe/i.test(line)) return "connection";

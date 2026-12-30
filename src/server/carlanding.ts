@@ -91,7 +91,7 @@ export class CarLanding {
 	private async usable(url: string, routes?: SshRoutes): Promise<string | undefined> {
 		const safe = safeUrl(url), bare = safe === undefined ? bareHost(url) : undefined;
 		if (safe === undefined && (bare === undefined || localHost(bare))) return undefined;
-		const route = await sshRoute(url, this.d.ssh);
+		const route = await sshRoute(url, this.d.ssh, (error) => this.d.log?.("cars-ssh-route-unread", { remote: blankUser(url).slice(0, 120), error: firstLine(error) }));
 		if (route && routeHosts(route).some(localHost)) return undefined;
 		// ssh gives the host in lower case, so `Forge` alone is no alias.
 		const found = safe ?? (route && (route.hostName.toLowerCase() !== bare!.toLowerCase() || bare!.includes(".")) ? url : undefined);
