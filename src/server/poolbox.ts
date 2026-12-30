@@ -28,6 +28,7 @@ export interface PoolBoxDeps {
 	tellEnded?:GiveDeps['tell'];
 	stateDir: string; now(): number; log: Log;
 	checkReceived?: typeof receivedRefusal;
+	/** While the saved car book cannot be read, no give ends by what its main or its cars look like (gives.ts). */ unread?(): boolean;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
 	/** Opens the worker main for the claim (towers.ts `poolWorker`); throws NoTowerYet when no tower of the project runs here. */ open(o: PoolWorkerOpen): Promise<{ main: string }>;
 }

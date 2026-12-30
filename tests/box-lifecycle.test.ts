@@ -207,6 +207,16 @@ test('an unread second slip is named even when no car was on the claim',async()=
  journal(w,{},{status:'in_progress'});w.mains.shift();const look=watchGive(w,{slips:()=>[first,second]});for(let n=0;n<20;n++)await look();
  assert.match(w.seat[0]!,/check whether it landed: car:1234567abcdef/);
 });
+test('while the car book cannot be read, neither an absent main nor a completed copy ends a give whose car may ride',async()=>{
+ for(const done of [false,true]){
+  const w=await started();w.step(1);let unread=true;const slip=receipt(w,'rides');w.deps.unread=()=>unread;
+  journal(w,{},{status:'in_progress'});const look=watchGive(w,{slips:()=>unread?[]:[slip],unread:()=>unread});
+  if(done)await w.change('completed');else w.mains.shift();
+  for(let n=0;n<20;n++)await look();
+  assert.equal(w.item().state,'claimed');assert.deepEqual(w.messages.map(m=>m.op),['begun']);
+  unread=false;await look();assert.equal(w.item().state,'claimed');assert.equal(w.item().from?.observed?.car,'flying');
+ }
+});
 test('loss of trust between selection and claim is reported by the give tick, not a plain drop',async()=>{
  const w=rig();let checks=0;w.deps.checkReceived=()=>++checks===1?undefined:'sender lost dispatch';await w.tick();assert.equal(w.item().state,'open');
  await w.tick();assert.equal(w.item().state,'dropped');assert.match(w.seat[0]!,/sender lost dispatch/);

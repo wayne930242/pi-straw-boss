@@ -128,6 +128,8 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const observation=f.observed??{car:f.carHeld?'flying':f.carBack?'back':'none',copy:'none',reason:f.carBack} as const;
  // Do not apply a look after a concurrent journal event or a handover.
  const settle=async(main:GiveFacts['main'],refused?:string,item=it)=>{
+  // The lease keeps no observation while the car book cannot be read: a car may ride unseen. Only a refusal ends the give then.
+  if(!refused&&d.unread?.())return false;
   const answer=giveEnd({...observation,main,refused});
   if(answer.kind==='hold')return false;
   if(answer.kind==='home')await home(item,answer.why);
