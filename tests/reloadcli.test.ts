@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { armedLoop } from "../src/armedloop.ts";
 import { runBossReload } from "../src/bossreload.ts";
 import type { Dialogs } from "../src/bridge.ts";
 import { REGISTER } from "../src/bridgewire.ts";
 import { createHub } from "../src/dialogs.ts";
-import type { Net, Unit } from "../src/net.ts";
+import { type Net, netSource, type Unit } from "../src/net.ts";
 import { run } from "../src/server/cli.ts";
 import { writeRecord } from "../src/server/record.ts";
 import { durationMs, runReload } from "../src/server/reloadcli.ts";
-import { createReloadPasses, type Seen } from "../src/server/reloadpass.ts";
-import { redNow, reloadReply, seenOf, startReloads, trainsRun, typeInto } from "../src/server/reloadwire.ts";
+import { ASK_BUSY_MS } from "../src/server/reloadgate.ts";
+import { createReloadPasses, type Seen, TYPED_LOOKS } from "../src/server/reloadpass.ts";
+import { loadErrorIn, redNow, reloadReply, seenOf, startReloads, trainsRun, typeInto } from "../src/server/reloadwire.ts";
 import { endpointFor, listenControl, newSecret, type Request } from "../src/server/socket.ts";
 import type { ServerLook } from "../src/server-look.ts";
 import { ServerWorld } from "./server-world.ts";
@@ -191,6 +193,75 @@ test("seenOf: every unit with its role, its pane's focus, its live subagents, an
 	assert.equal(out[3]!.status, "working");
 	const [kept] = seenOf(net, { lookup: (key) => ({ pane: `p${key}` }), loops: () => true, bridgeOf: () => ({ id: "bM", reload: true, running: 3, sb: { version: "1.0.0", start: "startup", keeps: true } }) });
 	assert.deepEqual([kept!.monitors, kept!.loops], [0, false], "a session whose monitors go on over a reload has none that hold it");
+	const at = 1, background = { a: { kind: "monitor", label: "m", at }, b: { kind: "monitor", label: "m", at, woken: true }, c: { kind: "wake", label: "w", at }, d: undefined, e: undefined } as const;
+	const rows = seenOf({ bases: [{ ...net.bases[0]!, tower: null, outside: [], tabs: [{ id: "t", label: "t", units: Object.entries(background).map(([key, b]) => unit(key, { mark: "commanding", ...(b ? { background: b } : {}), ...(key === "e" ? { subs: [unit("kid", { role: "subagent" })] } : {}) })) }] }] },
+		{ lookup: () => undefined, bridgeOf: () => undefined, queued: (ids) => ids.includes("d") || ids.includes("kid") });
+	assert.deepEqual(rows.filter((s) => s.role === "main").map((s) => [s.session, s.awaits]), [["a", undefined], ["b", true], ["c", true], ["d", true], ["e", true]], "a fired wake, and a place in a queue of its own or a child's; a running monitor alone is neither");
+});
+
+// The tab of 2026-12-30 (pass r59): at rest, its own monitors running, and Herdr's mark left on working. The reading, the hub and the pass are the real ones; the session's answer to the ask is given.
+test("a pass reloads an idle tab that Herdr calls working: one that watches a monitor at once, one intercom calls busy too after some minutes, and only on the session's yes", async (t) => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "sb-reload-stuck-"))), herdr: string[][] = [], asks: { to: string; reqId: string }[] = [];
+	let now = Date.now(), busy = true;
+	const events = { emit: (ch: string, r: never) => void (ch === REGISTER && (r as { onReady(c: unknown): void }).onReady({ snapshot: () => ({ connected: true, owner: { sessionId: "G", epoch: "e1" } }), publish: (p: { type: string; to: string; reqId: string }) => void (p.type === "reload" && asks.push(p) && queueMicrotask(() => hub.receive(p.to.slice(2), { version: 1, type: "reload-result", bridgeId: p.to, reqId: p.reqId, ...(p.to === "B-turn" && busy ? { accepted: false, reason: "busy" } : { accepted: true }) }))) })), on: () => () => {} };
+	const hub = createHub({ events } as unknown as ExtensionAPI, "G", { sync() {} } as never);
+	hub.track();
+	const tabs = [["watch", "idle"], ["turn", "thinking"], ["old", "thinking"]] as const, file = (id: string) => join(root, `1_${id}.jsonl`);
+	for (const [id] of tabs) {
+		writeFileSync(file(id), "");
+		hub.receive(id, { version: 1, type: "dialogs", bridgeId: `B-${id}`, pane: `w:${id}`, file: file(id), dialogs: [], closed: [], ...(id === "old" ? {} : { can: ["reload"] }), sb: { version: "1.0.0", start: "startup", keeps: true }, ...(id === "watch" ? { monitors: [{ id: "464", what: "quota", status: "running", lines: 1, at: 1 }], background: { kind: "monitor", label: "quota", at: 1 } } : {}) } as Dialogs);
+	}
+	const at = (id: string) => ({ status: "current" as const, paneId: `w:${id}`, workspace: { id: "w", label: "W" }, tab: { id: `w:t-${id}`, label: id } });
+	const source = netSource({
+		run: async () => { throw new Error("the world supplies the panes"); }, hub, sessionDir: root,
+		world: async () => ({ workspaces: [{ workspace_id: "w", label: "W" }], tabs: [], panes: tabs.map(([id]) => ({ pane_id: `w:${id}`, tab_id: `w:t-${id}`, workspace_id: "w", tokens: { sb_role: "main" }, agent: "pi", agent_status: "working", agent_session: { value: file(id) } })) }),
+		sessions: async () => tabs.map(([id, status]) => ({ id, name: id, status, herdrLocation: at(id) })),
+	});
+	const p = startReloads({ dir: join(root, "reload"), stateDir: root, root, loopsDir: root, version: "2.0.0", now: () => now, log() {}, lookup: (key) => source.lookup(key), world: async () => ({ panes: [], workspaces: [] }), read: () => source.read(), hub: () => hub, run: async (args) => (herdr.push(args), "") });
+	t.after(p.stop);
+	const marks = (await source.read()).bases[0]!.tabs.flatMap((x) => x.units).map((u) => [u.key, u.mark]);
+	assert.deepEqual(marks, [["watch", "commanding"], ["turn", "working"], ["old", "working"]], "what the net says of each");
+	const { pass } = await p.start({ starter: { kind: "boss" } }), states = () => p.status(pass.id)!.targets.map((x) => [x.name, x.state, x.why]);
+	await p.step();
+	assert.deepEqual(states(), [["watch", "requested", undefined], ["turn", "waiting", "busy"], ["old", "waiting", "busy"]]);
+	now += ASK_BUSY_MS;
+	await p.step();
+	assert.deepEqual([asks.map((a) => a.to), states()[1]], [["B-watch", "B-turn"], ["turn", "waiting", "busy"]], "its turn does run");
+	busy = false;
+	now += ASK_BUSY_MS;
+	await p.step();
+	assert.deepEqual(states(), [["watch", "requested", undefined], ["turn", "requested", undefined], ["old", "waiting", "busy"]], "an sb without the ask stays busy");
+	assert.deepEqual(herdr, [], "nothing is typed");
+});
+
+test("loadErrorIn: the failed extension as pi shows it after a reload, joined over its wrapped rows, and no other text of the pane", () => {
+	const issues = (rows: string[]) => ["[Extension issues]", ...rows].join("\n");
+	const pane = (text: string, width = 60) => [...new Text(text, 0, 0).render(width), "", " private words of the transcript", ` Failed to load extension: words the model wrote`, "", "────"].join("\n");
+	const own = ["  npm:pi-straw-boss@0.208.0 src/index.ts", "    Failed to load extension: Cannot find module '../gone.ts'", "Require stack:", "- /Users/x/private/index.ts"], other = ["  ~/.pi/agent/extensions/other.ts", "    Failed to load extension: Unexpected token"];
+	assert.equal(loadErrorIn(pane(issues(own))), "Failed to load extension: Cannot find module '../gone.ts'");
+	assert.equal(loadErrorIn(pane(issues(own), 34)), "Failed to load extension: Cannot find module '../gone.ts'", "wrapped");
+	assert.equal(loadErrorIn(pane(issues([...other, ...own]))), "Failed to load extension: Cannot find module '../gone.ts'", "sb's own among others");
+	assert.equal(loadErrorIn(pane(issues(other))), undefined, "another extension's error is not why sb did not come back");
+	assert.equal(loadErrorIn(`${pane(issues(own))}\n${issues(["  npm:pi-straw-boss", "    Failed to load extension: words of the chat"])}`), "Failed to load extension: Cannot find module '../gone.ts'", "a later quote at the row's start");
+	assert.equal(loadErrorIn(pane(issues(["  ~/straw-boss.ts", "    Extension does not export a valid factory function: ~/x.ts"]))), "Extension does not export a valid factory function: ~/x.ts");
+	assert.equal(loadErrorIn(pane(issues(["  ~/straw-boss.ts", `    Failed to load extension: ${"y".repeat(400)}`])))!.length, 160);
+	assert.equal(loadErrorIn(pane(issues(["  /name conflicts with a built-in command"]))), undefined, "an issue that is no load error");
+	assert.equal(loadErrorIn(pane("hello")), undefined, "the words alone, in the transcript");
+	assert.equal(loadErrorIn(` [Extension issues]\n  a\n    Failed to load extension: quoted`), undefined, "a quote in the transcript, which pi indents");
+	assert.equal(loadErrorIn(""), undefined);
+});
+
+test("a typed reload that was not seen reads its pane once, over Herdr's socket, and names the load error it shows", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-reload-")), calls: [string, unknown][] = [];
+	const p = startReloads({ dir: join(dir, "reload"), stateDir: dir, root: dir, loopsDir: dir, version: "2.0.0", now: () => 1_000_000_000, log() {}, lookup: (key) => ({ pane: `p${key}` }), world: async () => ({ panes: [], workspaces: [] }),
+		read: async () => ({ bases: [{ id: "w", label: "w", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "t", units: [unit("A")] }] }] }),
+		hub: () => ({ bridgeOf: () => ({ id: "b", reload: false, running: 0 }), reload: async () => undefined, probe: async () => ({ editor: "empty" }) }), run: async () => "",
+		call: async (method, params) => (calls.push([method, params]), { read: { text: "[Extension issues]\n  npm:pi-straw-boss\n    Failed to load extension: boom\n\n the conversation" } }) });
+	t.after(p.stop);
+	const { pass } = await p.start({ starter: { kind: "boss" } });
+	for (let i = 0; i <= TYPED_LOOKS + 1; i++) await p.step();
+	assert.deepEqual(p.status(pass.id)!.targets.map((x) => [x.state, x.why]), [["failed", "no reload seen; its pane shows: Failed to load extension: boom"]]);
+	assert.deepEqual(calls, [["pane.read", { pane_id: "pA", source: "recent", lines: 5_000, format: "text" }]]);
 });
 
 test("the hub: a bridge's sb and reload verb are kept, a reload goes to the bridge the session relays from now, and its answer comes back", async () => {
