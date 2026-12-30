@@ -15,14 +15,14 @@ Review the release without publishing the demo.
 ```
 
 啟動審查者，在它的 pi 工作階段輸入 `/ttsr`，就能查看載入了哪些串流規則、哪些檔案有問題。
-這條規則只比對整行完全相同的指令，工人和主智慧體仍可執行。
+這條規則只比對整行完全相同的指令，工人和主 agent 仍可執行。
 即使沒有加入塔台，或 sb 伺服器停機，pi 仍會執行串流規則（TTSR）。
 
 ## 規則適用範圍
 
 - 省略 `agents`，規則就適用於所有角色。
   `agents: [reviewer, worker]` 指定審查者和工人，`agents: [main]` 則涵蓋所有非子工作階段。
-  沒有角色的子智慧體只套用不限角色的規則。
+  沒有角色的子 agent 只套用不限角色的規則。
   找不到角色定義時，`/ttsr` 會在 `Problems` 列出角色名稱。
   若 `agents` 空白或格式有誤，TTSR 會提出警告，規則仍適用於所有角色。
 - 同名規則以第一份符合角色的檔案為準。
@@ -35,11 +35,11 @@ Review the release without publishing the demo.
 ## 符合規則時怎麼處理
 
 `condition` 可以寫一條正規表示式，也可以列出多條，符合其中一條就生效。
-TTSR 預設比對智慧體的回覆文字和工具參數。
+TTSR 預設比對 agent 的回覆文字和工具參數。
 `scope` 可指定 `text`、`thinking`、`tool` 或特定工具，例如 `tool:write(*.ts)`。
 設定 `globs` 後，只有檔案路徑符合樣式的呼叫才會觸發規則。
 
-`interruptMode` 預設為 `always`：工具會在執行前遭攔截；回覆則會中斷，pi 以規則取代未完成的內容，讓智慧體重新回答。
+`interruptMode` 預設為 `always`：工具會在執行前遭攔截；回覆則會中斷，pi 以規則取代未完成的內容，讓 agent 重新回答。
 `tool-only` 只攔截工具，`prose-only` 只中斷回覆。
 若符合規則但不中斷（包括設為 `never`），pi 會把規則附在工具結果或回覆之後。
 

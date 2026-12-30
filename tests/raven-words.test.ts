@@ -45,7 +45,7 @@ test("in Raven Traditional Chinese no message says 塔台, except the ones that 
 
 /** Messages that say agent and show in Raven anyway, with why. Nothing else may (boss 2026-11-08: a main is a 血僕, agents in general are 眷屬). */
 const AGENT_OK: Record<string, string> = {
-	...Object.fromEntries(["agent_went_on", "close_base_ask", "close_squad_ask", "link_prefilled"].map((id) => [id, "said the Latin word before the base's 智慧體 became agent (2026-12-30), and still does"])),
+	...Object.fromEntries(["agent_went_on", "close_base_ask", "close_squad_ask", "link_prefilled"].map((id) => [id, "said the Latin word before the base's agent became agent (2026-12-30), and still does"])),
 	lan_risk: "a warning about the certificate's key: plain technical words in every view", lan_risk_noname: "the same warning without a name",
 };
 
