@@ -182,6 +182,30 @@ test("a missing, stale or unreadable measurement lends nothing", async () => {
 	assert.deepEqual([lent(), ask("next")], [0, undefined], "no file");
 });
 
+test("a busy holder past twenty minutes warns its session and main once only under contention, without lending", async () => {
+	const { w, table, ask, pass, step, restart } = world();
+	ask("busy", { hears: ["s-busy", "s-main"] });
+	let cpu = 0;
+	const work = () => { w.rows = tree(++cpu); };
+	work(); await step(10_000);
+	const next = table().ticket({ session: "s-next", name: "next", label: "web next", class: "test", tier: "normal", head: "x", pid: ME });
+	const contend = () => { work(); assert.equal(next.try().held, undefined); };
+	await pass(19, contend);
+	assert.equal(w.told.length, 0);
+	next.leave();
+	await pass(2, work);
+	assert.equal(w.told.length, 0, "not without a waiter");
+	const later = table().ticket({ session: "s-later", name: "later", label: "web later", class: "test", tier: "normal", head: "x", pid: ME });
+	const wait = () => { work(); assert.equal(later.try().held, undefined); };
+	await pass(1, wait);
+	assert.deepEqual(w.told.map(x => x.to), ["s-busy", "s-main"]);
+	assert.match(w.told[0]!.text, new RegExp(`pid ${ME}.*21 min.*1 waiting.*output`));
+	restart();
+	await pass(21, wait);
+	assert.equal(w.told.length, 2);
+	later.leave();
+});
+
 test("its session and its main hear of it once in a hold, while others wait, with its program and its processes; sb ends nothing", async () => {
 	const { w, table, ask, pass, step, restart } = world();
 	ask("hung", { hears: ["s-hung", "s-main"], matched: "vitest" });
