@@ -271,4 +271,8 @@ test('on a box, a wait for one main it may reach goes to that main in its own wo
 	assert.deepEqual(at('w1').map(([owner]) => owner), ['beta'], 'a main this device may not reach keeps the old way');
 	await r.take('', 'mac', 'alpha');
 	assert.deepEqual(at('w1').at(-1), ['alpha', ['alpha']], 'an owner where it arrived is told there');
+	const lost = (owner: string, id: string) => r.router.take({ team: 'team', from: 'mac', fromShort: 'mac', fromLabel: 'mac', text: 'x', wait: { id: id.repeat(32), state: 'open', owner, what: 'x', handle: '' } } as InboxItem, undefined);
+	assert.equal(await lost('gamma', 'a'), true, 'no tower serves the project: it still reaches its main');
+	assert.deepEqual(at('w2').at(-1), ['gamma', ['gamma']]);
+	assert.equal(await lost('beta', 'b'), false, 'a main it may not reach leaves it to the holder, as before');
 });
