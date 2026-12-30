@@ -49,7 +49,7 @@ export interface PromptOptions {
 	signal?: AbortSignal;
 	/** How long a bracketed paste may go without new data before it counts as ended (tests set it); `PASTE_CAP_MS` by default. */
 	pasteCapMs?: number;
-	/** The clock of the polling (tests set it): the time of a post and the timer of the next poll. The real clock by default. */
+	/** The clock of the polling and of the paste window (tests set it): the time of a post and of a read, and the timers of the next poll and of the window's end. The real clock by default. */
 	clock?: PromptClock;
 	/** The platform the prompt runs on (tests set it): on win32 the card view is off and the numbered picker stays, until its console's keys and pastes are checked there. */
 	platform?: NodeJS.Platform;
@@ -105,7 +105,7 @@ export async function runPrompt(o: PromptOptions): Promise<number> {
 	// The block of cards that wait for the boss (waitblock.ts): printed when the digest of a poll changes, and a bracketed paste seen since the last flush (a paste is no pick).
 	let shownWaits: string | undefined, sawPaste = false;
 	let rl: Interface | undefined, closed = false, finished = false, posting = false, silent = false, shown: string | undefined, shownLabel: string | undefined, wokeAt: number | undefined;
-	let timer: object | undefined, batch: string[] = [], batchTimer: ReturnType<typeof setTimeout> | undefined, pasteTimer: ReturnType<typeof setTimeout> | undefined, pasting = false;
+	let timer: object | undefined, batch: string[] = [], batchTimer: object | undefined, pasteTimer: ReturnType<typeof setTimeout> | undefined, pasting = false;
 	// Input chunks grouped, and the group the last line came in: a paste is one group however many reads carry it, typed keys are groups of their own (RV16-F003, RV17-F001, RV17-F002).
 	let chunks = 0, lineChunk = 0, lastDataAt = -Infinity;
 	const pasteCapMs = o.pasteCapMs ?? PASTE_CAP_MS;
@@ -187,7 +187,7 @@ export async function runPrompt(o: PromptOptions): Promise<number> {
 		if (finished) return;
 		finished = true;
 		if (timer) clock.cancel(timer);
-		clearTimeout(batchTimer);
+		(batchTimer && clock.cancel(batchTimer));
 		clearTimeout(pasteTimer);
 		rl?.close();
 		try {
@@ -414,9 +414,9 @@ export async function runPrompt(o: PromptOptions): Promise<number> {
 	 * sends them, and the cap and the chunk rule cover the pastes that come without.
 	 */
 	const armFlush = () => {
-		clearTimeout(batchTimer);
+		(batchTimer && clock.cancel(batchTimer));
 		if (pasting) return;
-		batchTimer = setTimeout(() => (batch.length && (rl?.line ?? "") !== "" && chunks === lineChunk ? undefined : void flush()), PASTE_MS);
+		batchTimer = clock.after(() => (batch.length && (rl?.line ?? "") !== "" && chunks === lineChunk ? undefined : void flush()), PASTE_MS);
 	};
 	const endPaste = () => {
 		pasting = false;
@@ -444,7 +444,7 @@ export async function runPrompt(o: PromptOptions): Promise<number> {
 		if (key?.name === PASTE_START) {
 			pasting = true;
 			sawPaste = true;
-			clearTimeout(batchTimer);
+			(batchTimer && clock.cancel(batchTimer));
 			armPasteCap();
 		} else if (key?.name === PASTE_END) endPaste();
 		else if (cards && !pick.active()) cardKey(key);

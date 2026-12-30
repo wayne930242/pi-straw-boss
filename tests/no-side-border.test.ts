@@ -25,6 +25,8 @@ const ALLOWED: Record<string, string> = {
 	"toolbox.css .tb-mid": "the hairlines between the toolbox's columns and under its title row",
 	"toolbox.css .tb-read": "the hairlines between the toolbox's columns and under its title row",
 	"toolbox.css .tb-bar": "the hairline between the toolbox's columns and the bar at their foot",
+	"rules.css .ru-read": "the hairline between the list of rules and the one he reads",
+	"rules.css .ru-foot": "the hairline above the buttons at the foot of the rules' phone sheet",
 	"style.css .pcol": "the divider between two folder columns of the picker",
 	"style.css .tower-notices .tnote + .tnote": "the hairline between two notes in a tower's list",
 	"style.css .tl-lanes": "the dashed time axis of the timeline",

@@ -80,6 +80,7 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			// A look still in flight when the session shuts down does nothing more: it would make the folder again after the session closed.
 			if (stopped) return;
 			verdictWas = verdict.do;
+			if (verdict.do !== "upgrade") gapAt = undefined; // another session upgraded: the next gap counts from its own start
 			if (seen.runs && !seen.live && !seen.denied && seen.record) {
 				// A legacy server that can be replaced is not held. Under the lock ensure checks whether it can leave.
 				if (!seen.legacy) warnings?.server(seen.record.pid, heldText(ctx, seen), Boolean(seen.unread));

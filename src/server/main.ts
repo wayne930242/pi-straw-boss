@@ -739,6 +739,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			restartAskedAt = now();
 			log.line("restart-asked", { by, reason });
 			const done = await (gui?.restart ?? ((why: string) => spawnRestart(cliBeside(), why, by, serverEnv(env), slot.dir)))(reason);
+			if (done.status >= 400) restartAskedAt = undefined;
 			if (done.status >= 400) throw new Error(`The restart did not start (${JSON.stringify(done.body)})`);
 		},
 	};

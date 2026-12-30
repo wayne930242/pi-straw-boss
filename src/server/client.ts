@@ -635,9 +635,9 @@ export async function restart(ctx: Ctx, { reason, downgrade = false, upgrade = f
 		lock.release();
 	}
 }
-/** The restart itself; the caller holds `server.lock`. */
 /** The live server is the one that works: it is not given up for a package that npm has not finished, or broke. */
 const wholeOrRefuse = (ctx: Ctx) => { const root = rootOfCli(ctx.cli), gap = packageGap(root); if (gap) throw new ServerError("package", gapText(root, gap)); };
+/** The restart itself; the caller holds `server.lock`. */
 async function restartLocked(ctx: Ctx, { reason, downgrade, upgrade, boss, limit, counts, deadline }: Required<Omit<RestartOptions, "lockWaitMs" | "deadline">> & { deadline?: number }, hold: Hold, first: Probe): Promise<Restarted> {
 	const seen = await settleLegacy(ctx, await probe(ctx, deadline), deadline, first);
 	const record = seen.record;

@@ -57,6 +57,9 @@ import type { WatchBook } from "../restnet.ts";
 import { parkAll } from "./parkall.ts";
 import { createToolbox } from "../toolbox/panel.ts";
 import { gapText, packageGap, rootOfCli } from "./whole.ts";
+import { localeOf } from "../locale.ts";
+import { newer } from "../semver.ts";
+import { createRulesPage, RULES_SINCE } from "./rulespage.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -222,6 +225,12 @@ export function createGuiHost(o: GuiHostOptions) {
 
 	const sessions = () => o.sessions();
 	const toolbox = createToolbox({ env: cfg.env, stateDir: slot.stateDir, sessions, reloads: () => o.reloads?.() });
+	/** The sessions of this computer whose sb is older than the rules: what he rules does not reach them. */
+	const oldSessions = async () => {
+		const at = theHub(), net = await sharedNet().recent(SHARE_MS);
+		return net.bases.filter((b) => !b.box).flatMap((b) => [...(b.tower ? [b.tower] : []), ...b.tabs.flatMap((t) => t.units), ...b.outside]).flatMap((u) => ((b) => (b && (!b.sb?.version || newer(RULES_SINCE, b.sb.version)) ? [{ session: u.key, agent: ("agent" in u && u.agent) || u.key, name: u.name }] : []))(at.bridgeOf(u.key)));
+	};
+	const rulesPage = createRulesPage({ slot, now: () => cfg.now(), locale: () => localeOf(cfg.env, slot.stateDir), oldSessions });
 	const unsaved = (g: Gui) => g.access.unsaved();
 	/** A server that starts here picks up where the last one left off: remote access comes back when it was wanted on (no QR; a failure is told, and the wish stays for the next start), and a serve entry a crashed server left goes when it was not. */
 	const resume = async (g: Gui) => {
@@ -300,12 +309,12 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
-			meter: o.meter, toolbox,
+			meter: o.meter, toolbox, rules: rulesPage,
 			read: async (pages): Promise<Net> => {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
 				const link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
-				return { ...read, ...(asks?.length ? { asks } : {}), ...link };
+				return { ...read, rules: rulesPage.count(), ...(asks?.length ? { asks } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
 			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),

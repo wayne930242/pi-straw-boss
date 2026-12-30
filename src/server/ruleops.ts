@@ -25,9 +25,10 @@ import { randomBytes } from "node:crypto";
 export const SAID_MS = 24 * 3_600_000;
 /** A quote this short says nothing without the question it answered. */
 export const SHORT = 12;
-const MEANS_MAX = 80, WORDS_MAX = 600, EXCEPT_MAX = 6, USES = 20;
+export const MEANS_MAX = 80, EXCEPT_MAX = 6;
+const WORDS_MAX = 600, USES = 20;
 const ROLES = ["main", "tower", "member", "train", "child"];
-class Refused extends Error {}
+export class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -40,7 +41,8 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 		let file: RulesFile;
 		try { file = parseRules(readFileSync(rulesFile(stateDir), "utf8")); }
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused(`${rulesFile(stateDir)} cannot be read (${(error as Error).message}): nothing was changed`); file = NO_RULES(); }
-		const before = JSON.stringify(file), out = fn(file);
+		const before = JSON.stringify(file), told = (r: Rule) => JSON.stringify([r.changed?.at, r.changed?.how, r.changed?.by]), was = new Map(file.rules.map((r) => [r.id, told(r)])), out = fn(file);
+		for (const r of file.rules) if (told(r) !== was.get(r.id)) { if (r.changed?.how === "said") r.news = file.rev + 1; else delete r.news; }
 		if (JSON.stringify(file) !== before) (file.rev++, writeDurableText(rulesFile(stateDir), JSON.stringify(file)));
 		return out;
 	}, 500);
@@ -113,6 +115,8 @@ function mainsOf(stateDir: string, by: Rule["by"]): Map<string, string | undefin
 	for (const { record } of readRecords(stateDir)) if (record.role === "main" && !out.has(fileId(record.file))) out.set(fileId(record.file), undefined);
 	return out;
 }
+/** The names of the mains by session, for his page. */
+export const nameOfMain = (stateDir: string): ((session: string) => string | undefined) => { let names: Map<string, string | undefined> | undefined; return (session) => (names ??= mainsOf(stateDir, { session: "", name: "" })).get(session); };
 function mainOf(known: ReadonlyMap<string, string | undefined>, asked: string): string {
 	if (known.has(asked)) return asked;
 	const same = [...known].filter(([, name]) => name?.toLowerCase() === asked.toLowerCase());
@@ -143,14 +147,14 @@ function endOf(v: unknown, now: number): Rule["end"] {
 }
 
 export interface RuleOps { slot: Slot; now(): number }
-type Done = { rule: Rule; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
+type Done = { rule: Rule; /** Noted, and still refused with these words. */ refused?: string; was?: true; already?: true; restored?: true; /** He said it again while it stood. */ again?: true; /** The ban `replaces` named: it stands, and the new rule beside it. */ beside?: string; /** The acts his words opened, of a rule that goes on. */ opened?: string[]; /** sb's card about it (rulecard.ts). */ card?: { workspace: string; id: string; other?: true }; /** The stop in force that keeps a lifted one from coming back. */ clash?: string };
 /** The records this sb understands; the others stay as they are in the file. */
 const known = (f: RulesFile) => f.rules.filter((r) => understood(r as never));
 /** Another stop in force on one of these acts whose scope can meet this one; `after`: recorded since then. */
-const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule, after = 0) => known(f).find((x) => x !== but && x.since >= after && x.effect === "stop" && inForce(x, now) && meets(x, r));
+export const clashOf = (f: RulesFile, now: number, r: Pick<Rule, "acts" | "scope">, but?: Rule, after = 0) => known(f).find((x) => x !== but && x.since >= after && x.effect === "stop" && inForce(x, now) && meets(x, r));
 const meets = (a: Pick<Rule, "acts" | "scope">, b: Pick<Rule, "acts" | "scope">) => Boolean(a.acts?.some((x) => b.acts?.includes(x))) && overlap(a.scope, b.scope);
 /** When he said that a rule ends, and in which row; for one that ran out, when he stated it: words from before that bring no ended ban back. When an agent recorded it says nothing. */
-const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
+export const endSaid = (r: Rule, now: number): { at: number; row?: string } | undefined => (r.ended ? { at: r.ended.said?.at ?? r.ended.at, row: r.ended.said?.row } : expired(r, now) ? { at: r.said.at } : undefined);
 
 const find = (f: RulesFile, id: unknown): Rule => known(f).find((r) => typeof id === "string" && r.id === id.trim().toUpperCase()) ?? no(`No rule ${clean(id, 12)}. boss_rule {"action":"list","all":true} shows them.`);
 const saidOf = ({ via, at, session, row }: Row, name: string): Said => ({ via, at, session, name, row });
@@ -170,22 +174,31 @@ function add(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	return changeRules(o.slot.stateDir, (f) => {
 		const same = known(f).find((r) => r.said.row === row.row && r.quote === quote && r.kind === kind && JSON.stringify(r.acts) === JSON.stringify(acts));
 		if (same) return inForce(same, now) ? { rule: same, was: true } : no(`These words made ${same.id}, which ended${same.ended ? ` at ${stamp(same.ended.at)} (${same.ended.why})` : ""}. A new rule needs new words of his.`);
+		const gone = f.gone?.find((g) => (g.row !== undefined && g.row === row.row && g.kind === kind && JSON.stringify(g.acts) === JSON.stringify(acts)) || (acts && g.acts && g.until !== undefined && row.at <= g.until && meets({ acts: g.acts, scope: g.scope ?? {} }, { acts, scope })));
+		if (gone) no(`He deleted ${gone.id}, which had ended after these words, at ${stamp(gone.at)}. A new rule needs new words of his.`);
 		const named = q.replaces === undefined ? undefined : find(f, q.replaces), beside = named?.effect === "stop" ? named : undefined, old = beside ? undefined : named; // a ban ends by his own act alone, never by a record of an agent
 		if (named && !inForce(named, now)) no(`${named.id} is not in force: leave replaces out`);
-		if (old && (row.at <= old.said.at || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
-		const over = acts && known(f).find((r) => r.effect === "stop" && (r.opened?.some((x) => x.at >= row.at && meets({ acts: x.acts, scope: r.scope }, { acts, scope })) || (meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))))); // one dialog answers two questions at one moment
+		if (old && (row.at <= Math.max(old.said.at, old.again ?? 0, old.past?.at(-1)?.back ?? 0) || !concerns(old, quote, row.about))) no(`His words do not say that they change ${old.id} 「${old.means}」. Ask him with ask_user_question naming ${old.id}, then replace it with that answer.`);
+		const edited = acts && known(f).find((r) => r.effect === "stop" && r.edited?.some((x) => x.at >= row.at && meets(x, { acts, scope })));
+		if (edited) no(`He changed what ${edited.id} covers himself after these words. ${ruleLine(edited)} A wider one needs new words of his.`);
+		const over = acts && known(f).find((r) => r.effect === "stop" && (r.opened?.some((x) => x.at >= row.at && meets({ acts: x.acts, scope: x.scope ?? r.scope }, { acts, scope })) || (meets(r, { acts, scope }) && ((end) => end !== undefined && end.row !== row.row && (end.at > row.at || (end.at === row.at && row.via === "typed")))(endSaid(r, now))))); // one dialog answers two questions at one moment
 		if (over) no(`${over.id} 「${over.means}」 ${over.ended ? `ended by what he said at ${stamp(endSaid(over, now)!.at)}` : `ran out, and he stated it at ${stamp(over.said.at)}`}, not before this. A new rule needs new words of his; /boss rule undo ${over.id}, typed by him, takes a lift back.`);
 		const back = acts && takenBack(rows, row, acts);
 		if (back) no(`He took it back at ${stamp(back.at)}: 「${clean(back.text, 120)}」. A new rule needs new words of his.`);
 		const repeat = acts && known(f).find((r) => r.effect === "stop" && inForce(r, now) && row.at > r.said.at && r.end.at === end.at && scopeKey(r.scope) === scopeKey(scope) && JSON.stringify([r.acts, r.except ?? []]) === JSON.stringify([acts, except ?? []]));
 		if (repeat) return { rule: Object.assign(repeat, { again: Math.max(repeat.again ?? 0, row.at) }), again: true };
 		const clash = acts && !beside && clashOf(f, now, { acts, scope });
-		if (clash) no(`${clash.id} already stops this there: ${ruleLine(clash)} Leave it. If his words ban more than it does, add them with replaces: "${clash.id}": both then hold.`);
+		if (clash) {
+			const why = `${clash.id} already stops this there: ${ruleLine(clash)} Leave it. If his words ban more than it does, add them with replaces: "${clash.id}": both then hold.`;
+			// The same ban with an exception, an end or a part let through: that he said it again counts, so no older line ends it. The note is saved first; the refusal follows the write.
+			if (row.at <= clash.said.at || JSON.stringify(clash.acts) !== JSON.stringify(acts) || scopeKey(clash.scope) !== scopeKey(scope)) no(why);
+			return { rule: Object.assign(clash, { again: Math.max(clash.again ?? 0, row.at) }), refused: `${why} That he said it again is noted.` };
+		}
 		const rule: Rule = {
 			id: `R${f.next++}`, rev: 1, kind, effect: acts ? "stop" : "note", quote, ...(row.about ? { about: row.about } : {}), said: saidOf(row, by.name), means, ...(acts ? { acts } : {}), scope, ...(mainNames ? { mainNames } : {}), ...(except ? { except } : {}),
-			since: now, changed: { at: now, how: "said", words: quote }, end, ...(old ? { replaces: old.id } : {}), by,
+			since: now, changed: { at: now, how: "said", words: quote, by: by.name }, end, ...(old ? { replaces: old.id } : {}), by,
 		};
-		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, changed: { at: now, how: "said", words: quote } satisfies Change, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
+		if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: rule.id, changed: { at: now, how: "said", words: quote, by: by.name } satisfies Change, ended: { at: now, why: "replaced", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] });
 		f.rules.push(rule);
 		return { rule, ...(beside ? { beside: beside.id } : {}) };
 	});
@@ -203,7 +216,7 @@ function lift(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		const others = known(f).filter((x) => x !== r && inForce(x, now)), after = Math.max(r.said.at, r.again ?? 0, r.past?.at(-1)?.back ?? 0, r.opened?.at(-1)?.at ?? 0);
 		const [hit] = rows.filter((x) => x.at > after).flatMap((row) => ((l) => (l ? [{ row, ...l }] : []))(liftOf(r, others, row.text)));
 		if (!hit || hit.fits || saidSince(o.slot, hit.row.at).some((x) => cancels(r, hit.acts ?? r.acts ?? [], x.text))) return no(`No line he typed ends ${r.id} 「${r.means}」 by itself${hit?.fits ? `: his words fit ${[r, ...hit.fits].map((x) => x.id).join(" and ")}` : hit ? ": a later line of his speaks of it again" : ""}. Call ${askCall(r)}: sb asks him.`);
-		const { row, acts } = hit, quote = clean(row.text, WORDS_MAX), changed: Change = { at: now, how: "said", words: quote };
+		const { row, acts } = hit, quote = clean(row.text, WORDS_MAX), changed: Change = { at: now, how: "said", words: quote, by: by.name };
 		if (acts) return { rule: Object.assign(r, { rev: r.rev + 1, changed, acts: r.acts!.filter((a) => !acts.includes(a)), opened: [...(r.opened ?? []), { acts, at: row.at }] }), opened: acts };
 		return { rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: "lifted", by: by.name, said: { ...saidOf(row, by.name), quote, ...(row.about ? { about: row.about } : {}) } } satisfies Rule["ended"] }) };
 	});
@@ -213,7 +226,7 @@ function ask(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const now = o.now(), { rules: all } = readRules(o.slot.stateDir).file, r = all.find((x) => x.id === String(q.id).toUpperCase()) ?? no(`No rule ${clean(q.id, 12)}`), was = ended(r, now);
 	if (was) return was;
 	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), text = namesOf({ scope, mainNames }), role = typeof q.role === "string" ? clean(q.role, 20) : "main";
-	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
+	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, spoke: (since) => saidSince(o.slot, since).some((x) => x.via === "typed" && (cancels(r, r.acts ?? [], x.text) || concerns(r, x.text) || liftOf(r, [], x.text))), ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
 }
 /** His press on that card, by the option's place. A rule that ended meanwhile stays as it ended. */
 export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: RuleAsk, option: number, via: string, by: string | undefined, row: string): void {
@@ -225,6 +238,8 @@ export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: Rule
 		if (option === LIFT) r.ended = { at: now, why: "lifted", said: { via: "answer", at: now, session: by ?? "", row, quote: "sb's card" } };
 		else if (asked.scope && asked.text) {
 			r.again = now;
+			// Older words with `replaces` do not ban again what this lets through, as after an exception made on his page.
+			if (r.effect === "stop") r.edited = [...(r.edited ?? []), { at: now, acts: [...new Set([...(r.acts ?? []), ...(r.opened ?? []).flatMap((x) => x.acts)])], scope: r.scope }].slice(-10);
 			if (!r.except?.some((e) => e.scope && scopeKey(e.scope) === scopeKey(asked.scope))) r.except = [...(r.except ?? []), { text: asked.text, scope: asked.scope, afterOpenings: r.opened?.length ?? 0 }];
 		}
 	});
@@ -284,7 +299,7 @@ export function ruleReply(o: RuleOps, request: Request): Reply | undefined {
 	const done = (d: Done): Reply => { const over = d.rule.ended ? d.rule.id : d.rule.replaces; if (over) closeCards(o.slot, [over], o.now()); return { ok: true, ...d }; };
 	try {
 		switch (request.op) {
-			case "add": return done(add(o, q, by));
+			case "add": return done(((d) => (d.refused ? no(d.refused) : d))(add(o, q, by)));
 			case "lift": return done(lift(o, q, by));
 			case "ask": return done(ask(o, q, by));
 			case "except": return { ok: true, ...except(o, q, by) };

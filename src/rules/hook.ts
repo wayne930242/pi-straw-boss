@@ -61,7 +61,7 @@ export function registerRules({ pi, cfg, guiDir, role, tell, s }: Kit, d: { chil
 	const due = (ctx: ExtensionContext) => {
 		if (d.silent?.()) return undefined;
 		readable();
-		if (!readRules(guiDir).file.rules.length) return undefined; // none was ever stated: a record is never removed, so nobody was told one either
+		if (!readRules(guiDir).file.rev) return undefined; // none was ever stated, so nobody was told one either; a list he emptied is told
 		told ??= toldIn(ctx.sessionManager.getBranch()) ?? "";
 		const cwd = ctx.cwd ?? cfg.cwd(), place: Place = { projects: [projectOf(cwd), ...(d.repos?.(cwd) ?? []).map(projectOf)], role: roleNow(), sessions: who(ctx) };
 		const text = rulesText(guiDir, place, cfg.now()), sig = text ? createHash("sha256").update(text).digest("hex").slice(0, 16) : "";
