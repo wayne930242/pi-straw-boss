@@ -23,7 +23,10 @@ export type Queues = ReadonlyMap<string, readonly QueuePlace[]>;
 
 const rank = (p: QueuePlace) => (p.at === "running" ? -2 : p.at === "offered" ? -1 : p.place ?? Infinity), nearest = (a: QueuePlace, b: QueuePlace) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b));
 /** A look at the lines from the files, for a caller the sb server hands none. */
-const lookAt = (stateDir: string, now: number): LineLook[] => lineNames(stateDir).flatMap((name) => { try { return [lineOf(stateDir, name, process.env, () => now).look()]; } catch { return []; } });
+const lookAt = (stateDir: string, now: number): LineLook[] => {
+	const owners = {};
+	return lineNames(stateDir).flatMap((name) => { try { return [lineOf(stateDir, name, process.env, () => now).look(owners)]; } catch { return []; } });
+};
 
 /** Every place of this computer's queues, each session's nearest first. A queue whose files do not read shows nobody. */
 export function readQueues(stateDir: string, now: number, lines?: readonly LineLook[], o: { /** False: whether a place is a successor's now is not asked, which saves reading the role records. */ heirs?: false; park?: { session: string; places: string[]; todos: Set<string | number>; closing?: boolean } } = {}): Queues {

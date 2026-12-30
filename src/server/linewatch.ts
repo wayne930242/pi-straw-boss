@@ -3,7 +3,7 @@ import { askText, type HeavyHold, holdText, overText, readHolds } from "../heavy
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
 import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
-import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, lineNames, lineOf, type Table } from "../lines.ts";
+import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, type LineOwners, lineNames, lineOf, type Table } from "../lines.ts";
 import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
@@ -61,8 +61,8 @@ export function createLineWatch(d: LineWatchDeps) {
 	const reachOf = (e: Entry) => d.head(e.to ?? e.session);
 	const tell = (e: Entry, text: string) => d.tell(reachOf(e), withCli(`sb: ${text}`, d.cli));
 
-	async function look(line: Line, slept: number, sessions: () => Promise<LiveSession[]>): Promise<LineReading> {
-		let s = line.see();
+	async function look(line: Line, slept: number, sessions: () => Promise<LiveSession[]>, owners: LineOwners): Promise<LineReading> {
+		let s = line.see(owners);
 		/** Whether the server tells the session that an entry left the line: a waiting command says it itself. */
 		const toTell = (e: Entry) => !(e.kind === "command" && alive(e.pid));
 		/** Writes into an entry that is still there. */
@@ -140,7 +140,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		const said = [long.length && `${long.map((w) => `${named(w.entry)} has waited ${spanText(now - w.entry.queuedAt)}`).join(", ")}, over twice the forecast`, ...late.filter((w) => !long.includes(w)).map((w) => `${named(w.entry)} has booked ${clock(bookedAt(w.entry)!, now)} and still waits`)].filter(Boolean).join("; ");
 		if (late.length && (await tower(`line-late:${line.name}:${late.map((w) => w.entry.id).join(",")}`, () => workspaceOf(late[0]!.entry), `Resource line ${line.name}: ${said}. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}.${bookings.length ? ` Kept back for a booking: ${bookings.map((b) => `${named(b.entry)} at ${clock(bookedAt(b.entry)!, now)}`).join(", ")}.` : ""} The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
 			await changed(line, (t) => { for (const { entry: e } of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
-		return { look: line.look(), past: line.past };
+		return { look: line.look(owners), past: line.past };
 	}
 	/** Tells each session once that a hold on heavy work stops its entries, whatever lines they are in, and once that it is over. One that entered during the hold heard of it from its own `turn run`, and hears only of the end. */
 	async function tellHolds(rows: readonly LineReading[]) {
@@ -171,9 +171,10 @@ export function createLineWatch(d: LineWatchDeps) {
 				const at = d.now(), slept = last !== undefined && at - last > SLEPT_MS ? at - last : 0, next: LineReading[] = [];
 				last = at;
 				let live: Promise<LiveSession[]> | undefined;
+				const owners: LineOwners = {};
 				for (const name of d.names()) {
 					const line = opened(name);
-					try { next.push(await look(line, slept, () => (live ??= d.sessions()))); } catch (error) { d.log("line-error", { line: name, text: (error as Error).message.slice(0, 200) }); }
+					try { next.push(await look(line, slept, () => (live ??= d.sessions()), owners)); } catch (error) { d.log("line-error", { line: name, text: (error as Error).message.slice(0, 200) }); }
 				}
 				await tellHolds(next).catch((error: Error) => d.log("line-error", { line: "holds", text: error.message.slice(0, 200) }));
 				reading = next.map((r) => (moved.has(r.look.line) ? plain(opened(r.look.line)) : r));

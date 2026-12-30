@@ -101,6 +101,15 @@ for (const kind of ['launch', 'join'] as const) {
 		assert.ok(w.a.notices.some(n => /offer|grant/.test(n.text)));
 	});
 }
+test('F002: a published park prevents an offer while the old pid still lives', async () => {
+	const w = await rig(), { line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'quit requested');
+	assert.ok(loadRecord(w.role)?.park); w.clock.now += hour;
+	line.change(() => {});
+	assert.equal(line.look().holders.length, 0);
+	assert.equal(line.look().waiters.find(x => x.entry.id === entry)?.parked, true);
+});
+
 test('F001: a failed welcome cannot cost a joined session its launch', async () => {
 	const w = await rig(), { now, dir, entry } = queuedPlace(w, 'launch');
 	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');

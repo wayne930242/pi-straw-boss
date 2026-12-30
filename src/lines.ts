@@ -122,6 +122,8 @@ export interface Attempt { turn?: Turn; /** The entry waits here no longer: drop
 export interface Ticket { entry: Entry; /** Its earlier place was taken back. */ back: boolean; /** Notice a wake without trying to take a local turn while borrowing. */ pulse(): void; /** One look: takes the turn when it has come. */ try(): Attempt; /** Leaves the line; the place is kept. */ leave(): void }
 
 import {drainUntil} from './boxstart.ts';
+/** Share only within one read sweep. Writers take their own snapshot under the line lock. */
+export interface LineOwners { sleeping?: Set<string> }
 export interface LineDeps {
 	/** Temporary box-wide hold; never written to the tower's line configuration. */
 	stateDir?: string;
@@ -232,7 +234,7 @@ export function openLine(d: LineDeps) {
 	let mine: string | undefined; // this process's start time, read once: the step's lock tells a reused pid by it
 	/** Runs `change` while no other process changes this line; undefined when one is at it now. Everything in it is a few file calls. */
 	// A synchronous line change scans its files repeatedly. Read the parked owners at most once per step.
-	let snapshot: { sleeping?: Set<string> } | undefined;
+	let snapshot: LineOwners | undefined;
 	function step<T>(change: () => T): { done: T } | undefined {
 		mine ??= startOf(process.pid);
 		const lock = takeLock(dir, "step", { train: d.line, step: 0, pid: process.pid, ...(mine ? { started: mine } : {}) }, { startOf, birthOf, alive: pidAlive });
@@ -242,12 +244,11 @@ export function openLine(d: LineDeps) {
 
 	interface Dead { k: number; entry?: Entry; at: number }
 	/** What a line's folder holds, unordered: its turns, the dead ones among them, the waiters, and the files of the places kept long enough. In a wake nobody is judged by a file's age. */
-	function scan(folder: string, wake = false) {
+	function scan(folder: string, wake = false, owners: LineOwners = snapshot ?? {}) {
 		const pass = wake ? "wake" : "read", waiters: Waiter[] = [], holders: Holder[] = [], dead: Dead[] = [], expired: string[] = [], waits = join(folder, "wait");
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [];
 		// A parked join keeps its rank without taking a turn. Its return, not its old pid's death, starts the ordinary grace period.
-		const owners = snapshot ?? {};
 		const parked = (e: Entry) => d.stateDir && (owners.sleeping ??= new Set(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => r.park.session))).has(e.session);
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
 		for (const name of list(waits)) {
@@ -258,12 +259,12 @@ export function openLine(d: LineDeps) {
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
-			else if (joined && alive(entry.pid)) waiters.push({ entry });
+			// The park is published before pi quits. Its old pid may still be alive.
 			else if (entry.kind === 'join' && !entry.final && parked(entry)) {
 				delete entry.left;
 				waiters.push({ entry, parked: true });
 			}
-			else if (!joined && entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
+			else if (joined ? alive(entry.pid) : entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
 			else if (kept || joined) {
 				delete entry.away; // only a live borrower can still report the remote result
@@ -704,10 +705,10 @@ export function openLine(d: LineDeps) {
 	return {
 		name: d.line, enter, past,
 		/** What the line holds now, read only. */
-		look: (): LineLook => lookOf(scan(dir)),
+		look: (owners?: LineOwners): LineLook => lookOf(scan(dir, false, owners)),
 		stands,
 		/** The same with what only the sb server acts on: the entries off the line whose session is still to hear of it, and whether something is due. In a wake nothing is. */
-		see() { const wake = (seen ??= lookWatch(wakes, "server")).waking(stamp(), d.rowAt?.()), s = scan(dir, wake), look = lookOf(s); return { look, over: s.over, due: !wake && due(s, look) }; },
+		see(owners?: LineOwners) { const wake = (seen ??= lookWatch(wakes, "server")).waking(stamp(), d.rowAt?.()), s = scan(dir, wake, owners), look = lookOf(s); return { look, over: s.over, due: !wake && due(s, look) }; },
 		/** Changes the line, what is due in it done before and after; undefined while another process is in its step. */
 		change<T>(work: (t: Table) => T): { done: T } | undefined {
 			const done = step(() => { if (!waking()) tend(); const done = work(table); record(); if (!waking()) tend(); return done; });
