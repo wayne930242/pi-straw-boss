@@ -13,11 +13,13 @@ export function createFollow() {
 	let pinned = true, unseen = 0, near = true, last = 0;
 	return {
 		get pinned() { return pinned; },
-		/** The end sentinel crossed its margin (80 px from the end): inside pins, outside reads. A report of where it already stands (an observer's first notice on connecting) is not a crossing. */
-		scrolled(bottom: boolean) {
+		/** He reads more than 80 px from the end: `moved` has nothing to decide, so a scroll there needs no offset (reading it lays the page out when an entry has just come in). */
+		get far() { return !pinned && !near; },
+		/** The end sentinel crossed its margin (80 px from the end): inside pins, outside reads. A report of where it already stands (an observer's first notice on connecting) is not a crossing. `top` reads the offset, which nobody kept while he was `far`. */
+		scrolled(bottom: boolean, top?: () => number) {
 			if (bottom === near) return;
 			near = pinned = bottom;
-			if (bottom) unseen = 0;
+			if (bottom) ((unseen = 0), top && (last = top()));
 		},
 		/** The log put itself at `top` (following): the scroll event that lands there is not the user's. */
 		parked: (top: number) => void (last = top),

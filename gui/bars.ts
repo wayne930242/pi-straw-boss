@@ -10,6 +10,8 @@ import { graphed, type PlanAt, planOfTodos, planView } from "./plangraph.ts";
 
 /** Queued rows the user opened, by session and then by what they hold (the nth of identical rows counts apart): the sets outlive a re-render, so an open row stays open while its queue redraws, and opening one never opens another session's or an identical row's. */
 const opened = new Map<string, Set<string>>();
+/** What each list shows, so that a net that says the same of the queue leaves its rows alone: a net comes every few seconds. */
+const drawn = new WeakMap<object, string>();
 /** What the session's queue holds, under the chat as the bubbles it will become, until a turn takes them. `server`: the tower's queue is the sb server's (events for its next run), not pi's: its rows say so, and there is no Edit, which the server always refuses. A row cut by the clamp opens to its full text on a click, Enter or Space, and closes again. */
 export function drawQueued(view: HTMLElement, list: Queued[] | undefined, session = "", server = false) {
 	const box = view.querySelector<HTMLElement>(".queue-list");
@@ -18,6 +20,9 @@ export function drawQueued(view: HTMLElement, list: Queued[] | undefined, sessio
 	const act = view.querySelector<HTMLElement>(".queue-act");
 	if (act) act.hidden = !list?.length || server;
 	const tag = (q: Queued) => Object.assign(document.createElement("b"), { textContent: q.as === "start" ? m.queued_start() : q.why ? { off: m.queued_wait_off, refused: m.queued_wait_refused, full: m.queued_wait_full, offline: m.queued_wait_offline, unproven: m.queued_wait_unproven }[q.why]() : server ? m.queued_server() : q.as === "steer" ? m.queued_steer() : m.queued_follow() });
+	const said = JSON.stringify([session, server, ...(list ?? []).map((q) => [q.as, q.why, q.text])]);
+	if (drawn.get(box) === said) return;
+	drawn.set(box, said);
 	const live = new Set<string>(), mine = opened.get(session) ?? new Set<string>(), seen = new Map<string, number>();
 	opened.set(session, mine);
 	box.replaceChildren(...(list ?? []).map((q) => {
@@ -41,7 +46,9 @@ export function drawQueued(view: HTMLElement, list: Queued[] | undefined, sessio
 			const k = e as KeyboardEvent;
 			if ((k.key === "Enter" || k.key === " ") && p.getAttribute?.("role")) k.preventDefault(), toggle();
 		});
-		if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => (show(), typeof ResizeObserver === "function" && new ResizeObserver(show).observe(p)));
+		// An observer's first notice comes once the page is laid out; a question in an animation frame would lay it out one more time.
+		if (typeof ResizeObserver === "function") new ResizeObserver(show).observe(p);
+		else globalThis.requestAnimationFrame?.(show);
 		return p;
 	}));
 	for (const key of mine) if (!live.has(key)) mine.delete(key);

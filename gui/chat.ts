@@ -453,11 +453,11 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	});
 	// Whether the log is near its top (two screens, so he does not run into it and wait; without `anchors` at it, as the offset written then stops a fling) or at its end is read off two sentinels (the end's is in its last pixel, with 80 px of margin below the log), so no geometry is read while it scrolls; a log that is not
 	// rendered says nothing. An observer that watches anything makes every running animation cost a frame per vsync, so they watch only while the log scrolls and for a moment after (`watch`).
-	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller, rootMargin: anchors ? "200% 0px 0px" : "0px" }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
+	const sentries = [new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && void older(), { root: scroller, rootMargin: anchors ? "200% 0px 0px" : "0px" }), new IntersectionObserver((seen) => scroller.clientHeight && (follow.scrolled(seen.at(-1)!.isIntersecting, () => scroller.scrollTop), button()), { root: scroller, rootMargin: "0px 0px 67px" })] /* 80 px from the scroll end: the end line sits above 12 px of padding */;
 	let watching: ReturnType<typeof setTimeout> | undefined;
 	const rest = () => ((watching = undefined), sentries.forEach((s) => s.disconnect()));
 	const watch = () => (watching ?? (sentries[0]!.observe(top), sentries[1]!.observe(foot)), clearTimeout(watching), (watching = setTimeout(rest, 600)));
-	scroller.addEventListener("scroll", () => (watch(), follow.moved(scroller.scrollTop, () => scroller.scrollHeight - scroller.clientHeight) && button(), !down && coast !== undefined && coasting()), { passive: true });
+	scroller.addEventListener("scroll", () => (watch(), !follow.far && follow.moved(scroller.scrollTop, () => scroller.scrollHeight - scroller.clientHeight) && button(), !down && coast !== undefined && coasting()), { passive: true });
 	scroller.addEventListener("wheel", (e) => e.deltaY < 0 && coasting(), { passive: true });
 	scroller.addEventListener("keydown", (e) => (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) && coasting(), { passive: true });
 	scroller.addEventListener("touchstart", () => ((down = true), clearTimeout(coast), (coast = undefined)), { passive: true });

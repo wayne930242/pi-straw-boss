@@ -37,13 +37,16 @@ function rig() {
 	const chat = mountChat(root as unknown as HTMLElement, data, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
 	const log = chat.log as unknown as El, pill = root.find((el) => el.className === "chat-pill")[0]!;
 	let top = 0, content = 1000, rows = 0;
+	let asked = 0;
 	const writes: number[] = [], end = () => Math.max(0, content - VIEW);
-	Object.defineProperty(log, "scrollHeight", { get: () => content });
+	Object.defineProperty(log, "scrollHeight", { get: () => (asked++, content) });
 	Object.defineProperty(log, "clientHeight", { get: () => VIEW });
-	Object.defineProperty(log, "scrollTop", { get: () => top, set: (v: number) => void writes.push((top = Math.min(Math.max(v, 0), end()))) });
+	Object.defineProperty(log, "scrollTop", { get: () => (asked++, top), set: (v: number) => void writes.push((top = Math.min(Math.max(v, 0), end()))) });
 	const frame = () => resizes.forEach((f) => f());
 	const rigged = {
 		pill, writes, log,
+		/** How often the page asked where the log stands: with a change waiting to be drawn, each time is a whole layout. */
+		get asked() { return asked; },
 		get top() { return top; },
 		get end() { return end(); },
 		/** A user's move to `to`, as a browser makes it: the offset changes, then the scroll event. Not a write of the page. */
@@ -73,6 +76,28 @@ function rig() {
 	writes.length = 0;
 	return rigged;
 }
+
+test("a reader far from the end scrolls without the page asking where he is; back at the end it knows, and his way down there does not leave it", () => {
+	const r = rig();
+	try {
+		for (let i = 0; i < 5; i++) r.arrive(400);
+		r.scroll(r.end - 300);
+		r.sentinel(false);
+		assert.ok(r.log.hasAttribute("data-reading"));
+		const before = r.asked;
+		r.scroll(900), r.scroll(500), r.scroll(800);
+		assert.equal(r.asked, before);
+		r.scroll(r.end - 60);
+		r.sentinel(true);
+		assert.ok(!r.log.hasAttribute("data-reading"), "within 80 px of the end it follows");
+		r.scroll(r.end - 30);
+		assert.ok(!r.log.hasAttribute("data-reading"), "a move down");
+		r.scroll(r.end - 50);
+		assert.ok(r.log.hasAttribute("data-reading"), "his first move up leaves it");
+	} finally {
+		r.done();
+	}
+});
 
 const quiet = (r: ReturnType<typeof rig>) => { const n = r.writes.length; r.tick(5000); assert.equal(r.writes.length, n, "nothing writes the offset once the input has ended"); };
 

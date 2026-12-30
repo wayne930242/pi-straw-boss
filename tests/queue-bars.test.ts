@@ -264,3 +264,17 @@ test("HP-F002: a message that waits for a tower to start is labelled as that, ne
 	drawQueued(view, [{ text: "later", as: "followUp" }], "", true);
 	assert.match(box.text, /Queued · next run/, "a running tower's rows keep their word");
 });
+
+test("a queue that did not change is not drawn again: its rows stay the ones he may be pressing, and nothing is measured anew", () => {
+	const frames: (() => void)[] = [], box = new El("div");
+	Object.assign(globalThis, { document: { createElement: (t: string) => new El(t) }, requestAnimationFrame: (f: () => void) => frames.push(f) });
+	const run = (list: Queued[], session = "s", server = false) => (drawQueued({ querySelector: () => box } as unknown as HTMLElement, list, session, server), [...box.kids] as El[]);
+	const [first] = run([{ text: "one", as: "steer" }]);
+	assert.equal(frames.length, 1);
+	assert.equal(run([{ text: "one", as: "steer" }])[0], first);
+	assert.equal(frames.length, 1);
+	for (const [list, session, server] of [[[{ text: "one", as: "followUp" }]], [[{ text: "two", as: "followUp" }]], [[{ text: "two", as: "followUp" }], "t"], [[{ text: "two", as: "followUp" }], "t", true], [[{ text: "two", as: "followUp", why: "off" }], "t", true]] as [Queued[], string?, boolean?][]) {
+		const was = box.kids[0];
+		assert.notEqual(run(list, session, server)[0], was, JSON.stringify([list, session, server]));
+	}
+});
