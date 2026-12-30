@@ -26,7 +26,7 @@ import { coreClient } from '../src/sbcore/client.ts';
 import { fakeCore } from './fake-core.ts';
 import { createQueue, createQueueWatch, queueDir } from '../src/capqueue.ts';
 import { lineOf } from '../src/lines.ts';
-import { join as enterLine } from '../src/lineops.ts';
+import { drop, join as enterLine } from '../src/lineops.ts';
 import { startLines } from '../src/server/linewatch.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
@@ -76,6 +76,46 @@ test('a launch is a baton only for its own todo, never a substitute for another 
 	w.ledger.commit([todo]); await w.ask();
 });
 
+function queuedPlace(w: Awaited<ReturnType<typeof rig>>, kind: 'launch' | 'join') {
+	const now = () => w.clock.now, dir = queueDir(join(w.dir, 'capacity')), uid = 't_abcdefghij';
+	const line = lineOf(w.dir, 'box2', {}, now), by = { session: id, pid: process.pid, owns: (s: string) => s === id };
+	w.ledger.commit([{ id: 1, uid, subject: 'Build', status: 'pending' }]);
+	const entry = kind === 'launch' ? createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid }).ticket.id
+		: line.change(t => enterLine(t, 'box2', { what: 'smoke', key: 'smoke', session: id, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', todo: uid, after: { at: now() + hour } }, by, now()))!.done.id;
+	return { now, dir, entry, line };
+}
+for (const kind of ['launch', 'join'] as const) {
+	test(`F004: automatic park follows a ${kind} without a model turn`, async () => {
+		const w = await rig(); queuedPlace(w, kind);
+		assert.equal(await w.parks(10), true); assert.equal(w.a.sent.some(m => m.customType === WRAP_MESSAGE), false);
+	});
+	test(`F002: a ${kind} promoted during the final link check keeps the tab open`, async () => {
+		const w = await rig(), { now, dir, line } = queuedPlace(w, kind);
+		await w.ask();
+		w.links.beforeReply = () => {
+			if (kind === 'launch') createQueueWatch(dir, w.dir).tick({ now: now(), level: 'green', live: new Set([id]), caps: [], log() {} });
+			else { w.clock.now += hour; line.change(() => {}); assert.equal(line.look().holders[0]?.entry?.state, 'offered'); }
+		};
+		await w.a.fire('agent_settled'); await until(() => w.a.stopped || w.a.notices.some(n => n.text.includes('Not parked')), 'decision');
+		assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.park, undefined);
+		assert.ok(w.a.notices.some(n => /offer|grant/.test(n.text)));
+	});
+}
+test('F001: a failed welcome cannot cost a joined session its launch', async () => {
+	const w = await rig(), { now, dir, entry } = queuedPlace(w, 'launch');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	changePark(w.dir, w.file, loadRecord(w.role)!.ended!.at, p => ({ ...p, joined: true }));
+	const watch = createQueueWatch(dir, w.dir), tick = () => watch.tick({ now: now(), level: 'red', live: new Set(), caps: [], log() {} });
+	tick(); w.clock.now += hour / 2; assert.equal(tick().tickets[0]?.id, entry);
+});
+for (const end of ['dropped', 'done'] as const) test(`F003: a ${end} join wakes its parked owner`, async () => {
+	const w = await rig(), { now, line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	line.change(t => end === 'dropped' ? drop(t, line.name, entry, 'obsolete', now()) : t.out({ ...t.find(entry)!.entry, end, news: 'Another run carried your work' }));
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [], towers: () => undefined, tell: async () => false });
+	await watch.tick(); assert.match(loadRecord(w.role)?.park?.wake ?? '', /obsolete|carried/);
+});
+
 test('a held launch survives parking and a server restart; a grant wakes its owner and remains untold', async () => {
 	const w = await rig(), dir = queueDir(join(w.dir, 'capacity')), now = () => w.clock.now;
 	const ticket = createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1 }).ticket;
@@ -90,6 +130,7 @@ test('a held launch survives parking and a server restart; a grant wakes its own
 	const granted = tick(createQueueWatch(dir, w.dir), 'green');
 	assert.equal(granted.tickets[0]?.granted?.untold, true);
 	assert.match(loadRecord(w.role)?.park?.wake ?? '', /worker/);
+	assert.doesNotMatch(loadRecord(w.role)?.park?.wake ?? '', /may start now/);
 	assert.equal(granted.notices.length, 0);
 	w.clock.now += hour; tick(watch, 'red');
 	rmSync(w.role);

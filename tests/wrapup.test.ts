@@ -275,7 +275,7 @@ test("a plain-text question with free work: one wrap nudge before ADE's row, fre
 	assert.equal(nudges().length, 1);
 	const nudge = nudges()[0]!;
 	assert.equal(nudge.triggerTurn, true);
-	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo"]) assert.ok(nudge.content.includes(word), word);
+	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo", "#1", "boss_wrap"]) assert.ok(nudge.content.includes(word), word);
 	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudge.details });
 	await a.fire("agent_start"); await stop("Still waiting."); await look(2 * IDLE_MS);
 	assert.equal(nudges().length, 1, "not even the ordinary half-hour wake");

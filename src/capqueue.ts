@@ -105,6 +105,7 @@ export interface QueueNotice { id: string; session: string; kind: "grant" | "dro
 /** One look's facts: the level (undefined when no fresh sample: green), the live sessions, and the mains' capacity files, whose open todos say which todos are done. `slept`: the spans the computer slept
  * (server/awake.ts), which a wait does not count (docs/specs/2026-12-09-load-allocation.md Q6): the maximum wait is 60 awake minutes, and its pace 15 awake minutes (decided 2026-12-10); a grant's life is wall time. */
 export interface QueueLook { now: number; slept?: readonly Slept[]; level: Pressure | undefined; live: ReadonlySet<string>; caps: readonly QueueCap[]; log(event: string, facts: Record<string, string | number | boolean>): void }
+const wakeText = (t: Ticket) => `Your queued launch «${t.name || 'unnamed'}» is next. Wait for the fresh grant notice before starting.`;
 const grantText = (t: Ticket, why?: "maxwait") => `sb: «${t.name || "unnamed"}» may start now${why ? " (it waited over 60 min at full load)" : ""}; ${t.launch === "main" ? "repeat the same boss_open_main call" : "call subagent with that name"} within 10 min.`;
 
 /** The server's side, once per capacity look. The last grant and the last maximum-wait grant are kept in `_grants.json`, so a restart keeps their pace. */
@@ -124,7 +125,7 @@ export function createQueueWatch(dir: string, stateDir?: string) {
 			};
 			const released = reclaim(dir, (n, id, at) => { const t = readTicket(dir, n, id); return !!t && liveGrant(t, at); }), tickets = stored(dir);
 			// A parked owner is not missing. Keep the grant untold until its pi is back, even across a restart.
-			const parked = new Set(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed && !r.park.joined).map(r => r.park.session) : []);
+			const parked = new Set(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed).map(r => r.park.session) : []);
 			for (const s of [...missing.keys()]) if (o.live.has(s) || parked.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
 			for (const t of tickets) {
 				// A main missing from one reading (a /reload, a slow broker) keeps its tickets 5 minutes.
@@ -137,7 +138,7 @@ export function createQueueWatch(dir: string, stateDir?: string) {
 						t.granted = { ...grant, at: o.now, untold: true, ...(asleep && { parked: true }) };
 						writeJson(dir, `${t.id}.json`, t);
 					}
-					if (asleep) { kept.push(t); if (stateDir && parked.has(t.session)) wakeParked(stateDir, t.session, grantText(t, t.granted.why)); continue; }
+					if (asleep) { kept.push(t); if (stateDir && parked.has(t.session)) wakeParked(stateDir, t.session, wakeText(t)); continue; }
 				}
 				if (t.granted && o.now - t.granted.at >= QUEUE.grantMs && !isStarting(t, o.now)) {
 					const unused = (t.unused ?? 0) + (t.granted.untold ? 0 : 1), { granted: _g, unused: _u, ...back } = t, next: Ticket = { ...back, ...(unused ? { unused } : {}) };
@@ -165,7 +166,7 @@ export function createQueueWatch(dir: string, stateDir?: string) {
 				writeJson(dir, `${t.id}.json`, { ...kept[i]!, granted: next.granted });
 				view[i] = next;
 				o.log("admit-granted", { id: t.id, tier: t.tier, waitedMs: o.now - t.queuedAt, awakeMs: awake(t), level, ...(why ? { why } : {}), session: t.session });
-				notices.push({ id: t.id, session: t.session, kind: "grant", text: grantText(t, why) });
+				notices.push({ id: t.id, session: t.session, kind: "grant", text: parked.has(t.session) ? wakeText(t) : grantText(t, why) });
 			}
 			if (stateDir && parked.size) for (const n of notices) {
 				if (parked.has(n.session) && (n.kind !== "grant" || existsSync(file(n.id)))) wakeParked(stateDir, n.session, n.text);

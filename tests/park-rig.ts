@@ -17,9 +17,13 @@ export async function parkRig(world: World, wait = 'timer', hours = 4, card = fa
 	const file = join(root, 'sessions', `time_${id}.jsonl`), role = recordPath(dir, file), looks: (() => Promise<void>)[] = [];
 	writeFileSync(file, JSON.stringify({ type: 'session', version: 3, id, cwd }) + '\n');
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
+	const links: { beforeReply?(): void } = {};
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
-		ask: async (r: Record<string, unknown>) => r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] },
+		ask: async (r: Record<string, unknown>) => {
+			if (r.cmd === 'park-links') links.beforeReply?.();
+			return r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] };
+		},
 	} });
 	a.cwd = cwd; a.file = file;
 	const editor = a.terminalEditor();
@@ -38,7 +42,7 @@ export async function parkRig(world: World, wait = 'timer', hours = 4, card = fa
 		for (let i = 0; i < 40 && !a.stopped; i++) await new Promise(r => setTimeout(r, 5));
 		return a.stopped;
 	};
-	return { a, ask, look, parks, when, cwd, now, clock, ledger, file, role, dir, root, editor, tick };
+	return { a, ask, look, links, parks, when, cwd, now, clock, ledger, file, role, dir, root, editor, tick };
 }
 /** The session's loops as pi-todo-monitor writes them. */
 export function loopFile(loops: object[]) {

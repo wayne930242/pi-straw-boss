@@ -17,8 +17,9 @@ A close the main asked for skips these checks but still needs a normal reply to 
 Automatic parking also requires ten minutes idle and thirty minutes since the boss last wrote, including by phone, form or page comment.
 The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
-Ready work, an unclear wait, a lead or another duty, queued input, an occupied resource line, an event loop or anything else the wrap probe finds running rules out parking. So does a draft when nobody asked for the close; one that the main asked for [waits for it](#typing-while-it-closes).
+Ready work, an unclear wait, a lead or another duty, queued input, a command waiting or running in a line, a live offer or grant, an event loop or anything else the wrap probe finds running rules out parking. So does a draft when nobody asked for the close; one that the main asked for [waits for it](#typing-while-it-closes).
 An open wait with a teammate's device keeps the tab too, if this main raised it, took it or was the only open main told of it. The server's sweep withdraws or hands on such a wait once its main is gone, and a parked main is gone to it. A report has its own `wait:` link and can be waited for while parked.
+A joined place or a held launch follows its owner through a pause and covers the todo it names. Its turn or removal wakes the owner. The window to accept starts on return, not while the device holds the wake back.
 Uncommitted files do not: the same session comes back in the same folder, and nothing there is deleted. The worktree cleanup, the one thing that could remove that folder, keeps the folder of a parked main.
 The coordinator must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.
 

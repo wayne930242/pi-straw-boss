@@ -221,9 +221,9 @@ function toWrite(rows: readonly Row[]) {
 /** The board's words for a pause nobody worded: the todo that ends it first, and how many more wait. */
 export const waitName = ({ open, first }: ReturnType<typeof waiting>) => `${first?.subject.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Waiting'}${open.length > 1 ? ` (+${open.length - 1})` : ''}`;
 export const deadline = (list: ReturnType<typeof waiting>, now: number) => new Date(Math.min(list.earliest, now + 30 * DAY)).toISOString();
-export function reminder(list: ReturnType<typeof waiting>, now: number): string | undefined {
+export function reminder(list: ReturnType<typeof waiting>, now: number, early = false): string | undefined {
 	if (!list.open.length && !list.place && !list.loops.length || list.earliest <= now + HOUR && !list.ready.length && !list.keep.length) return;
-	return `sb: idle 30 minutes. ${list.place ? `Your ${list.place} place survives parking. ` : ''}${list.refusal ?? baton} Finish ready work first. Fill missing waits, then park with boss_wrap {summary:"what to watch"}. Keep the todos. Stay open for direct replies or another real reason.`;
+	return `${early ? '' : 'sb: idle 30 minutes. '}${list.place ? `Your ${list.place} place survives parking. ` : ''}${list.refusal ?? baton} Finish ready work first. Fill missing waits, then park with boss_wrap {summary:"what to watch"}. Keep the todos. Stay open for direct replies or another real reason.`;
 }
 /** A clock is a fallback, never evidence that another job finished. */
 export const clockReason = (why: string, loop: boolean) => `${why.slice(0, 240)} — ${loop ? 'time loop' : 'fixed date'}; no preceding work linked.`;

@@ -29,7 +29,7 @@ import { cliCommand } from "./version.ts";
 /** A session of the broker: its process, and the workspace whose tower hears of it. */
 export interface LiveSession { id: string; pid?: number; name?: string; workspace?: string }
 export interface LineWatchDeps {
-	wake?(session: string, reason: string): void;
+	wake?(session: string, reason: string): boolean;
 	names(): string[]; open(line: string): Line; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The command that runs this package's CLI. */ cli: string; /** The holds on heavy work, the ended ones of the last day too (heavyhold.ts); none without it. */ holds?(): HeavyHold[];
 	sessions(): Promise<LiveSession[]>;
@@ -100,7 +100,11 @@ export function createLineWatch(d: LineWatchDeps) {
 		}
 		if (s.due) await again(() => changed(line, () => {}));
 
-		for (const e of s.over) if (e.news !== undefined && toTell(e) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry));
+		for (const e of s.over) if (e.news !== undefined && toTell(e)) {
+			// A drop or a completed carry can remove the only wake the owner had.
+			if (e.kind === 'join' && d.wake?.(reachOf(e), e.news) || await send(`over:${e.id}`, () => tell(e, e.news!)))
+				await changed(line, (t) => t.out({ ...e, news: undefined } as Entry));
+		}
 		const { look: l } = s, now = d.now(), ran = ranOf(now), entries = [...l.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...l.waiters.flatMap((w) => (w.kept && w.entry.kind === "join" ? [] : [w.entry]))]; // a command's session may live without its process
 		const isNew = (e: Entry) => e.kind === "join" && e.state === "offered" && e.told === undefined;
 		for (const was of entries) if (isNew(was) || was.news !== undefined) {
@@ -193,7 +197,7 @@ export function createLineWatch(d: LineWatchDeps) {
 export interface StartLines { stateDir: string; env: NodeJS.ProcessEnv; now(): number; log: LineWatchDeps["log"]; run: HerdrRun; sessions(): Promise<Session[]>; towers(): Pick<Towers, "status" | "head" | "runs"> | undefined; tell(session: string, text: string): Promise<Told> }
 /** The watch of this server, on the lines, sessions and towers of its computer. */
 export const startLines = (o: StartLines) => createLineWatch({
-	wake: (session, reason) => wakeParked(o.stateDir, session, reason),
+	wake: (session, reason) => wakeParked(o.stateDir, session, reason)?.wake === reason,
 	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), holds: () => readHolds(o.stateDir), startOf: (pid) => startedLater(pid, { hold: false }), birthOf, head: (session) => lineageHead(o.stateDir, session),
 	sessions: async () => (await o.sessions()).map((s): LiveSession => {
 		const { pid } = s as { pid?: unknown }; // pi-intercom's list has each session's pid; herdr.ts names only the fields the net reads

@@ -101,7 +101,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
 	let settled = false;
 	pi.on("agent_settled", () => void (settled = true));
-	const early = async () => {
+	const early = async (ctx: ExtensionContext) => {
 		const local = () => s.hasUI && d.attended?.() && !s.remoteOrigin && !d.remote() && !s.isTower && !s.isTrain && !s.stopped && !s.saved.successor && !s.saved.wrapped && !held();
 		if (!d.ask || !local()) return;
 		const branch = s.branch(), free = standing(tasksOf(snapshotOfBranch(branch)) ?? [], cfg.now()).free.map(t => t.id).sort((a, b) => a - b).join(",");
@@ -115,8 +115,9 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
 		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;
 		if ((await probe.nudge()).length || waitsInQueue(guiDir, session, s.file, cfg.now())) return parking.eligible() ? undefined : false as const;
+		const help = await parking.hint(ctx, false, true);
 		if (!local() || busy() || epoch !== parking.generation() || session !== me()) return false as const;
-		return { content: STOPPED_NUDGE, details: { stopped: free } };
+		return { content: help ? `${STOPPED_NUDGE} ${help}` : STOPPED_NUDGE, details: { stopped: free } };
 	};
 	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, canPark: parking.eligible, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	pi.on("message_start", ({ message }) => {

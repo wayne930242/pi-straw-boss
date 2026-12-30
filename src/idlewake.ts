@@ -64,7 +64,7 @@ export interface WakeSpec {
 	/** Nothing of it runs: the wake may go out. */
 	ready(ctx: ExtensionContext): Promise<boolean>;
 	/** Bring this same wake forward. Undefined keeps its ordinary schedule; false holds this look. */
-	early?: { after: number; check(): Promise<{ content: string; details: unknown } | false | undefined> };
+	early?: { after: number; check(ctx: ExtensionContext): Promise<{ content: string; details: unknown } | false | undefined> };
 	customType: string;
 	/** A function: read at each wake (a held box words its wakes apart, docs/specs/2026-11-26-device-hold.md). */ text: string | (() => string);
 	/** It goes out under auto mode too. */
@@ -94,7 +94,7 @@ export function idleWakes({ pi, cfg, s, me, role, guiDir }: Kit, wakes: Wake[], 
 			if (!due() && !early()) return;
 			if (w.canPark?.() ? parkQueue(guiDir, me(), s.file, cfg.now()).busy : waitsInQueue(guiDir, me(), s.file, cfg.now())) return w.clock.queued();
 			// A queued answer or a whole turn can arrive while the probe awaits the server and Herdr.
-			const c = ctx, message = early() ? await w.early!.check() : undefined;
+			const c = ctx, message = early() ? await w.early!.check(c) : undefined;
 			if (message === false || (!message && (!due() || !(await w.ready(c))))) return;
 			if (ctx !== c || !c.isIdle() || c.hasPendingMessages() || !(message ? early() : due()) || s.closing || role() !== "main" || !w.eligible()) return;
 			w.clock.sent(!!message);

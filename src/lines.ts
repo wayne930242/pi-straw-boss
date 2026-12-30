@@ -231,11 +231,13 @@ export function openLine(d: LineDeps) {
 
 	let mine: string | undefined; // this process's start time, read once: the step's lock tells a reused pid by it
 	/** Runs `change` while no other process changes this line; undefined when one is at it now. Everything in it is a few file calls. */
+	// A synchronous line change scans its files repeatedly. Read the parked owners at most once per step.
+	let snapshot: { sleeping?: Set<string> } | undefined;
 	function step<T>(change: () => T): { done: T } | undefined {
 		mine ??= startOf(process.pid);
 		const lock = takeLock(dir, "step", { train: d.line, step: 0, pid: process.pid, ...(mine ? { started: mine } : {}) }, { startOf, birthOf, alive: pidAlive });
 		if (!lock.ok) return undefined;
-		try { const done = change(); record(); return { done }; } finally { lock.release(); }
+		try { snapshot = {}; const done = change(); record(); return { done }; } finally { snapshot = undefined; lock.release(); }
 	}
 
 	interface Dead { k: number; entry?: Entry; at: number }
@@ -245,8 +247,8 @@ export function openLine(d: LineDeps) {
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [];
 		// A parked join keeps its rank without taking a turn. Its return, not its old pid's death, starts the ordinary grace period.
-		let sleeping: Set<string> | undefined;
-		const parked = (e: Entry) => d.stateDir && (sleeping ??= new Set(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => r.park.session))).has(e.session);
+		const owners = snapshot ?? {};
+		const parked = (e: Entry) => d.stateDir && (owners.sleeping ??= new Set(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => r.park.session))).has(e.session);
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
 		for (const name of list(waits)) {
 			const file = join(waits, name), at = mtimeOf(file);
@@ -256,11 +258,12 @@ export function openLine(d: LineDeps) {
 			const joined = entry.kind === "join" && entry.left === undefined;
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
+			else if (joined && alive(entry.pid)) waiters.push({ entry });
 			else if (entry.kind === 'join' && !entry.final && parked(entry)) {
 				delete entry.left;
 				waiters.push({ entry, parked: true });
 			}
-			else if (joined ? alive(entry.pid) : entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
+			else if (!joined && entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
 			else if (kept || joined) {
 				delete entry.away; // only a live borrower can still report the remote result
