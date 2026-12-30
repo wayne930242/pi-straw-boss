@@ -23,7 +23,8 @@ const WORDS = {
 		head: (n: number) => `${n} in force. /boss rule lift R1 ends one everywhere; /boss rule undo R1 takes back one you never stated.`,
 		made: (r: Rule) => `${r.kind === "preference" ? "Preference" : "Rule"} ${r.id} noted: ${r.means}. For: ${whereEn(r)}.${answered(r) ? ` You answered 「${r.quote}」 to 「${answered(r)}」.` : ""}${ex(r, ", ") ? ` Exceptions: ${ex(r, ", ")}.` : ""} ${r.end.at !== undefined ? `Until ${stamp(r.end.at)}.` : r.kind === "preference" ? "" : "Until you lift it."} /boss rule undo ${r.id} takes it back.`.replace(/ {2,}/g, " "),
 		replaced: (r: Rule) => ` It replaces ${r.replaces}.`,
-		lifted: (r: Rule) => `Rule ${r.id} is lifted everywhere: ${r.means}. /boss rule undo ${r.id} puts it back.`,
+		withdrawn: (r: Rule) => `Preference ${r.id} withdrawn and erased.`,
+		lifted: (r: Rule) => `${r.kind === "preference" ? "Preference" : "Rule"} ${r.id} is lifted everywhere: ${r.means}. /boss rule undo ${r.id} puts it back.`,
 		opened: (r: Rule) => `Rule ${r.id} goes on, for ${r.acts?.includes("work.start") ? "starting work" : "new tickets"} alone: ${r.means}. /boss rule undo ${r.id} puts the rest back.`,
 		card: (r: Rule, at: string, part?: string) => ({
 			happened: `On ${at} you said 「${clip(r.quote)}」. An agent asks whether it still holds.`, do: `End the rule 「${r.means}」 (${r.id}, ${whereEn(r)}, since ${at})?`,
@@ -47,7 +48,8 @@ const WORDS = {
 		head: (n: number) => `生效中 ${n} 條。/boss rule lift R1 讓它在所有分頁失效；/boss rule undo R1 取消你沒說過的那條。`,
 		made: (r: Rule) => `已記下${r.kind === "preference" ? "偏好" : "規定"} ${r.id}：${r.means}。範圍：${whereZh(r)}。${answered(r) ? `問你「${answered(r)}」，你答「${r.quote}」。` : ""}${ex(r, "、") ? `例外：${ex(r, "、")}。` : ""}${r.end.at !== undefined ? `到 ${stamp(r.end.at)} 為止。` : r.kind === "preference" ? "" : "直到你解除。"}打 /boss rule undo ${r.id} 可取消。`,
 		replaced: (r: Rule) => `它取代了 ${r.replaces}。`,
-		lifted: (r: Rule) => `規定 ${r.id} 已在所有分頁解除：${r.means}。打 /boss rule undo ${r.id} 可恢復。`,
+		withdrawn: (r: Rule) => `偏好 ${r.id} 已撤回並刪除。`,
+		lifted: (r: Rule) => `${r.kind === "preference" ? "偏好" : "規定"} ${r.id} 已在所有分頁解除：${r.means}。打 /boss rule undo ${r.id} 可恢復。`,
 		opened: (r: Rule) => `規定 ${r.id} 繼續生效，現在只擋${r.acts?.includes("work.start") ? "開始工作" : "開新票"}：${r.means}。打 /boss rule undo ${r.id} 可恢復其餘部分。`,
 		card: (r: Rule, at: string, part?: string) => ({
 			happened: `你在 ${at} 說過「${clip(r.quote)}」。有 agent 來問這條規定還要不要。`, do: `要解除「${r.means}」這條規定嗎？（${r.id}，範圍：${whereZh(r)}，${at} 起）`,

@@ -10,7 +10,7 @@ import { ruleWords } from "../rules/words.ts";
 import type { Reply } from "../towerroute.ts";
 import type { Slot } from "./record.ts";
 import { closeCards } from "./rulecard.ts";
-import { changeRules, clashOf, endSaid, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused } from "./ruleops.ts";
+import { changeRules, clashOf, eraseRule, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused } from "./ruleops.ts";
 
 // The boss's page of his rules (src/contracts/rules.ts; docs/specs/2026-12-29-rules.md, The page): the list, and his acts on it. The record and its one writer are ruleops.ts's. Only this computer's page and its paired
 // phones reach it (control.ts `rules`): never an agent, a teammate or an operated box. No quote of his is ever edited here.
@@ -140,12 +140,7 @@ export function createRulesPage(d: RulesPageDeps) {
 					return { rule: next({ again: now }) };
 				}
 				case "delete": {
-					// The words go for good, also where another entry quotes them. What stays names no word: the row and the times, so the same old words make no new rule.
-					const base = { at: now, id: r.id, kind: r.kind }, ban = r.effect === "stop" ? { acts: r.acts ?? [], scope: r.scope } : {};
-					for (const x of known(f)) if (x.replacedBy === r.id) { if (x.changed?.words === r.quote) delete x.changed.words; if (x.ended?.said) (x.ended.said.quote = ""), delete x.ended.said.about; }
-					f.gone = [...(f.gone ?? []).filter((g) => now - g.at < 48 * 3_600_000), { ...base, ...ban, until: endSaid(r, now)?.at ?? now, ...(r.said.row ? { row: r.said.row } : {}) },
-						...(r.opened ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope ?? r.scope })), ...(r.edited ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope }))];
-					f.rules.splice(f.rules.indexOf(r), 1);
+					eraseRule(f, r, now);
 					return { over: r.id };
 				}
 				case "edit": {

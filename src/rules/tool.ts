@@ -13,7 +13,7 @@ export const RULE_DESCRIPTION = "When the boss states a ban, pause or lasting pr
 const list = (items: TSchema = Type.String()) => Type.Optional(Type.Array(items));
 const one = () => Type.Optional(Type.String());
 export const ruleParameters = () => Type.Object({
-	action: Type.String({ enum: ["add", "lift", "ask", "except", "list"] }), id: one(), quote: one(), means: one(),
+	action: Type.String({ enum: ["add", "lift", "withdraw", "ask", "except", "list"] }), id: one(), quote: one(), means: one(),
 	kind: Type.Optional(Type.String({ enum: ["rule", "preference"] })), acts: list(Type.String({ enum: [...ACTS] })),
 	scope: Type.Optional(Type.Object({}, { additionalProperties: Type.Array(Type.String()), description: "projects, paths (absolute), roles, tickets, mains; omit: all" })), // the server checks the names
 	exceptions: list(Type.Object({ text: Type.String(), urgent: Type.Optional(Type.Boolean()) })),
@@ -51,6 +51,7 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 				if (!got.ok) throw new Error(`Nothing was recorded: ${String(got.error ?? "the sb server gave no answer")}`);
 				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means };
 				if (got.already) return reply(`${r.id} had ended already (${r.ended ? `${r.ended.why} at ${stamp(r.ended.at)} by ${r.ended.by ?? "the boss"}` : `expired at ${stamp(r.end.at!)}`}): it stops nothing now.`, details);
+				if (action === "withdraw") return tell(w.withdrawn(r)), reply(`Withdrew ${r.id} and erased its words.`, { id: r.id });
 				if (got.again) return reply(`${r.id} says this already: ${ruleLine(r)} That he said it again is noted.`, details);
 				if (action === "ask") {
 					const at = got.card as { workspace: string; id: string; other?: true };

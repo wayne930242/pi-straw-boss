@@ -394,6 +394,36 @@ test("R4-F001: a rule recorded with replaces stands beside a ban and never ends 
 	assert.equal(w.rule("R1").ended, undefined, "the narrower ban beside it did not take its place");
 });
 
+const pref = { action: "add", kind: "preference", scope: {}, quote: "測試只跑單一檔案", means: "測試只跑單一檔案" };
+test("later answers lift preferences without a card; undo invalidates that answer", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule(pref);
+	const request = { action: "lift", id: "R1", quote: "不要了" };
+	await assert.rejects(m.rule(request), /No message/);
+	await answers(m, "還要嗎？", request.quote);
+	assert.match(await m.rule(request), /lifted everywhere/);
+	assert.equal(w.rule("R1").ended?.said?.via, "answer");
+	assert.equal(w.cards().length, 0);
+	await m.a.command("rule undo R1");
+	await assert.rejects(m.rule(request));
+});
+test("unrelated words replace a preference; only its recorder can withdraw it and erase its words", async () => {
+	const m = await main(), n = await main("main-2", "B");
+	await says(m, pref.quote); await m.rule(pref);
+	const quote = "換一個完全不同的方式來處理吧";
+	await says(m, quote); await m.rule({ ...pref, quote, means: quote, replaces: "R1" });
+	const objection = { action: "withdraw", id: "R2", quote: "這不是偏好" };
+	await says(n, objection.quote); await assert.rejects(n.rule(objection));
+	await says(m, objection.quote); await m.rule(objection);
+	assert.equal(w.rule("R2"), undefined);
+	assert.ok(!JSON.stringify(w.file()).includes(quote));
+	await assert.rejects(m.rule({ ...pref, quote, means: quote }), /deleted/);
+});
+test("a rule without acts still needs strict lift", async () => {
+	const m = await main(); await says(m, pref.quote); await m.rule({ ...pref, kind: "rule" });
+	await says(m, "不要了"); await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "不要了" }), /No line he typed/);
+});
+
 test("replaces still ends a rule or preference that stops nothing", async () => {
 	const m = await main();
 	await says(m, "測試只跑單一檔案就好");
