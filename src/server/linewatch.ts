@@ -3,6 +3,7 @@ import { askText, type HeavyHold, holdText, overText, readHolds } from "../heavy
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
 import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
+import { AWAKE_MS } from "../lineforecast.ts";
 import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, type LineOwners, lineNames, lineOf, type Table } from "../lines.ts";
 import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
@@ -91,11 +92,14 @@ export function createLineWatch(d: LineWatchDeps) {
 			const all = await list(), to = reachOf(e), x = all.find((x) => x.id === to && x.pid !== undefined && alive(x.pid)), started = x && await d.startOf(x.pid!), birth = x && d.birthOf?.(x.pid!);
 			if (x) await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(started ? { started } : {}), ...(birth ? { birth } : {}), ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
 		}
-		// Reserve its place in the ordinary order, but offer only to the returning process.
+		// Reserve its place in the ordinary order, but offer only to the returning process. A turn often changes hands with no free moment between two looks, so a front one
+		// that was passed since it parked is woken too: it then stays awake as the next (queued.ts), and is passed no more. A booking is woken before its time.
 		if (d.wake && !s.look.pause && s.look.waiters.some(w => w.parked)) {
 			const free = s.look.width - s.look.holders.filter(h => !h.lapsed).length;
-			for (const w of s.look.waiters.filter(able).slice(0, Math.max(0, free))) {
-				if (w.parked) d.wake(reachOf(w.entry), `Your place on ${line.name} is ready. Check the line for «${w.entry.what}» before starting.`);
+			const front = s.look.waiters.filter(able).slice(0, s.look.width), passed = (since = 0) => s.look.holders.some(h => (h.entry?.takenAt ?? 0) > since);
+			for (const w of s.look.waiters) {
+				const place = front.indexOf(w), at = bookedAt(w.entry);
+				if (w.parked && (place >= 0 && (place < free || passed(w.parkedAt)) || at !== undefined && at - d.now() <= AWAKE_MS)) d.wake(reachOf(w.entry), `Your place on ${line.name} comes up. Check the line for «${w.entry.what}» before starting, and stay open until your turn.`);
 			}
 		}
 		if (s.due) await again(() => changed(line, () => {}));

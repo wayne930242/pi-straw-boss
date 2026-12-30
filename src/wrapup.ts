@@ -100,7 +100,7 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
 	const ordinary = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
-	const text = () => parkHint ?? ordinary();
+	const text = () => { if (parkHint) parking.hinted(); return parkHint ?? ordinary(); };
 	let settled = false;
 	pi.on("agent_settled", () => void (settled = true));
 	const early = async (ctx: ExtensionContext) => {

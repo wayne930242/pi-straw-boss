@@ -79,3 +79,10 @@ test('a loop that expired while the tab was closed is gone, a dynamic one too: t
 	await b.hook('turn_start'); assert.deepEqual(b.fired, []);
 	const text = welcome(seen, Date.now()); assert.match(text, /expired.*once now.*1 \(.*mind the queue.*2 \(/); assert.doesNotMatch(text, /^(Dynamic|Recurring)/m);
 });
+test('an event loop keeps the tab open and hides no timed loop listed behind it', async t => {
+	const w = world(t), a = await start(w.id, w.dir);
+	await a.create('tool_execution_start', false); await a.create('30 18 3 11 *', false);
+	const got = w.read(w.id);
+	assert.match(got.stays ?? '', /event of this running program/); assert.equal(got.next, undefined);
+	assert.deepEqual([...got.at.values()], [at(18, 30)]);
+});

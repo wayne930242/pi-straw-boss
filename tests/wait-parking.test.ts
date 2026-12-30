@@ -31,7 +31,7 @@ import { idleClock } from '../src/idlewake.ts';
 import { writeHold } from '../src/hold.ts';
 import { bob, TEAM_HEX } from './link/holder-world.ts';
 import { HELD_NUDGE, NUDGE_TEXT, AWAY_NUDGE } from '../src/moments.ts';
-import { drop, join as enterLine } from '../src/lineops.ts';
+import { drop, end as endTurn, join as enterLine, placeText, start as startTurn } from '../src/lineops.ts';
 import { startLines } from '../src/server/linewatch.ts';
 import { parkQueue } from '../src/queued.ts';
 
@@ -797,4 +797,80 @@ test('one word before it stays: a main with an old wait in words hears once what
 	await world.stopAll(); world = new World();
 	const p = await rig('car:aabbccd'); for (const minute of [5, 9]) assert.equal(await p.parks(minute), false);
 	assert.equal(await p.parks(10), true); assert.deepEqual(p.a.sent.filter(m => m.customType === WRAP_MESSAGE), []);
+});
+
+/** A line a parked main and others share: `other` joins beside it, and a look of the server. */
+function shared(w: Awaited<ReturnType<typeof rig>>, line: ReturnType<typeof lineOf>) {
+	const now = () => w.clock.now, est = { low: 60000, high: 120000 }, cap = 180000, by = (session: string) => ({ session, pid: process.pid, owns: (s: string) => s === session });
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [{ id: 'other', pid: process.pid, name: 'Next' }, { id: 'third', pid: process.pid, name: 'Third' }], towers: () => undefined, tell: async () => false });
+	return {
+		now, watch, wake: () => loadRecord(w.role)?.park?.wake,
+		join: (session: string, more: object = {}) => line.change(t => enterLine(t, line.name, { what: session, key: session, session, est, cap, tier: 'normal', head: '', ...more }, by(session), now()))!.done.id,
+		start: (session: string) => line.change(t => startTurn(t, line.name, by(session), undefined, now())),
+		end: (session: string, how: 'done' | 'yielded' = 'done') => line.change(t => endTurn(t, line.name, by(session), undefined, how, now())),
+		command: (key: string) => line.enter({ what: key, key, session: 'other', est, cap, tier: 'normal', head: '' })!,
+		park: async () => { await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit'); w.clock.now += 1000; },
+	};
+}
+const first = (line: ReturnType<typeof lineOf>) => line.look().holders[0]?.entry?.session;
+
+test('R2-F001: a parked main at the front of a busy line is woken once it was passed, and not before', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; l.join('third');
+	await l.watch.tick(); assert.equal(l.wake(), undefined, 'the turn did not move');
+	l.end('other'); assert.equal(first(line), 'third');
+	await l.watch.tick(); assert.match(l.wake() ?? '', /box2 comes up/);
+});
+test('R2-F001: a main whose turn comes next neither parks nor hears that it is idle', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000; const behind = l.join('third'); w.clock.now += 1000;
+	l.join(id); w.clock.now += 1000;
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, false, 'the second waits like any other');
+	line.change(t => drop(t, line.name, behind, 'finished', l.now()));
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, true);
+	assert.equal(parkQueue(w.dir, id, w.file, l.now(), true).places.length, 1, 'a hand close keeps the place');
+	await assert.rejects(w.ask(), /next in line/);
+	assert.equal(await w.parks(10), false); assert.equal((await w.look()).length, 0);
+});
+test('R2-F003: a parked booking is woken before its time and keeps the line for five minutes', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line), at = w.now + 2 * hour;
+	l.join(id, { booked: at, after: { at } }); await l.park();
+	w.clock.now = at - 15 * 60_000; await l.watch.tick(); assert.equal(l.wake(), undefined);
+	w.clock.now = at - 9 * 60_000; await l.watch.tick(); assert.match(l.wake() ?? '', /box2/);
+	w.clock.now = at + 60_000; assert.equal(l.command('early').try().turn, undefined);
+	w.clock.now = at + 6 * 60_000; const { turn } = l.command('late').try(); assert.ok(turn); turn.end('done');
+});
+test('R2-F004: a yielded turn goes past a parked front to the next that can take it', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; l.join('third');
+	l.end('other', 'yielded'); assert.equal(first(line), 'third');
+});
+test('R2-F008: a waiter behind a parked front reads the same place where it waits as on the list', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; const waits = l.command('build'), at = waits.try();
+	assert.deepEqual([at.place, at.waiting], [2, 2]);
+	assert.match(placeText(line.look(), waits.entry.id, l.now()), /^2nd in line/);
+	waits.leave();
+});
+test('R2-F002: proper waits with an open card: one reminder names the card', async () => {
+	const w = await rig('timer', 4, true);
+	assert.equal(await w.parks(10), false);
+	const [notice, more] = await w.look();
+	assert.match(String(notice?.content), /waiting for the boss on W\d+/); assert.equal(more, undefined);
+});
+test('R2-F005: one unclear wait is told once however often a loop starts a turn; a new one or his words tell again', async () => {
+	const w = await rig('Luna replies', 0), count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	const turn = async () => { await w.a.fire('agent_start'); await w.a.fire('agent_settled'); w.clock.now += IDLE_MS; await w.tick(); };
+	await w.look(); await w.a.fire('agent_start'); await w.a.fire('agent_settled'); assert.equal(count(), 1);
+	for (let i = 0; i < 5; i++) await turn();
+	assert.equal(count(), 1);
+	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies' } }, { id: 2, subject: 'Cut', status: 'pending', metadata: { waitsOn: 'somebody' } }]);
+	await turn(); assert.equal(count(), 2); await w.a.fire('agent_start'); await w.a.fire('agent_settled');
+	await w.a.fire('input', { source: 'interactive', text: 'go on' }); w.a.transcript.push(said({ role: 'user', content: 'go on' }), answer('I will.')); await turn(); assert.equal(count(), 3);
 });

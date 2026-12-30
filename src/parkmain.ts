@@ -57,10 +57,10 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined;
+	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined, offered: string | undefined, told: string | undefined;
 	const line = closeLine(kit);
 	let ctx: ExtensionContext | undefined, off: (() => void) | undefined, commands = 0, bash: { command: string; from: number; since: number } | undefined;
-	const wrote = () => { lastBoss = cfg.now(); };
+	const wrote = () => { lastBoss = cfg.now(); told = undefined; };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
 	const slash = () => {
 		wrote();
@@ -86,7 +86,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	pi.on('session_start', (_, c) => {
 		ctx = c;
 		s.turnFrom = undefined; s.interrupt = undefined;
-		idleSince = cfg.now(); lastBoss = retryAt = -Infinity; seen = liveFrom = -1; held = undefined; read();
+		idleSince = cfg.now(); lastBoss = retryAt = -Infinity; seen = liveFrom = -1; held = told = undefined; read();
 		// This handler runs before session.ts restores s.saved. Recover from pi's branch, never replay approval.
 		const last = c.sessionManager.getBranch().findLast(e => e.type === 'custom' && e.customType === ENTRY && (e.data as { pendingClose?: unknown })?.pendingClose !== undefined);
 		const lost = last?.type === 'custom' && (last.data as typeof s.saved).pendingClose;
@@ -136,7 +136,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	const requireQueue = (self: string) => {
 		const q = queue(self);
 		if (q.changing) throw new Error(`Stay open: could not confirm your place on ${q.changing} after publishing the park`);
-		if (q.busy) throw new Error('Stay open: a command, offer, launch grant or child needs this session');
+		if (q.busy) throw new Error('Stay open: a command, offer, launch grant, child or place that is next in line needs this session');
 		return q;
 	};
 	const eligible = (self = me()) => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(self);
@@ -158,17 +158,25 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	/** `alone`: sb parks this tab without the model (byItself), so only what held it back is worth a word; false when nothing did. */
 	const hint = async (c: ExtensionContext, mode: 'alone' | 'held' | 'early') => {
+		const text = await reason(c, mode);
+		// Its loop starts a turn, and so an idle period, again and again. What holds the tab is said once, until it changes or the boss writes; ready work is said each time.
+		offered = typeof text === 'string' && mode !== 'early' && !list(undefined, me(), queue()).ready.length ? text.replace(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)/g, '') : undefined;
+		return offered !== undefined && offered === told ? false : text;
+	};
+	const reason = async (c: ExtensionContext, mode: 'alone' | 'held' | 'early') => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
 		const waits = list(undefined, me(), queue()), early = mode === 'early';
 		if (mode === 'held') return waits.keep.length ? `unclear wait: ${waits.keep.join('; ')}.` : undefined;
-		if (!early && waits.open.length && !waits.ready.length && !waits.keep.length) return false;
+		const proper = !early && waits.open.length && !waits.ready.length && !waits.keep.length;
+		if (proper && held === undefined) return false;
 		if (!early && waits.ready.length && !waits.keep.length) return `Work ready or due: ${waits.ready.map(id => `#${id}`).join(', ')}.`;
-		const text = waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now(), early) : reminder(waits, cfg.now(), early);
+		const text = proper ? undefined : waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now(), early) : reminder(waits, cfg.now(), early);
 		if (early) return waits.ready.length || waits.keep.length ? text : undefined;
 		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{${waits.open.length ? '' : `until:"${deadline(waits, cfg.now())}",why:"what to watch",`}boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
 		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
-		if (!text || waits.refusal) return text && text + route;
 		const stay = (why: string) => `${why}. Stay open; do not ask again.${route}`;
+		if (proper) return stay(held!);
+		if (!text || waits.refusal) return text && text + route;
 		if (held !== undefined) return stay(held);
 		try { await check(c, {}, { unsent: true }); return text + route; }
 		catch (e) { return stay((e as Error).message); }
@@ -554,7 +562,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, leaving: () => asked() !== undefined && pending!.state !== 'asked', waitsOnly, waitsAtWrap, allWait, requested: () => pending && kind(), standing, generation: () => generation };
+	return { eligible, hint, hinted: () => { told = offered; }, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, leaving: () => asked() !== undefined && pending!.state !== 'asked', waitsOnly, waitsAtWrap, allWait, requested: () => pending && kind(), standing, generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

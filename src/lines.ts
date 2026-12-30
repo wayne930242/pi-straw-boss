@@ -5,7 +5,7 @@ import { heldTickets } from './pool/tickets.ts';
 import { capDir, clock, readCaps, readDevice } from "./capacity.ts";
 import { type HeavyHold, holdReader, type HoldReader } from "./heavyhold.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
-import { ANSWER_MS, able, barrier, bookedAt, OLD_PASS_MS, SHORT_MS, shortFirst } from "./lineforecast.ts";
+import { ANSWER_MS, able, barrier, bookedAt, canTake, OLD_PASS_MS, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
 import { lineageHead, lineageOf } from "./pool/lineage.ts";
 import { parkedRoles } from "./roles.ts";
@@ -17,7 +17,7 @@ import { LOCK_NAME, lockDirOf, takeLock } from "./server/trainlock.ts";
 import { beatWatch, HEARTBEAT_MS, hex, lookInWake, lookWatch, mtimeOf, pidAlive, type SlotLog, slotFiles, WAKE_ROW_MS } from "./slotfiles.ts";
 import { bornAs, bornOf } from "./procs/proc.ts";
 import { birthsFor, sameNow, startOf as realStartOf } from "./startof.ts";
-export { ANSWER_MS, able, bookedAt } from "./lineforecast.ts";
+export { ANSWER_MS, able, bookedAt, canTake } from "./lineforecast.ts";
 
 // Resource lines (docs/specs/2026-12-23-baton.md): who uses a shared machine or database next. One folder per line, `<state dir>/locks/lines/<line>/`, beside the heavy-job slots and with their file steps,
 // heartbeats and wake rule (slotfiles.ts): `<k>.lock` is a turn, `wait/<id>.json` a waiter, `line.json` the tower's width and pause, `history.json` the actual times. Unlike a heavy slot a turn is a promise
@@ -94,7 +94,7 @@ export interface Entry extends TurnRequest {
 /** `gone`: its wrapper is dead and the program still runs, or its session is gone and its turn stands for 15 minutes. `lapsed`: an offer nobody took in time, so the turn is the next one's. `barred`: a turn that did not start yet and would run into this booking by now. No `entry`: a lock this version cannot read. */
 export interface Holder { k: number; entry?: Entry; gone?: true; lapsed?: true; barred?: string }
 /** `kept`: its process is gone and its place stands; `parted`: its 15 minutes are over too, and it stays only for a word to its session, so it waits for nothing. `unmet`: its `after` does not hold yet. `carried`: it stands aside for the entry in `with`. `barred`: it would run into this booking. `held`: this hold on heavy work stops its program. All five let others pass. */
-export interface Waiter { entry: Entry; kept?: true; parked?: true; parted?: true; unmet?: true; carried?: true; barred?: string; held?: string; /** It counts as short, and goes before longer ones (lineforecast.ts `shortFirst`). */ short?: true; /** What waits for it stands at the front, or waits since then: it stands as firmly (`firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where not 15 minutes (`passOf`). */ passMs?: number; /** Its estimate is short and its last runs were not: how long they took. */ overran?: Est; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
+export interface Waiter { entry: Entry; kept?: true; parked?: true; /** Since when its main sleeps. */ parkedAt?: number; parted?: true; unmet?: true; carried?: true; barred?: string; held?: string; /** It counts as short, and goes before longer ones (lineforecast.ts `shortFirst`). */ short?: true; /** What waits for it stands at the front, or waits since then: it stands as firmly (`firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where not 15 minutes (`passOf`). */ passMs?: number; /** Its estimate is short and its last runs were not: how long they took. */ overran?: Est; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 /** `at`, `by`: when it was set, and the workspace of the tower that did; `boss`: he did, from the roster, and no tower is asked about it. `told`: when the tower was last asked about a pause without an end. */
 export interface Pause { why: string; until?: number; at: number; by?: string; boss?: true; told?: number }
 /** Whether the entry `id` waits for `other`: by its `after`, behind the run it counts on, or through an entry in between. */
@@ -123,7 +123,7 @@ export interface Ticket { entry: Entry; /** Its earlier place was taken back. */
 
 import {drainUntil} from './boxstart.ts';
 /** Share only within one read sweep. Writers take their own snapshot under the line lock. */
-export interface LineOwners { sleeping?: Set<string> }
+export interface LineOwners { /** The parked mains, and since when. */ sleeping?: Map<string, number> }
 export interface LineDeps {
 	/** Temporary box-wide hold; never written to the tower's line configuration. */
 	stateDir?: string;
@@ -249,7 +249,7 @@ export function openLine(d: LineDeps) {
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [], clearLeft: Entry[] = [];
 		// A parked join keeps its rank without taking a turn. Its return, not its old pid's death, starts the ordinary grace period.
-		const parked = (e: Entry) => d.stateDir && (owners.sleeping ??= new Set(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => r.park.session))).has(e.session);
+		const parked = (e: Entry) => d.stateDir ? (owners.sleeping ??= new Map(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => [r.park.session, r.ended.at]))).get(e.session) : undefined;
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
 		for (const name of list(waits)) {
 			const file = join(waits, name), at = mtimeOf(file);
@@ -260,9 +260,9 @@ export function openLine(d: LineDeps) {
 			if (entry.end) { if (kept) over.push(entry); else expired.push(file); }
 			else if (entry.kind === "command" && entry.with !== undefined) waiters.push({ entry }); // it has no process any more, and stands for as long as the run that is to carry it
 			// The park is published before pi quits. Its old pid may still be alive.
-			else if (entry.kind === 'join' && !entry.final && parked(entry)) {
+			else if (entry.kind === 'join' && !entry.final && parked(entry) !== undefined) {
 				if (entry.left !== undefined) { delete entry.left; clearLeft.push(entry); }
-				waiters.push({ entry, parked: true });
+				waiters.push({ entry, parked: true, parkedAt: parked(entry)! });
 			}
 			else if (joined ? alive(entry.pid) : entry.left === undefined && (live(entry.pid, file, pass) || !!entry.away && borrowerAlive(entry))) waiters.push(entry.away ? { entry, kept: true } : { entry });
 			else if (entry.final) expired.push(file);
@@ -418,8 +418,6 @@ export function openLine(d: LineDeps) {
 		const marked = list.map((w) => ({ ...w, ...passOf(w.entry), ...firm(w.entry.id), ...(older ? { passMs: OLD_PASS_MS } : {}), ...shortOf(w.entry, () => (runs ??= past())) }));
 		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
-	// Keep the ordinary order for wake notices, but a sleeping owner consumes no slot.
-	const canTake = (w: Waiter) => !w.parked && able(w);
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
 		const holds = d.holds?.standing() ?? [], l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s), ...(holds.length ? { holds } : {}) };
 		const state=d.stateDir,drain=state&&drainUntil(state,now());
@@ -456,11 +454,11 @@ export function openLine(d: LineDeps) {
 	const missed = (look: LineLook) => look.waiters.filter((w) => w.kept && (w.entry.left !== undefined || !alive(w.entry.pid)) && now() >= (bookedAt(w.entry) ?? Infinity) + ANSWER_MS);
 	/** The turns nobody has: a lapsed offer's among them, once somebody can use it. */
 	const free = (look: LineLook) => (look.pause ? 0 : Math.max(0, look.width - look.holders.filter((h) => !h.lapsed).length));
-	/** Where `id` stands in a look, and whether its turn has come. */
+	/** Where `id` stands in a look, by the same count as `placesOf` (a sleeping main keeps its rank), and whether its turn has come. */
 	function judge(look: LineLook, id: string) {
 		const at = look.waiters.filter(canTake).findIndex((w) => w.entry.id === id);
-		const before = look.waiters.slice(0, Math.max(0, look.waiters.findIndex((w) => w.entry.id === id))).filter(canTake).length;
-		return { place: before + 1, waiting: Math.max(before + 1, look.waiters.filter((w) => !w.parked && !w.kept && !w.carried).length), come: at >= 0 && at < free(look) };
+		const before = look.waiters.slice(0, Math.max(0, look.waiters.findIndex((w) => w.entry.id === id))).filter(able).length;
+		return { place: before + 1, waiting: Math.max(before + 1, look.waiters.filter((w) => !w.kept && !w.carried).length), come: at >= 0 && at < free(look) };
 	}
 	/** Whether the entry `id` still carries others: not once its process is gone while the line is free or for 15 minutes, or they would wait for nobody. */
 	const carrying = (look: LineLook, id: string) => look.holders.some((h) => h.entry?.id === id) || look.waiters.some((w) => w.entry.id === id && !(w.kept && (free(look) > 0 || parted(w.entry))));

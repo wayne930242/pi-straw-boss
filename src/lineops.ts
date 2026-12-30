@@ -1,4 +1,4 @@
-import { able, bookedAt, type Entry, type Line, type LineLook, type Pause, type Pin, saidAgain, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
+import { able, bookedAt, canTake, type Entry, type Line, type LineLook, type Pause, type Pin, saidAgain, spent, type Table, type TurnRequest, unasked, waitsFor } from "./lines.ts";
 import { clock } from "./capacity.ts";
 import { agreed, barredText, forecast, forecastText, heldText, missedText, overrunText, pauseText, rangeText, ranOf, spanText } from "./linetext.ts";
 import { ordinal } from "./slotfiles.ts";
@@ -117,9 +117,9 @@ export function end(t: Table, line: string, by: Caller, id: string | undefined, 
 		return `${quoted(e)} (${e.id}) left the line ${line}`;
 	}
 	if (how === "yielded") {
-		const first = t.look().waiters.find(able), next = first?.entry;
+		const first = t.look().waiters.find(canTake), next = first?.entry;
 		t.makeWay(e, k, first);
-		const after = t.look(), can = after.waiters.filter(able).map((w) => w.entry.id), near = next !== undefined && can.indexOf(e.id) === can.indexOf(next.id) + 1;
+		const after = t.look(), can = after.waiters.filter(canTake).map((w) => w.entry.id), near = next !== undefined && can.indexOf(e.id) === can.indexOf(next.id) + 1;
 		return `${line} passed on${next ? ` to ${quoted(next)}; ${quoted(e)} (${e.id}) ${near ? "stands right behind it" : `is ${placeText(after, e.id, now)}`}, and a short one may still pass it` : `; ${quoted(e)} (${e.id}) is back in the line`}, and sb wakes you at its turn`;
 	}
 	const ms = now - (e.startedAt ?? now);
@@ -230,7 +230,7 @@ export function cap(t: Table, line: string, id: string, ms: number): string {
 export function askYield(t: Table, line: string, id: string | undefined, why: string, now: number): string {
 	const held = t.look().holders.flatMap((h) => (h.entry && h.entry.state === "held" ? [{ e: h.entry, k: h.k }] : [])), one = id === undefined ? (held.length === 1 ? held[0] : undefined) : held.find((h) => h.e.id === id);
 	if (!one) throw new Error(held.length ? `name the entry that has the turn on ${line}: ${held.map((h) => `${h.e.id} ${quoted(h.e)}`).join(", ")}` : `nobody has the turn on ${line}`);
-	const { e, k } = one, next = t.look().waiters.find(able)?.entry, how = e.kind === "join" ? `\`cli.mjs turn end ${e.id} --yield\`` : "stop its monitor, and start the same turn run again with the same --key";
+	const { e, k } = one, next = t.look().waiters.find(canTake)?.entry, how = e.kind === "join" ? `\`cli.mjs turn end ${e.id} --yield\`` : "stop its monitor, and start the same turn run again with the same --key";
 	t.put(add({ ...e, yield: { at: now, why } }, `the tower asks ${quoted(e)} (${e.id}) to make way on ${line}: ${why}. Stop at a safe point if there is one: ${how}. It goes back in right behind ${next ? quoted(next) : "the next one"}, and a short one may still pass it. You decide: no answer changes nothing.`), k);
 	return `${e.name ?? e.session} is asked to stop ${quoted(e)} at a safe point; it decides`;
 }

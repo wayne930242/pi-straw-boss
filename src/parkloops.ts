@@ -28,7 +28,8 @@ export function loopWaits(dir: string | undefined, session: string, now: number)
 	try { loops = JSON.parse(readFileSync(join(dir ?? join(homedir(), '.pi', 'loops'), `loops-${session}.json`), 'utf8')).loops; }
 	catch (err) { return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { at, dated } : unread; }
 	if (!Array.isArray(loops)) return unread;
-	let next = Infinity;
+	// One that keeps the tab open hides none of the others: a todo that waits on a timed loop behind it is written right.
+	let next = Infinity, stays: string | undefined;
 	for (const l of loops) {
 		if (l?.status === 'paused') continue;
 		if (l?.status !== 'active' || typeof l.expiresAt !== 'number') return unread;
@@ -41,11 +42,11 @@ export function loopWaits(dir: string | undefined, session: string, now: number)
 		} else if (l.trigger?.type === 'dynamic' && l.dynamic?.awaitingUpdate !== true && typeof l.dynamic?.nextWakeAt === 'number') {
 			minute = l.dynamic.nextWakeAt;
 			if (minute >= l.expiresAt) continue;
-		} else return { stays: 'a loop waits on an event of this running program', at, dated };
-		if (minute === undefined) return { stays: 'a loop has no time that can be told', at, dated };
+		} else { stays ??= 'a loop waits on an event of this running program'; continue; }
+		if (minute === undefined) { stays ??= 'a loop has no time that can be told'; continue; }
 		if (typeof l.waitId === 'string') at.set(l.waitId, minute);
 		dated.push({ id: String(l.id), at: minute, kind: l.trigger.type === 'dynamic' ? 'dynamic' : l.recurring === true ? 'cron' : 'once', what: String(l.prompt ?? '').replace(/\s+/g, ' ').trim().slice(0, 160), ends: l.expiresAt });
 		next = Math.min(next, minute);
 	}
-	return { at, dated, ...(next < Infinity && { next }) };
+	return { at, dated, ...(stays ? { stays } : next < Infinity && { next }) };
 }

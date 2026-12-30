@@ -7,8 +7,8 @@ import { launchFacts } from './queue/launch.ts';
 import { isStarting, liveGrant, placeOf, queueDir, readTickets } from "./capqueue.ts";
 import type { HeavyWait } from "./heavy/waits.ts";
 import { heavyDirOf, openTable } from "./heavyslots.ts";
-import { able } from "./lineforecast.ts";
-import { type Line, type LineLook, lineNames, lineOf } from "./lines.ts";
+import { able, comesNext } from "./lineforecast.ts";
+import { type Line, type LineLook, type LineOwners, lineNames, lineOf } from "./lines.ts";
 import { artifacts } from "./netdata.ts";
 import { lineageOf } from "./pool/lineage.ts";
 import { lockDirOf } from "./server/trainlock.ts";
@@ -41,7 +41,7 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		const entry = (e: NonNullable<LineLook["holders"][number]["entry"]>, at: QueuePlace["at"], place?: number) => add([e.session, head(e.session)], { queue: "line", line: l.line, at, ...(place ? { place } : {}), since: e.queuedAt, ...(e.todo || e.title ? { todo: { ...(e.todo ? { uid: e.todo } : {}), ...(e.title ? { title: e.title } : {}) } } : {}) });
 		for (const h of l.holders) if (h.entry && !h.gone && !h.lapsed) entry(h.entry, h.entry.state === "offered" ? "offered" : "running");
 		for (const w of l.waiters) if (!w.parted) {
-			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing)) {
+			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing) && (o.park.closing || w.parked || !comesNext(l, w, now))) {
 				o.park.places.push({ id: w.entry.id, line: l.line });
 				if (w.parked) o.park.published.push([l.line, w.entry.id]);
 				if (w.entry.todo) o.park.todos.add(w.entry.todo);
@@ -92,7 +92,7 @@ export function inQueue(stateDir: string, now: number): (ids: Iterable<string | 
 }
 /** Whether a session waits in a queue, by itself or by a child it launched: what it asks of the files before it wakes itself as idle, or asks a child for its report. */
 export const waitsInQueue = (stateDir: string, session: string, file: string | undefined, now: number): boolean => inQueue(stateDir, now)([session, ...(file ? launched(file) : [])]);
-/** A joined place or a held launch travels with its own main. Commands, grants and children do not. */
+/** A joined place or a held launch travels with its own main. Commands, grants, children and a place whose turn comes next do not. */
 export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false, ledger?: () => unknown) {
 	const places: ParkPlace[] = [], todos = new Set<string | number>(), published: [string, string][] = [];
 	const q = readQueues(stateDir, now, undefined, { park: { session, places, todos, published, closing, ledger } });
@@ -101,15 +101,16 @@ export function parkQueue(stateDir: string, session: string, file: string | unde
 	return { place, places, todos, changing: changing?.[0], busy: !!changing || q.size > 0 && !!queuedIn(q, [session, ...(file ? launched(file) : [])]) };
 }
 
+/** The queues as one sweep over the parked tabs reads them, each once. */
+export interface PlaceSnapshot { tickets?: ReturnType<typeof readTickets>; lines: Map<string, ReturnType<Line['see']>>; owners: LineOwners }
 /** Old queue writers may evict a dead pid without leaving the usual notice. */
-export function missingPlace(stateDir: string, session: string, places: ParkPlace[], now: number) {
-	const tickets = places.some(p => 'launch' in p) ? readTickets(queueDir(capDir(join(stateDir, 'board'))), now) : [];
-	const lines = new Map<string, ReturnType<Line['see']>>();
+export function missingPlace(stateDir: string, session: string, places: ParkPlace[], now: number, shot: PlaceSnapshot = { lines: new Map(), owners: {} }) {
+	const { lines, owners } = shot;
 	for (const p of places) {
 		if ('launch' in p) {
-			if (!tickets.some(t => t.session === session && t.id === p.id)) return `Your queued launch «${p.launch}» (${p.id}) disappeared. Check before queuing it again.`;
+			if (!(shot.tickets ??= readTickets(queueDir(capDir(join(stateDir, 'board'))), now)).some(t => t.session === session && t.id === p.id)) return `Your queued launch «${p.launch}» (${p.id}) disappeared. Check before queuing it again.`;
 		} else {
-			if (!lines.has(p.line)) lines.set(p.line, lineOf(stateDir, p.line, process.env, () => now).see());
+			if (!lines.has(p.line)) lines.set(p.line, lineOf(stateDir, p.line, process.env, () => now).see(owners));
 			const { look, over } = lines.get(p.line)!;
 			if (![...look.waiters, ...look.holders].some(w => w.entry?.id === p.id && w.entry.session === session) && !over.some(e => e.id === p.id && e.news))
 				return `Your place on ${p.line} (${p.id}) disappeared. Check the line before joining again.`;
