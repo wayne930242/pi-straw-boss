@@ -171,3 +171,13 @@ test("the name of a heavy command, which goes into labels and notices, holds no 
 	assert.equal(heavyOf("npx --token hunter2 suite.sh", { add: ["suite\\.sh"] })?.program, "command", "a rule of config.json: a word it does not name may be a value");
 	assert.equal(heavyOf("./suite.sh --token hunter2", { add: ["suite\\.sh"] })?.program, "suite.sh");
 });
+
+test("a turn run whose cli.mjs stands in a variable of the same command waits in its line without a slot, as one that names it", () => {
+	const run = 'turn run --line mac --what "probes" --est 1m -- node --test tests/a.test.ts';
+	assert.equal(heavyOf(`node /x/dist/server/cli.mjs ${run}`), undefined);
+	assert.equal(heavyOf(`cd /x; SB=~/.pi/dist/server/cli.mjs; node $SB ${run}`), undefined);
+	assert.equal(heavyOf(`SB="$HOME/dist/server/cli.mjs"; node "${'${SB}'}" ${run}`), undefined);
+	assert.equal(heavyOf(`node $SB ${run}`)?.class, "test", "a variable of unknown content is no turn run");
+	assert.equal(heavyOf(`SB=/x/other.mjs; node $SB ${run}`)?.class, "test");
+	assert.equal(heavyOf(`SB=/x/cli.mjs; node $SB ${run}; node --test tests/b.test.ts`)?.class, "test", "what runs beside it still needs a slot");
+});
