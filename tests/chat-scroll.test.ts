@@ -20,7 +20,8 @@ const user = (n: number): Item => ({ id: `u${n}`, kind: "user", text: `message $
 function rig() {
 	let clock = 0, nextTimer = 1;
 	const timers = new Map<number, { at: number; fn: () => void }>(), sentries: ((seen: { isIntersecting: boolean }[]) => void)[] = [], resizes: (() => void)[] = [], firsts: (() => void)[] = [];
-	const globals = globalThis as unknown as Record<string, unknown>, saved = { setTimeout: globals.setTimeout, clearTimeout: globals.clearTimeout, IntersectionObserver: globals.IntersectionObserver, ResizeObserver: globals.ResizeObserver };
+	const globals = globalThis as unknown as Record<string, unknown>, saved = { setTimeout: globals.setTimeout, clearTimeout: globals.clearTimeout, IntersectionObserver: globals.IntersectionObserver, ResizeObserver: globals.ResizeObserver }, now = performance.now;
+	performance.now = () => clock;
 	Object.assign(globals, {
 		setTimeout: (fn: () => void, ms = 0) => (timers.set(nextTimer, { at: clock + ms, fn }), nextTimer++),
 		clearTimeout: (id: number) => void timers.delete(id),
@@ -36,11 +37,11 @@ function rig() {
 	const root = new El("div"), data = { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined };
 	const chat = mountChat(root as unknown as HTMLElement, data, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined });
 	const log = chat.log as unknown as El, pill = root.find((el) => el.className === "chat-pill")[0]!;
-	let top = 0, content = 1000, rows = 0;
+	let top = 0, content = 1000, rows = 0, view = VIEW;
 	let asked = 0;
-	const writes: number[] = [], end = () => Math.max(0, content - VIEW);
+	const writes: number[] = [], end = () => Math.max(0, content - view);
 	Object.defineProperty(log, "scrollHeight", { get: () => (asked++, content) });
-	Object.defineProperty(log, "clientHeight", { get: () => VIEW });
+	Object.defineProperty(log, "clientHeight", { get: () => view });
 	Object.defineProperty(log, "scrollTop", { get: () => (asked++, top), set: (v: number) => void writes.push((top = Math.min(Math.max(v, 0), end()))) });
 	const frame = () => resizes.forEach((f) => f());
 	const rigged = {
@@ -68,7 +69,9 @@ function rig() {
 		},
 		/** The log shrinks (an entry takes its real height): the browser clamps the offset, the observers run, and the clamp's scroll event follows a frame later (`late`) or at once. */
 		shrink(by: number, late = false) { content -= by; const clamped = top > end(); if (clamped) top = end(); if (clamped && !late) log.bubble("scroll"); frame(); },
-		done: () => void Object.assign(globals, saved),
+		/** The log's box takes another height, as a phone's keyboard makes it: the browser clamps the offset; `told` runs the frame's resize observers. */
+		resize(to: number, told = true) { view = to; top = Math.min(top, end()); if (told) frame(); },
+		done: () => void (Object.assign(globals, saved), (performance.now = now)),
 	};
 	chat.apply({ key: "a1", reset: true, items: [user(1), user(2), user(3)] });
 	frame();
@@ -646,4 +649,58 @@ test("F001: an entry that gets one before it keeps its own style: a margin that 
 	const of = (part: RegExp) => rules.filter((r) => r.parts.some((x) => part.test(x))).map((r) => [r.selector, declarations(r.body)]);
 	assert.deepEqual(of(/\+ \.tx[^ >)]*$/), [], "no rule styles an entry by the one before it");
 	assert.deepEqual(of(/:has\(\+ \.tx/), [[".tx.in:has(+ .tx.in), .tx.you:has(+ .tx.you)", [["margin-bottom", "-4px"]]]]);
+});
+
+test("the message box takes the focus and the keyboard comes: whatever order the browser tells it in, a log at its end stays there and offers no way back", () => {
+	for (const order of ["clamp, shrink, scroll", "shrink, sentinel", "shrink, told, a late move", "in steps"]) {
+		const r = rig();
+		try {
+			r.tick(1000);
+			if (order === "clamp, shrink, scroll") {
+				r.resize(340, false); // the rows over the box fold: the offset is clamped, and its scroll event waits for the frame
+				r.resize(120, false); // the keyboard takes its part before that
+				r.log.bubble("scroll");
+				r.resize(120);
+			} else if (order === "shrink, sentinel") {
+				r.resize(120, false);
+				r.sentinel(false);
+				r.resize(120);
+			} else if (order === "shrink, told, a late move") {
+				r.resize(120);
+				r.tick(100);
+				r.scroll(r.end - 90); // the browser brings the box into view
+				r.sentinel(false);
+			} else for (const h of [280, 220, 160, 120]) (r.resize(h, false), r.sentinel(false), r.resize(h), r.tick(16));
+			assert.deepEqual([r.top, r.pill.hidden], [r.end, true], order);
+			r.arrive();
+			assert.deepEqual([r.top, r.pill.hidden], [r.end, true], `${order}: and it follows the next entry`);
+		} finally {
+			r.done();
+		}
+	}
+});
+
+test("the keyboard does not hold him at the end: a finger on the log leaves it at once, a move of another kind once the box is still, and a reader further up stays where he is", () => {
+	const r = rig();
+	try {
+		r.tick(1000);
+		r.resize(120);
+		r.log.bubble("touchstart");
+		r.scroll(r.end - 200);
+		r.sentinel(false);
+		r.log.bubble("touchend");
+		r.tick(300);
+		assert.deepEqual([r.top, r.pill.hidden], [r.end - 200, false], "his finger");
+		r.resize(300);
+		r.resize(120);
+		assert.equal(r.pill.hidden, false);
+		assert.ok(r.top < r.end, "a reader is not taken to the end");
+		r.scroll(r.end);
+		r.sentinel(true);
+		r.tick(1000);
+		r.scroll(r.end - 200);
+		assert.deepEqual([r.top, r.pill.hidden], [r.end - 200, false], "400 ms after the last change of height a move is his again");
+	} finally {
+		r.done();
+	}
 });

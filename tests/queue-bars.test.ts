@@ -43,6 +43,7 @@ class El {
 Object.assign(globalThis, { document: { createElement: (tag: string) => new El(tag), createTextNode: (s: string) => s } });
 const { drawQueued, foldQueue, mountQueueEdit, mountQueueFold } = await import("../gui/bars.ts");
 const { useSentences } = await import("../gui/sentencepack.ts");
+const { m } = await import("../gui/paraglide/messages.js");
 
 test("todo details stay off the summary and are both hoverable and accessible", async () => {
 	const { drawTodos } = await import("../gui/bars.ts");
@@ -329,4 +330,26 @@ test("in a browser each row is measured by its observer, and a row he had open i
 	} finally {
 		globalThis.ResizeObserver = saved;
 	}
+});
+
+test("ADE on a phone: each queued message says it can be edited, and a press on it is the Edit button's; a tower's queue has no such press", async () => {
+	const { El: Dom, page } = await import("./fake-dom.ts");
+	Object.assign(globalThis, { document: page });
+	const view = new Dom("div"), list = new Dom("div"), act = new Dom("div"), edit = new Dom("button");
+	list.setAttribute("class", "queue-list"), act.setAttribute("class", "queue-act");
+	act.append(edit), view.append(list, act);
+	let takes = 0;
+	mountQueueEdit(view as never, async () => void takes++);
+	const show = (q: Queued[], server = false, back = true) => (drawQueued(view as never, q, "s", server, back), [...list.children]), one: Queued = { text: "fix the header", as: "steer" };
+	const [row] = show([one]);
+	assert.match(row!.textContent, new RegExp(`fix the header${m.ade_edit()}$`));
+	assert.deepEqual([row!.getAttribute("role"), row!.getAttribute("tabindex")], ["button", "0"]);
+	row!.click();
+	assert.equal(takes, 1);
+	await new Promise((r) => setImmediate(r));
+	row!.bubble("keydown", { key: "Enter", preventDefault() {} });
+	assert.equal(takes, 2);
+	const many = show([one, { text: "then ship", as: "followUp" }]);
+	assert.deepEqual(many.map((x) => x.textContent.endsWith(m.queue_edit())), [false, true], "with several it says that all come back, once");
+	for (const [server, back] of [[true, true], [false, false]] as const) assert.equal(show([one], server, back)[0]!.textContent.includes(m.ade_edit()), false, `${server} ${back}`);
 });

@@ -369,7 +369,7 @@ test("on a phone the list comes up from the bottom as a sheet over the bar, the 
 	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });
 
-test("on a phone the queue, the todos and the monitors are one row that says what each holds and opens to them", async (t) => {
+test("on a phone the todos and the monitors are one row that says what each holds and opens to them; what he has queued stays in view", async (t) => {
 	const { drawRowsFold, mountRowsFold } = await import("../gui/bars.ts");
 	const view = new El("div"), row = new El("button");
 	row.setAttribute("class", "ade-rows-fold");
@@ -378,16 +378,17 @@ test("on a phone the queue, the todos and the monitors are one row that says wha
 	view.append(row);
 	mountRowsFold(view as never);
 	const todos = [{ id: 1, subject: "a", status: "completed" }, { id: 2, subject: "b", status: "pending" }] as never;
-	drawRowsFold(view as never, true, todos, 3, 1);
-	assert.deepEqual([row.hidden, row.children.map((x) => x.textContent)], [false, [m.todos_count({ done: 1, total: 2 }), m.ade_rows_queued({ n: "3" }), m.ade_rows_background({ n: "1" })]]);
+	drawRowsFold(view as never, true, todos, 1);
+	assert.deepEqual([row.hidden, row.children.map((x) => x.textContent)], [false, [m.todos_count({ done: 1, total: 2 }), m.ade_rows_background({ n: "1" })]]);
 	row.click();
 	assert.equal(row.getAttribute("aria-expanded"), "true");
-	drawRowsFold(view as never, true, [], 0, 0);
+	drawRowsFold(view as never, true, [], 0);
 	assert.equal(row.hidden, true);
-	drawRowsFold(view as never, false, todos, 3, 1);
+	drawRowsFold(view as never, false, todos, 1);
 	assert.equal(row.hidden, true, "no other mode has the row");
 	t.diagnostic("the rows under it are hidden by ade.css");
-	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\]:not\(\[hidden\]\) ~ :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\) \{ display: none; \}/, "and a row with nothing to say hides nothing");
+	assert.match(css("ade.css"), /\.ade-rows-fold\[aria-expanded="false"\]:not\(\[hidden\]\) ~ :is\(\.todos, \.monitors\) \{ display: none; \}/, "and a row with nothing to say hides nothing");
+	assert.match(css("ade.css"), /\.comms-in > \.queue-list:not\(\[hidden\]\) \{ display: grid;/);
 });
 
 test("on a phone in ADE, Back shuts a modal dialog over the page and stays on it; a wider window or another mode takes no step", async (t) => {

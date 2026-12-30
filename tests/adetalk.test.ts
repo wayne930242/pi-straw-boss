@@ -597,13 +597,14 @@ test("on a phone the message box stops at six lines, or at 40 % of what the keyb
 	assert.doesNotMatch(phone, /@supports/, "one rule for a box that sizes itself and one that composer.ts grows");
 });
 
-test("on a phone with the keyboard open the log gives way to the box, and while he types the queue, the todo list and the monitors fold, but for one he is on", () => {
+test("on a phone with the keyboard open the log gives way to the box, and while he types the todo list and the monitors fold, but for one he is on; what he has queued stays, a line each", () => {
 	const at = phone.indexOf('[data-mode="ade"][data-kbd] .comms-in {');
 	assert.ok(at >= 0, "the phone block has the keyboard's rules");
 	const kbd = phone.slice(at, phone.indexOf("\n\t}", at));
 	assert.match(kbd, /> \.chat-root \{ min-height: 0; \}/, "no six lines kept for the log: +, / and Send stay in view");
 	assert.match(kbd, /> \.tower-notes \{ flex: 0 1 auto; min-height: 0; overflow-y: auto; \}/);
-	assert.match(kbd, /&:has\(\.composer:focus-within\) > :is\(\.queue-bar, \.queue-list, \.queue-act, \.todos, \.monitors\):not\(:focus-within, :active\) \{ display: none; \}/);
+	assert.match(kbd, /&:has\(\.composer:focus-within\) > :is\(\.todos, \.monitors\):not\(:focus-within, :active\) \{ display: none; \}/);
+	assert.match(kbd, /> \.queue-list \{ max-height: 92px; \} \.queue-list p > span \{ -webkit-line-clamp: 1; \}/);
 });
 
 /** A selector's weight as (ids, classes + attributes + pseudo-classes), an `:is()` or `:not()` as its heaviest member. */
