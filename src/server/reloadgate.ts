@@ -1,6 +1,8 @@
 // The reload pass's one gate (docs/specs/2026-12-09-command-center.md §5, Guards): whether a session is a target at all, and for a target what the pass does at this look. Pure: the pass
 // (reloadpass.ts) gathers the facts and acts on the answer, and a change to who may be reloaded changes a rule here and its table test (tests/reloadgate.test.ts), never a branch in the pass.
 // The in-process path (the session's own sb reloads itself) is preferred; typing `/reload` with the Herdr CLI is for a session whose sb has no in-process reload or did not answer twice.
+// A mark that is not idle may be wrong (Herdr can keep "working" after a turn ended) or say only that something runs beside a session at rest ("commanding"). `askable` says when the session's own sb is asked then; it checks
+// in process, at that moment, for a turn, a compaction, a queued message, a dialog, a draft and a subagent, and only its yes reloads it. Such a session is never typed into.
 // Typing goes into any idle pane whose editor its own sb read as empty (boss Q7, 「打字也可以，不限舊版」), and into a focused one only after 2 minutes idle; never into an editor with text.
 
 /** At most 3 reloads at the same time, 1 at red. */
@@ -9,15 +11,23 @@ export const SLOTS = 3, SLOTS_RED = 1;
 export const TYPE_IDLE_MS = 2 * 60_000;
 /** In-process requests that got no answer before the pass types instead. */
 export const REQUEST_TRIES = 2;
+/** A session whose mark says working this long is asked itself, and after it said busy or nothing not again before the same time. */
+export const ASK_BUSY_MS = 3 * 60_000;
 
 export type WaitReason = "starter" | "busy" | "subagents" | "monitor" | "loop" | "unknown" | "train" | "slots" | "red" | "editor" | "focused" | "package";
 export type ReloadVerdict = { do: "request" } | { do: "type" } | { do: "wait"; why: WaitReason } | { do: "skip"; why: WaitReason };
 
 export interface ReloadFacts {
-	/** Herdr's agent status of the pane (the net's mark): only idle and done count as idle. */
+	/** The net's mark (Herdr's agent status, or what pi-intercom says of the session): only idle and done count as idle. */
 	status: string;
 	/** How long this pass has seen the pane idle. */
 	idleMs: number;
+	/** How long this pass has seen the mark say working, without a break. */
+	workingMs: number;
+	/** How long ago the session, asked while its mark was not idle, said busy or gave no answer; undefined when it did neither. */
+	askedMs: number | undefined;
+	/** It has a place in a queue (queued.ts), or a wake that fired and is not taken yet: at rest, but not idle. */
+	awaits: boolean;
 	/** The pane is in the active tab of the focused workspace. */
 	focused: boolean;
 	/** The session's bridge: `reload` answers an in-process reload, `older` is a bridge of an sb without it, `none` no bridge is bound (nothing of it can be read from outside). */
@@ -48,7 +58,14 @@ export interface ReloadFacts {
 	pastDeadline: boolean;
 }
 
-const idle = (status: string) => status === "idle" || status === "done";
+/** Whether a mark says at rest with nothing beside it. */
+export const idle = (status: string) => status === "idle" || status === "done";
+/** Whether a session whose mark is not idle is asked all the same: only one that can answer for itself, waits in no queue, and did not just say busy or nothing. A pane that waits on a dialog is not asked: its bridge may not know the dialog. */
+function askable(f: ReloadFacts): boolean {
+	if (f.bridge !== "reload" || f.unanswered >= REQUEST_TRIES || f.awaits || (f.askedMs !== undefined && f.askedMs < ASK_BUSY_MS)) return false;
+	// Commanding: at rest by its own word, and what runs beside it has its own guards below (subagents, monitor, loop).
+	return f.status === "commanding" || (f.status === "working" && f.workingMs >= ASK_BUSY_MS);
+}
 
 /** Whether a unit of the net may be reloaded at all: mains of every kind, chatters and trains on this computer. A subagent finishes and ends; a tower or head run is a fresh pi that loads the new code by itself. */
 export function targetGate(t: { role: string; remote: boolean; duty?: string; acceptance?: boolean }, named = false): { in: true } | { in: false; why: string } {
@@ -72,7 +89,7 @@ export function reloadGate(f: ReloadFacts): ReloadVerdict {
 
 function holdOf(f: ReloadFacts): WaitReason | undefined {
 	if (f.starterLast) return "starter";
-	if (!idle(f.status)) return "busy";
+	if (!idle(f.status) && !askable(f)) return "busy";
 	if (f.subagents > 0) return "subagents";
 	if (f.bridge === "none" || f.monitors === undefined) return "unknown"; // its bridge may come back (a server restart drops them all until each session relays again)
 	if (f.monitors > 0 && !f.armed) return "monitor";

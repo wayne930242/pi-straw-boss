@@ -179,7 +179,7 @@ Project mains, towers, and teammate devices cannot start one ([Q7](#open-questio
 ### How a session is reloaded
 
 1. **In process (the normal path).** The server marks the session in its next look answer. The session's own sb extension checks the guards below again, at the moment and in process. Once pi settles (`agent_settled`), it queues sb's own command (`/boss-reload <pass>`) with `sendUserMessage`, and that command calls `ctx.reload()`. Nothing is typed into the pane, so a draft in the editor is never touched. After the reload, the new runtime's `session_start` (`reason: "reload"`) reports `reloaded {pass, from, to}` to the server, and the session gets one line in its context: `sb: reloaded by the command center (pass r3, sb 0.155.1 → 0.156.0)`, plus the re-arm text when it had watches.
-2. **Typed with the Herdr CLI (fallback).** Only for a session whose loaded sb is older than the version that has step 1, or whose extension has not taken the mark after 2 looks: `herdr pane send-text --pane <id> "/reload"`, then `herdr pane send-keys --pane <id> Enter`. The server cannot see that pane's editor, so the gate is stricter ([Q7](#open-questions-for-the-boss)). The reload counts only when the session's next start reports `reason: "reload"`; otherwise it is `failed: no reload seen`.
+2. **Typed with the Herdr CLI (fallback).** Only for a session whose loaded sb is older than the version that has step 1, or whose extension has not taken the mark after 2 looks: `herdr pane send-text --pane <id> "/reload"`, then `herdr pane send-keys --pane <id> Enter`. The server cannot see that pane's editor, so the gate is stricter ([Q7](#open-questions-for-the-boss)). The reload counts only when the session's next start reports `reason: "reload"`; otherwise it is `failed: no reload seen`, with the extension load error its pane shows, if there is one (0.208.0; read over Herdr's socket).
 
 ### Guards
 
@@ -187,7 +187,8 @@ Every guard is a rule in one pure gate, `src/server/reloadgate.ts`, with a table
 
 | Guard | Fact | Result |
 |---|---|---|
-| Busy | Herdr `agent_status` is `working`, or in process the session is not idle (a turn, a queued message, a dialog, a compaction) | wait |
+| Busy | the net's mark is not idle, or in process the session is not idle (a turn, a queued message, a dialog, a compaction) | wait |
+| Busy, but the session can be asked (0.208.0) | the mark is `commanding`, or has been `working` for 3 minutes; its sb has the in-process reload; no place in a queue, no fired wake left to take | the guards below, then step 1: the session's own answer decides. After `busy` or no answer it is not asked again for 3 minutes. Never step 2 |
 | Live subagents | the session's running subagents (sb's host) | wait |
 | Running monitor or active loop | in process (the same look `boss_wrap` uses) | wait; the pass ends with `skipped: monitor` unless `--include-armed` was given, because a reload stops monitors |
 | The boss's input | in process: the editor is not empty | wait; never typed |
@@ -197,6 +198,8 @@ Every guard is a rule in one pure gate, `src/server/reloadgate.ts`, with a table
 | Deadline | the pass's deadline passed | `skipped: <the last reason it waited for>` |
 
 The pass never stops a turn, never closes a pane, and never presses Escape or Ctrl+C.
+
+**Why the session is asked** (2026-12-30, pass r59). A main that sat idle beside its own running monitors was skipped as `busy` in every pass. The net marks such a session `commanding`, which the gate took for work, although its monitors survive a reload. Herdr also kept its pane on `working` for over an hour, through spells of several minutes in which no turn ran. pi-intercom's status corrects that mark on the net; a session without that status would still have been held by it. The mark alone cannot tell these cases from real work; the session can.
 
 ### How results are reported
 

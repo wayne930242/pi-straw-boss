@@ -4,9 +4,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { writeJson } from "../capacity.ts";
 import type { Hub } from "../dialogs.ts";
-import type { HerdrRun, World } from "../herdr.ts";
+import type { HerdrCall, HerdrRun, World } from "../herdr.ts";
 import type { Found, Net, Unit } from "../net.ts";
 import { armedLoop } from "../armedloop.ts";
+import { inQueue } from "../queued.ts";
 import { handovers, successorOf } from "../peertargets.ts";
 import { localeOf } from "../locale.ts";
 import type { Acceptance } from "../train/cars.ts";
@@ -25,15 +26,17 @@ export { redNow };
 export const TYPE_MS = 5_000;
 
 /** The sessions of a reading as the pass sees them: each unit with its role, its pane's focus, its live subagents, its active loops, and its bridge. */
-export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string, keeps: boolean, monitors: number): boolean; accepting?: ReadonlySet<string> }): Seen[] {
+export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> | undefined; bridgeOf: Hub["bridgeOf"]; world?: Pick<World, "panes" | "workspaces">; /** Whether the session has an active loop (its pi-loop-monitor file). */ loops?(session: string, keeps: boolean, monitors: number): boolean; accepting?: ReadonlySet<string>; /** Whether one of these sessions has a place in a queue (queued.ts). */ queued?(ids: string[]): boolean }): Seen[] {
 	const focused = (pane: string | undefined) => {
 		const p = pane ? d.world?.panes.find((x) => x.pane_id === pane) : undefined, w = p && d.world?.workspaces.find((x) => x.workspace_id === p.workspace_id);
 		return Boolean(w?.focused && w.active_tab_id === p!.tab_id);
 	};
-	const one = (u: Pick<Unit, "key" | "name" | "mark" | "subs"> & { role: string; duty?: string }, remote: boolean): Seen => {
+	// The queues are asked by name: the net shows no place beside a mark that already says working.
+	const awaits = (u: Pick<Unit, "key" | "subs" | "background">) => Boolean((u.background && (u.background.kind !== "monitor" || u.background.woken)) || d.queued?.([u.key, ...u.subs.map((x) => x.key)]));
+	const one = (u: Pick<Unit, "key" | "name" | "mark" | "subs" | "background"> & { role: string; duty?: string }, remote: boolean): Seen => {
 		const pane = d.lookup(u.key)?.pane, b = d.bridgeOf(u.key);
 		return {
-			session: u.key, name: u.name, role: u.role, ...(d.accepting?.has(u.key) ? { acceptance: true } : {}), ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
+			session: u.key, name: u.name, role: u.role, ...(d.accepting?.has(u.key) ? { acceptance: true } : {}), ...(u.duty ? { duty: u.duty } : {}), ...(pane ? { pane } : {}), remote, status: u.mark, ...(awaits(u) ? { awaits: true } : {}), focused: focused(pane), subagents: u.subs.filter((x) => !x.ended).length,
 			monitors: b ? (b.sb?.keeps ? 0 : b.running) : undefined, loops: !b?.sb?.keeps && (d.loops?.(u.key, false, b?.running ?? 0) ?? false), ...(b ? { bridge: { id: b.id, reload: b.reload, ...(b.sb ? { version: b.sb.version, start: b.sb.start, ...(b.sb.reloaded ? { reloaded: b.sb.reloaded } : {}) } : {}) } } : {}),
 		};
 	};
@@ -46,6 +49,27 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 	}
 	if (net.head) out.push(one({ key: net.head.key, name: net.head.name, mark: net.head.mark, subs: [], role: "head" }, false));
 	return out;
+}
+
+/** The rows of a pane read for a load error: pi shows it above the whole conversation. */
+const PANE_ROWS = 5_000;
+/** At most this much of it goes into the pass. */
+const ERROR_CUT = 160;
+/**
+ * The extension load error in a pane's text, as pi shows it after a reload: the heading `[Extension issues]`, then per extension its path (indented by 2) and what went wrong, wrapped at the pane's width without an
+ * indent. sb's own error first, for sb is what did not come back. Only that error is taken: the heading must start its row, while pi indents the conversation, and the block ends at the first blank row.
+ */
+export function loadErrorIn(text: string): string | undefined {
+	const rows = text.split("\n").map((r) => r.trimEnd()), from = rows.lastIndexOf("[Extension issues]");
+	if (from < 0) return undefined;
+	const end = rows.indexOf("", from), entries: string[][] = [];
+	for (const row of rows.slice(from + 1, end < 0 ? undefined : end)) (/^ {2}\S/.test(row) ? entries.push([row]) : entries.at(-1)?.push(row));
+	const errors = entries.flatMap(([path = "", ...said]) => {
+		// A wrapped row lost the space it was broken at; a path broken inside a word gains one, which is good enough to read.
+		const [error] = /(?:Failed to load extension|Extension does not export a valid factory function): .*/.exec(said.map((r) => r.trim()).join(" ")) ?? [];
+		return error ? [{ own: path.includes("straw-boss"), error: error.replace(/ Require stack:.*/, "") }] : [];
+	});
+	return (errors.find((e) => e.own) ?? errors[0])?.error.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, ERROR_CUT);
 }
 
 /** `/reload` and Enter into the pane: the two Herdr calls, each with its timeout. */
@@ -78,6 +102,8 @@ export interface StartReloads {
 	hub(): Pick<Hub, "bridgeOf" | "reload" | "probe">;
 	world(): Promise<Pick<World, "panes" | "workspaces">>;
 	run: HerdrRun;
+	/** Herdr's socket, for the one pane read of a reload that was not seen; without it no load error is named. */
+	call?: HerdrCall;
 }
 /** The server's passes, wired to the net, the hub, Herdr, and the files. */
 export function startReloads(o: StartReloads): ReloadPasses {
@@ -99,7 +125,7 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		look: async deadline => {
 			const [net, world] = await Promise.all([o.read(), o.world().catch(() => undefined)]);
 			const accepting = new Set(o.acceptances?.().flatMap(a => a.state === "checking" && !a.closed && a.by ? [a.by] : []));
-			return seenOf(net, { accepting, lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s),
+			return seenOf(net, { accepting, queued: inQueue(o.stateDir, o.now()), lookup: o.lookup, bridgeOf: (s) => o.hub().bridgeOf(s),
 				loops: (s, keeps, monitors) => armedLoop(o.loopsDir ?? join(homedir(), ".pi", "loops"), s, o.now(), { deadline: deadline ?? Infinity, keeps, monitors }), ...(world ? { world } : {}) });
 		},
 		request: (session, ask) => o.hub().reload(session, ask),
@@ -109,6 +135,10 @@ export function startReloads(o: StartReloads): ReloadPasses {
 		},
 		editor: async (session) => ((e) => (e === "empty" ? "empty" : e === "text" || e === "command" ? "text" : "unknown"))((await o.hub().probe(session))?.editor),
 		type: typeInto(o.run),
+		loadError: async (pane) => {
+			const got = (await o.call?.("pane.read", { pane_id: pane, source: "recent", lines: PANE_ROWS, format: "text" }, TYPE_MS)) as { read?: { text?: unknown } } | undefined;
+			return typeof got?.read?.text === "string" ? loadErrorIn(got.read.text) : undefined;
+		},
 	});
 	try { writeJson(o.dir, "version.json", o.version); }
 	catch (error) { o.log("reload-version-failed", { error: String(error).slice(0, 200) }); }

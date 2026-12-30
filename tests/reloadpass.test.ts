@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createReloadPasses, DEADLINE_MS, endLine, type Seen, type Starter, TYPED_LOOKS } from "../src/server/reloadpass.ts";
-import { TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
+import { ASK_BUSY_MS, REQUEST_TRIES, TYPE_IDLE_MS } from "../src/server/reloadgate.ts";
 
 // The reload pass (src/server/reloadpass.ts, docs/specs/2026-12-09-command-center.md §5, slice C6): a world of sessions as a look sees them, the in-process answers and the typing faked, the clock owned.
 
@@ -17,12 +17,13 @@ function world(seen: Seen[]) {
 		t: 1_000_000_000, disk: "2.0.0", seen, red: false, trains: false, hold: false, gap: undefined as string | undefined, handed: new Map<string, string>(),
 		requests: [] as { session: string; note?: string; noteOnly?: true }[], typed: [] as string[], logs: [] as string[],
 		answers: new Map<string, { accepted: boolean; reason?: string } | undefined>(), during: undefined as ((session: string) => void) | undefined, editors: new Map<string, "empty" | "text" | "unknown">(),
-		dir: mkdtempSync(join(tmpdir(), "sb-reload-")),
+		dir: mkdtempSync(join(tmpdir(), "sb-reload-")), shown: new Map<string, string | Error>(), read: [] as string[],
 	};
 	const make = (versionChanged = false) => createReloadPasses({
 		successor: (id) => w.handed.get(id), versionChanged, dir: w.dir, now: () => w.t, log: (event, facts) => w.logs.push(`${event} ${JSON.stringify(facts)}`), look: async () => structuredClone(w.seen),
 		request: async (session, ask) => (w.requests.push({ session, ...(ask.note ? { note: ask.note } : {}), ...(ask.noteOnly ? { noteOnly: true as const } : {}) }), await Promise.resolve(), ask.noteOnly ? undefined : w.during?.(session), ask.noteOnly ? { accepted: false, reason: "note" } : w.answers.has(session) ? w.answers.get(session) : { accepted: true }),
 		editor: async (session) => w.editors.get(session) ?? "empty", type: async (pane) => (w.typed.push(pane), await Promise.resolve(), w.during?.(pane)), red: () => w.red, trainsRun: () => w.trains, hold: () => w.hold, gap: () => w.gap, version: () => w.disk, every: () => () => {},
+		loadError: async (pane) => { w.read.push(pane); const x = w.shown.get(pane); if (x instanceof Error) throw x; await Promise.resolve(); w.during?.(`read ${pane}`); return x; },
 	});
 	const passes = make();
 	/** The session's sb came back from a reload: a new bridge whose start says so. */
@@ -38,6 +39,7 @@ const settle = async (passes: { step(): Promise<void> }) => { await passes.step(
 
 test("a working pane, a session with live subagents, and one with a running monitor are not reloaded; at the deadline each is skipped with the reason it waited for", async () => {
 	const { w, passes, asked } = world([unit("busy", { status: "working" }), unit("kids", { subagents: 2 }), unit("armed", { monitors: 1 })]);
+	w.answers.set("busy", { accepted: false, reason: "busy" }); // its turn does run
 	const { pass } = await passes.start({ starter: boss });
 	await settle(passes);
 	assert.deepEqual(asked(), [], "nothing asked");
@@ -49,6 +51,68 @@ test("a working pane, a session with live subagents, and one with a running moni
 	assert.deepEqual(ended.targets.map((t) => [t.name, t.state, t.why]), [["busy", "skipped", "busy"], ["kids", "skipped", "subagents"], ["armed", "skipped", "monitor"]]);
 	assert.equal(endLine(ended), `reload ${pass.id} ended · 0 reloaded · 0 typed · 3 skipped (busy: busy; kids: subagents; armed: monitor) · 0 failed`);
 	assert.deepEqual(w.typed, [], "nothing typed");
+});
+
+test("a session at rest beside monitors that go on over a reload (the net's mark commanding) is reloaded; one with a place in a queue waits", async () => {
+	const { w, passes, asked, reloaded } = world([unit("watches", { status: "commanding" }), unit("queued", { status: "commanding", awaits: true })]);
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	assert.deepEqual(asked(), ["watches"]);
+	reloaded("watches", pass.id);
+	await settle(passes);
+	assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why, t.how]), [["watches", "reloaded", undefined, "process"], ["queued", "waiting", "busy", undefined]]);
+	assert.deepEqual(w.typed, []);
+});
+
+test("an idle session that Herdr calls working for ever is asked after some minutes, and its yes reloads it; one that says busy is not, and is asked again only after the same time", async () => {
+	const { w, passes, asked, reloaded } = world([unit("stuck", { status: "working" }), unit("works", { status: "working" })]);
+	w.answers.set("works", { accepted: false, reason: "busy" });
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	w.t += ASK_BUSY_MS - 1;
+	await settle(passes);
+	assert.deepEqual(asked(), [], "the time alone reloads nobody, and too short a time asks nobody");
+	w.t += 1;
+	await settle(passes);
+	assert.deepEqual(asked(), ["stuck", "works"]);
+	assert.deepEqual(pass.targets.map((t) => [t.name, t.state, t.why]), [["stuck", "requested", undefined], ["works", "waiting", "busy"]]);
+	reloaded("stuck", pass.id);
+	w.t += ASK_BUSY_MS - 1;
+	await settle(passes);
+	assert.deepEqual([pass.targets[0]!.state, asked().length], ["reloaded", 2], "a busy session is left alone meanwhile");
+	w.t += 1;
+	await settle(passes);
+	assert.deepEqual(asked(), ["stuck", "works", "works"]);
+	// A turn that ends starts the minutes over.
+	w.seen[1]!.subagents = 1;
+	w.seen[1]!.status = "idle";
+	await settle(passes);
+	Object.assign(w.seen[1]!, { status: "working", subagents: 0 });
+	w.t += ASK_BUSY_MS;
+	await settle(passes);
+	assert.equal(asked().length, 3);
+	assert.deepEqual(w.typed, []);
+});
+
+test("a session called working whose sb does not answer stays busy: it is never typed into, and its silence does not count once it is idle", async () => {
+	const { w, passes, asked } = world([unit("mute", { status: "working" })]);
+	w.answers.set("mute", undefined);
+	const { pass } = await passes.start({ starter: boss });
+	await settle(passes);
+	for (let i = 0; i < REQUEST_TRIES + 1; i++) {
+		w.t += ASK_BUSY_MS;
+		await settle(passes);
+		await settle(passes);
+	}
+	assert.deepEqual([asked().length, w.typed, pass.targets[0]!.why], [REQUEST_TRIES + 1, [], "busy"]);
+	w.seen[0]!.status = "idle";
+	await settle(passes);
+	assert.deepEqual([asked().length, w.typed], [REQUEST_TRIES + 2, []], "an idle session is asked twice before anything is typed, as before");
+	w.seen[0]!.status = "working";
+	w.t += DEADLINE_MS;
+	await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["skipped", "busy"]]);
+	assert.deepEqual(w.typed, []);
 });
 
 test("nobody is asked to load a package that is not whole on disk; the pass goes on once it is", async () => {
@@ -271,6 +335,7 @@ test("at the deadline the starter keeps waiting while another is still reloading
 
 test("a starter that was not reloaded is told the result at the end, as a note", async () => {
 	const { passes, reloaded, w } = world([unit("me", { status: "working" }), unit("a")]);
+	w.answers.set("me", { accepted: false, reason: "busy" });
 	const { pass } = await passes.start({ starter: { kind: "boss", session: "me" } });
 	await settle(passes);
 	reloaded("a", pass.id);
@@ -352,6 +417,25 @@ test("a typed reload with no start of reason reload is failed; a new start of an
 	reloaded("old", undefined, "new");
 	for (let i = 0; i <= TYPED_LOOKS; i++) await settle(passes);
 	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.state, t.why]), [["failed", "no reload seen"]]);
+});
+
+test("no reload seen names the load error its pane shows, when there is one; a pane that cannot be read leaves the plain reason", async () => {
+	const old = { bridge: { id: "o", reload: false } };
+	const { w, passes } = world([unit("broken", old), unit("silent", old), unit("gone", old)]);
+	w.shown.set("p-broken", "Failed to load extension: Cannot find module './x.ts'");
+	w.shown.set("p-gone", new Error("herdr timed out"));
+	const { pass } = await passes.start({ starter: boss });
+	for (let i = 0; i <= TYPED_LOOKS; i++) await settle(passes);
+	assert.deepEqual(w.read, [], "no pane is read while the reload may still come");
+	await settle(passes);
+	assert.deepEqual(passes.status(pass.id)!.targets.map((t) => [t.name, t.state, t.why]), [
+		["broken", "failed", "no reload seen; its pane shows: Failed to load extension: Cannot find module './x.ts'"], ["silent", "failed", "no reload seen"], ["gone", "failed", "no reload seen"]]);
+	const cut = world([unit("a", old)]);
+	const { pass: p } = await cut.passes.start({ starter: boss });
+	for (let i = 0; i <= TYPED_LOOKS; i++) await settle(cut.passes);
+	cut.w.during = () => void cut.passes.cancel(p.id);
+	await settle(cut.passes);
+	assert.deepEqual([cut.passes.status(p.id)!.outcome, cut.passes.status(p.id)!.targets[0]!.state], ["cancelled", "typed"], "a cancel during the read: the look writes nothing more");
 });
 
 test("tower runs, the head, subagents, other panes and a teammate's units are never targets; --stale keeps only the sessions on another sb", async () => {
