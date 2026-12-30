@@ -16,7 +16,7 @@ export const ARM_MESSAGE = "straw-boss-arm", ARM_IDLE_MS = 2 * 3600_000;
 /** The idle clock of one main: when its last turn settled, and whether this idle period had its wake (or the boss's no). */
 export function idleClock(now: () => number, idleMs: number) {
 	let since: number | undefined = now(), ended: number | undefined, busy = false, nudged: boolean | "early" = false, nudgeTurn = false;
-	let before: typeof nudged | undefined, capacity = false;
+	let before: boolean | 'early' | undefined, capacity = false;
 	return {
 		/** A turn starts: one the wake did not start is new work, and opens a new idle period. */
 		start() {
