@@ -31,7 +31,7 @@ test("40 mains with 30 items each: list has one physical line per main, query fi
 	assert.equal(lines.filter(l => l.includes('"main":')).length, 40);
 	assert.doesNotMatch(list.text, /checklist-/); assert.equal(list.rows.length, 40);
 	assert.deepEqual(list.rows[0]!.count, { done: 7, total: 30 });
-	for (const filter of [{ name: "OWNER-37" }, { ticket: "mp-37" }]) {
+	for (const filter of [{ name: "OWNER-37" }, { ticket: "mp-37" }, { topic: "Owner-37" }]) {
 		const q = await read({ level: "query", ...filter });
 		assert.deepEqual(q.rows.map(r => r.main), ["owner-37"]); assert.doesNotMatch(q.text, /checklist-/);
 	}

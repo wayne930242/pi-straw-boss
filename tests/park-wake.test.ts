@@ -3,19 +3,20 @@ import { test } from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
+import { changePark, loadRecord, parkedRoles, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { redRoom } from '../src/server/parkwatch.ts';
 import { noteMissed, parkWelcome, readLedger, takeLock, type DeadRow } from '../src/revive.ts';
 import { writeCap } from '../src/capacity.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
 import { boardSeam } from '../src/boardview.ts';
-import { awayOf } from '../src/away.ts';
+import { awayOf, wakeAway } from '../src/away.ts';
 import { boardCommand } from '../src/boardcmd.ts';
 import { awayText } from '../src/parkboard.ts';
+import { keepAnswer } from '../src/parkboss.ts';
 import { lookupOwners } from '../src/ownersources.ts';
 import { purgeTopics, readTopic, topicsDir, writeTopic } from '../src/topic.ts';
-import { DAY, HOUR, type Parked } from '../src/waitparking.ts';
+import { BOSS, BY_HAND, DAY, HOUR, type Parked } from '../src/waitparking.ts';
 import { opener, type ReviveRequest } from '../src/opener.ts';
 
 const id = 'beefface-0000-4000-8000-000000000000';
@@ -158,6 +159,37 @@ test('red: the memory is asked about only for a wake that has waited ten minutes
 	const w = rig(); let asked = 0; w.data.red = true; w.d.parking!.critical = async () => { asked++; return false; };
 	w.clock.now = Date.now(); wakeParked(w.dir, id, 'Wake now'); await w.restart().sweep(); w.clock.now += 9 * 60_000; await w.restart().sweep(); assert.equal(asked, 0); assert.equal(w.calls.length, 0);
 	w.clock.now += 61_000; await w.restart().sweep(); assert.equal(asked, 1); assert.equal(w.calls.length, 1);
+});
+test('red: his own press opens at the next look and takes no other’s turn; a tower’s wake, whatever it is called, still waits', async () => {
+	const w = rig(), other = 'cafe0001-0000-4000-8000-000000000000', file = join(w.dir, 'sessions', `stamp_${other}.jsonl`); w.data.red = true;
+	writeFileSync(file, JSON.stringify({ type: 'session', id: other, cwd: w.dir }) + '\n'); writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't2', pane: 'p2', file, at: w.at }));
+	parkRole(w.dir, file, 'p2', w.at, { session: other, name: 'Other', why: 'window', until: w.at + HOUR, tickets: [], links: [] });
+	const live: string[] = [], opened = () => w.calls.map(c => c.session); w.d.sessions = async () => live.map(id => ({ id })) as never; w.d.parking!.critical = async () => false;
+	const revive = w.d.parking!.revive; w.d.parking!.revive = async (ws, r) => { await revive(ws, r); live.push(r.session); };
+	const server = w.restart(); w.clock.now = w.at + HOUR + 11 * 60_000;
+	wakeAway(w.dir, id, { by: 'tower The boss' }, w.clock.now); assert.ok(w.read()!.wake!.endsWith(BY_HAND), 'the text alone would pass for his'); assert.equal(w.read()!.pressed, undefined);
+	w.d.parking!.critical = async () => true; await server.sweep(); assert.deepEqual(opened(), []); assert.equal(w.read()!.red, true);
+	w.d.parking!.critical = async () => false; wakeAway(w.dir, id, { by: BOSS }, w.clock.now);
+	await server.sweep(); assert.deepEqual(opened().sort(), [id, other].sort(), 'his press beside the one whose turn it is');
+});
+test('red: critically short memory holds his press too, the board says why, and it opens once that passes', async () => {
+	const w = rig(); let critical = true; w.data.red = true; w.d.parking!.critical = async () => critical; w.clock.now = w.at + 60_000;
+	wakeAway(w.dir, id, { by: BOSS }, w.clock.now); assert.equal(awayOf(w.dir, w.clock.now).rows[0]?.status, 'wake');
+	await w.restart().sweep(); assert.equal(w.calls.length, 0); assert.match(boardText(w), /Overdue: .*memory is critically short, so nothing opens/);
+	assert.deepEqual(awayOf(w.dir, w.clock.now).needs.map(r => [r.state, r.critical]), [['overdue', true]]);
+	critical = false; w.clock.now += 60_000; await w.restart().sweep(); assert.equal(w.calls.length, 1);
+});
+test('red: a press whose reopening failed for good is not carried into another’s wake', async () => {
+	const w = rig(); wakeAway(w.dir, id, { by: BOSS }, w.at); assert.equal(w.read()!.pressed, true); w.edit({ failed: 'gone' });
+	wakeParked(w.dir, id, 'A message arrived.'); assert.equal(w.read()!.pressed, undefined);
+	wakeAway(w.dir, id, { by: BOSS }, w.at); w.edit({ failed: 'gone' }); keepAnswer(w.dir, parkedRoles(w.dir)[0]!, 'outside', 'done', w.at); assert.equal(w.read()!.pressed, undefined, 'an answer after his press failed waits as before');
+	wakeAway(w.dir, id, { by: BOSS }, w.at); w.edit({ failed: 'gone' }); wakeAway(w.dir, id, { by: 'tower a' }, w.at); assert.equal(w.read()!.pressed, undefined);
+});
+test('the look once a minute gives a parked main’s derived topic its name; a tower’s stays', async () => {
+	const w = rig(), dir = topicsDir(w.dir), bad = `subagent-chat-${id.slice(0, 8)}`, put = (by: 'derived' | 'tower') => writeTopic(dir, { v: 1, session: id, name: bad, scope: 'x', repos: ['demo'], by, at: w.at });
+	put('derived'); await w.restart().sweep(); assert.equal(readTopic(dir, id)?.name, 'Build'); assert.equal(readTopic(dir, id)?.at, w.at);
+	put('tower'); await w.restart().sweep(); assert.equal(readTopic(dir, id)?.name, bad);
+	w.data.live = true; put('derived'); w.d.sessions = async () => [{ id, name: 'Renamed' }] as never; await w.restart().sweep(); assert.equal(readTopic(dir, id)?.name, 'Renamed', 'open now: the name it has now');
 });
 test('a closed todo link wakes once without the deadline or a pool copy', async () => {
 	const w = rig(); w.edit({ links: ['todo:t_abcdefghij'] });

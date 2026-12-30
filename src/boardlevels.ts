@@ -66,7 +66,7 @@ export async function boardResult(input: BoardReadInput, args: Record<string, un
 		if (level === "detail") return folded(r.main) === name || matchesId(id, name, !exact);
 		if (level === "list") return true;
 		if (name && !folded(r.main).includes(name)) return false;
-		if (topic && ![r.topic?.name, r.topic?.scope].some(t => t && folded(t).includes(topic))) return false;
+		if (topic && ![r.topic?.name, r.topic?.scope, r.main].some(t => t && folded(t).includes(topic))) return false;
 		if (repo && ![...(r.topic?.repos ?? []), r.repo].some(p => p && (folded(p) === repo || folded(p).startsWith(`${repo}/`)))) return false;
 		// Only the local, authorized row carries a session id. A peer's wire handle is never a file lookup key.
 		return !ticket || r.items.some(i => i.ticket && folded(i.ticket) === ticket) || !!(r.session && safeSession(r.session) && ownTickets(capDir(input.dir), r.session).some(t => folded(t.id) === ticket));

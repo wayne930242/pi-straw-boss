@@ -36,7 +36,7 @@ export function keepAnswer(dir: string, r: Sleeping, from: string, text: string,
 		const mark = from === 'wait card' ? undefined : sending(dir, from, { id: p.session, name: p.name }, text, now);
 		noteMissed(dir, r.file, now, from, text, mark?.dlv);
 		mark?.sent(); kept = true;
-		return { ...p, wake: p.wake ?? 'The boss replied.', ...(p.failed && { failed: undefined, failures: 0, told: undefined }) };
+		return { ...p, wake: p.wake ?? 'The boss replied.', ...(p.failed && { failed: undefined, pressed: undefined, failures: 0, told: undefined }) };
 	});
 	return kept;
 }

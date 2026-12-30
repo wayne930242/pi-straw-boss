@@ -105,10 +105,10 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 	};
 }
 
-/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. What the boss pressed open himself waits for no turn and takes none (`Parked.pressed`). `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
 export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>, live: ReadonlySet<string> = new Set()) {
 	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
-	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.pressed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
 	let critical: Promise<boolean> | undefined;
 	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
 }
@@ -185,9 +185,9 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 					if (failed) announce(failed);
 					continue;
 				}
-				const red = host.red(), wakeAt = p.wakeAt ?? (now >= p.until ? p.until : now), late = red && now - wakeAt >= ROOM_MS, critical = late && await room.critical();
-				const waiting = edit(x => ({ ...asked(x), wakeAt: x.wakeAt ?? wakeAt, red, critical: critical || undefined }));
-				if (!waiting || critical || red && !(late && room.next === session) || d.recovering()) continue;
+				const red = host.red(), wakeAt = p.wakeAt ?? (now >= p.until ? p.until : now), turn = red && (!!p.pressed || now - wakeAt >= ROOM_MS), critical = turn && await room.critical();
+				const waiting = edit(x => ({ ...asked(x), wakeAt: x.wakeAt ?? wakeAt, red: red && (critical || !p.pressed), critical: critical || undefined }));
+				if (!waiting || critical || red && !p.pressed && !(turn && room.next === session) || d.recovering()) continue;
 				await host.revive(workspace, { session, reason: 'Resume parked conversation', parkAt: since });
 				edit(() => undefined);
 				continue;

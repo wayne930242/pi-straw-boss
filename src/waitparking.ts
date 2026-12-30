@@ -10,7 +10,7 @@ import { phrase } from './server/phrase.ts';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
 const WHY_MAX = 300;
-/** On a red device a due wake waits this long for room; a wake this late stands among those that need somebody. */
+/** On a red device a due wake that he did not press himself waits this long for room; a wake this late stands among those that need somebody. */
 export const ROOM_MS = 10 * 60_000, OVERDUE_MS = 15 * 60_000;
 /** A pause ends this long before a loop's minute: the server looks once a minute and pi takes a while to start. */
 const LOOP_EARLY = 5 * 60_000;
@@ -26,6 +26,7 @@ export interface Parked {
 	/** A due wake is held back because memory is critically short. */ critical?: true;
 	/** When the pi that has it open now started: from then on its loops fire by themselves. */ joinedAt?: number;
 	/** Somebody woke it by hand: no wait of it was settled. */ hand?: true;
+	/** He pressed it open himself (away.ts): a red device does not hold it, only critically short memory. A field, since the words of a wake can come from an agent. */ pressed?: true;
 	/** Its wake names a wait that can no longer be met. */ unmet?: true;
 	/** What to do about the end its wake names, a line of the welcome. */ advice?: string;
 	/** The ends its wake names (`<link> <state>`, with a pool item it posted before it, and `time` for its deadline): the look at waits does not say them again (server/waitwatch.ts). */ ends?: string[];

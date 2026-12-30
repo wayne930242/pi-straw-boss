@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parkedRoles } from './roles.ts';
 import { checkText, clean, safeSession } from "./board.ts";
+import { standIn } from "./boardtext.ts";
 import { type MainPick, readMainPick } from "./host/main-launch.ts";
 import { locateRepo, namedRepo } from "./procs/repo-location.ts";
 import { lex } from "./procs/guard.ts";
@@ -112,11 +113,11 @@ export function taskTargets(t: Record<string, unknown>, cwd: string): string[] {
 }
 
 /**
- * The topic of a main that has none (the migration, and a main promoted without one): its name (else `main of <tab>`), a scope that says sb derived it, and the repositories of its folder and of the paths its open
+ * The topic of a main that has none (the migration, and a main promoted without one): its name (else `main of <tab>`; never pi-intercom's stand-in for a session with no name yet), a scope that says sb derived it, and the repositories of its folder and of the paths its open
  * todos already target. A folder in no checkout stands for itself.
  */
 export function deriveTopic(o: { session: string; name?: string; tab?: string; cwd: string; paths?: readonly string[]; now: number }, disk: Disk = realDisk): Topic {
-	const name = clean(o.name, TOPIC.name) || clean(`main of ${o.tab || o.session.slice(0, 8)}`, TOPIC.name);
+	const name = clean(standIn(o.name ?? "") ? "" : o.name, TOPIC.name) || clean(`main of ${o.tab || o.session.slice(0, 8)}`, TOPIC.name);
 	const repos: string[] = [];
 	for (const path of [o.cwd, ...(o.paths ?? [])]) {
 		const at = repoAt(path, disk), entry = at ? at.repo : path === o.cwd ? physical(o.cwd) : undefined;
@@ -236,7 +237,26 @@ export function writeTopic(dir: string, topic: Topic, o: { exclusive?: boolean; 
 		return whole;
 	});
 }
-/** Deletes the topic files of sessions that are not live and that nobody wrote for a week: the one write to another main's file, and it only removes what ran out. */
+/**
+ * A topic sb derived, under the name its main has now; the same object when nothing changes. A tower's record and a proposal are never touched, nor one the main reworded or narrowed itself, unless it still carries the
+ * stand-in name, which nobody worded, and the main's own name is known. A name that is only the session's id says nothing.
+ */
+export function named(t: Topic, name: string | undefined): Topic {
+	const bad = standIn(t.name), given = clean(name, TOPIC.name), known = given && !standIn(given) && !t.session.startsWith(given) ? given : "";
+	const now = known || (bad ? `main of ${t.session.slice(0, 8)}` : t.name);
+	return t.by !== "derived" || now === t.name || (t.narrowed !== undefined && !(bad && known)) ? t : { ...t, name: now };
+}
+/** `named`, written. Its age stays (`purgeTopics` counts from it), and a record that lands meanwhile wins. */
+export function followName(dir: string, t: Topic, name: string | undefined): Topic {
+	const next = named(t, name);
+	if (next === t) return t;
+	try { return writeTopic(dir, next, { expect: revOf(t) }); } catch { return readTopic(dir, t.session) ?? t; }
+}
+/** The server's minute look (deadwatch.ts): a parked main runs no turn that would correct its own file, nor does an idle one. `names`: by session, those sb knows. */
+export function followNames(dir: string, names: ReadonlyMap<string, string>): void {
+	for (const t of readTopics(dir).values()) followName(dir, t, names.get(t.session));
+}
+/** Deletes the topic files of sessions that are not live and that nobody wrote for a week. Beside `followNames` the one write to another main's file, and it only removes what ran out. */
 export function purgeTopics(dir: string, live: ReadonlySet<string>, now: number): void {
 	const parked = new Set(parkedRoles(dirname(dir), now).map(r => r.park.session));
 	for (const t of readTopics(dir).values()) if (!live.has(t.session) && !parked.has(t.session) && now - Math.max(t.at, t.narrowed ?? 0) > 7 * 24 * 3600_000) rmSync(fileOf(dir, t.session), { force: true });

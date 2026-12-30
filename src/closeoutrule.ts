@@ -1,3 +1,4 @@
+import { standIn } from "./boardtext.ts";
 import { STALE_MS } from "./dead.ts";
 import { plain } from "./safetext.ts";
 import { rescueMessage, resumeCall, type StragglerState } from "./straggler.ts";
@@ -80,4 +81,4 @@ export function adoptRefusal(r: CloseoutRecord | undefined, a: Admission): strin
 }
 
 /** The main's own name for a notice: the first of its names that is no pi-intercom `subagent-chat-<id>` (its session name, its own name, its tab's label), else its id's first 8. */
-export const mainName = (names: (string | undefined)[], session: string) => names.find((n) => n && !/^subagent-chat-/i.test(n.trim()))?.trim() ?? session.slice(0, 8);
+export const mainName = (names: (string | undefined)[], session: string) => names.find((n) => n && !standIn(n))?.trim() ?? session.slice(0, 8);

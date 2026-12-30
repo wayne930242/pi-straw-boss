@@ -313,5 +313,5 @@ export function wakeParked(dir: string, target: string, reason: string, workspac
 	const matches = parkedRoles(dir).filter(r => (!workspace || r.workspace === workspace) && r.park.session === target);
 	if (matches.length !== 1) return;
 	const r = matches[0]!;
-	return changePark(dir, r.file, r.ended.at, p => p.wake && !p.failed ? p : { ...p, wake: reason, wakeAt: Date.now(), unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 });
+	return changePark(dir, r.file, r.ended.at, p => p.wake && !p.failed ? p : { ...p, wake: reason, wakeAt: Date.now(), pressed: undefined, unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 });
 }

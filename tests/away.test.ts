@@ -13,7 +13,7 @@ import type { ReviveRequest } from '../src/opener.ts';
 import { awayText, shortTime } from '../src/parkboard.ts';
 import { type DeadRow, parkWelcome, readLedger } from '../src/revive.ts';
 import { poolKey, postItem, updateItem } from '../src/pool/store.ts';
-import { loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
+import { changePark, loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
 import { closedTabs, noteClosed } from '../src/selfwrap.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
@@ -166,10 +166,17 @@ test('pressed twice, and pressed as its timer fires: one reopening, every word k
 	assert.equal(returnedAt([{ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text } } } }]), at, 'the hour before sb may park it again starts');
 });
 
-test('a red device: the wake is kept and says that it waits for room', () => {
-	const w = store(), { id } = w.park(1); w.red();
-	const woke = wakeAway(w.dir, id, { by: BOSS }, at)!;
+test('a red device: a tower’s wake says that it waits for room; his own press opens now and says what alone can hold it', () => {
+	const w = store(), { id, file } = w.park(1); w.red();
+	const woke = wakeAway(w.dir, id, { by: 'tower' }, at)!;
 	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
+	changePark(w.dir, file, at, p => ({ ...p, red: true }));
+	const his = wakeAway(w.dir, id, { by: BOSS }, at)!, park = loadRecord(recordPath(w.dir, file))!.park!;
+	assert.equal(his.status, 'already asked'); assert.doesNotMatch(his.text, /10 minutes/); assert.match(his.text, /within a minute or two, though the device is red; only critically short memory/);
+	assert.deepEqual([park.pressed, park.red, awayOf(w.dir, at).room], [true, undefined, 0]);
+	changePark(w.dir, file, at, p => ({ ...p, critical: true })); assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /Memory is critically short, so nothing opens now/);
+	const late = w.closed(5); wakeAway(w.dir, late.id, { by: BOSS }, at); assert.equal(loadRecord(recordPath(w.dir, late.file))!.park!.pressed, true, 'a finished tab too');
+	const back = w.park(6); wakeAway(w.dir, back.id, { by: BOSS, why: 'Something arrived while it closed.' }, at); assert.equal(loadRecord(recordPath(w.dir, back.file))!.park!.pressed, undefined, 'sb’s own reopening is no press');
 });
 
 test('his press on a tab that is already due counts as his hand, once; that of a tower or of sb does not', () => {

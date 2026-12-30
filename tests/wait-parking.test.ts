@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { slotOf } from '../src/server/record.ts';
 import { towerDir } from '../src/server/towerstore.ts';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { afterEach, test } from 'node:test';
@@ -9,6 +9,7 @@ import { World, until } from './fakes.ts';
 import { answer, hour, id, link, loop, loopFile, minuteOf, parkRig, said } from './park-rig.ts';
 import { changePark, loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
 import { wakeAway } from '../src/away.ts';
+import { noteClosed } from '../src/selfwrap.ts';
 import { deliverPark } from '../src/parkdelivery.ts';
 import { commandRecord } from '../src/seat.ts';
 import { resolveExe } from '../src/exe.mjs';
@@ -334,7 +335,7 @@ test('a queued local intercom message asks to wake the parked owner but is not c
 	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, 'other.jsonl'), path = recordPath(w.dir, file);
 	writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wA', tab: 'wA:t10', file, at: w.now }));
 	parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Build', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] });
-	await w.a.fire('tool_result', { toolName: 'intercom', input: { action: 'send', to, message: 'private text' }, details: { delivery: 'queued' } });
+	await w.a.fire('tool_result', { toolName: 'intercom', input: { action: 'send', to, message: 'private text' }, details: { delivery: 'queued' }, content: [] });
 	assert.match(loadRecord(path)?.park?.wake ?? '', /intercom/); assert.doesNotMatch(readFileSync(path, 'utf8'), /private text/);
 });
 
@@ -344,6 +345,46 @@ test('local send to a pruned parked session keeps the message before waking it',
 	parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Build', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] });
 	await w.a.fire('tool_result', { toolName: 'intercom', input: { action: 'send', to, message: 'private text' }, details: { delivery: 'failed', reason: 'Session not found' } });
 	assert.match(loadRecord(path)?.park?.wake ?? '', /message/); assert.deepEqual(readLedger(w.dir, file).missed.map(m => m.text), ['private text']);
+});
+
+test('mail to a parked main says which main it is, by its full id, and what wakes it; delivered mail says nothing', async () => {
+	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, `stamp_${to}.jsonl`), path = recordPath(w.dir, file), body = { content: [{ type: 'text', text: 'broker' }] };
+	const park = () => { writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wB', tab: 'wB:t10', file, at: w.now })); parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Patreon 公告', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] }); };
+	const mail = async (input: object, details: object) => { park(); const got = await w.a.fireResult('tool_result', { toolName: 'intercom', input: { action: 'send', message: 'hello', ...input }, details, ...body }) as { content: { text: string }[] } | undefined; return { all: got?.content.map(c => c.text), text: got?.content.at(-1)?.text ?? '', wake: loadRecord(path)?.park?.wake }; };
+	const queued = { delivered: true, delivery: 'queued', outcomeKnown: true }, refused = (code: string, reason = code) => ({ delivered: false, delivery: 'failed', outcomeKnown: true, code, reason });
+	const who = new RegExp(`«Patreon 公告» \\(session ${to}, parked in workspace wB\\) is a parked main`);
+	for (const name of [to, to.slice(0, 8), 'patreon 公告']) {
+		const got = await mail({ to: name, noWake: true }, queued);
+		assert.equal(got.wake, undefined); assert.equal(got.all?.[0], 'broker'); assert.equal(got.all?.length, 2); assert.match(got.text, who); assert.match(got.text, /does not wake it.*24 hours.*tower of its workspace/); assert.doesNotMatch(got.text, /\n/);
+	}
+	const woke = await mail({ to }, queued); assert.match(woke.wake ?? '', /intercom/); assert.match(woke.text, who); assert.match(woke.text, /asked for its wake/); assert.doesNotMatch(woke.text, /does not wake/);
+	for (const details of [{ error: true, ...refused('E_TARGET_DISCONNECTED') }, { error: true, ...refused('E_TARGET_NOT_FOUND', 'Session not found') }]) {
+		const got = await mail({ to, action: 'ask' }, details); assert.equal(got.wake, undefined); assert.match(got.text, who); assert.match(got.text, /did not reach it and does not wake it/);
+	}
+	const kept = await mail({ to }, refused('E_TARGET_NOT_FOUND', 'Session not found')); assert.match(kept.text, new RegExp(`sb kept the text for «Patreon 公告» \\(session ${to}, parked in workspace wB\\)`)); assert.match(kept.wake ?? '', /in sb/);
+	for (const details of [{ delivered: true, delivery: 'socket', outcomeKnown: true }, { recipientLabel: 'Patreon 公告' }, { ...refused('E_X'), outcomeKnown: false }]) assert.equal((await mail({ to }, details)).all, undefined);
+	assert.equal((await mail({ to: 'nobody here' }, refused('E_TARGET_NOT_FOUND'))).all, undefined);
+	world.broker.sessions.set(to, { id: to, name: 'Patreon 公告', regs: new Map() } as never); assert.equal((await mail({ to }, refused('E_MUTUAL_ASK'))).all, undefined, 'it is open: its record stays until it took its first message');
+});
+test('a chatter, who sees no main on the board, learns none from the answer to its mail', async () => {
+	const w = await rig(), to = 'abcdef01-0000-4000-8000-000000000000', file = join(w.root, `stamp_${to}.jsonl`), path = recordPath(w.dir, file);
+	const chatter = world.agent({ id: 'chatter-1', name: 'helper', pane: 'wA:p7', tab: 'wA:t1' }); world.herdr.addPane('wA:p7', 'wA:t1', 'pi'); await chatter.start(); assert.equal(world.herdr.pane('wA:p7').tokens.sb_role, 'member');
+	const mail = async (input: object, details: object) => { writeFileSync(path, JSON.stringify({ role: 'main', pane: 'other', workspace: 'wB', tab: 'wB:t10', file, at: w.now })); parkRole(w.dir, file, 'other', w.now, { session: to, name: 'Secret plan', until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] });
+		return JSON.stringify(await chatter.fireResult('tool_result', { toolName: 'intercom', input: { action: 'send', to: 'abcdef01', message: 'hello', ...input }, details, content: [{ type: 'text', text: 'broker' }] }) ?? ''); };
+	for (const got of [await mail({}, { delivered: true, delivery: 'queued' }), await mail({ noWake: true }, { delivered: true, delivery: 'queued' }), await mail({}, { delivered: false, delivery: 'failed', outcomeKnown: true, reason: 'Session not found' })]) assert.doesNotMatch(got, /Secret plan|wB/);
+	assert.match(loadRecord(path)?.park?.wake ?? '', /in sb/, 'the message still wakes it');
+});
+test('a short id that several sessions share lists each full id and name sb knows, once', async () => {
+	const w = await rig(), ids = ['1111', '2222', '3333', '4444'].map(n => `abcdef01-${n}-4000-8000-000000000000`), short = 'abcdef01', at = (id: string) => join(w.root, `stamp_${id}.jsonl`);
+	const role = (id: string, pane: string) => writeFileSync(recordPath(w.dir, at(id)), JSON.stringify({ role: 'main', pane, workspace: 'wB', tab: `wB:${pane}`, file: at(id), at: w.now }));
+	for (const [i, name] of ['Posts', 'Maps'].entries()) { role(ids[i]!, `p${i}`); parkRole(w.dir, at(ids[i]!), `p${i}`, w.now, { session: ids[i]!, name, until: w.now + 2 * hour, why: 'CI', tickets: [], links: [] }); }
+	writeFileSync(at(ids[2]!), JSON.stringify({ type: 'session', id: ids[2] }) + '\n' + JSON.stringify({ type: 'session_info', name: 'Old one' }) + '\n'); role(ids[2]!, 'p2');
+	role(ids[3]!, 'p3'); noteClosed(w.dir, at(ids[3]!), { at: w.now, session: ids[3]!, name: 'Wrapped', why: 'done', done: [] }); rmSync(recordPath(w.dir, at(ids[3]!)));
+	const details = { delivered: false, delivery: 'failed', outcomeKnown: true, code: 'E_AMBIGUOUS_TARGET', reason: `Multiple disconnected sessions named "${short}" can receive queued mail.` };
+	const got = await w.a.fireResult('tool_result', { toolName: 'intercom', input: { action: 'send', to: short, message: 'hello' }, details, content: [{ type: 'text', text: 'broker' }] }) as { content: { text: string }[] };
+	const text = got.content.at(-1)!.text; assert.equal(got.content.length, 2);
+	for (const [i, name] of ['Posts', 'Maps', 'Old one', 'Wrapped'].entries()) assert.equal(text.split(`«${name}» (session ${ids[i]}`).length, 2, name);
+	assert.match(text, /Posts» \(session [^)]*parked in workspace wB\)/); assert.doesNotMatch(text, /Old one» \([^)]*parked/); assert.match(text, /full id/); assert.equal(loadRecord(recordPath(w.dir, at(ids[0]!)))?.park?.wake, undefined);
 });
 
 test('settled todo links block the reminder and the call, including extra watch links', async () => {

@@ -19,6 +19,7 @@ import type { WrapDeps } from './wrapup.ts';
 import { ledgerOfBranch } from './todo/replay.ts';
 import { commandOwner } from './seat.ts';
 import { localTime } from './parkboard.ts';
+import { parkedMail } from './parkmail.ts';
 import { BOSS, type BossWait, type Parked, bossInput, closeReason, conversation, deadline, delegation, exceptionalEnd, HOUR, INPUT_END, mustStayForBoss, parkRequest, reminder, returnedAt, waiting } from './waitparking.ts';
 import { loopWaits } from './parkloops.ts';
 import { fieldsOf } from './header.ts';
@@ -436,19 +437,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	});
 	pi.on('tool_result', e => {
 		if (bossInput({ type: 'message', message: { ...e, role: 'toolResult' } })) { spoke(); const p = outlives(); if (p) hear(p); else cancel(undefined, cancelledBy("the boss's answer")); }
-		if (e.toolName !== 'intercom') return;
-		const details = e.details as { delivery?: string; reason?: string; recipientLabel?: string } | undefined;
-		const input = e.input as { to?: unknown; action?: string; noWake?: boolean; message?: unknown; attachments?: unknown[] };
-		const to = input?.to ?? details?.recipientLabel;
-		if (typeof to !== 'string' || to.includes('@') || input?.noWake || details?.delivery !== 'queued' && details?.reason !== 'Session not found') return;
-		const rows = parkedRoles(guiDir).filter(r => r.park.session === to || r.park.name === to || to.length >= 8 && r.park.session.startsWith(to));
-		if (rows.length !== 1) return;
-		const owner = rows[0]!;
-		if (details.delivery === 'queued') { wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in the broker mailbox.'); return; }
-		if (input.action !== 'send' || typeof input.message !== 'string') return;
-		noteMissed(guiDir, owner.file, cfg.now(), me(), input.message);
-		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
-		return { content: [{ type: 'text', text: `sb kept the text for ${owner.park.session} and requested a wake.${input.attachments?.length ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
+		return e.toolName === 'intercom' ? parkedMail(kit, e, () => Boolean(s.remoteOrigin || d.remote() || role() === 'member')) : undefined;
 	});
 	const settle = (c: ExtensionContext, aborted = false) => {
 		const p = pending; if (p?.state !== 'asked') return;
