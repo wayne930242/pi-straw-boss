@@ -5,6 +5,9 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { awayOf } from '../src/away.ts';
+import { lineOf } from '../src/lines.ts';
+import { join as enterLine } from '../src/lineops.ts';
+import { createQueue, queueDir } from '../src/capqueue.ts';
 import { writeCap } from '../src/capacity.ts';
 import type { ReviveRequest } from '../src/opener.ts';
 import { postItem } from '../src/pool/store.ts';
@@ -47,6 +50,34 @@ function rig(metadata: object = { waitsOn: 'timer', until: new Date(Date.now() +
 	/** Its pi ended: a crash, or a kill. */
 	return { d, root, dir, file, role, session, clock, data, list, sweep, closed, dies: gone, event: (event: string, what: Record<string, unknown>) => { watch.closed({ event, data: what }); return watch.closesSettled(); }, notices, calls, read: () => loadRecord(role), restart: () => { watch = createDeadWatch(d); } };
 }
+async function handPlace(kind: 'join' | 'launch') {
+	const w = rig(), { session, dir } = w, now = () => w.clock.now, line = lineOf(dir, 'box2', {}, now), queue = queueDir(join(dir, 'capacity'));
+	w.list(); await w.sweep();
+	const entry = kind === 'launch' ? createQueue(queue, now).add({ session, name: 'build', tier: 'normal', points: 1 }).ticket.id
+		: line.change(t => enterLine(t, line.name, { what: 'test', key: 'test', session, est: { low: MIN, high: MIN }, cap: 2 * MIN, tier: 'normal', head: '', after: { at: now() + hour } }, { session, pid: process.pid, owns: s => s === session }, now()))!.done.id;
+	if (kind === 'join') {
+		line.change(t => t.put({ ...t.find(entry)!.entry, pid: 2147483647 }));
+		assert.ok(line.look().waiters[0]?.entry.left);
+	}
+	await w.closed(); assert.ok(w.read()?.park?.byHim);
+	return { ...w, entry, line, queue };
+}
+test('repair F001: a hand close clears the pre-park departure before a late return', async () => {
+	const w = await handPlace('join'); assert.equal(w.line.see().due, true);
+	w.line.change(() => {}); w.clock.now += 20 * MIN; rmSync(w.role);
+	assert.equal(w.line.look().waiters[0]?.entry.id, w.entry);
+});
+for (const kind of ['join', 'launch'] as const) test(`repair F002: an old reader silently removes a parked ${kind}`, async () => {
+	const w = await handPlace(kind);
+	if (kind === 'join') w.line.change(t => t.out(t.find(w.entry)!.entry));
+	else rmSync(join(w.queue, `${w.entry}.json`));
+	w.d.parking!.red = () => true; await w.sweep(20 * MIN);
+	assert.match(w.read()?.park?.wake ?? '', new RegExp(w.entry));
+	w.d.parking!.red = () => false; await w.sweep(MIN); assert.equal(w.calls.length, 1);
+});
+test('repair F007: a hand close resting on a join has a one-day fallback', async () => {
+	const w = await handPlace('join'); assert.equal(w.read()?.park?.until, w.clock.now + 24 * hour);
+});
 const dead = async (w: ReturnType<typeof rig>) => { await w.sweep(2 * MIN); await w.sweep(2 * MIN); return w.notices.filter(n => /^main_died/.test(n)).length; };
 
 test('a pane or tab he closes while every todo waits is put away with those waits, listed behind the fold, and comes back at its time', async () => {
@@ -67,6 +98,10 @@ test('a todo that names his time loop comes back before its minute, and the welc
 test('a wait that ends within the hour is a wait all the same when he closes the tab', async () => {
 	const w = rig({ waitsOn: 'timer', until: new Date(Date.now() + 20 * MIN).toISOString() }); await w.sweep(); await w.closed(); assert.ok(w.read()?.park);
 	await w.sweep(21 * MIN); assert.equal(w.calls.length, 1);
+});
+test('repair F011: the hand-close note names missing waits without copying todo text', async () => {
+	const w = rig({ waitsOn: 'outside' }); await w.sweep(); await w.closed(); assert.equal(await dead(w), 1);
+	assert.match(w.notices[0]!, /unclear wait: #1/); assert.doesNotMatch(w.notices[0]!, /Cut the release|outside/);
 });
 test('with a todo that does not wait, or no todo at all, a closed tab is the death it was', async () => {
 	const timer = { id: 1, subject: 'Window', status: 'pending', metadata: { waitsOn: 'timer', until: new Date(Date.now() + 6 * hour).toISOString() } };

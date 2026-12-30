@@ -25,7 +25,12 @@ import { awayCommand } from '../src/parkboard.ts';
 import { coreClient } from '../src/sbcore/client.ts';
 import { fakeCore } from './fake-core.ts';
 import { createQueue, createQueueWatch, queueDir } from '../src/capqueue.ts';
-import { lineOf } from '../src/lines.ts';
+import { lineOf, linesDirOf } from '../src/lines.ts';
+import { lockDirOf, takeLock } from '../src/server/trainlock.ts';
+import { idleClock } from '../src/idlewake.ts';
+import { writeHold } from '../src/hold.ts';
+import { bob, TEAM_HEX } from './link/holder-world.ts';
+import { HELD_NUDGE, NUDGE_TEXT, AWAY_NUDGE } from '../src/moments.ts';
 import { drop, join as enterLine } from '../src/lineops.ts';
 import { startLines } from '../src/server/linewatch.ts';
 import { parkQueue } from '../src/queued.ts';
@@ -102,6 +107,73 @@ for (const kind of ['launch', 'join'] as const) {
 		assert.ok(w.a.notices.some(n => /offer|grant/.test(n.text)));
 	});
 }
+test('repair F003: a red box wakes the parked front but offers the free turn behind it', async () => {
+	const w = await rig(), { line, now, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	const session = 'other'; w.clock.now++;
+	const next = line.change(t => enterLine(t, line.name, { what: 'next', key: 'next', session, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', after: { at: w.now + hour } }, { session, pid: process.pid, owns: s => s === session }, now()))!.done.id;
+	w.clock.now += hour;
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [{ id: session, pid: process.pid, name: 'Next' }], towers: () => undefined, tell: async () => false });
+	await watch.tick(); // no revive while the box is red
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /box2/);
+	assert.equal(line.look().holders[0]?.entry?.id, next);
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+	rmSync(w.role); line.change(t => drop(t, line.name, next, 'finished', now()));
+	assert.equal(line.look().holders[0]?.entry?.id, entry);
+});
+
+test('repair F003: a command passes the parked front without a server tick', async () => {
+	const w = await rig(), { line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	w.clock.now += hour;
+	const ticket = line.enter({ what: 'command', key: 'command', session: 'other', est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '' })!;
+	const { turn } = ticket.try(); assert.ok(turn); turn.end('done');
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+});
+test('repair F004: held ready work gets only the held instruction and unclear waits', async () => {
+	const w = await rig('', 0), at = w.now + IDLE_MS;
+	w.ledger.commit([{ id: 1, subject: 'Build', status: 'pending' }, { id: 2, subject: 'Wait', status: 'pending', metadata: { waitsOn: 'somebody' } }]);
+	writeHold(join(w.dir, 'capacity'), { v: 1, at, held: { team: TEAM_HEX, device: bob.id, label: 'mac', short: bob.shortId, by: '0123456789abcdef', byName: 'work-on', since: at } });
+	const text = String((await w.look())[0]?.content);
+	assert.ok(text.startsWith(HELD_NUDGE)); assert.match(text, /unclear wait: #2/); assert.doesNotMatch(text, /#1|Do it first|Finish ready/);
+});
+test('repair F004: due work keeps permission text before its number', async () => {
+	const w = await rig('timer', 0.25), text = String((await w.look())[0]?.content);
+	assert.ok([NUDGE_TEXT, AWAY_NUDGE].some(n => text.startsWith(n))); assert.match(text, /#1/);
+});
+test('repair F005: a returned main with a proper loop wait gets no prompt', async () => {
+	const w = await rig(link, 0); loopFile([loop(minuteOf(w.now + 4 * hour))]);
+	w.a.transcript.push(mail(`${WELCOME}noon for CI. The wake deadline arrived.`, w.now), answer('Nothing new.'));
+	assert.equal((await w.look()).length, 0);
+});
+test('repair F006: a completed prerequisite cannot block a parked launch', async () => {
+	const w = await rig(), { dir, now } = queuedPlace(w, 'launch');
+	createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid: 't_abcdefghij', needs: [3] });
+	w.ledger.state.nextId = 4;
+	w.ledger.commit([{ id: 1, uid: 't_abcdefghij', subject: 'Build', status: 'pending', blockedBy: [3] }, { id: 3, subject: 'Prep', status: 'completed' }]);
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	const tick = createQueueWatch(dir, w.dir).tick({ now: now(), level: 'green', live: new Set(), caps: [], log() {} });
+	assert.equal(tick.tickets[0]?.granted?.untold, true);
+});
+test('repair F007: a place alone caps even an explicit long park at one day', async () => {
+	const w = await rig(); queuedPlace(w, 'launch'); await w.ask({ until: w.when(72) }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park');
+	assert.equal(loadRecord(w.role)?.park?.until, w.now + 24 * hour);
+});
+test('repair F008: an unsent draft suppresses the unclear wait prompt', async () => {
+	const w = await rig('outside', 0); Object.assign(w.a.ui, { getEditorText: () => 'typing' }); assert.equal((await w.look()).length, 0);
+});
+test('repair F009: quit retries a line step that finishes during the fence', async t => {
+	const w = await rig(), { line, now } = queuedPlace(w, 'join');
+	parkRole(w.dir, w.file, 'wA:p1', now(), { session: id, name: 'main', why: 'queue', links: [], tickets: [], until: now() + 2 * hour });
+	const lock = takeLock(join(linesDirOf(lockDirOf(w.dir)), line.name), 'step', { train: line.name, step: 0, pid: process.pid }); assert.ok(lock.ok);
+	t.mock.method(Atomics, 'wait', () => { lock.release(); return 'ok'; });
+	assert.equal(parkQueue(w.dir, id, w.file, now()).busy, false);
+});
+test('repair F010: a capacity turn starts idle time at settlement', () => {
+	let now = 0; const c = idleClock(() => now, IDLE_MS); c.start(); c.input(true); now += hour; c.settle();
+	now += 60_000; assert.equal(c.due(false), false); now += IDLE_MS; assert.equal(c.due(false), true);
+});
+
 test('F002: an in-flight line step cannot outlive the final quit check', async () => {
 	const w = await rig(), { line, now } = queuedPlace(w, 'join');
 	line.change(t => {
