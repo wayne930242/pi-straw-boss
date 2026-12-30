@@ -30,6 +30,27 @@ async function told(): Promise<Talker> {
 }
 const stopped = (m: Talker) => m.block("team_work", { action: "create", title: "x" });
 
+test("page undo restores the replaced preference just like the command", async () => {
+	const m = await told();
+	for (const quote of ["回覆用英文", "改用中文"]) {
+		later(); await m.says(quote); await m.rule({ action: "add", kind: "preference", quote, means: quote, ...(quote === "改用中文" ? { replaces: "R2" } : {}) });
+	}
+	await post("R3/undo", { rev: 1 }); assert.equal(w.rule("R2").ended, undefined);
+});
+test("removing a date starts seven open-ended days", async () => {
+	await told(); await post("R1/edit", { rev: 1, end: { at: w.now + 20 * 86_400_000 } });
+	w.now += 10 * 86_400_000; await post("R1/edit", { rev: 2, end: { word: true } });
+	assert.equal(w.rule("R1").review?.kept, w.now);
+});
+test("the page shows an event and preserves it on a round-trip edit", async () => {
+	const m = await told(), quote = "keep this rule through release";
+	await m.says(quote); await m.rule({ action: "add", quote, means: quote, until: "event:release" });
+	const r = await one("R2");
+	assert.deepEqual(r.end, { link: "event", label: "release" });
+	assert.equal((await post("R2/edit", { rev: r.rev, end: r.end, means: "wait for release" })).status, 200);
+	assert.equal(w.rule("R2").end.event, "release");
+});
+
 test("the list holds every part the page draws, and an older record is filled in", async () => {
 	await told();
 	const v = await read(), r = v.rules[0]!;

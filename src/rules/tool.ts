@@ -9,7 +9,7 @@ import { ruleWords } from "./words.ts";
 // `boss_rule` (docs/specs/2026-12-29-rules.md, The tool): a main or a tower records what the boss ruled, and what he ended. The server checks his words against the witness (src/server/ruleops.ts).
 
 export const RULE_TOOL = "boss_rule";
-export const RULE_DESCRIPTION = "System change: todo/ticket. Temporary: rule. Personal: preference. Lasting team practice: project file. add: kind, scope, quote his words, means ≤80. Preference: lift/replace on later quote; withdraw your mistake. Rule: lift or ask by id. except: exception n, for, why.";
+export const RULE_DESCRIPTION = "System change: todo/ticket. Temporary: rule (until required; acts stop). Personal: preference. Lasting team practice: project file. add: kind, scope, quote his words, means ≤80. Preference: lift or add with replaces on later quote; withdraw your mistake. Rule: lift or ask by id. except: exception n, for, why.";
 const list = (items: TSchema = Type.String()) => Type.Optional(Type.Array(items));
 const one = () => Type.Optional(Type.String());
 export const ruleParameters = () => Type.Object({

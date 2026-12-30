@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { updateMemory } from "../src/server/towermemory.ts";
 import { bob, remoteMessage } from "./link/remote-world.ts";
@@ -436,6 +437,24 @@ test("replaces still ends a rule or preference that stops nothing", async () => 
 
 const week = 7 * 86_400_000;
 const review = () => ops.reviewOpenRules(w.slot, w.now, "en");
+test("stale review presses fail and the current revision gets a usable card", async () => {
+	w.openTower(); await banned(); w.now += week; review();
+	changeRules(w.stateDir, (f) => f.rules[0]!.rev++);
+	const press = (id: string) => w.press("wA", { op: "press", id, act: "choose", option: 0 }, "phone");
+	assert.equal((await press("W1")).status, 409); review();
+	assert.equal((await press("W2")).status, 200); assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+test("legacy servers see no actionable weekly choice; restart after lapse recovers delivery", async () => {
+	w.openTower(); await banned(); w.now += week; review();
+	const raw = JSON.parse(readFileSync(join(w.slot.dir, "tower", "wA", "memory.json"), "utf8"));
+	assert.equal(raw.entries[0].card, undefined); assert.equal(w.cards()[0]!.card?.type, "choice");
+	changeRules(w.stateDir, (f) => delete f.rules[0]!.review);
+	w.now += 2 * 86_400_000; review(); assert.equal(w.cards().length, 1);
+});
+test("no tower defers review without a health error", async () => {
+	await banned(); w.now += week; review(); assert.equal(w.rule("R1").review, undefined);
+	w.openTower(); review(); assert.equal(w.cards().length, 1);
+});
 test("one seven-day review per open rule, never preferences or dated or event rules; keep restarts the clock", async () => {
 	w.openTower(); const m = await banned();
 	await says(m, pref.quote); await m.rule(pref);

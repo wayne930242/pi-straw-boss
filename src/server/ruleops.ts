@@ -14,7 +14,7 @@ import { mask, readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
 import { askCard, closeCards, KEEP, LIFT, OPEN } from "./rulecard.ts";
 import type { Slot } from "./record.ts";
-import { type RuleAsk } from "./towermemory.ts";
+import { Refused as CardRefused, type RuleAsk } from "./towermemory.ts";
 import type { Reply, Request } from "./socket.ts";
 import { ensureDir, writeDurableText } from "./towerstore.ts";
 import { randomBytes } from "node:crypto";
@@ -263,14 +263,14 @@ export function reviewOpenRules(slot: Slot, now: number, lang: "en" | "zh-TW"): 
 			} catch (error) { return error; } // Commit earlier deliveries even if the queue filled up.
 		}
 	});
-	if (failure) throw failure;
+	if (failure && !(failure instanceof CardRefused)) throw failure;
 }
 /** His press on that card, by the option's place. A rule that ended meanwhile stays as it ended. */
 export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: RuleAsk, option: number, via: string, by: string | undefined, row: string): void {
 	changeRules(slot.stateDir, (f) => {
 		const r = known(f).find((x) => x.id === asked.id);
+		if (asked.review && (!r || !inForce(r, now) || asked.review.rev !== r.rev || r.kind !== "rule" || r.end.at !== undefined || r.end.event)) throw new CardRefused(`${asked.id} changed; read the current rule before choosing`);
 		if (!r || !inForce(r, now)) return;
-		if (asked.review && (asked.review.rev !== r.rev || r.kind !== "rule" || r.end.at !== undefined || r.end.event)) return;
 		if (option === KEEP) { r.again = now; r.review = { kept: now }; return; }
 		Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: via === "phone" ? "phone" : via === "gui" ? "page" : "command" } satisfies Change });
 		if (option === LIFT) r.ended = { at: now, why: "lifted", said: { via: "answer", at: now, session: by ?? "", row, quote: "sb's card" } };
@@ -297,6 +297,10 @@ function except(o: RuleOps, q: Json, by: Rule["by"]): Done {
 		r.rev++;
 		return { rule: r };
 	});
+}
+export function undoReplacement(f: RulesFile, r: Rule, now: number, changed: Change): void {
+	const old = known(f).find((x) => x.id === r.replaces && x.replacedBy === r.id && light(x) && x.ended?.why === "replaced" && !expired(x, now));
+	if (old) { delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed; }
 }
 /** `/boss rule lift` and `undo`: the act itself is his. Undo takes back the last thing an agent recorded: a rule he never stated, whose uses then count for nothing, or a lift, after which the rule stands as before. */
 function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
@@ -325,8 +329,7 @@ function own(o: RuleOps, q: Json, by: Rule["by"], act: "lift" | "undo"): Done {
 		if (r.ended || (act === "lift" && expired(r, now))) return { rule: r, already: true };
 		if (act === "undo") {
 			delete r.uses;
-			const old = known(f).find((x) => x.id === r.replaces && x.replacedBy === r.id && light(x) && x.ended?.why === "replaced" && !expired(x, now));
-			if (old) { delete old.ended; delete old.replacedBy; old.rev++; old.changed = changed; }
+			undoReplacement(f, r, now, changed);
 		}
 		return { rule: Object.assign(r, { rev: r.rev + 1, changed, ended: { at: now, why: act === "undo" ? "undone" : "lifted", by: by.name, said: { via: "own", at: now, session: by.session, name: by.name, quote: `/boss rule ${act} ${r.id}` } } satisfies Rule["ended"] }) };
 	});

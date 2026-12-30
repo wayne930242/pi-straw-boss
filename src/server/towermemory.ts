@@ -137,6 +137,8 @@ function decodeMemory(text: string): { memory: Memory; problem?: string } {
 	// An entry a run kept in the branch builds (`by: "run"`, a standing instruction or a decision) was never the boss's word: it comes back as a proposal, to be confirmed or rejected (a wait is a run's own note and stays).
 	// A card or a press that fails its check (a newer build's, or damaged) is dropped on read, so the wait reads as a legacy one; nothing is written here.
 	for (const e of raw.entries) {
+		// Old servers must see a legacy wait, not a choice whose date button they cannot execute.
+		if (e.rule?.review && "weeklyCard" in e && isCard(e.weeklyCard)) { e.card = e.weeklyCard; delete e.weeklyCard; }
 		if (e.card !== undefined && !isCard(e.card)) (delete e.card, delete e.press);
 		else if (e.press !== undefined && !isPress(e.press)) delete e.press;
 		if (e.kind !== "wait" || e.for !== "boss") (delete e.card, delete e.press);
@@ -169,7 +171,8 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 	memory.rev += 1;
 	secretDir(towersDir(slot));
 	ensureDir(towerDir(slot, workspace));
-	writeDurable(fileOf(slot, workspace), memory);
+	const entries = memory.entries.map((e) => e.rule?.review && e.card ? { ...e, weeklyCard: e.card, card: undefined } : e);
+	writeDurable(fileOf(slot, workspace), { ...memory, entries });
 	attentionChanged(slot.dir);
 	noteWaits(slot, workspace, now, was, memory, by);
 	return { value, memory };

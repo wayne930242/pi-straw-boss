@@ -23,7 +23,10 @@ const pressable = (slot: Slot, { workspace, entry }: Kept, now: number) => !entr
 /** The open card of the rule that he can press, or a new one in the caller's tower, else the head's. `other`: the card was there before and does not offer this part. */
 export function askCard(slot: Slot, q: CardAsk): { workspace: string; id: string; other?: true } {
 	const cards = cardsOf(slot, [q.rule.id]), open = cards.find((c) => pressable(slot, c, q.now));
-	if (open) return { ...(q.review && !open.entry.rule?.review ? { other: true as const } : {}), workspace: open.workspace, id: open.entry.id, ...(q.part && q.part.text !== open.entry.rule!.text ? { other: true as const } : {}) };
+	// Recover a write interrupted between card and rule, even after the card lapsed.
+	const delivered = q.review && cards.find(({ entry: e }) => e.rule?.review?.rev === q.review!.rev && !e.press && e.state === "open");
+	if (delivered) return { workspace: delivered.workspace, id: delivered.entry.id };
+	if (open && (!open.entry.rule?.review || open.entry.rule.review.rev === q.rule.rev)) return { workspace: open.workspace, id: open.entry.id, ...(q.review || (q.part && q.part.text !== open.entry.rule!.text) ? { other: true as const } : {}) };
 	if (cards.some(({ entry: e }) => e.press?.act === "choose" && e.press.option === KEEP && q.now - Date.parse(e.press.at) < 600_000 && !q.spoke?.(Date.parse(e.press.at)) && (!q.part || scopeKey(e.rule?.scope) === scopeKey(q.part.scope)))) throw new Refused(`He just kept ${q.rule.id}. Do not ask again unless he brings it up or needs a different part; /boss rule lift ${q.rule.id}, typed by him, ends it at once.`);
 	const workspace = q.workspace && readService(slot, q.workspace) ? q.workspace : readHeadService(slot) ? HEAD_KEY : listServices(slot)[0]?.workspace;
 	if (!workspace) throw new Refused(`No tower runs here to hold the card. Ask him to type /boss rule lift ${q.rule.id}.`);
