@@ -13,7 +13,7 @@ export type SaidVia = "typed" | "answer" | "form" | "own";
 export interface Said { via: SaidVia; at: number; session: string; name?: string; /** The witness row (said.ts), or the question card. */ row?: string }
 export interface Scope { projects?: string[]; paths?: string[]; roles?: string[]; tickets?: string[]; mains?: string[] }
 export interface Exception { text: string; /** Checked by code against the priority; every other exception is declared (`boss_rule` except). */ urgent?: true; /** What he let through on sb's card: an act in it passes by itself. */ scope?: Scope; /** Number of typed partial lifts before this press, for undo even on equal timestamps. */ afterOpenings?: number }
-export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string; /** The exception's words, kept once he took it out of the list (`exception` is then 0). */ text?: string }
+export interface Use { id: string; at: number; session: string; exception: number; for: string; why: string; /** The exception's words, kept once he took it out of the list (`exception` is then 0). */ text?: string; /** When it was declared, kept then too: `at` is 0, so that sb 0.206.0, which takes a use of no exception, finds it too old to open anything. */ declared?: number }
 /** `how`, as the page names it: `said` (an agent recorded his words) or `command` (he typed `/boss rule`) here; `page`, `phone` and `sb` come with the page. */
 export interface Change { at: number; how: "said" | "command" | "page" | "phone" | "sb"; words?: string; /** The agent that recorded it. */ by?: string }
 export interface Ended { at: number; why: "lifted" | "replaced" | "undone"; by?: string; said?: Said & { quote: string; about?: string } }

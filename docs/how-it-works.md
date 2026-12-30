@@ -3251,7 +3251,7 @@ The reply has the entries, the projects an entry can hold in (`scopes`), the act
 |---|---|
 | `POST /<token>/api/rules/<id>/lift` | Ends an entry in force. Deleting a preference sends this too. |
 | `POST /<token>/api/rules/<id>/undo` | Says that you never said it. |
-| `POST /<token>/api/rules/<id>/restore` | Puts a lifted or undone entry in force again. |
+| `POST /<token>/api/rules/<id>/restore` | Puts a lifted or undone entry in force again, until its end date; after it the answer is 409. |
 | `POST /<token>/api/rules/<id>/edit` | Changes `means`, `scope`, `except` or `end`; the page sends only what you changed. |
 | `POST /<token>/api/rules/<id>/delete` | Removes the record of an entry that has ended. |
 | `POST /<token>/api/rules` | Adds an entry of your own. |
@@ -4661,7 +4661,7 @@ A pi session with a screen in Herdr looks at session start and every 2 s: when n
 <details>
 <summary>Details</summary>
 
-**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older. A restart, an upgrade, a `serve` takeover and a reload pass wait while the installed package is not whole on disk: a file or a dependency is missing, or npm is still replacing it. The live server goes on, whoever asked is told what is missing, and a session says so once after five minutes.
+**Versions.** A session never starts a server from an older package than the one that runs; it says so once. A session on a newer package asks the live server to upgrade, which restarts it from the newer package (`restart reason=upgrade` in the log). Going back to an older package happens only through `/boss server restart --downgrade` (or `cli.mjs restart --downgrade`), after a confirm that says it is older. A restart, an upgrade, a `serve` takeover and a reload pass wait while the installed package is not whole on disk: a file or a dependency is missing, or npm is still replacing it. The live server goes on, whoever asked is told what is missing, and a session says so once after the same gap has lasted five minutes.
 
 </details>
 

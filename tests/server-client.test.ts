@@ -1,3 +1,4 @@
+import { spawnRestart } from "../src/server/guihost.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -393,6 +394,24 @@ test("no restart gives up the live server for a package that is not whole on dis
 	for (const how of [{ reason: "upgrade", upgrade: true }, { reason: "restart", boss: true }]) await assert.rejects(restart(ctx, how), (e: ServerError) => e.code === "package" && /not whole on disk \(missing: package\.json\)/.test(e.message));
 	assert.equal(world.record()?.pid, s.pid, "it goes on");
 	assert.equal(world.record()?.restarting, undefined);
+});
+
+test("serve refuses to take over while its package is not whole, and the live server is not retired", async () => {
+	const s = await world.start();
+	await s.handle.ready;
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss"), ctx = { ...world.ctx({ by: "cli serve" }), cli: join(root, "dist/server/cli.mjs") };
+	await assert.rejects(takeOver(ctx, world.record()!), (e: ServerError) => e.code === "package");
+	assert.equal(world.record()?.pid, s.pid, "it goes on");
+	assert.equal(world.record()?.restarting, undefined);
+	assert.equal((await probe(world.ctx())).live, true);
+});
+
+test("the page's restart answers 409 and starts nothing while the package is not whole", () => {
+	const root = join(mkdtempSync(join(tmpdir(), "sb-gap-")), "node_modules", "pi-straw-boss");
+	const reply = spawnRestart(join(root, "dist/server/cli.mjs"), "why", "the GUI", {}, tmpdir(), (() => assert.fail("nothing is spawned")) as never);
+	assert.equal(reply.status, 409);
+	assert.equal((reply.body as { error: string }).error, "package");
+	assert.match((reply.body as { reason: string }).reason, /not whole on disk/);
 });
 
 test("every kind of restart keeps the gui port the old server ran and its token (D27): restart, upgrade, and the desk switch", async () => {

@@ -222,6 +222,29 @@ test("a declared exception he takes out opens nothing more, and the use keeps it
 	assert.deepEqual((await one()).uses.declared.map((u) => u.except), ["客戶回報", "客戶回報"]);
 });
 
+test("a use of a removed exception opens nothing for a session on 0.206.0 either, and the page keeps its time", async () => {
+	const m = await told(), at = w.now;
+	await m.rule({ action: "except", id: "R1", exception: 2, for: "x", why: "客戶在等" });
+	later();
+	await post("R1/edit", { rev: (await one()).rev, except: [] });
+	await post("R1/edit", { rev: (await one()).rev, except: ["急件"] });
+	const r = w.file()!.rules[0]!;
+	// 0.206.0 gate.ts `usable`: it takes a use whose exception is gone while the use is under 10 minutes old.
+	const old = (r.uses ?? []).filter((u) => w.now - u.at < 10 * 60_000 && ((e) => !e?.scope && !e?.urgent)(r.except?.[u.exception - 1]));
+	assert.deepEqual(old, []);
+	assert.equal((await one()).uses.declared[0]!.at, at);
+});
+
+test("an entry lifted before its end date answers restore after that date as other ended entries do", async () => {
+	await told();
+	const end = w.now + 3_600_000;
+	await post("R1/edit", { rev: (await one()).rev, end: { at: end } });
+	const lifted = await post("R1/lift", { rev: (await one()).rev });
+	w.now = end + 1;
+	const back = await post("R1/restore", { rev: lifted.body.rule.rev });
+	assert.deepEqual([back.status, back.body.rule.state, back.body.changed?.how], [409, "lifted", "sb"]);
+});
+
 test("an entry this sb does not understand is shown as one, and blocks no act of his", async () => {
 	const { writeFileSync } = await import("node:fs"), { join } = await import("node:path");
 	await told();

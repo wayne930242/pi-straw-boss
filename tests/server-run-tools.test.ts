@@ -13,11 +13,14 @@ import type { Towers } from "../src/server/towertypes.ts";
 let world: TowerWorld;
 let towers: Towers | undefined;
 const restarts: string[] = [];
+/** Set to make the next restart be refused. */
+let refuseRestart = false;
 beforeEach(() => {
 	world = new TowerWorld();
 	world.setFlag(true);
 	towers = undefined;
 	restarts.length = 0;
+	refuseRestart = false;
 });
 afterEach(() => world.close());
 
@@ -25,7 +28,7 @@ type Reply = Record<string, unknown> & { ok: boolean; error?: string };
 const ask = (r: Running, cmd: Record<string, unknown>) => callControl(r.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((x) => x.reply as Reply);
 const started = async () => {
 	const s = await world.start({
-		gui: { bundle, tailscale: noTailscale, link: noLink, bindWaitMs: 200, restart: (reason: string) => (restarts.push(reason), { status: 202, body: { restarting: true } }) },
+		gui: { bundle, tailscale: noTailscale, link: noLink, bindWaitMs: 200, restart: (reason: string) => (refuseRestart ? { status: 409, body: { error: "package" } } : (restarts.push(reason), { status: 202, body: { restarting: true } })) },
 		towers: { ...world.options().options.towers, expose: (t: Towers) => (towers = t) },
 	});
 	await s.handle.ready;
@@ -125,6 +128,16 @@ test("boss_server: status, logs, and a restart with a reason once a minute, deci
 	assert.equal(again.ok, false);
 	assert.match(String(again.error), /once a minute/);
 	assert.equal(restarts.length, 1);
+});
+
+test("a restart that is refused does not count: the retry is not told the server was restarted", async () => {
+	const s = await started();
+	const token = await localToken(s);
+	refuseRestart = true;
+	assert.match(String((await tool(s, token, "boss_server", { action: "restart", reason: "first" })).error), /did not start/);
+	refuseRestart = false;
+	assert.equal((await tool(s, token, "boss_server", { action: "restart", reason: "retry" })).ok, true);
+	assert.deepEqual(restarts, ["retry"]);
 });
 
 test("an ally run's token: the free reads, tower_send to its sender, and the gate's other tools only against an Allow; no call_tower, boss_server, link_request, local tower_send, or wakeAfter", async () => {

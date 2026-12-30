@@ -44,7 +44,7 @@ function viewOf(f: RulesFile, r: Rule, now: number, locale: Locale, main: (sessi
 		since: r.since, end: r.end.at !== undefined ? { at: r.end.at } : { word: true }, state: stateOf(r, now),
 		...(at !== undefined ? { ended: { at, ...(said ? { words: said } : {}), ...(over && said ? { name: over } : {}) } } : {}),
 		by: { name: r.by.name, ...(r.by.him ? { him: true as const } : {}) }, said: { at: r.said.at, name: r.said.name ?? r.by.name }, stops: [...(r.acts ?? [])],
-		uses: { declared: (r.uses ?? []).map((u) => ({ at: u.at, name: main(u.session) ?? u.session.slice(0, 8), except: u.text ?? r.except?.[u.exception - 1]?.text ?? "", what: u.for, why: u.why })), checked: [] },
+		uses: { declared: (r.uses ?? []).map((u) => ({ at: u.declared ?? u.at, name: main(u.session) ?? u.session.slice(0, 8), except: u.text ?? r.except?.[u.exception - 1]?.text ?? "", what: u.for, why: u.why })), checked: [] },
 		...(r.changed ? { changed: changeOf(r) } : {}), ...(unseen(f, r) ? { unseen: true as const } : {}), may: mayOf(r, now),
 	};
 }
@@ -123,7 +123,8 @@ export function createRulesPage(d: RulesPageDeps) {
 			if (!r) return { reply: refuse(404, "unknown", w().none) };
 			const drawn = () => viewOf(f, r, now, d.locale(), main());
 			if (q.rev !== r.rev) { const v = drawn(); return { reply: { status: 409, body: { error: "changed", rule: v, changed: v.changed } } }; }
-			if (what !== "delete" && !r.ended && expired(r, now)) return { reply: { status: 409, body: { error: "changed", rule: drawn(), changed: { at: r.end.at!, how: "sb" } } } }; // it ran out meanwhile
+			// It ran out meanwhile; a lifted or undone one too, which `restore` cannot bring back after its end.
+			if (what !== "delete" && (!r.ended || (what === "restore" && r.ended.why !== "replaced")) && expired(r, now)) return { reply: { status: 409, body: { error: "changed", rule: drawn(), changed: { at: r.end.at!, how: "sb" } } } };
 			if (!mayOf(r, now).includes(what)) return { reply: refuse(403, "forbidden", w().may) };
 			const next = (over: Partial<Rule> = {}) => Object.assign(r, { rev: r.rev + 1, changed: { at: now, how } satisfies Change }, over);
 			switch (what) {
@@ -157,7 +158,7 @@ export function createRulesPage(d: RulesPageDeps) {
 						over.edited = [...(r.edited ?? []), { at: now, acts: [...new Set([...(r.acts ?? []), ...(opened ?? []).flatMap((x) => x.acts)])], scope: r.scope }].slice(-10);
 					}
 					// A use stands on its exception's place in the list, which may have moved or gone.
-					if (except) r.uses = r.uses?.map((u) => { const was = r.except?.[u.exception - 1], at = was ? except.findIndex((e) => e.text === was.text) : -1; return at < 0 ? { ...u, exception: 0, ...(was ? { text: was.text } : {}) } : { ...u, exception: at + 1 }; });
+					if (except) r.uses = r.uses?.map((u) => { const was = r.except?.[u.exception - 1], at = was ? except.findIndex((e) => e.text === was.text) : -1; return at < 0 ? { ...u, at: 0, declared: u.declared ?? u.at, exception: 0, ...(was ? { text: was.text } : {}) } : { ...u, exception: at + 1 }; });
 					if (except) { if (except.length) over.except = except; else delete r.except; }
 					return { rule: next({ ...over, again: now }), over: r.id };
 				}
