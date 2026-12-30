@@ -28,6 +28,8 @@ export interface Rule {
 	means: string;
 	acts?: string[]; scope: Scope; except?: Exception[];
 	since: number; end: { at?: number; event?: string };
+	/** Revision asked about, or when he last chose Keep on the weekly card. */
+	review?: { asked?: number; kept?: number };
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
 	opened?: { acts: string[]; at: number; /** What the rule covered then, kept once his page changes that. */ scope?: Scope }[];

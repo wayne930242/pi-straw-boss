@@ -12,7 +12,7 @@ import { cancels, concerns, liftOf, shares } from "../rules/lift.ts";
 import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, scopeKey, stamp, understood } from "../rules/record.ts";
 import { mask, readSaid, saidDir } from "../rules/said.ts";
 import type { AskRecord } from "./askstore.ts";
-import { askCard, closeCards, KEEP, LIFT } from "./rulecard.ts";
+import { askCard, closeCards, KEEP, LIFT, OPEN } from "./rulecard.ts";
 import type { Slot } from "./record.ts";
 import { type RuleAsk } from "./towermemory.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -250,14 +250,31 @@ function ask(o: RuleOps, q: Json, by: Rule["by"]): Done {
 	const { scope, mainNames } = scopeOf(q.scope, o.slot.stateDir, by), text = namesOf({ scope, mainNames }), role = typeof q.role === "string" ? clean(q.role, 20) : "main";
 	return { rule: r, card: askCard(o.slot, { rule: r, ...(r.effect === "stop" && text ? { part: { scope, text } } : {}), raiser: { ...by, role, id: by.session }, spoke: (since) => saidSince(o.slot, since).some((x) => x.via === "typed" && (cancels(r, r.acts ?? [], x.text) || concerns(r, x.text) || liftOf(r, [], x.text))), ...(typeof q.workspace === "string" ? { workspace: q.workspace } : {}), lang: q.lang === "en" ? "en" : "zh-TW", now }) };
 }
+const WEEK = 7 * 86_400_000;
+const due = (r: Rule, now: number) => r.kind === "rule" && inForce(r, now) && r.end.at === undefined && !r.end.event && r.review?.asked !== r.rev && now - Math.max(r.since, r.review?.kept ?? 0, r.past?.at(-1)?.back ?? 0) >= WEEK;
+/** Only the primary server schedules. Remember delivery across restarts and after a card lapses. */
+export function reviewOpenRules(slot: Slot, now: number, lang: "en" | "zh-TW"): void {
+	if (!readRules(slot.stateDir).file.rules.some((r) => due(r, now))) return;
+	const failure = changeRules(slot.stateDir, (file) => {
+		for (const r of known(file)) if (due(r, now)) {
+			try {
+				const card = askCard(slot, { rule: r, lang, now, review: { rev: r.rev, until: now + WEEK } });
+				if (!card.other) r.review = { asked: r.rev };
+			} catch (error) { return error; } // Commit earlier deliveries even if the queue filled up.
+		}
+	});
+	if (failure) throw failure;
+}
 /** His press on that card, by the option's place. A rule that ended meanwhile stays as it ended. */
 export function pressRule(slot: Pick<Slot, "stateDir">, now: number, asked: RuleAsk, option: number, via: string, by: string | undefined, row: string): void {
 	changeRules(slot.stateDir, (f) => {
 		const r = known(f).find((x) => x.id === asked.id);
 		if (!r || !inForce(r, now)) return;
-		if (option === KEEP) return void (r.again = now);
+		if (asked.review && (asked.review.rev !== r.rev || r.kind !== "rule" || r.end.at !== undefined || r.end.event)) return;
+		if (option === KEEP) { r.again = now; r.review = { kept: now }; return; }
 		Object.assign(r, { rev: r.rev + 1, changed: { at: now, how: via === "phone" ? "phone" : via === "gui" ? "page" : "command" } satisfies Change });
 		if (option === LIFT) r.ended = { at: now, why: "lifted", said: { via: "answer", at: now, session: by ?? "", row, quote: "sb's card" } };
+		else if (asked.review && option === OPEN) { r.end = { at: asked.review.until }; r.again = now; }
 		else if (asked.scope && asked.text) {
 			r.again = now;
 			// Older words with `replaces` do not ban again what this lets through, as after an exception made on his page.

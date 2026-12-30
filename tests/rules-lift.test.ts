@@ -4,6 +4,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { updateMemory } from "../src/server/towermemory.ts";
 import { bob, remoteMessage } from "./link/remote-world.ts";
 import { until } from "./fakes.ts";
+import * as ops from "../src/server/ruleops.ts";
 import { changeRules, pressRule, ruleReply } from "../src/server/ruleops.ts";
 import { RuleWorld, type Talker } from "./rules-world.ts";
 
@@ -431,6 +432,33 @@ test("replaces still ends a rule or preference that stops nothing", async () => 
 	await says(m, "測試改成整套都跑");
 	assert.match(await m.rule({ action: "add", kind: "preference", quote: "測試改成整套都跑", means: "測試整套都跑", replaces: "R1" }), /Recorded R2/);
 	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").replacedBy, w.rule("R2").replaces], ["replaced", "R2", "R1"]);
+});
+
+const week = 7 * 86_400_000;
+const review = () => ops.reviewOpenRules(w.slot, w.now, "en");
+test("one seven-day review per open rule, never preferences or dated or event rules; keep restarts the clock", async () => {
+	w.openTower(); const m = await banned();
+	await says(m, pref.quote); await m.rule(pref);
+	for (const until of ["event:release", new Date(w.now + 4 * week).toISOString()]) {
+		const quote = `wait until ${until}`; await says(m, quote); await m.rule({ action: "add", quote, means: quote, until });
+	}
+	w.now = w.rule("R1").since + week - 1; review(); assert.equal(w.cards().length, 0);
+	w.now++; review(); review(); assert.deepEqual(w.cards().map((e) => e.rule?.id), ["R1"]);
+	assert.equal(w.rule("R1").ended, undefined);
+	w.now += 1000;
+	assert.equal((await w.press("wA", { op: "press", id: "W1", act: "choose", option: 1 }, "phone")).status, 200);
+	w.now += week - 1; review(); assert.ok(!w.cards().some((e) => e.state === "open"));
+	w.now++; review(); const next = w.cards().find((e) => e.state === "open")!;
+	await w.press("wA", { op: "press", id: next.id, act: "choose", option: 0 }, "gui");
+	assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+test("review can set a date; an unanswered reminder never repeats or ends a rule", async () => {
+	w.openTower(); await banned([WORK]); w.now += week; review();
+	assert.equal(w.cards()[0]!.card?.options?.length, 3);
+	await w.press("wA", { op: "press", id: "W1", act: "choose", option: 2 }, "phone");
+	assert.equal(w.rule("R1").end.at, w.now + week);
+	w.now += 2 * week; review(); assert.equal(w.rule("R2").ended, undefined);
+	assert.equal(w.cards().filter((e) => e.rule?.id === "R2").length, 1);
 });
 
 test("R4-F002: a card he left for a day, for 8 days, or in a tower that closed is closed, and a new one is put to him", async () => {
