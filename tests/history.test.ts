@@ -264,7 +264,7 @@ test("a page, its todo list and the index wait for few reads one after another: 
 	try {
 		const r = reader(path), [, index] = await count(() => r.ready), [page, some] = await count(() => r.page()), [todos, few] = await count(() => r.todos());
 		assert.deepEqual([page.items.length, todos?.length], [150, 30]);
-		assert.ok(index <= 3 && some <= 8 && few <= 5, `waits: index ${index}, page ${some}, todos ${few}`);
+		assert.ok(index <= 2 && some <= 8 && few <= 5, `waits: index ${index}, page ${some}, todos ${few}`);
 	} finally { way.read = read; }
 });
 

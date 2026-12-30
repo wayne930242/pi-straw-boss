@@ -17,7 +17,7 @@ import { historyScan, type TodoHint, todoHint } from "./todo/history.ts";
 // All index work and every read run one at a time, in order (`serial`): the first index ends before any append starts, and a page or
 // entry is never read while the index is being rebuilt under it.
 
-const CHUNK = 8 << 20, /** Entries read at once, and about how many bytes of them. */ ATONCE = 64, HELD = 16 << 20, HEAD = 512, TAIL = 400, BIG = 16_384;
+const CHUNK = 8 << 20, /** Entries read at once, and about how many bytes of them. */ ATONCE = 64, HELD = 4 << 20, HEAD = 512, TAIL = 400, BIG = 16_384;
 export const PAGE = 150;
 const HIDDEN = new Set(["session", "custom", "label", "usage", "context_edit"]);
 

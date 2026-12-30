@@ -16,16 +16,19 @@ export function todoHint(type: string | undefined, role: string | undefined, hea
 
 /** One cached ledger per open file, never per entry. The history index gives us only the active path;
  * on an append, read new ledger lines only. Index entries are new objects on reindex, even for reused ids. */
-export function historyScan<E extends { todo?: TodoHint }>() {
+export function historyScan<E extends { todo?: TodoHint; len: number }>() {
 	let leaf: E | undefined, length = 0, state: LedgerState | undefined;
 	let legacy: { kind: "entry" | "result"; tasks: Todo[] } | undefined;
 	return async (path: readonly number[], entries: readonly E[], read: (e: E) => Promise<Json | undefined>): Promise<Todo[] | null> => {
 		const grew = length > 0 && path.length >= length && entries[path[length - 1]!] === leaf;
 		const tail = new LedgerTail(), fallback: E[] = [], had = new Map<E, Json | undefined>(), first = grew ? length : 0;
-		/** Reads this ledger entry with older ones that may be wanted too: one after the other each would wait for a turn of a busy server. */
+		/** Reads this ledger entry with older ones that may be wanted too: one after the other each would wait for a turn of a busy server. Stops adding at 4 MB, for one entry can be tens of MB. */
 		const ahead = async (i: number) => {
 			const some: E[] = [];
-			for (let k = i, n = had.size ? 16 : 4; k >= first && some.length < n; k--) if (entries[path[k]!]!.todo === "ledger") some.push(entries[path[k]!]!);
+			for (let k = i, n = had.size ? 16 : 4, bytes = 0; k >= first && some.length < n && bytes < 4 << 20; k--) {
+				const e = entries[path[k]!]!;
+				if (e.todo === "ledger") (some.push(e), (bytes += e.len));
+			}
 			(await Promise.all(some.map(read))).forEach((d, k) => had.set(some[k]!, d));
 		};
 		for (let i = path.length - 1; i >= first; i--) {
