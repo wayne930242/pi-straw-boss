@@ -51,25 +51,25 @@ export function seenOf(net: Net, d: { lookup(key: string): Pick<Found, "pane"> |
 	return out;
 }
 
-/** The rows of a pane read for a load error: pi shows it above the whole conversation. */
+/** The rows of a pane read for a load error: pi shows it above the whole conversation. In full screen a pane keeps no older rows, so there it is found only while the conversation is shorter than the screen. */
 const PANE_ROWS = 5_000;
 /** At most this much of it goes into the pass. */
 const ERROR_CUT = 160;
 /**
  * The extension load error in a pane's text, as pi shows it after a reload: the heading `[Extension issues]`, then per extension its path (indented by 2) and what went wrong, wrapped at the pane's width without an
- * indent. sb's own error first, for sb is what did not come back. Only that error is taken: the heading must start its row, while pi indents the conversation, and the block ends at the first blank row.
+ * indent. Only sb's own error is taken, for sb is what did not come back. The heading must start its row, while pi indents the conversation, the first one counts, and the block ends at the first blank row.
  */
 export function loadErrorIn(text: string): string | undefined {
-	const rows = text.split("\n").map((r) => r.trimEnd()), from = rows.lastIndexOf("[Extension issues]");
+	const rows = text.split("\n").map((r) => r.trimEnd()), from = rows.indexOf("[Extension issues]");
 	if (from < 0) return undefined;
 	const end = rows.indexOf("", from), entries: string[][] = [];
 	for (const row of rows.slice(from + 1, end < 0 ? undefined : end)) (/^ {2}\S/.test(row) ? entries.push([row]) : entries.at(-1)?.push(row));
 	const errors = entries.flatMap(([path = "", ...said]) => {
 		// A wrapped row lost the space it was broken at; a path broken inside a word gains one, which is good enough to read.
 		const [error] = /(?:Failed to load extension|Extension does not export a valid factory function): .*/.exec(said.map((r) => r.trim()).join(" ")) ?? [];
-		return error ? [{ own: path.includes("straw-boss"), error: error.replace(/ Require stack:.*/, "") }] : [];
+		return error && path.includes("straw-boss") ? [error.replace(/ Require stack:.*/, "")] : [];
 	});
-	return (errors.find((e) => e.own) ?? errors[0])?.error.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, ERROR_CUT);
+	return errors[0]?.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, ERROR_CUT);
 }
 
 /** `/reload` and Enter into the pane: the two Herdr calls, each with its timeout. */

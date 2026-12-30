@@ -240,10 +240,11 @@ test("loadErrorIn: the failed extension as pi shows it after a reload, joined ov
 	const own = ["  npm:pi-straw-boss@0.208.0 src/index.ts", "    Failed to load extension: Cannot find module '../gone.ts'", "Require stack:", "- /Users/x/private/index.ts"], other = ["  ~/.pi/agent/extensions/other.ts", "    Failed to load extension: Unexpected token"];
 	assert.equal(loadErrorIn(pane(issues(own))), "Failed to load extension: Cannot find module '../gone.ts'");
 	assert.equal(loadErrorIn(pane(issues(own), 34)), "Failed to load extension: Cannot find module '../gone.ts'", "wrapped");
-	assert.equal(loadErrorIn(pane(issues([...other, ...own]))), "Failed to load extension: Cannot find module '../gone.ts'", "sb's own first");
-	assert.equal(loadErrorIn(pane(issues(other))), "Failed to load extension: Unexpected token");
-	assert.equal(loadErrorIn(pane(issues(["  ~/x.ts", "    Extension does not export a valid factory function: ~/x.ts"]))), "Extension does not export a valid factory function: ~/x.ts");
-	assert.equal(loadErrorIn(pane(issues(["  ~/x.ts", `    Failed to load extension: ${"y".repeat(400)}`])))!.length, 160);
+	assert.equal(loadErrorIn(pane(issues([...other, ...own]))), "Failed to load extension: Cannot find module '../gone.ts'", "sb's own among others");
+	assert.equal(loadErrorIn(pane(issues(other))), undefined, "another extension's error is not why sb did not come back");
+	assert.equal(loadErrorIn(`${pane(issues(own))}\n${issues(["  npm:pi-straw-boss", "    Failed to load extension: words of the chat"])}`), "Failed to load extension: Cannot find module '../gone.ts'", "a later quote at the row's start");
+	assert.equal(loadErrorIn(pane(issues(["  ~/straw-boss.ts", "    Extension does not export a valid factory function: ~/x.ts"]))), "Extension does not export a valid factory function: ~/x.ts");
+	assert.equal(loadErrorIn(pane(issues(["  ~/straw-boss.ts", `    Failed to load extension: ${"y".repeat(400)}`])))!.length, 160);
 	assert.equal(loadErrorIn(pane(issues(["  /name conflicts with a built-in command"]))), undefined, "an issue that is no load error");
 	assert.equal(loadErrorIn(pane("hello")), undefined, "the words alone, in the transcript");
 	assert.equal(loadErrorIn(` [Extension issues]\n  a\n    Failed to load extension: quoted`), undefined, "a quote in the transcript, which pi indents");
