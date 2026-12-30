@@ -220,6 +220,16 @@ test("a reply offered to a main that does not take it (an older build, a main th
 	assert.equal(b.store.readInbox(item.id), undefined, "any other taker (an ally run's) removes it");
 });
 
+test('a tower message survives both sides of the relay beyond 4000 characters', async () => {
+	const { a, b } = await pair({ served: false });
+	await until(() => capsOf(a, bob.id).length > 0, 3000, 'caps');
+	const text = 'x'.repeat(3999) + '🚀 end';
+	assert.ok((await sendTo(a, text)).ok);
+	await until(() => b.store.inboxIds().length === 1, 5000, 'message');
+	assert.ok(b.store.readThread(alice.id)[0]?.text === text);
+	assert.ok(a.store.readThread(bob.id)[0]?.text === text);
+});
+
 test("the thread store keeps both directions per device, mode 600, the last 20 messages, none older than 7 days", async () => {
 	const { a, b } = await pair({ served: false });
 	await until(() => capsOf(a, bob.id).length > 0, 3000, "caps");
