@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { bindOp } from "@weihung1017/work-store/rules";
@@ -16,6 +16,10 @@ async function rig(t: TestContext, uncertain = false) {
 	const w = new World(), { sb, wt } = repos(), store = storeOf(sb), key = poolKey(sb).key;
 	t.after(() => w.stopAll());
 	store.init({ root: sb }); store.setBinding({ source: "linear", targets: ["APP"] });
+	// A slip leaves only from a checkout whose apps.json names its app (sliphome.ts).
+	mkdirSync(join(sb, ".straw-boss"), { recursive: true });
+	writeFileSync(join(sb, ".straw-boss", "apps.json"), JSON.stringify({ apps: [{ name: "parser", path: ".", tests: { fast: ["bun test"] }, integration: { base: "main", skill: "release", stages: ["merge"], accept: [], targets: {} } }] }));
+	w.herdr.workspace("wA").worktree = { checkout_path: sb };
 	await w.tower("tower-wA", "wA:t9", "wA:p9").start();
 	const a = w.agent({ id: "poster", pane: "wA:p1", tab: "wA:t1", deps: { now: () => now } });
 	a.cwd = wt; a.file = join(w.stateDir, `date_${a.id}.jsonl`);

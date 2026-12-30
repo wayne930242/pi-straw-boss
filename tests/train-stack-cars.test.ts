@@ -54,17 +54,17 @@ test("after a restart with both open each received car is held on its own train;
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "in_progress")]);
 	board(w, CODE, [row(SHA_B, "T-16")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "full-check", "in_progress")]);
 	const rule = (u: Unconfirmed, code: string) => trainRestartRule(w.deps as never, u, code, w.book.trainOf("acme", code));
-	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train" });
-	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train", known: true });
+	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train", known: true });
 	// N lands: its own car lands, N+1's car stays on its open train.
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "completed", { outcome: "passed" }), step(3, "land", "completed", { outcome: "passed" })]);
 	assert.equal(rule(life(SHA_A, "T-15", N), N), "landed");
-	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_B, "T-16", CODE), CODE), { wait: "car on open train", known: true });
 	// N+1 lands while N has not: N's car is not landed by it, though N+1's head holds its commits.
 	board(w, N, [row(SHA_A, "T-15")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "merge", "in_progress")]);
 	board(w, CODE, [row(SHA_B, "T-16")], [step(1, "assemble", "completed", { outcome: "passed" }), step(2, "land", "completed", { outcome: "passed" })]);
 	assert.equal(rule(life(SHA_B, "T-16", CODE), CODE), "landed");
-	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train" });
+	assert.deepEqual(rule(life(SHA_A, "T-15", N), N), { wait: "car on open train", known: true });
 });
 
 test("a car cannot join N+1 after its stacked assemble ran: the refusal is today's `already assembled`", async () => {
