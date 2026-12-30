@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { handoffText } from '../train/handoff.ts';
 import { type RestartRule, trainRestartRule } from "./carrestartrule.ts";
 import type { TodoLife } from "./cartodos.ts";
-import { inPlace, type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
+import { flying, type Slip, slipOf, slipsOf, todoPlace, type Where, whereIs, whereOf } from "./carplace.ts";
 import { carsDir, readYard, trainboardDir, yardPath } from "../train/board.ts";
 import { compareCars, receiptAdvice } from './carclash.ts';
 import type { Candidate, Clash } from '../train/clash.ts';
@@ -66,15 +66,17 @@ export interface SetRequest { secret: unknown; state: CarState; car: CarRef; fie
 /** `notice` is the line the coordinator is sent for the state: the integrator's wait for a `returned` notice hands it to the tower when this server's book is gone before it was delivered (#13). */
 export interface SetResult { clash?: Clash; retained?: CarFile["retained"]; /** A retake: the tier the car rides at, and the train it came back from. */ bumped?: { tier: NonNullable<CarFile["effectiveTier"]>; train: string }; state: CarState; at: string; file: string; coordinator: string; notice?: string; /** Set on a `received` the server could not check against the base (the remote of the checkout was not read): why. */ unchecked?: string; /** Set on a `received` that joined the car to an open train (carjoin.ts): which, and whether the train was told. */ joined?: string }
 /** Who was told of a held car (carrehydrate.ts). */
-export type HeldTold = "heldSender" | "heldIntegrator" | "heldDoubt";
+export type HeldTold = "heldSender" | "heldIntegrator";
 interface Held extends ReceiptLife { notice?: NoticeRecord; /** The slip block it was received from: what a restart checks again before it takes the car back (carrehydrate.ts). */ slip?: string }
-/** The slip of a car sb itself returned at a start, as a forward that came in now: its own words, and the file of the ride that goes on. */
-interface SbReturned extends Pick<ForwardRecord, "from" | "at" | "blocks"> { slip: SlipFacts; text: string; file: CarFile }
+/** The slip of a car sb itself returned at a start, as a forward that came in now, or of one it holds for its integrator's word (`held`, as he holds it): its own words, and the file of the ride that goes on. */
+interface SbReturned extends Pick<ForwardRecord, "from" | "at" | "blocks"> { slip: SlipFacts; text: string; file: CarFile; held?: Held }
 /** The check at `received` run before the queue (`precheck`): for which car, and why it was not checked when it could not be. */
 interface Checked { clash?: Clash; head: string; app: string; unchecked?: string }
 
-/** Why sb does not say which of two heads of a ticket rides. */
-const doubtWord = (file: CarFile, slip: Slip) => `sb cannot tell whether a later slip of ticket ${file.car.tickets.find((t) => slip.tickets.includes(t)) ?? file.car.tickets[0]} took its place (branch ${slip.branch}, head ${slip.head.slice(0, 12)})`;
+/** The slip of a car a start holds, by what is kept of its sender's todo. */
+const slipHeld = ({ project, key, file, told }: Unconfirmed) => slipOf({ project, key, file, ...(told ? { notice: told } : {}) });
+/** Why sb does not say which of two heads rides: both, and when each was first sent. */
+const doubtWord = (mine: Slip, other: Slip) => `sb cannot tell whether both heads ride: ${mine.head} (branch ${mine.branch}) was first sent at ${iso(mine.at)}, ${other.head} (branch ${other.branch}) was first sent at ${iso(other.at)}`;
 const noticeName = (name: string) => name.replace(/\.json$/, ".notice.json");
 /** What follows a car file's name in the key of an earlier life (`<name>#<n>`); no file name holds it. */
 const PAST = "#";
@@ -163,6 +165,7 @@ export class CarBook {
 		if (this.unread === undefined) return true;
 		void this.restore(1);
 		if (this.unread !== undefined) return false;
+		this.dirty(); // nothing was saved until now, whatever became of the copy
 		queueMicrotask(() => { this.d.onChange?.(); for (const fn of this.listeners) fn(); });
 		return true;
 	}
@@ -191,6 +194,7 @@ export class CarBook {
 		let loaded: Loaded, got: ReturnType<typeof restoredOf>;
 		try { loaded = store.load(tries); } catch (error) { return later(`it cannot be read (${(error as Error).message})`); }
 		if (loaded.unread !== undefined) return later(loaded.unread);
+		const late = this.unread !== undefined;
 		this.unread = this.lostCopy = undefined;
 		if (loaded.refused !== undefined) return refuse(loaded.refused);
 		if (loaded.book === undefined) { this.kept = { kind: "none" }; return Promise.resolve(); }
@@ -204,7 +208,7 @@ export class CarBook {
 			this.unconfirmed.set(`${life.project}\0${life.key}`, life);
 			if (life.endedAt) this.logRestart(life, "skipped", "car already ended");
 		}
-		for (const u of this.unclaimed()) if (!u.told?.todo?.done.left) this.note(u, "left", "start");
+		for (const u of this.unclaimed()) if (!u.told?.todo?.done.left) this.note(u, "left", "start", late ? this.since - 1 : undefined); // what came since the start came after it
 		this.held = got.held;
 		this.kept = { kind: "restored" };
 		// One line, and nothing sent: the sessions the resend list names read it themselves (`restartFor`), and the tower's brief counts it (`restartHint`).
@@ -357,8 +361,10 @@ export class CarBook {
 	}
 	/** The owner lookup's read (docs/specs/2026-12-09-owner-lookup.md §1): the forwards, each life with whether its train holds its head (a car riding it), and the history a start took back. No copy: read only. */
 	ownerRead() { return { forwards: this.forwards, unconfirmed: [...this.unconfirmed.values()], lives: [...this.cars].flatMap(([project, held]) => [...held.values()].map(({ file }) => ({ project, file, riding: ((r) => r !== undefined && Boolean(this.trainOf(project, String(r.train))?.heads.includes(file.car.head)))(file.states.find((s) => s.state === "received")) }))) }; }
+	/** For who removes what this book does not name: a book that is not read yet proves no absence. */
+	private readOnly(): void { if (this.unread !== undefined) throw new Error(`the saved car book cannot be read: ${this.unread}`); }
 	/** Sessions whose wrap records are needed by a queued car or unconfirmed restart history. */
-	carHolders() { return new Set([...this.unconfirmed.values(), ...[...this.cars.values()].flatMap(lives => [...lives.values()].filter(h => !endOf(h.file)))].flatMap(receiptSessions)); }
+	carHolders() { this.readOnly(); return new Set([...this.unconfirmed.values(), ...[...this.cars.values()].flatMap(lives => [...lives.values()].filter(h => !endOf(h.file)))].flatMap(receiptSessions)); }
 	// ---- the registration: defense in depth
 
 	register(req: Parameters<CarRegistration["register"]>[0]) { return this.registration.register(req); }
@@ -409,7 +415,7 @@ export class CarBook {
 			this.noHeir.set(asked, now);
 			await this.inherit(project, setter.session);
 		}
-		again = new Map((await this.returnedBySb(project, setter.session)).map((life) => [life.file, riding(life, setter.session, []).inherited]));
+		again = new Map((await this.answerable(project, setter.session)).map((life) => [life.file, riding(life, setter.session, []).inherited]));
 		const mine = (h: Held) => again.has(h.file) || holderOf(h) === setter.session || h.file.states.some((s) => s.by.session === setter.session) || this.forwardOf(h.file.car.head, setter.session, project) !== undefined;
 		return [...newestFiles([...(this.cars.get(project)?.values() ?? [])].filter(mine)).map(view), ...this.unconfirmedFor(project, (u) => u.file.states[0]?.by.session === setter.session || endOf(u.delivery?.file ?? u.file)?.by.session === setter.session, again)];
 	}
@@ -429,6 +435,7 @@ export class CarBook {
 	}
 	/** The car files this book names, as `<project>/<file name>`: the daily sweep removes none of them. */
 	carNames(): string[] {
+		this.readOnly();
 		return [...[...this.cars].flatMap(([project, held]) => [...held.keys()].map((key) => `${project}/${key.split(PAST)[0]}`)), ...[...this.unconfirmed.values()].map((u) => `${u.project}/${carFileName(u.file.app, u.file.car.head)}`)];
 	}
 	/** Every state whose notice is not yet told, oldest first, for the sender. */
@@ -500,7 +507,7 @@ export class CarBook {
 		const head = String(req.car.head);
 		let found: { setter: Setter; look: Look } | undefined;
 		try { found = await this.registration.who(req.secret); } catch { return undefined; }
-		const project = req.car.project, sent = this.forwardOf(head, found.setter.session, project, req.car.app) ?? (isName(project) ? await this.sbReturned(project, head, req.car.app, found.setter.session).catch(() => undefined) : undefined);
+		const project = req.car.project, sent = this.forwardOf(head, found.setter.session, project, req.car.app) ?? (isName(project) ? await this.savedSlip(project, head, req.car.app, found.setter.session, "received").catch(() => undefined) : undefined);
 		if (found.setter.role !== "main" || !isName(project) || !sent || sent.slip.over) return undefined;
 		const name = carFileName(sent.slip.app, head);
 		if (!this.startsLife(project, name, sent.at)) return undefined;
@@ -541,7 +548,7 @@ export class CarBook {
 		let rebook: StateEntry | undefined, weight: ReceiptWeight = {}, file: CarFile | undefined, name: string, held: Held | undefined, label: string, before: Held | undefined, unchecked: string | undefined, slipText: string | undefined, source: string | undefined, joins: Joined | undefined, again: SbReturned | undefined;
 		if (setter.role === "main") {
 			// The integrator's: the slip arrived as a tower's forward to this session; the car is what that slip says, and the session that sent it to the tower is the coordinator. Nothing of the car comes from the caller.
-			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project, car.app) ?? (state === "received" ? (again = await this.sbReturned(project, head, car.app, setter.session)) : undefined);
+			const sent = this.receivedSlip(project, head, car.app, setter.session) ?? this.forwardOf(head, setter.session, project, car.app) ?? (state === "received" || state === "returned" ? (again = await this.savedSlip(project, head, car.app, setter.session, state)) : undefined);
 			const over = sent ? undefined : this.endedHere(project, head, car.app, setter.session);
 			if (over) throw refusal(over);
 			if (!sent) throw refusal(`sb: no forward by a tower carries head ${head.slice(0, 12)} to this session: a car slip reaches the integrator only as a forward from sb or the tower (the code stamps fwd-from).${restartWord(this.kept, this.since, this.d.now())}`);
@@ -549,7 +556,7 @@ export class CarBook {
 			if (slip.over) throw refusal(slip.over);
 			if (state === "received" && slip.problems?.length) throw refusal(slip.problems.join("; "));
 			name = carFileName(slip.app, head);
-			held = this.cars.get(project)?.get(name);
+			held = this.cars.get(project)?.get(name) ?? (state === "returned" ? again?.held : undefined);
 			file = held?.file;
 			if (file && file.car.head !== head) throw refusal("sb: another car has the same short head");
 			label = slip.tickets[0] ?? name;
@@ -594,7 +601,7 @@ export class CarBook {
 					if (checked.length) throw refusal(checked.join("; "));
 				}
 				// sb's own return changes nothing of the ride: a retake keeps the tier and the train it came back from.
-				weight = again?.file.effectiveTier ? weightOf(again.file) : await receiptWeight(this.d, [...(this.cars.get(project)?.values() ?? []), ...(await this.returnedBySb(project, setter.session))], project, setter.session, slip, look.cwd, checkout);
+				weight = again?.file.effectiveTier ? weightOf(again.file) : await receiptWeight(this.d, [...(this.cars.get(project)?.values() ?? []), ...(await this.answerable(project, setter.session))], project, setter.session, slip, look.cwd, checkout);
 			}
 			if (state === "received" && !file) unchecked = checked && checked.head === head && checked.app === slip.app ? checked.unchecked : (await this.landing.unlanded(project, slip.app, head, label, look)).unchecked;
 			// After the last await: the integrator's receipt for a train it opened that is still forming joins the car to it (carjoin.ts); one past forming refuses.
@@ -697,34 +704,34 @@ export class CarBook {
 	lapsed(): Unconfirmed[] { const now = this.d.now(); return now - this.since < SETTLE_MS ? [] : this.unclaimed().filter(({ told }) => ((done) => !done?.unclaimed && now - Date.parse(done?.left?.at ?? iso(this.since)) >= RESTART_KEEP_MS)(told?.todo?.done)); }
 	/** A tower has it; kept with the car, for the starts to come. */
 	noteLapsed(u: Unconfirmed, how: string): void { this.note(u, "unclaimed", how); this.dirty(); }
-	private note(u: Unconfirmed, step: "left" | "unclaimed" | HeldTold, how: string): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(this.d.now()), how }; }
+	private note(u: Unconfirmed, step: "left" | "unclaimed" | HeldTold, how: string, at = this.d.now()): void { ((u.told ??= { v: 1, states: {} }).todo ??= { done: {} }).done[step] = { at: iso(at), how }; }
 	private logRestart(u: Unconfirmed, outcome: "skipped" | "held", why: string): void {
 		this.d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome, why });
 	}
-	/**
-	 * A slip of the same work that came after `since` with another head: `same` when it took this car's place (a later head of its branch), else nobody can tell, since one ticket may ride on two branches. Two heads of one ticket that rode
-	 * together before are no later slip of each other.
-	 */
-	private laterSlip({ project, app, car }: CarFile, mine: Slip, since: number): { slip: Slip; same: boolean } | undefined {
-		const later = this.slips().filter((s) => s.app === app && (!s.project || s.project === project) && s.head !== car.head && s.at > since && (s.branch === car.branch || s.tickets.some((t) => car.tickets.includes(t))));
-		const same = later.findLast((s) => inPlace(s, mine)), slip = same ?? later.at(-1);
-		return slip && { slip, same: same !== undefined };
+	/** Another live head of the car's branch or ticket that was first sent after `since`: whether both ride, only a person can say. Heads that rode together before are none, also when one was sent again. */
+	private otherHead({ project, app, car }: CarFile, since: number, slips: readonly Slip[]): Slip | undefined {
+		const first = (s: Slip) => { const u = this.unconfirmed.get(`${project}\0${carFileName(app, s.head)}`); return u && !endOf(u.file) ? Math.min(s.at, slipHeld(u).at) : s.at; };
+		return slips.filter((s) => flying(s) && s.app === app && (!s.project || s.project === project) && s.head !== car.head && (s.branch === car.branch || s.tickets.some((t) => car.tickets.includes(t))) && first(s) > since).at(-1);
 	}
-	/** A board, or a later slip of the same work, can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
+	/** When a start first left a car. */
+	private leftAt(u: Unconfirmed): number { return Date.parse(u.told?.todo?.done.left?.at ?? iso(this.since)); }
+	/** The other head for which a held car waits for its integrator's word; none while its train rules, or without a slip he could answer. */
+	private doubt(u: Unconfirmed, slips: readonly Slip[] = this.slips()): Slip | undefined {
+		return u.slip && slipFacts(u.slip) ? this.otherHead(u.file, this.leftAt(u), slips) : undefined;
+	}
+	/** A board, or another live head of the same work, can rule out a take-back, never authorize one. No backfill for a head on the landed train's final board. */
 	restartRule(u: Unconfirmed): "skip" | Exclude<RestartRule, "landed"> {
 		const code = String(u.file.states[0]!.train), { project } = u;
 		const key = `${project}\0${u.key}`;
 		if (this.unconfirmed.get(key) !== u || this.passed.has(u)) return "skip" as const;
-		const rule = trainRestartRule(this.d, u, code, this.trainOf(project, code));
-		const done = u.told?.todo?.done, leftAt = Date.parse(done?.left?.at ?? iso(this.since));
-		if (rule !== "landed") {
-			const later = rule ? undefined : this.laterSlip(u.file, slipOf({ project, key: u.key, file: u.file, ...(u.told ? { notice: u.told } : {}) }), leftAt);
-			if (!later) return rule;
-			const { slip, same } = later, at = `head ${slip.head.slice(0, 12)}`;
-			return same ? { why: `a later slip of its branch ${slip.branch} took its place (${at})`, replaced: true } : { wait: doubtWord(u.file, slip), doubt: true };
-		}
+		const train = this.trainOf(project, code), rule = trainRestartRule(this.d, u, code, train);
+		if (rule && rule !== "landed") return rule;
+		// A train this server knows sets its car's landing itself, which git proves, once the car is back.
+		if (!rule) { const other = this.doubt(u); return other && { wait: doubtWord(slipHeld(u), other), doubt: true }; }
+		if (train?.heads.includes(u.file.car.head)) return undefined;
+		const done = u.told?.todo?.done;
 		// Held by this start, or left by an earlier one, and no tower knows of it yet: the landing was told to nobody.
-		if (!done?.unclaimed && (this.heldWhy.has(u) || leftAt < this.since || done?.heldSender || done?.heldIntegrator)) {
+		if (!done?.unclaimed && (this.heldWhy.has(u) || this.leftAt(u) < this.since || done?.heldSender || done?.heldIntegrator)) {
 			this.passed.add(u);
 			this.hold(u, `train ${code} landed with this head while the sb server held the car, so nobody was told of the landing`);
 			return "skip" as const;
@@ -739,9 +746,9 @@ export class CarBook {
 		if (!this.heldWhy.has(u)) this.logRestart(u, "held", why.slice(0, 120));
 		this.heldWhy.set(u, itself ? `${why}; no slip is needed, sb takes it back itself` : why);
 	}
-	/** Whether a held car's sender (`heldSender`) or integrator (`heldIntegrator`) was told of it, and he that a later slip of its ticket is there (`heldDoubt`); kept with the car, so a later start does not tell them again. */
-	heldTold(u: Unconfirmed, who: HeldTold): boolean { return u.told?.todo?.done[who] !== undefined; }
-	noteHeld(u: Unconfirmed, who: HeldTold, session: string): void { this.note(u, who, session); this.dirty(); }
+	/** When a held car's sender (`heldSender`) or integrator (`heldIntegrator`) was last told of it, and `<session> <advice>`; kept with the car, so a later start does not tell them again. */
+	heldTold(u: Unconfirmed, who: HeldTold): { at: string; how: string } | undefined { return u.told?.todo?.done[who]; }
+	noteHeld(u: Unconfirmed, who: HeldTold, how: string): void { this.note(u, who, how); this.dirty(); }
 	/** A car a start took back made this book's life again (carrehydrate.ts): with the forward of its slip when it rides on, and the sender looks at once. False when the car is held no longer (the integrator set it again meanwhile). */
 	adopt(u: Unconfirmed, life: Held, forward?: ForwardRecord): boolean {
 		const rule = this.restartRule(u);
@@ -785,7 +792,7 @@ export class CarBook {
 		this.cars.set(project, forProject);
 		// The car is this book's again: the history a start took back of it is replaced (F001).
 		for (const [key, u] of this.unconfirmed) if (!u.delivery && u.project === project && u.file.app === next.app && u.file.car.head === next.car.head) { sameCargo(stored, u, this.d.now()); this.unconfirmed.delete(key); }
-		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator", "heldDoubt"] as const) delete stored.notice.todo.done[step];
+		if (stored.notice?.todo) for (const step of ["left", "unclaimed", "heldSender", "heldIntegrator"] as const) delete stored.notice.todo.done[step];
 		this.writeCar(project, name, stored);
 		this.dirty();
 		this.d.log?.("cars-set", { project, state: next.states.at(-1)!.state, car: label.slice(0, 40) });
@@ -807,28 +814,34 @@ export class CarBook {
 		const { board, ending } = namedTrain(this.d.stateDir, file.project, train);
 		return board.ok || board.reason !== "cannot read: ENOENT" || Boolean(ending.end ?? ending.problem);
 	}
-	/** The cars sb itself returned at a start whose slip this session may answer again: it received them, or took over from who did. Never a car an integrator or a train ended. */
-	private async returnedBySb(project: string, session: string): Promise<{ project: string; key: string; file: CarFile; slip: string; notice?: NoticeRecord }[]> {
+	/** The cars whose saved slip this session may answer again: sb itself returned them at a start, or holds them for its word (`doubt`), and it received them or took over from who did. Never a car an integrator or a train ended. */
+	private async answerable(project: string, session: string): Promise<{ project: string; key: string; file: CarFile; slip: string; notice?: NoticeRecord }[]> {
 		const own = [...(this.cars.get(project) ?? [])].map(([key, h]) => ({ project, key, ...h }));
 		const old = [...this.unconfirmed.values()].filter((u) => u.project === project && !this.viewOf(project, u.file.app, u.file.car.head)).map((u) => ({ project, key: u.key, file: u.file, slip: u.slip, notice: u.told ?? u.delivery?.notice ?? u.notice }));
-		const all = [...own, ...old].flatMap((x) => (x.file.sbReturned && x.slip && !x.key.includes(PAST) ? [{ project, key: x.key, file: x.file, slip: x.slip, ...(x.notice ? { notice: x.notice } : {}) }] : []));
+		let slips: Slip[] | undefined;
+		const waits = new Set(this.heldCars().filter((u) => this.doubt(u, (slips ??= this.slips()))).map((u) => u.file));
+		const all = [...own, ...old].flatMap((x) => ((x.file.sbReturned || waits.has(x.file)) && x.slip && !x.key.includes(PAST) ? [{ project, key: x.key, file: x.file, slip: x.slip, ...(x.notice ? { notice: x.notice } : {}) }] : []));
 		const receiver = (x: { file: CarFile }) => x.file.states[0]!.by.session;
 		const heir = await this.heirOf(session, all.flatMap((x) => (receiver(x) === session ? [] : [{ project, receiver: receiver(x) }])));
 		return all.filter((x) => receiver(x) === session || heir(project, receiver(x)));
 	}
-	/** The saved slip of a car sb itself returned at a start, for its integrator to receive again; refused when its sender has sent a later slip in its place. */
-	private async sbReturned(project: string, head: string, app: unknown, session: string): Promise<SbReturned | undefined> {
-		const found = (await this.returnedBySb(project, session)).filter((x) => x.file.car.head === head && (app === undefined || x.file.app === app));
-		if (found.length > 1) throw refusal("sb: several returned cars have that head: give app");
+	/** The saved slip of a car sb itself returned at a start, for its integrator to receive again, refused when its sender has sent a later slip in its place; or of one it holds for his word, received or returned. */
+	private async savedSlip(project: string, head: string, app: unknown, session: string, state: "received" | "returned"): Promise<SbReturned | undefined> {
+		const found = (await this.answerable(project, session)).filter((x) => x.file.car.head === head && (app === undefined || x.file.app === app));
+		if (found.length > 1) throw refusal("sb: several cars have that head: give app");
 		const life = found[0], facts = life && slipFacts(life.slip);
 		if (!life || !facts) return undefined;
 		if (facts.head !== life.file.car.head || facts.app !== life.file.app) return undefined; // another car's slip
-		const { file, slip: text, notice } = life, mine = slipOf(life), slips = [mine, ...this.slips().filter((s) => s.life?.file !== file)], now = whereOf(mine, slips);
-		if (now?.slip !== mine) throw refusal(`sb: car ${file.car.tickets[0]} came back when the sb server restarted, and a later slip took its place${now ? ` (${now.slip.app}, head ${now.slip.head})` : ""}: receive that one`);
-		const doubt = this.laterSlip(file, mine, Date.parse(endOf(file)!.at));
-		if (doubt) throw refusal(`sb: car ${file.car.tickets[0]} came back when the sb server restarted, and ${doubtWord(file, doubt.slip)}: its sender sends its slip again if both ride`);
+		const { file, slip: text, notice } = life, mine = slipOf(life), end = endOf(file);
+		if (end) {
+			if (state !== "received") return undefined;
+			const slips = this.slips().filter((s) => s.life?.file !== file), now = whereOf(mine, [mine, ...slips]), back = `sb: car ${file.car.tickets[0]} came back when the sb server restarted, and`;
+			if (now?.slip !== mine) throw refusal(`${back} a later slip took its place${now ? ` (${now.slip.app}, head ${now.slip.head})` : ""}: receive that one`);
+			const other = this.otherHead(file, Date.parse(end.at), slips);
+			if (other) throw refusal(`${back} ${doubtWord(mine, other)}: its sender sends its slip again if both ride`);
+		}
 		const todo = notice?.todo?.uid ?? file.todo;
-		return { file, text, from: file.coordinator, at: Math.max(this.d.now(), Date.parse(endOf(file)!.at) + 1), blocks: { [blockKey(file.app, head)]: text }, slip: { ...facts, coordinator: file.coordinator, ...(todo ? { todo } : {}), ...(file.then ? { then: file.then } : {}) } };
+		return { file, text, from: file.coordinator, at: end ? Math.max(this.d.now(), Date.parse(end.at) + 1) : mine.at, blocks: { [blockKey(file.app, head)]: text }, slip: { ...facts, coordinator: file.coordinator, ...(todo ? { todo } : {}), ...(file.then ? { then: file.then } : {}) }, ...(end ? {} : { held: riding({ ...life, ...(notice ? { told: notice } : {}) }, session, []).life }) };
 	}
 	/** The identity this integrator already received in this project. It grants nothing on another head, app, project, or later life. */
 	private receivedSlip(project: string, head: string, app: unknown, session: string): (Pick<ForwardRecord, "at" | "from" | "blocks"> & { slip: SlipFacts }) | undefined {

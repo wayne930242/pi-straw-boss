@@ -171,7 +171,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 			return facts;
 		},
 		wrapLists: async (facts, caps, now) => { if (net) (await wrapLists(o.stateDir, net, facts, caps, now, o.tellSession), await waitedOut(o.stateDir, net, facts, caps, now, (workspace, text, key) => noticeTower(workspace, text, key, o.run, o.towers()))); },
-		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), poolReady:o.poolReady, pool: metered(o.meter, "capacity-pool", pool.tick),
+		tell: (e, onMain) => tellCap(e, o, o.now(), onMain), poolReady:o.poolReady, /* While the car book cannot be read, a claim whose car rides looks abandoned: no lease ends and no ticket is freed. */ pool: metered(o.meter, "capacity-pool", async (...args) => { if (o.cars?.book.unread === undefined) await pool.tick(...args); }),
 		poolItems: metered(o.meter, "capacity-read", async () => {
 			const round = poolRound(o.stateDir), reading = await round.device();
 			return reading && { ...reading, round };

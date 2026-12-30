@@ -4,8 +4,8 @@ import { openHeads } from "../train/takeback.ts";
 import type { BookDeps, TrainRecord } from "./carcontext.ts";
 import { liveForward, type Unconfirmed } from "./carkeep.ts";
 
-/** `replaced`: a later slip of its branch took its place, which turned nothing down. `doubt`: a later slip of its ticket is there, and only a person can say whether both ride. */
-export type RestartRule = "landed" | { wait: string; doubt?: true } | { why: string; replaced?: true } | undefined;
+/** `doubt`: another live head of its branch or ticket is there, and only a person can say whether both ride. */
+export type RestartRule = "landed" | { wait: string; doubt?: true } | { why: string } | undefined;
 
 /** A train record can prevent a take-back but never authorize one. Neither a missing board nor an end commit proves that a particular head landed. */
 export function trainRestartRule(d: BookDeps, u: Unconfirmed, code: string, train?: TrainRecord): RestartRule {

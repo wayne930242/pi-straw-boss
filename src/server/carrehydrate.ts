@@ -41,11 +41,17 @@ export interface RehydrateDeps {
 	log?(event: string, facts: Record<string, string | number | boolean>): void;
 }
 
-/** A held car, why, and who can be told: `resend` when only its slip sent again brings it back in time; `doubt` when a later slip of its ticket is there. */
-interface HeldCar { u: Unconfirmed; why: string; resend: boolean; doubt?: true; session: string }
+/** What a held car needs: nothing (`itself`), its slip sent again (`resend`), or its integrator's word whether it rides beside another head (`doubt`). */
+const ADVICE = {
+	itself: "No new slip is needed: sb takes it back itself as soon as it can.",
+	resend: "Its train cannot land it before its sender sends the same slip again (call_tower why=shared).",
+	doubt: "Its integrator says so with train_car and this head: received when both ride, returned when the other takes its place. No slip has to be sent again.",
+};
+type Advice = keyof typeof ADVICE;
+interface HeldCar { u: Unconfirmed; why: string; advice: Advice; session: string }
 /** What is on its way to one session of one car: the words of the first try, and when the next one may go. */
-interface Telling { id: string; text: string; next: number }
-const carLine = ({ u, why, resend, doubt }: HeldCar) => `- ${u.project}/${u.file.app} ${u.file.car.tickets[0]} at ${u.file.car.head.slice(0, 12)}: ${why}. ${doubt ? "If both are to ride, its sender sends this slip again (call_tower why=shared); if not, nothing is to be done." : resend ? "Its train cannot land it before its sender sends the same slip again (call_tower why=shared)." : "No new slip is needed: sb takes it back itself as soon as it can."}`;
+interface Telling { advice: Advice; id: string; text: string; next: number }
+const carLine = ({ u, why, advice }: HeldCar) => `- ${u.project}/${u.file.app} ${u.file.car.tickets[0]} at ${u.file.car.head.slice(0, 12)}: ${why}. ${ADVICE[advice]}`;
 const heldText = (car: HeldCar, who: string) => [`sb: the sb server restarted and still holds a car ${who}. It did not come back and nothing is to be reworked:`, carLine(car), "train_car state=restart lists it."].join("\n");
 
 /** Who takes the car back, or why not. A first look does not decide a missing session. */
@@ -62,27 +68,28 @@ async function verdict(d: RehydrateDeps, u: Unconfirmed, live: ReadonlySet<strin
 	return checked.length ? { why: `its slip no longer passes train check: ${checked[0]!.replace(/^sb: /, "")}`, again: true } : { session };
 }
 
-/** Tells the sender of each held car, and its integrator or who took over from him, once each: those who are live now, one message a car. One whose answer is lost or late goes again after a while, with the same id and words (CR-F005). */
+/** Tells the sender of each held car, and its integrator or who took over from him, once each and again when the advice changes: those who are live now, one message a car. One whose answer is lost or late goes again after a while, with the same id and words (CR-F005). */
 async function told(d: RehydrateDeps, late: readonly HeldCar[], live: ReadonlySet<string>, now: number, telling: WeakMap<Unconfirmed, Map<string, Telling>>): Promise<void> {
 	if (!d.tell) return;
-	for (const who of ["heldSender", "heldIntegrator", "heldDoubt"] satisfies HeldTold[]) for (const car of late) {
-		const { u } = car, { coordinator, states } = u.file;
-		if ((who === "heldDoubt" && !car.doubt) || (who === "heldIntegrator" && car.doubt) || d.book.heldTold(u, who)) continue;
+	for (const who of ["heldSender", "heldIntegrator"] satisfies HeldTold[]) for (const car of late) {
+		const { u, advice } = car, { coordinator, states } = u.file, said = d.book.heldTold(u, who);
+		if (said?.how.endsWith(` ${advice}`)) continue;
 		const ids = who === "heldSender" ? [coordinator, ...(live.has(coordinator) ? [] : [await d.successor(coordinator)])] : [car.session, states[0]!.by.session];
 		const session = ids.find((id) => live.has(id));
 		if (!session) continue;
 		const sent = telling.get(u) ?? new Map<string, Telling>(), key = `${who} ${session}`;
 		telling.set(u, sent);
 		let one = sent.get(key);
+		if (one?.advice !== advice) one = undefined;
 		if (one && now < one.next) continue;
 		if (!one) {
 			const text = heldText(car, who === "heldSender" ? "you sent" : "received by you or by the integrator you took over from");
-			// The words are part of the id: a broker refuses an id that comes back with others, as after one more start.
-			one = { id: `${idStem({ project: u.project, file: u.file, entry: states[0]! })}-${who}-${createHash("sha256").update(`${session}\n${text}`).digest("hex").slice(0, 8)}`, text, next: 0 };
+			// The words, and what was said before them, are part of the id: a broker refuses an id that comes back with other words, and a receiver drops one it has.
+			one = { id: `${idStem({ project: u.project, file: u.file, entry: states[0]! })}-${who}-${createHash("sha256").update(`${session}\n${said?.at ?? ""}\n${text}`).digest("hex").slice(0, 8)}`, advice, text, next: 0 };
 			sent.set(key, one);
 		}
 		one.next = now + AWAY_MS;
-		if (await d.tell(session, one.text, one.id)) d.book.noteHeld(u, who, session);
+		if (await d.tell(session, one.text, one.id)) d.book.noteHeld(u, who, `${session} ${advice}`);
 	}
 }
 
@@ -127,7 +134,7 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 				else {
 					missed.delete(u);
 					waiting.delete(u);
-					if (now - (handing.get(u) ?? (handing.set(u, now), now)) >= MISSING_MS) late.push({ u, why: `its integrator ${receiver} handed over to ${session} and is still live, so neither has it yet`, resend: false, session });
+					if (now - (handing.get(u) ?? (handing.set(u, now), now)) >= MISSING_MS) late.push({ u, why: `its integrator ${receiver} handed over to ${session} and is still live, so neither has it yet`, advice: "itself", session });
 					if (!logged.has(u)) {
 						logged.add(u);
 						d.log?.("cars-rehydrated", { project: u.project, car: (u.file.car.tickets[0] ?? u.key).slice(0, 40), outcome: "held", predecessor: receiver, why: "waiting for integrator handover" });
@@ -140,14 +147,14 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			if (rule && "wait" in rule) {
 				const since = waiting.get(u) ?? now;
 				waiting.set(u, since);
-				if (rule.doubt || now - since >= AWAY_MS) late.push({ u, why: rule.wait, resend: true, session, ...(rule.doubt ? { doubt: true as const } : {}) });
+				if (rule.doubt || now - since >= AWAY_MS) late.push({ u, why: rule.wait, advice: rule.doubt ? "doubt" : "resend", session });
 				continue;
 			}
 			waiting.delete(u);
-			const found: { why: string; missing?: true; again?: true; replaced?: true } | { session: string } = rule ?? await verdict(seen, u, live, session);
+			const found: { why: string; missing?: true; again?: true } | { session: string } = rule ?? await verdict(seen, u, live, session);
 			// A session nobody found says nothing about the car, so it never goes back for that: a return tells its author to rework it.
 			if ("why" in found && found.missing) {
-				if (now - (missed.get(u) ?? (missed.set(u, now), now)) >= MISSING_MS) late.push({ u, why: found.why, resend: false, session });
+				if (now - (missed.get(u) ?? (missed.set(u, now), now)) >= MISSING_MS) late.push({ u, why: found.why, advice: "itself", session });
 				continue;
 			}
 			const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
@@ -156,16 +163,16 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 				if (d.book.adopt(u, life, forward)) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "kept" });
 				continue;
 			}
-			const { why, again, replaced } = found;
-			const next = again ? "; once that is right its integrator can receive it again with no new slip, or you send the slip to the tower again" : replaced ? "; that one goes on, and nothing is to be done for this head" : "; to have it ride, send the slip to the tower again (call_tower why=shared)";
+			const { why, again } = found;
+			const next = again ? "; once that is right its integrator can receive it again with no new slip, or you send the slip to the tower again" : "; to have it ride, send the slip to the tower again (call_tower why=shared)";
 			const reason = `the sb server restarted and did not take this car back: ${why}`.slice(0, REASON_CHARS - next.length) + next;
 			let file: CarFile;
 			try { file = addState(u.file, { state: "returned", fields: { reason }, by: receipt.by, at: iso(at) }); } catch { continue; }
-			// The check of the slip is sb's own, and so is a later slip in its place; a car its train dropped went back for the train.
-			if (!rule || replaced) file = { ...file, sbReturned: true };
+			// The check of the slip is sb's own; a car its train dropped went back for the train.
+			if (!rule) file = { ...file, sbReturned: true };
 			if (d.book.adopt(u, { file, notice: u.told ?? { v: 1, states: {} }, ...(u.slip ? { slip: u.slip } : {}) })) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "returned", why: why.slice(0, 120) });
 		}
-		for (const { u, why, resend } of late) d.book.hold(u, why, !resend);
+		for (const { u, why, advice } of late) d.book.hold(u, advice === "doubt" ? `${why}; no slip is needed, its integrator sets it received or returned` : why, advice === "itself");
 		await told(d, late, live, now, telling);
 		return read && d.book.heldCars().length === 0;
 	};

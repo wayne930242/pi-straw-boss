@@ -506,7 +506,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
 		const ruled = ruleReply({ slot, now }, request); if (ruled) return ruled; // the boss's rules (ruleops.ts)
-		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => cars?.book.slips(), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
+		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => (cars?.book.unread === undefined ? cars?.book.slips() : undefined), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
 		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
 		if (tower) return tower;

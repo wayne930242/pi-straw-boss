@@ -360,31 +360,13 @@ test("#199: the call itself refuses such a slip, and says whose app it is", asyn
 	assert.deepEqual([await call("port 5432 until 14:30", away), await call(slip({ car: "nope" }))], [undefined, undefined], "no slip, or nothing to judge it by: the server says");
 });
 
-test("CR-F007: a slip whose head is a commit of the sender's own repository, another one than the project's, is refused at the call and at the door", async () => {
+test("R2-F006: a head the sender's own checkout has and the project's lacks is no reason to refuse: the project may keep the app elsewhere, or the clone be shallow", async () => {
 	const { unsendable } = await import("../src/sliphome.ts");
-	const make = (at: string, origin?: string) => { mkdirSync(at, { recursive: true }); rmSync(join(at, ".git"), { recursive: true, force: true }); git(at, "init", "-q"); writeFileSync(join(at, "a.txt"), at); git(at, "add", "a.txt"); git(at, "commit", "-q", "-m", at); if (origin) git(at, "remote", "add", "origin", origin); return git(at, "rev-parse", "HEAD"); };
-	const net = () => ({ sessions: [{ id: "integ-1", name: "integ acme", herdrLocation: { paneId: "p" } }] as never, ps: [{ pane_id: "p", tab_id: "t", cwd: dir, tokens: { sb_role: "main", sb_duty: "integrator" } }] as never });
-	const call = (head: string, checkout: string) => unsendable(slip({ head, coordinator: "main-1", accept: "none" }), { net: async () => ({ ...net(), all: [{ workspace_id: "w", label: "w", worktree: { checkout_path: checkout } }] }), workspace: "w", stateDir: join(dir, "state") });
-	make(dir, "git@git.example.test:acme/acme.git");
-	const other = join(dir, "elsewhere"), mine = make(other, "https://git.example.test/me/web.git");
-	assert.match(String(await call(mine, other)), /head [0-9a-f]{12} is a commit of this workspace's own repository.*project acme/s);
-	assert.equal(await call(SHA_A, other), undefined, "a commit its repository does not have says nothing");
-	const twin = join(dir, "twin");
-	assert.equal(await call(make(twin, "https://git.example.test/acme/acme"), twin), undefined, "another clone of the project's own repository");
-	const clone = join(dir, "clone");
-	git(dir, "clone", "-q", dir, clone);
-	git(clone, "remote", "remove", "origin");
-	writeFileSync(join(clone, "b.txt"), "b");
-	git(clone, "add", "b.txt");
-	git(clone, "commit", "-q", "-m", "b");
-	assert.equal(await call(git(clone, "rev-parse", "HEAD"), clone), undefined, "it shares the project's history");
-	await started();
-	integrator("integ-1", "wA:p9", true);
-	world.herdr.workspace("wA").worktree = { checkout_path: other };
-	tower().incoming(COORD, { id: "m1", content: { text: callTower(COORD, slip({ head: mine, coordinator: "main-1", accept: "none" })) } } as never);
-	await until(() => logLines("tower-direct").length === 1, "the direct line");
-	assert.match(logLines("tower-direct")[0]!, /outcome=refused/);
-	assert.deepEqual([noted, readQueue(world.slot, "wA")], [[], []]);
+	const make = (at: string) => { mkdirSync(at, { recursive: true }); rmSync(join(at, ".git"), { recursive: true, force: true }); git(at, "init", "-q"); writeFileSync(join(at, "a.txt"), at); git(at, "add", "a.txt"); git(at, "commit", "-q", "-m", at); return git(at, "rev-parse", "HEAD"); };
+	make(dir);
+	const other = join(dir, "elsewhere"), head = make(other);
+	const net = { sessions: [{ id: "integ-1", name: "integ acme", herdrLocation: { paneId: "p" } }] as never, ps: [{ pane_id: "p", tab_id: "t", cwd: dir, tokens: { sb_role: "main", sb_duty: "integrator" } }] as never, all: [{ workspace_id: "w", label: "w", worktree: { checkout_path: other } }] };
+	assert.equal(await unsendable(slip({ head, coordinator: "main-1", accept: "none" }), { net: async () => net, workspace: "w", stateDir: join(dir, "state") }), undefined);
 });
 
 /** A direct call with fakes for the gate's steps. */

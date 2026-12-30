@@ -47,6 +47,9 @@ export function sameCargo(next: { file: CarFile; notice?: NoticeRecord }, u: Unc
 	if (isCode(received)) prior.delete(received);
 	if (prior.size) file.priorTrains = [...prior];
 	else delete file.priorTrains;
+	// The same ride: a head sent again for it is no later one than the heads sent since.
+	const sent = u.file.sent ?? u.file.states[0]?.at;
+	if (sent && file.sent && Date.parse(sent) < Date.parse(file.sent)) file.sent = sent;
 	if (next.notice?.todo) return;
 	if (!file.then && u.file.then) file.then = u.file.then;
 	if (!file.handoff && u.file.handoff) file.handoff = u.file.handoff;
