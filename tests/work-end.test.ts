@@ -4,10 +4,11 @@ import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
 import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
 import { markHandedOver } from "../src/roles.ts";
+import { addRoute } from "../src/server/allyroute.ts";
 import { jobOwner } from "../src/server/jobrun.ts";
 import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { KEEP_MS, leaveWork, takeWork } from "../src/work/store.ts";
+import { adoptWork, endPiece, KEEP_MS, leaveWork, passWork, takeWork } from "../src/work/store.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
 
@@ -245,6 +246,48 @@ test("an ally run and a job end with their own records, as the look reads them",
 	writeJob(w.stateDir, { ...jobs[0]!, state: "done", endedAt: w.now() });
 	await w.minutes(1);
 	assert.deepEqual(ends(), ["done", "lost", undefined, "done", undefined, "lost"]);
+});
+
+test("a worker that went quiet without its final report has not done its work; one that sent it has", async () => {
+	for (const [id, final] of [[A, undefined], [B, 1]] as const) {
+		w.main(id);
+		addRoute(w.slot, "w1", { kind: "opened", to: id, name: "", device: DESK, team: TEAM, label: "", short: DESK.slice(0, 6), at: w.now(), pane: `w1:p${id.slice(-3)}`, worker: { label: "MP-1", path: w.checkout, branch: "b", baseSha: "0" }, ...(final ? { final } : {}) } as never, w.now());
+		w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	}
+	await w.minutes(12);
+	assert.deepEqual([end(A), end(B)], ["lost", "done"]);
+});
+
+test("a session that sb revives after its piece has ended takes its own work up again; one whose piece is open goes on with it", () => {
+	const first = w.take(w.main(A), { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	adoptWork(w.stateDir, A, A, w.now());
+	assert.deepEqual(w.open().map((p) => [p.id, p.parts.length]), [[first.id, 1]]);
+	endPiece(w.stateDir, first.id, "lost", w.now());
+	adoptWork(w.stateDir, A, A, w.now());
+	assert.deepEqual(w.open().map((p) => p.parts.map((x) => x.origin)), [[{ kind: "message", device: DESK, team: TEAM, ref: "m1", parent: first.id }]]);
+});
+
+test("what a team's main hands on before any look saw its own piece is that team's; what the machine's own main hands on says nothing of who takes it", async () => {
+	const [team, own, x, y] = [w.main(A), w.main(B), w.main(sid(3)), w.main(sid(4))];
+	w.openedFor(team, DESK, TEAM);
+	w.openedFor(y, DESK, TEAM);
+	w.take(team, { kind: "hand" });
+	w.take(own, { kind: "hand" });
+	passWork(w.stateDir, { from: team, to: x, now: w.now() });
+	passWork(w.stateDir, { from: own, to: y, now: w.now() });
+	await w.look();
+	assert.deepEqual([x, y, own].map((id) => w.piece(id)!.team), [{ team: TEAM }, { team: TEAM }, { box: true }]);
+});
+
+test("a run did only the messages it settled: one that went quiet with one untouched is lost, and says which it did", async () => {
+	const run = (id: string, over: object) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: ["m1", "m2"], endedAt: new Date(w.now()).toISOString(), outcome: "quit", ...over });
+	const ids = { "0000000000000001": {}, "0000000000000002": { acted: ["m1"] }, "0000000000000003": { acted: ["m1", "m2"] }, "0000000000000004": { outcome: "done", acted: ["m1"], covered: ["m2"] }, "0000000000000005": { outcome: "crashed", acted: ["m1", "m2"] } } as Record<string, object>;
+	for (const [id, over] of Object.entries(ids)) {
+		for (const ref of ["m1", "m2"]) takeWork(w.stateDir, { owner: { kind: "run", id: runOwner("w1", id) }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref } }, now: w.now() });
+		run(id, over);
+	}
+	await w.minutes(1);
+	assert.deepEqual(Object.keys(ids).map((id) => [end(runOwner("w1", id)), w.piece(runOwner("w1", id))!.parts.map((p) => p.done !== undefined)]), [["lost", [false, false]], ["lost", [true, false]], ["done", [true, true]], ["done", [true, true]], ["lost", [false, false]]]);
 });
 
 test("the server's restart does not end a quiet piece at once, and an ended one is kept 7 days", async () => {

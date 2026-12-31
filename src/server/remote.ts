@@ -9,6 +9,7 @@ import type { Item } from "../pool/rule.ts";
 import { readItems, readPools } from "../pool/store.ts";
 import { addEvents, DEVICE, dropEvent, readEvents, shownEvents, trimEvents } from "./remotefiles.ts";
 import { createRemoteLists } from "./remotelists.ts";
+import { isReceipt } from "./linkreceipts.ts";
 import { createSentRecord, idsOf, over, type Sending, type SentRecord, stateOf } from "./sentrecord.ts";
 
 // The unattended machines as an attended computer knows them (docs/specs/2026-12-31-remote-machines.md, sections 1, 4 and 7): their lists of work (remotelists.ts), what was sent there (sentrecord.ts) and what happened lately
@@ -114,6 +115,8 @@ export function createRemote(d: RemoteDeps) {
 			let now = r.kind === "item" ? it && itemNow(it, m.device, was, t) : r.kind === "job" ? jobNow(r.id, was, t) : t && toldOf(t);
 			// It was running, and a word that leaves nothing out and is no older no longer names it: it ended while nobody here listened.
 			if ((!now || now.state === was) && !t && was === "running" && w.whole && w.at >= stateOf(r).at) now = { state: "ended", at: d.now(), told: true };
+			// A list written before the answer came does not take it back.
+			if (now?.told && was === "done" && w.at < stateOf(r).at) continue;
 			// A piece that ended does not go on: only another one can have taken the thing up again.
 			if (!now || now.state === was || (now.state === "running" && now.piece !== undefined && r.states.some((x) => (x.state === "lost" || x.state === "done") && x.piece === now!.piece))) continue;
 			if (now.told && !mayChange(m.device)) continue; // the pool and the job ledger are this computer's own word
@@ -218,7 +221,8 @@ export function createRemote(d: RemoteDeps) {
 		sending: (m) => { if (m.first && sent.find(m.device, m.first)) sent.again(m.device, m.first, m.id); else note({ id: m.id, ...(m.wait ? { wait: m.wait } : {}), kind: "message", title: bodyOf(m.text), team: m.team, device: m.device, at: m.at, ...(m.tab ? { tab: m.tab } : {}), ...(m.quiet ? { quiet: true } : {}) }); },
 		// A message that went again under a second id is refused only with that one.
 		unsent: (id) => { const x = sent.holder(id); if (x && (x.record.also?.at(-1) ?? x.record.id) === id && stateOf(x.record).state === "waiting") try { sent.drop(x.device, id); unhappened(x.device, x.record.at, x.record.title); } catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); } },
-		answered: (id) => { const x = sent.holder(id); if (x && !over(x.record)) try { sent.mark(x.device, id, "done"); } catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); } },
+		// The machine's own line on a run or a worker that ended without an answer is none: what became of the message is in its lists.
+		answered: (id, text) => { const x = sent.holder(id); if (x && !over(x.record) && !isReceipt(text)) try { sent.mark(x.device, id, "done", d.now(), { told: true }); } catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); } },
 		told: (m) => {
 			if (!d.attended()) return;
 			lists.heard(m);

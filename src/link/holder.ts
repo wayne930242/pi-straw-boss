@@ -541,7 +541,7 @@ export class LinkHolder {
 	 */
 	private takeReply(run: TeamRun, roster: RosterState, header: Header, message: TowerReply): void {
 		const taken = this.o.asks?.take({ team: run.team, device: header.from, ask: message.inReplyTo });
-		if (taken?.envelope) this.o.remote?.answered(taken.envelope);
+		if (taken?.envelope) this.o.remote?.answered(taken.envelope, message.text);
 		const sender = roster.members.get(header.from);
 		const item: InboxItem = {
 			v: 1, id: header.id.toString("hex"), team: run.team, from: header.from, fromLabel: sender?.label ?? shortId(header.from), fromShort: shortId(header.from),

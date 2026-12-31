@@ -314,6 +314,26 @@ test("what a teammate caused is the teammate's: its evidence request through the
 	assert.deepEqual([of("sb-head", told("L3", DESK.slice(0, 6))).ref, of("sb-head-01234567", told("L3", DESK.slice(0, 6)))], [wait, { kind: "unknown" }], "the head's own ledger, and not that of another server's head");
 });
 
+test("a wait that an ally run escalated joins the main it is told to, with the run's sender; an answer to the main's own question starts a turn of the work it asked for", () => gate(async (g) => {
+	const work = { kind: "message" as const, device: DESK, team: TEAM, ref: "m1", parent: "0123456789abcdef" }, dir = join(g.world.stateDir, "tower", "wA");
+	mkdirSync(dir, { recursive: true });
+	const entry = { dir: "in", device: DESK, team: TEAM, label: "desk", short: DESK.slice(0, 6), owner: "", what: "merge !13", text: "", since: 1, at: 1, state: "told", work };
+	writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 3, entries: [{ n: 1, kind: "wait", ...entry }, { n: 2, kind: "notice", ...entry }] }));
+	const mail = (kind: "link_wait" | "link_wait_state", wait: string) => ({ role: "custom", customType: "intercom_message", details: { from: { id: towerA.id }, message: { content: { text: head({ from: towerA, kind, wait, peer: { label: "desk", short: DESK.slice(0, 6) } }, "look") } } } });
+	const mine = () => readPieces(g.world.stateDir).filter((p) => p.owners[0]!.id === "main-1"), origins = () => mine().at(-1)!.parts.map((p) => p.origin);
+	await g.turn("interactive");
+	await g.settle();
+	await g.turn(undefined, mail("link_wait", "L2"));
+	await g.settle();
+	assert.deepEqual(origins(), [{ kind: "hand" }], "a notice asks for no work");
+	await g.turn(undefined, mail("link_wait", "L1"));
+	await g.settle();
+	assert.deepEqual([origins(), mine().at(-1)!.parts[1]!.title], [[{ kind: "hand" }, work], "merge !13"]);
+	endPiece(g.world.stateDir, mine().at(-1)!.id, "done", g.now());
+	await g.turn(undefined, mail("link_wait_state", "L9"));
+	assert.deepEqual([mine().length, origins()[0]!.kind, origins()[0]!.parent], [2, "unknown", mine()[0]!.id], "of several senders nobody is named, and every id goes along");
+}));
+
 test("a piece that could not be written is taken up at a later tool call of the turn; when only a turn of another cause can, nobody knows whose it is", () => gate(async (g) => {
 	const dir = join(g.world.stateDir, "work"), failing = async (fn: () => Promise<void>) => { chmodSync(dir, 0o500); try { await fn(); } finally { chmodSync(dir, 0o700); } };
 	await failing(() => g.turn("interactive"));

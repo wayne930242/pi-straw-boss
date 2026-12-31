@@ -8,7 +8,7 @@ import type { ClosePane } from "../terminal/operations.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
 import { verifiedSession } from "./eventsession.ts";
-import { addNote, pruneRuns, readTimer, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
+import { addNote, pruneRuns, readTimer, type Outcome, runFate, settledOf, writeRun } from "./towerrunstore.ts";
 import { addTold, parkEvent, type QueuedEvent, readQueue, removeEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
@@ -147,7 +147,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
 		}
-		if (ally) endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), outcome === "done" || outcome === "quit" ? "done" : "lost", now(), `its run ended: ${outcome}`);
+		if (ally) { const { how, settled } = runFate(a.rec); endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), how, now(), `its run ended: ${outcome}`, settled); }
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
 		if (backoff) {
 			setBackoff(svc, scope, backoff);

@@ -2,9 +2,10 @@ import { basename } from "node:path";
 import { projectRoot } from "@weihung1017/work-store";
 import type { Policy } from "../link/policy.ts";
 import { fitThings, fitWork, ROW_NAMES, ROW_PARTS, ROW_SENDERS, type WireOrigin, type WireRow, type WireThing, type WorkList } from "../link/workwire.ts";
-import { type Origin, type Part, type Piece, sentOf, teamOf, teamsOf } from "../work/piece.ts";
+import { type Origin, type Part, type Piece, holder, sentOf, teamOf, teamsOf } from "../work/piece.ts";
 import { readPieces } from "../work/store.ts";
 import { checkOperate, type MemberOf } from "./operatescope.ts";
+import { waitingWork } from "./waitingwork.ts";
 import type { Seen } from "./worklook.ts";
 
 // The list of its work an unattended machine gives one device on one team (docs/specs/2026-12-31-remote-machines.md, "The report"). Only a device the machine's own policy grants `operate: "box"` gets one, and each piece passes the operate
@@ -33,12 +34,21 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 		kind: o.kind, ...(o.device ? { device: o.device } : {}), ...(o.ref && (o.kind === "ticket" || o.device === device) ? { ref: o.ref } : {}),
 		...(o.device === device && o.sent?.every((x) => x.device === device && x.ref !== undefined && things.get(x.ref)?.piece === piece) ? { several: true as const } : {}),
 	});
-	/** What became of each thing `device` sent, by all the pieces of the last 24 hours: an open one before any that ended, and of several open ones the newest that is `shown`. */
+	/**
+	 * What became of each thing `device` sent, by all the pieces of the last 24 hours: an open one before any that ended, and of several open ones the newest that is `shown`. A run may have settled one of its messages and not another. What it took of a
+	 * session here (`parent`) was that session's work: once the run has ended, that session's piece says how it went. Work that waits here with nobody at it is open too.
+	 */
 	function thingsOf(pieces: readonly Piece[], device: string, now: number, shown: (p: Piece) => boolean): WireThing[] {
 		const out = new Map<string, WireThing>();
 		for (const p of pieces) if (!p.end || now - p.end.at <= DAY) for (const x of p.parts) for (const { device: from, ref } of sentOf(x.origin)) if (from === device && ref !== undefined) {
-			const next: WireThing = { id: ref, is: p.end?.how ?? "open", at: p.end?.at ?? x.at, ...(shown(p) ? { piece: p.id } : {}) }, was = out.get(ref);
+			const ran = p.end !== undefined && holder(p).kind === "run";
+			if (ran && x.origin.parent !== undefined) continue;
+			const next: WireThing = { id: ref, is: ran && x.done !== undefined ? "done" : (p.end?.how ?? "open"), at: p.end?.at ?? x.at, ...(shown(p) ? { piece: p.id } : {}) }, was = out.get(ref);
 			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && next.at >= was.at)) out.set(ref, next);
+		}
+		for (const { origin, at, known } of waitingWork(d.stateDir)) for (const { device: from, ref } of sentOf(origin)) if (from === device && ref !== undefined) {
+			const was = out.get(ref);
+			if (was ? was.is !== "open" : !known) out.set(ref, { id: ref, is: "open", at });
 		}
 		return [...out.values()];
 	}

@@ -27,6 +27,7 @@ import { MAIN_WAIT_MS, OpenLimitError } from "./openlimits.ts";
 import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
+import { adoptWork } from "./work/store.ts";
 import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveBusy, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's
@@ -180,6 +181,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 				catch { throw new ReviveRefused(`Could not confirm the close of ${paneId}; both may run this session file in ${paneId} and ${other}. Check both panes now.`); }
 				throw new ReviveRefused(`another pane (${other}) runs this session file now; the revived pi was closed, and that one keeps it`);
 			}
+			adoptWork(env.stateDir, row.session, main.id, Date.now()); // before a word reaches it: work that had ended without it goes on
 			if (parking) await deliverPark(env.stateDir, row, env.send, Date.now);
 			else {
 				const missed = readLedger(env.stateDir, row.file, row.session).missed;

@@ -43,6 +43,7 @@ import { sendStanding } from "./standingsend.ts";
 import { deliveryId } from "./towerseen.ts";
 import { handovers, successorOf } from "../peertargets.ts";
 import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, type SlipEvent } from "./towerdirect.ts";
+import type { Origin } from "../work/piece.ts";
 import { towerSender } from "./topicroute.ts";
 import { deviceToken, keepManifest, manifestKey, openedManifests, trainIntegrator } from "./towertrain.ts";
 
@@ -130,6 +131,8 @@ export interface ToolHost {
 	openIntegrator?(request: OpenRequest): Promise<Opened>;
 	/** The session took a message of this run: an ally run's work goes on there. */
 	gave?(session: string): void;
+	/** An ally run: the sender of what it does now, which goes with a message it escalates (work/store.ts `senderOf`). */
+	work?(): Origin | undefined;
 	/** What the server keeps of a forward it stamped, for the car book to check a slip's coordinator against. */
 	noteForward?(f: { fwd: string; from: string; to: string[]; text: string }): void;
 	/** Auto mode (§6): a reply to a session whose blocked `call_tower` this run took is noted with its gist and the `basis` the run named; the server checks the basis and records `none` for a missing or wrong one. */
@@ -437,7 +440,7 @@ async function allyEscalate(host: ToolHost, args: Record<string, unknown>): Prom
 	const asks = [...new Set(messages.flatMap((m) => (m.ask ? [m.ask] : [])))], ask = asks.length === 1 ? asks[0] : undefined;
 	// Whether the device expects an answer is the messages' own (an ask, reply expected), never the model's word: one that expects none and does not say it waits here is a notice, never a wait (D12).
 	const expects = messages.some((m) => m.ask !== undefined || m.expects === true);
-	const { id, kind: opened } = await host.waits.escalate(who.workspace, { team: who.team, device: who.device, label: who.deviceLabel ?? who.device.slice(0, 6), short: who.deviceShort ?? who.device.slice(0, 6), ...(typeof args.owner === "string" && args.owner.trim() ? { owner: waitOwner(args.owner) } : {}), what, kind, text: messages.map((m) => m.text).join("\n\n").slice(0, 8192), ...(ask ? { ask } : {}), fallbackReply: messages.length > 0 && messages.every(m => m.fallbackReply), expects, lead: lead !== undefined });
+	const { id, kind: opened } = await host.waits.escalate(who.workspace, { team: who.team, device: who.device, label: who.deviceLabel ?? who.device.slice(0, 6), short: who.deviceShort ?? who.device.slice(0, 6), ...(typeof args.owner === "string" && args.owner.trim() ? { owner: waitOwner(args.owner) } : {}), what, kind, text: messages.map((m) => m.text).join("\n\n").slice(0, 8192), ...(ask ? { ask } : {}), fallbackReply: messages.length > 0 && messages.every(m => m.fallbackReply), expects, lead: lead !== undefined, ...((work) => (work ? { work } : {}))(host.work?.()) });
 	escalated.set(who.id, done.add(key));
 	for (const k of escalated.keys()) if (escalated.size > 200) escalated.delete(k); else break;
 	if (opened === "notice") return { text: `Noted as ${id}, a notice: the message expects no answer and says it waits on nobody here, so it opens no wait and no card; the standing main here, or the main it names, is told it as information. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened } };

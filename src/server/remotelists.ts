@@ -8,7 +8,8 @@ import { rmSync } from "node:fs";
 
 /** `at` and every time in `list` are this computer's. `skew`: what the machine's clock is behind by. Of the last list, `last`: how late it came by the machine's clock; `own`: when it was written by that clock. */
 export interface KeptList { v: 1; at: number; skew: number; last: number; own: number; list: WorkList }
-const LATE_MS = 2 * 60_000, SAME_MS = 30_000;
+/** `JITTER_MS`: a difference that is the way of a list and not its clock. Followed, it would move every time in the list, and each list would look new. */
+const LATE_MS = 2 * 60_000, SAME_MS = 30_000, JITTER_MS = 1000;
 
 /**
  * How far behind the machine's clock is, from a list written at `own` by that clock that came `late` by it. None comes before it was written, so an earlier one than was thought possible sets the clock right. A later one is old, unless a list before it,
@@ -16,8 +17,8 @@ const LATE_MS = 2 * 60_000, SAME_MS = 30_000;
  */
 export function skewOf(late: number, own: number, prev?: Pick<KeptList, "skew" | "last" | "own">): number {
 	if (!prev) return late <= LATE_MS ? late : 0;
-	if (late <= prev.skew) return late;
-	return own > prev.own && Math.abs(late - prev.last) <= SAME_MS ? Math.min(late, prev.last) : prev.skew;
+	const next = late <= prev.skew ? late : own > prev.own && Math.abs(late - prev.last) <= SAME_MS ? Math.min(late, prev.last) : prev.skew;
+	return Math.abs(next - prev.skew) < JITTER_MS ? prev.skew : next;
 }
 /** The list with its times moved to this computer's clock; none is later than its arrival. */
 function moved(w: WorkList, skew: number, now: number): WorkList {

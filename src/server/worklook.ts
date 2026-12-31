@@ -22,7 +22,8 @@ import { living } from "./living.ts";
 import { ownerOf } from "./operatescope.ts";
 import { storeOwnerWorld } from "./operatewire.ts";
 import type { Slot } from "./record.ts";
-import { readRun } from "./towerrunstore.ts";
+import { readRoutes } from "./allyroute.ts";
+import { readRun, runFate } from "./towerrunstore.ts";
 import { type Git, runGit } from "./workeropen.ts";
 
 // The server's look at the pieces of work of an unattended machine, on the capacity watch's minute (docs/specs/2026-12-31-remote-machines.md, section 1): it records the sessions an older sb runs, follows a hand-over, settles what is
@@ -144,7 +145,7 @@ export function createWorkLook(d: WorkLookDeps) {
 			}
 			if (owner.kind === "run") {
 				const [ws, id] = owner.id.slice(4).split("/") as [string, string], rec = readRun(d.slot, ws, id);
-				if (rec?.endedAt) end(p, rec.outcome === "done" || rec.outcome === "quit" ? "done" : "lost", now, `its run ended: ${rec.outcome ?? "unknown"}`);
+				if (rec?.endedAt) { const { how, settled } = runFate(rec); end(p, how, now, `its run ended: ${rec.outcome ?? "unknown"}`, settled); }
 				else if (!rec && !d.allyPanes().length && now - p.touched > 120_000) end(p, "lost", now, "its run has no record");
 				else seen.set(p.id, { state: "working", helpers: [], commands: [] });
 				continue;
@@ -159,7 +160,9 @@ export function createWorkLook(d: WorkLookDeps) {
 				if (active || !busy.has(p.id)) busy.set(p.id, now); // the first look after a start of the server knows nothing of the time before it
 				const facts: EndFacts = { now, recovering, kids: false, live: { working: l.working, asking: l.asking, helpers: l.rows.length > 0, monitoring: l.mons.length > 0, queued: l.place !== undefined, open: holds, itemsDone: items.length > 0 && !holds, movedAt: Math.max(l.moved ?? 0, busy.get(p.id)!) } };
 				const verdict = verdictOf(p, facts);
-				if (verdict.is === "end") { end(p, verdict.how, now, verdict.why); continue; }
+				// A worker says itself when it has finished (workerrelay.ts): one that went quiet without that has not, unless an item of the pool says so for it.
+				const unsaid = verdict.is === "end" && !items.length && readRoutes(d.slot, l.pane?.workspace_id ?? "", now).some((x) => x.to === session.id && x.worker && x.final === undefined);
+				if (verdict.is === "end") { if (unsaid) end(p, "lost", now, "quiet for 10 minutes, without a final report"); else end(p, verdict.how, now, verdict.why); continue; }
 				const working = l.working || l.rows.some((x) => x.mark === "working" || x.mark === "commanding");
 				const state: Seen["state"] = l.asking ? "asking" : working ? "working" : l.place ? "queued" : l.mons.length ? "monitoring" : "idle", there = await staysOf(p, working, now);
 				seen.set(p.id, { state, ...(state === "queued" ? { place: Math.max(1, l.place!.place ?? 1) } : {}), helpers: helpersOf(l.rows), commands: l.mons.map((m) => ({ name: m.what, since: m.at ?? now })), ...(there ? { stays: there } : {}) });
@@ -187,13 +190,17 @@ export function createWorkLook(d: WorkLookDeps) {
 		pruneWork(dir, now);
 	}
 	/** Ends the piece unless its session gave a sign since this look began. */
-	function end(p: Piece, how: "done" | "lost", now: number, why: string): void {
-		if (endPiece(dir, p.id, how, now, why, now)) d.log("work-ended", { piece: p.id, how, why });
+	function end(p: Piece, how: "done" | "lost", now: number, why: string, settled?: ReadonlySet<string>): void {
+		if (endPiece(dir, p.id, how, now, why, now, settled)) d.log("work-ended", { piece: p.id, how, why });
 	}
-	/** Whose it is: the team it came by, else what the operate check says of its session, once both witnesses are there. */
+	/**
+	 * Whose it is: the team it came by, else that of the piece that handed it on, else what the operate check says of its session, once both witnesses are there. Of the giver's piece only a team counts: that it was the box's says nothing of a session
+	 * opened for a team.
+	 */
 	function teamOf(p: Piece, world: ReturnType<typeof worldOf>): PieceTeam | undefined {
-		const [team] = teamsOf(p.parts[0]!.origin), at = holder(p);
+		const [team] = teamsOf(p.parts[0]!.origin), at = holder(p), up = p.parts[0]!.origin.parent, giver = up === undefined ? undefined : readPiece(dir, up), theirs = giver && (giver.team ?? (holder(giver).kind === "session" ? ownerOf(world, holder(giver).id, true) : undefined));
 		if (team) return { team };
+		if (theirs && "team" in theirs) return theirs;
 		return at.kind === "session" ? ownerOf(world, at.id, true) : { box: true };
 	}
 	let going: Promise<void> | undefined;

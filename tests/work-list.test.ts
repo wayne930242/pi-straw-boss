@@ -30,7 +30,7 @@ import { verdictOf } from "../src/operateroutes.ts";
 import { markHandedOver } from "../src/roles.ts";
 import { runOwner } from "../src/work/piece.ts";
 import { changePiece, endWorkOf, openPieces, passWork, readPieces, recording, setRecording, takeWork } from "../src/work/store.ts";
-import { takeRun } from "../src/work/ways.ts";
+import { takeForward, takeRun } from "../src/work/ways.ts";
 import { bundle } from "./gui-fakes.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";
@@ -508,59 +508,152 @@ for (const when of ["batch", "follow-up"] as const) test(`two messages that one 
 	assert.deepEqual(states(x), { m1: ["done", its], m2: ["done", its] });
 });
 
-test("through the tools of real runs: a main is opened, gets more from a second run at work, idle and by the same request again, and each message is the main's until that has ended", async () => {
+/** A tower world on an unattended machine, and the Mac that hears of it: a message comes in, a run takes it as pi would, and each list goes the whole way. `opened-1` is the main that a run opens. */
+async function box(fn: (b: Awaited<ReturnType<typeof boxOf>>) => Promise<void>) {
 	const world = new TowerWorld();
-	try {
-		world.setFlag(true);
-		const s = await world.start({});
-		await s.handle.ready;
-		const ask = (cmd: Record<string, unknown>) => callControl(s.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((r) => r.reply as Record<string, unknown> & { ok: boolean });
-		await ask({ cmd: "ensure-tower", workspace: "wA" });
-		setRecording(world.stateDir, true, Date.now());
-		world.ally.level.set(DESK, "dispatch");
-		world.sessions = [];
-		let ahead = 0;
-		const clock = () => Date.now() + ahead, x = mac({ now: clock }), m = machine({ on: { stateDir: world.stateDir, now: clock }, teams: ["team-1"] });
-		x.m.machines[0]!.teams = [{ team: "team-1", caps: [WORK_CAP], up: Date.now() - HOUR }];
-		const tell = () => { ahead += 5000; x.remote.sink.told({ team: "team-1", device: BOX, at: clock(), work: readWork(writeWork(m.list("team-1")!))! }); return states(x); };
-		const start = world.herdr.onAgentStart!;
-		world.herdr.onAgentStart = (p, args) => { start(p, args); if (args.includes("--sb-run")) return; world.pis.delete(args[0]!); p.tokens.sb_role = "main"; world.sessions.push({ id: "opened-1", name: "main", herdrLocation: { status: "current", paneId: p.pane_id } as never }); };
-		const id = (n: number) => String(n).repeat(32), pieceOf = (owner: string) => readPieces(world.stateDir).findLast((p) => p.owners.some((o) => o.id === owner));
-		/** One message, and the run that takes it: it calls `tool`, if any, and ends. */
-		const run = async (n: number, tool?: string, args?: Record<string, unknown>) => {
-			x.remote.note({ id: id(n), kind: "message", title: "more", tab: "tabs-main", team: "team-1", device: BOX, at: clock() });
-			world.ally.add(id(n), DESK, `message ${n}`);
-			world.expose?.allyWaiting("sb-tower-wa");
-			await until(() => world.pis.size === n, 5000, `run ${n}`);
-			const rid = [...world.pis.keys()][n - 1]!, pi = world.pis.get(rid)!;
-			await until(() => readRun(world.slot, "wA", rid)?.pid !== undefined, 5000, "its pid");
-			const { token } = await ask({ cmd: "claim", runId: rid, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` });
-			for (let e; (e = (await ask({ cmd: "run-poll", token, idle: true })).event as { id: string } | undefined);) await ask({ cmd: "run-taken", token, id: e.id });
-			if (tool) { const got = await ask({ cmd: "run-tool", token, tool, args }); assert.equal(got.ok, true, JSON.stringify(got)); }
-			const done = await ask({ cmd: "run-done", token, note: "passed on" });
-			assert.equal(done.ok, true, JSON.stringify(done));
+	try { await fn(await boxOf(world)); } finally { await world.close(); }
+}
+async function boxOf(world: TowerWorld) {
+	world.setFlag(true);
+	world.unattended = () => true;
+	world.linkAnswers.set("send", () => ({ ok: true, text: "Sent." }));
+	const s = await world.start({});
+	await s.handle.ready;
+	const ask = (cmd: Record<string, unknown>) => callControl(s.handle.endpoint, world.record()!.secret, cmd as { cmd: string }).then((r) => r.reply as Record<string, unknown> & { ok: boolean });
+	await ask({ cmd: "ensure-tower", workspace: "wA" });
+	setRecording(world.stateDir, true, Date.now());
+	world.ally.level.set(DESK, "dispatch");
+	world.sessions = [];
+	let ahead = 0;
+	const clock = () => Date.now() + ahead, x = mac({ now: clock }), m = machine({ on: { stateDir: world.stateDir, now: clock }, teams: ["team-1"] });
+	x.m.machines[0]!.teams = [{ team: "team-1", caps: [WORK_CAP], up: Date.now() - HOUR }];
+	const tell = () => { ahead += 5000; x.remote.sink.told({ team: "team-1", device: BOX, at: clock(), work: readWork(writeWork(m.list("team-1")!))! }); return states(x); };
+	const start = world.herdr.onAgentStart!, isRun = (k: string) => /^[0-9a-f]{16}$/.test(k);
+	world.herdr.onAgentStart = (p, args) => { start(p, args); if (args.includes("--sb-run")) return; world.pis.delete(args[0]!); p.tokens.sb_role = "main"; world.sessions.push({ id: "opened-1", name: "main", herdrLocation: { status: "current", paneId: p.pane_id } as never }); };
+	const id = (n: number) => String(n).repeat(32), pieceOf = (owner: string) => readPieces(world.stateDir).findLast((p) => p.owners.some((o) => o.id === owner));
+	const runs = () => [...world.pis.keys()].filter(isRun);
+	/** A message as the Mac sends it, and as the machine has it: `over` says whether it asks. */
+	const message = (n: number, over: Parameters<typeof world.ally.add>[3] = {}, text = `message ${n}`) => { x.remote.note({ id: id(n), kind: "message", title: "more", tab: "tabs-main", team: "team-1", device: BOX, at: clock() }); world.ally.add(id(n), DESK, text, over); world.expose?.allyWaiting("sb-tower-wa"); };
+	/** The `n`th run, which reads what waits for it. */
+	const taken = async (n: number) => {
+		await until(() => runs().length === n, 5000, `run ${n}`);
+		const rid = runs()[n - 1]!, pi = world.pis.get(rid)!, piece = () => pieceOf(runOwner("wA", rid));
+		await until(() => readRun(world.slot, "wA", rid)?.pid !== undefined, 5000, "its pid");
+		const { token } = await ask({ cmd: "claim", runId: rid, pane: pi.pane, pid: pi.pid, started: `T-${pi.pid}` });
+		for (let e; (e = (await ask({ cmd: "run-poll", token, idle: true })).event as { id: string } | undefined);) await ask({ cmd: "run-taken", token, id: e.id });
+		const tool = async (name: string, args?: Record<string, unknown>) => { const got = await ask({ cmd: "run-tool", token, tool: name, args }); assert.equal(got.ok, true, JSON.stringify(got)); };
+		/** Its pi is gone; with `note`, after it said that it had finished. */
+		const end = async (note?: string) => {
+			if (note !== undefined) { const done = await ask({ cmd: "run-done", token, note }); assert.equal(done.ok, true, JSON.stringify(done)); }
 			world.live.delete(pi.pid);
-			await until(() => pieceOf(runOwner("wA", rid))?.end !== undefined, 5000, "the run's piece to end");
+			await until(() => readRun(world.slot, "wA", rid)?.outcome !== undefined && piece()?.end !== undefined, 5000, "the run to end");
 		};
-		const open = { request: "Fix the export button", sender: `link:${DESK}` }, more = { to: "opened-1", message: "and the import one" };
-		await run(1, "boss_open_main", open);
-		const first = pieceOf("opened-1")!.id;
-		assert.deepEqual(tell(), { [id(1)]: ["running", first] }, "opened and the run ended, and no look between");
-		await run(2, "tower_reply", more);
-		assert.deepEqual(tell(), { [id(1)]: ["running", first], [id(2)]: ["running", first] }, "a main at work");
-		assert.deepEqual([openPieces(world.stateDir).length, x.view().rows.map((r) => r.by)], [1, [{ is: "tab", tab: "tabs-main" }]]);
-		endWorkOf(world.stateDir, "opened-1", "done", Date.now());
-		assert.deepEqual(tell(), { [id(1)]: ["done", first], [id(2)]: ["done", first] });
-		await run(3, "tower_reply", more);
-		const second = pieceOf("opened-1")!.id;
-		assert.notEqual(second, first);
-		assert.deepEqual(tell()[id(3)], ["running", second], "an idle main takes it up as new work");
-		await run(4, "boss_open_main", open);
-		assert.deepEqual(tell()[id(4)], ["running", second], "the same request again opens nothing: its main has it");
-		await run(5);
-		assert.equal(tell()[id(5)]![0], "done", "a run that came and went by itself");
-		assert.deepEqual(Object.values(tell()).map(([is]) => is).sort(), ["done", "done", "done", "running", "running"]);
-	} finally { await world.close(); }
+		return { rid, piece, tool, end };
+	};
+	/** One message, and the run that takes it: it calls `tool`, if any, and ends. */
+	const run = async (n: number, tool?: string, args?: Record<string, unknown>) => { message(n); const r = await taken(n); if (tool) await r.tool(tool, args); await r.end("passed on"); };
+	/** What the machine sent back as an answer to the ask `a`. */
+	const receipts = (a: string) => world.linkCalls.filter((c) => c.body.op === "send" && c.body.inReplyTo === a).map((c) => String(c.body.text));
+	return { world, x, id, tell, pieceOf, message, taken, run, receipts, tower: () => world.client("sb-tower-wa")! };
+}
+const open = { request: "Fix the export button", sender: `link:${DESK}` }, more = { to: "opened-1", message: "and the import one" };
+
+test("through the tools of real runs: a main is opened, gets more from a second run at work, idle and by the same request again, and each message is the main's until that has ended", () => box(async ({ world, x, id, tell, pieceOf, run }) => {
+	await run(1, "boss_open_main", open);
+	const first = pieceOf("opened-1")!.id;
+	assert.deepEqual(tell(), { [id(1)]: ["running", first] }, "opened and the run ended, and no look between");
+	await run(2, "tower_reply", more);
+	assert.deepEqual(tell(), { [id(1)]: ["running", first], [id(2)]: ["running", first] }, "a main at work");
+	assert.deepEqual([openPieces(world.stateDir).length, x.view().rows.map((r) => r.by)], [1, [{ is: "tab", tab: "tabs-main" }]]);
+	endWorkOf(world.stateDir, "opened-1", "done", Date.now());
+	assert.deepEqual(tell(), { [id(1)]: ["done", first], [id(2)]: ["done", first] });
+	await run(3, "tower_reply", more);
+	const second = pieceOf("opened-1")!.id;
+	assert.notEqual(second, first);
+	assert.deepEqual(tell()[id(3)], ["running", second], "an idle main takes it up as new work");
+	await run(4, "boss_open_main", open);
+	assert.deepEqual(tell()[id(4)], ["running", second], "the same request again opens nothing: its main has it");
+	await run(5);
+	assert.equal(tell()[id(5)]![0], "done", "a run that came and went by itself");
+	assert.deepEqual(Object.values(tell()).map(([is]) => is).sort(), ["done", "done", "done", "running", "running"]);
+}));
+
+test("a run that crashes with a message has not done it, and the machine's receipt for its ask is no answer; the next run that has it does it", () => box(async ({ x, id, tell, message, taken, receipts }) => {
+	const ask = "c".repeat(32);
+	message(1, { awaitsReply: ask, replyExpected: true });
+	await (await taken(1)).end();
+	await until(() => receipts(ask).length === 1, 5000, "the receipt");
+	assert.match(receipts(ask)[0]!, /ended crashed without an answer/);
+	x.remote.sink.answered(id(1), receipts(ask)[0]!);
+	assert.equal(states(x)[id(1)]![0], "waiting");
+	assert.equal(tell()[id(1)]![0], "lost");
+	const again = await taken(2);
+	assert.deepEqual(tell()[id(1)], ["running", again.piece()!.id]);
+	await again.end("nothing to do");
+	assert.equal(tell()[id(1)]![0], "done");
+}));
+
+test("a run passes a message on and ends without an answer: its receipt does not end what the main does, and a real answer counts until the machine says more", () => box(async ({ x, id, tell, pieceOf, run, message, taken, receipts }) => {
+	await run(1, "boss_open_main", open);
+	const ask = "c".repeat(32);
+	message(2, { awaitsReply: ask, replyExpected: true });
+	const r = await taken(2);
+	await r.tool("tower_reply", more);
+	await r.end("the main has it");
+	for (const text of receipts(ask)) x.remote.sink.answered(id(2), text);
+	const its = pieceOf("opened-1")!.id;
+	assert.deepEqual(tell()[id(2)], ["running", its]);
+	x.remote.sink.answered(id(2), "I opened a main, it will report");
+	assert.equal(states(x)[id(2)]![0], "done");
+	assert.equal(tell()[id(2)]![0], "running", "the machine's word came later");
+}));
+
+for (const at of ["work", "rest"] as const) test(`what a run escalates to a main at ${at} goes on with that main; until the main reads it, the open wait says so`, () => box(async ({ world, id, tell, pieceOf, run, message, taken, tower }) => {
+	await run(1, "boss_open_main", open);
+	if (at === "rest") endWorkOf(world.stateDir, "opened-1", "done", Date.now());
+	message(2, { awaitsReply: "c".repeat(32), replyExpected: true }, "[waits on you: merge approval-api !13]\nIt is green.");
+	const r = await taken(2);
+	await r.tool("ally_escalate", { owner: "main" });
+	await r.end("escalated");
+	assert.equal(r.piece()!.end!.how, "done", "the run did its part");
+	assert.equal(tell()[id(2)]![0], "running", "nobody has it yet, and it is not done");
+	const wake = () => tower().sent.find((m) => m.to === "opened-1" && /kind=link_wait /.test(m.text));
+	await until(() => wake() !== undefined, 5000, "the main told");
+	takeForward(world.stateDir, "opened-1", { from: "sb-tower-wa", text: wake()!.text }, Date.now());
+	const its = pieceOf("opened-1")!;
+	assert.equal(its.end, undefined);
+	assert.deepEqual(its.parts.at(-1)!.origin.ref, id(2));
+	assert.deepEqual(tell()[id(2)], ["running", its.id]);
+}));
+
+test("an answer to a main's own question changes nothing in its piece, and what the run that heard it opens is known to serve the same thing", () => box(async ({ world, x, id, tell, pieceOf, run, taken, tower }) => {
+	await run(1, "boss_open_main", open);
+	const was = pieceOf("opened-1")!, row = tell() && x.view().rows.map((r) => [r.by, r.group]);
+	tower().incoming({ id: "opened-1", name: "main" }, { id: "q1", content: { text: "which branch?" } } as never);
+	const r = await taken(2);
+	await r.tool("tower_reply", { to: "opened-1", message: "main" });
+	assert.deepEqual(pieceOf("opened-1")!.parts, was.parts);
+	assert.deepEqual([tell()[id(1)], x.view().rows.filter((v) => v.id === was.id).map((v) => [v.by, v.group])], [["running", was.id], row]);
+	assert.deepEqual(r.piece()!.parts.map((p) => [p.origin.ref, p.origin.parent]), [[id(1), was.id]]);
+	await r.end("answered");
+	assert.deepEqual(tell()[id(1)], ["running", was.id]);
+	endWorkOf(world.stateDir, "opened-1", "lost", Date.now());
+	assert.equal(tell()[id(1)]![0], "lost", "the run that answered it did not do its work");
+}));
+
+test("an item outlives the piece of the main that posted it: it is open while nobody has it, and its taker's work names the thing and the team", async () => {
+	const x = mac(), [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	sendAs(x, "m1");
+	w.take(poster, { kind: "message", device: DESK, team: A, ref: "m1" });
+	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "The second half" }, by: `session:${poster}`, now: w.now() });
+	endWorkOf(w.stateDir, poster, "done", w.now());
+	relay(x);
+	assert.equal(states(x).m1![0], "running", "the other half waits in the pool");
+	assert.ok("item" in claimItem(w.stateDir, poolKey(w.checkout).key, it.id, { by: taker, now: w.now() }));
+	const its = w.piece(taker)!;
+	assert.deepEqual([its.parts[0]!.origin.ref, its.parts[0]!.origin.team], ["m1", A]);
+	relay(x);
+	assert.deepEqual(states(x).m1, ["running", its.id]);
 });
 
 test("work of several of this Mac's tabs, or some that no id names, has no tab", () => {
@@ -627,8 +720,12 @@ test("a thing is what the machine says of it alone: no row or ended row changes 
 	assert.equal(tell({ things: [thing("m1", "done", 1)] }), "done");
 	assert.equal(tell({ things: [thing("m1", "open", 1)] }), "done", "but not by the piece that ended");
 	x.remote.note({ id: "m2", kind: "message", title: "m2", team: A, device: BOX, at: w.now() });
-	x.remote.sink.answered("m2");
-	assert.equal(tell({ things: [thing("m2", "open", 2)] }), "done", "an answer that came is this Mac's own word");
+	x.remote.sink.answered("m2", "it is done");
+	assert.equal(state(), "done");
+	assert.equal(tell({}), "done", "an answer counts until the machine says otherwise");
+	assert.equal(tell({ things: [thing("m2", "open", 2)] }), "running");
+	x.remote.sink.answered("m2", "really done");
+	assert.equal(tell({ things: [thing("m2", "lost", 2)] }), "lost");
 });
 
 test("a machine whose clock is set back is heard still, and an older word of another team does not come before the newer", () => {
@@ -666,7 +763,7 @@ test("what this Mac did with a thing stays in its record, however often a machin
 
 test("unfinished things fill the page's rows, but the newest finished ones keep a few places", () => {
 	const x = mac(), send = (id: string) => { w.pass(1000); x.remote.note({ id, kind: "message", title: id, team: A, device: BOX, at: w.now() }); };
-	for (let i = 0; i < 12; i++) { send(`d${i}`); x.remote.sink.answered(`d${i}`); }
+	for (let i = 0; i < 12; i++) { send(`d${i}`); x.remote.sink.answered(`d${i}`, "done"); }
 	for (let i = 0; i < 60; i++) send(`m${i}`);
 	const v = x.view(), done = v.sent.filter((s) => s.state === "done").map((s) => s.id);
 	assert.deepEqual([v.sent.length, v.sentMore, done], [70, 2, Array.from({ length: 10 }, (_, i) => `d${11 - i}`)]);
@@ -689,6 +786,27 @@ test("a machine that says another thing in each list: work that broke off goes o
 	assert.equal(running(), 110, "and two a second after that");
 	w.pass(MIN);
 	assert.equal(running(), 150);
+});
+
+test("a list written before the answer came does not take it back; a list that is some milliseconds later than the last is not new; a `done` of an earlier build may still change", () => {
+	const x = mac(), old = now([doing(1, "m1")]);
+	sendAs(x, "m1");
+	w.pass(5000);
+	x.remote.sink.answered("m1", "done");
+	x.tell(old);
+	assert.equal(states(x).m1![0], "done");
+	const y = mac(), rev = () => y.remote.count()?.rev, one = (late: number) => { w.pass(MIN); y.tell(listOf([row(1)], { at: w.now() - late })); return rev(); };
+	one(300);
+	const seen = one(300);
+	assert.deepEqual([one(20), one(900), one(150)], [seen, seen, seen]);
+	const z = mac(), file = join(z.stateDir, "remote", BOX, "sent", "m1.json");
+	sendAs(z, "m1");
+	const rec = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify({ ...rec, states: [...rec.states, { state: "done", at: w.now(), piece: row(1).id }] }));
+	z.restart();
+	w.pass(5000);
+	z.tell(now([doing(2, "m1")]));
+	assert.equal(states(z).m1![0], "running");
 });
 
 test("lists that come faster than every 2 seconds are not each taken: the newest of them is, when the time has come", () => {

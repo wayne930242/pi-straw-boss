@@ -12,7 +12,7 @@ export interface SentRecord {
 	/** The id of the wait it opened there, by which the machine names it. */ wait?: string;
 	/** An answer, a notice or a wait: nobody there says that it came, so it is listed only once a piece of work names it. */ quiet?: true;
 }
-/** `told`: by a list of the machine, which may name the `piece` too; without it, this computer's own word. */
+/** `told`: by the machine, in an answer or in a list, which may name the `piece` too; without it, this computer's own word. */
 export interface SentStep { state: SentState; at: number; refused?: true; told?: true; piece?: string }
 export interface Sending { id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; device: string; at: number; quiet?: true; wait?: string }
 export const SENT_MS = 90 * 24 * 3600_000;
@@ -23,8 +23,8 @@ const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", 
 export const stateOf = (r: SentRecord) => r.states.at(-1)!;
 /** Every id the machine can name it by. */
 export const idsOf = (r: SentRecord) => [r.id, ...(r.also ?? []), ...(r.wait ? [r.wait] : [])];
-/** Nothing that a list says changes it any more. What a list called done may be taken up again by another piece. */
-export const over = (r: SentRecord) => OVER.includes(stateOf(r).state) && !stateOf(r).told;
+/** Nothing that a list says changes it any more. What a list called done may be taken up again by another piece, and an answer that came counts until a list says otherwise. A step that names a piece is a list's, also one written before `told`. */
+export const over = (r: SentRecord) => OVER.includes(stateOf(r).state) && !stateOf(r).told && stateOf(r).piece === undefined;
 function shortened(steps: SentStep[]): SentStep[] {
 	const out = [...steps];
 	while (out.length > STEPS) { const i = out.findIndex((s, at) => at > 0 && at < out.length - 1 && s.told); out.splice(i < 0 ? 1 : i, 1); }

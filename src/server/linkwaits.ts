@@ -966,9 +966,9 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * An ally run's `ally_escalate` (§3): a wait or an incident with the run's device as sender. A message that expects no answer (no ask, no reply expected) and whose first line does not say it waits on this computer is a notice
 		 * whatever kind the run gave (D12): no card ever comes of it. The run's server says both from the messages the run took, never the model.
 		 */
-		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; fallbackReply?: boolean; expects: boolean; lead: boolean }) => serial(async () => {
+		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; fallbackReply?: boolean; expects: boolean; lead: boolean; work?: LinkWait["work"] }) => serial(async () => {
 			const kind: WaitKind = e.fallbackReply ? "reply" : !e.expects && !e.lead && !e.ask ? "notice" : e.kind;
-			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}) });
+			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}), ...(e.work ? { work: e.work } : {}) });
 			if ("full" in admitted) throw new Error(`Refused: ${restrictLabel(e.label)} has ${admitted.full} open waits on this computer already; they reach their owners or the boss's list as they are`);
 			return { id: admitted.id, kind };
 		}),

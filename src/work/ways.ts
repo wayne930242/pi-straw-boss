@@ -39,23 +39,42 @@ export const mailOf = (message: unknown): { from: string; text: string } | undef
 	const text = m.details.message?.content?.text ?? m.details.bodyText;
 	return { from: m.details.from.id, text: typeof text === "string" ? text : "" };
 };
-/** Work the tower hands on for another session (`fwd-from`) joins the piece its new main has open, as a part of its sender's. */
+/** Work the tower hands on for another session (`fwd-from`), or a message that an ally run escalated to this one, joins the piece it has open, as a part of its sender's. A notice asks for no work. */
 export function takeForward(stateDir: string, me: string, mail: { from: string; text: string }, now: number): void {
-	if (!recording(stateDir)) return;
-	const f = fieldsOf(mail.text), from = f?.["fwd-from"];
-	if (from && /^sb-(tower|head)/.test(mail.from) && f?.kind === "tower_reply") passWork(stateDir, { from, to: me, now, join: true });
+	if (!recording(stateDir) || !/^sb-(tower|head)/.test(mail.from)) return;
+	const f = fieldsOf(mail.text), from = f?.["fwd-from"], told = f?.kind === "link_wait" ? toldWait(stateDir, mail.from, f) : undefined;
+	if (from && f?.kind === "tower_reply") passWork(stateDir, { from, to: me, now, join: true });
+	if (told?.work && told.kind !== "notice") takeWork(stateDir, { owner: { kind: "session", id: me }, part: { origin: told.work, title: told.what }, now });
+}
+/** What tells a main how its own question or wait stands: the boss's answer, the teammate's, or the server's word on it. */
+const ANSWERS = new Set(["link_reply", "link_wait_state", "wait_card", "wait_returned"]);
+/** The work a turn goes on with that such an answer began: what the main did when it asked, also when its piece went quiet and ended while it waited. */
+export function answerOrigin(stateDir: string, me: string, message: unknown): Origin | undefined {
+	const mail = mailOf(message), m = message as { role?: string; content?: unknown; details?: { replyFor?: unknown } } | undefined;
+	const text = mail ? (/^sb-(tower|head|server)/.test(mail.from) ? mail.text : "") : m?.role === "custom" && m.details?.replyFor === me && typeof m.content === "string" ? m.content : "";
+	return ANSWERS.has(fieldsOf(text)?.kind ?? "") ? senderOf(stateDir, me) : undefined;
 }
 const alike = (list: readonly Origin[]): Origin | undefined => (new Set(list.map((o) => JSON.stringify(o))).size === 1 ? list[0] : undefined);
-/** The teammate whose wait a `link_wait` tells of: the header names its number and the device's short id, and the ledger of the tower that wrote it (server/linkwaits.ts) the device, the team and the id the wait was sent under. A tower of a second Herdr server (its id carries that server's slot) has its ledger elsewhere, so its waits stay `unknown`. */
-function waitOrigin(stateDir: string, tower: string, f: Record<string, string>): Origin | undefined {
-	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), ws = /^sb-tower-(.+)$/.exec(tower)?.[1], dir = join(stateDir, "tower");
+/** A link wait as its tower's ledger keeps it (server/linkwaits.ts), as far as it says whose work it is. */
+export interface Kept { n?: number; dir?: string; kind?: string; state?: string; short?: string; device?: string; team?: string; wait?: string; what?: string; since?: number; raiser?: { id?: string }; work?: Origin }
+function waitsIn(at: string): Kept[] {
+	try { const kept = JSON.parse(readFileSync(join(at, "linkwaits.json"), "utf8")) as { entries?: Kept[] }; return Array.isArray(kept.entries) ? kept.entries.filter((w) => typeof w === "object" && w !== null) : []; } catch { return []; }
+}
+const towersIn = (stateDir: string): string[] => { try { return readdirSync(join(stateDir, "tower")); } catch { return []; } };
+/** Every link wait of this machine's towers and its head. */
+export const waitsHere = (stateDir: string): Kept[] => [...towersIn(stateDir).map((x) => join(stateDir, "tower", x)), join(stateDir, "head")].flatMap(waitsIn);
+/** The teammate a wait came from. */
+export const cameFrom = (w: Kept): Origin | undefined => (w.dir === "in" && DEVICE.test(w.device ?? "") && w.team ? { kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) } : undefined);
+/**
+ * The wait a `link_wait` tells of: the header names its number and the device's short id, and the ledger of the tower that wrote it the device, the team and the id the wait was sent under, or the work of the ally run that escalated it. A tower of
+ * a second Herdr server (its id carries that server's slot) has its ledger elsewhere, so its waits stay `unknown`.
+ */
+function toldWait(stateDir: string, tower: string, f: Record<string, string>): { origin: Origin; kind: string; what: string; work?: Origin } | undefined {
+	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), ws = /^sb-tower-(.+)$/.exec(tower)?.[1];
 	if (!n || !f.device) return undefined;
-	try {
-		return alike((tower === "sb-head" ? [join(stateDir, "head")] : ws === undefined ? [] : readdirSync(dir).filter((x) => x.toLowerCase() === ws).map((x) => join(dir, x))).flatMap((at): Origin[] => {
-			const kept = JSON.parse(readFileSync(join(at, "linkwaits.json"), "utf8")) as { entries?: { n?: number; dir?: string; short?: string; device?: string; team?: string; wait?: string }[] };
-			return (kept.entries ?? []).flatMap((w): Origin[] => (w.n === n && w.dir === "in" && w.short === f.device && DEVICE.test(w.device ?? "") && w.team ? [{ kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) }] : []));
-		}));
-	} catch { return undefined; }
+	const all = (tower === "sb-head" ? [join(stateDir, "head")] : ws === undefined ? [] : towersIn(stateDir).filter((x) => x.toLowerCase() === ws).map((x) => join(stateDir, "tower", x))).flatMap(waitsIn).filter((w) => w.n === n && w.short === f.device && cameFrom(w));
+	const origin = alike(all.map((w) => w.work ?? cameFrom(w)!)), first = all[0];
+	return origin && { origin, kind: first!.kind ?? "", what: first!.what ?? "", ...(first!.work ? { work: origin } : {}) };
 }
 /** The teammate whose query an `evidence_request` asks a standing main to decide on: the ledger's run of the id its text names (server/evidenceapprove.ts). */
 function evidenceOrigin(stateDir: string, text: string): Origin | undefined {
@@ -70,13 +89,16 @@ export function mailOrigin(stateDir: string, mail: { from: string; text: string 
 			const run = openPieces(stateDir).findLast((p) => holder(p).kind === "run" && p.parts.some((x) => x.origin.device === device));
 			return run ? { ...senderNow(run), parent: run.id } : { kind: "message", device };
 		}
-		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || (f?.kind === "link_wait" && waitOrigin(stateDir, mail.from, f)) || { kind: "unknown" };
+		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || (f?.kind === "link_wait" && toldWait(stateDir, mail.from, f)?.origin) || { kind: "unknown" };
 	}
 	// The server's own notices (capacity, a line, a job that ended) are the machine's, not a person's; a teammate's request that it passes on is that teammate's.
 	if (/^sb-server-/.test(mail.from)) return f?.kind === "evidence_request" ? evidenceOrigin(stateDir, mail.text) ?? { kind: "unknown" } : { kind: "self" };
 	return senderOf(stateDir, mail.from) ?? { kind: "unknown" };
 }
-/** The messages an ally run takes: its piece, and one part for each. An answer of a session here is none: it belongs to work that has its piece already. */
-export function takeRun(stateDir: string, workspace: string, run: string, items: readonly { id: string; device: string; team?: string | undefined; text: string; local?: unknown }[], now: number): void {
-	for (const x of items) if (!x.local) takeWork(stateDir, { owner: { kind: "run", id: runOwner(workspace, run) }, part: { origin: { kind: "message", device: x.device, ...(x.team ? { team: x.team } : {}), ref: x.id }, title: bodyOf(x.text) }, now });
+/** The messages an ally run takes: its piece, and one part for each. An answer of a session here is from the sender of that session's work, so what the run makes of it is known to serve the same things; of a session without a record it says nothing. */
+export function takeRun(stateDir: string, workspace: string, run: string, items: readonly { id: string; device: string; team?: string | undefined; text: string; local?: { id: string } | undefined }[], now: number): void {
+	for (const x of items) {
+		const origin: Origin | undefined = x.local ? senderOf(stateDir, x.local.id) : { kind: "message", device: x.device, ...(x.team ? { team: x.team } : {}), ref: x.id };
+		if (origin) takeWork(stateDir, { owner: { kind: "run", id: runOwner(workspace, run) }, part: { origin, title: bodyOf(x.text) }, now });
+	}
 }

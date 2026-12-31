@@ -33,7 +33,7 @@ import { type Entry, memoryTool, readMemory } from "./towermemory.ts";
 import { appendQuiet, readQueue } from "./towerstore.ts";
 import type { TowersCore } from "./towercore.ts";
 import { runOwner } from "../work/piece.ts";
-import { passWork } from "../work/store.ts";
+import { passWork, senderOf } from "../work/store.ts";
 
 const retryMove = "Not delivered: this main is moving. Please try again in a minute.";
 
@@ -59,7 +59,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 		// What an ally run gives a session is that session's work from then on, also of a main it had opened before; written while the run's own piece is open (work/store.ts).
 		const gave = (to: string) => { if (peer) passWork(slot.stateDir, { from: runOwner(ws, who.id), to, now: now(), join: true }); };
 		const host = {
-			gave,
+			gave, work: () => (peer ? senderOf(slot.stateDir, runOwner(ws, who.id)) : undefined),
 			reach: l.reach!, open: peer ? async (request: Parameters<NonNullable<Live["open"]>>[0]) => { const opened = await l.openAlly!({ ...request, serves: runOwner(ws, who.id) }); gave(opened.main); const net = await l.reach!.read().catch(() => undefined), live = net && new Set(net.sessions.map((x) => x.id)), panes = net && new Set(net.ps.map((p) => p.pane_id)); route(opened.main, "opened main", "opened", routedAsk(answered, who.id, who.asks ?? []), live, panes, opened.pane); return opened; } : (request: Parameters<NonNullable<Live["open"]>>[0]) => l.open!({ ...request, localRun: who.id }), closeMain: (l.control ? async (query: string) => core.hub.forgetClosed(ws, await l.control!.closeMain(query)) : undefined) as unknown as Control["closeMain"], now, boardDir: join(slot.stateDir, "board"), slotDir: slot.dir, label: l.record.label, ...(l.control && !peer ? { closePane: (pane: string) => l.control!.closePane(pane), deadPanes: () => l.control!.deadPanes() } : {}), stateDir: slot.stateDir, // a local run's dead panes (deadpane.ts); an ally run is refused them (runtools.ts)
 			link: async (body: Record<string, unknown>) => ((await core.o.link?.(body, l.record.id, true)) ?? { ok: false, code: "no_holder", error: "The link holder is not running in the sb server" }) as { ok: boolean; error?: string },
 			server: core.o.server ?? { status: () => ({}), logs: () => [], restart: () => Promise.reject(new Error("The server cannot restart itself here")) },

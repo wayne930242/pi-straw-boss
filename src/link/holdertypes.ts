@@ -127,7 +127,7 @@ export interface RemoteSink {
 	/** Envelope `id` did not go: the relay refused it for good, or it could not be kept here. */
 	unsent(id: string): void;
 	/** The answer to the ask in envelope `id` came. */
-	answered(id: string): void;
+	answered(id: string, text: string): void;
 	/** A machine's `unit-status` came, with its list of work or without one. */
 	told(m: { team: string; device: string; at: number; work?: WorkList }): void;
 }
