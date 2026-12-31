@@ -7,7 +7,7 @@ The frames are approved (`~/.pi/agent/scratch/skylink/frames/review.md`, `png/`)
 "Machine" is an unattended device, "Mac" the attended one that shows the page. Code was read at 3a43dbfca (0.209.0); section 11 says what reading settled and what it did not.
 
 ## 0. Rules for all of it
-- **No new sight or power.** List, switch, stop and force go only to a device that is attended, on the roster, at `dispatch`, and has `operate: "box"` in the machine's own policy. Then the machine runs `checkOperate` (`src/server/operatescope.ts`) for each piece with that piece's owner, at arrival and again before it acts: a team's piece also needs its sender to be an admin of that team now. The owner is the team the origin names, else what `ownerOf` answers, and it is kept in the piece. A piece that fails this, or whose owner could not be read yet, is only a number, without title or 停下.
+- **No new sight or power.** List, switch, stop and force go only to a device that is attended, on the roster, at `dispatch`, and has `operate: "box"` in the machine's own policy. Then the machine runs `checkOperate` (`src/server/operatescope.ts`) for each piece with that piece's owner, at arrival and again before it acts: a team's piece also needs its sender to be an admin of that team now. The owner is the origin's `team`, else what `ownerOf(…, settled)` answers, and it is kept in the piece once it has answered. A piece that fails this, or whose owner could not be read yet, is only a number, without title or 停下.
   The boss's Mac is an attended admin of both teams today, and the inventory gives it `box` on both machines, so for him that number is 0. A colleague without the grant keeps what he has: the ally card and `unit-stop` for mains opened for him.
 - **The boss's hand only.** Switch and stops come from the page, a paired phone or `/boss`. No agent tool offers them. The box duty keeps its timed drain.
 - **Only unattended machines** keep the records and gates of sections 1 to 3. Work on the Mac itself does not change.
@@ -19,15 +19,25 @@ The frames are approved (`~/.pi/agent/scratch/skylink/frames/review.md`, `png/`)
 ### A piece of work
 A row is a **piece**: what one top-level session (main, worker, ally run) or one job does, from start to end.
 Its id, `w_` and ten base32 characters, is made at the start and never used again. A session that finishes and later takes something else starts a new piece, so a late request cannot reach later work.
-A handover, rotation, revive, park or wake keeps the piece; it follows the lineage (`src/pool/lineage.ts`). The piece keeps every session and owner id it ever had, each with its birth, in `owners`; none is ever dropped.
+A piece opens with its item, message, job or ticket; for a main with none of these at the first tool call or `!` command of a turn (`src/workgate.ts`). A handover, rotation, move, park or wake keeps it; it follows the lineage (`src/pool/lineage.ts`). It keeps every session and owner id it ever had, each with its birth, in `owners`.
 Work taken while a piece is open joins it as a part. The row shows the first title and counts the rest; if the parts have different senders, it says so, and the stop names all of them.
 Helpers count inside the row, from `MainFacts.workers`. The tower service, the head and a main with nothing open are no pieces.
-**End.** A piece ends when its session is closed on purpose with nothing parked, when its last item is finished, or after 10 minutes with no turn, question, park, helper, monitor, or open item, ticket or todo.
-**Away.** A session that is gone in any other way (crash, reboot) leaves its piece open, in the state `away`, with what was last known. It can be revived, and it can be stopped.
+
+**When it ends.** While its session is there, a piece ends when its last item is finished, or after 10 minutes with no turn, question, helper, monitor, or open item, ticket or todo. When the session or run goes, `dead.ts` says how, and what has nothing to bring it back ends:
+
+| How it went | The piece |
+|---|---|
+| closed on purpose; left by `/quit`, `/new`, `/resume` or `/fork` (`closed`, `quit`) | ends |
+| put away (`parked`); handed over, rotated or moved (`handed`) | stays open; the 10 minutes do not run; it goes on with the wake or the successor |
+| crash, kill, closed pane, reboot (`restoring`, `dead`) | `away`: open, with what was last known. It can be revived or adopted, and stopped. The 10 minutes do not run |
+| no move for 24 hours (`stale`), unusable file (`invalid`), or refused a revive by `roleRefusal` (a main opened for a teammate's device) | ends as lost |
+| an ally run or a job, when its own record is ended | ends; as lost if the record says so |
+
+A piece never ends before its last helper and job. If its session was left before that, it stands with them alone and the pi no longer belongs to it, so a pi works for one open piece at most. A session that somebody revives by hand after the end starts a new piece.
 One file a piece, `<state>/work/<id>.json`, written by `src/work/store.ts` only. An open piece never loses its file; ended ones stay 7 days, a stopped one also as long as it holds a ticket.
 
 ### Where the sender comes from
-The origin `{ kind, device?, ref?, parent? }` is written with the piece, before the work starts, from what the code holds then. `ref` is the item, envelope, job or ticket id.
+The origin `{ kind, team?, device?, ref?, parent? }` is written with the piece, before the work starts, from what the code holds then. `ref` is the item, envelope, job or ticket id; `team` is the one the item, message or job came by.
 
 | Way in | Written by | Origin | The page says |
 |---|---|---|---|
@@ -36,26 +46,26 @@ The origin `{ kind, device?, ref?, parent? }` is written with the piece, before 
 | Link job, pool script | `jobs/ledger.ts`, at the launch | `job`, asking device | same |
 | Message (ally run), and a main it opens | `runstart.ts` `beginAlly`, `towerruntool.ts` | `message`, device | same |
 | Ticket the machine picked up | `reserveTicket` in `pool/tickets.ts` | `ticket` | 機器自己接的票 |
-| Anything from the other machine | the rows above | its device id; a push also carries `behind`, the sender of the piece it comes from | that person, else that machine's name |
+| Anything from the other machine | the rows above | its device id; from slice 2 a push also carries `behind`, the sender of the piece it comes from | that person, else that machine's name |
 | One piece hands work to another main there | `opener.ts`, `towergate.ts` | the parent's, and `parent` | the parent's sender |
 | A timer, watch or duty main that starts by itself | the turn's cause | `self` | 機器自己 |
-| Typed at the machine | an `interactive` turn, and no operate session sent keys to that pane | `hand` | 直接在那台機器上開的 |
-| Typed in a terminal view | `operatebox.ts` notes device and pane | `operate`, device | 你從終端機畫面開的; for another device its name instead of 你 |
+| Typed at the machine | any other `interactive` turn | `hand` | 直接在那台機器上開的 |
+| Typed in a terminal view | `operatebox.ts` notes each `input` or enter with device and pane; one that came at most 2 seconds before the turn began it, and counts once | `operate`, device | 你從終端機畫面開的; for another device its name instead of 你 |
 | Anything else | | `unknown` | 來源不明 |
 
 The machine sends no tab name: the Mac finds the tab by `ref` in its sent record (section 4).
 Sessions already running at an update get an origin only from a claim's `from`, or an `opened` route that agrees with the pane's `sb_opened_by`. All others are 來源不明.
 
 ### Groups
-They order the list and 全部停下. Ticked at the start: 「這台 Mac 送的」 (also `operate` from this Mac) and 「這台機器自己的」 (`ticket`, `self`). Not ticked: one group for each other person or machine, 「直接在那台機器上開的」 (`hand`, since anyone with a login may have typed it), and 「來源不明」. A piece with even one part from somebody else stands in that person's group.
+They order the list and 全部停下. Ticked at the start: 「這台 Mac 送的」 (also `operate` from this Mac) and 「這台機器自己的」 (`ticket`, `self`). Not ticked: one group for each other person or machine, 「直接在那台機器上開的」 (`hand`, since anyone with a login may have typed it), and 「來源不明」. A piece with even one part from a group that is not ticked stands in that group; with several, in the first of them in this order, and the row names the rest.
 
 ### The report
 `unit-status` gets a fourth field, `work`, only for a granted device with `machine.v1`; today's decoder refuses more than three. It holds `{ at, sb, can, intake, seen, rows, more, hidden, ended }`.
 A row: id, title, parts, origin, project folder name, `since`, state (working, monitoring, queued n, waiting for an answer, put away, away), helpers by name and state, running commands by name and age, `stop` (section 3), and what stays (folder, branch, head, commits not on origin, number of uncommitted files).
 - **Size.** 48,000 bytes, as `boxreports.ts` keeps: 40 open rows, then those that ended in the last 24 hours. A title is cut at 300 bytes with a mark. The rest is counted: 「還有 n 件沒列出來」. A row with a stop always goes.
 - **Age.** On a change, at most every 5 seconds, and once a minute. The Mac dates it by its own clock; after 3 minutes without one (`UNITS_FRESH_MS`) the machine is 連不上.
-- **Kept.** The Mac writes the last list to `<state>/remote/<device>/list.json`, so 「最後一份清單 05:52」 outlives a restart. `unitsSeen` is memory only and drops a box after 30 minutes.
-- **Teams.** An envelope is sealed for one team. A piece goes with the team that owns it, the machine's own with the first team of its policy that holds the device.
+- **Kept.** The Mac writes the last list of each team to `<state>/remote/<device>/list-<team>.json`, so 「最後一份清單 05:52」 outlives a restart. `unitsSeen` is memory only and drops a box after 30 minutes.
+- **Teams.** An envelope is sealed for one team. Each piece, a hidden one too, is in exactly one: that of the team that owns it, or the first team of the machine's policy that holds the device. So the page joins the files by adding rows, `more` and `hidden`. `intake`, `seen` and `can` are the whole machine's in each, and the newest counts. The age is each team's own; the machine is 連不上 when all are too old, and before that the older rows stand under their time.
 
 ## 2. No new work
 **One rule: a start passes only when it names an open piece and adds no part to it. Everything else is new and is refused while the switch is off.**
@@ -68,20 +78,21 @@ The switch is `<state>/intake.json`, `{ v, open, by, at, req }`, written whole a
 | Pool push, claim, worker item, pull; given item | covered (`poolwire.ts`, `claimItem`, `poolpull.ts`, `gives.ts`) | same place; a give already begun goes on |
 | Link job, pool script, evidence run | covered (`jobrun.ts`, `jobsink.ts`, `pool/cli.ts`, `evidencerun.ts`) | same place |
 | Ticket pickup, night wake, `call_tower` with `route`, launch queue | covered (`tickets.ts`, `boxnight.ts`, `claimwatch.ts`, `towergate.ts`, `capwatch.ts`) | same place |
-| **Message over the link** | **not covered**: no check in `beginAlly`; `openFor` in `holdinbox.ts` opens a tower | from a device with no open piece there: an answer by code, no run. With one: a run that may answer and pass it on to that piece; it can open nothing and take no item |
+| **Message over the link** | **not covered**: no check in `beginAlly`; `openFor` in `holdinbox.ts` opens a tower | from a device with no open piece there (`away` does not count): an answer by code, no run. With one: a run that may answer and pass it on to that piece; it can open nothing and take no item |
 | **A main opened by a tower run** | **not covered**: no check in `opener.ts` | refused in `openHeld`, before anything is made |
 | Integrator, train | not covered | pass for a session of that machine, since they land finished work; refused for another device |
 | A pi that comes back: revived main or restored pane (`reviver.ts`), revived helper (`childrevive.ts`), moved session (`movehost.ts`) | `boxnight.ts` only; a restore and a helper do not even go through `startPi` | passes while its piece is open and not stopped |
 | Take-over of a closed main's work (`adopt`); base, main or member opened on its own page (`spawn.ts`) | not covered | refused, with where the switch is |
 | **A new turn in an idle main**: message, loop, keyboard | **not covered** | the session gate |
 
-**The session gate.** A turn can begin from many places, and no hook can refuse them all. What counts is that no work is done in it. While the switch is off, sb's `tool_call` hook refuses every tool but reading and answering in a main or member with no open piece; `hygiene.ts` blocks calls that way now. A command typed with `!` is no tool call, so the hook `user_bash` refuses it the same way. While the switch is on, the first such call opens the piece.
+**The session gate.** A turn can begin from many places, and no hook can refuse them all. What counts is that no work is done in it. While the switch is off, sb's `tool_call` hook refuses every tool but reading and answering in a main or member with no open piece; `hygiene.ts` blocks calls that way now. A command typed with `!` is no tool call, so the hook `user_bash` refuses it the same way.
 **Not covered, and said in the guide:** a plain message to a session at work still arrives, as talk, and no code can tell whether it asks for more; a bare shell on the machine; a pi started without straw-boss.
 
 **What is on its way.**
 - The Mac knows the switch from the list and refuses a post at once: 「agent-tower-01 從 06:20 起不接新工作」. `auto` skips the machine. A push in the relay is refused on arrival with that reason, and the item is open on the Mac again.
 - An item received but not begun waits there. The page shows 「對方收下了，還沒開始」 with 「收回」. It starts when he opens the switch.
-- **After a reconnection or a start of its server,** the machine sends the op `sync` to each granted device on each team and starts nothing new until the answers are there. An answer comes after everything sent before it, so the backlog has been read; it also repeats the requests the machine has not acknowledged. Requests read meanwhile are carried out then too, so a stop that he cancelled while the machine was away is not carried out before its `unstop` is read. Without an answer in 2 minutes (the Mac sleeps, the relay stays away) the machine goes on by the switch on its own disk. Work that is open already never waits for this.
+- **After a reconnection or a start of its server,** the machine sends the op `sync` to each granted device on each team and starts nothing new until it is answered. The answer carries every standing request of that Mac and its newest `intake`, and the machine carries out only those: a stop it read from the queue and does not find there was cancelled. What the answer overtook cannot start later, since a receiver drops an older `seq` (`envelope.ts:132`).
+- **Without an answer in 2 minutes** (the Mac sleeps, the relay stays away) the machine goes on by what it has read, and the switch on its disk. It then does carry out a stop, unless it has read its `unstop` too: he pressed stop, so that is the safe side. The 2 minutes count from the first reconnection since that Mac's last answer, so a relay that comes and goes does not stretch them. Work that is open already never waits. `capsOf` keeps `machine.v1` over a restart as it keeps `report.v1`, or the machine would not know whom to ask.
 - The page shows the switch as the machine last reported it, and 「等機器收到」 until a list names the request in `seen`.
 
 ## 3. Stop
@@ -97,18 +108,18 @@ The switch is `<state>/intake.json`, `{ v, open, by, at, req }`, written whole a
 - **Kept until done.** Each request, `intake` too, has a random id. The list carries in `seen` the ids the machine has taken (the last 50 a device), and the Mac sends an unanswered request again whenever a list comes without its id. It has no age limit, and an id that arrives twice changes nothing. That is safe because a stop names a piece, not a main: if the piece has ended, the answer is when and how, and nothing is touched. `unit-stop` keeps its 15 minutes, because its handle names a main that may do other work by then.
 - **A piece without a file** is answered `unknown`: an open piece never loses its file, so no session works under that id. The page: 「那台機器已經沒有這件工作的紀錄」.
 - **Withdrawn** by the op `unstop`; if ending has begun, the answer says so. **Several** are one request a piece. If 「關掉接新工作」 is ticked, `intake` goes first. 「5 件，已停 3」 counts the pieces he ticked.
-- **Two granted devices:** for a stop the first counts and both see the result; for the switch the last to arrive counts, and the page names who set it.
+- **Two granted devices:** for a stop the first counts and both see the result; for the switch the last to arrive counts, and the page names who set it. On one Mac a newer `intake` replaces the older in `requests.json`, and the machine refuses an older one from the same Mac, as `boxnight.ts` does for the drain.
 
 ### What the machine does
 Today `closemain.ts` refuses while a turn runs, a helper works, a monitor runs, a dialog is open or messages wait, and the sweep asks again without end. `closing.ts:37` also refuses while a handover or rotation is unresolved. That guards against an agent's mistake. Here the owner has read what ends with the piece and has decided, so none of these holds his stop.
 `stopPiece` in `src/server/endwork.ts`, under the piece's lock:
 1. Mark the piece `ending`. The session gate then refuses every tool in it, and `admit` every new session: a helper, a revive, a successor. A handover or rotation in flight is cancelled; a successor that is already open is one of the `owners` and ends with the piece.
 2. Take back its queue, cancel its dialogs, abort the turn; the same in each helper, which then quits. A job is cancelled the job's own way.
-3. Ask each live session of the piece to quit with `by: "owner"`, which `judge` in `closemain.ts` takes from the server alone. Quitting ends its monitors.
+3. Ask each live session of the piece to quit, if this is still its open piece, with `by: "owner"`, which `judge` in `closemain.ts` takes from the server alone. Quitting ends its monitors.
 4. When all have quit, or after 60 seconds, look at what is left. Anything left means `held`.
    An `away` piece has no session to ask and goes straight to step 4. When the machine's server starts, it goes on with every `ending` piece at step 2.
 
-**Force** is offered only after `held`: SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check), first to the piece's pi processes, then to what `left` finds. It never signals what `killSet` protects: Herdr, sb, the broker, another live owner.
+**Force** is offered only after `held`: SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check), first to the piece's pi processes, then to what `left` finds. It never signals a pi whose open piece is another, nor what `killSet` protects: Herdr, sb, the broker, another live owner.
 **Stopped work does not come back.** Each of these reads the stopped piece first:
 - The reviver, `boxnight.ts`, `parkwatch.ts` and `monitorwake.ts` do not reopen its session, and `adoptPlan` in `closeout.ts` refuses its close-out. A received item ends as `stopped` and is not offered again.
 - `deadwatch.ts` sends the tower no `main_died` and no `main_closed`, which ask it to decide what goes on.
@@ -119,13 +130,15 @@ Today `closemain.ts` refuses while a turn runs, a helper works, a monitor runs, 
 
 ### The proof
 「已停下」 needs `left` to answer `{ known: true, rows: [] }`. It uses the owner registry (`src/server/procs.ts`, `killset.ts`).
-Every pi with a pane puts `STRAW_BOSS_OWNER` into its environment (`hygiene.ts`), so what it starts carries it, detached or not; Linux shows it in `/proc/<pid>/environ`. But only helpers and trains register today, so a main's detached programs are not followed, and a pi in run mode has no marker (`hygiene.ts:213`). On a machine a main registers too, with `role: "main"`, an ally run gets a marker from `runkids.ts` as a job does (`jobrun.ts`), and the tick keeps their descendants, also those init adopted. When a main ends by itself, this owner is not reaped: its long-running programs live on as now.
-`left` joins, for **every** id in `owners` and for their helpers, the descendants, the last snapshot, the marker, and orphans in the linked worktrees. So it finds the server that a main started before it handed over.
+Today every pi with a pane puts `STRAW_BOSS_OWNER=pi-<pid>` into its environment (`hygiene.ts`), and what it starts carries it, detached or not; Linux shows it in `/proc/<pid>/environ`. That names a process, not a piece: a pid comes again after a reboot, and one main does many pieces.
+So there is a second marker, `SB_WORK=<piece id>`, read by the same code (`src/procs/marker.ts`). A pi can change its environment for what it starts later, as a train does now (`hygiene.ts:264`): it sets the marker when its piece opens, before the first tool runs, and takes it out when the piece ends. A helper gets the piece in the answer to its `procs-hello`, and its first tool call waits for that; ally runs and jobs get it at the start (`runkids.ts`, `jobrun.ts`). If the server does not answer, the call goes on and the piece is marked as not fully seen.
+On a machine a main registers as an owner too, with `role: "main"`, so that the tick keeps its descendants, also those init adopted. When a main ends by itself, this owner is not reaped: its long-running programs live on as now.
+`left` joins the processes with the piece's marker and, for every id in `owners`, the descendants, the last snapshot and orphans in the linked worktrees, but none that carries another piece's marker. So it finds the server that a main started before it handed over.
 **Where it cannot know** it answers `{ known: false, why }`, and the page never writes 已停下:
-- the piece began before the update, or the process table could not be read;
+- the piece began before the update or is not fully seen, or the process table could not be read;
 - a program was used whose work runs outside tree and environment. `src/heavy/outside.ts` knows them (`worksOutside`: docker, podman, gradle's java, bazel, sccache, dotnet and more); a second set there, `LEAVES`, adds `systemd-run`, `systemctl`, `at`, `crontab`, `ssh`, `tmux`, `screen` and `herdr`. The gate notes such a name in a command, and each tick looks for one among the owner's descendants, so `make up` that calls docker is noted as well. The page: 「它開的程式都停了。它用過 docker，那裡面還有沒有東西在跑，這裡看不到。」
 
-Both are `held` too, but force cannot help, so the button is 「知道了」; the row then says 「你確認過」 with the time.
+Both are `held` too, but force cannot help, so once nothing visible is left the button is 「知道了」. It ends the piece as stopped, unproven, with all that a stop brings (no return, `back`, the notices); the row says 「你確認過」 with the time, never 已停下.
 **What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page promises only what was looked at: under 已停下 stands 「看得到的程式都停了」. Only the new core closes this gap; the guide says so.
 
 ### One interface for the new core
@@ -143,17 +156,16 @@ The new core brings its own, one closed group of processes a piece. Records, req
 - **The sending tab** is told once that the boss stopped or took back its item, so it neither waits nor sends it again.
 
 ## 4. What was sent
-One record a thing sent, on the Mac: `<state>/remote/<device>/sent/<id>.json`, mode 0600. `id` is the origin's `ref`. It is written before the message leaves; if that fails, nothing is sent.
+One record a thing sent, on the Mac: `<state>/remote/<device>/sent/<id>.json`, mode 0600. `id` is the origin's `ref`. It is written before the message leaves; if that fails, nothing is sent. A message gets its id inside `outbox.submit`, so its record is written in that callback, before the envelope is saved; when `holdsend.ts` sends it again as plain `tower`, the record gets the second id too.
 Slice 1 writes it with id, tab, title and time, which is what names the sending tab. Slice 4 adds to the same record: the text in full (title, brief, check, limits, or the message); files by name, size and sha256 with a copy; the commit (sha, subject, branch, on GitHub, not, or not known, size of the bundle); the tab's session, name and project, or 「你」; what sb left out, by name; the machine's receipt (section 5).
 **State,** with times: 等對方收下, 對方收下了，還沒開始, 進行中, 做完, 已停下, 已收回. A message is 做完 when it was answered or its piece ended. Writers: `pool/away.ts` `pushItem`, `link/holdsend.ts`, `server/jobask.ts`.
 **Kept** 90 days, file contents 30 days, 500 MB in all, oldest ended first; unfinished ones always. Items from before the update come from their pool record under 「更新前送的，只查得到這些」. Older messages are not listed: only their ids were kept.
 **最近發生的事** is `<state>/remote/<device>/events.jsonl`: sends, starts, ends, stops, take-backs, switches, the machine lost (連不上這台機器) and back, and one line a visit through the terminal view, without the keys. 30 days or 1 MB; the page shows 30.
 **「收回」**
 - Not received: `cancel`, now with `round`. A later ack gets `cancel` too. Received, not begun: the machine drops it and confirms with `back`.
-- Begun: a stop with `then: "back"`. Only the confirmed stop sends `back`, with folder, branch, head and what is not pushed. The item is then open on the Mac, bound to its tab, with that text and no `device`, so `auto` does not send it again. While the stop is held, it stays 進行中.
+- Begun: a stop with `then: "back"`. Only the confirmed stop, or 「知道了」, sends `back`, with folder, branch, head and what is not pushed. The item is then open on the Mac, bound to its tab, with that text and no `device`, so `auto` does not send it again. While the stop is held, it stays 進行中; after 「知道了」 the item says that the stop was not proven.
 - 已停下 and not back yet: the item keeps 「收回」, which sends `back` without another stop.
-- In a piece with parts from others, 「收回」 stops them too, so the page asks first and names them with their titles. Their parts end as `stopped`, and each sender gets the notice of section 3.
-- A message can be taken back until a run has read it; then its piece offers 「停下」.
+- In a piece with other parts, 「收回」 stops them too, so the page asks first and names each with its title: his own other items and those of others. They end as `stopped`; his own can then be taken back, and each other sender gets the notice of section 3. A message can be taken back until a run has read it; then its piece offers 「停下」.
 
 ## 5. Handoff, nothing lost (todo #214)
 **Lost today.** 0.209.0 refuses `brief` and `files` where it would drop them, but `brief` still goes only with `to` or `worker`, and `files` only with `to`. `pushBodyOf` silently cuts the title to 200 bytes (66 Chinese characters), the poster's name to 40 and the evidence to 5. `gives.ts` writes files that no prompt names; a new main gets neither title nor check, a running main only the title. `prepareWorktree` starts from origin, so from an old commit if origin is behind the Mac.
@@ -203,9 +215,9 @@ The boss sees these with slice 1, as pictures of the built page or as text; each
 1. 「對方收下了，還沒開始」, a state of a sent item, and 「等機器收到」 at the switch.
 2. 「看得到的程式都停了」 under 已停下, instead of 「機器回報，已經沒有東西在跑」 in frame 4, which promises more than the machine can see.
 3. The docker sentence of section 3 with 「知道了」, and 「你確認過」 with the time after it.
-4. A piece whose session is gone: 「現在沒有在跑：機器重開過，或它當掉了」, with 「停下」.
+4. A piece whose session is gone: 「它的分頁已經不在了，原因不明；它開的程式可能還在跑」 with 「停下」; and one that ended as lost: 「中斷了，不會自己接著做」.
 5. Groups in 全部停下: 「這台機器自己的」 instead of 「這台機器自己接的票」, 「直接在那台機器上開的」, a group for the other machine, and 「來源不明」.
-6. The question before 「收回」 when other people's work ends with it.
+6. The question before 「收回」 when other work ends with it, his own or that of others.
 7. 「還有 n 件沒列出來」, 「有 n 件這台 Mac 不能看」, 「那台機器已經沒有這件工作的紀錄」, 「更新前送的，只查得到這些」, and the heads for an old version and a missing grant (section 8).
 8. Sending off: 「不送分頁和智慧體的名稱、狀態、數量和工作清單。這台機器也不能再跟這台 Mac 要工作。」
 
@@ -229,21 +241,22 @@ A machine set back to an older version ignores `intake.json` and takes work agai
 ## 10. Slices
 Each is useful and released alone. Each runs `npm run check:fast` and its named tests, which fail today, and brings its guide page and `commands.md` in both languages.
 
-**1. See.** Pieces, origins, list, the small sent record, page with heads, rows and events. A button that is not built is not drawn.
-- Files: `src/work/{piece,store}.ts`, `src/server/{worklist,machinespage}.ts`, `src/contracts/machines.ts`, `src/link/{kinds,unitstatus,holddialogs,holdertypes}.ts`, the writers of sections 1 and 4, `src/{control,operateroutes}.ts`, `gui/{machines,pagedoor,ade,adelist,adephone,ademenu}.ts`, `gui/machines.css`, `scripts/budgets.mjs`.
-- Check: `tests/work-origin.test.ts`, each way in gives its origin, an older session `unknown`, a killed session leaves its piece open and away, a 12-minute turn without a todo keeps it; `tests/work-list.test.ts`, a given item's main and a self-picked ticket are listed, nothing without the grant, a team's piece only as a number for a `box` device that is no admin of that team, 48,000 bytes, three fields for an old decoder. Real machine: each list matches the machine's own terminal; an item, a message and an own ticket name the right sender.
+**1. See.** Pieces, origins, list, the small sent record, page with heads, rows and events. A button that is not built is not drawn. Rows have no `stop`, `can` is empty and `seen` is not sent; `behind`, `sync` and `SB_WORK` come with the slices that use them.
+- Files, the piece: `src/work/{piece,store}.ts`, `src/workgate.ts` (opens it), `src/{closing,opener}.ts`, `src/server/{deadwatch,poolbox,gives,runstart,runend,towerruntool,towergate,operatebox}.ts`, `src/jobs/ledger.ts`, `src/pool/tickets.ts`.
+- Files, list and page: `src/server/{worklist,machinespage,sentrecord,jobask}.ts`, `src/contracts/machines.ts`, `src/link/{kinds,unitstatus,holddialogs,holdertypes,holdsend}.ts`, `src/pool/away.ts`, `src/{control,operateroutes}.ts`, `gui/{machines,pagedoor,ade,adelist,adephone,ademenu}.ts`, `gui/machines.css`, `scripts/budgets.mjs`.
+- Check: `tests/work-origin.test.ts`, each way in gives its origin, an older session `unknown`, a colleague's turn an hour after the boss's keys `hand`; `tests/work-end.test.ts`, one case a row of the table in section 1, a 12-minute turn without a todo stays open; `tests/work-list.test.ts`, a given item's main and a self-picked ticket are listed, nothing without the grant, a team's piece only as a number for a `box` device that is no admin of that team, two teams' lists join after a restart of the Mac, 48,000 bytes, three fields for an old decoder. Real machine: each list matches the machine's own terminal; an item, a message and an own ticket name the right sender.
 
 **2. No new work.** Switch and gates.
-- Files: `src/{intake,workgate,boxstart,opener,spawn,reviver,childrevive}.ts`, the callers of `draining`, `src/server/{runstart,opentower,movehost}.ts`, `src/link/{pool,holdinbox}.ts`, `gui/machines.ts`.
-- Check: `tests/intake-gate.test.ts`, one case a row of section 2, closed for 5 hours and over a restart; an item queued before the closing request does not start after a reconnection, and without an answer own tickets go on after 2 minutes; a stop and its `unstop` in one backlog stop nothing; `!` in an idle main is refused; one case reads the source and names every `startPi`, `pane run` and `pane restore` that starts a pi without `admit`. Real machine: closed overnight with tickets waiting; the running piece finishes, nothing starts, also after a reboot.
+- Files: `src/{intake,workgate,boxstart,opener,spawn,reviver,childrevive}.ts`, the callers of `draining`, `src/server/{runstart,opentower,movehost}.ts`, `src/link/{pool,holdinbox,holder,holdsend}.ts`, `gui/machines.ts`.
+- Check: `tests/intake-gate.test.ts`, one case a row of section 2, closed for 5 hours and over a restart; an item queued before the closing request does not start after a reconnection, and without an answer own tickets go on after 2 minutes; an older `intake` does not undo a newer one; `!` in an idle main is refused; one case reads the source and names every `startPi`, `pane run` and `pane restore` that starts a pi without `admit`. Real machine: closed overnight with tickets waiting; the running piece finishes, nothing starts, also after a reboot.
 
 **3. Stop.** One, all, force, withdraw, 要你處理, the colleague's notice.
-- Files: `src/server/{endwork,stopops,procs,procsops,runkids,boxnight,parkwatch,poolwatch,ticketwatch,deadwatch,monitorwake,revoke}.ts`, `src/{closemain,closing,closeout,bridge,hygiene,reviver}.ts`, `src/heavy/outside.ts`, `src/pool/{tickets,claimwatch}.ts`, `gui/{machines,adestate}.ts`.
-- Check: `tests/stop-piece.test.ts`, a request 16 minutes old is carried out, also with a teammate's caps stale; one for an ended piece leaves the main's next piece alone; helper, monitor and dialog do not hold it; a detached child gives `held` with its name, then force and 已停下; a server started before a handover is found; `docker` gives `known: false`, also inside a script; a restart in `ending` goes on. `tests/stop-stays.test.ts`: 31 minutes later the ticket is still claimed, the tower got no notice, and adopt, `start`, `pickup` and a revive are refused. Real machine, Linux: a piece with a helper, a monitor and a `setsid` child, and a stop asked while the network is off. Processes are checked over ssh, not on the page.
+- Files: `src/server/{endwork,stopops,procs,procsops,runkids,jobrun,boxnight,parkwatch,poolwatch,ticketwatch,deadwatch,monitorwake,revoke}.ts`, `src/{closemain,closing,closeout,bridge,hygiene,reviver,workgate}.ts`, `src/procs/{marker,killset}.ts`, `src/heavy/outside.ts`, `src/pool/{tickets,claimwatch}.ts`, `gui/{machines,adestate}.ts`.
+- Check: `tests/stop-piece.test.ts`, a request 16 minutes old is carried out, also with a teammate's caps stale; one for an ended piece leaves the main's next piece alone; helper, monitor and dialog do not hold it; a detached child gives `held` with its name, then force and 已停下; a stop whose `unstop` the answer to `sync` overtook stops nothing, and without an answer a stop already read is carried out; after `/new` in the same pi, or with a pid used again, the other piece is not touched; a server started before a handover is found; `docker` gives `known: false`, also inside a script; a restart in `ending` goes on. `tests/stop-stays.test.ts`: 31 minutes later the ticket is still claimed, the tower got no notice, and adopt, `start`, `pickup` and a revive are refused. Real machine, Linux: a piece with a helper, a monitor and a `setsid` child, and a stop asked while the network is off. Processes are checked over ssh, not on the page.
 
 **4. Sent record and take-back.**
 - Files: `src/server/{sentrecord,remotefiles,jobask,poolbox}.ts`, `src/pool/{away,drop,post}.ts`, `src/link/holdsend.ts`, `gui/machines.ts`.
-- Check: `tests/sent-record.test.ts`, a post, a message and a job leave a full record before the send; begun work comes back only after the confirmed stop, with its folder; a stopped item can still be taken back; a mixed piece asks first and tells the others; `auto` leaves it. Real machine: take back begun work with an unpushed commit; the folder on the page exists there.
+- Check: `tests/sent-record.test.ts`, a post, a message and a job leave a full record before the send; begun work comes back only after the confirmed stop, with its folder; a stopped item can still be taken back; a mixed piece asks first and tells the others; 「知道了」 on a docker piece brings its item back; `auto` leaves it. Real machine: take back begun work with an unpushed commit; the folder on the page exists there.
 
 **5. Handoff.** `handoff.v1`; closes todo #214.
 - Files: `src/pool/{handoff,bundle,give,fields,tool,switch}.ts`, `src/link/pool.ts`, `src/server/{gives,workeropen,poolbox,linkwaitsops,runtools}.ts`, `src/workerhandoff.ts`.
@@ -257,10 +270,9 @@ Update the machines before the Mac: an old Mac loses nothing, and the page finds
 ## 11. Settled by reading, and still open
 - **Settled:** `tool_call` fires for every tool: codemode's nested calls use the same hook (pi 1.12.0, `dist/core/agent-session.js:485-506`), MCP calls too (`docs/mcp.md`, Permissions).
 - **Settled:** quitting pi ends its monitors (pi-todo-monitor 0.5.0): each has its own process group (`monitor-manager.ts:237`), which gets SIGTERM and after 5 seconds SIGKILL (`:452`, `:467`). If its database does not answer, the commands are left running on purpose (`jobs/runner.ts:54`), and `left` finds them.
-- **Settled:** no sign says that a backlog has been read: `applying` covers one chunk (`src/link/sse.ts:319-321`), and only an attended device asks for it (`linkwaitsops.ts:119`). Hence `sync`.
+- **Settled:** no sign says that a backlog has been read: `applying` covers one chunk (`src/link/sse.ts:319-321`), and only an attended device asks for it (`linkwaitsops.ts:119`). Hence `sync`, whose answer names all that stands, so it rests on no order of the relay's queue.
 - **Settled:** `MainFacts.kids` is no list of helpers in work: it holds the pane subagents with an id, ended ones too (`capops.ts:52`). The row counts from `workers`.
 - **Open,** slice 1: the bytes freed in `ade` (no GUI was built here); whether `workers` names helpers of helpers; that `policy.json` on both machines says what the inventory says (`operate: box` for the boss's Mac).
-- **Open,** slice 2: that the relay hands out a team's queue in the order it took it, on which `sync` rests. Its source was not read.
 
 ## 12. Questions for the owner
 None blocks slice 1; the spec takes the default.
