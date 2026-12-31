@@ -63,10 +63,28 @@ const docHost = (cap: string, rev: string, known: boolean) => ({
 	send: (answer: Parameters<ReturnType<typeof deliverToDoc>>[0]) => deliverToDoc((path, body) => (docHooks.post ?? post)(path, body), cap, rev)(answer),
 });
 
+/** A picture in the text opens large on a tap or by the keyboard, and steps through the others of the document (lightbox.ts); one that cannot be read says so in its place. On the body, since the blocks draw the text again. */
+function pictures(body: HTMLElement) {
+	const all = () => [...body.querySelectorAll<HTMLImageElement>(".md-pic > img")], hit = (e: Event) => all().indexOf(e.target as HTMLImageElement);
+	const large = (e: Event) => {
+		const at = hit(e);
+		if (at < 0 || all()[at]!.closest("a")) return;
+		e.preventDefault();
+		const srcs = all().map((img) => img.getAttribute("src")!);
+		void import("./lightbox.ts").then(({ lightbox }) => lightbox(srcs, at));
+	};
+	body.addEventListener("click", large);
+	body.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") large(e); });
+	body.addEventListener("error", (e) => {
+		const img = all()[hit(e)];
+		img?.closest(".md-pic")!.replaceWith(h("em", { class: "pic-gone" }, [img.getAttribute("alt"), m.image_unavailable()].filter(Boolean).join(" · ")));
+	}, true); // it does not bubble
+	return body;
+}
 /** The document's Markdown with its blocks, locked as the server's record says (it comes with the text) for this text. */
 function drawn(cap: string, { text, rev = "", answered }: Loaded) {
 	if (answered) lockFor("doc", cap, rev).seed({ done: answered.done, pending: answered.pending });
-	return mdBody(text, "md", docHost(cap, rev, !answered?.unreadable));
+	return pictures(mdBody(text, "md", docHost(cap, rev, !answered?.unreadable)));
 }
 const say = (o: Open, text: string, tone = "") => ((o.state.dataset.tone = tone), (o.state.textContent = text));
 const fail = (o: Open, text: string) => ((o.failed = true), say(o, text, "error")); // it loads again when it next shows

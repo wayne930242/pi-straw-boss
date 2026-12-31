@@ -106,3 +106,30 @@ test("on a phone the card's button is a full tap target, and a document's table 
 	assert.match(body(".md-pic"), /overflow: auto/);
 	assert.match(css("ade.css"), /\.d-view \{ flex: 1; min-width: 0; min-height: 0;/, "the document scrolls in the sheet and does not grow under the bar");
 });
+
+test("a picture in a document opens large by a tap or the keyboard, among the document's others; one that cannot be read says so", async () => {
+	Object.assign(El.prototype, { showModal() {} });
+	const { docHooks, docTile } = await import("../gui/doc.ts");
+	docHooks.load = async () => ({ text: "![Bright](compare-bright.png)\n\n![Dark](compare-dark.png)\n\n![Web](https://example.com/x.png)" });
+	const tile = docTile("u", { cap: "pics", display: "compare.md", kind: "blocks", reason: "r", revision: 1, onScreen: false }).body() as unknown as El;
+	docHooks.load = undefined;
+	page.body.replaceChildren(tile);
+	await settle();
+	const pics = () => tile.querySelectorAll(".md-pic > img") as El[], box = () => page.body.querySelector("dialog.lightbox") as El | null;
+	const wait = async () => { for (let i = 0; i < 50 && !box(); i++) await settle(); };
+	assert.deepEqual(pics().map((p) => [p.getAttribute("role"), p.getAttribute("tabindex"), p.getAttribute("aria-label")]), ["Bright", "Dark"].map((alt) => ["button", "0", `${m.image_viewer()}: ${alt}`]));
+	pics()[1]!.bubble("click");
+	await wait();
+	assert.deepEqual([(box()!.querySelector("img") as El & { src?: string }).src, box()!.querySelector(".lb-count")!.textContent], ["doc/pics/compare-dark.png", "2 / 2"]);
+	box()!.remove();
+	pics()[0]!.bubble("keydown", { key: "x" });
+	await settle();
+	assert.equal(box(), null);
+	pics()[0]!.bubble("keydown", { key: "Enter" });
+	await wait();
+	assert.equal(box()!.querySelector(".lb-count")!.textContent, "1 / 2");
+	box()!.remove();
+	pics()[0]!.bubble("error");
+	assert.equal(pics().length, 1);
+	assert.equal(tile.querySelector(".pic-gone")!.textContent, `Bright · ${m.image_unavailable()}`);
+});
