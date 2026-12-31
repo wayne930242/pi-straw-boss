@@ -14,7 +14,7 @@ import { queuedIn, readQueues } from "../queued.ts";
 import { type DeadRow, gatherDead, roleRefusal } from "../revive.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
-import { type EndFacts, type GoneFacts, held, type Helper, holder, type Part, type Piece, type PieceTeam, verdictOf } from "../work/piece.ts";
+import { type EndFacts, type GoneFacts, held, type Helper, holder, type Part, type Piece, type PieceTeam, teamsOf, verdictOf } from "../work/piece.ts";
 import { changePiece, endPiece, handOnWork, hasGate, openPieces, pruneWork, readPiece, recording, setRecording, takeWork } from "../work/store.ts";
 import { linkDevice } from "../work/ways.ts";
 import { jobOwner } from "./jobrun.ts";
@@ -192,7 +192,7 @@ export function createWorkLook(d: WorkLookDeps) {
 	}
 	/** Whose it is: the team it came by, else what the operate check says of its session, once both witnesses are there. */
 	function teamOf(p: Piece, world: ReturnType<typeof worldOf>): PieceTeam | undefined {
-		const team = p.parts[0]!.origin.team, at = holder(p);
+		const [team] = teamsOf(p.parts[0]!.origin), at = holder(p);
 		if (team) return { team };
 		return at.kind === "session" ? ownerOf(world, at.id, true) : { box: true };
 	}

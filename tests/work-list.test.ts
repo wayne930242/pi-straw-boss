@@ -17,14 +17,19 @@ import { LinkStore } from "../src/link/store.ts";
 import { UnitReporter } from "../src/link/unitstatus.ts";
 import { fitWork, readWork, WORK_BYTES, WORK_CAP, WORK_ROWS, type WorkList, writeWork } from "../src/link/workwire.ts";
 import { pushItem } from "../src/pool/away.ts";
-import { poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { claimItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
 import { reserveTicket } from "../src/pool/tickets.ts";
 import { machinesOf } from "../src/server/machineswire.ts";
 import { createRemote, type Machine, type RemoteDeps } from "../src/server/remote.ts";
 import { readEvents } from "../src/server/remotefiles.ts";
+import { createSentRecord } from "../src/server/sentrecord.ts";
+import { writeRun } from "../src/server/towerrunstore.ts";
 import { createWorkList } from "../src/server/worklist.ts";
 import { verdictOf } from "../src/operateroutes.ts";
-import { recording, takeWork } from "../src/work/store.ts";
+import { markHandedOver } from "../src/roles.ts";
+import { runOwner } from "../src/work/piece.ts";
+import { passWork, recording, takeWork } from "../src/work/store.ts";
+import { takeRun } from "../src/work/ways.ts";
 import { bundle } from "./gui-fakes.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
 import { until } from "./link/fakes.ts";
@@ -111,18 +116,35 @@ test("each piece is in exactly one team's list: its owner's, else the first team
 	assert.deepEqual([one.list(A), titles(one.list(B)), one.list(B)!.hidden], [undefined, ["beta", "own"], 1], "a team the device is not in: its piece is a number in the list there is");
 });
 
-test("a part that came by another team than the envelope's is a number in it, without its title and its sender", async () => {
+test("a part that came by another team than the envelope's is a number in it, without its title and its sender; the reader's own ids are in it all the same", async () => {
 	const a = w.main(sid(1), { status: "working" });
 	w.take(a, { kind: "message", device: LIN, team: A, ref: "m1" }, "alpha's");
 	w.pass(1);
-	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "item", device: DESK, team: B, ref: "p_secret" }, title: "secret of beta" }, now: w.now() });
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "item", device: DESK, team: B, ref: "p_9" }, title: "secret of beta" }, now: w.now() });
 	w.pass(1);
 	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "hand" }, title: "by hand" }, now: w.now() });
 	await w.look();
 	const both = machine(), l = both.list(A)!;
 	assert.deepEqual(l.rows.map((r) => [r.parts.map((p) => p.title), r.partsMore]), [[["alpha's", "by hand"], 1]]);
 	assert.doesNotMatch(writeWork(l), /secret/);
+	assert.deepEqual([l.rows[0]!.refs, l.rows[0]!.refsMore], [["p_9"], undefined], "what this reader sent, and nothing of what another device did");
 	assert.deepEqual([both.list(B)!.rows, both.list(B)!.hidden], [[], 0], "and the piece is in one list only");
+});
+
+test("a main with work of two teams that posts an item for itself, and the main it hands work to, are listed for an admin of both, and are a number for an admin of one", async () => {
+	const [a, b] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	w.take(a, { kind: "message", device: DESK, team: A, ref: "m1" }, "alpha's");
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device: DESK, team: B, ref: "m2" }, title: "secret of beta" }, now: w.now() });
+	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "secret of both" }, by: `session:${a}`, now: w.now() });
+	assert.ok("item" in claimItem(w.stateDir, poolKey(w.checkout).key, it.id, { by: a, now: w.now() }));
+	await w.look();
+	assert.deepEqual([titles(machine().list(A)), machine().list(A)!.hidden], [["alpha's"], 0], "its own item is work it has already");
+	passWork(w.stateDir, { from: a, to: b, now: w.now(), title: "secret of both too" });
+	await w.look();
+	const l = machine().list(A)!;
+	assert.deepEqual([titles(l), l.hidden, l.rows.map((r) => r.refs)], [["alpha's", "main 002"], 0, [["m1", "m2"], ["m1", "m2"]]]);
+	assert.doesNotMatch(writeWork(l), /secret/, "a title that may speak of beta's work is not for alpha's envelope");
+	for (const admin of [[A], [B]]) assert.deepEqual([A, B].map((t) => machine({ admin }).list(t)!).map((x) => [x.rows.length, x.hidden]), [[0, 2], [0, 0]], "one team's admin");
 });
 
 test("ended pieces are listed for 24 hours with every id the device sent", async () => {
@@ -161,6 +183,19 @@ test("a list keeps within 48,000 bytes and 40 rows: titles go first, then rows, 
 	assert.deepEqual(readWork(writeWork(fit)), fit, "and the reader takes it as it is");
 });
 
+test("the ids of a row are bounded, the newest stay, and a list that is too long loses ids before it loses rows; what is cut is counted", async () => {
+	takeRun(w.stateDir, "w1", "1", Array.from({ length: 130 }, (_, i) => ({ id: `m${i}`, device: DESK, team: A, text: "one" })), w.now());
+	await w.look();
+	const [r] = machine().list()!.rows as [WorkList["rows"][number]];
+	assert.deepEqual([r.refs!.length, r.refs![0], r.refs!.at(-1), r.refsMore], [100, "m30", "m129", 30]);
+	const refs = Array.from({ length: 100 }, (_, i) => String(i).padStart(32, "0")), fit = fitWork(listOf(Array.from({ length: 40 }, (_, n) => row(n, { refs, refsMore: 1 }))));
+	assert.ok(Buffer.byteLength(writeWork(fit)) <= WORK_BYTES);
+	assert.deepEqual([fit.rows.length, fit.more, fit.rows[0]!.refs!.at(-1), fit.rows[0]!.refs!.length + fit.rows[0]!.refsMore!], [40, 0, refs.at(-1), 101]);
+	assert.deepEqual(readWork(writeWork(fit)), fit);
+	const long = readWork(writeWork(listOf([row(1, { refs: [...refs, "x1", "x2"] })])))!.rows[0]!;
+	assert.deepEqual([long.refs!.length, long.refsMore], [100, 2], "the reader takes no more either");
+});
+
 test("hostile input: what is no list is nothing, and of a list only what fits the schema stays", () => {
 	for (const bad of ["", "null", "[]", "{", "{}", JSON.stringify({ at: "now", sb: "1" }), JSON.stringify({ at: 1, sb: "<b>" }), " ".repeat(WORK_BYTES + 1)]) assert.equal(readWork(bad), undefined, bad.slice(0, 20));
 	const l = readWork(JSON.stringify({
@@ -180,7 +215,9 @@ test("hostile input: what is no list is nothing, and of a list only what fits th
 	assert.equal(r.parts[1]!.title, "");
 	assert.deepEqual([r.place, r.project, r.stays, r.helpers, r.commands], [undefined, undefined, { folder: "/etc/passwd" }, [{ name: "h", state: "idle" }], [{ name: "ok", since: 5 }]]);
 	assert.deepEqual([l.more, l.hidden, l.can], [7, 0, ["stop"]], "rows that were left out are counted, numbers that are none are not");
-	assert.deepEqual([l.ended.map((e) => [e.by, e.refs]), l.endedMore], [[[{ kind: "unknown" }, ["ok"]]], 1]);
+	assert.deepEqual([l.ended.map((e) => [e.by, e.refs, e.refsMore]), l.endedMore], [[[{ kind: "unknown" }, ["ok"], 2]], 1]);
+	const ids = (refs: unknown, refsMore?: unknown) => { const [x] = readWork(JSON.stringify(listOf([row(1, { refs, refsMore })])))!.rows; return [x!.refs, x!.refsMore]; };
+	assert.deepEqual([ids(["ok", "ok", "../x", {}]), ids("m1"), ids([], 1e99)], [[["ok"], 2], [undefined, undefined], [[], undefined]], "an id of another shape is one that was left out");
 	assert.deepEqual(Object.keys(r).sort(), ["commands", "helpers", "id", "parts", "since", "state", "stays"]);
 	const many = readWork(writeWork(listOf(Array.from({ length: 90 }, (_, n) => row(n)))))!;
 	assert.deepEqual([many.rows.length, many.more], [40, 50]);
@@ -368,6 +405,106 @@ test("a sent thing follows the lists: received, running with its piece, done, or
 	assert.equal(reply.status, 200);
 	assert.deepEqual((reply.body as { states: { state: string }[] }).states.map((s) => s.state), ["waiting", "running", "done"]);
 	for (const [d, id] of [[BOX, "../list"], [BOX, "nothing"], ["../..", "m1"], [LIN, "m1"]] as const) assert.equal(x.remote.sent(d, id).status, 404, id);
+});
+
+for (const [how, when] of [["a batch", "batch"], ["a follow-up", "follow-up"], ["a follow-up that comes after the main was opened, and is forwarded to it", "later"]] as const) test(`two messages that one run took as ${how} go on with the main it opened: neither is done when the run ends, and the main names their tab`, async () => {
+	const x = mac(), run = "0000000000000001", main = w.main(sid(1), { status: "working" }), by = runOwner("w1", run), rec = { id: run, workspace: "w1", kind: "ally" as const, device: DESK, team: A, pane: "w1:p9", agent: "run-1", startedAt: new Date(w.now()).toISOString(), events: [] };
+	const states = () => Object.fromEntries(x.view().sent.map((s) => [s.id, [s.state, s.piece]])), took = (...ids: string[]) => takeRun(w.stateDir, "w1", run, ids.map((id) => ({ id, device: DESK, team: A, text: id })), w.now());
+	const report = async () => { await w.look(MIN); for (const t of [A, B]) x.tell(readWork(writeWork(machine().list(t)!)), t); };
+	for (const id of ["m1", "m2"]) x.remote.note({ id, kind: "message", title: id, tab: "tabs-main", team: A, device: BOX, at: w.now() });
+	writeRun(w.slot, rec);
+	if (when === "batch") took("m1", "m2"); else took("m1");
+	if (when === "follow-up") took("m2");
+	passWork(w.stateDir, { from: by, to: main, now: w.now(), title: "Both of them" });
+	if (when === "later") { took("m2"); passWork(w.stateDir, { from: by, to: main, now: w.now(), join: true }); }
+	assert.equal(w.piece(main)!.parts.length, 1);
+	await report();
+	assert.deepEqual(Object.values(states()).map(([s]) => s), ["running", "running"]);
+	writeRun(w.slot, { ...rec, endedAt: new Date(w.now()).toISOString(), outcome: "done" });
+	await report();
+	assert.equal(w.piece(by)!.end?.how, "done");
+	const its = w.piece(main)!.id, going = { m1: ["running", its], m2: ["running", its] };
+	assert.deepEqual(states(), going);
+	assert.deepEqual(x.view().rows.map((r) => [r.id, r.by, "refs" in r]), [[its, { is: "tab", tab: "tabs-main" }, false]]);
+	for (let i = 0; i < 5; i++) await report();
+	assert.deepEqual(states(), going, "for as long as the main works");
+	w.closed(main);
+	await report();
+	assert.deepEqual(states(), { m1: ["done", its], m2: ["done", its] });
+});
+
+test("work of several of this Mac's tabs, or some that no id names, has no tab", () => {
+	const x = mac(), several = [{ title: "w", by: { kind: "message", device: DESK, several: true } }], by = (over: Record<string, unknown>) => { w.pass(5000); x.tell(readWork(writeWork(now([row(1, { parts: several, ...over })])))); return x.view().rows[0]!.by; };
+	for (const [id, tab] of [["m1", "tabs-main"], ["m2", "tabs-main"], ["m3", "docs-main"]] as const) x.remote.note({ id, kind: "message", title: id, tab, team: A, device: BOX, at: w.now() });
+	assert.deepEqual(by({ refs: ["m1", "m2"] }), { is: "tab", tab: "tabs-main" });
+	for (const over of [{ refs: ["m1", "m2", "m3"] }, { refs: ["m1", "m2", "unheard"] }, { refs: ["m1", "m2"], refsMore: 1 }, { refs: [] }, {}, { refs: ["m1"], parts: [{ title: "w", by: { kind: "operate", device: DESK } }, { title: "w", by: { kind: "message", device: DESK } }] }]) assert.notEqual(by(over).is, "tab", JSON.stringify(over));
+});
+
+test("a thing that joined another team's piece is running there; one that goes into a piece its main was handed is not over", async () => {
+	const [a, c, d] = [1, 2, 3].map((n) => w.main(sid(n), { status: "working" })) as [string, string, string], x = mac();
+	const states = () => Object.fromEntries(x.view().sent.map((s) => [s.id, [s.state, s.piece]])), report = async () => { await w.look(MIN); for (const t of [A, B]) x.tell(readWork(writeWork(machine().list(t)!)), t); };
+	for (const id of ["m1", "m2"]) x.remote.note({ id, kind: "message", title: id, tab: "tabs-main", team: B, device: BOX, at: w.now() });
+	w.take(a, { kind: "message", device: LIN, team: A, ref: "l1" }, "alpha's");
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device: DESK, team: B, ref: "m1" }, title: "beta's" }, now: w.now() });
+	w.take(c, { kind: "message", device: LIN, team: A, ref: "l2" }, "alpha's second");
+	w.take(d, { kind: "message", device: DESK, team: B, ref: "m2" }, "beta's second");
+	await report();
+	assert.deepEqual(states(), { m1: ["running", w.piece(a)!.id], m2: ["running", w.piece(d)!.id] });
+	markHandedOver(w.stateDir, w.fileOf(c), { at: w.now(), to: d });
+	for (let i = 0; i < 4; i++) await report();
+	assert.deepEqual(states(), { m1: ["running", w.piece(a)!.id], m2: ["running", w.piece(c)!.id] });
+});
+
+test("while a list leaves out an id or an open piece, no missing id says that a thing is done or ended", () => {
+	const x = mac(), state = () => x.view().sent[0]!.state, tell = (rows: WorkList["rows"], more: Partial<WorkList> = {}) => { w.pass(MIN); x.tell(now(rows, more)); x.tell(now([]), B); return state(); };
+	const sent = (id: string) => x.remote.note({ id, kind: "message", title: id, team: A, device: BOX, at: w.now() }), ended = () => [over(1, "done", "m1")];
+	sent("m1");
+	assert.equal(tell([doing(1, "m1")]), "running");
+	assert.equal(tell([row(2, { refs: ["other"], refsMore: 1 })], { ended: ended() }), "running", "it may be the id that was cut");
+	assert.equal(tell([], { more: 1, ended: ended() }), "running", "or in the row that was");
+	assert.equal(tell([row(2, { refs: ["other"] })], { ended: ended() }), "done");
+	w.pass(MIN);
+	sent("m2");
+	assert.equal(tell([doing(3, "m2")]), "running");
+	assert.equal(tell([row(4, { refs: [], refsMore: 1 })]), "running");
+	assert.equal(tell([], { ended: [{ ...over(3, "done", "other"), refsMore: 1 }] }), "running", "nor is it over without a word how, while the row that ended may name it");
+	assert.equal(tell([row(4, { refs: [] })]), "ended");
+});
+
+test("a team on which the machine sends no list, for its policy does not name it, holds nothing up once it has been silent or without one for 3 minutes in which this Mac listened", () => {
+	for (const bare of [false, true]) {
+		const x = mac(), state = () => x.view().sent[0]!.state, minute = () => { w.pass(MIN); x.tell(now([])); if (bare) x.tell(undefined, B); return state(); }, beta = x.m.machines[0]!.teams[1]!;
+		x.remote.note({ id: "m1", kind: "message", title: "one", team: A, device: BOX, at: w.now() });
+		x.tell(now([doing(1, "m1")]));
+		if (bare) x.tell(undefined, B);
+		assert.equal(state(), "running");
+		assert.deepEqual([minute(), minute(), minute()], ["running", "running", "running"], "its list may be on its way");
+		beta.up = null;
+		assert.equal(minute(), "running", "this Mac does not hear that team");
+		beta.up = w.now() - MIN;
+		assert.equal(state(), "running", "or has not for long");
+		beta.up = w.now() - HOUR;
+		assert.equal(minute(), "ended");
+	}
+});
+
+test("what this Mac did with a thing stays in its record, however often a machine changes its word", () => {
+	const x = mac(), sent = createSentRecord({ stateDir: x.stateDir, now: w.now, changed: () => {} }), note = () => sent.note({ id: "p_1", kind: "item", title: "one", team: A, device: BOX, at: w.now() }), states = () => sent.view(BOX, "p_1")!.states.map((s) => s.state);
+	note();
+	sent.mark(BOX, "p_1", "back", w.now(), { refused: true });
+	note();
+	for (let i = 0; i < 20; i++) for (const state of ["running", "lost"] as const) { w.pass(5000); sent.mark(BOX, "p_1", state, w.now(), { piece: row(i).id }); }
+	assert.deepEqual([states().slice(0, 3), states().length, states().at(-1)], [["waiting", "back", "waiting"], 20, "lost"]);
+	for (let i = 0; i < 15; i++) { sent.mark(BOX, "p_1", "back", w.now()); note(); }
+	assert.deepEqual([states().length, states()[0], states().at(-1), states().includes("lost")], [20, "waiting", "waiting", false], "its own steps are cut only when there is nothing else");
+});
+
+test("unfinished things fill the page's rows, but the newest finished ones keep a few places", () => {
+	const x = mac(), send = (id: string) => { w.pass(1000); x.remote.note({ id, kind: "message", title: id, team: A, device: BOX, at: w.now() }); };
+	for (let i = 0; i < 12; i++) { send(`d${i}`); x.remote.sink.answered(`d${i}`); }
+	for (let i = 0; i < 60; i++) send(`m${i}`);
+	const v = x.view(), done = v.sent.filter((s) => s.state === "done").map((s) => s.id);
+	assert.deepEqual([v.sent.length, v.sentMore, done], [70, 2, Array.from({ length: 10 }, (_, i) => `d${11 - i}`)]);
 });
 
 test("a machine that says another thing in each list: work that broke off goes on only as another piece, a record keeps 20 states, and few records change in a while", () => {

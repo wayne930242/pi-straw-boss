@@ -16,7 +16,7 @@ export interface SentRecord {
 export interface SentStep { state: SentState; at: number; refused?: true; piece?: string }
 export interface Sending { id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; device: string; at: number; quiet?: true; wait?: string }
 export const SENT_MS = 90 * 24 * 3600_000;
-/** The states a record keeps: how it was sent, and the last ones. What a machine says of a thing can change without end. */
+/** The states a record keeps: how it was sent, and the last ones. What a machine says of a thing can change without end, so what its lists said (a step with a `piece`) goes first, and this computer's own steps only when no other is left. */
 export const STEPS = 20;
 const OVER: readonly SentState[] = ["done", "stopped", "back"];
 const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", "ended", ...OVER];
@@ -25,7 +25,11 @@ export const stateOf = (r: SentRecord) => r.states.at(-1)!;
 export const idsOf = (r: SentRecord) => [r.id, ...(r.also ?? []), ...(r.wait ? [r.wait] : [])];
 /** Nothing that a list says changes it any more. */
 export const over = (r: SentRecord) => OVER.includes(stateOf(r).state);
-const shortened = (steps: SentStep[]) => (steps.length > STEPS ? [steps[0]!, ...steps.slice(1 - STEPS)] : steps);
+function shortened(steps: SentStep[]): SentStep[] {
+	const out = [...steps];
+	while (out.length > STEPS) { const i = out.findIndex((s, at) => at > 0 && at < out.length - 1 && s.piece !== undefined); out.splice(i < 0 ? 1 : i, 1); }
+	return out;
+}
 /** Whether the record can go once it is old. An item's state is the pool's to tell, and a piece that a list named may run on. For the rest nobody will ever say more: a message that no piece of work names stays as it was sent. */
 const spent = (r: SentRecord) => over(r) || stateOf(r).state === "ended" || (r.kind !== "item" && stateOf(r).state !== "running");
 

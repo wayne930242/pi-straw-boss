@@ -1,5 +1,5 @@
 import type { MachineEvent, Sender } from "../contracts/machines.ts";
-import { readWork, type WireOrigin, type WorkList, writeWork } from "../link/workwire.ts";
+import { readWork, type WireEnded, type WireOrigin, type WireRow, type WorkList, writeWork } from "../link/workwire.ts";
 import { addEvents, filesIn, getJson, machinesKept, putJson, remoteFile } from "./remotefiles.ts";
 import { rmSync } from "node:fs";
 
@@ -25,7 +25,7 @@ function moved(w: WorkList, skew: number, now: number): WorkList {
 	return { ...w, at: t(w.at), rows: w.rows.map((r) => ({ ...r, since: t(r.since), commands: r.commands.map((c) => ({ ...c, since: t(c.since) })) })), ended: w.ended.map((r) => ({ ...r, since: t(r.since), at: t(r.at) })) };
 }
 
-export interface ListDeps { stateDir: string; now(): number; sender(device: string, o: WireOrigin): Sender; changed(): void; log(event: string, facts: Record<string, string | number | boolean>): void }
+export interface ListDeps { stateDir: string; now(): number; /** `row`: the one that names it, whose ids tell the tab of work that serves several things. */ sender(device: string, o: WireOrigin, row: WireRow | WireEnded): Sender; changed(): void; log(event: string, facts: Record<string, string | number | boolean>): void }
 const TEAM = /^[A-Za-z0-9_-]{1,80}$/;
 
 export function createRemoteLists(d: ListDeps) {
@@ -45,8 +45,8 @@ export function createRemoteLists(d: ListDeps) {
 		if (!before) return [];
 		const from = before.at - 60_000, known = new Set([...of(device).values()].flatMap((k) => [...k.list.rows, ...k.list.ended]).map((r) => r.id)), over = new Set([...of(device).values()].flatMap((k) => k.list.ended.map((r) => r.id)));
 		return [
-			...next.list.rows.filter((r) => !known.has(r.id) && r.since >= from).map((r): MachineEvent => ({ at: r.since, what: "started", title: r.parts[0]!.title, by: d.sender(device, r.parts[0]!.by) })),
-			...next.list.ended.filter((r) => !over.has(r.id) && r.at >= from).map((r): MachineEvent => ({ at: r.at, what: r.how === "lost" ? "broke" : "ended", title: r.title, by: d.sender(device, r.by) })),
+			...next.list.rows.filter((r) => !known.has(r.id) && r.since >= from).map((r): MachineEvent => ({ at: r.since, what: "started", title: r.parts[0]!.title, by: d.sender(device, r.parts[0]!.by, r) })),
+			...next.list.ended.filter((r) => !over.has(r.id) && r.at >= from).map((r): MachineEvent => ({ at: r.at, what: r.how === "lost" ? "broke" : "ended", title: r.title, by: d.sender(device, r.by, r) })),
 		].sort((a, b) => a.at - b.at);
 	}
 	return {

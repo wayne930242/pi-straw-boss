@@ -4,7 +4,7 @@ import { bodyOf } from "../headerfields.ts";
 import { readAsk } from "../jobs/ledger.ts";
 import { type RemoteSink, UNITS_FRESH_MS } from "../link/holdertypes.ts";
 import type { MainStatus } from "../link/kinds.ts";
-import { WORK_CAP, type WireOrigin, type WireRow } from "../link/workwire.ts";
+import { WORK_CAP, type WireEnded, type WireOrigin, type WireRow } from "../link/workwire.ts";
 import type { Item } from "../pool/rule.ts";
 import { readItems, readPools } from "../pool/store.ts";
 import { addEvents, DEVICE, dropEvent, readEvents, shownEvents, trimEvents } from "./remotefiles.ts";
@@ -25,7 +25,8 @@ export interface RemoteDeps {
 	/** What an older machine says of its mains. */ mains(device: string): { at: number; sb?: string; mains: MainStatus[] }[];
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
-export const SENT_SHOWN = 50, VISIT_MS = 10 * 60_000;
+/** The sent things the page shows, and how many places the finished ones have when the unfinished fill it. */
+export const SENT_SHOWN = 50, SENT_OVER = 10, VISIT_MS = 10 * 60_000;
 /** A machine that speaks without a list this long lets this computer see none; one whose list stood before, after 3 minutes. */
 const BARE_MS = 90_000;
 const DAY = 24 * 3600_000;
@@ -37,7 +38,7 @@ const GONE_MS = 30_000;
 export function createRemote(d: RemoteDeps) {
 	let rev = d.now(), said = "", pruned = 0;
 	const born = d.now(), changed = () => void rev++;
-	const sender = (device: string, o: WireOrigin): Sender => {
+	const sender = (device: string, o: WireOrigin, row: WireRow | WireEnded): Sender => {
 		if (o.kind === "ticket") return { is: "ticket", ...(o.ref ? { ticket: o.ref } : {}) };
 		if (o.kind === "self" || o.kind === "hand" || o.kind === "unknown") return { is: o.kind };
 		if (!o.device) return { is: "unknown" };
@@ -45,7 +46,8 @@ export function createRemote(d: RemoteDeps) {
 		if (o.kind === "operate") return mine ? { is: "view" } : { is: "view", device: o.device, label: d.label(o.device) };
 		if (o.device === device) return { is: "self" };
 		if (!mine) return { is: "device", device: o.device, label: d.label(o.device) };
-		const tab = o.ref ? sent.find(device, o.ref)?.tab : undefined;
+		// Work that serves several things has a tab only when all that this computer has in the row are of that one.
+		const tabs = new Set((o.ref ? [o.ref] : o.several && !row.refsMore ? row.refs ?? [] : []).map((ref) => sent.find(device, ref)?.tab)), tab = tabs.size === 1 ? [...tabs][0] : undefined;
 		return tab ? { is: "tab", tab } : { is: "mac" };
 	};
 	const lists = createRemoteLists({ stateDir: d.stateDir, now: d.now, sender, changed, log: d.log }), sent = createSentRecord({ stateDir: d.stateDir, now: d.now, changed });
@@ -69,15 +71,22 @@ export function createRemote(d: RemoteDeps) {
 	// ---- What became of a thing that was sent ------------------------------------------------------------------------------------------------------------
 
 	const poolItems = (): Map<string, Item> => { try { return new Map(readPools(d.stateDir).flatMap((p) => readItems(d.stateDir, p.key)).map((it) => [it.id, it])); } catch { return new Map(); } };
-	/** What this computer's things became there, by the lists: the piece that does each, or the one that did it. `pieces`: every open one with the time of its list. `whole`: the time of the oldest list, when together they name all that is open there now. */
+	/** No list is to be expected on a team: the machine's policy need not name each team it is in. It has sent none for 3 minutes in which this computer listened, whether it said something else there or nothing. */
+	function mute(device: string, t: Machine["teams"][number]): boolean {
+		const bare = lists.bareSince(device, t.team);
+		return t.up !== null && d.now() - Math.max(born, t.up, bare ?? lists.toldAt(device, t.team) ?? 0) > UNITS_FRESH_MS;
+	}
+	/** What this computer's things became there, by the lists: the piece that does each, or the one that did it. `pieces`: every open one with the time of its list. `cut`: an open piece or an id was left out of a list that still counts, so a
+	 * thing that no open row names may be at work all the same. `whole`: the time of the oldest list, when together they name all that is open there now. */
 	function doing(m: Machine) {
 		const open = new Map<string, WireRow>(), ended = new Map<string, { id: string; at: number; how: "done" | "lost" }>(), pieces = new Map<string, number>(), self = d.self(), lists = standing(m), now = d.now();
 		for (const { list, at } of lists) {
 			for (const r of list.ended) for (const ref of r.refs) if ((ended.get(ref)?.at ?? -1) < r.at) ended.set(ref, r);
-			for (const r of list.rows) { pieces.set(r.id, at); for (const p of r.parts) if (p.by.ref && p.by.device === self) open.set(p.by.ref, r); }
+			for (const r of list.rows) { pieces.set(r.id, at); for (const ref of r.refs ?? r.parts.flatMap((p) => (p.by.ref && p.by.device === self ? [p.by.ref] : []))) open.set(ref, r); }
 		}
-		const whole = lists.length === m.teams.length && lists.every((x) => now - x.at <= UNITS_FRESH_MS && !x.list.more && !x.list.hidden) ? Math.min(...lists.map((x) => x.at)) : undefined;
-		return { open, ended, pieces, whole };
+		const cut = lists.some((x) => now - x.at <= UNITS_FRESH_MS && (x.list.more > 0 || x.list.rows.some((r) => r.refsMore)));
+		const whole = !cut && lists.length > 0 && m.teams.every((t) => lists.some((x) => x.team === t.team) || mute(m.device, t)) && lists.every((x) => now - x.at <= UNITS_FRESH_MS && !x.list.hidden && !x.list.ended.some((r) => r.refsMore)) ? Math.min(...lists.map((x) => x.at)) : undefined;
+		return { open, ended, pieces, cut, whole };
 	}
 	type Doing = ReturnType<typeof doing>;
 	type Now = { state: SentState; at?: number; refused?: boolean; piece?: string } | undefined;
@@ -121,7 +130,8 @@ export function createRemote(d: RemoteDeps) {
 	/** A message that went again, and one that opened a wait, are found by the record's other ids. */
 	function messageNow(r: SentRecord, w: Doing): Now {
 		const ids = idsOf(r), row = ids.map((id) => w.open.get(id)).find(Boolean), end = ids.map((id) => w.ended.get(id)).find(Boolean);
-		return row ? { state: "running", at: row.since, piece: row.id } : end ? { state: end.how, at: end.at, piece: end.id } : undefined;
+		// While something is left out, the work may have gone on in another piece: "done" is for good, so it waits.
+		return row ? { state: "running", at: row.since, piece: row.id } : end && !(end.how === "done" && w.cut) ? { state: end.how, at: end.at, piece: end.id } : undefined;
 	}
 	/** Brings each record to what the pool, the job ledger and the lists say now. A record that cannot be written keeps its state until the next look. */
 	function settle(m: Machine, items = poolItems()): Doing {
@@ -148,7 +158,7 @@ export function createRemote(d: RemoteDeps) {
 		for (const it of items.values()) if (it.away?.device === m.device && !sent.find(m.device, it.id)) { const p = piece([it.id]); rows.push({ id: it.id, kind: "item", title: it.task.subject, ...(it.posted.name ? { tab: it.posted.name } : {}), at: it.away.at, state: itemNow(it, m.device, "received", w)!.state, ...(p ? { piece: p } : {}), before: true }); }
 		const late = (r: SentRow) => r.state !== "done" && r.state !== "back" && r.state !== "stopped" && r.state !== "ended";
 		rows.sort((a, b) => b.at - a.at);
-		const going = rows.filter(late).slice(0, 4 * SENT_SHOWN), shown = new Set([...going, ...rows.filter((r) => !late(r)).slice(0, Math.max(0, SENT_SHOWN - going.length))]);
+		const going = rows.filter(late).slice(0, 4 * SENT_SHOWN), shown = new Set([...going, ...rows.filter((r) => !late(r)).slice(0, Math.max(SENT_OVER, SENT_SHOWN - going.length))]);
 		return { rows: rows.filter((r) => shown.has(r)), more: rows.length - shown.size };
 	}
 
@@ -168,14 +178,14 @@ export function createRemote(d: RemoteDeps) {
 	}
 	const same = (a: Sender, b: Sender) => JSON.stringify(a) === JSON.stringify(b);
 	function rowOf(device: string, r: WireRow, asOf: number | undefined): { row: WorkRow; group: MachineGroup } {
-		const { parts: wire, place, state, id, ...rest } = r, parts = wire.map((p) => ({ title: p.title, by: sender(device, p.by) })), { group, also } = placed(parts.map((p) => p.by));
+		const { parts: wire, place, state, id, refs: _refs, refsMore: _more, ...rest } = r, parts = wire.map((p) => ({ title: p.title, by: sender(device, p.by, r) })), { group, also } = placed(parts.map((p) => p.by));
 		return { group, row: { id, title: parts[0]!.title, by: parts[0]!.by, parts, ...(parts.some((p) => !same(p.by, parts[0]!.by)) ? { mixed: true } : {}), group: group.key, ...(also.length ? { also } : {}), ...rest, state: state === "queued" ? { is: "queued", place: place ?? 1 } : { is: state }, ...(asOf !== undefined ? { asOf } : {}) } };
 	}
 	function viewOf(m: Machine, items: Map<string, Item>): MachineView {
 		const now = d.now(), l = look(m), w = settle(m, items), kept = standing(m).sort((a, b) => b.at - a.at), things = sentRows(m, items, w);
 		const seen = new Set<string>(), fresh = <T extends { id: string }>(xs: T[]) => xs.filter((x) => !seen.has(x.id) && seen.add(x.id));
 		let made = kept.flatMap((k) => fresh(k.list.rows).map((r) => rowOf(m.device, r, l.reach === "online" && now - k.at > UNITS_FRESH_MS ? k.at : undefined)));
-		const ended = kept.flatMap((k) => fresh(k.list.ended)).filter((r) => now - r.at <= DAY).sort((a, b) => b.at - a.at).map(({ refs: _refs, by, ...r }) => ({ ...r, by: sender(m.device, by) }));
+		const ended = kept.flatMap((k) => fresh(k.list.ended)).filter((r) => now - r.at <= DAY).sort((a, b) => b.at - a.at).map((e) => { const { refs: _refs, refsMore: _more, by, ...r } = e; return { ...r, by: sender(m.device, by, e) }; });
 		const more = kept.reduce((n, k) => n + k.list.more, 0), hidden = kept.reduce((n, k) => n + k.list.hidden, 0), endedMore = kept.reduce((n, k) => n + (k.list.endedMore ?? 0), 0);
 		let sb: string | undefined = kept[0]?.list.sb;
 		if (l.kind === "old") {

@@ -137,6 +137,21 @@ test("a successor whose first tool call came before the hand-over was written ha
 	assert.deepEqual([end(B), end(D), w.open().length], [undefined, undefined, 2]);
 });
 
+test("an item of its predecessor that a successor claims before the hand-over is written stays in the piece, and says when that is finished", async () => {
+	for (const id of [A, B]) w.main(id);
+	const piece = w.take(A, { kind: "message", device: DESK, team: TEAM, ref: "m1" }, "Port the parser").id, key = poolKey(w.checkout).key;
+	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "The other half" }, by: `session:${A}`, now: w.now() }), got = claimItem(w.stateDir, key, it.id, { by: B, now: w.now() });
+	assert.ok("item" in got);
+	assert.equal(w.piece(B)!.parts[0]!.origin.parent, piece);
+	markHandedOver(w.stateDir, w.fileOf(A), { at: w.now(), to: B });
+	assert.deepEqual(w.open().map((p) => [p.id, p.parts.map((x) => x.item)]), [[piece, [undefined, it.id]]]);
+	await w.minutes(12);
+	assert.equal(end(B), undefined, "the open item keeps it");
+	finishItem(w.stateDir, key, it.id, { n: got.n, now: w.now(), report: { result: "ok" } } as never);
+	await w.minutes(1);
+	assert.equal(end(B), "done");
+});
+
 test("a crash or a kill: away, for as long as it can be revived, and the same piece when it comes back", async () => {
 	w.main(A);
 	const piece = w.take(A).id;

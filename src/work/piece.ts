@@ -6,8 +6,17 @@ import { randomBytes } from "node:crypto";
 /** The way in. `self`: a timer, a watch or a duty; `hand`: typed at the machine; `operate`: typed in a terminal view; `unknown`: no record says. */
 export const ORIGINS = ["item", "give", "job", "message", "ticket", "self", "hand", "operate", "unknown"] as const;
 export type OriginKind = (typeof ORIGINS)[number];
-/** `ref`: the item, envelope, job or ticket id. `team`: the one it came by. `parent`: the piece that handed it on, whose sender this one has. */
-export interface Origin { kind: OriginKind; team?: string; device?: string; ref?: string; parent?: string }
+/** A thing a device sent, by its id; without `ref`, work of that device that no id names. */
+export interface Sent { device: string; ref?: string }
+/**
+ * `ref`: the item, envelope, job or ticket id. `team`: the one it came by. `parent`: the piece that handed it on, whose sender this one has. For work that was handed on and serves more than one thing, `sent` names each of them in place of `ref`, also
+ * when their senders differ, and `teams` the teams they came by in place of `team`.
+ */
+export interface Origin { kind: OriginKind; team?: string; teams?: string[]; device?: string; ref?: string; sent?: Sent[]; parent?: string }
+/** Every team it came by. */
+export const teamsOf = (o: Origin): string[] => o.teams ?? (o.team === undefined ? [] : [o.team]);
+/** Every thing that a device sent and that this work serves. */
+export const sentOf = (o: Origin): Sent[] => o.sent ?? (o.device === undefined ? [] : [{ device: o.device, ...(o.ref === undefined ? {} : { ref: o.ref }) }]);
 /** `item`, `ticket`: the pool item and the ticket its session holds for it (an item bound to a ticket has both, so its pickup is no second part). `done`: when that was settled. */
 export interface Part { title?: string; origin: Origin; at: number; item?: string; ticket?: string; done?: number }
 /** Who has done it: a session, an ally run (`run:<workspace>/<run>` as `id`), a job, or a script's claim. */
@@ -47,7 +56,9 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 const text = (v: unknown, max = 400): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const time = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const maybe = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || ok(v);
-const originOk = (o: unknown): o is Origin => object(o) && (ORIGINS as readonly unknown[]).includes(o.kind) && [o.team, o.device, o.ref, o.parent].every((x) => maybe(x, text));
+const listOk = (v: unknown, ok: (x: unknown) => boolean) => Array.isArray(v) && v.length > 0 && v.every(ok);
+const originOk = (o: unknown): o is Origin => object(o) && (ORIGINS as readonly unknown[]).includes(o.kind) && [o.team, o.device, o.ref, o.parent].every((x) => maybe(x, text))
+	&& maybe(o.teams, (v) => listOk(v, text)) && maybe(o.sent, (v) => listOk(v, (x) => object(x) && text(x.device) && maybe(x.ref, text)));
 const partOk = (p: unknown): p is Part => object(p) && originOk(p.origin) && time(p.at) && maybe(p.title, text) && maybe(p.item, text) && maybe(p.ticket, text) && maybe(p.done, time);
 const ownerOk = (o: unknown): o is PieceOwner => object(o) && ["session", "run", "job", "script"].includes(o.kind as string) && text(o.id) && time(o.at);
 /** A file's piece, or nothing: one of a later version, or out of shape, is left alone. */
@@ -67,29 +78,32 @@ export const runOwner = (workspace: string, run: string) => `run:${workspace}/${
 export const holder = (p: Piece): PieceOwner => p.owners.at(-1)!;
 /** The sender as far as the machine can tell it: a device, the machine itself, a hand at it, or nobody known. The Mac finds the tab by `ref`. */
 export const senderKey = (o: Origin) => (o.kind === "ticket" || o.kind === "self" ? "self" : o.kind === "hand" || o.kind === "unknown" ? o.kind : `device:${o.device ?? ""}`);
-/** No team's id: work that came by several teams at once, so that no reader is shown it as one team's. */
-export const SEVERAL = "several";
 /**
- * Who the work a piece does now is from, for what it hands on: the sender of its unsettled parts; `unknown` when they have several; the newest part's when none is left. What those parts do not share is left out: with two ids nobody can say which one
- * the handed work belongs to. The team stays with an unknown sender too, since it says who may read of the work.
+ * Who the work a piece does now is from, for what it hands on: the sender of its unsettled parts; `unknown` when they have several; the newest part's when none is left. Nobody can say which of several ids the handed work belongs to, so all of them go
+ * with it: none of these things is done while that work goes on. The teams stay with an unknown sender too, since they say who may read of the work.
  */
 export function senderNow(p: Pick<Piece, "parts" | "team">): Origin {
 	const undone = p.parts.filter((x) => x.done === undefined), from = (undone.length ? undone : p.parts.slice(-1)).map((x) => x.origin), last = from.at(-1)!;
 	const all = <K extends keyof Origin>(key: K) => { const vs = new Set(from.map((o) => o[key])); return vs.size === 1 ? last[key] : undefined; };
-	const teams = new Set(from.flatMap((o) => o.team ?? [])), team = teams.size > 1 ? SEVERAL : [...teams][0] ?? (p.team && "team" in p.team ? p.team.team : undefined), teamed = team === undefined ? {} : { team };
-	if (from.some((o) => senderKey(o) !== senderKey(last))) return { kind: "unknown", ...teamed };
+	const teams = [...new Set(from.flatMap(teamsOf))], team = teams[0] ?? (p.team && "team" in p.team ? p.team.team : undefined), teamed = teams.length > 1 ? { teams } : team === undefined ? {} : { team };
+	const things = [...new Map(from.flatMap(sentOf).map((x) => [`${x.device}\0${x.ref ?? ""}`, x])).values()], sent = things.some((x) => x.ref !== undefined) ? { sent: things } : {};
+	if (from.some((o) => senderKey(o) !== senderKey(last))) return { kind: "unknown", ...teamed, ...sent };
 	const kind = all("kind") ?? from.findLast((o) => o.kind !== "operate" && o.kind !== "ticket")!.kind, ref = all("ref"), parent = all("parent");
-	return { kind, ...teamed, ...(last.device ? { device: last.device } : {}), ...(ref ? { ref } : {}), ...(parent ? { parent } : {}) };
+	return { kind, ...teamed, ...(last.device ? { device: last.device } : {}), ...(ref ? { ref } : sent), ...(parent ? { parent } : {}) };
 }
 /** Whether it says nothing yet of what its turn is about. */
 const bare = (x: Part) => !x.title && x.item === undefined && x.ticket === undefined;
-/** A part joins: once, and in place of the empty self part of the turn that went to fetch it. The piece is then that part's, so whose it is has to be asked again. */
+/**
+ * A part joins: once, and in place of the empty self part of the turn that went to fetch it. The piece is then that part's, so whose it is has to be asked again. What the same piece hands on again is no second part, but the part it gave
+ * before then serves what that piece has taken since, too.
+ */
 export function joined(p: Piece, part: Part): Piece {
 	const o = part.origin, open = p.parts.filter((x) => x.done === undefined);
 	if (part.item !== undefined ? open.some((x) => x.item === part.item) : o.ref !== undefined && o.kind !== "ticket" && open.some((x) => x.origin.ref === o.ref && x.origin.kind === o.kind)) return p;
-	if (part.item === undefined && o.parent !== undefined && open.some((x) => x.item === undefined && x.origin.parent === o.parent)) return p;
+	const given = part.item === undefined && o.parent !== undefined ? open.find((x) => x.item === undefined && x.origin.parent === o.parent) : undefined;
+	if (given) return { ...p, parts: p.parts.map((x) => (x === given ? { ...x, origin: senderNow({ parts: [x, part] }) } : x)) };
 	if (part.item === undefined && part.ticket !== undefined && open.some((x) => x.ticket?.toLowerCase() === part.ticket!.toLowerCase())) return p;
-	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && bare(p.parts[0]!) && (o.ref !== undefined || part.item !== undefined)) { const { team: _team, ...rest } = p; return { ...rest, parts: [part] }; }
+	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && bare(p.parts[0]!) && (o.ref !== undefined || o.sent !== undefined || part.item !== undefined)) { const { team: _team, ...rest } = p; return { ...rest, parts: [part] }; }
 	return { ...p, parts: [...p.parts, part] };
 }
 /** The piece the server's look has made of a turn before its first tool call, with nobody known, gets that turn's cause: `began` is when the turn did. */
@@ -99,9 +113,9 @@ export function caused(p: Piece, part: Part, began: number): Piece {
 	const { team: _team, ...rest } = p;
 	return { ...rest, parts: [part] };
 }
-/** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out. */
+/** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out; an item or a ticket never is, since it says when the work is finished. */
 export const merged = (p: Piece, mine: Piece): Piece =>
-	mine.parts.filter((x) => x.origin.parent !== p.id && !(bare(x) && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
+	mine.parts.filter((x) => (x.origin.parent !== p.id || x.item !== undefined || x.ticket !== undefined) && !(bare(x) && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
 
 /** The parts that name something its session holds: they say when its last item is finished. */
 export const held = (p: Pick<Piece, "parts">) => p.parts.filter((x) => x.item !== undefined || x.ticket !== undefined);
