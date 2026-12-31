@@ -37,9 +37,9 @@
   },
   "chat": {
     "ceiling": 710000,
-    "raw": 652563,
-    "gz": 260111,
-    "sha": "b1ddb0e37ec2a6d4390f305500a574fd74f0444a"
+    "raw": 663559,
+    "gz": 265922,
+    "sha": "1549518a66b470209257cb286f38c05c697cea53"
   },
   "stylesheet": {
     "ceiling": 200000,
