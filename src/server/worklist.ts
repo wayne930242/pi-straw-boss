@@ -66,7 +66,7 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string, 
 		for (const p of pieces) for (const x of p.parts) for (const id of refsOf(x.origin)) {
 			const run = holder(p).kind === "run", of = x.origin.parent;
 			if (run && ((of !== undefined && (p.end || going.has(of))) || (p.end && passed.has(id)))) continue;
-			if (x.done !== undefined && !x.lost) did.add(id);
+			if ((x.done !== undefined && !x.lost) || (holder(p).kind === "job" && p.end?.how === "done")) did.add(id);
 			say({ id, ...(x.done !== undefined ? { is: x.lost ? "lost" : "done", at: x.done } : p.end ? { is: p.end.how, at: p.end.at } : { is: "open", at: x.at }), ...(shown(p) ? { piece: p.id } : {}) });
 		}
 		for (const rest of [false, true]) for (const { origin, is, at, known, left } of waiting) if ((left === true) === rest) for (const id of refsOf(origin)) if ((!known || out.has(id)) && !(left && did.has(id))) (is === "done" && did.add(id), say({ id, is, at }));
