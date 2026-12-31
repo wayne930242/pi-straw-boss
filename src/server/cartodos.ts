@@ -189,11 +189,15 @@ export class CarTodos {
 	/** Whether this session, or the one that took over from it, moves its own todos now; just after a start nobody has had the time to ask. */
 	private present(holder: string): boolean { return this.early() || this.settles(holder) || this.settles(this.heirs.get(holder)?.id ?? ""); }
 
-	/** The moves of one session, and which of the cars and trains its todos wait on have landed. `links` are those of its todos. */
-	async ask(session: string, links: unknown): Promise<{ moves: Move[]; landed: ({ link: string } & LinkEnd)[] }> {
+	/** A session asks for its moves, so it makes them itself: also while those of its question before are still being worked out (carops.ts). */
+	heard(session: string): void {
 		const now = this.d.now();
 		this.asked.set(session, now);
 		for (const [id, at] of this.asked) if (now - at > ASKED_MS) this.asked.delete(id);
+	}
+	/** The moves of one session, and which of the cars and trains its todos wait on have landed. `links` are those of its todos. */
+	async ask(session: string, links: unknown): Promise<{ moves: Move[]; landed: ({ link: string } & LinkEnd)[] }> {
+		this.heard(session);
 		await this.correct();
 		const moves: Move[] = [];
 		for (const { holder, move } of this.due()) if (holder === session || (await this.heir(holder)) === session) moves.push(holder === session ? { ...move, own: true } : move);

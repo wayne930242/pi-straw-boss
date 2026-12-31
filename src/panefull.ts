@@ -177,7 +177,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const turn = rowsTurn(), rowsAsk = inTurn(cfg.ask ?? look?.ask, turn); // one `asks-rows` of this session at a time (askrows.ts)
 		const wrap = createWrapUp(kit, { past: past.wrap, parked: () => !!parking?.busy(), reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,
 			questions: async () => {
-				const [cards, answer] = await Promise.all([ownCards.list(), rowsAsk?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
+				const [cards, answer] = await Promise.all([ownCards.list(), rowsAsk?.({ cmd: 'asks-rows', session: kit.me(), close: true }, { start: 'never' }).catch(() => undefined)]);
 				return openQuestions(cards.filter(r => r.wait.state === 'open').map(r => r.wait.id), answer);
 			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: rowsAsk, first: async c => {
 			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,wrap.probe,async(handoff,model,check,retained)=>{

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { GAP_MS } from "../activity.ts";
 import type { Monitor } from "../monitors.ts";
-import type { Base, Found, Net, Unit } from "../net.ts";
+import { type Base, type Found, type Net, tookMs, type Unit } from "../net.ts";
 import { waitMessage } from "../train/waits.ts";
 import type { YardTrainRow } from "../train/yardview.ts";
 import { type LinkWatchDeps, parseLinkKey, readLinkKey, waitsOf } from "./linkwatch.ts";
@@ -19,6 +19,9 @@ import type { Reply } from "./socket.ts";
 // Box ↔ Mac waits (docs/specs/2026-11-21-box-mac-waits.md §5): a `link:` key reads a teammate device from the Link holder's latest `unit-status` (linkwatch.ts) at each reading, and gives `offline` once per spell of a status older than
 // 3 minutes. For every key, `waiting` tells that a link wait on it opened or changed state, and `idleMs` gives `idle` once per spell of a unit or main this server has read idle for that long. Order: gone, expired, offline, waiting, changed,
 // load, idle, stalled.
+//
+// A reading shows the net as it was when it began, however late it comes (569 s on 2026-12-31): quiet and idle time count up to the beginning of the last reading and no further. They start when the reading that first shows them has come, since what
+// it saw may have ended only then.
 //
 // The readings are the GUI host's (guihost.ts `watchNet`): it reads the net every 2 s or 10 s while it runs. While it gives none (a GUI stopped on purpose, or one that never started), the route reads the net itself every 10 s, only while a hold is open.
 
@@ -46,7 +49,7 @@ type Holder = Pick<Unit, "asks" | "pending" | "ended" | "mark" | "note" | "todo"
 interface Seen { unit: Holder; train?: YardTrainRow }
 /** What a stamp carries besides the instance: the facts' hash, the move the last `stalled` was told for (0: none), the short ids of the monitors whose load was told, the waits' hash, and the idle spell and stale status told (0: none). */
 interface Told { hash: string; stalled: number; load: string[]; waits: string; idle: number; offline: number }
-/** The quiet clock of one unit: `from` is where the quiet began (the last move, or the reading after a gap), `move` the last move itself, `at` the last reading that had the unit. */
+/** The quiet clock of one unit: `from` is where the quiet began (the last move, or the reading after a gap), `move` the last move itself, `at` the beginning of the last reading that had the unit. */
 interface Quiet { at: number; from: number; move: number; mark: string; note?: string; tick?: number; lines: Map<string, number>; asked: number }
 interface Hold { q: WatchQuery; told: Told; done(reply: Reply): void; cancel(): void }
 
@@ -92,15 +95,15 @@ export function createWatchRead(d: WatchReadDeps) {
 	const idles = new Map<string, { since: number; asked: number }>();
 	let ledger: { at: number; list: ReturnType<LinkWatchDeps["waits"]> } | undefined;
 	const allWaits = (at: number) => (d.link ? (ledger?.at === at ? ledger : (ledger = { at, list: d.link.waits() })).list : []);
-	/** The start of the idle spell `key` is in now (none while it is not idle); one opens at the first reading that finds it idle. */
-	const spellOf = (key: string, idle: boolean, at: number) => {
+	/** The start of the idle spell `key` is in now (none while it is not idle); one opens at `shown`, when what found it idle came. */
+	const spellOf = (key: string, idle: boolean, at: number, shown: number) => {
 		if (!idle) return void idles.delete(key);
-		const was = idles.get(key) ?? { since: at, asked: at };
-		idles.set(key, { since: was.since, asked: at });
-		return was.since;
+		const since = idles.get(key)?.since ?? shown;
+		idles.set(key, { since, asked: at });
+		return since;
 	};
-	/** The last reading taken in, by unit key, and when it was taken in. */
-	let net: Net | undefined, units = new Map<string, Seen>(), fed = -Infinity, reading: Promise<void> | undefined, poll: (() => void) | undefined;
+	/** The last reading taken in, by unit key, when it was taken in, and when it began. */
+	let net: Net | undefined, units = new Map<string, Seen>(), fed = -Infinity, began = -Infinity, reading: Promise<void> | undefined, poll: (() => void) | undefined;
 
 	const stampOf = (t: Told) => Buffer.from(JSON.stringify([instance, t.hash, t.stalled, t.load, t.waits, t.idle, t.offline])).toString("base64url");
 	/** What a stamp of this instance told; none for any other text. */
@@ -115,27 +118,27 @@ export function createWatchRead(d: WatchReadDeps) {
 		}
 	};
 
-	/** A reading moves the quiet clock of each unit that was asked about: a mark, a note, a tick, or a monitor's line count that changed is a move; a reading long after the last one starts the clock again, since what happened in between is unknown. */
-	const follow = (key: string, unit: Holder, at: number, asked?: number) => {
+	/** The last reading moves the quiet clock of each unit that was asked about: a mark, a note, a tick, or a monitor's line count that changed is a move; a reading long after the last one starts the clock again, since what happened in between is unknown. */
+	const follow = (key: string, unit: Holder, asked?: number) => {
 		const lines = new Map((unit.monitors ?? []).map((m) => [m.id, m.lines])), tick = unit.ticks?.at(-1)?.at, was = quiets.get(key);
-		if (!was) return void (asked !== undefined && quiets.set(key, { at, from: at, move: at, mark: unit.mark, note: unit.note, tick, lines, asked }));
+		if (!was) return void (asked !== undefined && quiets.set(key, { at: began, from: fed, move: fed, mark: unit.mark, note: unit.note, tick, lines, asked }));
 		const moved = was.mark !== unit.mark || was.note !== unit.note || was.tick !== tick || [...lines].some(([id, n]) => (was.lines.get(id) ?? -1) < n);
 		// A move seen across a gap is still a move, so the `stalled` told before it comes again (RP3-F004).
-		if (moved) was.from = was.move = at;
-		else if (at - was.at > GAP_MS) was.from = at;
-		Object.assign(was, { at, mark: unit.mark, note: unit.note, tick, lines }, asked !== undefined ? { asked } : {});
+		if (moved) was.from = was.move = fed;
+		else if (began - was.at > GAP_MS) was.from = fed;
+		Object.assign(was, { at: began, mark: unit.mark, note: unit.note, tick, lines }, asked !== undefined ? { asked } : {});
 	};
 
 	const take = (next: Net) => {
 		const at = d.now();
-		[net, fed, units] = [next, at, new Map()];
+		[net, fed, began, units] = [next, at, at - tookMs(next), new Map()];
 		if (!holds.size && !quiets.size && !idles.size) return;
 		for (const b of next.bases) for (const unit of holdersOf(b)) if (!units.has(unit.key)) units.set(unit.key, { unit, ...((train) => (train ? { train } : {}))(trainOf(next, unit.key)) });
 		for (const [key, i] of idles) if (at - i.asked > FORGET_MS) idles.delete(key);
 		for (const [key, q] of quiets) {
 			const seen = units.get(key);
 			if (at - q.asked > FORGET_MS) quiets.delete(key);
-			else if (seen) follow(key, seen.unit, at);
+			else if (seen) follow(key, seen.unit);
 		}
 		for (const hold of [...holds]) {
 			const reply = judge(hold, at, false);
@@ -163,18 +166,18 @@ export function createWatchRead(d: WatchReadDeps) {
 			if (!found && arrival) return { ok: false, error: `unknown key ${q.key}` };
 			return answer("gone", hold, at, undefined, found?.successor ? { successor: found.successor } : {});
 		}
-		if (arrival) follow(q.key, seen.unit, fed, at);
+		if (arrival) follow(q.key, seen.unit, at);
 		if (q.deadline !== undefined && at >= q.deadline) return answer("expired", hold, at, seen);
 		const over = (seen.unit.monitors ?? []).filter((m) => m.load && m.load.now > (q.loadMax ?? m.load.max)).map((m) => short(m.id)).slice(0, MAX_TOLD);
 		const fresh = over.filter((id) => !told.load.includes(id)), hash = factsOf(seen);
 		// A load that fell back under its limit is forgotten, so its next crossing is told.
 		told.load = told.load.filter((id) => over.includes(id));
 		const waits = seen.unit.id && d.link ? waitsOf(seen.unit.id, allWaits(at)) : undefined, more = waits?.view.length ? { waits: waits.view } : {};
-		const since = spellOf(q.key, seen.unit.mark === "idle" || seen.unit.mark === "done", at);
+		const since = spellOf(q.key, seen.unit.mark === "idle" || seen.unit.mark === "done", at, fed);
 		if ((waits?.facts ?? "") !== told.waits) return (told.waits = waits?.facts ?? ""), answer("waiting", hold, at, seen, more);
 		if (hash !== told.hash) return (told.hash = hash), answer("changed", hold, at, seen, more);
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
-		if (q.idleMs !== undefined && since !== undefined && at - since >= q.idleMs && told.idle !== since) return (told.idle = since), answer("idle", hold, at, seen, more);
+		if (q.idleMs !== undefined && since !== undefined && began - since >= q.idleMs && told.idle !== since) return (told.idle = since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
 		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
 		return undefined;
@@ -188,7 +191,7 @@ export function createWatchRead(d: WatchReadDeps) {
 		// A key this server told of before (its stamp has facts) has left; one it never read is unknown.
 		if (!r) return arrival && !told.hash ? { ok: false, error: `unknown key ${q.key}: no teammate device, unit, or main of that name in the latest status` } : answer("gone", hold, at);
 		const reply = (state: State) => ({ ok: true, state, since: stampOf(told), now: at, unit: r.view });
-		const since = spellOf(q.key, r.idle && r.offlineAt === undefined, at);
+		const since = spellOf(q.key, r.idle && r.offlineAt === undefined, at, at);
 		if (q.deadline !== undefined && at >= q.deadline) return reply("expired");
 		if (r.offlineAt !== undefined && told.offline !== r.offlineAt) return (told.offline = r.offlineAt), reply("offline");
 		if (r.waits !== told.waits) return (told.waits = r.waits), reply("waiting");

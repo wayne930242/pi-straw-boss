@@ -17,14 +17,14 @@ import type { Reply, Request } from "./socket.ts";
 //   ask-answer {id, answerId, digest, replies | cancel, by}                    one answer (`by`: terminal, gui, phone); answers {status, body} as the page's route does
 //   ask-get {id}                                                               the record, which an asker looks at while its dialog is open
 //   ask-close {id, session, why}                                               the asker ends its own question with no answer (esc, abort, auto)
-//   asks-rows {session, idle?}                                                 the rows of `straw-boss:ask-rows:v1`, with the age of the reading they are placed by (`ageMs`); idle also asks when the session stopped
+//   asks-rows {session, idle?, close?}                                         the rows of `straw-boss:ask-rows:v1`, with the age of the reading they are placed by (`ageMs`); idle also asks when the session stopped, close whether its tab may close
 //
-// `asks-rows` is the one of them that wants a reading of the net, and a busy Mac takes minutes for one: past `WAIT_MS` the rows come from the last reading and the new one goes on for the next question. Before the first reading ever it answers
-// `unread`. `stopped` never comes from an old reading, so an idle question waits as long as the new one can still show it.
+// `asks-rows` is the one of them that wants a reading of the net, and a busy Mac takes minutes for one: past `WAIT_MS` the rows come from the last reading and the new one goes on for the next question. While no reading ever succeeded it answers
+// `unread`. A reading is as old as its beginning, here and at the session (askrows.ts). Nobody is called stopped and no tab closes on an old one, so an idle question and a close check wait for a young one as long as one can still come.
 //
 // A need card (needcard.ts) is in none of them: the rows and the page's views leave it out, and neither `ask-answer` nor the page's route answers it.
 
-/** `FRESH_MS`: how old the last reading may be when a session asks for its rows; an older one is read again first. `WAIT_MS`: how long the rows wait for that (a session asks every 15 s and gives up after 10). */
+/** `FRESH_MS`: how long after its beginning a reading still shows the net as it is; the longest wait for one, too, since a reading that takes longer is old when it comes. `WAIT_MS`: how long the rows wait (a session asks every 15 s and gives up after 10). */
 const FRESH_MS = ROWS_OLD_MS, WAIT_MS = 2_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
@@ -78,6 +78,11 @@ export function startAsks(d: AskOpsDeps) {
 			if (d.now() - first >= GONE_MS && store.get(r.id)?.state === "open") (ended.delete(r.id), store.close(r.id, "asker-ended"), d.log("ask-ended", { n: r.n, why: "call-ended" }));
 		})).catch(() => {}).finally(() => void (checking = false));
 	};
+	const timer = d.timer ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
+	const young = () => last !== undefined && d.now() - last.began < FRESH_MS;
+	/** The questions that wait: a young reading lets them all go, whoever began it, and so does the end of the one asked for here, which may have failed; else each goes when its time is over. */
+	const waits = new Set<() => void>(), letGo = () => { for (const go of [...waits]) go(); };
+	const wait = (ms: number) => new Promise<void>((resolve) => { const cancel = timer(ms, () => go()), go = () => { waits.delete(go); cancel(); resolve(); }; waits.add(go); });
 	const synced = (net: Net) => {
 		const at = d.now();
 		last = { net, at, began: at - tookMs(net), stops: stoppedMains(net, at, last?.stops) };
@@ -89,6 +94,7 @@ export function startAsks(d: AskOpsDeps) {
 		} catch (error) {
 			d.log("error", { code: "asks", text: oneLine((error as Error).message) });
 		}
+		if (young()) letGo();
 	};
 	/** The watch is the GUI host's, built before this: every reading it makes, the page's and the watchdog's, keeps the store in step. */
 	const attach = () => (off ??= d.watch()?.onRead(synced));
@@ -96,19 +102,25 @@ export function startAsks(d: AskOpsDeps) {
 	const sweep = setInterval(() => { try { store.sweep(); } catch { /* the next sweep tries again */ } }, SWEEP_MS);
 	sweep.unref?.();
 	store.sweep();
-	const timer = d.timer ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
-	/** The reading asked for here that has not come yet, and how far each kind of question waits for it. A failed one ends the wait too: the last reading answers. */
-	let reading: { rows: Promise<void>; idle: Promise<void> } | undefined;
+	/** The reading asked for here that has not come yet, and the wait all rows share: forty sessions ask, and once it was too long for one the next do not wait again. */
+	let reading: { asked: number; rows: Promise<void> } | undefined, host: Promise<void> | undefined;
 	const begin = (w: NetWatch) => {
-		const done = w.read().then((net) => void (off || synced(net)), () => {}).finally(() => void (reading = undefined)); // a reading the watch makes reaches `synced` through it
-		const within = (ms: number) => new Promise<void>((resolve) => { const cancel = timer(ms, resolve); void done.then(() => (cancel(), resolve())); });
-		return { rows: within(WAIT_MS), idle: within(FRESH_MS) };
+		const before = last;
+		void w.read().then((net) => { if (last === before) synced(net); }, () => {}).finally(() => { reading = undefined; letGo(); }); // the reading, or a later one, has reached `synced` through the watch
+		return { asked: d.now(), rows: wait(WAIT_MS) };
 	};
-	const fresh = async (idle: boolean) => {
+	const fresh = async (sure: boolean) => {
 		attach();
-		if (last && d.now() - last.at < FRESH_MS) return;
+		if (young()) return;
 		const w = d.watch();
-		if (w) await (reading ??= begin(w))[idle ? "idle" : "rows"];
+		if (!w) return;
+		// The page's host reads every 10 s. Its next reading is on its way while the last one came a moment ago: one more for the rows alone would double the readings of a slow Mac.
+		if (!sure && !reading && last && d.now() - last.at < FRESH_MS) return (host ??= wait(WAIT_MS).finally(() => void (host = undefined)));
+		const { asked, rows } = (reading ??= begin(w));
+		if (!sure) return rows;
+		// Readings run one at a time, so what is still to come began no earlier than the last one came, or than this one was asked for.
+		const left = Math.max(asked, last?.at ?? asked) + FRESH_MS - d.now();
+		if (left > 0) await wait(left);
 	};
 	/** The open Asks now, listed once for the questions one reading or one timer lets go together: each wait card is a file read, and forty sessions of them in a row held up the socket. */
 	let listed: AskRecord[] | undefined;
@@ -158,12 +170,12 @@ export function startAsks(d: AskOpsDeps) {
 				case "asks-rows": {
 					const session = str(r.session, 128);
 					if (!session) return Promise.resolve({ ok: false, error: "asks-rows needs a session" });
-					return fresh(r.idle === true).then((): Reply => {
-						if (!last && reading) return { ok: false, unread: true, error: "the sb server has not read the net yet, so it cannot say what waits; ask again in a moment" };
-						const rows = rowsFor(openNow(), last?.net, session), ageMs = last && Math.max(0, d.now() - last.began);
+					return fresh(r.idle === true || r.close === true).then((): Reply => {
+						if (!last) return { ok: false, unread: true, error: "the sb server has not read the net yet, so it cannot say what waits; ask again in a moment" };
+						const rows = rowsFor(openNow(), last.net, session), ageMs = Math.max(0, d.now() - last.began);
 						// A failed or slow read can give back old rows, never permission to wake. A direct Ask can post between readings.
-						const stop = r.idle === true && ageMs !== undefined && ageMs < FRESH_MS && !rows.some(row => row.mine) && last?.stops.get(session);
-						return { ok: true, rows, ...(ageMs !== undefined && { ageMs }), ...(stop && stop.current && { stopped: stop.end }) };
+						const stop = r.idle === true && ageMs < FRESH_MS && !rows.some(row => row.mine) && last.stops.get(session);
+						return { ok: true, rows, ageMs, ...(stop && stop.current && { stopped: stop.end }) };
 					});
 				}
 				default:
