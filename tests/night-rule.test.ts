@@ -210,7 +210,7 @@ test("while auto mode is on the server answers in the same call: a go is on the 
 	assert.match(a.say, /^Go on as you recommended: 「重建」\. The night rule let it go; the boss has not seen it and agreed to nothing\.[^]*undo it: 「換回舊索引」/);
 	const b = await ask(s, { q: "放嗎？", touches: ["production"] });
 	assert.deepEqual([b.ok, b.go, of(s, b.q).state, of(s, b.q).ruled], [true, undefined, "open", undefined]);
-	assert.match(b.say, /^It waits for the morning: it touches production[^]*Nobody has agreed to it, so do not do it/);
+	assert.match(b.say, /^It waits for the morning: it touches production[^]*Nobody has agreed to it, so do not do it: set its todo's waitsOn to the boss, and go on with other work\.$/);
 	const shown = await s.ask("auto-show", { q: a.q });
 	assert.equal((shown.card as { answer?: unknown }).answer, undefined);
 });

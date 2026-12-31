@@ -140,14 +140,23 @@ function numberOf(s: string): number {
 	const digit = (c: string) => "零一二三四五六七八九".indexOf(c.replace("兩", "二")), [tens, ones] = s.split("十");
 	return ones === undefined ? digit(s) : (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
 }
-const N = "(\\d{1,2}|[一二兩三四五六七八九十]{1,3})";
-const TIME = new RegExp(`(\\d{1,2})[:：](\\d{2})|${N}\\s*[點点](?:\\s*(半)|\\s*${N}\\s*分)?|(\\d{1,2})\\s*(?:[ap]\\.?m\\b|o'?clock)|(中午|正午|\\bnoon\\b)|(午夜|半夜|\\bmidnight\\b)|(?<=\\b(?:until|till)\\s+)(\\d{1,2})\\b`, "giu");
-const SPAN = new RegExp(`${N}\\s*個?\\s*(?:小時|鐘頭|hours?\\b|hrs?\\b)`, "iu");
-/** Whether his words name a time other than the target's. No code sets a target from words: this only decides whether the session that collects is asked to read them for one, so in doubt it is (a length such as 「八小時」, or 「早一點」). */
+const N = "(?:\\d{1,2}|[一二兩三四五六七八九十]{1,3})", HALF = "(?:(?<am>上午|早上|早晨|清晨|凌晨|明早|半夜|午夜)|(?<pm>中午|下午|傍晚|晚上|今晚|明晚))?\\s*(?:大概|大約|約|差不多)?\\s*";
+const CLOCK = `(?<h>\\d{1,2})[:：](?<m>\\d{2})(?!\\d)|(?<zh>${N})\\s*[點点](?:\\s*(?:(?<part>半|一刻|三刻)|(?<min>${N})\\s*分|(?<bare>\\d{1,2})(?!\\d)))?|(?<en>\\d{1,2})(?=\\s*(?:[ap]\\.?m\\b|o'?clock))|(?<=\\b(?:until|till)\\s+)(?<till>\\d{1,2})\\b(?![:：])`;
+const TIME = new RegExp(`${HALF}(?:${CLOCK})(?:\\s*(?:(?<a>a\\.?m\\b)|(?<p>p\\.?m\\b)|o'?clock))?|(?<noon>中午|正午|\\bnoon\\b)|(?<midnight>午夜|半夜|\\bmidnight\\b)`, "giu");
+const SPAN = new RegExp(`${N}\\s*個?\\s*(?:小時|鐘頭|hours?\\b|hrs?\\b)`, "iu"), NOON = 12 * 60;
+/** Whether a time he named is the minute `target` of the day; one that says no half of the day may be either. */
+function isTarget(g: Record<string, string | undefined>, target: number): boolean {
+	if (g.noon || g.midnight) return target === (g.noon ? NOON : 0);
+	const h = numberOf((g.h ?? g.zh ?? g.en ?? g.till)!), minute = g.part ? { 半: 30, 一刻: 15, 三刻: 45 }[g.part]! : numberOf(g.m ?? g.min ?? g.bare ?? "0"), am = g.am ?? g.a, pm = g.pm ?? g.p;
+	if (!am && !pm && h > 0 && h <= 12) return (h * 60 + minute) % NOON === target % NOON;
+	const night = h === 12 && /晚/.test(pm ?? ""); // 「晚上十二點」 is midnight
+	return ((h % 12 + ((h > 12 || pm) && !night && h < 24 ? 12 : 0)) * 60 + minute) === target;
+}
+/** Whether his words name a time other than the target's. No code sets a target from words: this only decides whether the session that collects is asked to read them for one, so in doubt it is (a length such as 「八小時」, 「早一點」, or a digit
+ * that belongs to no time read here, as in 「0830」). */
 export function otherTime(words: string, until: string | undefined): boolean {
-	const target = until === undefined ? undefined : ((d) => (d.getHours() * 60 + d.getMinutes()) % 720)(new Date(until));
-	const named = [...words.matchAll(TIME)].map(([, h, m, zh, half, min, en, noon, midnight, bare]) => ((noon || midnight ? 0 : numberOf((h ?? zh ?? en ?? bare)!) * 60) + (half ? 30 : (m ?? min) ? numberOf((m ?? min)!) : 0)) % 720);
-	return SPAN.test(words) || named.some((t) => t !== target);
+	const target = until === undefined ? -1 : ((d) => d.getHours() * 60 + d.getMinutes())(new Date(until));
+	return SPAN.test(words) || /[\d０-９點点]/u.test(words.replace(TIME, " ")) || [...words.matchAll(TIME)].some(({ groups }) => !isTarget(groups!, target));
 }
 
 export interface Report { tonight?: string[]; until?: string; safeStop?: string; reached?: string[]; needs: NeedCard[] }

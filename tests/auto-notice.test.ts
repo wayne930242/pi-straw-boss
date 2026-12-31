@@ -42,8 +42,8 @@ test("the session that collects hears what that means, and of the target only wh
 
 test("another time than the target is read from his words, on a clock of 12 hours; in doubt it is one, and with no time there is none", () => {
 	const noon = at(12), eleven = at(11), half = at(7, 30);
-	for (const [words, until] of [["大概睡到中午起床", noon], ["睡到12:00", noon], ["until noon", noon], ["睡到十一點", eleven], ["晚安，十一點起來", at(23)], ["睡到 11 點", eleven], ["七點半叫我", half], ["7:30", half], ["七點三十分", half], ["back at 11am", eleven], ["晚安", eleven], ["修好 3 張票，跑 12 個測試", eleven], ["晚安", undefined]] as const) assert.equal(otherTime(words, until), false, words);
-	for (const [words, until] of [["睡到十點", eleven], ["睡到 10 點", eleven], ["until 10:30", eleven], ["十一點半", eleven], ["睡到中午", eleven], ["back at 9 am", eleven], ["十二點睡，十點起來", noon], ["睡八小時", eleven], ["8 hours of sleep", eleven], ["睡到十點", undefined]] as const) assert.equal(otherTime(words, until), true, words);
+	for (const [words, until] of [["大概睡到中午起床", noon], ["睡到12:00", noon], ["until noon", noon], ["睡到十一點", eleven], ["晚安，十一點起來", at(23)], ["睡到 11 點", eleven], ["七點半叫我", half], ["7:30", half], ["七點三十分", half], ["back at 11am", eleven], ["晚安", eleven], ["早上八點15", at(8, 15)], ["八點一刻", at(8, 15)], ["睡到早上十一點", eleven], ["下午一點半", at(13, 30)], ["中午十二點", noon], ["半夜兩點", at(2)], ["晚上十二點", at(0)], ["9:15 pm", at(21, 15)], ["13:30", at(13, 30)], ["晚安", undefined]] as const) assert.equal(otherTime(words, until), false, words);
+	for (const [words, until] of [["睡到十點", eleven], ["睡到 10 點", eleven], ["until 10:30", eleven], ["十一點半", eleven], ["睡到中午", eleven], ["back at 9 am", eleven], ["十二點睡，十點起來", noon], ["睡八小時", eleven], ["8 hours of sleep", eleven], ["八點15", at(8)], ["八點一刻", at(8)], ["0830", at(8)], ["back at 9", at(8)], ["晚上十點", at(10)], ["22:00", at(10)], ["10 pm", at(10)], ["早上十點", at(22)], ["早點叫我", eleven], ["修好 3 張票，跑 12 個測試", eleven], ["睡到十點", undefined]] as const) assert.equal(otherTime(words, until), true, words);
 });
 
 test("the server names the one that collects, and asks for the target anew only for another time", async () => {
