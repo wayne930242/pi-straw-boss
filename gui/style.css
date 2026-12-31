@@ -209,7 +209,7 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 .reads { margin-top: 0; } .reads > figure { margin: 0; max-width: 100%; } .reads figcaption { max-width: 240px; margin-top: 2px; overflow: hidden; color: var(--dim); font: 11px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; overflow: auto; border: 0; background: color-mix(in srgb, var(--bg) 94%, transparent); }
 .lightbox[open] { display: grid; place-items: center; } .lightbox::backdrop { background: transparent; }
-.lightbox img { max-width: 94vw; max-height: 88dvh; object-fit: contain; cursor: zoom-in; } .lightbox.zoom[open] { place-items: start; }
+.lightbox > [hidden] { display: none; } .lightbox img { max-width: 94vw; max-height: 88dvh; object-fit: contain; cursor: zoom-in; } .lightbox.zoom[open] { place-items: start; }
 .lightbox.zoom img { max-width: none; max-height: none; cursor: zoom-out; }
 .lightbox button { position: fixed; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--text); font-size: 26px; line-height: 1; }
 .lb-close { top: 14px; right: 14px; } .lb-prev, .lb-next { top: calc(50% - 22px); } .lb-prev { left: 14px; } .lb-next { right: 14px; }

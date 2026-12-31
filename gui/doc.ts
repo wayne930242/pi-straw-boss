@@ -66,15 +66,18 @@ const docHost = (cap: string, rev: string, known: boolean) => ({
 /** A picture in the text opens large on a tap or by the keyboard, and steps through the others of the document (lightbox.ts); one that cannot be read says so in its place. On the body, since the blocks draw the text again. */
 function pictures(body: HTMLElement) {
 	const all = () => [...body.querySelectorAll<HTMLImageElement>(".md-pic > img")], hit = (e: Event) => all().indexOf(e.target as HTMLImageElement);
+	let opening = false; // the first one waits for its code: a second tap meanwhile opens no second one
 	const large = (e: Event) => {
 		const at = hit(e);
 		if (at < 0 || all()[at]!.closest("a")) return;
 		e.preventDefault();
+		if (opening) return;
+		opening = true;
 		const srcs = all().map((img) => img.getAttribute("src")!);
-		void import("./lightbox.ts").then(({ lightbox }) => lightbox(srcs, at));
+		void import("./lightbox.ts").then(({ lightbox }) => lightbox(srcs, at)).finally(() => (opening = false));
 	};
 	body.addEventListener("click", large);
-	body.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") large(e); });
+	body.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) large(e); });
 	body.addEventListener("error", (e) => {
 		const img = all()[hit(e)];
 		img?.closest(".md-pic")!.replaceWith(h("em", { class: "pic-gone" }, [img.getAttribute("alt"), m.image_unavailable()].filter(Boolean).join(" · ")));

@@ -9,7 +9,7 @@ import { m } from "./sentences.ts";
 
 export function lightbox(srcs: string[], start: number) {
 	let at = start;
-	const img = h("img", { alt: "" }), count = h("span", { class: "lb-count" });
+	const img = h("img", { alt: "" }), count = h("span", { class: "lb-count" }), gone = h("em", { class: "pic-gone", role: "status" }, m.image_unavailable());
 	const button = (cls: string, label: string, text: string, act: () => void) => {
 		const b = h("button", { type: "button", class: cls, "aria-label": label }, text);
 		b.addEventListener("click", (event) => (event.stopPropagation(), act()));
@@ -17,14 +17,16 @@ export function lightbox(srcs: string[], start: number) {
 	};
 	const step = (by: number) => ((at = (at + by + srcs.length) % srcs.length), show());
 	const prev = button("lb-prev", m.image_previous(), "‹", () => step(-1)), next = button("lb-next", m.image_next(), "›", () => step(1));
-	const d = h("dialog", { class: "lightbox", "aria-label": m.image_viewer() }, img, prev, next, button("lb-close", m.close(), "×", () => d.close()), count);
+	const d = h("dialog", { class: "lightbox", "aria-label": m.image_viewer() }, img, gone, prev, next, button("lb-close", m.close(), "×", () => d.close()), count);
 	function show() {
 		d.classList.remove("zoom");
+		[img.hidden, gone.hidden] = [false, true];
 		img.src = srcs[at]!;
 		img.alt = m.image_n({ n: at + 1 });
 		count.textContent = srcs.length > 1 ? `${at + 1} / ${srcs.length}` : "";
 		prev.hidden = next.hidden = srcs.length < 2;
 	}
+	img.addEventListener("error", () => ([img.hidden, gone.hidden] = [true, false]));
 	img.addEventListener("click", (event) => (event.stopPropagation(), d.classList.toggle("zoom")));
 	d.addEventListener("click", () => d.close());
 	d.addEventListener("keydown", (event) => {
