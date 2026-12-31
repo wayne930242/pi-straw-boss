@@ -104,10 +104,11 @@ const MINUTE = 60_000;
 /** How long, as short as the row's corner: 21 分, 1 小時, 2 天. */
 export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n }) : n < 1440 ? m.ade_short_hours({ n: Math.floor(n / 60) }) : m.ade_short_days({ n: Math.floor(n / 1440) })))(Math.max(0, Math.floor(ms / MINUTE)));
 
-/** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first. */
+/** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first; in the list's order, and one he seldom talks to only when there is no other. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {
-	const all = unitsOf(net).filter((r) => !r.sub), own = all.filter((r) => r.base.id === ws), waits = waitsOf(net, at), from = own.length ? own : all;
-	const pick = (own.length ? undefined : all.find((r) => agentOf(r.unit.key) === kept)) ?? from.find((r) => waits.has(r.unit.key)) ?? from.find((r) => !("role" in r.unit && lowOf(r.unit))) ?? from[0];
+	const all = unitsOf(net).filter((r) => !r.sub), own = all.filter((r) => r.base.id === ws), waits = waitsOf(net, at), turn = net.bases.map((b) => b.id), low = (r: (typeof all)[number]) => ("role" in r.unit ? lowOf(r.unit) : 0);
+	const from = [...(own.length ? own : all)].sort((x, y) => turn.indexOf(x.base.id) - turn.indexOf(y.base.id) || low(x) - low(y));
+	const pick = (own.length ? undefined : all.find((r) => agentOf(r.unit.key) === kept)) ?? from.find((r) => waits.has(r.unit.key)) ?? from.find((r) => !low(r)) ?? from[0];
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 

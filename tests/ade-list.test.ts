@@ -67,6 +67,8 @@ test("in a project his agents come first, then the integrator, the releaser and 
 	assert.deepEqual(startAt(net, { at: 0 }), { view: "agent", agent: "billing" }, "ADE opens with one of his agents too");
 	const held = known({ bases: [base("harbor", [unit("integ", "waiting", { duty: "integrator" }), unit("billing", "working")])] });
 	assert.deepEqual(top(held), ["integ [need]"]);
+	const both = known({ bases: [base("harbor", [unit("integ", "waiting", { duty: "integrator" }), unit("billing", "waiting")])] });
+	assert.deepEqual([top(both), startAt(both, { at: 0 })], [["billing [need]", "integ [need]"], { view: "agent", agent: "billing" }], "both wait: it opens the one the list has first");
 });
 
 test("folding: a flipped agent shows its subagents, a flipped project only its name; one that needs him stands above, in no fold", () => {
