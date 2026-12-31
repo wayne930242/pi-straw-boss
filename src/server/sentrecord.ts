@@ -12,22 +12,22 @@ export interface SentRecord {
 	/** The id of the wait it opened there, by which the machine names it. */ wait?: string;
 	/** An answer, a notice or a wait: nobody there says that it came, so it is listed only once a piece of work names it. */ quiet?: true;
 }
-/** `piece`: the one a list of the machine named for it. */
-export interface SentStep { state: SentState; at: number; refused?: true; piece?: string }
+/** `told`: by a list of the machine, which may name the `piece` too; without it, this computer's own word. */
+export interface SentStep { state: SentState; at: number; refused?: true; told?: true; piece?: string }
 export interface Sending { id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; device: string; at: number; quiet?: true; wait?: string }
 export const SENT_MS = 90 * 24 * 3600_000;
-/** The states a record keeps: how it was sent, and the last ones. What a machine says of a thing can change without end, so what its lists said (a step with a `piece`) goes first, and this computer's own steps only when no other is left. */
+/** The states a record keeps: how it was sent, and the last ones. What a machine says of a thing can change without end, so what its lists said (`told`) goes first, and this computer's own steps only when no other is left. */
 export const STEPS = 20;
 const OVER: readonly SentState[] = ["done", "stopped", "back"];
 const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", "ended", ...OVER];
 export const stateOf = (r: SentRecord) => r.states.at(-1)!;
 /** Every id the machine can name it by. */
 export const idsOf = (r: SentRecord) => [r.id, ...(r.also ?? []), ...(r.wait ? [r.wait] : [])];
-/** Nothing that a list says changes it any more. */
-export const over = (r: SentRecord) => OVER.includes(stateOf(r).state);
+/** Nothing that a list says changes it any more. What a list called done may be taken up again by another piece. */
+export const over = (r: SentRecord) => OVER.includes(stateOf(r).state) && !stateOf(r).told;
 function shortened(steps: SentStep[]): SentStep[] {
 	const out = [...steps];
-	while (out.length > STEPS) { const i = out.findIndex((s, at) => at > 0 && at < out.length - 1 && s.piece !== undefined); out.splice(i < 0 ? 1 : i, 1); }
+	while (out.length > STEPS) { const i = out.findIndex((s, at) => at > 0 && at < out.length - 1 && s.told); out.splice(i < 0 ? 1 : i, 1); }
 	return out;
 }
 /** Whether the record can go once it is old. An item's state is the pool's to tell, and a piece that a list named may run on. For the rest nobody will ever say more: a message that no piece of work names stays as it was sent. */
@@ -67,10 +67,10 @@ export function createSentRecord(d: { stateDir: string; now(): number; changed()
 		/** The same message under a second id. */
 		again(device: string, first: string, id: string): void { const r = find(device, first); if (r) save(device, { ...r, also: [...(r.also ?? []), id] }); },
 		/** Its state now, with `at` when that is known; one it has already changes nothing. */
-		mark(device: string, id: string, state: SentState, at = d.now(), more: { refused?: boolean | undefined; piece?: string | undefined } = {}): boolean {
+		mark(device: string, id: string, state: SentState, at = d.now(), more: { refused?: boolean | undefined; piece?: string | undefined; told?: boolean | undefined } = {}): boolean {
 			const r = find(device, id);
 			if (!r || stateOf(r).state === state) return false;
-			save(device, { ...r, states: shortened([...r.states, { state, at: Math.max(at, r.at), ...(more.refused ? { refused: true as const } : {}), ...(more.piece ? { piece: more.piece } : {}) }]) });
+			save(device, { ...r, states: shortened([...r.states, { state, at: Math.max(at, r.at), ...(more.refused ? { refused: true as const } : {}), ...(more.told ? { told: true as const } : {}), ...(more.piece ? { piece: more.piece } : {}) }]) });
 			return true;
 		},
 		/** The machine and record of an envelope, whatever machine it went to. */
