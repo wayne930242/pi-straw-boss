@@ -150,14 +150,15 @@ interface WorkEnder {
   end(piece: Piece, how: "stop" | "force", signal: AbortSignal): Promise<void>;
   left(piece: Piece, signal: AbortSignal): Promise<{ known: true; rows: Left[] } | { known: false; why: LeftUnknown }>;
 }
-interface Left { pid: number; program: string; session?: string; piece?: string }
+interface Left { pid: number; startedAt: string; program: string; session?: string; piece?: string }
 ```
 `LeftUnknown` is a code with its values, as every reason here; a place that does not answer in time is `known: false` with `unreachable`. A piece is `known` only when every place it lies in answers so, and the rows are joined.
 The new core brings its own `WorkEnder` for the sessions it holds. Records, requests, list and page do not change. What it has to respect:
 - **The group belongs to the session**, chosen when its program starts, and one session does many pieces. So `left` asks core for the members and reads `SB_WORK` as well: one with another piece's marker is not left over from this piece and is never signalled for it. One without a marker counts as left, named with its session.
 - **A session is ended only by core's `end`,** never by a signal: core takes a signal for a crash and brings the session back. That holds for force, and for a session that dies instead of quitting during the 60 seconds: `end` is sent as soon as it is found lost, so that it stays away.
-- **What outlives the session** in its group is ended by sb, after the identity check of `src/procs/kill.ts`. Core only lists the members.
+- **What outlives the session** in its group is ended by sb, after the identity check of `src/procs/kill.ts`. Core only lists the members, each with its start time, since a pid can be used again, and without its own holder process.
 - **After a reboot** core restores its sessions without asking `admit`. For a piece already `ending`, the session gate refuses every tool and step 2 goes on. For a stop still on its way, the session comes back and is ended after `sync`.
+- A session of an earlier boot is answered `known: true` with no rows: nothing outlives a reboot.
 - `known: false` for a session opened before groups existed, on macOS, and where the service may not make groups.
 
 ### Who is told
