@@ -336,7 +336,7 @@ Findings of P0 or P1 send the named entry back. sb refuses one without an entry;
 | a guard step on one entry | it comes back, with the last 20 lines of the log. The lane is not touched |
 | a finding of P0 or P1 | the named entry gets off; next round |
 | the gate | first sb runs the failing step on the base, before anybody is blamed |
-| red on the base too | nobody gets off; the lane stops, and the lead and the owners of the last version are told. An urgent entry may still try |
+| red on the base too | nobody gets off; the lane stops, and the lead and the owners of the last version are told. An urgent entry may still try. When one is merged, or the base moved and the failing step passes on it, the lane goes on by itself |
 | one entry in the join | the gate runs once more; red again, it comes back |
 | several entries | the joiner finds whose it is and calls `back` for it, or has the gate run once more; sb makes the next round |
 | the gate changed tracked files | red, with the files' names |
@@ -383,7 +383,7 @@ If a resource line has the target's name (`/boss line`), the deploy takes its tu
 4. The blamed entry's owner is told and repairs it with a new entry. The next version merged after the failure is tried.
 5. Two versions in a row that fail hold the target.
 
-A held target goes on with `go`, or by itself at the time given with the hold.
+A held target goes on with `go`, or by itself at the time given with the hold. `go` tries the newest version again, also one that failed there.
 
 ## Customers
 
@@ -395,7 +395,7 @@ A target with `ask` gets nothing without his yes.
 - The card has two options: 上線 and 這次不要. No is for this day; the next day asks again.
 - When a newer version is checked, sb closes the card and writes a new one, so his press is always to what he saw. A card lapses after 24 hours; sb renews it until the next plan day.
 - Without a tower to hold the card, the list says 等你 with the same two buttons, and `/boss ship plan` asks in the terminal.
-- After his yes the plan is fixed. The steps run one after another, with the read-back and the way back as above. A step that answers 75 shows its line, holds up only the steps that need it, and moves to the next plan after 24 hours. A step that fails ends the plan; he is told what is live and what is not.
+- After his yes the plan is fixed. The steps run one after another, with the read-back and the way back as above. A step that answers 75 shows its line, holds up only the steps that need it, and moves to the next plan after 24 hours. A step that fails ends the plan; he is told what is live and what is not, and the customers not reached are in the plan of the next day.
 - In auto mode the card is parked like others.
 
 A longer stop is `/boss ship hold <target> until <time>`.
@@ -497,19 +497,21 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 目標     test      v41 已上線 14:05        下一版 v42
          site-a    v38                     計畫：週五 17:00
 退回     #9 新的篩選    測試失敗：filter.test.ts   2 小時
-最近     v41 三件 · v40 一件 · v39 五件（跟 v41 一起上線）
+最近     v41 三件 · v40 一件、v39 五件（跟 v41 一起上線）
 ```
 
 - A press on an entry opens its owner's conversation; one on a version its entries; one on 退回 the reason with the end of the log.
 - A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了 or 等你：不再詢問, with its command and a button 可以上線. One whose command answered 75 says 現在不行 / Not now, with that command's last line.
-- His buttons: 暫停 and 繼續 on a target or the lane, 現在就排計畫, 可以上線, and the card itself. They do what the commands do.
+- His buttons: 暫停 and 繼續 on a target or the lane, 現在就排計畫, 可以上線, and the card itself. They do what the commands do. 暫停 on the lane lets a running join end and starts no new one. Where nobody could be told, the card also has 開一個 agent, which does what ＋ in the list does.
+- **Reasons in plain words.** `why` of the reader, joiner and deployer is one line in the boss's language, without file names. Where no model was asked (one entry, a red gate), the row says the step, 測試沒過, and the first line of the log that names a failure.
+- `ShipView` also carries what the frames show: since when, who was told and what comes next for a stop or hold; the steps of a join and of a plan with their times; per version the targets that have it; the version an entry went live inside; the owner's session; the last lines of a log; when the view was read.
 - Ended entries stay a day, and versions the last ten.
 
 ### Where it stands
 
 | Place | What |
 |---|---|
-| ADE list | one row under the project's mains, 上線清單 with what counts (合併中 2 · 等合併 2), in the place of the integrator, the trains and the releaser. No row for a repository without entries or versions in the last 7 days. A stopped lane or a held target puts the row in 要你處理 only when no agent could be told |
+| ADE list | one row under the project's mains, 上線清單 with what counts (合併中 2 · 等合併 2), in the place of the integrator, the trains and the releaser. No row for a repository without entries or versions in the last 7 days, except on the first day after it was switched on or asked. A stopped lane or a held target puts the row in 要你處理 only when no agent could be told |
 | ADE and page, a main's row | the state word of its newest entry |
 | The three tabs | no rows of their own; the list names them, and a press opens them |
 | Dashboard | the base's chip and the header's chip carry the counts and open the list, where the yard was |
