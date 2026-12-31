@@ -26,7 +26,7 @@ export interface AskEntry {
 	expires: number;
 	used?: true;
 }
-export interface Taken { main: string; mainName: string; tower: string; workspace: string }
+export interface Taken { main: string; mainName: string; tower: string; workspace: string; /** The envelope that carried the ask. */ envelope: string }
 
 const file = (slot: Slot, workspace: string) => join(towerDir(slot, workspace), "awaiting.json");
 function read(slot: Slot, workspace: string): AskEntry[] {
@@ -81,7 +81,7 @@ export function createAsks(slot: Slot, now: () => number = Date.now) {
 				if (!hit) continue;
 				if (hit.used || hit.expires <= now() || hit.device !== q.device || hit.team !== q.team) return undefined;
 				write(service.workspace, entries.map((e) => (e === hit ? { ...e, used: true as const } : e)));
-				return { main: hit.for, mainName: hit.forName, tower: hit.tower, workspace: hit.workspace };
+				return { main: hit.for, mainName: hit.forName, tower: hit.tower, workspace: hit.workspace, envelope: hit.envelope };
 			}
 			return undefined;
 		},

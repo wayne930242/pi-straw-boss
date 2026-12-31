@@ -86,6 +86,8 @@ export interface ServiceOptions {
 	/** The job wire (server/jobops.ts): its presence puts `job.v1` in the caps. */
 	jobs?: HolderOptions["jobs"];
 	owner?: HolderOptions["owner"];
+	/** What an attended computer keeps of its unattended teammates (server/remote.ts). */
+	remote?: HolderOptions["remote"];
 	/** Told after a holder runs and after it is gone (the operate host's clock follows the holder: one that comes after a page is connected must start it). */
 	onHolder?: () => void;
 	/** The tower service of the same server (towers.ts), when it runs: the asks local towers made for their mains, and what to tell when messages wait for a tower identity it runs. */
@@ -123,7 +125,7 @@ export interface Notice { at: number; level: "info" | "warning" | "error"; text:
 type Answer = { ok: boolean; error?: string; [key: string]: unknown };
 type ChannelEvent = { type: string; fromSessionId?: string; payload?: unknown };
 
-export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust, jobs, owner }: ServiceOptions) {
+export function createLinkService({ kit, stateDir, runsOn, version, started, pid = process.pid, notify, deps: opts = {}, tower, dialogAnswer, unitStop, operate, operateWatch, controller, onRoster, onHolder, pool, capAdjust, jobs, owner, remote }: ServiceOptions) {
 	const { pi, cfg } = kit;
 	const store = new LinkStore(join(stateDir, "link"), { unattended: () => unattendedNow(policyDeps), unattendedStamp: () => policyStamp(policyDeps.path ?? POLICY_PATH) }); // an unattended box keeps its operate audit in link.log longer (decision 16)
 	const home = opts.home ?? homedir(), agentDir = cfg.env.PI_CODING_AGENT_DIR ?? join(home, ".pi", "agent");
@@ -221,7 +223,7 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 				if (!tower?.confirmed?.(to, dialogId, allow)) void publish({ version: 1, type: "confirmed", to, id: dialogId, allow });
 			},
 			drainMs: opts.drainMs, presenceMs: opts.presenceMs, boardMinMs: opts.boardMs, offerAgainMs: opts.offerAgainMs, capsMs: opts.capsMs, capsMinMs: opts.capsMinMs,
-			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}), ...(owner ? { owner } : {}),
+			...(tower?.asks ? { asks: tower.asks } : {}), ...(tower?.served ? { served: tower.served } : {}), ...(dialogAnswer ? { dialogAnswer } : {}), ...(unitStop ? { unitStop } : {}), ...operateSink(attended(), { operate, controller }), ...(operate && !attended() ? { operateOn: () => operateGranted(policy()), ...(operateWatch ? { operateChanged: operateWatch } : {}) } : {}), ...(onRoster ? { onRoster } : {}), ...(tower?.openTower ? { openTower: tower.openTower } : {}), ...(tower?.waits ? { waits: tower.waits } : {}), ...(pool ? { pool } : {}), ...(capAdjust ? { capAdjust } : {}), ...(jobs ? { jobs } : {}), ...(owner ? { owner } : {}), ...(remote ? { remote } : {}),
 		});
 		holder = fresh;
 		starting = true;
@@ -283,9 +285,9 @@ export function createLinkService({ kit, stateDir, runsOn, version, started, pid
 		if (op.op === "list") return { ok: true, teams: holder.list(only) };
 		if (op.op === "board-read") return holder.boards({ ...(only ? { only } : {}), ...(typeof op.device === "string" ? { device: op.device } : {}) });
 		if (op.op === "send" && typeof op.device === "string" && typeof op.text === "string") {
-			const r = body as { report?: unknown; team?: unknown; awaitsReply?: unknown; inReplyTo?: unknown; wait?: unknown };
+			const r = body as { tab?: unknown; report?: unknown; team?: unknown; awaitsReply?: unknown; inReplyTo?: unknown; wait?: unknown };
 			const wait = waitOf(r.wait);
-			return holder.send({ fromSession: from, ...(served && r.report === true && { report: true as const }), ...(served ? { served } : {}), ...(typeof r.team === "string" ? { team: r.team } : {}), device: op.device, text: op.text, reply: op.reply === true, ...(typeof op.workspace === "string" && op.workspace ? { workspace: op.workspace } : {}), ...(typeof r.awaitsReply === "string" ? { awaitsReply: r.awaitsReply } : {}), ...(typeof r.inReplyTo === "string" ? { inReplyTo: r.inReplyTo } : {}), ...(wait ? { wait } : {}) });
+			return holder.send({ fromSession: from, ...(served && typeof r.tab === "string" ? { tab: r.tab } : {}), ...(served && r.report === true && { report: true as const }), ...(served ? { served } : {}), ...(typeof r.team === "string" ? { team: r.team } : {}), device: op.device, text: op.text, reply: op.reply === true, ...(typeof op.workspace === "string" && op.workspace ? { workspace: op.workspace } : {}), ...(typeof r.awaitsReply === "string" ? { awaitsReply: r.awaitsReply } : {}), ...(typeof r.inReplyTo === "string" ? { inReplyTo: r.inReplyTo } : {}), ...(wait ? { wait } : {}) });
 		}
 		if (typeof op.op === "string" && WAIT_OPS.includes(op.op)) return tower?.waitOps ? tower.waitOps(body as Record<string, unknown>, from) : { ok: false, error: "This server keeps no link waits" };
 		if (op.op === "taken" && typeof op.id === "string") return (await holder.taken(op.id, from), { ok: true });

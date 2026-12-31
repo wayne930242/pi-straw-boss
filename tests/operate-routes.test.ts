@@ -21,6 +21,7 @@ const SPEC: [method: "GET" | "POST", path: string, want: Verdict][] = [
 	["POST", "link/state", "refused"], ["POST", "link/dialog-answer", "refused"], ["POST", "link/create", "refused"],
 	["POST", "server/stop", "refused"], ["POST", "server/status", "refused"], ["POST", "remote/on", "refused"], ["POST", "remote/pair", "refused"], ["POST", "lan/on", "refused"], ["POST", "head/x", "refused"],
 	["POST", "toolbox/read", "refused"], ["POST", "toolbox/install", "refused"], ["GET", "rules", "refused"], ["POST", "rules", "refused"], ["POST", "rules/R1/lift", "refused"], ["GET", "need", "refused"], ["POST", "need/answer", "refused"],
+	["GET", "machines", "refused"], ["GET", "machines/d/sent/i", "refused"], ["POST", "machines/d/stop", "refused"],
 	["GET", "doc/x", "refused"], ["GET", "music", "refused"], ["GET", "lan/pending", "refused"],
 	// not in the table at all: refused by default
 	["POST", "sessions/k/bogus", "refused"], ["POST", "bogus", "refused"], ["GET", "bogus", "refused"], ["POST", "sessions", "refused"], ["POST", "sessions/k/input/extra", "refused"], ["GET", "history", "refused"],

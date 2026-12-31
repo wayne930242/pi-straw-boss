@@ -62,6 +62,7 @@ import { localeOf } from "../locale.ts";
 import { newer } from "../semver.ts";
 import { createRulesPage, RULES_SINCE } from "./rulespage.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
+import type { Remote } from "./remote.ts";
 import type { AutoRound } from "./autoround.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
@@ -126,6 +127,8 @@ export interface GuiHostOptions {
 	listen?: boolean;
 	/** The GUI's way to the link holder. */
 	link: GuiLink;
+	/** The unattended machines (remote.ts), on the primary server. */
+	machines?: Pick<Remote, "read" | "sent" | "count">;
 	/** The controller's end of operate (operatehost.ts): the boxes this computer operates show in the net the pages read. A GUI owns and stops the host it is given (a stopped host is final), so each GUI that starts asks for a new one. Only a primary server has one. */
 	operateHost?: () => OperateHost;
 	/** The tower service of a workspace for the net, and the composer's and notices' way to it (towers.ts). */
@@ -314,12 +317,12 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
-			meter: o.meter, slow: (part, ms) => log.line("gui-tick-slow", { part, ms }), toolbox, rules: rulesPage,
+			meter: o.meter, slow: (part, ms) => log.line("gui-tick-slow", { part, ms }), toolbox, rules: rulesPage, ...(o.machines ? { machines: o.machines } : {}),
 			read: async (pages): Promise<Net> => {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
 				const link = await homeLink(o.link), asks = o.asks?.()?.view(read), need = o.need?.()?.count(); // the watchers kept the Asks in step with this reading
-				return { ...read, rules: rulesPage.count(), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
+				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? NOT_YET },
 			...(o.need ? { need: { read: () => o.need!()?.read() ?? NOT_YET, answer: (json, remote) => o.need!()?.answer(json, remote) ?? NOT_YET } } : {}),

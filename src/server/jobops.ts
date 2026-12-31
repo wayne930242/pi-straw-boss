@@ -1,5 +1,5 @@
 import type { Deliver } from "./jobdeliver.ts";
-import { type Answer, type Caller, createAsk, type JobHolder } from "./jobask.ts";
+import { type Answer, type AskDeps, type Caller, createAsk, type JobHolder } from "./jobask.ts";
 import { createSink, type Handlers } from "./jobsink.ts";
 
 // The sb server's job wire (docs/specs/2026-12-06-straw-link-later.md §0), both sides of it: the requester's (jobask.ts: link_job's actions and the answers told to the session that asked) and the
@@ -13,6 +13,7 @@ export interface JobDeps {
 	/** Whether this computer is attended (no unattended policy). */ attended(): boolean;
 	deliver: Pick<Deliver, "deliver">;
 	handlers?: Handlers;
+	/** What was sent to the machines (remote.ts). */ remote?: AskDeps["remote"];
 }
 
 export function createJobs(d: JobDeps) {

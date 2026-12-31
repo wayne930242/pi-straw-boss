@@ -17,6 +17,8 @@ import { recoverQueue } from "./crashhold.ts";
 import { infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
+import { runOwner } from "../work/piece.ts";
+import { endWorkOf } from "../work/store.ts";
 
 export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(c.o).closePane) {
 	const { now, t, log, reap, error, alive, startOf, birthOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
@@ -145,6 +147,7 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
 		}
+		if (ally) endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), outcome === "done" || outcome === "quit" ? "done" : "lost", now(), `its run ended: ${outcome}`);
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
 		if (backoff) {
 			setBackoff(svc, scope, backoff);

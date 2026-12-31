@@ -28,6 +28,7 @@ export const ROUTES: readonly Row[] = [
 	{ method: "GET", path: "music/**", cross: "local", note: "The controller plays its own." },
 	{ method: "GET", path: "doc/**", cross: "refused", note: "Documents are never served over operate (decision 12)." },
 	{ method: "GET", path: "rules", cross: "refused", note: "The boss's rules are read on this computer's page and its paired phones." },
+	{ method: "GET", path: "machines/**", cross: "refused", note: "What this computer knows of its machines is read on its own page and its paired phones." },
 	{ method: "GET", path: "need", cross: "refused", note: "The questions kept for the boss are read on this computer's page and its paired phones." },
 	{ method: "GET", path: "lan/**", cross: "refused", note: "Wi-Fi access is this computer's own." },
 
@@ -64,6 +65,7 @@ export const ROUTES: readonly Row[] = [
 	{ method: "POST", path: "loaded/**", cross: "refused", note: "A session’s loaded text never travels over operate." },
 	{ method: "POST", path: "toolbox/**", cross: "refused", note: "Neither package settings nor changes travel over operate." },
 	{ method: "POST", path: "rules/**", cross: "refused", note: "As the read: a box keeps its own rules, and the boss changes them there." },
+	{ method: "POST", path: "machines/**", cross: "refused", note: "As the read." },
 	{ method: "POST", path: "need/**", cross: "refused", note: "As the read: a box's questions wait on the box." },
 	{ method: "POST", path: "auto/**", cross: "refused", note: "Auto mode is this computer's own switch (a paired phone's too), never a box's." },
 	{ method: "POST", path: "asks/**", cross: "refused", note: "The questions to the boss are this computer's own store (docs/specs/2026-11-28-boss-asks.md): a box's are asked on the box." },

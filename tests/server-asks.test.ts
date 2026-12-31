@@ -35,7 +35,7 @@ test("an ask is taken by a reply from the device asked, once, for the main that 
 	assert.equal(asks.take({ team: "t1", device: "c".repeat(26), ask: ASK }), undefined, "another device");
 	assert.equal(asks.take({ team: "t2", device: DEV, ask: ASK }), undefined, "another team");
 	assert.equal(asks.take({ team: "t1", device: DEV, ask: "f".repeat(32) }), undefined, "no such ask");
-	assert.deepEqual(asks.take({ team: "t1", device: DEV, ask: ASK }), { main: "main-1", mainName: "docs-main", tower: "sb-tower-wa", workspace: "wA" });
+	assert.deepEqual(asks.take({ team: "t1", device: DEV, ask: ASK }), { main: "main-1", mainName: "docs-main", tower: "sb-tower-wa", workspace: "wA", envelope: "e".repeat(32) });
 	assert.equal(asks.take({ team: "t1", device: DEV, ask: ASK }), undefined, "once");
 	assert.deepEqual(asks.openOf("wA"), []);
 	now = 3000;

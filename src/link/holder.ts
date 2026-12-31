@@ -7,7 +7,7 @@ import type { OwnerScope, OwnerWire } from "./ownerwire.ts";
 import type { JobWire } from "./jobwire.ts";
 import type { AdjustWire } from "./capwire.ts";
 import { TowerInbox } from "./holdinbox.ts";
-import { HolderBoard, streamState } from "./holdboard.ts";
+import { HolderBoard, linkUpOf, streamState } from "./holdboard.ts";
 import { HolderView } from "./holdview.ts";
 import type { HolderCore } from "./holdertypes.ts";
 import { Buffer } from "node:buffer";
@@ -282,6 +282,7 @@ export class LinkHolder {
 			onRejected: (item, error) => {
 				store.log({ event: "send-rejected", team, error: String(error) });
 				forget(item);
+				this.o.remote?.unsent(item.id.toString("hex"));
 				settle(item.id, error instanceof Error ? error : new Error(String(error)));
 			},
 			onHalt: (item, error) => {
@@ -540,6 +541,7 @@ export class LinkHolder {
 	 */
 	private takeReply(run: TeamRun, roster: RosterState, header: Header, message: TowerReply): void {
 		const taken = this.o.asks?.take({ team: run.team, device: header.from, ask: message.inReplyTo });
+		if (taken?.envelope) this.o.remote?.answered(taken.envelope);
 		const sender = roster.members.get(header.from);
 		const item: InboxItem = {
 			v: 1, id: header.id.toString("hex"), team: run.team, from: header.from, fromLabel: sender?.label ?? shortId(header.from), fromShort: shortId(header.from),
@@ -642,7 +644,7 @@ export class LinkHolder {
 	sendAdjust(team: string, device: string, message: AdjustWire): Promise<void> { return this.adjust.send(team, device, message); }
 	/** A link job message to a teammate (holdjob.ts): a request only to a device that lists `job.v1`. */
 	sendJob(team: string, device: string, message: JobWire): Promise<void> { return this.job.send(team, device, message); }
-	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[],reports?:import('./reports.ts').Reports): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains,reports); }
+	sendUnitStatus(team: string, device: string, units: UnitStatus[], mains?: MainStatus[],reports?:import('./reports.ts').Reports, work?: import("./workwire.ts").WorkList): Promise<void> { return this.dialogs.sendUnitStatus(team, device, units, mains,reports, work); }
 	/** Kept out of deviceUnits and the GUI summary. */
 	reportDelegate(team:string,device:string){return this.o.config().delegate?.device===device&&this.o.config().trust.get(device)==='dispatch'&&this.attendedOf(team,device)===true&&this.o.attended?.()===false;}
 	boxReports() {
@@ -657,6 +659,8 @@ export class LinkHolder {
 	private takeDialogAnswer(run: TeamRun, roster: RosterState, header: Header, p: DialogAnswer): void { return this.dialogs.takeDialogAnswer(run, roster, header, p); }
 	private takeUnitStop(run: TeamRun, roster: RosterState, header: Header, p: UnitStop): void { return this.dialogs.takeUnitStop(run, roster, header, p); }
 	requestUnitStop(team: string, device: string, req: { handle: string; mode: string; reason?: string }): Promise<UnitStopResult> { return this.dialogs.requestUnitStop(team, device, req); }
+	/** Since when this computer has had the relay on `team`; null while it has not. */
+	linkUp(team: string): number | null { const run = this.runs.get(team); return run && !run.dead ? linkUpOf(run) : null; }
 	attention() { return this.dialogs.attention(); }
 	dialogRequests(ended = false) { return this.dialogs.dialogRequests(ended); }
 	answerDialog(device: string, dialogId: string, digest: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> { return this.dialogs.answerDialog(device, dialogId, digest, answer); }

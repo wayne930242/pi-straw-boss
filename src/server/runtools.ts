@@ -545,7 +545,7 @@ async function sendDevice(host: ToolHost, args: Record<string, unknown>, extra: 
 	const reply = args.reply === true || (args.reply === undefined && main !== undefined);
 	if (main) ask = randomBytes(16).toString("hex");
 	const wait = event && host.waits ? { id: wireIdOf(host.identity, event.dlv ?? event.id), state: "open" as const, owner: waitOwner(event.owner), what: waitWhat(event.what) || "(no summary)", handle: host.waits.handleOf(event.from.id) } : undefined;
-	const answer = await host.link({ op: "send", device, text: message, reply, ...(opt(args, "workspace") ? { workspace: opt(args, "workspace") } : {}), ...(ask ? { awaitsReply: ask } : {}), ...(inReplyTo ? { inReplyTo } : {}), ...(wait ? { wait } : {}) });
+	const answer = await host.link({ op: "send", device, text: message, reply, ...(main ? { tab: main.name } : {}), ...(opt(args, "workspace") ? { workspace: opt(args, "workspace") } : {}), ...(ask ? { awaitsReply: ask } : {}), ...(inReplyTo ? { inReplyTo } : {}), ...(wait ? { wait } : {}) });
 	if (!answer.ok) throw new Error(String(answer.error));
 	// The holder has it: from here on this event is never sent again, whatever becomes of its record (F003 of the 0.188.3 review).
 	if (event) (host.waits?.took(host.who.workspace, event.dlv ?? event.id), markHandled(host.who.id, event.id));

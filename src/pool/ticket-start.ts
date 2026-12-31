@@ -123,7 +123,7 @@ export async function startTicket(it: Bound, side: StartSide): Promise<Refusal |
 	const { kit: { guiDir: dir, pi, cfg }, session, cwd, key } = side, ticket = it.source.id;
 	const stop = itemStop(dir, it, cfg.now(), session, true);
 	if (stop) return { refusal: stop };
-	const held = reserveTicket(dir, { session, cwd, ticket, now: cfg.now() });
+	const held = reserveTicket(dir, { session, cwd, ticket, now: cfg.now(), title: it.task.subject });
 	if ("refusal" in held) return held;
 	const uid = newUid(), device = deviceRoom(dir, () => session, side.attended);
 	let reservation: string | undefined, sent = false, keep = false, note = "";

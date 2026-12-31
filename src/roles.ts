@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { type Parked, validPark, putAway } from './waitparking.ts';
 import { sideLock } from './pool/side.ts';
+import { handOnWork } from "./work/store.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isMainKind, type MainKind } from "./duty.ts";
 import { TOWER_LABEL } from "./terminal/seats.ts";
 import type { Kit } from "./state.ts";
@@ -93,7 +94,10 @@ function patchRecord(stateDir: string, file: string, patch: Partial<RoleRecord>)
 	renameSync(temp, path);
 }
 /** RVR-F004: the main of `file` handed its work over (tools.ts `boss_handover`); the records it writes later keep the mark from its session's `successor` entry. */
-export const markHandedOver = (stateDir: string, file: string, h: HandedOver): void => patchRecord(stateDir, file, { handedOver: h });
+export function markHandedOver(stateDir: string, file: string, h: HandedOver): void {
+	handOnWork(stateDir, basename(file, ".jsonl").split("_").pop()!, h.to, h.at); // its piece of work goes with it (work/store.ts), before the successor's first turn
+	patchRecord(stateDir, file, { handedOver: h });
+}
 /** The main of `file` sent its wrap milestone (wrapup.ts); the records it writes later keep the mark from its session's `wrapped` entry. */
 export const markWrapped = (stateDir: string, file: string, at: number | undefined): void => patchRecord(stateDir, file, { wrapped: at });
 /** The tower has the milestone and this main is ready to close. */

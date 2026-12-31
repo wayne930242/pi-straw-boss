@@ -90,7 +90,7 @@ const capsOf = (r: Rig, device: string) => r.holder.capsFor(TEAM_HEX, device);
 test("caps: each holder sends its features at its stream start, keeps the peer's, and counts one older than 2 hours as none", async () => {
 	const { a, b } = await pair();
 	await until(() => capsOf(a, bob.id).length > 0 && capsOf(b, alice.id).length > 0, 3000, "both caps");
-	assert.deepEqual(capsOf(a, bob.id), ["tower.awaitsReply", "tower-reply", "unit-status.mains", "unit-status.kind", "notice.ref", "board.capacity", "board.holds", "board.ticket", "unit-status.active"], "tower.wait only with a wait router");
+	assert.deepEqual(capsOf(a, bob.id), ["tower.awaitsReply", "tower-reply", "unit-status.mains", "unit-status.kind", "notice.ref", "board.capacity", "board.holds", "board.ticket", "unit-status.active", "machine.v1"], "tower.wait only with a wait router");
 	a.skew += 3 * 3600_000;
 	assert.deepEqual(capsOf(a, bob.id), [], "stale");
 	assert.deepEqual(capsOf(a, "x".repeat(26)), [], "a device that sent none");

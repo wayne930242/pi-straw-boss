@@ -1,4 +1,4 @@
-import { COMBOS } from "../keys.ts";
+import { COMBOS, SUBMITS } from "../keys.ts";
 import type { OperateIn } from "../link/holdertypes.ts";
 import type { OperateMessage } from "../link/kinds.ts";
 import { OperateRegistry, OperateSession, type OperateEnd, type OperateInner } from "../link/operate.ts";
@@ -53,6 +53,8 @@ export interface BoxDeps {
 	/** The pane a unit key is in, for the log. */
 	pane(key: string): string | undefined;
 	log(entry: Record<string, unknown>): void;
+	/** Told just before text or a key that submits is written to a pane for a device (work/store.ts `noteKeys`): who typed what its session then takes up. The answer takes it back, for a write that was refused. */
+	typing?(pane: string, device: string): () => void;
 	now(): number;
 	/** A repeating timer; returns the way to stop it. */
 	every(ms: number, fn: () => void): () => void;
@@ -360,7 +362,10 @@ export function createOperateBox(d: BoxDeps) {
 		if (!v.ok) return refused(s, route, v.reason, REASON(v.reason), id);
 		if (s.ended) return;
 		if (row?.cross === "mirror") return void (await mirrorRequest(s, id, unit, body as Record<string, unknown>));
+		const typed = method === "POST" && unit !== undefined && isObject(body) && (route === "sessions/*/input" || (route === "sessions/*/keys" && typeof body.key === "string" && SUBMITS.has(body.key))) ? d.pane(unit) : undefined, untype = typed !== undefined ? d.typing?.(typed, s.from) : undefined;
 		const scope = s.opScope, done = await s.seam.request(method, parts as string[], query, body, scope);
+		// Refused before anything was written (a confirm still to be given included): what is typed there next is not this device's. Only `partial_input` left its text in the editor.
+		if (done.status >= 400 && done.status < 500 && !(isObject(done.body) && done.body.error === "partial_input")) untype?.();
 		if (s.ended) return;
 		// Live ownership can move without a rescope. A rescope also invalidates a list sliced for the earlier grant.
 		if (method === "GET" && done.status === 200 && (unit !== undefined || scope !== s.opScope) && (!named || !readable(s, named))) return refused(s, route, "out-of-scope", REASON("out-of-scope"), id);

@@ -6,7 +6,7 @@ import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import type { NeedDoor, needDoor } from "./need.ts";
-import { type LoadRules, ruleDoor } from "./ruledoor.ts";
+import { type LoadMachines, type LoadRules, machineDoor, ruleDoor } from "./pagedoor.ts";
 import { followKeyboard } from "./composer.ts";
 import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
@@ -25,6 +25,7 @@ export interface AdeDeps {
 	toolsDemo?: boolean;
 	/** The chunks of the pages it opens: the page names them, since this chunk has a budget to keep. */
 	loadRules: LoadRules;
+	loadMachines: LoadMachines;
 	loadNeed(): Promise<typeof needDoor>;
 	shell: HTMLElement;
 	store: Pick<Storage, "getItem" | "setItem">;
@@ -44,7 +45,7 @@ export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadNeed, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadMachines, loadNeed, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -90,7 +91,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		refit();
 		phoned(list.el);
 		footed(on);
-		if (on && net) (rules.draw(net.rules, list.tools), show());
+		if (on && net) (doors(net), show());
 	});
 
 	// The conversation stays mounted at its own route, including any unfinished message.
@@ -110,10 +111,13 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	/** A page of the list's takes the conversation's place, and that of another. */
 	const stand = (page: HTMLElement) => (shut("away"), shutList(), phone.close(), close(), info.close(), show(), menu.after(page));
 	const rules = ruleDoor(loadRules, stand, () => (narrow() ? phone.more : rules.el).focus());
+	const remote = machineDoor(loadMachines, stand, () => (narrow() ? phone.more : remote.el).focus());
+	/** 遠端機器 first in the foot, then 規定. */
+	const doors = (snap: Net | undefined) => (rules.draw(snap?.rules, list.tools), remote.draw(snap?.machines, rules.el.isConnected ? rules.el : list.tools));
 	/** The questions kept for him (need.ts): their line comes with the first of them. */
 	let late: NeedDoor | undefined, coming: Promise<unknown> | undefined;
 	const kept = (need: Net["need"]) => (late ? late.draw(need) : need && (coming ??= loadNeed().then((door) => (late = door({ list: list.el, stand })).draw(net?.need)).catch(() => (coming = undefined)))); // the next snapshot tries again
-	const pages = () => [rules.page(), late?.page()], shut = (how: "away" | "leave") => pages().forEach((p) => p?.[how]());
+	const pages = () => [remote.page(), rules.page(), late?.page()], shut = (how: "away" | "leave") => pages().forEach((p) => p?.[how]());
 	list.el.addEventListener("click", (e) => (e.target as Element).closest?.("a[data-route]") && shut("away")); // the agent under the page too, whose address is there already
 	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
@@ -176,7 +180,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 			if (on && menu.hidden) again();
 			menu.hidden = !on; list.el.hidden = !on || !!tools;
 			footed(on);
-			if (on) rules.draw(snap?.rules, list.tools), kept(snap?.need);
+			if (on) doors(snap), kept(snap?.need);
 			refit();
 			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];

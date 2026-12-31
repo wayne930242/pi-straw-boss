@@ -10,7 +10,7 @@ import { clock, type Ending, type Entry, entryOf, listed, live, readRule, rowPar
 import { m } from "./sentences.ts";
 
 // 規定和偏好 in ADE (docs/specs/2026-12-24-ade.md §4, "Rules and preferences"; the reply and the acts: src/contracts/rules.ts): his standing words, each with what it does, to see, change, end and bring back. A chunk of its own with rules.css, loaded when
-// he opens it (ruledoor.ts). On a phone it is a sheet with one step of Back a level, put aside while a form holds something of his; on a wide window ADE's list stays and it takes the conversation's place.
+// he opens it (pagedoor.ts). On a phone it is a sheet with one step of Back a level, put aside while a form holds something of his; on a wide window ADE's list stays and it takes the conversation's place.
 // Only his press on a button changes anything. The page decides no right: an act the server does not offer is left out. While he is on the page no row moves, and a refusal or a lost answer is told in words.
 
 /** A read without a body, an act with one: `rules`, `rules/<id>/<act>`, `toolbox/reload`. */
