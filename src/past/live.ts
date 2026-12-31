@@ -21,7 +21,7 @@ export function pastTool({ pi, cfg, guiDir }: Kit, allowed: () => boolean, run =
 		},
 	};
 	if (run) pi.registerTool(tool); // a tower run has an explicit allowlist and no tool_search
-	else pi.on('before_agent_start', roleTool(pi, allowed, tool));
+	else pi.on('before_agent_start', roleTool(pi, allowed, tool, true)); // his earlier words have no other way back since the memory files closed: not a tool to search for first
 }
 
 export function watchPast(kit: Kit, ask: Ask | undefined, remote: () => boolean) {

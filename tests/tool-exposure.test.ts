@@ -8,7 +8,7 @@ import { serverId, slotOf } from '../src/server/record.ts';
 import { stamp } from '../src/header.ts';
 import { callTowerParameters } from '../src/link/waitcall.ts';
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
-import { registerDeferred } from '../src/deferred.ts';
+import { registerDeferred, roleTool } from '../src/deferred.ts';
 import { registerDoctor } from '../src/doctorlive.ts';
 import { run } from '../src/server/cli.ts';
 import { USAGE } from '../src/server/cliusage.ts';
@@ -112,6 +112,27 @@ test('role gates hide fork and ward from search, then defer them on promotion; a
 	assert.ok(!a.active?.includes('boss_fork'));
 });
 
+test('find_past is in sight from the first turn of a main, leaves with the role and comes back with it; a chatter and a child never see it', async () => {
+	const a = w.agent({ id: 'a', pane: 'wA:p1', tab: 'wA:t1', extensions: createToolSearchExtension() }), sees = (x = a) => [x.active?.includes('find_past'), x.tools.get('find_past')?.exposure];
+	await a.start(); await a.run();
+	assert.deepEqual(sees(), [false, 'hidden'], 'a chatter');
+	await a.promote(); await a.run();
+	assert.ok(a.active?.includes('tool_search'));
+	assert.deepEqual(sees(), [true, 'direct'], 'a main, though it could search for tools');
+	const b = w.agent({ id: 'b', pane: 'wA:p2', tab: 'wA:t1', extensions: createToolSearchExtension() });
+	await b.start(); await b.command('');
+	for (let i = 0; i < 100 && a.tokens.sb_role === 'main'; i++) await new Promise(r => setTimeout(r, 20));
+	await a.run(); await b.run();
+	assert.deepEqual([sees(), sees(b)], [[false, 'hidden'], [true, 'direct']], 'the other one took the tab');
+	await a.command('');
+	for (let i = 0; i < 100 && b.tokens.sb_role === 'main'; i++) await new Promise(r => setTimeout(r, 20));
+	await a.run(); await b.run();
+	assert.deepEqual([sees(), sees(b)], [[true, 'direct'], [false, 'hidden']], 'and back');
+	const kid = w.agent({ id: 'kid', pane: 'wA:p3', tab: 'wA:t1', env: { PI_SUBAGENT_ID: 'kid', PI_SUBAGENT_AUTO_EXIT: '1' }, extensions: createToolSearchExtension() });
+	await kid.start(); await kid.run();
+	assert.ok(!kid.active?.includes('find_past'), 'a child');
+});
+
 test('the lead prompt, idle notices and guard errors load their tools before the next call', async () => {
 	const cwd = join(w.stateDir, 'acme');
 	mkdirSync(join(cwd, '.straw-boss'), { recursive: true });
@@ -162,7 +183,7 @@ test('help has no delivery, dialog or engagement; bad calls include the relevant
 	}
 });
 
-async function realPi() {
+async function realPi(more: (pi: import('@earendil-works/pi-coding-agent').ExtensionAPI) => void = () => {}) {
 	const cwd = w.stateDir, agentDir = join(cwd, 'agent');
 	mkdirSync(agentDir, { recursive: true });
 	const faux = createFauxCore({ models: [{ id: 'faux' }] });
@@ -178,6 +199,7 @@ async function realPi() {
 			const doctor = registerDoctor(pi, { env: { PI_CODING_AGENT_DIR: agentDir }, role: () => 'main' });
 			pi.on('session_start', () => doctor.addTool());
 			registerDeferred(pi, () => false, {});
+			more(pi);
 		}],
 	});
 	await loader.reload();
@@ -200,6 +222,16 @@ test('the request carrying a steer explains the declaration delay exactly once',
 	assert.match(requests[0]!.text,/link_request is loaded.*next model call.*do not search/);
 	assert.ok(requests[1]!.tools.includes('link_request'));
 	assert.equal(requests[1]!.text.match(/link_request is loaded/g)?.length,1);
+});
+
+test('real pi declares an always-on role tool in the first request of a role that may call it, and in none of a turn that may not', async t => {
+	let mine = true;
+	const {session,faux} = await realPi(pi => pi.on('before_agent_start', roleTool(pi, () => mine, {name:'find_past',label:'test',description:'test',parameters:Type.Object({}),execute:async () => ({content:[],details:undefined})}, true))); t.after(() => session.dispose());
+	const asked: boolean[] = [];
+	faux.setResponses(Array.from({length:3}, () => (ctx: import('@earendil-works/pi-ai').TranscriptContext) => { asked.push(getCurrentTools(ctx.messages).some(t => t.name === 'find_past')); return fauxAssistantMessage('done'); }));
+	assert.ok(!session.getActiveToolNames().includes('find_past'), 'not before the role is known');
+	for (const now of [true, false, true]) { mine = now; await session.prompt('check'); }
+	assert.deepEqual(asked, [true, false, true], 'a teammate\'s turn in between');
 });
 
 test('pi reload restores a tool registered late after real tool_search and a direct call', async t => {

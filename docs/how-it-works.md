@@ -800,7 +800,7 @@ The line sits in the main's capacity file (`line`, with the time it last changed
 
 #### Finding finished work
 
-A local main or tower can search by ticket or phrase with `find_past`, for example `{"query":"MP-721 checkout","kinds":["todo","wrap"]}`.
+A local main or tower has `find_past` from its first turn, to search by ticket or phrase, for example `{"query":"MP-721 checkout","kinds":["todo","wrap"]}`.
 The same search runs from a shell with `sb past MP-721 checkout`.
 It reads completed todos, accepted wrap summaries, imported answers, global and project `MEMORY.md` files and the old daily notes, not the chat history.
 A search returns five matches by default and at most 2 KB in all. Dates are local. `MEMORY.md` entries have no date, so a `days` filter leaves them out. A `[weak]` result matches only part of the query.

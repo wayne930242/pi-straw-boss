@@ -302,6 +302,9 @@ test('the search tool and each main and tower brief say where earlier decisions 
 	const a = world.agent({ id:'main',pane:'wA:p1', tab:'wA:t1', deps:{server:null} }); await a.start(); await a.promote();
 	const description = a.tools.get('find_past')!.description!;
 	for (const word of ['memory','past','decision','earlier','history','what happened','記憶','決定','之前','以前','紀錄']) assert.ok(description.includes(word), word);
+	const role = (name: string) => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+	assert.match(role('main'), /^- History: before briefing a new kind of work, `find_past` the boss's words, in his language\. A line from another project's brief is not his rule\.$/m);
+	assert.match(role('standing'), /only the boss closes you\. Before a new kind of work, `find_past` with his own words\./);
 	for (const file of ['main','standing','tower','tower-run','head-run']) assert.match(readFileSync(new URL(`../prompts/${file}.md`, import.meta.url), 'utf8'), /find_past/);
 });
 
