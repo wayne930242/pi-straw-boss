@@ -210,12 +210,14 @@ export function createRemote(d: RemoteDeps) {
 		const items = poolItems(), all = machines().map((m) => viewOf(m, items));
 		return { rev: count()?.rev ?? rev, at: d.now(), machines: all };
 	}
+	/** What the page shows of an older machine's mains, which come without a list: no list then says that something is new. */
+	const mainsShown = (device: string) => d.mains(device).map((x) => [x.sb, x.mains.map((y) => [y.handle, y.name, y.by, y.state === "working"].join("\0")).sort()]);
 	/** What the snapshot carries: nothing when no team has an unattended machine. */
 	function count(): MachinesCount | undefined {
 		takeWaiting();
 		const all = machines();
 		if (!all.length) return undefined;
-		const looks = all.map((m) => ({ m, l: look(m) })), now = JSON.stringify(looks.map(({ m, l }) => [m.device, m.label, l.kind, l.reach, standing(m).map((k) => d.now() - k.at > UNITS_FRESH_MS)]));
+		const looks = all.map((m) => ({ m, l: look(m) })), now = JSON.stringify(looks.map(({ m, l }) => [m.device, m.label, l.kind, l.reach, standing(m).map((k) => d.now() - k.at > UNITS_FRESH_MS), l.kind === "old" ? mainsShown(m.device) : []]));
 		if (now !== said) (said = now, rev++);
 		return { running: looks.reduce((n, { m, l }) => n + (l.kind === "old" ? new Set(d.mains(m.device).flatMap((x) => x.mains.map((y) => y.handle))).size : new Set(standing(m).flatMap((k) => k.list.rows.map((r) => r.id))).size + standing(m).reduce((k, x) => k + x.list.more + x.list.hidden, 0)), 0), stuck: 0, rev };
 	}
