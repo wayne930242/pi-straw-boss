@@ -343,7 +343,7 @@ test("the pad: a second Escape within 1 s to an idle session asks first; confirm
 });
 
 /** A server whose hub answers for sess-1 with `target`; `send` records what reached the bridge and answers with `reply`. */
-async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane> } = {}) {
+async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane>, host = undefined as unknown } = {}) {
 	const calls: [string, Record<string, unknown>][] = [], sent: unknown[] = [], stored = new Map<string, { status: number; body: unknown }>();
 	const state: Pane = { pane_id: "wA:p1", agent: "pi", agent_status: "blocked", agent_session: { value: FILE }, ...pane };
 	const call = async (method: string, params: Record<string, unknown>) => (calls.push([method, params]), method === "pane.get" ? { pane: state } : {});
@@ -362,7 +362,7 @@ async function answering({ reply = { status: 200, body: { outcome: "accepted" } 
 		pull: async (_key: string, step: string) => (step === "begin" ? { pending: true, ticket: "T", key: "alt+up" } : { text: "queued text" }),
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true } : undefined);
-	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50 });
+	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50, ...(host ? { operateHost: host as never } : {}) });
 	running.push(gui);
 	return { gui, calls, sent, hub, answer, state, typed: () => calls.filter(([m]) => m !== "pane.get") };
 }
@@ -385,6 +385,22 @@ test("answer: the bridge gets the checked answer, nothing is typed into Herdr, a
 	assert.equal(sent.length, 1, "a replay never reaches the bridge again");
 	assert.deepEqual(typed(), [], "no key and no text reach Herdr");
 	assert.deepEqual(calls.map(([m]) => m), ["pane.get"], "only the pane check");
+});
+
+test("answer: a page whose conversation never finishes loading holds up no answer, and is not asked again while it loads", async () => {
+	let asked = 0;
+	const bridge = { watch: () => ({ refresh: () => (asked++, new Promise<void>(() => {})), stop() {} }), claim: () => undefined, mirrorOpen() {}, mirrorClose() {} };
+	const { gui, sent } = await answering({ host: { bridge, merge: (n: unknown) => n, page: () => () => {}, onChange: () => () => {}, stop() {} } });
+	const page = get(`${gui.url}events?watch=long`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => res.resume()).on("error", () => {});
+	try {
+		for (const end = Date.now() + 5000; !asked && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+		assert.equal(asked, 1, "the page's conversation is loading");
+		const late = new Promise((r) => setTimeout(r, 5000, "held").unref());
+		assert.deepEqual(await Promise.race([send(gui, "sessions/sess-1/answer", body()), late]), { status: 200, body: { outcome: "accepted" } });
+		assert.equal(sent.length, 1);
+		await new Promise((r) => setTimeout(r, 200)); // several readings
+		assert.equal(asked, 1, "one load at a time");
+	} finally { page.destroy(); }
 });
 
 test("answer: the write guards, then the body, then the dialog it names must still be the one open here", async () => {

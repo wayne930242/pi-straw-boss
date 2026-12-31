@@ -32,7 +32,7 @@ import type { LanHandler } from "./lan/listener.ts";
 import { APP, type Access, appCookieFor, cookieFor, createAccess, type Net as Network } from "./remote.ts";
 import type { ServerView } from "./server/guiprefs.ts";
 import { packageRoot, VERSION as PACKAGE_VERSION } from "./server/version.ts";
-import { api, type Hub as Files, image, watchSession, type Watch, watchWorkspace } from "./watch.ts";
+import { api, type Hub as Files, image, refreshPages, watchSession, type Watch, watchWorkspace } from "./watch.ts";
 
 // The browser view's server: serves the built page and one live stream of the net, read-only, on 127.0.0.1 only.
 // Two loopback listeners share one handler. The local one is for this computer's browser; the remote one is the only target `tailscale serve`
@@ -182,7 +182,8 @@ export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, bo
 			problem = undefined;
 			if (moved) operate.notify();
 			runDialogs();
-			await Promise.all([...clients.values()].map((w) => w?.refresh().catch(() => {})).concat(operate.refresh()));
+			refreshPages(clients.values());
+			await operate.refresh();
 		} catch (error) {
 			// The stream stays up and says why the net is unreadable, once per distinct reason.
 			const message = (error as Error).message;

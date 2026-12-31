@@ -17,6 +17,11 @@ export interface Hub { lookup(key: string): Found | undefined; workspace(id: str
 export type Send = (event: string, data: unknown, current?: (key: string) => boolean) => void;
 /** `refresh` runs after every net reading: it retries what could not attach yet and reports changes the file events missed. */
 export interface Watch { refresh(): Promise<void>; stop(): void }
+const refreshing = new WeakSet<object>();
+/** Refreshes what a page watches and waits for none of it: a long conversation on a loaded computer takes minutes, and a net reading that waits for it holds every page and every answer (12/31: 577 s). A watch still at it is left to finish; the next reading asks again. */
+export function refreshPages(watches: Iterable<Watch | undefined>): void {
+	for (const w of watches) if (w && !refreshing.has(w)) (refreshing.add(w), void w.refresh().catch(() => {}).finally(() => refreshing.delete(w)));
+}
 
 interface Subscription { reader: Reader; file: string; guard?: EventReader; unsub(): void }
 

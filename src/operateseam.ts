@@ -9,7 +9,7 @@ import type { Net } from "./net.ts";
 import { type OperateScope, plan, refusalReply, unitsOfTab } from "./operateroutes.ts";
 import { sliceNet } from "./operateslice.ts";
 import { store, target as uploadTarget } from "./upload.ts";
-import { api, type Hub as Files, image, type Send, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
+import { api, type Hub as Files, image, type Send, refreshPages, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
 
 // The box's GUI, entered in process for one operate session (docs/specs/2026-11-07-link-operate.md §6.1): no listener, token, cookie or CSRF is involved, and nothing new listens on the box. The bridge (a later task) holds one
 // `OperateSession` per operator and carries what comes out of its sink to the controller as sealed frames. Each entry takes the session's `scope` and reads it afresh, so a roster or policy change reaches the next request.
@@ -104,7 +104,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 			};
 			const self = {
 				enforce,
-				refresh: async () => { await enforce(); await Promise.all([...watches.values()].map((h) => h.w.refresh().catch(() => {}))); },
+				refresh: async () => { await enforce(); refreshPages([...watches.values()].map((h) => h.w)); },
 				stop() {
 					ended = true;
 					newest.clear();
