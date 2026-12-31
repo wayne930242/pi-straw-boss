@@ -241,6 +241,12 @@ pi's own commands, such as `/compact` and `/model`, have buttons under a session
 | `/boss link operate`, `/boss link operate off` | The sessions this computer opened to operate unattended boxes; end them all and keep operate off. |
 | `/boss hooks`, `hooks grant <repo\|.> <hours> <reason>`, `hooks revoke <id>` | On an unattended box, typed at its pi terminal (directly or through operate): the grants that let agents skip a repository's git hooks (`--no-verify`, `commit -n`, `-c core.hooksPath=…`, `GIT_CONFIG_*` naming core.hooksPath, `HUSKY=0`, or a `git config` setting `core.hooksPath`), which sb refuses there otherwise; a grant lasts at most 168 hours and covers every worktree of the repository, and none covers `git config --global` or `--system`. Agents there may not write, edit or name `hookgrants.json`. |
 
+## Remote machines
+
+| Command | What it does |
+| --- | --- |
+| `/boss remote [machine]` | What runs on your unattended machines, who sent each piece, and what you sent there, as the [Remote machines](/pi-straw-boss/docs/guide/remote-machines/) page shows it. A machine named adds helpers, running commands, what is on the machine, what ended and what happened. View only. |
+
 ## From a shell
 
 `node dist/server/cli.mjs` in the package's folder runs the sb server's own commands:
