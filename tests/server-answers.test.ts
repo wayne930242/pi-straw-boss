@@ -140,7 +140,7 @@ test("from an old reading nobody is called stopped: not while the new one is lat
 	const waiting = w.rows("main-1", idle);
 	w.pass(2_000);
 	assert.equal(await now(waiting), "held", "the idle question waits for the reading it needs");
-	w.pass(8_000);
+	w.pass(18_000);
 	const late = await now(waiting);
 	assert.notEqual(late, "held");
 	assert.deepEqual([(late as { ok: boolean }).ok, (late as { stopped?: number }).stopped], [true, undefined]);
@@ -155,7 +155,7 @@ test("from an old reading nobody is called stopped: not while the new one is lat
 	assert.equal(await now(next), "held", "it is old when it comes, so the idle question waits for the one after it");
 	w.pass(2_000);
 	assert.equal(((await now(rows)) as { ageMs?: number }).ageMs, 14_000, "the rows come from it, as old as its beginning");
-	w.pass(8_000);
+	w.pass(18_000);
 	assert.equal(((await now(next)) as { stopped?: number }).stopped, undefined);
 	w.told(stopped(net(["main-1"]), end));
 	assert.equal((await w.rows("main-1", idle)).stopped, end);
@@ -174,6 +174,8 @@ function hosted(t: TestContext, ms: number) {
 	const at = () => Date.now() - began;
 	return {
 		end, at, begun: () => begun,
+		/** A reading for something else, in the same queue, that the Asks never hear of. */
+		light: () => void source.read(),
 		/** One question, and its answer once it has come, with how long that took. */
 		ask: (more: object = {}, session = "main-1") => { const q: { asked: number; took?: number; got?: Reply } = { asked: at() }; void ops.reply({ cmd: "asks-rows", session, ...more } as unknown as Request)!.then((r) => Object.assign(q, { got: r, took: at() - q.asked })); return q; },
 		async run(until: () => boolean, step: () => void = () => {}) {
@@ -207,6 +209,14 @@ for (const seconds of [1, 2, 3, 4, 5, 6, 7, 8, 9]) test(`readings of ${seconds} 
 		for (const q of all) good(h, q, kind);
 	}
 });
+test("a light reading of others ahead in the queue: a close check waits for the end of the one it asked for, and gets it young", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
+	const h = hosted(t, 7_000);
+	let q: ReturnType<typeof h.ask> | undefined;
+	await h.run(() => Boolean(q?.got), () => { if (h.at() === 9_500) h.light(); if (h.at() === 10_500) q = h.ask({ close: true }); });
+	assert.deepEqual([q!.took, q!.got!.ageMs], [13_000, 7_000]);
+	assert.deepEqual(openQuestions([], q!.got), []);
+});
 test("the rows of forty sessions add no reading to those of the page's host, and with readings of 1 s none of them comes from an old one", async (t) => {
 	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
 	for (const seconds of [1, 5]) {
@@ -239,6 +249,32 @@ for (const [mark, asks, told] of [["idle", { idleMs: 60_000 }, "idle"], ["workin
 	await read();
 	assert.equal((await waits).state, told);
 });
+for (const [mark, asks, told] of [["idle", { idleMs: 60_000 }, "idle"], ["working", { quietMs: 60_000 }, "stalled"]] as const) test(`a watch tells ${told} only from a quick reading: a slow one with the time full tells nothing, and the next quick one does`, async (t) => {
+	const { w, read, slowly } = watched(t, mark);
+	await read();
+	const first = await w.read({ key: "main-1", ...asks }), waits = w.read({ key: "main-1", ...asks, since: String(first.since) });
+	t.mock.timers.tick(60_000);
+	await (await slowly(10_000))();
+	assert.equal(await now(waits), "held", "it shows the unit as it was 10 s ago");
+	await (await slowly(9_000))();
+	assert.equal((await waits).state, told);
+});
+test("a watch over two slow readings in a row, asked again between them, calls a session that began to work during the second not idle but changed", async (t) => {
+	const { w, read, slowly, now: becomes } = watched(t, "idle"), idleMs = 300_000;
+	await read();
+	const first = await w.read({ key: "main-1", idleMs });
+	for (let s = 0; s < 240; s += 60) { t.mock.timers.tick(60_000); await read(); }
+	t.mock.timers.tick(10_000);
+	await (await slowly(100_000))();
+	const again = w.read({ key: "main-1", idleMs, since: String(first.since) }); // the hold before it ended after 45 s
+	const ends = await slowly(100_000);
+	t.mock.timers.tick(5_000);
+	becomes("working");
+	await ends();
+	assert.equal(await now(again), "held");
+	await read();
+	assert.deepEqual([(await again).state, ((await again).unit as { mark: string }).mark], ["changed", "working"]);
+});
 test("a watch counts idle time up to the beginning of the last reading: one that took 570 s calls no working session idle, and the next reading shows what it does", async (t) => {
 	const { w, read, slowly, now: becomes } = watched(t, "idle");
 	await read();
@@ -270,6 +306,22 @@ test("a watch counts idle time up to the beginning of the last reading: one that
 	assert.equal((await waits).state, "idle", "readings a minute apart still tell it");
 });
 
+test("a reading that began before a question was asked counts for nothing against its asker: one later miss does not end the question", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+	const w = asks(), held = gate(), reading = netSource({ run: async () => "{}", sessions: async () => [], world: async () => (await held.held, { panes: [], workspaces: [], tabs: [] }) }).read();
+	await settle();
+	t.mock.timers.tick(90_000); w.pass(90_000);
+	const rec = (await w.ask({ cmd: "ask-open", session: "main-1", name: "docs", ask: question })).ask as { id: string };
+	t.mock.timers.tick(10_000); w.pass(10_000);
+	held.open();
+	w.told(Object.assign(await reading, { bases: net([]).bases }));
+	w.pass(5_000);
+	w.told(net([]));
+	assert.equal(w.ops.store.get(rec.id)!.state, "open", "15 s after it was asked");
+	w.pass(60_000);
+	w.told(net([]));
+	assert.equal(w.ops.store.get(rec.id)!.state, "closed");
+});
 test("a reading that took 570 s ends no question of a session that was away for a moment when it began", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
 	const w = asks(), held = gate();

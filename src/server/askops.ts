@@ -20,12 +20,12 @@ import type { Reply, Request } from "./socket.ts";
 //   asks-rows {session, idle?, close?}                                         the rows of `straw-boss:ask-rows:v1`, with the age of the reading they are placed by (`ageMs`); idle also asks when the session stopped, close whether its tab may close
 //
 // `asks-rows` is the one of them that wants a reading of the net, and a busy Mac takes minutes for one: past `WAIT_MS` the rows come from the last reading and the new one goes on for the next question. While no reading ever succeeded it answers
-// `unread`. A reading is as old as its beginning, here and at the session (askrows.ts). Nobody is called stopped and no tab closes on an old one, so an idle question and a close check wait for a young one as long as one can still come.
+// `unread`. A reading is as old as its beginning, here and at the session (askrows.ts). Nobody is called stopped and no tab closes on an old one, so an idle question and a close check wait for a young one until the reading asked for ends.
 //
 // A need card (needcard.ts) is in none of them: the rows and the page's views leave it out, and neither `ask-answer` nor the page's route answers it.
 
-/** `FRESH_MS`: how long after its beginning a reading still shows the net as it is; the longest wait for one, too, since a reading that takes longer is old when it comes. `WAIT_MS`: how long the rows wait (a session asks every 15 s and gives up after 10). */
-const FRESH_MS = ROWS_OLD_MS, WAIT_MS = 2_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
+/** `FRESH_MS`: how long after its beginning a reading still shows the net as it is. `WAIT_MS`: how long the rows wait (a session asks every 15 s and gives up after 10). `SURE_MS`: the longest wait for a young reading (an idle question or a close check gives up after 30 s). */
+const FRESH_MS = ROWS_OLD_MS, WAIT_MS = 2_000, SURE_MS = 20_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
 export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; /** Runs `fn` after `ms` and returns its cancel; a test gives one on a clock it moves. */ timer?(ms: number, fn: () => void): () => void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
@@ -103,11 +103,11 @@ export function startAsks(d: AskOpsDeps) {
 	sweep.unref?.();
 	store.sweep();
 	/** The reading asked for here that has not come yet, and the wait all rows share: forty sessions ask, and once it was too long for one the next do not wait again. */
-	let reading: { asked: number; rows: Promise<void> } | undefined, host: Promise<void> | undefined;
+	let reading: Promise<void> | undefined, host: Promise<void> | undefined;
 	const begin = (w: NetWatch) => {
 		const before = last;
 		void w.read().then((net) => { if (last === before) synced(net); }, () => {}).finally(() => { reading = undefined; letGo(); }); // the reading, or a later one, has reached `synced` through the watch
-		return { asked: d.now(), rows: wait(WAIT_MS) };
+		return wait(WAIT_MS);
 	};
 	const fresh = async (sure: boolean) => {
 		attach();
@@ -116,11 +116,9 @@ export function startAsks(d: AskOpsDeps) {
 		if (!w) return;
 		// The page's host reads every 10 s. Its next reading is on its way while the last one came a moment ago: one more for the rows alone would double the readings of a slow Mac.
 		if (!sure && !reading && last && d.now() - last.at < FRESH_MS) return (host ??= wait(WAIT_MS).finally(() => void (host = undefined)));
-		const { asked, rows } = (reading ??= begin(w));
-		if (!sure) return rows;
-		// Readings run one at a time, so what is still to come began no earlier than the last one came, or than this one was asked for.
-		const left = Math.max(asked, last?.at ?? asked) + FRESH_MS - d.now();
-		if (left > 0) await wait(left);
+		const rows = (reading ??= begin(w));
+		// Others' light readings stand in the same queue and never come here, so only the end of the one asked for tells whether it is young.
+		return sure ? wait(SURE_MS) : rows;
 	};
 	/** The open Asks now, listed once for the questions one reading or one timer lets go together: each wait card is a file read, and forty sessions of them in a row held up the socket. */
 	let listed: AskRecord[] | undefined;

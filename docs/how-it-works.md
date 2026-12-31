@@ -5241,11 +5241,11 @@ A headless run retries an unanswered hello or a held claim once a second for up 
 - **Readings do not pile up.** They run one at a time. Callers that ask while one runs share the next one, which begins after they asked.
 - **A reading is as old as its beginning**, for the server and for the session that gets the answer. One that took 9 seconds is 9 seconds old when it comes.
 - **The rows of the open questions** (`asks-rows`) wait 2 seconds for a new reading. After that they come from the last one, with its age in `ageMs`. The new reading goes on and serves the next question. As long as no reading ever succeeded, the answer is a refusal marked `unread`.
-- **An old reading proves nothing about now.** From one that began 10 seconds ago or earlier, nobody is called stopped, and no tab closes or parks by itself. The idle check and a close check wait up to 10 seconds for a newer one, whoever began it. When none comes, the idle check wakes nobody, and the close check counts the questions as unreadable.
+- **An old reading proves nothing about now.** From one that began 10 seconds ago or earlier, nobody is called stopped, and no tab closes or parks by itself. The idle check and a close check wait up to 20 seconds for a newer one, whoever began it. When none comes, the idle check wakes nobody, and the close check counts the questions as unreadable.
 - **An answer of the boss** is checked against the question's own `digest`, whatever list he answered from.
 - **One question at a time.** A session sends its next `asks-rows` only after the answer to the one before.
 - **`cars-rows`** reads the yards and the car book, not the net. The moves of the session's todos are left out when they take over 2 seconds. The server goes on working them out, once at a time for each session, and sends them with the next question.
-- **A watch** counts quiet and idle time up to the beginning of the last reading, so a slow one never calls a working session idle. The minute after which an asker that left the net counts as gone is measured the same way.
+- **A watch** counts quiet and idle time up to the beginning of the last reading, and tells `idle` or `stalled` only from one that took less than 10 seconds. While every reading is slower, it tells neither. The minute after which an asker that left the net counts as gone is measured the same way.
 - **A reload** that cannot read which sessions run within 20 seconds is refused. It does not start later, when whoever asked has given up.
 - **`hello`** answers from memory. **`train_car` and the train guard's reads** ask the broker, Herdr and the process table, not the net.
 

@@ -158,7 +158,7 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 					continue;
 				}
 				const first = missed.get(r.id);
-				if (first === undefined) missed.set(r.id, at);
+				if (first === undefined) missed.set(r.id, Math.max(at, r.since)); // a reading that began before the question proves nothing about its asker
 				else if (at - first >= GONE_MS) end(r, "asker-ended");
 			}
 			for (const e of by.values()) create({ kind: e.kind, blocking: false, mirror: e.mirror, asker: e.asker, subject: oneLine(e.subject) || "?", ...(e.item ? { item: e.item } : {}), since: e.since });

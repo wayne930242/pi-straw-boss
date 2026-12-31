@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { GAP_MS } from "../activity.ts";
+import { ROWS_OLD_MS } from "../asktypes.ts";
 import type { Monitor } from "../monitors.ts";
 import { type Base, type Found, type Net, tookMs, type Unit } from "../net.ts";
 import { waitMessage } from "../train/waits.ts";
@@ -182,6 +183,8 @@ export function createWatchRead(d: WatchReadDeps) {
 		if ((waits?.facts ?? "") !== told.waits) return (told.waits = waits?.facts ?? ""), answer("waiting", hold, at, seen, more);
 		if (hash !== told.hash) return (told.hash = hash), answer("changed", hold, at, seen, more);
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
+		// `idle` and `stalled` say how the unit is now, which a reading that took long does not show: the next quick one tells them.
+		if (fed - began >= ROWS_OLD_MS) return undefined;
 		if (q.idleMs !== undefined && spell && spell.idle >= q.idleMs && told.idle !== spell.since) return (told.idle = spell.since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
 		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
