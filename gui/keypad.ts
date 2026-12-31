@@ -53,8 +53,10 @@ export function keypad({ name, state, post, stream, blip, taken, enterConfirms, 
 	const el = slim() ? phoned() : group(...ROWS.map((keys) => row(...keys.map(button))), h("details", { class: "pad-digits" }, h("summary", null, "1–9"), row(...DIGITS.map((d) => button([d, d, () => d])))));
 	const say = (text: string, tone = "") => ((note.dataset.tone = tone), note.replaceChildren(text));
 	/** The server's confirm, inline: its reason (in the page's words by its token), then the same key again with the token it named, or nothing. */
-	const ask = (key: string, reason: string, token: string) =>
-		confirmBar(note, confirmReason(token, reason), key === "enter" ? m.send_enter() : key === "esc" ? m.send_escape() : m.send_key({ key: spoken(key) }), () => writer.confirm(key, token), () => say(""), { enter: enterConfirms?.() });
+	const ask = (key: string, reason: string, token: string) => {
+		const from = document.activeElement as HTMLElement | null, back = () => from?.classList?.contains("term-sink") && from.focus({ preventScroll: true }); // the terminal he typed in has the keyboard again
+		confirmBar(note, confirmReason(token, reason), key === "enter" ? m.send_enter() : key === "esc" ? m.send_escape() : m.send_key({ key: spoken(key) }), () => (writer.confirm(key, token), back()), () => (say(""), back()), { enter: enterConfirms?.() });
+	};
 	/** A Ctrl or Alt chord as the server names it, or undefined for one that stays the browser's. */
 	const chord = (e: KeyboardEvent) => {
 		if (e.ctrlKey === e.altKey || e.shiftKey) return undefined; // both, or with Shift: the browser's or the system's

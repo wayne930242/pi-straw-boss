@@ -13,7 +13,7 @@ import type { Taken } from "./runs.ts";
 // (from when Herdr took the first) to a session that neither works nor waits runs pi's double-Escape action, so it needs a confirm; once
 // confirmed both Escapes go, as two writes 60 ms apart (one write of two ESC bytes reads as Ctrl+Alt+[ to a terminal without the kitty
 // protocol, and pi pairs Escapes only within 500 ms), or one if the confirm came within 450 ms of the first, which pi pairs with it.
-// Letters, `/`, Ctrl, and Alt are never a pad key. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
+// Letters, `/`, Ctrl, and Alt are never a pad key, but for Ctrl+C on ADE's pad on a phone. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
 // and rate: typed text (`{text, stream}`), one raw write of at most 64 printable characters, so no Enter, Escape, or escape sequence rides
 // along and Enter still comes alone and probed; a paste (`{paste, stream}`), up to 4,000 characters with line breaks and tabs but no other
 // control character, inside the bracketed-paste markers so pi takes it as one paste and a line break submits nothing; Delete; and Ctrl or

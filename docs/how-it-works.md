@@ -2774,7 +2774,7 @@ The tile shows what the unit's pane shows, with colours and attributes, updated 
 
 ##### Key pad
 
-Under the mirror, the key pad sends one key per tap: `esc`, `tab`, `⇧tab`, the arrows, `enter`, `space`, `⌫`, `home`, `end`, `pgup`, `pgdn`, and `1`–`9` (folded away). It has no letters, `/`, Ctrl, or Alt, and the server refuses them as keys.
+Under the mirror, the key pad sends one key per tap: `esc`, `tab`, `⇧tab`, the arrows, `enter`, `space`, `⌫`, `home`, `end`, `pgup`, `pgdn`, and `1`–`9` (folded away). It has no letters, `/`, Ctrl, or Alt; only ADE's pad on a phone has `Ctrl+C`, under **More keys**.
 
 <details>
 <summary>Details</summary>

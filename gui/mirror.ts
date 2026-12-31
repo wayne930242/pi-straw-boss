@@ -150,7 +150,14 @@ export function mountTerminals({ tiles, post, stream, pad }: { tiles: { open(til
 			sink.addEventListener("blur", () => ((on = false), t.kb.setAttribute("aria-pressed", "false"), (t.typing.hidden = true), t.scroll.classList.remove("typing", "engage", "blip"), flush()));
 			t.scroll.addEventListener("animationend", (e) => t.scroll.classList.remove(e.animationName === "term-engage" ? "engage" : "blip"));
 		}
-		new ResizeObserver(() => fit(t)).observe(t.scroll);
+		// A phone's keyboard or the pad's note takes height from the bottom, where the prompt is: a view that stood at the end stays there.
+		let tall = 0;
+		new ResizeObserver(() => {
+			const end = t.scroll.scrollTop + tall >= t.scroll.scrollHeight - 2;
+			fit(t);
+			tall = t.scroll.clientHeight;
+			if (end) t.scroll.scrollTop = t.scroll.scrollHeight;
+		}).observe(t.scroll);
 		open.set(key, t);
 		Object.assign(t, conns.join(key, { rows: (_, f, size) => (applyFrame(t.box, f), size && fit(t), t.first && f.whole && ((t.first = false), requestAnimationFrame(() => (t.scroll.scrollTop = t.scroll.scrollHeight)))), state: () => say(t), end: () => t.end?.(), taken: () => t.taken?.() }));
 		const { conn } = t;
