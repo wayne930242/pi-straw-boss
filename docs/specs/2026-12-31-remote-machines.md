@@ -51,7 +51,7 @@ The origin `{ kind, team?, device?, ref?, parent? }` is written with the piece, 
 | One piece hands work to another main there | `opener.ts`, `towergate.ts` | the parent's, and `parent` | the parent's sender |
 | A timer, watch or duty main that starts by itself | the turn's cause | `self` | 機器自己 |
 | Typed at the machine | any other `interactive` turn | `hand` | 直接在那台機器上開的 |
-| Typed in a terminal view | `operatebox.ts` notes each `input` or enter with device and pane just before the write. pi's next `input` event in that pane takes the note, once: within 20 seconds of the write it is his, however late its turn starts; later it is `unknown`, never `hand` | `operate`, device | 你從終端機畫面開的; for another device its name instead of 你 |
+| Typed in a terminal view | `operatebox.ts` notes each `input` or enter with device and pane just before the write. The next `input` event of source `interactive`, or `user_bash`, in that pane takes the note, once: within 20 seconds of the write it is his, however late its turn starts. A note not taken by then marks only the first such event after it `unknown`, never `hand`. Messages that an extension sends take none | `operate`, device | 你從終端機畫面開的; for another device its name instead of 你 |
 | Anything else | | `unknown` | 來源不明 |
 
 The machine sends no tab name: the Mac finds the tab by `ref` in its sent record (section 4).
