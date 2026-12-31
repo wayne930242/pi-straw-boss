@@ -26,17 +26,23 @@ const DEAF = 500, READ = 1000;
 /** What became of his answer to a card. `over`: nothing more can be said to it. */
 interface Told { text: string; more?: string; over?: boolean; /** He has to change it first. */ held?: boolean; done?: boolean }
 
-/** What became of answers whose replies came after he had left: the next page tells it. */
-const late = new Map<string, Told>();
+/** How long a reply may take; then nobody knows whether the answers arrived. */
+const REPLY = 45_000;
+/** Answers on their way, also after he left the page that sent them: a page opened meanwhile waits for their end before anything on it can be pressed. */
+let flight: Promise<void> | undefined;
+/** What became of them, when the page that sent them was gone: the next page tells it, or the one that waited. */
+const late = new Map<string, { t: Told; words?: string }>();
 
 export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer }: PageDeps) {
 	const compact = matchMedia("(max-width: 839px)");
-	let view: NeedView | undefined, read: number | undefined, failed: "lost" | "refused" | undefined, closed = false, busy = false, asking = 0, listTop = 0, timer: ReturnType<typeof setTimeout> | undefined;
+	let view: NeedView | undefined, read: number | undefined, failed: "lost" | "refused" | undefined, closed = false, busy = Boolean(flight), asking = 0, listTop = 0, timer: ReturnType<typeof setTimeout> | undefined;
 	/** The rows, by project, in the order they took their places; `past`: cards that ended elsewhere and still hold words of his. */
 	let places: { key: string; label: string; ids: string[] }[] = [], past: string[] = [], open: string | undefined, review: string[] | undefined;
-	const seen = new Map<string, NeedCardView>(), told = new Map(late), said = new Map<string, string>();
+	const seen = new Map<string, NeedCardView>(), told = new Map<string, Told>(), said = new Map<string, string>();
 	let note: { text: string; more?: string; alert?: true } | undefined;
-	late.clear();
+	const landed = () => { for (const [id, { t, words }] of late) (told.set(id, t), words !== undefined && said.set(id, words)); late.clear(); };
+	landed();
+	void flight?.then(() => { if (!closed) (landed(), (busy = false), draw(), void refresh()); });
 
 	const head = h("header", null), list = hc("div", "ru-list"), pane = hc("div", "ru-read"), foot = hc("div", "ru-foot"), wideActs = hc("div", "ru-acts");
 	const title = () => ((view ? view.round : round) === "collecting" ? m.nd_first() : m.nd_title());
@@ -104,17 +110,25 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 		else if (outcome === "changed") (change(c, { pick: undefined }), told.set(id, { text: m.nd_changed() }));
 		else change(c, {}), told.set(id, code === "secret" ? { text: m.nd_secret(), held: true } : { text: m.nd_refused(), ...raw(reason) });
 	}
-	async function send() {
+	function send() {
 		if (busy || failed || !review) return;
-		const cards = review.map((id) => rec(id)!), names = new Set<string>();
+		const run: Promise<void> = deliver(review).finally(() => (flight = undefined));
+		flight = run;
+	}
+	const reply = (answers: NeedAnswer[]) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		return Promise.race([ask("need/answer", { answers }).catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), REPLY)))]).finally(() => clearTimeout(timer));
+	};
+	async function deliver(ids: string[]) {
+		const cards = ids.map((id) => rec(id)!), names = new Set<string>();
 		let gone = 0, unsure = 0;
 		busy = true;
 		note = undefined;
-		for (const id of review) told.delete(id);
+		for (const id of ids) told.delete(id);
 		draw();
 		for (const answers of requestsOf(cards)) {
 			going(cards, answers);
-			const a = await ask("need/answer", { answers }).catch(() => undefined), mine = (t: Told) => answers.forEach((x: NeedAnswer) => told.set(x.id, t));
+			const a = await reply(answers), mine = (t: Told) => answers.forEach((x: NeedAnswer) => told.set(x.id, t));
 			if (!a || a.status >= 500) { mine({ text: m.nd_unsure(), more: m.nd_unsure_more() }); break; }
 			if (!a.ok || !Array.isArray(a.body.results)) { mine({ text: m.nd_refused(), ...raw(a.body.reason) }); for (const x of answers) change(rec(x.id)!, {}); break; } // it did not arrive: no `sent` stays
 			const { results, telling = [] } = a.body as unknown as NeedDone;
@@ -124,7 +138,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 		}
 		// One that failed stopped those after it: they were not tried, though one of them may have gone the time before.
 		for (const c of cards) if (!told.has(c.id)) told.set(c.id, draftOf(c).sent ? { text: m.nd_unsure(), more: m.nd_unsure_more() } : { text: m.nd_refused() });
-		if (closed) return void told.forEach((t, id) => late.set(id, t));
+		if (closed) return void told.forEach((t, id) => late.set(id, { t, ...(said.has(id) ? { words: said.get(id)! } : {}) }));
 		for (const { id } of cards) if (!told.get(id)?.over && draftOf(rec(id)!).sent) unsure++;
 		const left = cards.length - gone - unsure;
 		[busy, review, turnedAt] = [false, undefined, now()];
@@ -149,7 +163,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 	}
 	/** One level up, or false where there is none. */
 	function back(): boolean {
-		if (busy) return true; // what goes is on its way: he sees what became of it
+		if (busy && review) return true; // what goes is on its way: he sees what became of it
 		if (review) review = undefined;
 		else if (compact.matches && open !== undefined) {
 			const from = open;
@@ -200,12 +214,12 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 	const cardNote = hc("div", "ru-said");
 	const drawNote = (t?: Told) => cardNote.replaceChildren(...nodes(compact.matches && offline(), t && h("div", { class: "ru-card ru-note", role: t.done ? "status" : "alert" }, h("p", null, t.text), t.more && h("small", null, t.more))));
 	function drawCard(id: string) {
-		const c = rec(id)!, t = toldOf(id), d = draftOf(c), key = JSON.stringify([id, c.digest, t?.over, past.includes(id)]), mine = said.has(id) ? [said.get(id)!] : t?.over ? wordsOf(d) : [];
+		const c = rec(id)!, t = toldOf(id), d = draftOf(c), key = JSON.stringify([id, c.digest, t?.over, past.includes(id), busy]), mine = said.has(id) ? [said.get(id)!] : t?.over ? wordsOf(d) : [];
 		drawNote(t);
 		if (drawn === key) return;
 		drawn = key;
 		shownAt = now();
-		const pick = !t?.over && choices(c, { may: () => !busy && Math.abs(now() - shownAt) >= DEAF, changed: () => (told.delete(id), drawNote(), drawList(), drawActs()) });
+		const pick = !t?.over && !busy && choices(c, { may: () => !busy && Math.abs(now() - shownAt) >= DEAF, changed: () => (told.delete(id), drawNote(), drawList(), drawActs()) });
 		pane.replaceChildren(...nodes(heading(c.question), cardNote, ...(mine.length ? [hc("p", "ru-when", said.has(id) ? m.nd_said() : m.nd_kept()), ...mine.map(quote)] : []), pick, wideActs, facts(c, now())));
 	}
 	/** The last list: how many touch each of the things he keeps for himself, then every question with what he answers. */
@@ -226,7 +240,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 	/** The buttons of what is open: under the choices on a wide window, at the sheet's foot on a phone. */
 	function actsOf(): Kid[] {
 		if (!view) return [];
-		const n = ready().length, see = n > 0 && button(m.nd_see({ n }), "see", look, { cls: "ru-go", off: Boolean(failed), wait: DEAF });
+		const n = ready().length, see = n > 0 && button(busy ? m.nd_sending() : m.nd_see({ n }), "see", look, { cls: "ru-go", off: Boolean(failed), wait: DEAF });
 		if (review) return [button(m.nd_back(), "back", () => void back(), { wait: DEAF }), button(busy ? m.nd_sending() : m.nd_send({ n: review.length }), "send", () => void send(), { cls: "ru-go", off: Boolean(failed), wait: READ })];
 		if (level() === "list") return [see];
 		const id = at();

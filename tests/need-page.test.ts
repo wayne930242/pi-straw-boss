@@ -47,11 +47,11 @@ async function world(t: TestContext, { state = "seven", width = "wide", open = t
 	const count = () => { const c = server.count(); c ? (net.need = c) : delete net.need; };
 	const server = needServer(state, () => at.now, () => count());
 	count();
-	const it = { reply: undefined as ((c: Call) => Reply | null | undefined) | undefined, route: { view: "agent", agent: "billing" } as Route, loads: 0, broken: false };
+	const it = { reply: undefined as ((c: Call) => Reply | null | undefined) | undefined, /** As `reply`, once it comes. */ hold: undefined as ((c: Call) => Promise<Reply | null> | undefined) | undefined, route: { view: "agent", agent: "billing" } as Route, loads: 0, broken: false };
 	const ask = async (path: string, body?: Record<string, unknown>) => {
 		const call = { path, ...(body && { body: structuredClone(body) as unknown as Call["body"] }) } as Call;
 		calls.push(call);
-		const own = it.reply?.(call), got = own === undefined ? server.answer(path, body) : (own ?? undefined);
+		const said = it.reply?.(call), own = said === undefined && it.hold ? await it.hold(call) : said, got = own === undefined ? server.answer(path, body) : (own ?? undefined);
 		if (!got) throw new TypeError("no answer");
 		return { ok: got.status < 400, ...got };
 	};
@@ -387,6 +387,60 @@ test("ade-need-F004: he left while it was on its way: the next page tells what b
 	await w.press(m.close());
 	await w.opened();
 	assert.doesNotMatch(w.row(PROD).textContent, new RegExp(m.nd_refused()));
+});
+test("ade-need-F005: opened again before the reply, the page waits for it, takes no press meanwhile, and tells it; a reply that never comes ends in 45 seconds", async (t) => {
+	const w = await world(t, { width: "phone" });
+	const go = async () => { await w.press(see(1)); at.now += 1100; w.button(send(1)).click(); w.button(m.close()).click(); };
+	await w.mark(PROD, "pick:0");
+	let come: (r: Reply | null) => void = () => {};
+	w.it.hold = (c) => (c.body ? new Promise((r) => (come = r)) : undefined);
+	await go();
+	await w.opened();
+	assert.equal(w.button(m.nd_sending()).getAttribute("aria-disabled"), "true");
+	await w.read(PROD);
+	assert.equal(w.all(".ru-form").length, 0, "no card opens, so no choice changes under an answer that is on its way");
+	come({ status: 200, body: { results: [{ id: PROD, status: 400, outcome: "refused", code: "secret", at: at.now }] } });
+	await tick();
+	assert.match(w.row(PROD).textContent, new RegExp(m.nd_secret()));
+	await w.read(PROD);
+	w.pick("pick:1");
+	assert.equal(w.text(".ru-said"), "", "his correction takes the word of it away");
+	await w.press(m.ru_all());
+	await go();
+	await w.opened();
+	await w.later(45_000);
+	assert.match(w.row(PROD).textContent, new RegExp(m.nd_unsure()));
+	w.it.hold = undefined;
+	await sendAll(w, 1);
+	assert.match(w.row(PROD).textContent, new RegExp(m.nd_sent()));
+	await w.mark(BACKUP, "pick:1");
+	let sent: (r: Reply | null) => void = () => {};
+	w.it.hold = (c) => (c.body ? new Promise((r) => (sent = r)) : undefined);
+	await go();
+	await w.opened();
+	sent({ status: 200, body: { results: [{ id: BACKUP, status: 200, outcome: "accepted", at: at.now }] } });
+	await tick();
+	assert.doesNotMatch(w.row(BACKUP).textContent, /undefined/);
+	assert.match(w.row(BACKUP).textContent, new RegExp(m.nd_sent()));
+});
+test("ade-need-F006: on a wide window, too, a card has no choices and no box while an answer to it is on its way from the page before", async (t) => {
+	const w = await world(t);
+	let come: (r: Reply | null) => void = () => {};
+	w.it.hold = (c) => (c.body ? new Promise((r) => (come = r)) : undefined);
+	await w.read(PROD);
+	w.pick("pick:own");
+	w.type("text", "Tomorrow at nine");
+	await w.press(see(1));
+	at.now += 1100;
+	w.button(send(1)).click();
+	w.part("a[data-route]").bubble("click"); // an agent in the list beside it
+	assert.equal(w.all(".nd-page").length, 0);
+	await w.opened();
+	assert.deepEqual([w.texts(".ru-read h2"), w.all(".nd-page textarea").length], [[w.card(PROD).question], 0]);
+	come({ status: 503, body: {} });
+	await tick();
+	assert.ok(w.all(".nd-page textarea").length > 0);
+	assert.equal(draftOf(demoCards(START)[0]!).text, "Tomorrow at nine");
 });
 test("a refusal of it all is told in words, with sb's reason small beneath, and the marks stay", async (t) => {
 	const w = await world(t, { state: "refused" });
