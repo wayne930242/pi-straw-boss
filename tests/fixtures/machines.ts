@@ -78,7 +78,11 @@ export function machinesFixture(state: MachineState, now: number, say: Say = (zh
 	const { at: _at, sb: _sb, ...unheard } = second;
 	const machines: Record<MachineState, () => MachineView[]> = {
 		work: () => [one, second],
-		lost: () => [{ ...one, reach: "lost", at: now - 48 * MIN, events: [{ at: now - 47 * MIN, what: "gone" }, ...one.events.filter((e) => e.at < now - 48 * MIN)] }, second],
+		// The list as it was 48 minutes ago: nothing in it began after it.
+		lost: () => {
+			const then = machinesFixture("work", now - 48 * MIN, say).machines[0]!;
+			return [{ ...then, reach: "lost", at: now - 48 * MIN, events: [{ at: now - 47 * MIN, what: "gone" }, ...then.events] }, second];
+		},
 		partly: () => [{ ...one, rows: rows.map((r) => (r.project === "reports" ? { ...r, asOf: now - 26 * MIN } : r)) }, second],
 		old: () => [one, bare(second, {
 			list: "old", sb: "0.209.0", running: 2, groups: [linGroup, UNKNOWN],
