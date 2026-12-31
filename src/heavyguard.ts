@@ -90,7 +90,8 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 	let unread = 0;
 	pi.on("turn_start", () => void (message = { waited: 0 }));
 	pi.on("message_start", ({ message: m }) => { if (m.role === "user" && unread) unread--; });
-	pi.on("input", ({ source, streamingBehavior }) => {
+	pi.on("input", ({ source, streamingBehavior }, ctx) => {
+		if (ctx.hasPendingMessages?.() === false) unread = 0; // he took back what pi held, which fires no event
 		if (source !== "interactive" && source !== "rpc") return;
 		message.spoke = true;
 		if (streamingBehavior === "steer") unread++;
