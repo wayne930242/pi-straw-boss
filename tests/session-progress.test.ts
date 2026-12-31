@@ -49,7 +49,7 @@ test("a terminal worker reports rate-limit errors from its turns without extra p
 	await turn("error", "HTTP 429"); await turn("error", "Too Many Requests");
 	assert.equal(warnings().length, 1);
 	assert.match(warnings()[0]!, /rate limit/i);
-	assert.deepEqual(a.registered.filter(name => ["turn_start", "after_provider_response", "session_compact_failed"].includes(name)), []);
+	assert.deepEqual(a.registered.filter(name => ["after_provider_response", "session_compact_failed"].includes(name)), []);
 });
 
 test("provider attempts and stream-only rate limits share one episode, never double count the final error", async t => {

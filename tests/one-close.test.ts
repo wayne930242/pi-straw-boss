@@ -11,6 +11,8 @@ import { hour, link, loop, loopFile, minuteOf, parkRig, said } from './park-rig.
 
 // One call closes a tab that only waits, its todos say when it comes back, and typing while it closes neither loses the close nor his words (the boss, 2026-12-29: 「收工應該可以只寫一個反工條件就好吧？」).
 
+/** What a park that only a time ends says beside its reason. */
+const CLOCK = ' — fixed date; no preceding work linked.';
 let world = new World();
 const reset = async () => { await world.stopAll(); loopFile([]); world = new World(); };
 afterEach(reset);
@@ -43,7 +45,7 @@ test('one call closes a tab whose todos all wait, and the todos say when it come
 		const w = await turn(wait, hours); if (wait === link) loopFile([loop(at)]);
 		assert.match(await w.wrap(), /Parking accepted.*comes back/); assert.equal(w.a.stopped, false, 'not before the answer');
 		await w.answer(); const park = await w.parked();
-		assert.equal(park.until, wait === link ? back : w.now + back, wait); assert.equal(park.why, 'Watching the build window.'); assert.deepEqual(park.links, wait.startsWith('car') ? [wait] : []);
+		assert.equal(park.until, wait === link ? back : w.now + back, wait); assert.equal(park.why, `Watching the build window.${wait === 'timer' ? CLOCK : wait === link ? CLOCK.replace('fixed date', 'time loop') : ''}`); assert.deepEqual(park.links, wait.startsWith('car') ? [wait] : []);
 		assert.deepEqual(w.a.dialogs, [], 'he is asked nothing'); assert.equal(park.auto, undefined);
 		await reset();
 	}
@@ -51,7 +53,7 @@ test('one call closes a tab whose todos all wait, and the todos say when it come
 test('without a date or a readable wait the call names the todo and the one thing to write', async () => {
 	const w = await turn('timer', 0); await assert.rejects(w.wrap(), /#1 Build window.*#1: waits on timer: write its until/);
 	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'loop:11111111-2222-4333-8444-000000000000' } }]); await assert.rejects(w.wrap(), /#1 Build window.*loop:<uuid> that LoopList shows/);
-	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies' } }]); await assert.rejects(w.wrap(), /#1 Build window.*Set waitsOn/);
+	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies' } }]); await assert.rejects(w.wrap(), /unclear wait: #1 Build window.*waitsOn pointing to/);
 	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }]); await assert.rejects(w.wrap(), /open todos #1.*complete or delete each/);
 	w.ledger.commit([{ id: 1, subject: 'Do now', status: 'pending' }, { id: 2, subject: 'Its car', status: 'pending', metadata: { waitsOn: 'car:aabbccd' } }]); await assert.rejects(w.wrap(), /complete or delete #1 only/, 'the one that waits is not to be deleted');
 	assert.equal(w.a.stopped, false);
@@ -60,7 +62,7 @@ test('park needs no until and no why when the todos say them, and takes the summ
 	for (const [input, why, hours] of [[{ park: {} }, 'Build window', 6], [{ park: {}, summary: 'Waiting\nfor the window.' }, 'Waiting for the window.', 6], [{ park: { why: 'CI' }, summary: 'Long story.' }, 'CI', 6], [{ park: { until: 3 }, summary: 'x' }, 'x', 3]] as const) {
 		const w = await turn(), park = 'until' in input.park ? { until: w.when(3) } : input.park;
 		await w.wrap({ ...input, park }); await w.answer(); const got = await w.parked();
-		assert.equal(got.why, why); assert.equal(got.until, w.now + hours * hour); await reset();
+		assert.equal(got.why, why + CLOCK); assert.equal(got.until, w.now + hours * hour); await reset();
 	}
 	const w = await turn(); await assert.rejects(w.wrap({ park: {}, mode: 'save' }), /without mode/);
 });
