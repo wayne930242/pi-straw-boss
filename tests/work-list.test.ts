@@ -671,15 +671,17 @@ test("an item that a main at work took for a thing and finished: the thing is do
 	const x = mac(), [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })], key = poolKey(w.checkout).key;
 	sendAs(x, "m1", "m2");
 	w.take(taker, { kind: "hand" }, "its own");
-	const post = (ref: string) => { w.take(poster, { kind: "message", device: DESK, team: A, ref }); const it = postItem(w.stateDir, { project: w.checkout, task: { subject: `for ${ref}` }, by: `session:${poster}`, now: w.now() }); endWorkOf(w.stateDir, poster, "done", w.now()); const got = claimItem(w.stateDir, key, it.id, { by: taker, now: w.now() }); assert.ok("item" in got); return { id: it.id, n: got.n }; };
+	const post = (ref: string) => { w.pass(1000); w.take(poster, { kind: "message", device: DESK, team: A, ref }); const it = postItem(w.stateDir, { project: w.checkout, task: { subject: `for ${ref}` }, by: `session:${poster}`, now: w.now() }); endWorkOf(w.stateDir, poster, "done", w.now()); const got = claimItem(w.stateDir, key, it.id, { by: taker, now: w.now() }); assert.ok("item" in got); return { id: it.id, n: got.n }; };
 	const one = post("m1"), two = post("m2"), its = w.piece(taker)!.id;
 	w.todos(taker, 1);
+	await w.look(1000); // whose the main is
 	relay(x);
 	assert.deepEqual(states(x), { m1: ["running", its], m2: ["running", its] });
 	finishItem(w.stateDir, key, one.id, { n: one.n, now: w.now(), report: { result: "ok" } } as never);
 	updateItem(w.stateDir, key, two.id, undefined, ({ claim: _c, ...it }) => ({ ...it, state: "open" }) as never);
 	await w.look(MIN);
 	relay(x);
+	assert.notEqual(w.piece(poster)!.end?.how, "done", "its poster does something else by now, and the item is still for m2");
 	assert.deepEqual([states(x).m1, states(x).m2![0], w.piece(taker)!.end], [["done", its], "running", undefined]);
 	updateItem(w.stateDir, key, two.id, undefined, (it) => ({ ...it, state: "dropped" }));
 	relay(x);
@@ -708,7 +710,7 @@ test("a list costs what changed: the second reads no file again, and its looks a
 		return { ...calls, open: got.map((l) => l!.things.filter((t) => t.is === "open").length) };
 	};
 	const first = await count(), second = await count(), single = await count([A]);
-	console.log("file calls", JSON.stringify({ first, second, single }));
+
 	assert.deepEqual([first.open, second.open], [[N, N], [N, N]]);
 	assert.equal(second.read, 0);
 	assert.ok(second.stat <= 4 * N + 20, `${second.stat} stats`);

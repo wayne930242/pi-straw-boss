@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
 import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
@@ -246,6 +247,32 @@ test("an ally run and a job end with their own records, as the look reads them",
 	writeJob(w.stateDir, { ...jobs[0]!, state: "done", endedAt: w.now() });
 	await w.minutes(1);
 	assert.deepEqual(ends(), ["done", "lost", undefined, "done", undefined, "lost"]);
+});
+
+test("the part of a wait ends with the wait and leaves its main's piece as it is: answered is done, declined or gone is not, and a ledger that cannot be read says nothing", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), file = join(dir, "linkwaits.json"), own = "c".repeat(32), closed = w.now() - 5000;
+	mkdirSync(dir, { recursive: true });
+	const ledger = (states: Record<number, string>) => writeFileSync(file, JSON.stringify({ v: 1, next: 9, entries: Object.entries(states).map(([n, state]) => ({ n: Number(n), dir: "in", kind: "wait", device: DESK, team: TEAM, since: w.now() - MIN, at: closed, state, ...(n === "4" ? { wait: own } : {}) })) }));
+	const id = w.main(A), part = (ref: string, wait?: string) => takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref }, ...(wait ? { wait } : {}) }, now: w.now() });
+	for (const n of [1, 2, 3]) part(`m${n}`, `tower/wA#${n}`);
+	part(own); // a teammate's own wait, taken up from its words
+	part("m5");
+	w.todos(id, 1);
+	const parts = () => w.piece(id)!.parts.map((p) => [p.done, p.lost]), none = [undefined, undefined];
+	writeFileSync(file, "{");
+	await w.minutes(1);
+	assert.deepEqual(parts(), [none, none, none, none, none]);
+	ledger({ 1: "told", 2: "taken", 3: "open", 4: "told" });
+	await w.minutes(1);
+	assert.deepEqual(parts(), [none, none, none, none, none]);
+	ledger({ 1: "done", 2: "declined", 4: "done" });
+	await w.minutes(1);
+	assert.deepEqual(parts(), [[closed, undefined], [closed, true], [w.now(), true], [closed, undefined], none]);
+	await w.minutes(15);
+	assert.equal(end(id), undefined, "its todo is open");
+	w.todos(id, 0);
+	await w.minutes(11);
+	assert.equal(end(id), "done");
 });
 
 test("a worker that went quiet without its final report has not done its work; one that sent it has", async () => {

@@ -116,7 +116,7 @@ export function createRemote(d: RemoteDeps) {
 			// It was running, and a word that leaves nothing out and is no older no longer names it: it ended while nobody here listened.
 			if ((!now || now.state === was) && !t && was === "running" && w.whole && w.at >= stateOf(r).at) now = { state: "ended", at: d.now(), told: true };
 			// A list written before the answer came does not take it back.
-			if (now?.told && was === "done" && w.at < stateOf(r).at) continue;
+			if (now?.told && was === "done" && stateOf(r).piece === undefined && w.at <= stateOf(r).at) continue;
 			// A piece that ended does not go on: only another one can have taken the thing up again.
 			if (!now || now.state === was || (now.state === "running" && now.piece !== undefined && r.states.some((x) => (x.state === "lost" || x.state === "done") && x.piece === now!.piece))) continue;
 			if (now.told && !mayChange(m.device)) continue; // the pool and the job ledger are this computer's own word

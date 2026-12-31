@@ -12,12 +12,12 @@ const DEVICE = /^[a-z2-7]{26}$/;
 /** The device a `link:<device>` names, the prefix possibly doubled. */
 export const linkDevice = (id: string | undefined) => (id?.startsWith("link:") ? id.replace(/^(link:)+/, "") : undefined);
 
-/** Who a pool item comes from: the device that sent it, else the session that posted it here, else the ticket it is bound to. `sender`: who a session here works for. */
-export function itemOrigin(it: Item, sender: (session: string) => Origin | undefined): Origin {
+/** Who a pool item comes from: the device that sent it, else the session that posted it here, else the ticket it is bound to. `sender`: who a session here worked for at a time. */
+export function itemOrigin(it: Item, sender: (session: string, at: number) => Origin | undefined): Origin {
 	if (it.from) return { kind: it.from.give ? "give" : "item", device: it.from.device, team: it.from.team, ref: it.id };
 	const by = it.dispatch?.requester.id ?? it.posted.by, device = linkDevice(by);
 	if (device) return { kind: "message", device };
-	const from = sender(by.replace(/^session:/, "")), ticket = ticketOf(it);
+	const from = sender(by.replace(/^session:/, ""), it.posted.at), ticket = ticketOf(it);
 	return from ?? (ticket ? { kind: "ticket", ref: ticket } : { kind: "unknown" });
 }
 const ticketOf = (it: Item) => { const t = it.source?.id ?? it.task.metadata?.ticket; return typeof t === "string" && t ? t : undefined; };
@@ -28,7 +28,7 @@ export function takeItem(stateDir: string, it: Item, o: { by: string; now: numbe
 	const owner = { kind: o.by.startsWith("script:") ? ("script" as const) : ("session" as const), id: o.by };
 	const mine = pieceFor(stateDir, o.by), own = it.posted.by === o.by || it.posted.by === `session:${o.by}`;
 	// What a session or a script posts and takes itself is work it has already: its item says when that is finished, and is no second sender.
-	const origin = own ? (mine ? senderNow(mine) : { kind: "self" as const }) : itemOrigin(it, (id) => senderOf(stateDir, id)), ticket = ticketOf(it);
+	const origin = own ? (mine ? senderNow(mine) : { kind: "self" as const }) : itemOrigin(it, (id, at) => senderOf(stateDir, id, at)), ticket = ticketOf(it);
 	takeWork(stateDir, { owner, part: { origin, title: it.task.subject, item: it.id, ...(ticket ? { ticket } : {}) }, now: o.now, ...(o.opening !== undefined ? { opening: o.opening } : {}) });
 }
 

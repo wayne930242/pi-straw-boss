@@ -5,7 +5,7 @@ import { fitThings, fitWork, ROW_NAMES, ROW_PARTS, ROW_SENDERS, type WireOrigin,
 import { type Origin, type Part, type Piece, holder, sentOf, teamOf, teamsOf } from "../work/piece.ts";
 import { createPoolReader } from "../pool/reader.ts";
 import type { Item } from "../pool/rule.ts";
-import { handedBy, lastPieces, readPieces } from "../work/store.ts";
+import { handedBy, piecesAt, readPieces } from "../work/store.ts";
 import { waitsHere } from "../work/ways.ts";
 import { checkOperate, type MemberOf } from "./operatescope.ts";
 import { type Waiting, waitingWork } from "./waitingwork.ts";
@@ -27,10 +27,10 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string, 
 	let last: { pass: object; reading: Reading } | undefined;
 	function readingOf(pass: object | undefined): Reading {
 		if (pass && last?.pass === pass) return last.reading;
-		const at = d.now(), pieces = readPieces(d.stateDir), of = lastPieces(pieces);
+		const at = d.now(), pieces = readPieces(d.stateDir), of = piecesAt(pieces);
 		let items: Item[] = [];
 		try { items = pools.projects().flatMap(({ key }) => pools.read(key).items); } catch { /* a pool that cannot be read says nothing */ }
-		const reading: Reading = { at, pieces, waiting: waitingWork({ waits: waitsHere(d.stateDir).waits, items, now: at, sender: (id) => handedBy(of(id)) }) };
+		const reading: Reading = { at, pieces, waiting: waitingWork({ waits: waitsHere(d.stateDir).waits, items, now: at, sender: (id, then) => handedBy(of(id, then)) }) };
 		last = pass && { pass, reading };
 		return reading;
 	}
@@ -61,7 +61,7 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string, 
 		const say = (next: WireThing) => {
 			const was = out.get(next.id);
 			if (next.is !== "open" && now - next.at > DAY) return;
-			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && next.at >= was.at)) out.set(next.id, next);
+			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && (next.at > was.at || (next.at === was.at && (next.piece !== undefined || was.piece === undefined))))) out.set(next.id, next);
 		};
 		const passed = new Set(waiting.flatMap((x) => (x.passed ? refsOf(x.origin) : [])));
 		for (const p of pieces) for (const x of p.parts) for (const id of refsOf(x.origin)) {

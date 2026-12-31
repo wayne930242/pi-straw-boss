@@ -69,11 +69,11 @@ export const pieceFor = (stateDir: string, id: string, among = openPieces(stateD
 /** The piece it works for, else the last it had: what a session hands on is often taken only after its own end. */
 const lastPiece = (stateDir: string, id: string): Piece | undefined => pieceFor(stateDir, id) ?? readPieces(stateDir).findLast((p) => p.owners.some((o) => o.id === id));
 
-/** `lastPiece` of everyone among `pieces` (`readPieces`) at once, for a reader that asks for many. */
-export function lastPieces(pieces: readonly Piece[]): (id: string) => Piece | undefined {
-	const last = new Map<string, Piece>(), open = new Map<string, Piece>();
-	for (const p of pieces) for (const o of p.owners) { last.set(o.id, p); if (!p.end && !p.left) open.set(o.id, p); }
-	return (id) => open.get(id) ?? last.get(id);
+/** The piece that everyone among `pieces` (`readPieces`) had at a time, or the first after it: whose a thing is that a session posted or asked for then, whatever it has done since. */
+export function piecesAt(pieces: readonly Piece[]): (id: string, at: number) => Piece | undefined {
+	const of = new Map<string, Piece[]>();
+	for (const p of pieces) for (const id of new Set(p.owners.map((o) => o.id))) of.set(id, [...(of.get(id) ?? []), p]);
+	return (id, at) => of.get(id)?.findLast((p) => p.at <= at) ?? of.get(id)?.[0];
 }
 
 export interface Take { owner: Pick<PieceOwner, "kind" | "id">; part: Omit<Part, "at">; now: number; name?: string; cwd?: string; /** Its session is reserved and starts until then. */ opening?: number; /** Only when it has no piece: a hand-on and a turn add no part to an open one. */ fresh?: true; /** When the turn that takes it began. */ began?: number; /** The session is a main or a train. */ main?: boolean }
@@ -138,8 +138,8 @@ export function adoptWork(stateDir: string, from: string, to: string, now: numbe
 	const title = last && (last.parts.findLast((x) => x.done === undefined) ?? last.parts.at(-1)!).title;
 	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(title ? { title } : {}) });
 }
-/** The sender of what a session does now, or did last, for what it hands on. */
-export const senderOf = (stateDir: string, id: string): Origin | undefined => (recording(stateDir) ? handedBy(lastPiece(stateDir, id)) : undefined);
+/** The sender of what a session does now, or did last, for what it hands on; with `at`, of what it did then. */
+export const senderOf = (stateDir: string, id: string, at?: number): Origin | undefined => (recording(stateDir) ? handedBy(at === undefined ? lastPiece(stateDir, id) : piecesAt(readPieces(stateDir))(id, at)) : undefined);
 export const handedBy = (p: Piece | undefined): Origin | undefined => p && { ...senderNow(p), parent: p.id };
 /**
  * `from` gives work to the main `to`: a piece of its own, or with `join` a part of the one it has open, with the sender of what the giver does now or did last; without one, `or`, else nobody knows. What joins says something new: neither what

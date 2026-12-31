@@ -18,15 +18,15 @@ export function waitFate(w: Pick<KeptWait, "kind" | "state" | "since" | "at">, n
 export interface Waiting { origin: Origin; is: "open" | "done" | "lost"; at: number; passed?: true; known?: true }
 /**
  * The work that waits here with nobody at it, so no open piece names it: a wait that an ally run passed on (and how it ended) or a main raised, and a pool item that nobody has claimed or that went to another device (and that it was done, which there no piece here says). A standing item's next round is no
- * part of who posted it. `sender`: who a session here works for.
+ * part of who posted it. `sender`: who a session here worked for at a time.
  */
-export function waitingWork(o: { waits: readonly KeptWait[]; items: readonly Item[]; now: number; sender: (session: string) => Origin | undefined }): Waiting[] {
+export function waitingWork(o: { waits: readonly KeptWait[]; items: readonly Item[]; now: number; sender: (session: string, at: number) => Origin | undefined }): Waiting[] {
 	const waits = o.waits.flatMap((w): Waiting[] => {
 		const fate = waitFate(w, o.now);
 		if (!fate) return [];
 		if (w.work) return [{ origin: w.work, ...fate, passed: true }];
 		if (fate.is !== "open") return [];
-		const raised = w.dir === "out" && w.raiser?.id ? o.sender(w.raiser.id) : undefined, came = cameFrom(w);
+		const raised = w.dir === "out" && w.raiser?.id ? o.sender(w.raiser.id, w.since ?? o.now) : undefined, came = cameFrom(w);
 		return raised ? [{ origin: raised, ...fate }] : came?.ref !== undefined ? [{ origin: came, ...fate, known: true }] : [];
 	});
 	return [...waits, ...o.items.flatMap((it): Waiting[] => {
