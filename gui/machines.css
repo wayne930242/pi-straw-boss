@@ -84,6 +84,8 @@ html[data-mode="ade"] .mx-page .mx-none h3 { margin-bottom: 8px; font: 700 17px/
 .mx-tile .mx-status b { font-weight: 400; }
 .mx-tile b { font-weight: 600; }
 .mx-tile .mx-status > * + *::before { content: " · "; }
+.mx-tile .mx-status:has(> :nth-child(3)) { flex-direction: column; align-items: flex-start; } /* three facts do not fit a line: one each, with no dots */
+.mx-tile .mx-status:has(> :nth-child(3)) > *::before { content: none; }
 
 @media (min-width: 641px) {
 	html[data-mode="ade"] .mx-page.ade-sheet { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); display: grid; grid-template: var(--ade-h) minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg); }

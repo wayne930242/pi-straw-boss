@@ -188,7 +188,8 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	}
 	function endedRow(x: MachineView, id: string) {
 		const r = x.ended.find((y) => y.id === id) ?? endedSeen.get(key(x.device, id))!, lost = r.how === "lost";
-		return item(line(`ended:${x.device}:${id}`, lost ? "stopped" : "done", r.title, [under(dot(senderWords(r.by), r.project))], [h("span", null, lost ? m.mx_lost_more() : m.mx_sent_done()), h("small", null, when(r.at, now()))], undefined));
+		const low = narrow(), word = lost ? m.mx_lost_more() : m.mx_sent_done(), at = when(r.at, now()); // a phone has no column at the side: the word and the time stand under the title
+		return item(line(`ended:${x.device}:${id}`, lost ? "stopped" : "done", r.title, [under(dot(low && word, senderWords(r.by, low), r.project, low && at))], low ? [] : [h("span", null, word), h("small", null, at)], undefined));
 	}
 	function sentRow(x: MachineView, id: string) {
 		const r = x.sent.find((y) => y.id === id) ?? sentSeen.get(key(x.device, id))!, [state, word] = SENT[r.state] ?? ["unknown", m.ade_word_unknown], low = narrow(), sent = m.mx_sent_at({ time: when(r.at, now()) });
