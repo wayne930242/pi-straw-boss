@@ -40,16 +40,16 @@ export function machinesFixture(state: MachineState, now: number, say: Say = (zh
 		row("bythehand2", say("直接在機器上開的查詢", "A question typed at the machine"), { is: "hand" }, "hand", 12 * MIN),
 		row("awaygone22", say("整理舊的測試資料", "Tidy the old test data"), { is: "unknown" }, "unknown", 3 * HOUR, { state: { is: "away" }, commands: [{ name: "node tidy.mjs", since: now - 3 * HOUR }] }),
 	];
-	const say1: SentRow = { id: "m_settings", kind: "message", title: say("設定頁的說明改短", "Shorter help on the settings page"), tab: "交辦流程", at: now - 4 * MIN, state: "waiting" };
+	const say1: SentRow = { id: "m_settings", kind: "message", title: say("設定頁的說明改短", "Shorter help on the settings page"), tab: say("交辦流程", "handoff-main"), at: now - 4 * MIN, state: "waiting" };
 	const sent: SentRow[] = [
 		say1,
-		{ id: "p_notstarted", kind: "item", title: say("登入頁的錯字", "A typo on the sign-in page"), tab: "交辦流程", at: now - 20 * MIN, state: "received" },
-		{ id: "p_handoff222", kind: "item", title: hand, tab: "交辦流程", at: now - 43 * MIN, state: "running", piece: "w_handoff222" },
-		{ id: "job_queue", kind: "job", title: "npm test -- queue", tab: "測試排隊", at: now - 89 * MIN, state: "running", piece: "w_queuewait2" },
-		{ id: "p_refused22", kind: "item", title: say("報表加上月份", "Months in the report"), tab: "分頁管理", at: now - 5 * HOUR, state: "back", refused: true },
-		{ id: "p_broke2222", kind: "item", title: say("換掉舊的圖示", "Replace the old icons"), tab: "分頁管理", at: now - 6 * HOUR, state: "lost" },
-		{ id: "p_minutes22", kind: "item", title: say("清單的時間改成幾分鐘前", "Minutes ago in the list"), tab: "分頁管理", at: now - 9 * HOUR, state: "done" },
-		{ id: "p_before222", kind: "item", title: say("更新前交出去的工作", "Work handed over before the update"), at: now - 30 * HOUR, state: "running", before: true },
+		{ id: "p_notstarted", kind: "item", title: say("登入頁的錯字", "A typo on the sign-in page"), tab: say("交辦流程", "handoff-main"), at: now - 20 * MIN, state: "received" },
+		{ id: "p_handoff222", kind: "item", title: hand, tab: say("交辦流程", "handoff-main"), at: now - 43 * MIN, state: "running", piece: "w_handoff222" },
+		{ id: "job_queue", kind: "job", title: "npm test -- queue", tab: say("測試排隊", "queue-main"), at: now - 89 * MIN, state: "running", piece: "w_queuewait2" },
+		{ id: "p_refused222", kind: "item", title: say("報表加上月份", "Months in the report"), tab: say("分頁管理", "tabs-main"), at: now - 5 * HOUR, state: "back", refused: true },
+		{ id: "p_broke22222", kind: "item", title: say("換掉舊的圖示", "Replace the old icons"), tab: say("分頁管理", "tabs-main"), at: now - 6 * HOUR, state: "lost" },
+		{ id: "p_minutes222", kind: "item", title: say("清單的時間改成幾分鐘前", "Minutes ago in the list"), tab: say("分頁管理", "tabs-main"), at: now - 9 * HOUR, state: "done" },
+		{ id: "p_before2222", kind: "item", title: say("更新前交出去的工作", "Work handed over before the update"), at: now - 30 * HOUR, state: "running", before: true },
 	];
 	const one: MachineView = {
 		device: ONE, label: "harbor-01", reach: "online", list: "full", at: now - 20_000, sb: "0.210.0", can: [], running: rows.length + 3 + 2,
@@ -70,7 +70,7 @@ export function machinesFixture(state: MachineState, now: number, say: Say = (zh
 		device: TWO, label: "harbor-02", reach: "online", list: "full", at: now - 45_000, sb: "0.210.0", can: [], running: 2, groups: [MAC, UNKNOWN],
 		rows: [row("webbatch22", batch, web, "mac", 35 * MIN, { project: "web-shop", commands: ["chrome", "firefox", "safari"].map((b) => ({ name: `npm run e2e:${b}`, since: now - 12 * MIN })) }), row("olddata222", say("整理舊的測試資料", "Tidy the old test data"), { is: "unknown" }, "unknown", 170 * MIN, { project: "web-shop" })],
 		ended: [], more: 0, hidden: 0,
-		sent: [{ id: "p_webbatch2", kind: "item", title: batch, tab: "前端測試", at: now - 36 * MIN, state: "running", piece: "w_webbatch22" }, { id: "p_shots2222", kind: "item", title: say("首頁截圖比對", "Compare the front page’s pictures"), tab: "前端測試", at: now - 8 * HOUR, state: "back" }],
+		sent: [{ id: "p_webbatch22", kind: "item", title: batch, tab: say("前端測試", "web-tests"), at: now - 36 * MIN, state: "running", piece: "w_webbatch22" }, { id: "p_shots22222", kind: "item", title: say("首頁截圖比對", "Compare the front page’s pictures"), tab: say("前端測試", "web-tests"), at: now - 8 * HOUR, state: "back" }],
 		events: [{ at: now - 35 * MIN, what: "started", title: batch, by: web }, { at: now - 7 * HOUR, what: "back", title: say("首頁截圖比對", "Compare the front page’s pictures"), by: web }],
 	};
 	const bare = (m: MachineView, over: Partial<MachineView>): MachineView => ({ ...m, running: 0, groups: [], rows: [], ended: [], more: 0, hidden: 0, ...over });
