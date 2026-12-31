@@ -117,6 +117,7 @@ export const SENTENCES: SentencePack = {
 		ade_why_kid: "等子眷屬",
 		ade_why_kid_full: "等子眷屬 {who}",
 		load_old_pi: "這位眷屬用的 pi 太舊，只說得出總量，說不出每一部分。",
+		ask_unlinked: "這位眷屬沒有接上 sb，只能在它的終端機裡回答。在終端機輸入 /reload 通常就會恢復。",
 		load_reload: "這位眷屬還在用舊版。按訊息框下的「重新載入」，再打開這裡，就看得到。",
 		ade_search: "搜尋眷屬",
 		ade_none: "找不到符合的眷屬。改用名稱裡的幾個字，或清空搜尋。",
