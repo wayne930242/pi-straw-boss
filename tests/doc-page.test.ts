@@ -182,6 +182,10 @@ test("ade-docs-F001: a card never opens another document of the same file name: 
 	assert.equal(at([cut, card("in", "README.md", { reason: "later" })], "/Users/me/other/README.md", long), "ot");
 	assert.equal(at([card("b", "spec.md", { reason: "b" })], "/tmp/a/spec.md", "a"), undefined, "/tmp/b/spec.md goes by the same name");
 	assert.equal(at([card("a", "spec.md", { reason: long.slice(0, 200) })], "/tmp/a/spec.md", long), "a", "the list cut its reason");
+	assert.deepEqual(["plan.md", "/Users/me/proj/plan.md"].map((path) => at([card("x", "plan.md", { reason: "new one in /tmp/x" })], path, "old reason")), [undefined, undefined], "the project's own is no longer listed");
+	assert.equal(docFor([card("x", "plan.md")], "/Users/me/proj", "plan.md")?.cap, "x", "without a reason, as Dashboard asks");
+	assert.equal(at([card("h", "~/plan.md")], "/Users/Shared/plan.md"), undefined, "another folder beside his home");
+	assert.equal(at([card("s", "plan.md", { reason: "both" })], "/Users/Shared/plan.md"), "s");
 	const twins = [card("x", "spec.md", { reason: "both" }), card("y", "spec.md", { reason: "both" })];
 	assert.deepEqual([at(twins, "/tmp/a/spec.md"), at(twins, "spec.md")], [undefined, undefined]);
 	assert.equal(at([card("x", "spec.md", { reason: "one" }), card("y", "spec.md", { reason: "two" })], "spec.md", "two"), "y");
@@ -212,6 +216,21 @@ test("a document the computer was too slow to hand over offers to load again; on
 	assert.match(texts(left), /No longer listed/);
 	assert.doesNotMatch(texts(left), /still open/);
 	assert.equal(button(left), undefined, "ade-docs-F004: a button that would do nothing is gone with its document");
+	for (const end of ["slow", { text: "too late" }] as const) {
+		let finish: (d: typeof end) => void = () => {};
+		docHooks.load = () => new Promise((r) => (finish = r as typeof finish));
+		const cap = typeof end === "string" ? "way1" : "way2", el = docTile("u", card(cap, `${cap}.md`)).body() as unknown as El;
+		seen.at(-1)!([{ isIntersecting: true }]);
+		refreshDocs(new Map());
+		finish(end);
+		await settle();
+		assert.match(texts(el), /No longer listed/, "ade-docs-F005: a load that ends after its document left changes nothing");
+		assert.equal(button(el), undefined);
+		docHooks.load = async () => ({ text: "listed again" });
+		refreshDocs(new Map([[cap, card(cap, `${cap}.md`)]]));
+		await settle();
+		assert.match(texts(el), /listed again/);
+	}
 	docHooks.load = async () => "no_page";
 	const shut = docTile("u", card("shut", "shut.md")).body() as unknown as El;
 	await settle();
