@@ -140,16 +140,25 @@ On a machine a main registers as an owner too, with `role: "main"`, so that the 
 - a program was used whose work runs outside tree and environment. `src/heavy/outside.ts` knows them (`worksOutside`: docker, podman, gradle's java, bazel, sccache, dotnet and more); a second set there, `LEAVES`, adds `systemd-run`, `systemctl`, `at`, `crontab`, `ssh`, `tmux`, `screen` and `herdr`. The gate notes such a name in a command, and each tick looks for one among the owner's descendants, so `make up` that calls docker is noted as well. The page: 「它開的程式都停了。它用過 docker，那裡面還有沒有東西在跑，這裡看不到。」
 
 Both are `held` too, but force cannot help, so once nothing visible is left the button is 「知道了」. It ends the piece as stopped, unproven, with all that a stop brings (no return, `back`, the notices); the row says 「你確認過」 with the time, never 已停下.
-**What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page promises only what was looked at: under 已停下 stands 「看得到的程式都停了」. Only the new core closes this gap; the guide says so.
+**What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page promises only what was looked at: under 已停下 stands 「看得到的程式都停了」. A core that keeps a closed group for each session (below) finds the program that detaches, clears its environment or comes and goes between two ticks. It does not find what docker, `systemd-run`, `at`, `crontab` or `ssh` runs elsewhere: there `known: false` and 「知道了」 stay. The guide says so.
 
 ### One interface for the new core
 ```ts
+/** One for each place a piece lies in: core's sessions, sb's own children (ally runs, jobs), panes. */
 interface WorkEnder {
-  end(piece: Piece, how: "stop" | "force"): Promise<void>;
-  left(piece: Piece): Promise<{ known: true; rows: { pid: number; program: string }[] } | { known: false; why: string }>;
+  /** Asked, not done: `left` tells whether it is done. Rejects with a code: `unreachable`, `refused`, `timeout`. */
+  end(piece: Piece, how: "stop" | "force", signal: AbortSignal): Promise<void>;
+  left(piece: Piece, signal: AbortSignal): Promise<{ known: true; rows: Left[] } | { known: false; why: LeftUnknown }>;
 }
+interface Left { pid: number; program: string; session?: string; piece?: string }
 ```
-The new core brings its own, one closed group of processes a piece. Records, requests, list and page do not change.
+`LeftUnknown` is a code with its values, as every reason here; a place that does not answer in time is `known: false` with `unreachable`. A piece is `known` only when every place it lies in answers so, and the rows are joined.
+The new core brings its own `WorkEnder` for the sessions it holds. Records, requests, list and page do not change. What it has to respect:
+- **The group belongs to the session**, chosen when its program starts, and one session does many pieces. So `left` asks core for the members and reads `SB_WORK` as well: one with another piece's marker is not left over from this piece and is never signalled for it. One without a marker counts as left, named with its session.
+- **A session is ended only by core's `end`,** never by a signal: core takes a signal for a crash and brings the session back. That holds for force, and for a session that dies instead of quitting during the 60 seconds: `end` is sent as soon as it is found lost, so that it stays away.
+- **What outlives the session** in its group is ended by sb, after the identity check of `src/procs/kill.ts`. Core only lists the members.
+- **After a reboot** core restores its sessions without asking `admit`. For a piece already `ending`, the session gate refuses every tool and step 2 goes on. For a stop still on its way, the session comes back and is ended after `sync`.
+- `known: false` for a session opened before groups existed, on macOS, and where the service may not make groups.
 
 ### Who is told
 - **要你處理:** a `held` piece is a row there, from the snapshot's `machines.stuck`, until it stops or he presses 「知道了」.
