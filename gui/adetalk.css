@@ -63,8 +63,8 @@
 	.ade-tail :is(.ask-send, .ask-cancel, .ask-acts .cmp-link) { min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; font: 13px var(--sans); }
 	.ade-tail .ask-send { background: var(--amber); color: var(--bg); font-weight: 600; } .ade-tail .ask-send:hover { opacity: .9; } .ade-tail .ask-send:active { opacity: .8; } .ade-tail .ask-send:disabled { border: 1px solid var(--line); background: none; color: var(--ade-off); opacity: 1; }
 	.ade-tail :is(.ask-cancel, .ask-acts .cmp-link) { background: none; color: var(--dim); } .ade-tail :is(.ask-cancel, .ask-acts .cmp-link):hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
-	/* A wait's card: its question is the title, so the part that repeats it and the label above the reason go; set aside, it is one line. */
-	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="do"], .ade-tail [data-part="happened"] > .wc-label { display: none; }
+	/* A wait's card: its question is the title, so the label above the reason goes; set aside, it is one line. */
+	.ade-tail .wc-fold { flex-wrap: nowrap; } .ade-tail .wc-fold .wc-do { order: -1; } .ade-tail .wc-raised, .ade-tail [data-part="happened"] > .wc-label { display: none; }
 	.ade-tail .wait-card[data-pressed="true"] .wc-tag { display: none; }
 	.ade-tail .wait-card[data-folded="true"] { padding: 8px 16px; border: 1px solid var(--ade-need-line); }
 	.ade-error { display: grid; gap: 4px; } .ade-error .ade-tag { position: absolute; top: 16px; right: 16px; } .ade-error h3 { padding-right: 56px; } .ade-halt ul { padding-left: 20px; } .ade-error .ask-acts { margin-top: 12px; }

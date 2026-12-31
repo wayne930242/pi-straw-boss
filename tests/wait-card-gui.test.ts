@@ -457,6 +457,21 @@ test("a folded device wait shows the subject even from a peer whose text is the 
 	assert.equal(byClass(card, "wc-do")[0]!.textContent, body.happened);
 });
 
+test("an unfolded row says each thing once: what to do beside the tag, what happened below it; folded, a device's card still names its subject", () => {
+	const device = { ...acme(), from: { name: "box", role: "device" } }, times = (card: ReturnType<typeof rig>, words: string) => (card.el as unknown as El).textContent.split(words).length - 1;
+	for (const body of [device, acme(), choice(), secret()]) for (const open of [false, true]) {
+		const card = rig(wait(body), { host: "row", open });
+		if (!open) byClass(card, "wc-fold")[0]!.click();
+		assert.deepEqual([byClass(card, "wc-do")[0]!.textContent, times(card, body.do), times(card, body.happened)], [body.do, 1, 1], `${body.type} ${body.from?.role} ${open}`);
+	}
+	const legacy = rig(wait(undefined), { host: "row" });
+	assert.equal(byClass(legacy, "wc-do")[0]!.textContent, "api-fix asks: deploy ws01?");
+	byClass(legacy, "wc-fold")[0]!.click();
+	assert.equal(times(legacy, "api-fix asks: deploy ws01?"), 1, "a card of words alone");
+	const dialog = rig(wait(device));
+	assert.deepEqual([times(dialog, device.do), times(dialog, device.happened)], [1, 1], "the dialog has no such line and keeps both parts");
+});
+
 test("a row folds the card to one line with no press beside it; a tap on the line unfolds the panel, and an update keeps it unfolded (Q1)", () => {
 	const card = rig(wait(acme()), { host: "row" });
 	const fold = byClass(card, "wc-fold")[0]!;

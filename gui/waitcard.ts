@@ -216,12 +216,14 @@ export function waitCard(o: WaitCardOptions) {
 		if (sig !== last) {
 			last = sig;
 			if (o.host === "row") {
-				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, o.open && md.kind === "choice" ? m.ade_tag_decide() : md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("span", { class: "wc-do", lang }, doText), h("small", { class: "wc-raised" }, md.raised));
+				// Folded, the line that tells one wait from another; unfolded, what to do, which the parts then do not repeat. A wait of words alone has them in its part.
+				const said = folded ? doText : w.card?.do, ask = said ? h("span", { class: `wc-do${folded ? "" : " ask-q"}`, lang, ...(!folded && said.length > LONG_Q ? { "data-long": "" } : {}) }, said) : null;
+				const fold = h("button", { type: "button", class: "wc-fold", "aria-expanded": String(!folded) }, h("b", { class: "wc-tag" }, o.open && md.kind === "choice" ? m.ade_tag_decide() : md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, ask, h("small", { class: "wc-raised" }, md.raised));
 				if (summary) fold.replaceChildren(h("span", { class: "wc-summary", title: summary }, summary));
 				fold.onclick = () => ((folded = !folded), folded && (pick = undefined), render()); // folding drops the pick: nothing is preselected when it is unfolded again
 				head.replaceChildren(fold);
 			} else head.replaceChildren(...nodes(h("b", { class: "wc-tag" }, md.tag), md.parked ? h("small", { class: "wc-parked" }, md.parked) : null, h("small", { class: "wc-raised" }, md.raised)));
-			parts.replaceChildren(...md.parts.map((p) => partEl(p, lang)));
+			parts.replaceChildren(...md.parts.filter((p) => o.host !== "row" || p.id !== "do").map((p) => partEl(p, lang)));
 			hint.textContent = md.remote ?? "";
 		}
 		for (const el of [parts, hint, opts, reveal, acts]) el.hidden = folded;

@@ -52,9 +52,11 @@ export async function sweepBoxes(d: WaitsDeps, rows: BoxRow[], net: Net, complet
 			for (const row of due) if (age(row.w.since) >= TWO) mark(row, { boxReminder: true });
 		}
 	}
-	const overdue = rows.filter(({w}) => w.kind !== 'notice' && (duty ? age(w.since) >= 2*TWO : age(w.vacantSince ?? w.since) >= TWO));
+	// An answer asks the boss nothing: the duty is told and reminded of it, and no card counts it.
+	const counts = ({w}: BoxRow) => w.kind !== 'notice' && w.kind !== 'reply';
+	const overdue = rows.filter(counts).filter(({w}) => (duty ? age(w.since) >= 2*TWO : age(w.vacantSince ?? w.since) >= TWO));
 	const fresh = overdue.filter(({w}) => !(duty ? w.boxWarned : w.vacancyWarned));
-	const lang = d.locale(), n = rows.filter(r => r.w.kind !== 'notice').length;
+	const lang = d.locale(), n = rows.filter(counts).length;
 	const kind = duty ? 'unanswered' : 'vacant';
 	const live = d.workspaces();
 	const visible=waitFolders(d.slot,live).filter(ws=>live.includes(ws)||ws===HEAD_KEY);

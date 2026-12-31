@@ -45,6 +45,7 @@ export class HolderView {
 			// A message for a tower the server runs waits for an ally run slot: the boss hears of it after 10 minutes.
 			const wake = this.inbox.wakeOf(w);
 			// A wake of an attended device that is queued, in flight, or worked less than two minutes ago, is the answer: no notice until it did not work.
+			if (w.absent) continue;
 			const kind = w.served ? (now - w.since > HELD_MS ? "served" : undefined) : w.offered ? (now - w.since > HELD_MS ? "held" : undefined) : wake && this.inbox.wakeHides(wake, now) ? undefined : "inbox";
 			if (!kind) continue;
 			// Messages that wait for different towers, or say different things about it, are different notices: what the boss reads names one tower. The tower is the workspace's own id, never the name a sender wrote (a made-up name is no tower).

@@ -179,7 +179,7 @@ export interface WakeState { at: number; first: number; state: "queued" | "wakin
 /** The pi the server started for a run, which sits in the standing pane while the run lives: the message is the tower's, even if the run's pi is the session found there. */
 export const SERVED_RUN = /^tower run · /;
 /** A message in the inbox that has not reached a tower, as the notices read it: who sent it and when it came, and (once a drain found no tower for it) the workspace label or project the notice names. */
-export interface Waiting { team: string; from: string; fromId: string; since: number; toWorkspace: string; offered: boolean; served?: boolean; identity?: string; workspace?: string; project?: string; target?: string; wakeKey?: string; local?: "none" | "off" }
+export interface Waiting { team: string; from: string; fromId: string; since: number; toWorkspace: string; offered: boolean; /** An answer whose main no reading shows just now (`REPLY_ABSENT_MS`): it waits for that main, not for a tower, and asks the boss nothing. */ absent?: true; served?: boolean; identity?: string; workspace?: string; project?: string; target?: string; wakeKey?: string; local?: "none" | "off" }
 export interface LinkAlert { id: string; kind: AlertKind; level: "info" | "warning" | "error"; team: string; teamName: string; data: Record<string, string | number> }
 /** A teammate's workspace as the map shows it beside the local bases (spec, GUI). */
 /** `unattended`: the device is an unattended box (the roster says so): its card says how many units are online, not its mains; absent for a teammate's computer, whose mains and workers the card lists. */
@@ -225,6 +225,8 @@ export const HEAD_DIFF_MS = 2 * 60_000, DOWN_MS = 2 * 60_000, HELD_MS = 10 * 60_
 export const REPLY_OFFER_MS = 5 * 60_000;
 /** With a wait router (C2, docs/specs/2026-11-21-box-mac-waits.md §4) a live main keeps the offer of its reply until the ask itself ends (24 hours, src/server/asks.ts `ASK_KEEP_MS`). */
 export const REPLY_HOLD_MS = 24 * 3600_000;
+/** How long every reading that shows anybody must miss the main an answer is for before that main counts as gone (C2): the intercom list can miss a live session for seconds. */
+export const REPLY_ABSENT_MS = 60_000;
 /** How long a box lets a message with an ask wait with no run started before it tells the asker (C4). */
 export const STUCK_MS = 10 * 60_000;
 

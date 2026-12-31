@@ -439,7 +439,7 @@ async function allyEscalate(host: ToolHost, args: Record<string, unknown>): Prom
 	escalated.set(who.id, done.add(key));
 	for (const k of escalated.keys()) if (escalated.size > 200) escalated.delete(k); else break;
 	if (opened === "notice") return { text: `Noted as ${id}, a notice: the message expects no answer and says it waits on nobody here, so it opens no wait and no card; the standing main here, or the main it names, is told it as information. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened } };
-	return { text: `Escalated as ${id}: the server tells the main it names, else the workspace's standing main, else the boss's list, and tells the device each step. Nothing of the message went into a session. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened, ...(ask ? { ask } : {}) } };
+	return { text: `Escalated as ${id}: the server tells the main it names, else the workspace's standing main, else ${opened === "reply" ? "the tower, since an answer asks the boss nothing" : "the boss's list"}, and tells the device each step. Nothing of the message went into a session. Close the message with tower_done when nothing else is left.`, details: { id, kind: opened, ...(ask ? { ask } : {}) } };
 }
 
 // --- the integrator's door ----------------------------------------------------------------------------------------------------------------------------------------------------
