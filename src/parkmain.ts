@@ -5,7 +5,7 @@ import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
 import { changePark, dropWrapped, parkRole, parkedRoles, recordWrapped, wakeParked } from './roles.ts';
 import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts';
-import { waitsInQueue } from './queued.ts';
+import { parkQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
 import { panes, report } from './herdr.ts';
 import { holdsOpen } from './sbcore/view.ts';
@@ -36,6 +36,8 @@ export const DRAFT_MS = 30 * 60_000, READ_MS = 60_000;
 /** Tells the model, in the turn his message starts, that the close it asked for still stands. */
 const STANDS = 'straw-boss-close-stands';
 
+/** Marks the key of a reminder about a wait nobody can follow. */
+const UNCLEAR = 'unclear:';
 const OWN_WAKE = 'pi-loop-monitor'; // the custom type of what this session's own monitors and loops send
 /** Who a message is from, in the reason for a cancelled request. */
 function senderOf(message: { role: string; customType?: string; details?: unknown }) {
@@ -57,10 +59,10 @@ function small(c: ExtensionContext) {
 
 export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string, refused: (error: unknown) => void) {
 	const { s, pi, role, cfg, guiDir, me } = kit;
-	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined;
+	let idleSince = cfg.now(), lastBoss = -Infinity, seen = -1, liveFrom = -1, retryAt = -Infinity, held: string | undefined, offered: string | undefined, told: string | undefined, quiet: { state: string; until: number } | undefined;
 	const line = closeLine(kit);
 	let ctx: ExtensionContext | undefined, off: (() => void) | undefined, commands = 0, bash: { command: string; from: number; since: number } | undefined;
-	const wrote = () => { lastBoss = cfg.now(); };
+	const wrote = () => { lastBoss = cfg.now(); told = quiet = undefined; };
 	// Pi records completed shell commands but not slash commands. Keep only the time, never the command line.
 	const slash = () => {
 		wrote();
@@ -86,7 +88,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	pi.on('session_start', (_, c) => {
 		ctx = c;
 		s.turnFrom = undefined; s.interrupt = undefined;
-		idleSince = cfg.now(); lastBoss = retryAt = -Infinity; seen = liveFrom = -1; held = undefined; read();
+		idleSince = cfg.now(); lastBoss = retryAt = -Infinity; seen = liveFrom = -1; held = told = quiet = undefined; read();
 		// This handler runs before session.ts restores s.saved. Recover from pi's branch, never replay approval.
 		const last = c.sessionManager.getBranch().findLast(e => e.type === 'custom' && e.customType === ENTRY && (e.data as { pendingClose?: unknown })?.pendingClose !== undefined);
 		const lost = last?.type === 'custom' && (last.data as typeof s.saved).pendingClose;
@@ -131,7 +133,14 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	// `self`: at session_shutdown pi-intercom has taken its id back, so `me()` is empty and the caller names the session.
 	const loops = (self = me()) => loopWaits(d.loopsDir, self, cfg.now());
-	const list = (input?: unknown, self = me()) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops(self));
+	const queue = (self = me()) => parkQueue(guiDir, self, s.file, cfg.now(), false, () => ledgerOfBranch(s.branch()));
+	const list = (input?: unknown, self = me(), q?: ReturnType<typeof queue>) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops(self), q);
+	const requireQueue = (self: string) => {
+		const q = queue(self);
+		if (q.changing) throw new Error(`Stay open: could not confirm your place on ${q.changing} after publishing the park`);
+		if (q.busy) throw new Error('Stay open: a command, offer, launch grant, child or place that is next in line needs this session');
+		return q;
+	};
 	const eligible = (self = me()) => role() === 'main' && !s.isTower && !s.isTrain && !s.lead && !s.command?.held() && !s.remoteOrigin && !d.remote() && !s.openedBy?.startsWith('link:') && d.duty() === 'coordinator' && !leadSessions(guiDir).has(self);
 	/** `strict`: questions that cannot be read hold the tab. `automatic`: so does a page, a command or a question mark since his last words. `unsent`: so does his draft; a close that was asked for waits for that instead. */
 	const bossReason = async ({ strict = false, automatic = false, unsent = strict, boss }: { strict?: boolean; automatic?: boolean; unsent?: boolean; boss?: BossWait } = {}) => {
@@ -150,14 +159,35 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		if (reason) throw new Error(`Stay open: ${reason}`);
 	};
 	/** `alone`: sb parks this tab without the model (byItself), so only what held it back is worth a word; false when nothing did. */
-	const hint = async (c: ExtensionContext, alone: boolean) => {
+	const hint = async (c: ExtensionContext, mode: 'alone' | 'held' | 'early') => {
+		const text = await reason(c, mode), waits = list(undefined, me(), queue());
+		if (!waits.keep.length && told?.startsWith(UNCLEAR)) told = undefined;
+		// Its loop starts a turn, and so an idle period, again and again. What holds the tab is said once, until it changes or the boss writes; ready work is said each time.
+		// An unclear wait is known by what its todo says: the text about it names only the todo, or lists what another main does now.
+		offered = typeof text !== 'string' || mode === 'early' || waits.ready.length ? undefined : waits.keep.length ? UNCLEAR + JSON.stringify([mode, waits.open.filter(t => waits.unclear.includes(t.id)).map(wordsOf)]) : text.replace(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)/g, '');
+		if (offered === undefined || offered !== told) return text;
+		quiet = { state: stateOf(mode), until: cfg.now() + RETRY_MS };
+		return false;
+	};
+	const wordsOf = (t: { id: number; metadata?: unknown }) => { const m = t.metadata as { waitsOn?: unknown; until?: unknown } | undefined; return [t.id, m?.waitsOn, m?.until]; };
+	const stateOf = (mode: string) => { const waits = list(undefined, me(), queue()); return JSON.stringify([mode, held, waits.open.map(wordsOf), waits.ready, waits.places]); };
+	/** What holds the tab was told and nothing here changed since the last full check: Herdr and the server are not asked again before `RETRY_MS`. */
+	const stillTold = (mode: 'alone' | 'held') => quiet !== undefined && cfg.now() < quiet.until && quiet.state === stateOf(mode);
+	const reason = async (c: ExtensionContext, mode: 'alone' | 'held' | 'early') => {
 		if (!eligible() || !towerRunsEnabled(guiDir)) return;
-		const waits = list(), text = waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now()) : reminder(waits, cfg.now());
+		const waits = list(undefined, me(), queue()), early = mode === 'early';
+		if (mode === 'held') return waits.keep.length ? `unclear wait: ${waits.keep.join('; ')}.` : undefined;
+		const proper = !early && waits.open.length && !waits.ready.length && !waits.keep.length;
+		if (proper && held === undefined) return false;
+		if (!early && waits.ready.length && !waits.keep.length) return `Work ready or due: ${waits.ready.map(id => `#${id}`).join(', ')}.`;
+		const text = proper ? undefined : waits.keep.length ? reminder({ ...waits, refusal: await unclearRefusal(waits, guiDir, me(), cfg.now()) }, cfg.now(), early) : reminder(waits, cfg.now(), early);
+		if (early) return waits.ready.length || waits.keep.length ? text : undefined;
 		const route = commandOwner(guiDir, cfg.now(), true) ? ` Only for a wait on the boss: boss_wrap {park:{${waits.open.length ? '' : `until:"${deadline(waits, cfg.now())}",why:"what to watch",`}boss:{need:"what he should give in his language, including any outstanding question verbatim",todo:the waiting todo number,card:the open card id,askAt:first ISO time}}}. Omit absent fields; never leave another question behind.` : '';
 		if (!waits.open.length && route && /^waiting for the boss on W\d+$/.test(await bossReason() ?? '')) return `sb: idle with one open card.${route}`;
-		if (!text || waits.refusal) return text && text + route;
 		const stay = (why: string) => `${why}. Stay open; do not ask again.${route}`;
-		if (alone) return held !== undefined && stay(held);
+		if (proper) return stay(held!);
+		if (!text || waits.refusal) return text && text + route;
+		if (held !== undefined) return stay(held);
 		try { await check(c, {}, { unsent: true }); return text + route; }
 		catch (e) { return stay((e as Error).message); }
 	};
@@ -290,6 +320,10 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		try {
 			requireReply(automatic);
 			const p = pending;
+			if (p && !p.wrap) {
+				const waits = list(p.input, p.session, requireQueue(p.session));
+				if (waits.refusal) throw new Error(waits.refusal);
+			}
 			if (draft() && !(p && !p.automatic)) throw new Error('Stay open: unsent draft');
 			if (!s.closing || !p || p.automatic || !draft() && !commanded(p)) return true; // the first of its two calls: the one before the quit decides
 			reopen(p); p.state = 'asked'; p.round++; drafted(p); // he began to type or ran a command in the last second: the close waits for him
@@ -307,9 +341,9 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	async function check(c: ExtensionContext, input: unknown, { automatic = false, unsent = automatic, heard = false, one = false, summary }: { automatic?: boolean; unsent?: boolean; heard?: boolean; one?: boolean; summary?: string } = {}) {
 		if (!eligible() || s.saved.successor || s.saved.wrapped || s.stopped || s.closing || s.handing || s.rotating) throw new Error('Only a local coordinator main that is neither the lead nor the command center can park');
 		const file = s.file, session = me(), epoch = generation, cwd = c.cwd ?? cfg.cwd();
-		const asked = list(input);
+		const asked = list(input, session, queue());
 		if (asked.keep.length) throw new Error(await unclearRefusal(asked, guiDir, session, cfg.now()));
-		const { boss } = parkRequest(input, asked, cfg.now(), cwd, session, name(), summary);
+		const { boss, links } = parkRequest(input, asked, cfg.now(), cwd, session, name(), summary);
 		const requireSeat = () => { if (boss && !commandOwner(guiDir, cfg.now(), true)) throw new Error('Stay open: no command center holds the seat'); };
 		requireSeat();
 		if (!towerRunsEnabled(guiDir)) throw new Error('Stay open: tower runs are off; this server cannot wake you');
@@ -327,9 +361,10 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const { pool } = poolAtWrap(guiDir, session, file, s.branch(), cfg.now(), 'park');
 		if (one && pool) throw new Error(`Stay open: nobody has claimed your pool posts. Claim or drop them, or leave them there with boss_wrap {park:{}}.\n${pool}`);
 		if (c.hasPendingMessages()) throw new Error('Stay open: queued message');
-		if (waitsInQueue(guiDir, session, file, cfg.now())) throw new Error('Stay open: you hold a place in a resource line or launch queue');
-		const park = parkRequest(input, list(input), cfg.now(), cwd, session, name(), summary);
-		await vouched(park.links, boss);
+		await vouched(links, boss);
+		// An offer, grant or withdrawal can arrive while the server checks the links.
+		const park = parkRequest(input, list(input, session, requireQueue(session)), cfg.now(), cwd, session, name(), summary);
+		if (park.links.some(link => !links.includes(link))) throw new Error('The waits changed while parking');
 		requireSeat();
 		if (epoch !== generation || session !== me() || s.file !== file || !eligible() || s.stopped || s.closing) throw new Error('The session changed while parking');
 		const waits = readCaps(capDir(join(guiDir, 'board')), cfg.now(), true).find(x => x.session === session)?.waits;
@@ -354,8 +389,8 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	/** Whether `boss_wrap {summary}` closes a tab that comes back: it has open todos, and each waits on something sb can follow. */
 	const waitsOnly = (self = me()) => {
 		if (pending?.wrap || !eligible(self)) return false;
-		const waits = list(undefined, self);
-		return waits.open.length > 0 && !waits.ready.length && !waits.keep.length;
+		const waits = list(undefined, self, queue(self));
+		return (!!waits.open.length || !!waits.place || !!waits.loops.length) && !waits.ready.length && !waits.keep.length;
 	};
 	/** For the refusal of a wrap: the todos that wait, which nobody should delete to close, and what to write where sb cannot read the wait. */
 	const waitsAtWrap = async () => {
@@ -519,7 +554,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	/** Every open todo waits on something sb can check: pause without a turn of the model. A refusal says nothing here; the idle reminder names what holds the tab. */
 	async function byItself(c: ExtensionContext) {
 		if (cfg.now() < retryAt || pending || !eligible() || barrier(true)) return false;
-		const waits = list();
+		const waits = list(undefined, me(), queue());
 		if (!waits.open.length || waits.refusal || justBack()) return false;
 		retryAt = cfg.now() + RETRY_MS; held = undefined;
 		try { await request(c, {}, { automatic: true }); }
@@ -537,7 +572,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		return 'parking';
 	}
 	const holdsHint = () => mustStayForBoss({ questions: [], branch: s.branch() });
-	return { eligible, hint, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, leaving: () => asked() !== undefined && pending!.state !== 'asked', waitsOnly, waitsAtWrap, allWait, requested: () => pending && kind(), standing, generation: () => generation };
+	return { eligible, hint, stillTold, hinted: () => { told = offered; }, holdsHint, request, checkBoss, vouched, afterReceipt, afterAnswer, command, barrier, requireReply, beforeQuit, byItself, again, leaving: () => asked() !== undefined && pending!.state !== 'asked', waitsOnly, waitsAtWrap, allWait, requested: () => pending && kind(), standing, generation: () => generation };
 }
 
 function normalStop(entries: readonly unknown[]) {

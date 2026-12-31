@@ -9,7 +9,7 @@ export const ANSWER_MS = 5 * 60_000;
 export const SHORT_MS = 3 * 60_000, PASS_MS = 15 * 60_000, OLD_PASS_MS = 30 * 60_000;
 export interface ForecastEntry { id: string; est: Est; cap: number; startedAt?: number; passBy?: number; after?: After; with?: string; booked?: number; queuedAt?: number; tier?: string; urgent?: string; boss?: true; pin?: Pin; placed?: true }
 /** `kept`, `unmet`, `carried`, `barred`, `held`: why others pass a waiter (lines.ts `Waiter`). */
-interface Passed { kept?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** The hold on heavy work it waits for. */ held?: string; /** It counts as short. */ short?: true; /** What waits for it stands at the front, or waits since then (lines.ts `firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where that is not `PASS_MS` (lines.ts `passOf`). */ passMs?: number; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
+interface Passed { kept?: true; /** Its main sleeps (lines.ts `scan`). */ parked?: true; /** It left, and holds back nobody. */ parted?: true; unmet?: true; carried?: true; /** The booking it would run into. */ barred?: string; /** The hold on heavy work it waits for. */ held?: string; /** It counts as short. */ short?: true; /** What waits for it stands at the front, or waits since then (lines.ts `firmOf`). */ front?: true; since?: number; /** How long short ones may pass it, where that is not `PASS_MS` (lines.ts `passOf`). */ passMs?: number; /** Its number in the order before the short ones went ahead, where any is short. */ base?: number; /** It stands before a longer one that would go first by age and tier. */ jumped?: true }
 export interface ForecastLine<E extends ForecastEntry = ForecastEntry> { width: number; pause?: Partial<Pause>; holders: readonly { entry?: E }[]; waiters: readonly (Passed & { entry: E })[] }
 
 /** The time an entry has booked (`--at`). A value another version wrote in a form of its own is none. */
@@ -24,16 +24,25 @@ export function heldAt<E extends Runs>(l: { width: number; holders: readonly { e
 }
 /** The first booking whose time is still to come. */
 export const aheadOf = <E extends { booked?: number }>(waiters: readonly (Passed & { entry: E })[], now: number): E | undefined => waiters.filter((w) => !w.parted && !w.carried && (bookedAt(w.entry) ?? 0) > now).map((w) => w.entry).sort((a, b) => a.booked! - b.booked!)[0];
-/** The booking that `e` would run into if it began now and ran to its cap: from the booking's time on fewer turns than the line has would be free for it. `beside`: waiters ahead of `e` that begin now too. A booking whose process or session is gone
+/** The booking that `e` would run into if it began now and ran to its cap: from the booking's time on fewer turns than the line has would be free for it. `beside`: waiters ahead of `e` that begin now too. A booking whose process or session is gone or parked
  * stands like its place, until 5 minutes after its time; from its time on one that is there stands first anyway. No booking is held back for another: they do not overlap (lines.ts `place`), so only one that started late reaches into the next. */
 export function barrier<E extends ForecastEntry>(l: { width: number; holders: readonly { entry?: E; lapsed?: true }[]; waiters: readonly (Passed & { entry: E })[] }, e: E, now: number, beside: readonly E[] = []): E | undefined {
 	if (bookedAt(e) !== undefined) return undefined;
-	const booked = l.waiters.flatMap(({ entry: b, kept, parted, carried }) => ((at) => (at === undefined || parted || carried || (at <= now && !(kept && now < at + ANSWER_MS)) ? [] : [{ b, at, to: Math.max(at, now) + b.cap }]))(bookedAt(b))).sort((x, y) => x.at - y.at);
+	const booked = l.waiters.flatMap(({ entry: b, kept, parked, parted, carried }) => ((at) => (at === undefined || parted || carried || (at <= now && !((kept || parked) && now < at + ANSWER_MS)) ? [] : [{ b, at, to: Math.max(at, now) + b.cap }]))(bookedAt(b))).sort((x, y) => x.at - y.at);
 	return booked.find(({ at }) => now + e.cap > at && l.holders.filter((h) => !h.lapsed && past(h.entry, at, now)).length + beside.filter((x) => past(x, at, now)).length + booked.filter((x) => x.at <= at && at < x.to).length >= l.width)?.b;
 }
 
 /** Whether a waiter may take a turn when it is the first. */
 export const able = (w: Passed) => !w.kept && !w.unmet && !w.carried && w.barred === undefined && w.held === undefined;
+/** The same for a turn that is free now: a sleeping main keeps its rank and takes none. */
+export const canTake = (w: Passed) => !w.parked && able(w);
+/** How long before a booking its main is awake. */
+export const AWAKE_MS = 10 * 60_000;
+/** Whether the turn of `w` comes next, or its booking is near: its main then stays awake, or others would pass it at every change of the turn. */
+export const comesNext = <W extends Passed & { entry: ForecastEntry }>(l: { width: number; pause?: Partial<Pause>; waiters: readonly W[] }, w: W, now: number) => {
+	const at = bookedAt(w.entry), place = l.waiters.filter(able).indexOf(w);
+	return !l.pause && ((place >= 0 && place < l.width) || (at !== undefined && !w.parted && !w.carried && at - now <= AWAKE_MS + ANSWER_MS));
+};
 /** A pin that a person, the tower or a lead set; one without a word is an older version's, or theirs. */
 export const byHand = (pin: Pin) => pin.by !== "sb" && pin.by !== "short";
 /** The line's order from the one by age, tier and given places (`base`): each short entry goes ahead of the longer ones directly before it. It stops behind another short one, one at the front, a booking that is due, one that somebody placed, and one that

@@ -260,7 +260,8 @@ test("a plain-text question with free work: one wrap nudge before ADE's row, fre
 	const editor = a.terminalEditor(), nudges = () => a.sent.filter(m => m.customType === WRAP_MESSAGE);
 	const look = async (ms: number) => { now += ms; await looks.at(-1)!(); };
 	await a.start(); await a.call("boss_promote"); await settle();
-	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 2, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }] } });
+	writeFileSync(join(world.stateDir, 'config.json'), '{}'); // the tower service can reopen this coordinator
+	a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 3, tasks: [{ id: 1, uid: "t_aaaaaaaaaa", subject: "Choose a port", status: "in_progress" }, { id: 2, subject: 'Wait for CI', status: 'pending', metadata: { waitsOn: 'CI' } }] } });
 	const stop = async (content: string) => {
 		a.transcript.push({ type: "message", message: { role: "assistant", content, stopReason: "stop", timestamp: now } });
 		end = now; await a.fire("agent_settled");
@@ -275,7 +276,7 @@ test("a plain-text question with free work: one wrap nudge before ADE's row, fre
 	assert.equal(nudges().length, 1);
 	const nudge = nudges()[0]!;
 	assert.equal(nudge.triggerTurn, true);
-	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo"]) assert.ok(nudge.content.includes(word), word);
+	for (const word of ["ask_user_question", "boss_wait_ask", "waitsOn", "free todo", "#1", "#2", "boss_wrap"]) assert.ok(nudge.content.includes(word), `${word}: ${nudge.content}`);
 	a.transcript.push({ type: "custom_message", customType: WRAP_MESSAGE, details: nudge.details });
 	await a.fire("agent_start"); await stop("Still waiting."); await look(2 * IDLE_MS);
 	assert.equal(nudges().length, 1, "not even the ordinary half-hour wake");

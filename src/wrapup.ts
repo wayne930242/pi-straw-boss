@@ -88,20 +88,23 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if ((await probe.nudge()).length) return false;
-		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
-		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
+		if (drafting()) return false;
+		const read = () => { const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed"); return { open, due: open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) }; };
+		if (!read().due && parking.stillTold(held() ? 'held' : 'alone') || (await probe.nudge(parking.eligible())).length) return false;
+		const { open, due } = read();
 		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
-		const hint = await parking.hint(ctx, !held());
-		parkHint = hint || undefined;
+		const onHold = held(), hint = await parking.hint(ctx, onHold ? 'held' : 'alone');
+		if (drafting() || onHold !== held()) return false;
+		parkHint = hint ? onHold || due ? `${ordinary()} ${hint}` : hint : undefined;
 		if (parkHint) return true;
 		if (hint === false) return false; // sb parks this tab by itself
 		return due || lead.nudge(open.length > 0, nudge.clock.dueAt());
 	};
-	const text = () => parkHint ?? (held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT);
+	const ordinary = () => held() ? HELD_NUDGE : s.autoOn() || !s.hasUI || !d.attended?.() || s.remoteOrigin || d.remote() ? AWAY_NUDGE : NUDGE_TEXT;
+	const text = () => { if (parkHint) parking.hinted(); return parkHint ?? ordinary(); };
 	let settled = false;
 	pi.on("agent_settled", () => void (settled = true));
-	const early = async () => {
+	const early = async (ctx: ExtensionContext) => {
 		const local = () => s.hasUI && d.attended?.() && !s.remoteOrigin && !d.remote() && !s.isTower && !s.isTrain && !s.stopped && !s.saved.successor && !s.saved.wrapped && !held();
 		if (!d.ask || !local()) return;
 		const branch = s.branch(), free = standing(tasksOf(snapshotOfBranch(branch)) ?? [], cfg.now()).free.map(t => t.id).sort((a, b) => a - b).join(",");
@@ -114,10 +117,12 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 		const session = me(), epoch = parking.generation();
 		const reply = await d.ask({ cmd: "asks-rows", session, idle: true }, { start: "never" }).catch(() => undefined);
 		if (!reply?.ok || typeof reply.stopped !== "number" || cfg.now() - reply.stopped < EARLY_MS) return;
-		if ((await probe.nudge()).length || !local() || busy() || epoch !== parking.generation() || session !== me() || waitsInQueue(guiDir, session, s.file, cfg.now())) return false as const;
-		return { content: STOPPED_NUDGE, details: { stopped: free } };
+		if ((await probe.nudge()).length || waitsInQueue(guiDir, session, s.file, cfg.now())) return parking.eligible() ? undefined : false as const;
+		const help = await parking.hint(ctx, 'early');
+		if (!local() || busy() || epoch !== parking.generation() || session !== me()) return false as const;
+		return { content: help ? `${STOPPED_NUDGE} ${help}` : STOPPED_NUDGE, details: { stopped: free } };
 	};
-	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
+	const nudge = idleWake(cfg.now, { idleMs: IDLE_MS, canPark: parking.eligible, eligible: () => (d.duty() === "coordinator" || d.duty() === "integrator") && engaged(kit), early: { after: EARLY_MS, check: early }, ready, customType: WRAP_MESSAGE, text, underAuto: true });
 	pi.on("message_start", ({ message }) => {
 		if (bossInput(message.role === "custom" ? { ...message, type: "custom_message" } : { type: "message", message })) nudge.clock.spoke();
 	});

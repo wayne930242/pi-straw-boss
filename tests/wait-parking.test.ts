@@ -24,6 +24,16 @@ import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 import { awayCommand } from '../src/parkboard.ts';
 import { coreClient } from '../src/sbcore/client.ts';
 import { fakeCore } from './fake-core.ts';
+import { createQueue, createQueueWatch, queueDir } from '../src/capqueue.ts';
+import { lineOf, linesDirOf } from '../src/lines.ts';
+import { lockDirOf, takeLock } from '../src/server/trainlock.ts';
+import { idleClock } from '../src/idlewake.ts';
+import { writeHold } from '../src/hold.ts';
+import { bob, TEAM_HEX } from './link/holder-world.ts';
+import { HELD_NUDGE, NUDGE_TEXT, AWAY_NUDGE } from '../src/moments.ts';
+import { drop, end as endTurn, join as enterLine, placeText, start as startTurn } from '../src/lineops.ts';
+import { startLines } from '../src/server/linewatch.ts';
+import { parkQueue } from '../src/queued.ts';
 
 test('parking explains the deadline for a delegated timer',()=>{
 	assert.match(waiting([{id:1,status:'pending',subject:'x',metadata:{waitsOn:'someone'}}],Date.now()).refusal!,/24 h/);
@@ -32,6 +42,213 @@ test('parking explains the deadline for a delegated timer',()=>{
 let world = new World();
 afterEach(async () => { await world.stopAll(); world = new World(); });
 const rig = (...a: Parameters<typeof parkRig> extends [unknown, ...infer R] ? R : never) => parkRig(world, ...a);
+
+test('an idle main with an unclear wait is prompted to repair it and park, not to close the todo', async () => {
+	const w = await rig('release desk says so', 0);
+	const [notice] = await w.look();
+	assert.match(String(notice?.content), /unclear wait: #1[^]*boss_wrap[^]*summary/);
+	assert.equal((await w.look()).length, 1);
+	assert.equal(w.a.stopped, false);
+});
+
+test('a dated loop lets the prompt name ready and unclear work; an event loop holds it', async () => {
+	const w = await rig('', 0), at = w.now + 48 * hour;
+	w.ledger.commit([{ id: 1, subject: 'Build', status: 'pending' }, { id: 2, subject: 'Cut', status: 'pending', metadata: { waitsOn: 'timer' } }]);
+	loopFile([loop(at, { trigger: { type: 'event' } })]); assert.equal((await w.look()).length, 0);
+	loopFile([loop(at)]); assert.match(String((await w.look())[0]?.content), /#1[^]*#2[^]*until[^]*boss_wrap/);
+	await assert.rejects(w.ask(), /#1[^]*#2/);
+});
+
+test('a capacity notice alone does not buy a second parking prompt', async () => {
+	const w = await rig('outside', 0);
+	assert.equal((await w.look()).length, 1);
+	await w.a.fire('agent_start'); await w.a.fire('agent_settled');
+	await w.a.fire('agent_start');
+	await w.a.fire('message_start', { message: { role: 'custom', customType: 'intercom_message', details: { message: { content: { text: '[straw net kind=capacity_notice] room' } } } } });
+	await w.a.fire('agent_settled'); w.clock.now += hour; await w.tick();
+	assert.equal(w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length, 1);
+});
+
+test('a timer alone explains why the board cannot follow a baton', async () => {
+	const w = await rig(); assert.ok(await w.parks(10)); await w.a.stop('quit');
+	assert.match(loadRecord(w.role)?.park?.why ?? '', /Build window.*no .*link/i);
+});
+
+test('a launch is a baton only for its own todo, never a substitute for another wait', async () => {
+	const w = await rig('', 0), todo = { id: 1, uid: 't_abcdefghij', subject: 'Build', status: 'pending' as const };
+	createQueue(queueDir(join(w.dir, 'capacity')), () => w.clock.now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid: todo.uid });
+	w.ledger.commit([todo, { id: 2, subject: 'Read', status: 'pending' }]);
+	await assert.rejects(w.ask(), /ready or due: #2\./);
+	w.ledger.commit([todo]); await w.ask();
+});
+
+function queuedPlace(w: Awaited<ReturnType<typeof rig>>, kind: 'launch' | 'join') {
+	const now = () => w.clock.now, dir = queueDir(join(w.dir, 'capacity')), uid = 't_abcdefghij';
+	const line = lineOf(w.dir, 'box2', {}, now), by = { session: id, pid: process.pid, owns: (s: string) => s === id };
+	w.ledger.commit([{ id: 1, uid, subject: 'Build', status: 'pending' }]);
+	const entry = kind === 'launch' ? createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid }).ticket.id
+		: line.change(t => enterLine(t, 'box2', { what: 'smoke', key: 'smoke', session: id, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', todo: uid, after: { at: now() + hour } }, by, now()))!.done.id;
+	return { now, dir, entry, line };
+}
+for (const kind of ['launch', 'join'] as const) {
+	test(`F004: automatic park follows a ${kind} without a model turn`, async () => {
+		const w = await rig(); queuedPlace(w, kind);
+		assert.equal(await w.parks(10), true); assert.equal(w.a.sent.some(m => m.customType === WRAP_MESSAGE), false);
+	});
+	test(`F002: a ${kind} promoted during the final link check keeps the tab open`, async () => {
+		const w = await rig(), { now, dir, line } = queuedPlace(w, kind);
+		await w.ask();
+		w.links.beforeReply = () => {
+			if (kind === 'launch') createQueueWatch(dir, w.dir).tick({ now: now(), level: 'green', live: new Set([id]), caps: [], log() {} });
+			else { w.clock.now += hour; line.change(() => {}); assert.equal(line.look().holders[0]?.entry?.state, 'offered'); }
+		};
+		await w.a.fire('agent_settled'); await until(() => w.a.stopped || w.a.notices.some(n => n.text.includes('Not parked')), 'decision');
+		assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.park, undefined);
+		assert.ok(w.a.notices.some(n => /offer|grant/.test(n.text)));
+	});
+}
+test('repair F003: a red box wakes the parked front but offers the free turn behind it', async () => {
+	const w = await rig(), { line, now, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	const session = 'other'; w.clock.now++;
+	const next = line.change(t => enterLine(t, line.name, { what: 'next', key: 'next', session, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', after: { at: w.now + hour } }, { session, pid: process.pid, owns: s => s === session }, now()))!.done.id;
+	w.clock.now += hour;
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [{ id: session, pid: process.pid, name: 'Next' }], towers: () => undefined, tell: async () => false });
+	await watch.tick(); // no revive while the box is red
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /box2/);
+	assert.equal(line.look().holders[0]?.entry?.id, next);
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+	rmSync(w.role); line.change(t => drop(t, line.name, next, 'finished', now()));
+	assert.equal(line.look().holders[0]?.entry?.id, entry);
+});
+
+test('repair F003: a command passes the parked front without a server tick', async () => {
+	const w = await rig(), { line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	w.clock.now += hour;
+	const ticket = line.enter({ what: 'command', key: 'command', session: 'other', est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '' })!;
+	const { turn } = ticket.try(); assert.ok(turn); turn.end('done');
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+});
+test('repair F004: held ready work gets only the held instruction and unclear waits', async () => {
+	const w = await rig('', 0), at = w.now + IDLE_MS;
+	w.ledger.commit([{ id: 1, subject: 'Build', status: 'pending' }, { id: 2, subject: 'Wait', status: 'pending', metadata: { waitsOn: 'somebody' } }]);
+	writeHold(join(w.dir, 'capacity'), { v: 1, at, held: { team: TEAM_HEX, device: bob.id, label: 'mac', short: bob.shortId, by: '0123456789abcdef', byName: 'work-on', since: at } });
+	const text = String((await w.look())[0]?.content);
+	assert.ok(text.startsWith(HELD_NUDGE)); assert.match(text, /unclear wait: #2/); assert.doesNotMatch(text, /#1|Do it first|Finish ready/);
+});
+test('repair F004: due work keeps permission text before its number', async () => {
+	const w = await rig('timer', 0.25), text = String((await w.look())[0]?.content);
+	assert.ok([NUDGE_TEXT, AWAY_NUDGE].some(n => text.startsWith(n))); assert.match(text, /#1/);
+});
+test('repair F005: a returned main with a proper loop wait gets no prompt', async () => {
+	const w = await rig(link, 0); loopFile([loop(minuteOf(w.now + 4 * hour))]);
+	w.a.transcript.push(mail(`${WELCOME}noon for CI. The wake deadline arrived.`, w.now), answer('Nothing new.'));
+	assert.equal((await w.look()).length, 0);
+});
+test('repair F006: a completed prerequisite cannot block a parked launch', async () => {
+	const w = await rig(), { dir, now } = queuedPlace(w, 'launch');
+	createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1, todo: 1, uid: 't_abcdefghij', needs: [3] });
+	w.ledger.state.nextId = 4;
+	w.ledger.commit([{ id: 1, uid: 't_abcdefghij', subject: 'Build', status: 'pending', blockedBy: [3] }, { id: 3, subject: 'Prep', status: 'completed' }]);
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	const tick = createQueueWatch(dir, w.dir).tick({ now: now(), level: 'green', live: new Set(), caps: [], log() {} });
+	assert.equal(tick.tickets[0]?.granted?.untold, true);
+});
+test('repair F007: a place alone caps even an explicit long park at one day', async () => {
+	const w = await rig(); queuedPlace(w, 'launch'); await w.ask({ until: w.when(72) }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park');
+	assert.equal(loadRecord(w.role)?.park?.until, w.now + 24 * hour);
+});
+test('repair F008: an unsent draft suppresses the unclear wait prompt', async () => {
+	const w = await rig('outside', 0); Object.assign(w.a.ui, { getEditorText: () => 'typing' }); assert.equal((await w.look()).length, 0);
+});
+test('repair F009: quit retries a line step that finishes during the fence', async t => {
+	const w = await rig(), { line, now } = queuedPlace(w, 'join');
+	parkRole(w.dir, w.file, 'wA:p1', now(), { session: id, name: 'main', why: 'queue', links: [], tickets: [], until: now() + 2 * hour });
+	const lock = takeLock(join(linesDirOf(lockDirOf(w.dir)), line.name), 'step', { train: line.name, step: 0, pid: process.pid }); assert.ok(lock.ok);
+	t.mock.method(Atomics, 'wait', () => { lock.release(); return 'ok'; });
+	assert.equal(parkQueue(w.dir, id, w.file, now()).busy, false);
+});
+test('repair F010: a capacity turn starts idle time at settlement', () => {
+	let now = 0; const c = idleClock(() => now, IDLE_MS); c.start(); c.input(true); now += hour; c.settle();
+	now += 60_000; assert.equal(c.due(false), false); now += IDLE_MS; assert.equal(c.due(false), true);
+});
+
+test('F002: an in-flight line step cannot outlive the final quit check', async () => {
+	const w = await rig(), { line, now } = queuedPlace(w, 'join');
+	line.change(t => {
+		assert.equal(t.look().waiters[0]?.parked, undefined);
+		parkRole(w.dir, w.file, 'wA:p1', now(), { session: id, name: 'main', why: 'queue', links: [], tickets: [], until: now() + 2 * hour });
+		assert.equal(parkQueue(w.dir, id, w.file, now()).busy, true, 'a writer still holds the old snapshot');
+	});
+	assert.equal(parkQueue(w.dir, id, w.file, now()).busy, false);
+});
+
+test('F002: a published park prevents an offer while the old pid still lives', async () => {
+	const w = await rig(), { line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'quit requested');
+	assert.ok(loadRecord(w.role)?.park); w.clock.now += hour;
+	line.change(() => {});
+	assert.equal(line.look().holders.length, 0);
+	assert.equal(line.look().waiters.find(x => x.entry.id === entry)?.parked, true);
+});
+
+test('F001: a failed welcome cannot cost a joined session its launch', async () => {
+	const w = await rig(), { now, dir, entry } = queuedPlace(w, 'launch');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	changePark(w.dir, w.file, loadRecord(w.role)!.ended!.at, p => ({ ...p, joined: true }));
+	const watch = createQueueWatch(dir, w.dir), tick = () => watch.tick({ now: now(), level: 'red', live: new Set(), caps: [], log() {} });
+	tick(); w.clock.now += hour / 2; assert.equal(tick().tickets[0]?.id, entry);
+});
+for (const end of ['dropped', 'done'] as const) test(`F003: a ${end} join wakes its parked owner`, async () => {
+	const w = await rig(), { now, line, entry } = queuedPlace(w, 'join');
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit');
+	line.change(t => end === 'dropped' ? drop(t, line.name, entry, 'obsolete', now()) : t.out({ ...t.find(entry)!.entry, end, news: 'Another run carried your work' }));
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [], towers: () => undefined, tell: async () => false });
+	await watch.tick(); assert.match(loadRecord(w.role)?.park?.wake ?? '', /obsolete|carried/);
+});
+
+test('a held launch survives parking and a server restart; a grant wakes its owner and remains untold', async () => {
+	const w = await rig(), dir = queueDir(join(w.dir, 'capacity')), now = () => w.clock.now;
+	const ticket = createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1 }).ticket;
+	w.ledger.commit([]);
+	assert.match(String((await w.look())[0]?.content), /launch[^]*boss_wrap/);
+	await w.a.tool('boss_wrap', { park: {} }); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park with launch'); await w.a.stop('quit');
+	const tick = (watch: ReturnType<typeof createQueueWatch>, level: 'green' | 'red') => watch.tick({ now: now(), level, live: new Set(), caps: [], log() {} });
+	const watch = createQueueWatch(dir, w.dir);
+	tick(watch, 'red'); w.clock.now += hour / 4;
+	assert.deepEqual(tick(watch, 'red').tickets, [ticket]);
+	assert.equal(loadRecord(w.role)?.park?.wake, undefined);
+	const granted = tick(createQueueWatch(dir, w.dir), 'green');
+	assert.equal(granted.tickets[0]?.granted?.untold, true);
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /worker/);
+	assert.doesNotMatch(loadRecord(w.role)?.park?.wake ?? '', /may start now/);
+	assert.equal(granted.notices.length, 0);
+	w.clock.now += hour; tick(watch, 'red');
+	rmSync(w.role);
+	const back = watch.tick({ now: now(), level: 'red', live: new Set([id]), caps: [], log() {} });
+	assert.equal(back.notices[0]?.id, ticket.id); assert.equal(back.tickets[0]?.granted?.at, now());
+});
+
+test('a joined place outlives the dead pid while parked and wakes the main when eligible', async () => {
+	const w = await rig(), now = () => w.clock.now, line = lineOf(w.dir, 'box2', {}, now), at = now() + hour;
+	const entry = line.change(t => enterLine(t, 'box2', { what: 'smoke', key: 'smoke', session: id, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', after: { at } }, { session: id, pid: process.pid, owns: s => s === id }, now()))!.done.id;
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park in line'); await w.a.stop('quit');
+	line.change(t => t.put({ ...t.find(entry)!.entry, pid: 2147483647 }));
+	let back = false;
+	const events: string[] = [];
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log(event, facts) { events.push(`${event}: ${JSON.stringify(facts)}`); }, run: world.herdr.runFor('wA:p1'), sessions: async () => back ? [{ id, pid: process.pid, name: 'Release watch' }] : [], towers: () => undefined, tell: async () => false });
+	await watch.tick(); w.clock.now += hour / 2; await watch.tick();
+	assert.equal(line.look().waiters[0]?.entry.id, entry);
+	assert.equal(loadRecord(w.role)?.park?.wake, undefined);
+	w.clock.now = at; await watch.tick();
+	assert.match(loadRecord(w.role)?.park?.wake ?? '', /box2/);
+	assert.equal(line.look().holders.length, 0, 'no turn held by a sleeping process');
+	w.clock.now += hour; await watch.tick();
+	w.clock.now += 60_000; // let the simulated machine wake end before a turn passes
+	back = true; rmSync(w.role); await watch.tick();
+	assert.equal(line.look().holders[0]?.entry?.offeredAt, now(), `the answer window starts after adoption: ${events.join('; ')} ${JSON.stringify(line.look())}`);
+});
 
 test('a main whose todos all wait parks after ten idle minutes: no turn, no compaction, nothing posted', async () => {
 	const w = await rig('car:aabbccd'); let compacted = 0;
@@ -450,7 +667,7 @@ test('both reviews: prose cannot prove a timer, in either language or even for d
 		catch (e) { assert.match((e as Error).message, /waitsOn/); }
 	}
 	assert.deepEqual(accepted, []);
-	const text = String((await w.look())[0]?.content); assert.match(text, /timer/); assert.doesNotMatch(text, /boss_wrap/);
+	const text = String((await w.look())[0]?.content); assert.match(text, /timer/); assert.match(text, /Fill missing waits.*boss_wrap/);
 	await w.ask({ watch: { command: 'exit 75', cwd: w.cwd, minutes: 5 } });
 });
 
@@ -580,4 +797,121 @@ test('one word before it stays: a main with an old wait in words hears once what
 	await world.stopAll(); world = new World();
 	const p = await rig('car:aabbccd'); for (const minute of [5, 9]) assert.equal(await p.parks(minute), false);
 	assert.equal(await p.parks(10), true); assert.deepEqual(p.a.sent.filter(m => m.customType === WRAP_MESSAGE), []);
+});
+
+/** A line a parked main and others share: `other` joins beside it, and a look of the server. */
+function shared(w: Awaited<ReturnType<typeof rig>>, line: ReturnType<typeof lineOf>) {
+	const now = () => w.clock.now, est = { low: 60000, high: 120000 }, cap = 180000, by = (session: string) => ({ session, pid: process.pid, owns: (s: string) => s === session });
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [{ id: 'other', pid: process.pid, name: 'Next' }, { id: 'third', pid: process.pid, name: 'Third' }], towers: () => undefined, tell: async () => false });
+	return {
+		now, watch, wake: () => loadRecord(w.role)?.park?.wake,
+		join: (session: string, more: object = {}) => line.change(t => enterLine(t, line.name, { what: session, key: session, session, est, cap, tier: 'normal', head: '', ...more }, by(session), now()))!.done.id,
+		start: (session: string) => line.change(t => startTurn(t, line.name, by(session), undefined, now())),
+		end: (session: string, how: 'done' | 'yielded' = 'done') => line.change(t => endTurn(t, line.name, by(session), undefined, how, now())),
+		command: (key: string) => line.enter({ what: key, key, session: 'other', est, cap, tier: 'normal', head: '' })!,
+		park: async () => { await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit'); w.clock.now += 1000; },
+	};
+}
+const first = (line: ReturnType<typeof lineOf>) => line.look().holders[0]?.entry?.session;
+
+test('R2-F001: a parked main at the front of a busy line is woken once it was passed, and not before', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; l.join('third');
+	await l.watch.tick(); assert.equal(l.wake(), undefined, 'the turn did not move');
+	l.end('other'); assert.equal(first(line), 'third');
+	await l.watch.tick(); assert.match(l.wake() ?? '', /box2 comes up/);
+});
+test('R2-F001: a main whose turn comes next neither parks nor hears that it is idle', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000; const behind = l.join('third'); w.clock.now += 1000;
+	l.join(id); w.clock.now += 1000;
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, false, 'the second waits like any other');
+	line.change(t => drop(t, line.name, behind, 'finished', l.now()));
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, true);
+	assert.equal(parkQueue(w.dir, id, w.file, l.now(), true).places.length, 1, 'a hand close keeps the place');
+	await assert.rejects(w.ask(), /next in line/);
+	assert.equal(await w.parks(10), false); assert.equal((await w.look()).length, 0);
+});
+test('R2-F003: a parked booking is woken before its time and keeps the line for five minutes', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line), at = w.now + 2 * hour;
+	l.join(id, { booked: at, after: { at } }); await l.park();
+	w.clock.now = at - 15 * 60_000; await l.watch.tick(); assert.equal(l.wake(), undefined);
+	w.clock.now = at - 9 * 60_000; await l.watch.tick(); assert.match(l.wake() ?? '', /box2/);
+	w.clock.now = at + 60_000; assert.equal(l.command('early').try().turn, undefined);
+	w.clock.now = at + 6 * 60_000; const { turn } = l.command('late').try(); assert.ok(turn); turn.end('done');
+});
+test('R2-F004: a yielded turn goes past a parked front to the next that can take it', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; l.join('third');
+	l.end('other', 'yielded'); assert.equal(first(line), 'third');
+});
+test('R2-F008: a waiter behind a parked front reads the same place where it waits as on the list', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000;
+	queuedPlace(w, 'join'); await l.park();
+	w.clock.now += hour; const waits = l.command('build'), at = waits.try();
+	assert.deepEqual([at.place, at.waiting], [2, 2]);
+	assert.match(placeText(line.look(), waits.entry.id, l.now()), /^2nd in line/);
+	waits.leave();
+});
+test('R2-F002: proper waits with an open card: one reminder names the card', async () => {
+	const w = await rig('timer', 4, true);
+	assert.equal(await w.parks(10), false);
+	const [notice, more] = await w.look();
+	assert.match(String(notice?.content), /waiting for the boss on W\d+/); assert.equal(more, undefined);
+});
+test('R2-F005: one unclear wait is told once however often a loop starts a turn; a new one or his words tell again', async () => {
+	const w = await rig('Luna replies', 0), count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	const turn = async () => { await w.a.fire('agent_start'); await w.a.fire('agent_settled'); w.clock.now += IDLE_MS; await w.tick(); };
+	await w.look(); await w.a.fire('agent_start'); await w.a.fire('agent_settled'); assert.equal(count(), 1);
+	for (let i = 0; i < 5; i++) await turn();
+	assert.equal(count(), 1);
+	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'Luna replies' } }, { id: 2, subject: 'Cut', status: 'pending', metadata: { waitsOn: 'somebody' } }]);
+	await turn(); assert.equal(count(), 2); await w.a.fire('agent_start'); await w.a.fire('agent_settled');
+	await w.a.fire('input', { source: 'interactive', text: 'go on' }); w.a.transcript.push(said({ role: 'user', content: 'go on' }), answer('I will.')); await turn(); assert.equal(count(), 3);
+});
+
+/** This main's place comes next, behind the turn of `other`. */
+async function nextInLine(todos: 'none' | 'done' | 'its own') {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000; l.join(id, { todo: 't_abcdefghij' }); w.clock.now += 1000;
+	w.ledger.commit(todos === 'none' ? [] : [{ id: 1, uid: 't_abcdefghij', subject: 'Build', status: todos === 'done' ? 'completed' : 'pending' }]);
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, true);
+	return { ...w, line };
+}
+for (const todos of ['none', 'done', 'its own'] as const) test(`IP3-F001: a wrap of a main that comes next is refused and its place stays (todos: ${todos})`, async () => {
+	const w = await nextInLine(todos);
+	for (const input of [{ summary: 'Waits for box2.' }, { park: {} }]) await assert.rejects(w.a.tool('boss_wrap', input), /next in line/, JSON.stringify(input));
+	assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.ended, undefined);
+	assert.equal(w.line.look().waiters.some(x => x.entry.session === id), true);
+});
+test('IP3-F001: a main that comes next and is quit by hand is put away, not ended', async () => {
+	const w = await nextInLine('its own'); await w.a.stop('quit');
+	assert.equal(loadRecord(w.role)?.ended?.waits, true);
+});
+test('IP3-F002, F003: an unclear wait is told again for its own words, not for what another main does', async () => {
+	const w = await rig('Luna replies', 0), count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	const turn = async (waitsOn: string, more: object = {}) => { w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn, ...more } }]); await w.a.fire('agent_start'); await w.a.fire('agent_settled'); w.clock.now += IDLE_MS; await w.tick(); return count(); };
+	assert.equal(await turn('Luna replies'), 1); assert.equal(await turn('Luna replies'), 1);
+	assert.equal(await turn('the customer signs the contract'), 2); assert.equal(await turn('the customer signs the contract'), 2);
+	assert.equal(await turn('timer', { until: new Date(w.clock.now + IDLE_MS + 50 * 60_000).toISOString() }), 2, 'within the hour it neither parks nor needs a word');
+	assert.equal(await turn('the customer signs the contract'), 3, 'it was a proper wait in between');
+});
+test('IP3-F004: what was told is not checked in full again at each look', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line); let asked = 0;
+	l.join('other'); l.start('other'); w.clock.now += 1000; l.join('third'); w.clock.now += 1000; l.join(id); w.ledger.commit([]);
+	const count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	await w.look(); assert.equal(count(), 1);
+	for (let i = 0; i < 2; i++) { await w.a.fire('agent_start'); await w.a.fire('agent_settled'); } // the reminder's own turn, then one a loop starts
+	w.links.beforeReply = () => void asked++; w.clock.now += IDLE_MS; await w.tick();
+	assert.deepEqual([count(), asked], [1, 1], 'looked at in full once, and not told again'); asked = 0;
+	for (let i = 0; i < 5; i++) { w.clock.now += 60_000; await w.tick(); }
+	assert.equal(asked, 0);
+	w.clock.now += 10 * 60_000; await w.tick(); assert.equal(asked, 1, 'and once more after ten minutes');
+	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'somebody else' } }]); w.clock.now += 60_000; await w.tick();
+	assert.equal(count(), 2, 'a change counts at once');
 });

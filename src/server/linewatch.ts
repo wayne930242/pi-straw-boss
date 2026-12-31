@@ -3,10 +3,12 @@ import { askText, type HeavyHold, holdText, overText, readHolds } from "../heavy
 import { type HerdrRun, type Session, workspaces } from "../herdr.ts";
 import type { LineReading } from "../lineboard.ts";
 import { adopted, capText, changed, offerText, withCli } from "../lineops.ts";
-import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, lineNames, lineOf, type Table } from "../lines.ts";
+import { AWAKE_MS } from "../lineforecast.ts";
+import { ANSWER_MS, able, bookedAt, type Entry, type Line, type LineLook, type LineOwners, lineNames, lineOf, type Table } from "../lines.ts";
 import { forecast, ranOf, spanText } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
+import { wakeParked } from "../roles.ts";
 import { pidAlive } from "../slotfiles.ts";
 import { birthOf } from "../procs/birth.ts";
 import { bornOf } from "../procs/proc.ts";
@@ -28,6 +30,7 @@ import { cliCommand } from "./version.ts";
 /** A session of the broker: its process, and the workspace whose tower hears of it. */
 export interface LiveSession { id: string; pid?: number; name?: string; workspace?: string }
 export interface LineWatchDeps {
+	wake?(session: string, reason: string): boolean;
 	names(): string[]; open(line: string): Line; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The command that runs this package's CLI. */ cli: string; /** The holds on heavy work, the ended ones of the last day too (heavyhold.ts); none without it. */ holds?(): HeavyHold[];
 	sessions(): Promise<LiveSession[]>;
@@ -59,8 +62,8 @@ export function createLineWatch(d: LineWatchDeps) {
 	const reachOf = (e: Entry) => d.head(e.to ?? e.session);
 	const tell = (e: Entry, text: string) => d.tell(reachOf(e), withCli(`sb: ${text}`, d.cli));
 
-	async function look(line: Line, slept: number, sessions: () => Promise<LiveSession[]>): Promise<LineReading> {
-		let s = line.see();
+	async function look(line: Line, slept: number, sessions: () => Promise<LiveSession[]>, owners: LineOwners): Promise<LineReading> {
+		let s = line.see(owners);
 		/** Whether the server tells the session that an entry left the line: a waiting command says it itself. */
 		const toTell = (e: Entry) => !(e.kind === "command" && alive(e.pid));
 		/** Writes into an entry that is still there. */
@@ -78,7 +81,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		}));
 		// A pi that lives and has another session now, or a pid that is another process's: its session is gone.
 		const list = () => sessions().catch((): LiveSession[] => []);
-		for (const e of [...s.look.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...s.look.waiters.map((w) => w.entry)]) if (e.kind === "join" && e.left === undefined) {
+		for (const e of [...s.look.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...s.look.waiters.filter(w => !w.parked).map((w) => w.entry)]) if (e.kind === "join" && e.left === undefined) {
 			const there = (await list()).filter((x) => x.pid === e.pid), same = there.length || await sameLater({ pid: e.pid, started: e.started, ...bornOf(e) }, { startedLater: d.startOf, birthOf: d.birthOf });
 			if (there.length ? !there.some((x) => x.id === (e.to ?? e.session)) && !there.some((x) => x.id === reachOf(e)) : same === false)
 				await again(() => mark(e.id, (x) => ({ ...x, left: d.now() }))), d.log("line-session-gone", { line: line.name, id: e.id, pid: e.pid });
@@ -89,9 +92,23 @@ export function createLineWatch(d: LineWatchDeps) {
 			const all = await list(), to = reachOf(e), x = all.find((x) => x.id === to && x.pid !== undefined && alive(x.pid)), started = x && await d.startOf(x.pid!), birth = x && d.birthOf?.(x.pid!);
 			if (x) await again(() => mark(e.id, (now) => adopted(now, { session: e.to === undefined ? x.id : e.session, pid: x.pid!, ...(started ? { started } : {}), ...(birth ? { birth } : {}), ...(e.to === undefined ? {} : { to: x.id }), ...(x.name ? { name: x.name } : {}) }))), d.log("line-adopted", { line: line.name, id: e.id, session: x.id });
 		}
+		// Reserve its place in the ordinary order, but offer only to the returning process. A turn often changes hands with no free moment between two looks, so a front one
+		// that was passed since it parked is woken too: it then stays awake as the next (queued.ts), and is passed no more. A booking is woken before its time.
+		if (d.wake && !s.look.pause && s.look.waiters.some(w => w.parked)) {
+			const free = s.look.width - s.look.holders.filter(h => !h.lapsed).length;
+			const front = s.look.waiters.filter(able).slice(0, s.look.width), passed = (since = 0) => s.look.holders.some(h => (h.entry?.takenAt ?? 0) > since);
+			for (const w of s.look.waiters) {
+				const place = front.indexOf(w), at = bookedAt(w.entry);
+				if (w.parked && (place >= 0 && (place < free || passed(w.parkedAt)) || at !== undefined && at - d.now() <= AWAKE_MS)) d.wake(reachOf(w.entry), `Your place on ${line.name} comes up. Check the line for «${w.entry.what}» before starting, and stay open until your turn.`);
+			}
+		}
 		if (s.due) await again(() => changed(line, () => {}));
 
-		for (const e of s.over) if (e.news !== undefined && toTell(e) && (await send(`over:${e.id}`, () => tell(e, e.news!)))) await changed(line, (t) => t.out({ ...e, news: undefined } as Entry));
+		for (const e of s.over) if (e.news !== undefined && toTell(e)) {
+			// A drop or a completed carry can remove the only wake the owner had.
+			if (e.kind === 'join' && d.wake?.(reachOf(e), e.news) || await send(`over:${e.id}`, () => tell(e, e.news!)))
+				await changed(line, (t) => t.out({ ...e, news: undefined } as Entry));
+		}
 		const { look: l } = s, now = d.now(), ran = ranOf(now), entries = [...l.holders.flatMap((h) => (h.entry && !h.gone ? [h.entry] : [])), ...l.waiters.flatMap((w) => (w.kept && w.entry.kind === "join" ? [] : [w.entry]))]; // a command's session may live without its process
 		const isNew = (e: Entry) => e.kind === "join" && e.state === "offered" && e.told === undefined;
 		for (const was of entries) if (isNew(was) || was.news !== undefined) {
@@ -127,7 +144,7 @@ export function createLineWatch(d: LineWatchDeps) {
 		const said = [long.length && `${long.map((w) => `${named(w.entry)} has waited ${spanText(now - w.entry.queuedAt)}`).join(", ")}, over twice the forecast`, ...late.filter((w) => !long.includes(w)).map((w) => `${named(w.entry)} has booked ${clock(bookedAt(w.entry)!, now)} and still waits`)].filter(Boolean).join("; ");
 		if (late.length && (await tower(`line-late:${line.name}:${late.map((w) => w.entry.id).join(",")}`, () => workspaceOf(late[0]!.entry), `Resource line ${line.name}: ${said}. Now: ${l.holders.map((h) => (h.entry ? named(h.entry) : "a turn this sb cannot read")).join(", ") || "nobody"}.${bookings.length ? ` Kept back for a booking: ${bookings.map((b) => `${named(b.entry)} at ${clock(bookedAt(b.entry)!, now)}`).join(", ")}.` : ""} The order, the width and the caps are yours (tower_line, board_read {only:"lines"}); nothing is wrong when the line is just long.`)))
 			await changed(line, (t) => { for (const { entry: e } of late) { const at = t.find(e.id); if (at) t.put({ ...at.entry, late: now }, at.k); } });
-		return { look: line.look(), past: line.past };
+		return { look: line.look(owners), past: line.past };
 	}
 	/** Tells each session once that a hold on heavy work stops its entries, whatever lines they are in, and once that it is over. One that entered during the hold heard of it from its own `turn run`, and hears only of the end. */
 	async function tellHolds(rows: readonly LineReading[]) {
@@ -158,9 +175,10 @@ export function createLineWatch(d: LineWatchDeps) {
 				const at = d.now(), slept = last !== undefined && at - last > SLEPT_MS ? at - last : 0, next: LineReading[] = [];
 				last = at;
 				let live: Promise<LiveSession[]> | undefined;
+				const owners: LineOwners = {};
 				for (const name of d.names()) {
 					const line = opened(name);
-					try { next.push(await look(line, slept, () => (live ??= d.sessions()))); } catch (error) { d.log("line-error", { line: name, text: (error as Error).message.slice(0, 200) }); }
+					try { next.push(await look(line, slept, () => (live ??= d.sessions()), owners)); } catch (error) { d.log("line-error", { line: name, text: (error as Error).message.slice(0, 200) }); }
 				}
 				await tellHolds(next).catch((error: Error) => d.log("line-error", { line: "holds", text: error.message.slice(0, 200) }));
 				reading = next.map((r) => (moved.has(r.look.line) ? plain(opened(r.look.line)) : r));
@@ -184,6 +202,7 @@ export function createLineWatch(d: LineWatchDeps) {
 export interface StartLines { stateDir: string; env: NodeJS.ProcessEnv; now(): number; log: LineWatchDeps["log"]; run: HerdrRun; sessions(): Promise<Session[]>; towers(): Pick<Towers, "status" | "head" | "runs"> | undefined; tell(session: string, text: string): Promise<Told> }
 /** The watch of this server, on the lines, sessions and towers of its computer. */
 export const startLines = (o: StartLines) => createLineWatch({
+	wake: (session, reason) => wakeParked(o.stateDir, session, reason)?.wake === reason,
 	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), holds: () => readHolds(o.stateDir), startOf: (pid) => startedLater(pid, { hold: false }), birthOf, head: (session) => lineageHead(o.stateDir, session),
 	sessions: async () => (await o.sessions()).map((s): LiveSession => {
 		const { pid } = s as { pid?: unknown }; // pi-intercom's list has each session's pid; herdr.ts names only the fields the net reads

@@ -163,7 +163,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 	let box: ReturnType<typeof openBox> | undefined; // what an unattended device keeps of its mains
 	const woken = new Set<string>(); // this look's successful main dispatch hints and grants: neither needs a second wake on a red drop
 	const holds = new Map<string, string>(); // why each main with open todos is not stale, last logged (field 2026-12-05: a silent box main had to be explained from its log)
-	const queue = createQueueWatch(queueDir(d.dir)); // the red gate's launch queue (capqueue.ts): its grants and drops each look
+	const queue = createQueueWatch(queueDir(d.dir), d.stateDir); // the red gate's launch queue (capqueue.ts): its grants and drops each look
 	let slept = readSlept(d.dir); // the spans this server saw the computer asleep (awake.ts): the queue's maximum wait, the red notice and the sample's age count awake time
 	const lookEvery = d.every ?? MIN;
 	/** Since when each box this device holds has had room (`held-room`), by `<team>:<device>`; when each teammate device was last among the allies, and when this watch started (R-F001). */

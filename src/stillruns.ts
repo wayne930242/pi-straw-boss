@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { panes } from "./herdr.ts";
 import type { Ask } from "./host.ts";
 import { subagents } from "./netdata.ts";
+import { loopWaits } from './parkloops.ts';
 import { armedLoop } from "./armedloop.ts";
 import type { Kit } from "./state.ts";
 
@@ -42,7 +43,10 @@ export function createProbe({ cfg, s, me }: Pick<Kit, "cfg" | "s" | "me">, d: Pr
 	const why = async (pane: boolean, sure: boolean) => verdict(await gather(), pane, sure);
 	return {
 		/** The idle nudge: a read that fails counts as nothing there. */
-		nudge: () => why(true, false),
+		nudge: async (parking = false) => {
+			const facts = await gather();
+			return verdict(facts, true, false, false, undefined, !parking || !!loopWaits(d.loopsDir, me(), cfg.now()).stays);
+		},
 		/** The standing main's wake and the old main's close: a read that fails counts as running. */
 		strict: async (transferred = false) => verdict(await gather(), true, true, transferred),
 		/** A model switch can leave named background work on the old main. Its close still uses strict. */

@@ -124,7 +124,7 @@ export function createDeadWatch(d: DeadWatchDeps) {
 						d.log(failed ? "main-died-failed" : "main-died-loop", { workspace, session: r.session });
 						continue;
 					}
-					const queued = d.notice(workspace, diedText(r, now), `main_died:${r.key}`);
+					const queued = d.notice(workspace, diedText(r, now) + hand.note(r.file, r.record.at), `main_died:${r.key}`);
 					d.log("main-died", { workspace, session: r.session, queued });
 				}
 			}

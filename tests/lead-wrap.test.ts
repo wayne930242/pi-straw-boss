@@ -154,6 +154,8 @@ for (const what of ["launch", "broken queue", "open question"]) test(`${what} st
 		main.on(ASK_ROWS_EVENT, data => Object.assign(data as object, { rows: { session: main.id, rows: [{ id: "W1", mine: true, subject: "ship?" }] } }));
 	}
 	await request(lead); await main.fire("agent_start");
+	// A held launch travels with a parked main (queued.ts), so it no longer holds the tab itself: here only the missing tower does, and nobody is asked.
+	if (what === "launch") return assert.rejects(ask(main), /tower runs are off/);
 	assert.match(await ask(main), what === "open question" ? /W1/ : /launch queue/);
 });
 test("a plain chat does not accept a request, even with a coordinator's role", async () => {
