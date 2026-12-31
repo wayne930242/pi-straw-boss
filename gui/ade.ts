@@ -6,6 +6,7 @@ import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import { type LoadRules, ruleDoor } from "./ruledoor.ts";
+import { followKeyboard } from "./composer.ts";
 import { psheet, refit } from "./psheet.ts";
 import { agentOf } from "./agent.ts";
 import { h, hc, tap } from "./dom.ts";
@@ -48,6 +49,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		prefs.set("adeFolds", [...flips].slice(-FOLDS).join(" "));
 	};
 	const phone = mountPhone(shell);
+	followKeyboard(); // a plain terminal has a keyboard too, also with no conversation mounted yet
 	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
 	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
 	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);

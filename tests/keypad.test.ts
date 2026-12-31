@@ -336,7 +336,7 @@ test("in ADE on a phone the pad is two rows with plain names, the keyboard's but
 		const more = rows()[2]!;
 		assert.deepEqual([more.attrs.get("class"), (more.kids[0] as El).text], ["pad-more", m.ade_more_keys()]);
 		assert.ok(more.all().some((x) => x.attrs.get("class") === "pad-fit"));
-		assert.deepEqual(keys().sort(), [...PAD].sort(), "no key is lost");
+		assert.deepEqual(keys().sort(), [...PAD, "ctrl+c"].sort(), "no key is lost, and Ctrl+C, which no on-screen keyboard has, is there");
 	} finally {
 		Object.assign(globalThis, { matchMedia: was });
 		delete (document as { documentElement?: unknown }).documentElement;

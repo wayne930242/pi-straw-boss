@@ -670,6 +670,7 @@
 	"key_end": "End",
 	"key_page_up": "上一頁",
 	"key_page_down": "下一頁",
+	"key_interrupt": "Control C，中斷",
 	"keys_for": "{name} 的按鍵",
 	"send_enter": "送出 Enter",
 	"send_escape": "送出 Escape",

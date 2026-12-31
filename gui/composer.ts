@@ -241,6 +241,12 @@ function fit() {
 	if (matchMedia("(pointer: coarse)").matches) document.documentElement.toggleAttribute("data-kbd", keyboardUp(vv, window.innerHeight));
 }
 
+/** Follows the on-screen keyboard from now on; said again it changes nothing. */
+export function followKeyboard() {
+	const vv = globalThis.window?.visualViewport;
+	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
+}
+
 /**
  * The target button of the head's composer (docs/specs/2026-11-24-zen-f.md §6, targetpicker.ts), at the row's start: `to` names the workspace a line goes to when it is not the head (the server's `to`, headless runs only), and `placeholder` says so in the box.
  * A typed `@<workspace> text` still works and does not move the button.
@@ -484,8 +490,7 @@ export function mountComposer(root: HTMLElement, key: string, post: Post, upload
 		event.preventDefault();
 		submit(event.altKey ? "followUp" : "send");
 	});
-	const vv = window.visualViewport;
-	if (vv) (vv.addEventListener("resize", fit), vv.addEventListener("scroll", fit), fit());
+	followKeyboard();
 	grow();
 	mounted.push({ key, form, box, note, show, say, land, landTake });
 	if (flights.has(key)) void land(flights.get(key)!);

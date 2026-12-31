@@ -366,6 +366,7 @@ test("on a phone the list comes up from the bottom as a sheet over the bar, the 
 	assert.match(phoned, /\.drawer \{[^}]*translateY\(calc\(\(1 - var\(--dk, 0\)\) \* 100%\)\)/);
 	assert.match(phoned, /\.ade-find \{[^}]*grid-area: 4 \/ 1/);
 	assert.match(phoned, /\.comms-in \{[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/);
+	assert.match(phoned, /\.ade-plain \{[^}]*top: var\(--vvt, 0px\)[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/, "a plain terminal's keys stay over the keyboard too");
 	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });
 
@@ -434,6 +435,12 @@ test("on a phone 鍵盤 and 符合寬度 in the pad have their word in the middl
 	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
 	const body = /:is\(\.pad-key, \.pad-kb > button, \.pad-fit > button\) \{([^}]*)\}/.exec(phone)?.[1] ?? "";
 	assert.match(body, /display: flex; align-items: center; justify-content: center;/);
+});
+
+test("on a wide screen the pad's keys go and what it says of a key stays: refused, or to be confirmed", () => {
+	const sheet = css("ade.css"), wide = sheet.slice(sheet.indexOf("@media (min-width: 641px)"), sheet.indexOf("@media (max-width: 640px)"));
+	assert.match(wide, /:is\(\.term-root, \.ade-shell\) :is\(\.pad > :not\(\.pad-note\), \.pad:has\(> \.pad-note:empty\)\) \{ display: none; \}/);
+	assert.doesNotMatch(wide, /\.pad \{ display: none/);
 });
 
 /** A window that can cross 640 px: every listener hears it, and how many there are can be asked. */

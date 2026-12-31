@@ -734,6 +734,7 @@
 	"key_end": "End",
 	"key_page_up": "Page up",
 	"key_page_down": "Page down",
+	"key_interrupt": "Control C, interrupt",
 	"keys_for": "Keys for {name}",
 	"send_enter": "Send Enter",
 	"send_escape": "Send Escape",
