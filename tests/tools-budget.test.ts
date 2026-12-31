@@ -22,6 +22,8 @@ import { World } from "./fakes.ts";
 // you hold goes as linkWait note (the waitsOn clause dropped: it opened a fresh wait).
 
 let world = new World();
+// Measure the attended main even on a host with an unattended system policy.
+const attended = () => ({ home: world.stateDir, policy: { path: join(world.stateDir, "absent-policy.json") } });
 afterEach(async () => {
 	await world.stopAll();
 	world = new World();
@@ -29,7 +31,7 @@ afterEach(async () => {
 const size = (t: { description?: string; parameters?: unknown }) => (t.description ?? "").length + JSON.stringify(t.parameters ?? {}).length;
 
 test("a main's always-on sb tools stay within their budget, and boss_status is gone", async () => {
-	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension(), deps: { server: {} as never } });
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension(), deps: { server: {} as never, link: attended() } });
 	await a.start();
 	await a.promote();
 	await a.run();
@@ -84,7 +86,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 test("the short link tools keep their actions, arguments and approval rules", async () => {
 	mkdirSync(join(world.stateDir, "link"), { recursive: true });
 	writeFileSync(join(world.stateDir, "link/enabled"), JSON.stringify({ v: 1, at: 1 }));
-	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension() });
+	const a = world.agent({ id: "main-1", pane: "wA:p1", tab: "wA:t1", extensions: createToolSearchExtension(), deps: { link: attended() } });
 	await a.start();
 	await a.promote();
 	await a.run();

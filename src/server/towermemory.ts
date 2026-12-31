@@ -81,7 +81,7 @@ export interface Entry {
 	rule?: RuleAsk;
 }
 /** The rule a card asks about, and the part its third option lets through, as code and in his words. */
-export interface RuleAsk { id: string; scope?: import("../rules/record.ts").Scope; text?: string }
+export interface RuleAsk { id: string; review?: { standing: number; until: number }; scope?: import("../rules/record.ts").Scope; text?: string }
 /** What a run asks of the boss: to keep a standing instruction or a decision (`add`, `text`), or to retire one (`retire`, `target` and the entry's `text` as it was). `event` and `cites`: the boss message it came from, shown to the boss as context. */
 export interface Proposal { id: string; op: "add" | "retire"; kind: "standing" | "decision"; text: string; target?: string; run: string; event?: string; cites?: string; at: string }
 export interface Memory { v: 1; rev: number; next: { S: number; D: number; W: number; P: number }; entries: Entry[]; proposals: Proposal[] }
@@ -137,6 +137,8 @@ function decodeMemory(text: string): { memory: Memory; problem?: string } {
 	// An entry a run kept in the branch builds (`by: "run"`, a standing instruction or a decision) was never the boss's word: it comes back as a proposal, to be confirmed or rejected (a wait is a run's own note and stays).
 	// A card or a press that fails its check (a newer build's, or damaged) is dropped on read, so the wait reads as a legacy one; nothing is written here.
 	for (const e of raw.entries) {
+		// Old servers must see a legacy wait, not a choice whose date button they cannot execute.
+		if (e.rule?.review && "weeklyCard" in e && isCard(e.weeklyCard)) { e.card = e.weeklyCard; delete e.weeklyCard; }
 		if (e.card !== undefined && !isCard(e.card)) (delete e.card, delete e.press);
 		else if (e.press !== undefined && !isPress(e.press)) delete e.press;
 		if (e.kind !== "wait" || e.for !== "boss") (delete e.card, delete e.press);
@@ -169,7 +171,8 @@ export function updateMemory<T>(slot: Slot, workspace: string, now: number, chan
 	memory.rev += 1;
 	secretDir(towersDir(slot));
 	ensureDir(towerDir(slot, workspace));
-	writeDurable(fileOf(slot, workspace), memory);
+	const entries = memory.entries.map((e) => e.rule?.review && e.card ? { ...e, weeklyCard: e.card, card: undefined } : e);
+	writeDurable(fileOf(slot, workspace), { ...memory, entries });
 	attentionChanged(slot.dir);
 	noteWaits(slot, workspace, now, was, memory, by);
 	return { value, memory };

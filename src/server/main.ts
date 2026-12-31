@@ -52,7 +52,8 @@ import { operateWire, type OperateWire } from "./operatewire.ts";
 import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
 import { answerForPeer, ownerAnswer, type OwnerOps, ownerReply } from "./ownerops.ts";
-import { ruleReply } from "./ruleops.ts";
+import { reviewOpenRules, ruleReply } from "./ruleops.ts";
+import { localeOf } from "../locale.ts";
 import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
 import { lineageHead } from "../pool/lineage.ts";
@@ -684,6 +685,10 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		}
 	}), touchMs));
 	timers.push(setInterval(() => meter.tick(), 60_000));
+	if (slot.primary) timers.push(setInterval(() => {
+		try { reviewOpenRules(slot, now(), localeOf(env, slot.stateDir)); }
+		catch (error) { recordError("rule-review", (error as Error).message); }
+	}, 60_000));
 	stops.push(() => lag?.stop());
 
 	// Herdr: a new server taking over the socket is noticed (B4 finds the tower tabs again then); a detached server leaves 60 s after its Herdr is gone.

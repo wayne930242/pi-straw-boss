@@ -27,7 +27,9 @@ export interface Rule {
 	/** One line in his language: what the agents read. */
 	means: string;
 	acts?: string[]; scope: Scope; except?: Exception[];
-	since: number; end: { at?: number };
+	since: number; end: { at?: number; event?: string };
+	/** The standing (`standingOf`) asked about, or when he last chose Keep on the weekly card. */
+	review?: { asked?: number; kept?: number };
 	ended?: Ended;
 	/** The acts his words opened while the rule goes on with the others, newest last. */
 	opened?: { acts: string[]; at: number; /** What the rule covered then, kept once his page changes that. */ scope?: Scope }[];
@@ -52,6 +54,8 @@ export interface Gone { at: number; id: string; kind: Rule["kind"]; row?: string
 /** `seen`: the rev his page last showed him. `gone`: what he deleted within two days, without a word of it, so the same old words make no new rule. */
 export interface RulesFile { v: 1; rev: number; next: number; rules: Rule[]; seen?: number; gone?: Gone[] }
 
+/** When what he reads about the rule last changed. `rev` also counts a used exception, which changes no word of it. */
+export const standingOf = (r: Rule): number => r.changed?.at ?? r.since;
 export const rulesFile = (stateDir: string) => join(stateDir, "rules.json");
 export const NO_RULES = (): RulesFile => ({ v: 1, rev: 0, next: 1, rules: [] });
 type Json = Record<string, unknown>;
@@ -120,7 +124,7 @@ export const actWords = (acts: readonly string[] | undefined): string => (acts ?
 /** What a rule says to an agent, in one line. */
 export const ruleLine = (r: Rule): string => {
 	const scope = namesOf(r), ex = exceptions(r);
-	return `${r.id} ${r.kind === "preference" ? "preference" : r.effect === "stop" ? `stops ${actWords(r.acts)}` : "rule"}: ${r.means}${scope ? ` [${scope}]` : ""}${ex ? ` Exceptions: ${ex}.` : ""}${r.end.at !== undefined ? ` Until ${stamp(r.end.at)}.` : ""}`;
+	return `${r.id} ${r.kind === "preference" ? "preference" : r.effect === "stop" ? `stops ${actWords(r.acts)}` : "rule"}: ${r.means}${scope ? ` [${scope}]` : ""}${ex ? ` Exceptions: ${ex}.` : ""}${r.end.at !== undefined ? ` Until ${stamp(r.end.at)}.` : r.end.event ? ` Until ${r.end.event}.` : ""}`;
 };
 export const TEXT_BYTES = 4096;
 /** The rules in force for a session, as it is told them; empty when there are none. A child hears no preference. */

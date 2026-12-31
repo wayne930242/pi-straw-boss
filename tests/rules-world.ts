@@ -53,7 +53,8 @@ const talker = (a: Agent, submit: (text: string) => void): Talker => ({
 	/** The agent writes. */
 	writes: (text) => void a.transcript.push({ type: "message", message: { role: "assistant", content: [{ type: "text", text }] } }),
 	answers: (question, answer) => a.fire("tool_result", { toolName: "ask_user_question", toolCallId: "q", input: {}, content: [], isError: false, details: { cancelled: false, answers: [{ questionIndex: 0, question, kind: "option", answer }] } }),
-	rule: async (params) => (await a.tool("boss_rule", params)).content.map((c) => (c as { text: string }).text).join("\n"),
+	// Existing scenarios state an all-project rule until lifted unless the fixture says otherwise. Test omissions through a.tool directly.
+	rule: async (params) => (await a.tool("boss_rule", params.action === "add" ? { kind: "rule", scope: {}, ...(params.kind === "preference" ? {} : { until: "lift" }), ...params } : params)).content.map((c) => (c as { text: string }).text).join("\n"),
 	block: async (toolName, input) => ((r) => (r?.block ? r.reason : undefined))((await a.fireResult("tool_call", { toolName, toolCallId: `c${Math.random()}`, input })) as { block?: boolean; reason?: string } | undefined),
 	/** A run starts: the list it is told, kept in the transcript as pi keeps it. */
 	async begins() {

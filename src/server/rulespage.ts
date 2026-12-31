@@ -10,7 +10,7 @@ import { ruleWords } from "../rules/words.ts";
 import type { Reply } from "../towerroute.ts";
 import type { Slot } from "./record.ts";
 import { closeCards } from "./rulecard.ts";
-import { changeRules, clashOf, endSaid, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused } from "./ruleops.ts";
+import { changeRules, clashOf, eraseRule, EXCEPT_MAX, MEANS_MAX, nameOfMain, Refused, undoReplacement } from "./ruleops.ts";
 
 // The boss's page of his rules (src/contracts/rules.ts; docs/specs/2026-12-29-rules.md, The page): the list, and his acts on it. The record and its one writer are ruleops.ts's. Only this computer's page and its paired
 // phones reach it (control.ts `rules`): never an agent, a teammate or an operated box. No quote of his is ever edited here.
@@ -41,7 +41,7 @@ function viewOf(f: RulesFile, r: Rule, now: number, locale: Locale, main: (sessi
 	return {
 		id: r.id, rev: r.rev, kind: r.kind, effect: r.effect, quote: r.quote, ...(r.about ? { about: r.about } : {}), means: r.means,
 		scope: { keys: [...(r.scope.projects ?? [])], words: scopeKey(r.scope) === scopeKey({}) ? "" : words.scope(r) }, except: (r.except ?? []).map((e) => e.text),
-		since: r.since, end: r.end.at !== undefined ? { at: r.end.at } : { word: true }, state: stateOf(r, now),
+		since: r.since, end: r.end.at !== undefined ? { at: r.end.at } : r.end.event ? { link: "event", label: r.end.event } : { word: true }, state: stateOf(r, now),
 		...(at !== undefined ? { ended: { at, ...(said ? { words: said } : {}), ...(over && said ? { name: over } : {}) } } : {}),
 		by: { name: r.by.name, ...(r.by.him ? { him: true as const } : {}) }, said: { at: r.said.at, name: r.said.name ?? r.by.name }, stops: [...(r.acts ?? [])],
 		uses: { declared: (r.uses ?? []).map((u) => ({ at: u.declared ?? u.at, name: main(u.session) ?? u.session.slice(0, 8), except: u.text ?? r.except?.[u.exception - 1]?.text ?? "", what: u.for, why: u.why })), checked: [] },
@@ -84,6 +84,7 @@ export function createRulesPage(d: RulesPageDeps) {
 	};
 	const endOf = (v: unknown, now: number, was?: Rule["end"]): Rule["end"] => {
 		if (isObject(v) && v.word === true) return {};
+		if (isObject(v) && v.link === "event" && was?.event && v.label === was.event) return was;
 		if (isObject(v) && "link" in v) throw new Refused(w().link);
 		const at = isObject(v) ? v.at : undefined;
 		if (typeof at !== "number" || !Number.isFinite(at) || (at <= now && at !== was?.at)) throw new Refused(w().end);
@@ -129,27 +130,26 @@ export function createRulesPage(d: RulesPageDeps) {
 			const next = (over: Partial<Rule> = {}) => Object.assign(r, { rev: r.rev + 1, changed: { at: now, how } satisfies Change }, over);
 			switch (what) {
 				case "lift": case "undo":
-					if (what === "undo") delete r.uses; // a rule he never stated: what it let through counts for nothing
+					if (what === "undo") { delete r.uses; undoReplacement(f, r, now, { at: now, how }); } // a rule he never stated: what it let through counts for nothing
 					return { rule: next({ ended: { at: now, why: what === "undo" ? "undone" : "lifted", said: { via: "own", at: now, session: "", name: "", quote: "" } } }), over: r.id };
 				case "restore": {
 					const clash = r.effect === "stop" ? clashOf(f, now, r, r) : undefined;
 					if (clash) return { reply: { status: 409, body: { error: "clash", clash: clash.id } } };
 					// Older words of his do not end it again: his press here is the newest word on it.
 					r.past = [...(r.past ?? []), { ...r.ended!, back: now }];
+					// Its undo brought back what it had replaced: only one of the two holds.
+					const old = r.ended!.why === "undone" ? known(f).find((x) => x.id === r.replaces && x.effect === "note" && (r.kind === "rule" || x.kind === "preference") && inForce(x, now)) : undefined;
+					if (old) Object.assign(old, { rev: old.rev + 1, replacedBy: r.id, changed: { at: now, how } satisfies Change, ended: { at: now, why: "replaced", said: { via: "own", at: now, session: "", name: "", quote: "" } } satisfies Rule["ended"] });
 					delete r.ended;
-					return { rule: next({ again: now }) };
+					return { rule: next({ again: now }), ...(old ? { over: old.id } : {}) };
 				}
 				case "delete": {
-					// The words go for good, also where another entry quotes them. What stays names no word: the row and the times, so the same old words make no new rule.
-					const base = { at: now, id: r.id, kind: r.kind }, ban = r.effect === "stop" ? { acts: r.acts ?? [], scope: r.scope } : {};
-					for (const x of known(f)) if (x.replacedBy === r.id) { if (x.changed?.words === r.quote) delete x.changed.words; if (x.ended?.said) (x.ended.said.quote = ""), delete x.ended.said.about; }
-					f.gone = [...(f.gone ?? []).filter((g) => now - g.at < 48 * 3_600_000), { ...base, ...ban, until: endSaid(r, now)?.at ?? now, ...(r.said.row ? { row: r.said.row } : {}) },
-						...(r.opened ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope ?? r.scope })), ...(r.edited ?? []).map((x) => ({ ...base, until: x.at, acts: x.acts, scope: x.scope }))];
-					f.rules.splice(f.rules.indexOf(r), 1);
+					eraseRule(f, r, now);
 					return { over: r.id };
 				}
 				case "edit": {
 					const over: Partial<Rule> = { ...(q.means !== undefined ? { means: meansOf(q.means) } : {}), ...(q.end !== undefined ? { end: endOf(q.end, now, r.end) } : {}) };
+					if (over.end && !over.end.at && !over.end.event && (r.end.at || r.end.event)) r.review = { kept: now };
 					if (q.scope !== undefined) { const projects = projectsOf(q.scope, f.rules); over.scope = projects.length ? { projects } : {}; delete r.mainNames; }
 					const except = q.except !== undefined ? exceptOf(q.except, r.except) : undefined;
 					if (r.effect === "stop" && (over.scope || over.end || except?.some((e) => !r.except?.some((x) => x.text === e.text)))) {

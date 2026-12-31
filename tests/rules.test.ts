@@ -23,6 +23,22 @@ async function told() {
 }
 const nothing = async (run: Promise<unknown>, why: RegExp) => (await assert.rejects(run, why), assert.equal(w.file()?.rules.length ?? 0, 0, "nothing stored"));
 
+test("add requires kind, explicit scope and a rule end; offers this project first", async () => {
+	const m = await told(), add = (args: object) => m.a.tool("boss_rule", { ...BAN, ...args });
+	await nothing(add({ kind: undefined, scope: {} }), /kind.*project file/);
+	await nothing(add({ kind: "rule", scope: undefined }), /scope.*projects.*\//);
+	await nothing(add({ kind: "rule", scope: { projects: [] }, until: "lift" }), /scope/);
+	await nothing(add({ kind: "rule", scope: {}, until: undefined }), /until.*lift/);
+	await add({ kind: "rule", scope: {}, until: "lift" });
+	assert.deepEqual(w.rule("R1").end, {});
+});
+test("event ends are shown, not mistaken for dates or open ends", async () => {
+	const m = await told();
+	await m.rule({ ...BAN, kind: "rule", scope: {}, until: "event:release" });
+	assert.ok(m.a.notices.some((n) => n.text.includes("release")));
+	assert.match(await m.rule({ action: "list" }), /release/);
+});
+
 test("a short yes is stored with the question it answered, and he sees the line in his pane", async () => {
 	const m = await told();
 	assert.match(await m.rule(BAN), /Recorded R1/);
@@ -115,7 +131,7 @@ test("two servers on one file keep both records, and a file that cannot be read 
 	await m.rule(BAN);
 	const second = slotOf(w.stateDir, { HERDR_SOCKET_PATH: "/other.sock" });
 	await m.says("測試一律跑單一檔案就好，不要整套跑");
-	const got = ruleReply({ slot: second, now: () => w.now }, { cmd: "rule", op: "add", session: "main-1", name: "m", args: { quote: "測試一律跑單一檔案就好，不要整套跑", means: "測試只跑單一檔案", kind: "preference" } });
+	const got = ruleReply({ slot: second, now: () => w.now }, { cmd: "rule", op: "add", session: "main-1", name: "m", args: { scope: {}, quote: "測試一律跑單一檔案就好，不要整套跑", means: "測試只跑單一檔案", kind: "preference" } });
 	assert.equal(got?.ok, true, JSON.stringify(got));
 	assert.deepEqual(w.file()!.rules.map((r) => [r.id, r.effect]), [["R1", "stop"], ["R2", "note"]]);
 	writeFileSync(join(w.stateDir, "rules.json"), "{ torn");

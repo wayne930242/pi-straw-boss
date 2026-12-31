@@ -9,15 +9,15 @@ import { ruleWords } from "./words.ts";
 // `boss_rule` (docs/specs/2026-12-29-rules.md, The tool): a main or a tower records what the boss ruled, and what he ended. The server checks his words against the witness (src/server/ruleops.ts).
 
 export const RULE_TOOL = "boss_rule";
-export const RULE_DESCRIPTION = "When the boss states a ban, pause or lasting preference, add it at once; when he ends one, lift it (id). ask (id, scope: the part you need): sb asks him. quote: his exact sentences. means: one line in his language, max 80 chars. acts: what it stops; none: informs. except (id, exception, for, why): one act under exception n he named.";
+export const RULE_DESCRIPTION = "Boss's ban or preference: add at once. Temporary: rule (until; acts stop). Personal: preference. Team practice: project file. System change: ticket. add: kind, scope, quote, means in his language ≤80. Preference: lift/replaces on later quote; withdraw your mistake. Rule: lift/ask by id (scope: part). except: for, why.";
 const list = (items: TSchema = Type.String()) => Type.Optional(Type.Array(items));
 const one = () => Type.Optional(Type.String());
 export const ruleParameters = () => Type.Object({
-	action: Type.String({ enum: ["add", "lift", "ask", "except", "list"] }), id: one(), quote: one(), means: one(),
+	action: Type.String({ enum: ["add", "lift", "withdraw", "ask", "except", "list"] }), id: one(), quote: one(), means: one(),
 	kind: Type.Optional(Type.String({ enum: ["rule", "preference"] })), acts: list(Type.String({ enum: [...ACTS] })),
-	scope: Type.Optional(Type.Object({}, { additionalProperties: Type.Array(Type.String()), description: "projects, paths (absolute), roles, tickets, mains; omit: all" })), // the server checks the names
+	scope: Type.Optional(Type.Object({}, { additionalProperties: Type.Array(Type.String()), description: "projects, paths (absolute), roles, tickets, mains; {} all" })), // the server checks the names
 	exceptions: list(Type.Object({ text: Type.String(), urgent: Type.Optional(Type.Boolean()) })),
-	until: Type.Optional(Type.String({ description: "2026-12-31" })), replaces: one(),
+	until: Type.Optional(Type.String({ description: "date, event:…, lift" })), replaces: one(),
 	exception: Type.Optional(Type.Integer()), for: one(), why: one(), all: Type.Optional(Type.Boolean()),
 });
 
@@ -46,11 +46,13 @@ export function createRuleTool({ pi, cfg, s, guiDir, me, role, tell }: Kit, d: {
 					const rows = file.rules.filter((r) => params.all || (inForce(r, now) && fits(guiDir, r.scope, at, true)));
 					return reply([...(problem ? [`Not readable now, the last good reading: ${problem}`] : []), ...(rows.length ? rows.map((r) => `${ruleLine(r)} (${state(r)}; ${r.about ? `asked 「${r.about}」, ` : ""}he said 「${r.quote}」 ${stamp(r.said.at)}; noted by ${r.by.name})`) : ["No rule in force for you."]), ...(odd.length ? [`Not understood by this sb, so they stop nothing here: ${odd.join(", ")}.`] : [])].join("\n"), { ids: rows.map((r) => r.id) });
 				}
+				if (action === "add" && args.scope === undefined) throw new Error(`Give scope: ${JSON.stringify({ projects: [projectOf(ctx?.cwd ?? cfg.cwd())] })} or {} for all. Lasting team practice belongs in a project file.`);
 				if (!d.ask) throw new Error("No sb server answers this session: nothing was recorded");
 				const got = await d.ask({ cmd: "rule", op: action, session: me(), name: pi.getSessionName() || s.ownName || me().slice(0, 8), args: action === "ask" ? { ...args, workspace: s.at?.workspaceId, role: role(), lang: localeOf(cfg.env, guiDir) } : args }, { start: "auto" });
 				if (!got.ok) throw new Error(`Nothing was recorded: ${String(got.error ?? "the sb server gave no answer")}`);
-				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means };
+				const r = got.rule as Rule, w = ruleWords(localeOf(cfg.env, guiDir)), details = { id: r.id, rev: r.rev, means: r.means }, back = got.back as string | undefined;
 				if (got.already) return reply(`${r.id} had ended already (${r.ended ? `${r.ended.why} at ${stamp(r.ended.at)} by ${r.ended.by ?? "the boss"}` : `expired at ${stamp(r.end.at!)}`}): it stops nothing now.`, details);
+				if (action === "withdraw") return tell(w.withdrawn(r, back)), reply(`Withdrew ${r.id} and erased its words.${back ? ` ${back} is in force again.` : ""}`, { id: r.id });
 				if (got.again) return reply(`${r.id} says this already: ${ruleLine(r)} That he said it again is noted.`, details);
 				if (action === "ask") {
 					const at = got.card as { workspace: string; id: string; other?: true };

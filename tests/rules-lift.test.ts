@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
+import { AUTO_FILE, readAuto, seal } from "../src/autostate.ts";
 import { updateMemory } from "../src/server/towermemory.ts";
 import { bob, remoteMessage } from "./link/remote-world.ts";
 import { until } from "./fakes.ts";
+import * as ops from "../src/server/ruleops.ts";
 import { changeRules, pressRule, ruleReply } from "../src/server/ruleops.ts";
 import { RuleWorld, type Talker } from "./rules-world.ts";
 
@@ -394,6 +397,36 @@ test("R4-F001: a rule recorded with replaces stands beside a ban and never ends 
 	assert.equal(w.rule("R1").ended, undefined, "the narrower ban beside it did not take its place");
 });
 
+const pref = { action: "add", kind: "preference", scope: {}, quote: "測試只跑單一檔案", means: "測試只跑單一檔案" };
+test("later answers lift preferences without a card; undo invalidates that answer", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule(pref);
+	const request = { action: "lift", id: "R1", quote: "不要了" };
+	await assert.rejects(m.rule(request), /No message/);
+	await answers(m, "還要嗎？", request.quote);
+	assert.match(await m.rule(request), /lifted everywhere/);
+	assert.equal(w.rule("R1").ended?.said?.via, "answer");
+	assert.equal(w.cards().length, 0);
+	await m.a.command("rule undo R1");
+	await assert.rejects(m.rule(request));
+});
+test("unrelated words replace a preference; only its recorder can withdraw it and erase its words", async () => {
+	const m = await main(), n = await main("main-2", "B");
+	await says(m, pref.quote); await m.rule(pref);
+	const quote = "換一個完全不同的方式來處理吧";
+	await says(m, quote); await m.rule({ ...pref, quote, means: quote, replaces: "R1" });
+	const objection = { action: "withdraw", id: "R2", quote: "這不是偏好" };
+	await says(n, objection.quote); await assert.rejects(n.rule(objection));
+	await says(m, objection.quote); await m.rule(objection);
+	assert.equal(w.rule("R2"), undefined);
+	assert.ok(!JSON.stringify(w.file()).includes(quote));
+	await assert.rejects(m.rule({ ...pref, quote, means: quote }), /deleted/);
+});
+test("a rule without acts still needs strict lift", async () => {
+	const m = await main(); await says(m, pref.quote); await m.rule({ ...pref, kind: "rule" });
+	await says(m, "不要了"); await assert.rejects(m.rule({ action: "lift", id: "R1", quote: "不要了" }), /No line he typed/);
+});
+
 test("replaces still ends a rule or preference that stops nothing", async () => {
 	const m = await main();
 	await says(m, "測試只跑單一檔案就好");
@@ -401,6 +434,104 @@ test("replaces still ends a rule or preference that stops nothing", async () => 
 	await says(m, "測試改成整套都跑");
 	assert.match(await m.rule({ action: "add", kind: "preference", quote: "測試改成整套都跑", means: "測試整套都跑", replaces: "R1" }), /Recorded R2/);
 	assert.deepEqual([w.rule("R1").ended?.why, w.rule("R1").replacedBy, w.rule("R2").replaces], ["replaced", "R2", "R1"]);
+});
+
+const week = 7 * 86_400_000;
+const review = () => ops.reviewOpenRules(w.slot, w.now, "en");
+test("stale review presses fail and the current revision gets a usable card", async () => {
+	w.openTower(); await banned(); w.now += week; review();
+	w.now += 1000;
+	changeRules(w.stateDir, (f) => Object.assign(f.rules[0]!, { rev: 2, means: "先不開新票，急件除外", changed: { at: w.now, how: "page" } }));
+	const press = (id: string) => w.press("wA", { op: "press", id, act: "choose", option: 0 }, "phone");
+	assert.equal((await press("W1")).status, 409);
+	w.now += week; review();
+	assert.equal((await press("W2")).status, 200); assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+test("RK-F002: a used exception neither voids the weekly card nor raises another; his own edit starts seven new days", async () => {
+	w.openTower(); const m = await main();
+	await says(m, "先不開新票，客戶問題除外"); await m.rule({ ...TICKETS, quote: "先不開新票，客戶問題除外", exceptions: ["客戶問題"] });
+	w.now += week; review();
+	await m.rule({ action: "except", id: "R1", exception: 1, for: "x", why: "y" });
+	for (let i = 0; i < 3; i++) w.now += 60_000, review();
+	assert.deepEqual(w.cards().map((e) => [e.id, e.state]), [["W1", "open"]]);
+	changeRules(w.stateDir, (f) => Object.assign(f.rules[0]!, { rev: 9, changed: { at: w.now, how: "page" } }));
+	w.now += week - 1; review(); assert.equal(w.cards().length, 1);
+	w.now++; review(); assert.equal(w.cards().filter((e) => e.state === "open").length, 1); assert.equal(w.cards().length, 2);
+});
+test("RK-F002: a press on the weekly card still counts after an exception was used", async () => {
+	w.openTower(); const m = await main();
+	await says(m, "先不開新票，客戶問題除外"); await m.rule({ ...TICKETS, quote: "先不開新票，客戶問題除外", exceptions: ["客戶問題"] });
+	w.now += week; review();
+	await m.rule({ action: "except", id: "R1", exception: 1, for: "x", why: "y" });
+	assert.equal((await w.press("wA", { op: "press", id: "W1", act: "choose", option: 0 }, "phone")).status, 200);
+	assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+test("RK-F003: while he is away in auto mode the weekly question waits for him", async () => {
+	w.openTower(); await banned(); w.now += week;
+	const file = join(w.stateDir, AUTO_FILE);
+	writeFileSync(file, JSON.stringify(seal({ v: 1, rev: 1, on: true, since: new Date(w.now).toISOString(), by: { via: "pi", name: "boss" } })));
+	assert.equal(readAuto(w.stateDir).kind, "ok", "the fixture reads as auto mode on");
+	review(); assert.deepEqual([w.cards().length, w.rule("R1").review], [0, undefined]);
+	rmSync(file); review(); assert.equal(w.cards().length, 1);
+});
+test("RK-F001: a preference never ends a rule, and taking back what replaced an entry brings that entry back", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule({ ...pref, kind: "rule" });
+	await says(m, "測試報告用中文寫");
+	await assert.rejects(m.rule({ ...pref, quote: "測試報告用中文寫", means: "測試報告用中文寫", replaces: "R1" }), /R1 is a rule.*"action":"ask","id":"R1"/);
+	assert.equal(w.rule("R1").ended, undefined);
+	await says(m, "測試改成整套都跑"); await m.rule({ ...pref, kind: "rule", quote: "測試改成整套都跑", means: "測試整套都跑", replaces: "R1" });
+	assert.equal(w.rule("R1").ended?.why, "replaced");
+	assert.match(await says2(m, "rule undo R2"), /R1/);
+	assert.equal(w.rule("R1").ended, undefined);
+});
+test("RK-F001: withdrawing a preference brings back the one it replaced", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule(pref);
+	await says(m, "測試都用英文寫"); await m.rule({ ...pref, quote: "測試都用英文寫", means: "測試都用英文寫", replaces: "R1" });
+	await says(m, "我沒有這樣說"); assert.match(await m.rule({ action: "withdraw", id: "R2", quote: "我沒有這樣說" }), /R1 is in force again/);
+	assert.deepEqual([w.rule("R2"), w.rule("R1").ended, w.rule("R1").replacedBy], [undefined, undefined, undefined]);
+	assert.ok(!JSON.stringify(w.file()).includes("測試都用英文寫"));
+});
+test("RK-F006: an empty end on a preference is none, and a wrong one names all three forms", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule({ ...pref, until: "" }); assert.deepEqual(w.rule("R1").end, {});
+	await says(m, WORK.quote); await assert.rejects(m.rule({ ...WORK, until: "soon" }), /2026-12-31.*event:.*lift/);
+});
+test("legacy servers see no actionable weekly choice; restart after lapse recovers delivery", async () => {
+	w.openTower(); await banned(); w.now += week; review();
+	const raw = JSON.parse(readFileSync(join(w.slot.dir, "tower", "wA", "memory.json"), "utf8"));
+	assert.equal(raw.entries[0].card, undefined); assert.equal(w.cards()[0]!.card?.type, "choice");
+	changeRules(w.stateDir, (f) => delete f.rules[0]!.review);
+	w.now += 2 * 86_400_000; review(); assert.equal(w.cards().length, 1);
+});
+test("no tower defers review without a health error", async () => {
+	await banned(); w.now += week; review(); assert.equal(w.rule("R1").review, undefined);
+	w.openTower(); review(); assert.equal(w.cards().length, 1);
+});
+test("one seven-day review per open rule, never preferences or dated or event rules; keep restarts the clock", async () => {
+	w.openTower(); const m = await banned();
+	await says(m, pref.quote); await m.rule(pref);
+	for (const until of ["event:release", new Date(w.now + 4 * week).toISOString()]) {
+		const quote = `wait until ${until}`; await says(m, quote); await m.rule({ action: "add", quote, means: quote, until });
+	}
+	w.now = w.rule("R1").since + week - 1; review(); assert.equal(w.cards().length, 0);
+	w.now++; review(); review(); assert.deepEqual(w.cards().map((e) => e.rule?.id), ["R1"]);
+	assert.equal(w.rule("R1").ended, undefined);
+	w.now += 1000;
+	assert.equal((await w.press("wA", { op: "press", id: "W1", act: "choose", option: 1 }, "phone")).status, 200);
+	w.now += week - 1; review(); assert.ok(!w.cards().some((e) => e.state === "open"));
+	w.now++; review(); const next = w.cards().find((e) => e.state === "open")!;
+	await w.press("wA", { op: "press", id: next.id, act: "choose", option: 0 }, "gui");
+	assert.equal(w.rule("R1").ended?.why, "lifted");
+});
+test("review can set a date; an unanswered reminder never repeats or ends a rule", async () => {
+	w.openTower(); await banned([WORK]); w.now += week; review();
+	assert.equal(w.cards()[0]!.card?.options?.length, 3);
+	await w.press("wA", { op: "press", id: "W1", act: "choose", option: 2 }, "phone");
+	assert.equal(w.rule("R1").end.at, w.now + week);
+	w.now += 2 * week; review(); assert.equal(w.rule("R2").ended, undefined);
+	assert.equal(w.cards().filter((e) => e.rule?.id === "R2").length, 1);
 });
 
 test("R4-F002: a card he left for a day, for 8 days, or in a tower that closed is closed, and a new one is put to him", async () => {
@@ -470,4 +601,24 @@ test("what he let through by a press is not banned again by older words of his t
 	await c.pick("3)");
 	await assert.rejects(n.rule({ action: "add", quote: old, means: "不開新票", acts: ["ticket.create"], replaces: "R1" }), /He changed what R1 covers/);
 	assert.equal(w.rule("R1").ended, undefined);
+});
+test("RC-F001: words from before his undo do not end the rule it brought back", async () => {
+	const m = await main();
+	await says(m, pref.quote); await m.rule({ ...pref, kind: "rule" });
+	await says(m, "測試改成整套都跑。測試報告也要附。"); await m.rule({ ...pref, kind: "rule", quote: "測試改成整套都跑。", means: "測試整套都跑", replaces: "R1" });
+	assert.equal(w.rule("R1").ended?.why, "replaced");
+	w.now += 1000; await says2(m, "rule undo R2");
+	await m.rule({ ...pref, kind: "rule", quote: "測試報告也要附。", means: "測試報告要附", replaces: "R1" }).then(() => assert.fail("older words ended it"), (e: Error) => assert.match(e.message, /R1/));
+	assert.equal(w.rule("R1").ended, undefined);
+});
+test("RC-F002: a partial lift leaves an agent's own card about the rest of the ban", async () => {
+	w.openTower(); const m = await main(), quote = "先不開新票也不開工";
+	await says(m, quote); await m.rule({ ...TICKETS, quote, means: quote, acts: ["ticket.create", "work.start"] });
+	changeRules(w.stateDir, (f) => { f.rules[0]!.review = { kept: w.now }; });
+	(m.a as unknown as { ctx: { hasUI: boolean } }).ctx.hasUI = false; // the card stays open for the page
+	await m.rule({ action: "ask", id: "R1", ...part("MP-1") });
+	const open = () => w.cards().filter((e) => e.state === "open").length;
+	assert.equal(open(), 1);
+	await says(m, "可以開票了"); await m.rule({ action: "lift", id: "R1", quote: "可以開票了", acts: ["ticket.create"] });
+	assert.deepEqual([w.rule("R1").acts, open()], [["work.start"], 1]);
 });
