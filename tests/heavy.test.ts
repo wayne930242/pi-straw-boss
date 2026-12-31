@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { shellCalls } from "../src/heavy/commands.ts";
 import { heavyOf, heavySlots } from "../src/heavy.ts";
@@ -90,6 +92,52 @@ exit "$d"''')
 open(p,'w').write(s)
 EOF
 cat $S/full.sh | head -12; ls tests | grep Unit`;
+test("existing local scripts are parsed one file deep, at most 64 KiB, only when invoked", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), file = join(dir, "x.sh");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(file, "#!/bin/bash\nbash -c 'vitest run'\n");
+	for (const cmd of [`bash '${file}'`, `sh -e '${file}'`, `'${file}'`]) assert.equal(classOf(cmd), "test", cmd);
+	assert.equal(classOf(`cat '${file}'`), undefined);
+	assert.equal(classOf(`echo 'echo nothing' > '${file}'; sh '${file}'`), undefined);
+	assert.equal(classOf(`unknown > '${file}'; sh '${file}'`), undefined);
+	const nested = join(dir, "nested.sh");
+	writeFileSync(nested, `sh '${file}'`);
+	assert.equal(classOf(`bash '${nested}'`), undefined);
+	for (const body of ["npm test\n\0", "npm test\n#".padEnd(65537), "npm test && npm start"]) {
+		writeFileSync(file, body);
+		assert.equal(classOf(`bash '${file}'`), undefined);
+	}
+	writeFileSync(file, "npm test\n#".padEnd(65536));
+	assert.equal(classOf(`bash '${file}'`), "test");
+});
+
+test("a local script is read from the folder its command runs in", t => {
+	const base = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), here = join(base, "here"), tree = join(base, "tree");
+	t.after(() => rmSync(base, { recursive: true, force: true }));
+	mkdirSync(here); mkdirSync(tree);
+	writeFileSync(join(tree, "run.sh"), "npm test\n"); writeFileSync(join(tree, "dev.sh"), "echo hi\n"); writeFileSync(join(here, "dev.sh"), "npm test\n");
+	const run = (command: string) => heavyOf(command, {}, here)?.program;
+	for (const command of [`cd ${tree} && bash run.sh`, `cd ../tree; ./run.sh`, `(cd ${tree}; sh run.sh)`, `cd "$X"; bash ${tree}/run.sh`, `cd "$X"; cd ${tree}; sh run.sh`, `(cd ${tree}); bash dev.sh`, `cd ${tree} | cat; bash dev.sh`,
+		`V=$(cd ${tree} && pwd); bash dev.sh`, `cat <(cd ${tree}; ls); bash dev.sh`, `cd ${tree} & bash dev.sh`, // a folder of their own
+		`cd "$(git rev-parse --show-toplevel)" && bash dev.sh`, `cd "$X" && bash dev.sh`, `cd - && bash dev.sh`]) assert.equal(run(command), "npm test", command);
+	for (const command of [`cd ${tree} && bash dev.sh`, `pushd ${tree}; bash dev.sh`]) assert.equal(run(command), undefined, command);
+});
+test("a script that takes its own turn on a line holds no slot while it waits there, and a skip rule speaks for the whole script", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), run = (command: string, skip?: string[]) => heavyOf(command, skip && { skip }, dir)?.program;
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(join(dir, "look.sh"), 'SB="node $HOME/pi-straw-boss/dist/server/cli.mjs"\nif [ "$1" = build ]; then npm run build; exit; fi\n$SB turn run --line mac --est 20s -- bash "$0" build\n');
+	writeFileSync(join(dir, "plain.sh"), "npm test\n");
+	assert.equal(run("bash look.sh"), undefined);
+	assert.equal(run("bash look.sh; npm test"), "npm test", "what stands beside it counts");
+	assert.equal(run("bash look.sh; bash plain.sh"), "npm test", "each script speaks for itself");
+	assert.equal(heavyOf("bash look.sh build", {}, dir, true)?.program, "npm run build", "as the program of the turn it takes the slot");
+	writeFileSync(join(dir, "rel.sh"), "npm test\nnode /x/cli.mjs turn run --line box2 --est 20s -- ./deploy.sh\n");
+	assert.equal(run("bash rel.sh"), "npm test", "heavy work outside the turn");
+	assert.equal(run("bash plain.sh"), "npm test");
+	assert.equal(run("bash plain.sh", ["plain\\.sh"]), undefined);
+	assert.equal(run("bash plain.sh", ["other\\.sh"]), "npm test");
+});
+
 test("1207zu writes a script, but runs no test", () => {
 	assert.equal(heavyOf(writer), undefined);
 	assert.equal(heavyOf(writer, { add: ["dotnet test"] }), undefined);

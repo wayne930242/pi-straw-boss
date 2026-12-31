@@ -48,9 +48,9 @@ function world(t: TestContext) {
 		reader: () => holdReader(state, now, log, readings),
 		table: (total = 1) => openTable({ dir: heavyDirOf(lockDirOf(state)), now, slots: () => ({ total, inForce: total, level: "green", rowAt: now() }), holds: w.reader(), log }),
 		/** The bash guard of a session: what became of a command, as `run`, `held` or the refusal. */
-		guard(session: string, o: { boss?: boolean; tower?: boolean; env?: NodeJS.ProcessEnv } = {}) {
+		guard(session: string, o: { boss?: boolean; tower?: boolean; env?: NodeJS.ProcessEnv; tools?: string[] } = {}) {
 			const on = new Map<string, ((event: never, ctx: never) => unknown)[]>(), table = w.table();
-			heavyGuard({ on: (e: string, h: never) => void on.set(e, [...(on.get(e) ?? []), h]) } as never, { env: env(session, o.env), stateDir: state, table, bossTurn: () => o.boss ?? false, tower: () => o.tower ?? false, now, sleep: fast, node: "/node", cli: "/cli.mjs", threads: () => 0, log });
+			heavyGuard({ on: (e: string, h: never) => void on.set(e, [...(on.get(e) ?? []), h]), ...(o.tools ? { getActiveTools: () => o.tools } : {}) } as never, { env: env(session, o.env), stateDir: state, table, bossTurn: () => o.boss ?? false, tower: () => o.tower ?? false, now, sleep: fast, node: "/node", cli: "/cli.mjs", threads: () => 0, log });
 			let n = 0;
 			const fire = async (name: string, event: object) => { let out: unknown; for (const h of on.get(name) ?? []) out = (await h(event as never, { cwd: base } as never)) ?? out; return out as { block?: boolean; reason?: string } | undefined; };
 			return {
@@ -82,6 +82,8 @@ test("a held suite is refused at once, with the owner, the reason, the end and t
 	assert.match(reason, new RegExp(`by lead-ses, ${id}, since \\d\\d:\\d\\d until [\\d/ :]+: disk nearly full\\. It is lead-ses's hold, not the boss's\\.`));
 	assert.match(reason, new RegExp(`ask lead-ses by intercom \\(session lead-session-1\\) for an exception, which is \`.* hold except ${id} --session worker-session\``));
 	assert.match(reason, /turn run --line NAME .* stands in line and starts by itself after the hold/);
+	const without = (await w.guard("worker-session", { tools: ["bash"] }).call("npm test")).reason!;
+	assert.match(without, /Start the same command again once the hold is over/); assert.doesNotMatch(without, /MonitorCreate/);
 	assert.deepEqual([g.table.look().holders, g.table.look().waiters], [[], []]);
 	for (const light of ["git status", "ls && cat notes.md", "npm install", "./scripts/deploy.sh staging", "make deploy", "npm run build && npm run deploy", "npm run build && vercel rollback"]) {
 		const call = await g.call(light);

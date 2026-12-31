@@ -601,7 +601,7 @@ test("/boss board prints the heavy line of the state folder's table, sized from 
 
 // ---- the guard in a session
 
-interface Fired { block?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown }
+interface Fired { reason?: string; block?: boolean; content?: { type: string; text?: string }[]; structuredContent?: unknown }
 function fakePi() {
 	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	return {
@@ -616,8 +616,7 @@ function fakePi() {
 }
 const ctxOf = (statuses: (string | undefined)[] = [], signal?: AbortSignal) => ({ cwd: "/work/web", signal, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => key === "sb-heavy" && statuses.push(text) }, sessionManager: { getSessionId: () => "sess-1" } });
 /** A guard with the job threads off (`capacity.jobThreads: 0`), so no level caps: tests/heavycaps.test.ts has them. */
-function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tower?: () => boolean } = {}) {
-	const pi = fakePi();
+function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tower?: () => boolean } = {}, pi = fakePi()) {
 	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: fast, node: "/node", cli: "/cli.mjs", threads: () => 0 });
 	return pi;
 }
@@ -632,6 +631,131 @@ async function pass(w: World, ms: number, looks: () => number, beat: () => void)
 }
 const result = (pi: ReturnType<typeof fakePi>, id: string, input: Record<string, unknown>) => pi.fire("tool_result", { toolName: "bash", toolCallId: id, input, content: [{ type: "text", text: "ok" }], isError: false }, ctxOf());
 
+test("bash and MonitorCreate detect scripts relative to the session directory", async () => {
+	const w = world(1), pi = guard(w), ctx = { ...ctxOf(), cwd: w.base };
+	writeFileSync(join(w.base, "x.sh"), "npm test");
+	for (const command of ["sh x.sh", "./x.sh", `bash '${join(w.base, "x.sh")}'`]) {
+		for (const toolName of ["bash", "MonitorCreate"]) {
+			const input = { command };
+			await pi.fire("tool_call", { toolName, toolCallId: "script", input }, ctx);
+			assert.match(input.command, toolName === "bash" ? /^export SB_HEAVY_HELD=/ : / heavy run --class test /);
+			await result(pi, "script", input);
+		}
+	}
+});
+
+test("bash yields at two minutes or on user input; only its session's matching monitor resumes its place once", async () => {
+	for (const cause of ["timeout", "interactive", "rpc", "expired"]) {
+		const w = world(1), table = w.table(), start = w.t, x = table.ticket(req("x")).try().held!;
+		const pi = guard(w, { env: { PI_SUBAGENT_ID: "child" } }), statuses: (string | undefined)[] = [], input = { command: "npm test" };
+		const call = pi.fire("tool_call", { toolName: "bash", toolCallId: "b", input }, ctxOf(statuses));
+		await until(() => statuses.length > 0, "waiting");
+		await pi.fire("input", { source: "extension" }, ctxOf());
+		await pass(w, cause === "timeout" || cause === "expired" ? 2 * MIN : 1000, () => statuses.length, () => x.beat());
+		if (cause === "interactive" || cause === "rpc") await pi.fire("input", { source: cause }, ctxOf());
+		await until(() => statuses.at(-1) === undefined, "the session is free without a slot");
+		const refused = await call;
+		assert.equal(refused?.block, true);
+		assert.match(refused!.reason!, /not run.*1st of 1.*MonitorCreate.*10 min/);
+		assert.equal(input.command, "npm test");
+		assert.equal(waits(w).length, 0);
+		w.t += cause === "expired" ? 10 * MIN + 1 : 1000;
+		x.beat();
+		const resume = async (session: string, command: string) => {
+			let queued: number | undefined, stop = () => {};
+			await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", session, "--", "sh", "-c", command], { stateDir: w.base, env: {}, out: () => {}, err: () => {}, table, now: () => w.t, signals: f => { stop = () => f("SIGTERM"); }, sleep: async () => { queued = table.look().waiters[0]?.queuedAt; stop(); } });
+			return queued;
+		};
+		assert.equal(await resume("another", "npm test"), w.t);
+		assert.equal(await resume("sess-1", "npm test --silent"), w.t);
+		assert.equal(await resume("sess-1", "npm test"), cause === "expired" ? w.t : start);
+		assert.equal(await resume("sess-1", "npm test"), w.t);
+		x.release();
+	}
+});
+
+/** A session whose calls wait behind a held slot: `run` moves the clock in 20 s steps until they end, and gives the seconds that took. */
+function behind(tools?: string[]) {
+	const w = world(1), table = w.table(), x = table.ticket(req("x")).try().held!, pi = Object.assign(fakePi(), tools && { getActiveTools: () => tools }), statuses: (string | undefined)[] = [];
+	guard(w, {}, pi);
+	const bash = (id: string, command = "npm test") => pi.fire("tool_call", { toolName: "bash", toolCallId: id, input: { command } }, ctxOf(statuses));
+	const batch = async (...commands: string[]) => { const out: (Fired | undefined)[] = []; for (const [i, c] of commands.entries()) out.push(await bash(`c${i}`, c)); return out; }; // as pi prepares them
+	const run = async <T>(p: Promise<T>, each?: (seconds: number) => void) => {
+		let ended = false; void p.then(() => (ended = true)); const from = w.t;
+		while (!ended) { const n = statuses.length; await until(() => ended || statuses.length > n, "a look"); if (!ended) { w.t += 20_000; x.beat(); each?.((w.t - from) / 1000); } }
+		return { seconds: (w.t - from) / 1000, out: await p };
+	};
+	return { w, table, x, pi, bash, batch, run, statuses };
+}
+test("the calls of one message share the two minutes and the user's words; the next message has its own", async () => {
+	const s = behind(["bash", "MonitorCreate"]), three = ["npm test", "npx tsc --noEmit", "npm run lint"];
+	const silent = await s.run(s.batch(...three));
+	assert.ok(silent.seconds <= 140, `${silent.seconds} s`); assert.ok(silent.out.every((r) => r?.block));
+	await s.pi.fire("turn_start", {}, ctxOf());
+	const spoken = await s.run(s.batch(...three), (seconds) => { if (seconds === 20) void s.pi.fire("input", { source: "interactive" }, ctxOf()); });
+	assert.ok(spoken.seconds <= 40, `${spoken.seconds} s`); assert.ok(spoken.out.every((r) => r?.block));
+	await s.pi.fire("turn_start", {}, ctxOf());
+	await s.pi.fire("input", { source: "interactive" }, ctxOf()); // while the model still writes the call
+	assert.ok((await s.run(s.bash("late"))).seconds <= 20);
+	s.x.release();
+	assert.equal((await s.bash("free"))?.block, undefined, "a free slot is taken, whatever he said");
+});
+test("a session without MonitorCreate waits for its slot, and only the user's words end that", async () => {
+	const s = behind(["bash", "read"]);
+	const call = s.run(s.bash("a"), (seconds) => { if (seconds === 600) s.x.release(); });
+	const { seconds, out } = await call;
+	assert.ok(seconds >= 600); assert.equal(out?.block, undefined);
+	const t = behind(["bash"]), spoken = await t.run(t.bash("a"), (at) => { if (at === 20) void t.pi.fire("input", { source: "rpc" }, ctxOf()); });
+	assert.match(spoken.out!.reason!, /not run.*start the same command again.*10 min/); assert.doesNotMatch(spoken.out!.reason!, /MonitorCreate/);
+});
+test("a second message pi still holds ends the wait of the next calls, one that was read or answered elsewhere does not", async () => {
+	const s = behind(["bash"]); let held = 2;
+	const call = (id: string) => s.pi.fire("tool_call", { toolName: "bash", toolCallId: id, input: { command: "npm test" } }, { ...ctxOf(s.statuses), hasPendingMessages: () => held > 0 });
+	for (let i = 0; i < 2; i++) await s.pi.fire("input", { source: "interactive", streamingBehavior: "steer" }, ctxOf());
+	const read = async () => { held--; await s.pi.fire("turn_start", {}, ctxOf()); await s.pi.fire("message_start", { message: { role: "user" } }, ctxOf()); };
+	await read();
+	const first = await s.run(call("a"));
+	assert.ok(first.seconds <= 20, `${first.seconds} s`); assert.match(first.out!.reason!, /Answer the user first/);
+	await read();
+	const second = await s.run(call("b"), (seconds) => { if (seconds === 600) s.x.release(); });
+	assert.ok(second.seconds >= 600); assert.equal(second.out?.block, undefined);
+});
+test("only waiting counts to the two minutes, not the run of the call before", async () => {
+	const s = behind(["bash", "MonitorCreate"]);
+	const a = await s.run(s.bash("a"), (seconds) => { if (seconds === 40) s.x.release(); });
+	assert.equal(a.out?.block, undefined);
+	s.w.t += 10 * MIN; await result(s.pi, "a", { command: "npm test" });
+	const y = s.table.ticket(req("y")).try().held!, b = s.run(s.bash("b"), (seconds) => { y.beat(); if (seconds === 60) y.release(); });
+	assert.equal((await b).out?.block, undefined);
+});
+test("slow looks between two sleeps count to the two minutes as well", async () => {
+	const s = behind(["bash", "MonitorCreate"]), from = s.w.t, ctx = ctxOf();
+	ctx.ui.setStatus = (_key, text) => { if (!text) return 0; s.w.t += 5_000; if (s.w.t - from > 300_000) s.x.release(); else s.x.beat(); return 0; };
+	const out = await s.pi.fire("tool_call", { toolName: "bash", toolCallId: "a", input: { command: "npm test" } }, ctx);
+	assert.equal(out?.block, true); assert.equal((s.w.t - from) / 1000, 120);
+});
+test("Escape in a resumed wait keeps the saved place", async () => {
+	const s = behind(["bash", "MonitorCreate"]), places = () => readdirSync(join(s.w.dir, "places")).length, esc = new AbortController();
+	await s.run(s.bash("a")); assert.equal(places(), 1);
+	await s.pi.fire("turn_start", {}, ctxOf());
+	await s.run(s.pi.fire("tool_call", { toolName: "bash", toolCallId: "b", input: { command: "npm test" } }, ctxOf(s.statuses, esc.signal)), () => esc.abort());
+	assert.equal(places(), 1);
+});
+test("the same bash command again goes on at its place, and leaves one receipt", async () => {
+	const s = behind(["bash", "MonitorCreate"]), places = () => readdirSync(join(s.w.dir, "places")).length;
+	await s.run(s.bash("a"));
+	const other = s.table.ticket(req("other")); other.try();
+	for (let i = 0; i < 3; i++) {
+		await s.pi.fire("turn_start", {}, ctxOf());
+		const from = s.statuses.length;
+		await s.run(s.bash(`r${i}`), () => void other.try());
+		assert.match(s.statuses.slice(from).find(Boolean)!, /1st of 2/); assert.equal(places(), 1);
+	}
+	other.leave(); s.x.release();
+	await s.pi.fire("turn_start", {}, ctxOf());
+	assert.equal((await s.bash("last"))?.block, undefined); assert.equal(places(), 0);
+});
+
 test("a heavy bash call waits inside tool_call, shows its place, holds its slot with SB_HEAVY_HELD for the call's life, and its result says how long it waited", async () => {
 	const w = world(1), other = w.table();
 	const x = other.ticket(req("x")).try().held!;
@@ -643,7 +767,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.equal(statuses[0], "waiting for a heavy slot · 1st of 1 · matched: npm test");
 	assert.deepEqual(queueActivities(w.base, w.t).get("sess-1"), { kind: "heavy", place: 1, waiting: 1, label: "npm test", at: w.t });
 	assert.equal(done, false);
-	await pass(w, 3 * MIN + 12_000, () => statuses.length, () => x.beat());
+	await pass(w, MIN + 12_000, () => statuses.length, () => x.beat());
 	x.release();
 	assert.equal(await call, undefined);
 	assert.equal(noId(input.command), "export SB_HEAVY_HELD=1\nnpm test", "a heavy command it starts takes no second slot");
@@ -652,7 +776,7 @@ test("a heavy bash call waits inside tool_call, shows its place, holds its slot 
 	assert.deepEqual(locks(w), ["1.lock"]);
 	assert.equal(JSON.parse(readFileSync(join(w.dir, "1.lock"), "utf8")).name, "web-test");
 	const end = await result(pi, "b1", input);
-	assert.equal(end?.content?.[0]?.text, "sb: waited 3 min 12 s for a heavy slot (green: 1 of 1 slots; ahead: x).\nok");
+	assert.equal(end?.content?.[0]?.text, "sb: waited 1 min 12 s for a heavy slot (green: 1 of 1 slots; ahead: x).\nok");
 	assert.deepEqual(locks(w), [], "released at its result");
 	const quick = { command: "npm test" };
 	assert.equal(await pi.fire("tool_call", { toolName: "bash", toolCallId: "b2", input: quick }, ctxOf()), undefined);

@@ -1,4 +1,5 @@
 import { shellCalls, type Call } from "./heavy/commands.ts";
+import { localScripts } from "./heavy/local.ts";
 import { core, dropFlags, nameOf } from "./heavy/prefix.ts";
 
 // Heavy commands (docs/specs/2026-12-05-load-gate.md §4.1). Only argv from executable shell syntax reaches the table; a long-lived server still vetoes a slot for the batch.
@@ -135,9 +136,11 @@ const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 5
 const nameIn = (rule: RegExp, name: string) => (rule.test(name) || rule.source.replaceAll("\\", "").includes(name) ? name : "command");
 
 /** Whether `command` runs something heavy, and what: its first heavy segment; nothing when any segment serves or watches (`npm run build && npm run start`). A segment `rules.skip` matches is not heavy;
- * one `rules.add` matches is a build unless the table says more. */
-export function runners(command: string, rules: HeavyRules = {}) {
+ * one `rules.add` matches is a build unless the table says more. `turned`: it is the program of a turn that has come. */
+export function runners(command: string, rules: HeavyRules = {}, cwd?: string, turned = false) {
 	const add = compile(rules.add), skip = compile(rules.skip);
+	const local = cwd === undefined ? undefined : localScripts();
+	let readScript = false, source = command;
 	const calls = shellCalls(command, core, raw => {
 		// On incomplete syntax keep the old segment match and check raw command boundaries without trusting their quotes.
 		const old = segments(raw), loose = raw.split(/[\n;|&()'"`]+/).map(s => s.trim().split(/\s+/));
@@ -145,13 +148,22 @@ export function runners(command: string, rules: HeavyRules = {}) {
 		const words = raw.match(/[^\s'"`;|&()]+/g) ?? [];
 		for (let i = 0; i < words.length; i++) { const argv = words.slice(i, i + 8); if (match(argv)) calls.push({ argv, text: argv.join(" "), assignments: [], hitOnly: true }); }
 		return calls;
-	});
-	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text }): Heavy[] => {
-		if (!argv[0] || inLine(argv, command) || skip.some(r => r.test(text))) return [];
+	}, undefined, local && { cwd: cwd!, read: (name, at, segment) => {
+		if (skip.some(r => r.test(segment))) return undefined; // the rule speaks for what the script does, too
+		const text = local(at, name);
+		if (text !== undefined) (readScript = true, source += `\n${text}`);
+		return text;
+	} });
+	// A script that starts itself again as the program of a turn (`turn run … -- bash "$0" build`) waits in that line first: holding a slot meanwhile would stop everybody. That second run takes one itself (server/turncli.ts).
+	const again = (c: Call) => c.disk !== undefined && inLine(c.argv, source) && c.argv.some(w => /^\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?$/.test(w) || nameOf(w) === nameOf(c.disk!));
+	const lines = new Set(turned ? [] : calls.filter(again).map(c => c.disk));
+	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text, disk }): Heavy[] => {
+		if (!argv[0] || (disk !== undefined && lines.has(disk)) || inLine(argv, source) || skip.some(r => r.test(text))) return [];
 		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
 		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});
-	return { hits, assignments: calls.flatMap(c => c.assignments) };
+	return { hits, assignments: calls.flatMap(c => c.assignments), readScript };
 }
-export const heavyOf = (command: string, rules?: HeavyRules) => runners(command, rules).hits[0];
+/** Pass null for callers that inspect command text alone (including the monitor's second look for its label). */
+export const heavyOf = (command: string, rules?: HeavyRules, cwd: string | null = process.cwd(), turned = false) => runners(command, rules, cwd ?? undefined, turned).hits[0];
 export const matched = (h: Heavy) => (h.pattern ? `${h.program} /${h.pattern}/` : h.program).replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 100);

@@ -6,7 +6,7 @@ import { line } from "../safetext.ts";
 // command line, which may hold a secret in any form: it has the label, the entry of the heavy table that matched, and the processes by the file name of their program. sb ends nothing.
 
 /** `to`: the sessions that have not heard yet. `tree`: the holder's processes in the table that showed it asleep. */
-export interface Asleep { holder: Holder; tree: readonly Proc[]; asleepMs: number; lent: boolean; to: readonly string[] }
+export interface Asleep { holder: Holder; tree: readonly Proc[]; asleepMs: number; lent: boolean; long?: { awakeMs: number; waiting: number }; to: readonly string[] }
 /** Tells about one sleeper; gives the sessions it reached. */
 export type TellAsleep = (a: Asleep) => Promise<readonly string[]>;
 export interface AsleepDeps { tell(session: string, text: string): Promise<boolean>; /** Who has the work of a session now that handed over. */ head?(session: string): string; names?(tree: readonly Proc[]): Promise<ReadonlyMap<number, string>> }
@@ -40,8 +40,10 @@ export function asleepText({ holder: h, tree, asleepMs, lent }: Omit<Asleep, "to
 	].join("\n");
 }
 export const asleepTell = (d: AsleepDeps): TellAsleep => async (a) => {
-	const names = await (d.names ?? programNames)(a.tree).catch(() => new Map<number, string>()); // the pids alone
-	const text = asleepText(a, names), reached: string[] = [];
+	const reached: string[] = [];
+	const text = a.long
+		? `capacity heavy-long · ${line(a.holder.label)} (${a.holder.tree === "marked" ? `run inside its pi session, pid ${a.holder.pid}: ending that pid ends the session` : `holder pid ${a.holder.pid}`}) has held heavy slot ${a.holder.k} for ${Math.floor(a.long.awakeMs / 60_000)} min awake; ${a.long.waiting} waiting. This is based on holding time alone: sb cannot see command output or tell whether it was redirected. Check progress. sb has not stopped the command or lent its slot.`
+		: asleepText(a, await (d.names ?? programNames)(a.tree).catch(() => new Map<number, string>()));
 	for (const id of a.to) if (await d.tell(d.head?.(id) ?? id, text).catch(() => false)) reached.push(id);
 	return reached;
 };

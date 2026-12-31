@@ -169,11 +169,13 @@ const whose = (h: HeavyHold, now: number) => (laterBy(h) ? `The boss started it,
 export const askText = (h: HeavyHold, ids: readonly string[], cli: string) => `${h.session === "terminal" ? "tell the boss, who started it in a terminal" : h.tower ? "ask the tower (call_tower)" : `ask ${h.name} by intercom (session ${h.session})`} for an exception, which is \`${cli} hold except ${h.id} --session ${ids[0] ?? "ID"}\`, with \`--with TEXT\` for commands that contain that text only`;
 /** Why a held command does not start, said once by the process that waits. */
 export const waitsText = (holds: readonly HeavyHold[], ids: readonly string[], cli: string, now: number) => `${holds.map((h) => `${holdText(h, now)}. ${whose(h, now)}`).join(" ")} This keeps its place and starts after that. If it cannot wait, ${holds.map((h) => askText(h, ids, cli)).join("; and ")}.`;
-/** The refusal of a command that nobody can leave waiting. */
-export const refusalText = (what: string, holds: readonly HeavyHold[], ids: readonly string[], cli: string, now: number) => [
+/** The refusal of a command that nobody can leave waiting. `monitor`: the session has MonitorCreate. */
+export const refusalText = (what: string, holds: readonly HeavyHold[], ids: readonly string[], cli: string, now: number, monitor = true) => [
 	`sb: not run, since ${what} is heavy work, and that is held now.`, ...holds.map((h) => `${holdText(h, now)}. ${whose(h, now)}`),
 	`It cannot wait? ${holds.map((h) => askText(h, ids, cli)).join("; and ")}.`,
-	`It can wait? Start it with MonitorCreate, alone or as \`${cli} turn run --line NAME --what TEXT --est 10-20m -- PROGRAM\`: it stands in line and starts by itself after the hold. Light commands run as ever.`,
+	monitor
+		? `It can wait? Start it with MonitorCreate, alone or as \`${cli} turn run --line NAME --what TEXT --est 10-20m -- PROGRAM\`: it stands in line and starts by itself after the hold. Light commands run as ever.`
+		: "It can wait? Start the same command again once the hold is over. Light commands run as ever.",
 ].join("\n");
 /** Why a hold no longer stops somebody. */
 export const overText = (h: HeavyHold | undefined, now: number) => (!h ? "The hold on heavy work is over" : `${h.boss ? "The boss's" : `${h.name}'s`} hold on heavy work ${h.ended ? `is over (${h.ended.why === "by" ? `ended by ${h.ended.by}` : h.ended.why === "disk" ? `${sizeText(h.disk ?? 0)} are free` : "the memory has eased"})` : now >= h.until ? "is over (its time came)" : "lets you through"}`);

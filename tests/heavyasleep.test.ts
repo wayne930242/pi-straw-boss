@@ -182,6 +182,30 @@ test("a missing, stale or unreadable measurement lends nothing", async () => {
 	assert.deepEqual([lent(), ask("next")], [0, undefined], "no file");
 });
 
+test("a busy holder past twenty minutes warns its session and main once only under contention, without lending", async () => {
+	const { w, table, ask, pass, step, restart } = world();
+	ask("busy", { hears: ["s-busy", "s-main"] });
+	let cpu = 0;
+	const work = () => { w.rows = tree(++cpu); };
+	work(); await step(10_000);
+	const next = table().ticket({ session: "s-next", name: "next", label: "web next", class: "test", tier: "normal", head: "x", pid: ME });
+	const contend = () => { work(); assert.equal(next.try().held, undefined); };
+	await pass(19, contend);
+	assert.equal(w.told.length, 0);
+	next.leave();
+	await pass(2, work);
+	assert.equal(w.told.length, 0, "not without a waiter");
+	const later = table().ticket({ session: "s-later", name: "later", label: "web later", class: "test", tier: "normal", head: "x", pid: ME });
+	const wait = () => { work(); assert.equal(later.try().held, undefined); };
+	await pass(1, wait);
+	assert.deepEqual(w.told.map(x => x.to), ["s-busy", "s-main"]);
+	assert.match(w.told[0]!.text, new RegExp(`pid ${ME}.*21 min.*1 waiting.*output`));
+	restart();
+	await pass(21, wait);
+	assert.equal(w.told.length, 2);
+	later.leave();
+});
+
 test("its session and its main hear of it once in a hold, while others wait, with its program and its processes; sb ends nothing", async () => {
 	const { w, table, ask, pass, step, restart } = world();
 	ask("hung", { hears: ["s-hung", "s-main"], matched: "vitest" });
@@ -350,4 +374,11 @@ test("a turn's program that runs on the slot of a sleeper is its one borrower", 
 test("the process table says which processes run or wait for the machine", () => {
 	const row = (stat: string) => parsePs(`  202   201   200   501 ${stat}   123456 Wed Dec 30 10:00:00 2026    0:12.50 /usr/local/bin/node`)[0]!.running;
 	assert.deepEqual(["R+", "Rs", "U", "Us+", "D", "Ds", "S+", "I", "T", "Z"].map(row), [true, true, true, true, true, true, undefined, undefined, undefined, undefined], "U on macOS and D on Linux: it waits for the disk or for memory");
+});
+
+test("a long holder that is a bash call is named as its session, whose pid nobody should end", async () => {
+	const said: string[] = [], tell = asleepTell({ tell: async (_, text) => (said.push(text), true) });
+	const holder = { v: 1 as const, id: "a", pid: 77, session: "s", name: "n", label: "web vitest", class: "test" as const, tier: "normal" as const, head: "x", since: "2026-12-31T00:00:00.000Z", k: 1 };
+	for (const tree of ["marked", undefined] as const) await tell({ holder: { ...holder, ...(tree ? { tree } : {}) }, tree: [], asleepMs: 0, lent: false, long: { awakeMs: 21 * 60_000, waiting: 1 }, to: ["s"] });
+	assert.match(said[0]!, /pi session, pid 77: ending that pid ends the session/); assert.match(said[1]!, /\(holder pid 77\)/);
 });

@@ -417,7 +417,7 @@ export async function runGate(specFile: string, deps: GateDeps): Promise<number>
 		/** The slot this step needs now and where it is asked for, if any. */
 		const asks = () => {
 			try {
-				const heavy = unread ? undefined : heavyOf(run, readHeavyConfig(stateDir).rules);
+				const heavy = unread ? undefined : heavyOf(run, readHeavyConfig(stateDir).rules, null);
 				if (!heavy || !(table ??= d.heavy?.(stateDir, dir)) || table.count().total <= 0) return undefined;
 				const name = `train ${String(sb.app)} #${id}`;
 				return { table, req: { threads: () => (d.threads ?? readJobThreads)(stateDir), session: code, name, label: name, class: heavy.class, matched: matched(heavy), tier: "high" as const, head: run.replace(/\s+/g, " ").trim().slice(0, 80), pid: d.pid, gate: true as const, hears: hearersOf(d.env.PI_INTERCOM_SESSION_ID || d.env.PI_SESSION_ID, d.env), command: run, ids: idsOf(d.env, code), ...(queuedAt !== undefined ? { queuedAt } : {}) } };
