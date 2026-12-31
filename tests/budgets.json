@@ -70,5 +70,11 @@
     "raw": 20593,
     "gz": 9621,
     "sha": "d0bad03bb2da6b48349526411843562371739f0f"
+  },
+  "machines": {
+    "ceiling": 48000,
+    "raw": 26357,
+    "gz": 9878,
+    "sha": "8bc39c1708d8d611e9eaae6fb39bcbefa3c3b171"
   }
 }

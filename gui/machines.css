@@ -1,0 +1,130 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* 遠端機器 (machines.ts; docs/specs/2026-12-31-remote-machines.md, section 7): a chunk of its own, over ADE's page. On a wide window it stands where the conversation is, each machine's work at the left and what was sent and what happened at the right,
+   and what he opens takes the right side. On a phone it is a sheet of ADE's (psheet.ts, ade.css). Quiet's brush strokes are taken by their names; a theme without them has plain grounds. */
+html:not([data-mode="ade"]) .mx-page { display: none; }
+.mx-page {
+	--mx-s: 12px; --mx-ring: color-mix(in srgb, var(--dim) 80%, var(--sunken));
+	color: var(--text); font: 14px/22px var(--sans); overflow-wrap: anywhere;
+	& *, & *::before, & *::after { box-sizing: border-box; min-width: 0; margin: 0; }
+	& [hidden] { display: none; }
+	& button { padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+	& button:focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
+	& :is(h2, h3):focus { outline: 0; }
+	& ul { padding: 0; list-style: none; }
+	& small, & time { font-size: var(--mx-s); font-variant-numeric: tabular-nums; }
+	& small, & .mx-dim { color: var(--dim); }
+	& .ade-ico { flex: none; color: var(--ade-state); }
+}
+html[data-mode="ade"] .mx-page :is(h2, h3, h4, h5) { margin: 0; padding: 0; color: var(--text); letter-spacing: 0; text-transform: none; text-shadow: none; } /* over what a phone sheet of ADE gives its headings */
+html[data-mode="ade"] .ade-machines[aria-current] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+
+/* A machine: its head, then what runs there and what went there. */
+.mx-machine { padding-bottom: 28px; }
+.mx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; min-height: 46px; padding: 8px 14px; border-radius: 11px; background: var(--surface-0); }
+html[data-mode="ade"] .mx-page .mx-head > h3 { min-width: 140px; font: 700 16px/24px var(--serif, var(--sans)); }
+.mx-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; }
+.mx-reach { display: inline-flex; align-items: center; gap: 5px; }
+.mx-bad { color: var(--err); font-weight: 600; }
+.mx-note { padding: 8px 10px 0; color: var(--dim); }
+.mx-page .mx-held { display: block; width: 100%; margin-top: 8px; padding: 6px 12px; background: var(--ade-open); text-align: center; }
+.mx-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0 32px; }
+.mx-col { padding-top: 6px; }
+html[data-mode="ade"] .mx-page .mx-col h4 { padding: 8px 10px 2px; font: 600 15px/22px var(--serif, var(--sans)); }
+html[data-mode="ade"] .mx-page .mx-col h5 { padding: 6px 10px 2px; color: var(--dim); font: 13px/20px var(--sans); }
+.mx-page .mx-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-content: start; width: 100%; padding: 6px 10px; border-radius: 9px; }
+.mx-row > .ade-ico { grid-row: 1; margin-top: 3px; }
+.mx-page button.mx-row:hover { background: var(--ade-hover); }
+.mx-page .mx-row[aria-current] { background: var(--ade-open); }
+.mx-name { display: flex; gap: 8px; }
+.mx-more { display: none; color: var(--dim); }
+.mx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mx-chevron { grid-row: 1; width: 6px; height: 10px; margin: 6px 0 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+.mx-off { visibility: hidden; }
+.mx-side > .ade-ico { display: inline-block; }
+.mx-side { grid-column: 3; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end; max-width: 14em; font-size: 13px; line-height: 20px; text-align: right; }
+.mx-sent .mx-side { flex-direction: row; align-items: center; gap: 5px; }
+.mx-told { grid-column: 2; color: var(--dim); font-size: 13px; line-height: 20px; }
+.mx-event { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 3px 10px; font-size: 13px; }
+.mx-event > time { min-width: 38px; color: var(--dim); }
+.mx-page .mx-turn { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; font-weight: 600; }
+.mx-turn > span::before, .mx-page .mx-up::before { content: ""; display: inline-block; width: 6px; height: 10px; margin: 0 10px 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+.mx-turn[aria-expanded="true"] > span::before { transform: rotate(90deg); }
+.mx-page .mx-up::before { transform: rotate(180deg); }
+
+/* What he opened. */
+.mx-read > * + * { margin-top: 14px; }
+html[data-mode="ade"] .mx-page .mx-read > h3 { font: 700 18px/28px var(--serif, var(--sans)); }
+.mx-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mx-read .mx-note { padding: 0; }
+.mx-page dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0 8px; padding: 3px 0; }
+.mx-page dt { color: var(--dim); font-size: 13px; }
+.mx-page dd { display: flex; flex-direction: column; }
+.mx-card { padding: 12px 14px; border-radius: 11px; background: var(--surface-0); }
+html[data-mode="ade"] .mx-page .mx-card > h4 { margin-bottom: 6px; font: 600 15px/24px var(--sans); }
+.mx-card .mx-event { padding-inline: 0; }
+.mx-card > .mx-btn { margin-top: 10px; }
+.mx-page .mx-btn { min-height: 32px; padding: 0 16px; border: 1px solid var(--line); font-size: 13px; line-height: 20px; text-align: center; }
+.mx-page .mx-btn:hover { border-color: var(--ade-off); }
+
+/* Nothing anywhere. */
+.mx-none { display: flex; align-items: center; gap: 28px; padding: 32px 10px 40px; }
+.mx-circle { flex: none; width: 104px; height: 104px; background: var(--mx-ring); mask: var(--ring, linear-gradient(#0000 0 0)); mask-size: 104px; }
+html[data-mode="ade"] .mx-page .mx-none h3 { margin-bottom: 8px; font: 700 17px/26px var(--serif, var(--sans)); }
+.mx-none p { color: var(--dim); }
+
+.mx-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; position: sticky; top: -4px; z-index: 1; margin: 0 0 8px; padding: 4px 0; background: var(--ade-sheet, var(--bg)); }
+.mx-page .mx-tile { display: grid; align-content: start; min-height: 50px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mx-page .mx-tile[aria-current] { border-color: transparent; background: var(--ade-open); }
+.mx-tile .mx-status { gap: 2px 8px; font-size: 12px; }
+.mx-tile b { font-weight: 600; }
+.mx-tile .mx-status > * + *::before { content: "· "; }
+
+@media (min-width: 641px) {
+	html[data-mode="ade"] .mx-page.ade-sheet { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); display: grid; grid-template: var(--ade-h) minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg); }
+	html[data-mode="ade"] .shell:has(> .mx-page) #session-view { visibility: hidden; }
+	html[data-mode="ade"] .mx-page.ade-sheet[data-open] { grid-template-columns: minmax(0, 1fr) minmax(300px, 440px); }
+	.mx-page > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 20px; }
+	html[data-mode="ade"] .mx-page > header > h2 { flex: 1; font: 700 17px/24px var(--serif, var(--sans)); }
+	.mx-list, .mx-read { position: relative; overflow-y: auto; overscroll-behavior: contain; }
+	.mx-list { padding: 8px 20px 24px; }
+	.mx-page:not([data-open]) .mx-read { display: none; }
+	.mx-read { padding: 10px 24px 32px; border-left: 1px solid var(--line); }
+	.mx-read > .x { float: right; width: 32px; height: 32px; margin: -2px -6px 0 8px; font-size: 18px; text-align: center; }
+	.mx-page[data-open] .mx-cols { grid-template-columns: minmax(0, 1fr); }
+	.mx-page[data-open] .mx-aside { display: none; }
+}
+@media (min-width: 641px) and (max-width: 1099px) {
+	.mx-cols { grid-template-columns: minmax(0, 1fr); }
+	html[data-mode="ade"] .mx-page.ade-sheet[data-open] { grid-template-columns: minmax(0, 1fr); }
+	.mx-page[data-open] .mx-list { display: none; }
+	.mx-read { border-left: 0; }
+}
+@media (max-width: 640px) {
+	.mx-page { --mx-s: 13px; font-size: 16px; line-height: 24px; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .mx-page.psheet.psheet { height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); padding: 0; overflow: hidden; }
+	html[data-mode="ade"] .mx-page > header { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 16px; }
+	html[data-mode="ade"] .mx-page > header > h2 { font: 600 17px/24px var(--sans); }
+	.mx-page > header > .x { width: 44px; height: 44px; font-size: 22px; text-align: center; }
+	html[data-mode="ade"] .mx-page > :is(.mx-list, .mx-read) { position: relative; flex: 1 1 0; min-height: 0; padding: 4px 16px 24px; overflow-y: auto; overscroll-behavior: contain; }
+	.mx-page[data-open] > .mx-list, .mx-page:not([data-open]) > .mx-read { display: none; }
+	.mx-head { padding: 8px 0; background: none; }
+	.mx-head > .mx-status { display: none; }
+	.mx-machine:only-of-type .mx-head > .mx-status { display: flex; } /* no tiles say it then */
+	.mx-cols { grid-template-columns: minmax(0, 1fr); }
+	html[data-mode="ade"] .mx-page .mx-col h4 { padding-inline: 0; }
+	html[data-mode="ade"] .mx-page .mx-col h5 { padding-inline: 0; }
+	.mx-page .mx-row { position: relative; width: calc(100% + 16px); margin-inline: -8px; padding: 9px 8px; min-height: 52px; }
+	.mx-side { position: absolute; }
+	.mx-more { display: inline; }
+	.mx-event { padding-inline: 0; font-size: 14px; }
+	.mx-note { padding-inline: 0; }
+	.mx-page .mx-btn { min-height: 44px; font-size: 15px; }
+	.mx-page .mx-up { min-height: 44px; border: 0; color: var(--dim); }
+	.mx-none { display: block; padding: 12px 0 24px; }
+	.mx-circle { margin-bottom: 14px; }
+}
+}
+}
