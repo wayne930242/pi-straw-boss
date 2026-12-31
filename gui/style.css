@@ -931,7 +931,7 @@ summary::-webkit-details-marker { display: none; }
 .ask-opt b::before { content: counter(opt) ". "; color: var(--dim); } .ask-opt b[data-n]::before { content: attr(data-n) ". "; }
 .ask-opt small { color: var(--dim); font-size: 12px; }
 .ask-acts { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; } .ask-acts > :last-child { margin-left: auto; }
-.ask-term { color: var(--gold); font-size: 12px; }
+.ask-term { color: var(--gold); font-size: 12px; } .comms-in .ask-acts > .ask-term { flex: 1 1 14rem; min-width: 0; margin: 0; } /* a sentence, beside or over the buttons: never the look of one (the list's own Terminal button is `.ask-row > .ask-term`) */
 .ask button:disabled { opacity: 0.45; cursor: default; }
 .ask-note:empty { display: none; }
 .ask-note { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 12px; color: var(--dim); } .ask-note[data-tone="error"] { color: var(--err-soft); } .ask-note[data-tone="ok"] { color: var(--ok); }
@@ -1506,7 +1506,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .ask-subject { grid-area: subject; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .ask-who { grid-area: who; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--dim); } .ask-blocks:empty { display: none; } .ask-blocks { grid-area: blocks; justify-self: end; white-space: nowrap; font-size: 11px; color: var(--gold); }
 .ask-open > .age { grid-area: age; font: 11px/1.4 var(--mono); color: var(--dim); }
-.ask-term { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; } .ask-term[hidden] { display: none; }
+.ask-row > .ask-term { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; } .ask-row > .ask-term[hidden] { display: none; }
 .head-log { min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
 .head-log > summary { display: flex; align-items: center; gap: 4px 12px; box-sizing: border-box; min-height: 44px; padding: 6px 12px; font-size: 13px; cursor: pointer; list-style: none; }
 .head-log > summary::-webkit-details-marker { display: none; }
