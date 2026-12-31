@@ -54,10 +54,10 @@ test("only the main whose own command is queued trades stale reminders for 50-mi
 	assert.deepEqual(w.told.filter(e => e.key === main.session).map(e => [e.main, e.mainOnly, e.mainText]), [[main.session, true, "api still queued for a heavy slot, 1st, 50 min; no action needed"], [main.session, true, "api still queued for a heavy slot, 1st, 100 min; no action needed"]]);
 	held.release(); const mine = ticket.try().held!;
 	await watch.tick(); mine.release();
-	await watch.tick(); w.clock.advance(30 * MIN); await watch.tick();
+	await watch.tick(); w.clock.advance(15 * MIN); await watch.tick();
 	assert.equal(w.told.filter(e => e.key === main.session).length, 2);
 	w.clock.advance(MIN); await watch.tick();
-	assert.match(w.told.filter(e => e.key === main.session).at(-1)!.text, /capacity stale .*31 min/);
+	assert.match(w.told.filter(e => e.key === main.session).at(-1)!.text, /capacity stale .*16 min/);
 });
 
 for (const gap of ["stale heartbeat", "absent main", "absent on release", "busy pane", "different ticket"] as const) test(`heavy queue: ${gap}`, async (t) => {
@@ -85,8 +85,8 @@ for (const gap of ["stale heartbeat", "absent main", "absent on release", "busy 
 	await tick(4, gap === "absent main"); watch = make();
 	if (gap !== "stale heartbeat") w.mains.unshift(main);
 	if (gap === "absent on release") {
-		await tick(30, false); assert.equal(w.told.filter(e => e.kind === "stale").length, 0, "release observed even without the main");
-		await tick(1, false); assert.match(w.told.at(-1)!.text, /time since it left its queue: 31 min/); return;
+		await tick(15, false); assert.equal(w.told.filter(e => e.kind === "stale").length, 0, "release observed even without the main");
+		await tick(1, false); assert.match(w.told.at(-1)!.text, /time since it left its queue: 16 min/); return;
 	}
 	await tick(1); assert.equal(warms(), 1, "same ticket keeps its delivered wake across a gap and restart");
 	await tick(45); assert.equal(warms(), 2);
@@ -164,19 +164,19 @@ test("stale: never for a main whose Herdr pane is working (boss 2026-11-26 「he
 	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["stale", "s-a"]]);
 });
 
-// Since the snoozable reminder (docs/specs/2026-11-28-stale-snooze.md) a stale episode comes back to the main alone each interval (30 minutes here); before, it was told once.
-test("stale on an unattended device: a main with open todos unmoved 30 minutes is told, then the main alone each 30 minutes; a paused one never", async () => {
+// A stale episode (docs/specs/2026-11-28-stale-snooze.md) begins with a wake of the main alone after 15 minutes, and comes back each interval (30 minutes here), the first time to all.
+test("stale on an unattended device: a main with open todos unmoved 15 minutes is woken, all hear 30 minutes later, then the main alone each 30 minutes; a paused one never", async () => {
 	const { w, make } = world({ unattended: true });
 	const t0 = w.clock.now();
 	w.mains[0] = { ...w.mains[0]!, workers: [], fileMtime: t0, entryUpdated: t0 }; // nothing running: a main commanding work is never stale
 	w.cap("s-a", { open: 2 });
 	const watch = make();
-	await run(watch, w.clock, 31);
+	await run(watch, w.clock, 16);
 	assert.equal(w.told.length, 0);
 	await run(watch, w.clock, 2);
 	assert.deepEqual(w.told.map((e) => [e.kind, e.key]), [["stale", "s-a"]]);
 	await run(watch, w.clock, 61);
-	assert.deepEqual(w.told.map((e) => [e.kind, e.mainOnly ?? false]), [["stale", false], ["stale", true], ["stale", true]], "again at 30 and 60 minutes, to the main alone");
+	assert.deepEqual(w.told.map((e) => [e.kind, e.mainOnly ?? false]), [["stale", true], ["stale", false], ["stale", true]], "again 30 and 60 minutes later, the second time to all");
 	await make().tick();
 	assert.equal(w.told.length, 3, "a restart does not repeat the same stale episode");
 	w.mains[0]!.background = true;

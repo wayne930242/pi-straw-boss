@@ -86,9 +86,10 @@ test("a hold the box's boss ended here ends as `ended here`; a stale main of a h
 	const watch = make();
 	await run(watch, w.clock, 1);
 	const stale = w.told.find((e) => e.kind === "stale")!;
-	assert.equal(stale.held, true);
+	assert.deepEqual([stale.held, stale.mainOnly], [true, true]);
+	const { mainOnly: _alone, ...toAll } = stale; // as it goes an interval later
 	const sent: Record<string, string> = {};
-	await tellCap(stale, { run: (async () => "") as never, towers: () => undefined, tellSession: async (session, text) => ((sent[session] = text), "delivered") }, 0);
+	await tellCap(toAll, { run: (async () => "") as never, towers: () => undefined, tellSession: async (session, text) => ((sent[session] = text), "delivered") }, 0);
 	assert.match(sent["s-a"]!, /this device is held: finish the item in hand or report it blocked; start no new work/);
 	assert.match(sent["s-st"]!, /this device is held: do not dispatch new work here$/);
 	addIgnored(w.dir, w.clock.now(), { device: MAC, since });

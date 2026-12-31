@@ -153,10 +153,10 @@ test("an hourly loop that reads does not renew the reminder's clock; a main whos
 	delete a.worked;
 	Object.assign(a, { movedUnknown: true, background: true });
 	w.cap("s-a", todo);
-	await pass(make(), 20, () => { a.fileMtime = w.clock.now(); });
+	await pass(make(), 10, () => { a.fileMtime = w.clock.now(); });
 	assert.deepEqual(w.told, []);
 	await pass(make(), 12, () => { a.fileMtime = w.clock.now(); }); // the server started again
-	assert.deepEqual(w.of("s-a").map((e) => (e.at - at) / MIN), [32]);
+	assert.deepEqual(w.of("s-a").map((e) => (e.at - at) / MIN), [17]);
 	const none = box();
 	for (const k of ["worked", "fileMtime"] as const) delete none.a[k]; // its pane names no session file, and it has no board entry
 	none.w.cap("s-a", todo);
@@ -264,17 +264,19 @@ test("what one look finds goes to the delegate's standing main as one message, o
 	const { w, make, pass, link } = box(), watch = make(), at = w.clock.now();
 	w.mains.push(w.main("s-b", { name: "web", workspace: "w2" }));
 	w.cap("s-a", todo); w.cap("s-b", [{ id: 1, subject: "Fix the filter" }]);
-	await pass(watch, 31);
+	await pass(watch, 45);
+	assert.deepEqual([w.of("s-a").length, link.sent.length], [1, 0], "its own wake first, and nobody else's");
+	await pass(watch, 1);
 	assert.equal(link.sent.length, 1);
 	const [m] = link.sent;
-	assert.deepEqual([(m!.at - at) / MIN, m!.what, m!.workspaces], [31, "2 mains of this unattended device: 2 stale", ["w1", "w2"]]);
+	assert.deepEqual([(m!.at - at) / MIN, m!.what, m!.workspaces], [46, "2 mains of this unattended device: 2 stale", ["w1", "w2"]]);
 	assert.match(m!.text, /- capacity stale · main "api" · 1 open todo unanswered: #7 "Write the notes"/);
 	assert.match(m!.text, /- capacity stale · main "web" · 1 open todo unanswered: #1 "Fix the filter"/);
 	await pass(watch, 60);
 	assert.equal(link.sent.length, 1, "the repeats are the main's own");
-	assert.equal(w.of("s-a").length, 3, "one each interval, as today");
+	assert.equal(w.of("s-a").length, 4, "one each interval, as today");
 	w.mains[0]!.worked = w.clock.now();
-	await pass(watch, 31);
+	await pass(watch, 46);
 	assert.equal(link.sent.length, 2, "it moved and rests again: a new episode");
 });
 
@@ -299,7 +301,7 @@ test("no delegate or an offline one: kept over a restart and sent when it answer
 	assert.equal(kept().length, 1);
 	a.worked = w.clock.now();
 	w.cap("s-a", [{ id: 8, subject: "The next one" }]);
-	await pass(watch, 31);
+	await pass(watch, 46);
 	assert.deepEqual(kept().map((p) => p.text.includes("#8")), [true]);
 	link.up = true;
 	await pass(make(), 60);
@@ -309,7 +311,7 @@ test("no delegate or an offline one: kept over a restart and sent when it answer
 	w.cap("s-a", []);
 	const off = make();
 	w.cap("s-a", [{ id: 9, subject: "Never read" }]);
-	await pass(off, 31);
+	await pass(off, 46);
 	assert.equal(kept().length, 1);
 	a.workers = ["builder"]; // it works again: nothing new is found
 	w.clock.advance(7 * day);
@@ -323,7 +325,7 @@ test("the message says how long ago each was found, and a main under for 30 minu
 	w.cap("s-a", todo);
 	link.up = "offline";
 	const watch = make();
-	await pass(watch, 42);
+	await pass(watch, 58);
 	link.up = true;
 	await pass(watch, 1);
 	assert.match(link.sent[0]!.text, /#7 "Write the notes".*\(found 1[0-9] min ago\)/);

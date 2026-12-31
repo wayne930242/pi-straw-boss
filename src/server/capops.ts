@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { availableParallelism, homedir, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
-import { armedLoop } from "../armedloop.ts";
+import { armedLoop, wakesItself } from "../armedloop.ts";
 export { armedLoop };
 import { lineEntries } from "../boardline.ts";
 import { capDir, type MainFacts, readBudget, readCaps, readStale } from "../capacity.ts";
@@ -40,7 +40,7 @@ export { workerPointsOf } from "./workerwire.ts";
 
 /** `runs`: only on an unattended device, the runs a main's host record holds open, by its capacity file (`living`).
  * The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
-export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined, runs?: (session: string) => readonly string[] | undefined): MainFacts[] {
+export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => boolean | "dead", selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined, runs?: (session: string) => readonly string[] | undefined): MainFacts[] {
 	const kids = subagentsOfAll(ps, now, Infinity), entries = new Map(lineEntries(boardDir, now).map((e) => [e.session, e.updated]));
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
 		const pane = ps.find((p) => p.pane_id === m.s.herdrLocation?.paneId), all = m.role === "main" ? kids(pane).filter((r) => !r.ended) : [], { live: subs, dead } = runs ? living(all, ps, runs(m.s.id), now, mtime) : { live: all, dead: [] }, mark = sessionMark(m.s, pane), file = pane?.agent_session?.value;
@@ -49,7 +49,7 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 		const manual = m.role === "main" && (m.duty ?? "coordinator") === "coordinator" && !opener;
 		return {
 			...(manual && { manual: { pid: m.s.pid } }), ...(opener?.startsWith("link:") && { openedFor: opener.replace(/^(link:)+/, "") }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
-			...(m.role === "main" && background?.(m.s.id, pane?.pane_id) ? { background: true } : {}), ...(dead.length ? { dead: dead.flatMap((r) => (r.id !== undefined ? [{ id: r.id, name: r.text }] : [])) } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
+			...(m.role === "main" ? ((b) => (b === "dead" ? { deadMonitors: true as const } : b ? { background: true } : {}))(background?.(m.s.id, pane?.pane_id)) : {}), ...(dead.length ? { dead: dead.flatMap((r) => (r.id !== undefined ? [{ id: r.id, name: r.text }] : [])) } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
 	});
 }
@@ -159,12 +159,12 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
 		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
 		mains: async () => {
-			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now();
+			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now(), files = new Map(readCaps(capDir(boardDir), now, true).map((c) => [c.session, c]));
 			cwds.clear();
 			for (const x of sessions) cwds.set(x.id, panes.find((p) => p.pane_id === x.herdrLocation?.paneId)?.cwd ?? "");
 			known = sessions.map((x) => ({ id: x.id, name: nameOf(x), cwd: cwds.get(x.id) || x.cwd || "" }));
 			const facts = mainFacts(sessions, panes, boardDir, now, (file) => { try { return statSync(file).mtimeMs; } catch { return undefined; } },
-				(id, pane) => (pane !== undefined && monitors.has(pane)) || armedLoop(join(homedir(), ".pi", "loops"), id, now), o.workerPoints?.(), o.watches, worked, o.unattended() ? ((open) => (id: string) => open.get(id))(new Map(readCaps(capDir(boardDir), now, true).map((c) => [c.session, c.runs]))) : undefined);
+				(id, pane) => wakesItself(join(homedir(), ".pi", "loops"), id, now, (pane !== undefined && monitors.has(pane)) || files.get(id)?.background?.kind === "monitor"), o.workerPoints?.(), o.watches, worked, o.unattended() ? (id) => files.get(id)?.runs : undefined);
 			// The same pane facts as the ally board, kept in memory only. Never substitute a session id for a missing name.
 			const mains = new Set(panes.filter(p => p.tokens?.sb_role === "main").map(p => p.pane_id));
 			o.activity?.(facts, new Map(sessions.flatMap(x => mains.has(x.herdrLocation?.paneId ?? "") && cwds.get(x.id) ? [[x.id, { cwd: cwds.get(x.id)!, name: x.name ?? "" }] as const] : [])));

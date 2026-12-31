@@ -23,8 +23,8 @@ import { boxWorld, HOUR, MIN, NO_PID } from "./box-world.ts";
 
 // A session that waits in a queue is not idle (boss 2026-12-25, docs/specs/2026-11-28-stale-snooze.md "A session in a queue is not idle"): its own place, or a child's, in a resource line, at the heavy slots or among the held launches.
 
-/** On an attended device a main is stale 2 hours after its board line, on an unattended one 30 minutes after its last move. */
-const DEVICES = [{ unattended: false, stale: 121 }, { unattended: true, stale: 31 }];
+/** An idle main with ready work is woken 15 minutes after its last move, or after it left its queue (seen at the next look). */
+const DEVICES = [{ unattended: false, stale: 16 }, { unattended: true, stale: 16 }];
 const nameOf = (d: { unattended: boolean }) => (d.unattended ? "unattended" : "attended");
 function idleMain(d: { unattended: boolean }) {
 	const b = boxWorld({ unattended: d.unattended }), a = b.w.mains[0]!;
@@ -137,16 +137,16 @@ test("a place at the heavy slots, waiting or running, and a held launch hold lik
 /** One idle main of a workspace, with a child that is idle too. */
 const netOf = (): Net => ({ bases: [{ id: "w1", label: "work", mark: "idle", tower: null, outposts: [], outside: [], tabs: [{ id: "t", label: "api", units: [{ id: "s-a", key: "s-a", name: "api", role: "main", control: true, mark: "idle", subs: [{ id: "kid-1", key: "kid-1", name: "tests", role: "subagent", control: true, mark: "idle", subs: [] }] }] as Unit[] }] }] }) as unknown as Net;
 
-for (const who of ["s-a", "kid-1"]) test(`the net, the board, auto mode's idle list and boss_watch show a main as commanding while ${who === "s-a" ? "it" : "its child"} waits`, async () => {
+for (const who of ["s-a", "kid-1"]) test(`the net, the board, auto mode's watch and boss_watch show a main as commanding while ${who === "s-a" ? "it" : "its child"} waits`, async () => {
 	const { w } = idleMain({ unattended: false }), line = w.line(), read = async () => { const net = netOf(); await withPending(net, () => undefined, undefined, boardSeam({ dir: join(dirname(w.dir), "board"), now: w.clock.now }).waits()); return net; };
 	const idle = await read(), other = line.join("s-other");
-	const listed = (net: Net) => { const rows = boardRows([{ session: "s-a", updated: w.clock.now() - 3 * HOUR, now: "tests", items: [{ text: "run", done: false }], src: "set" }] as never, mainsOfNet(net), w.clock.now()); return { rows, idle: factsOf({ ...net, board: rows }, { now: w.clock.now(), since: 0, notes: [], stalls: [], idleBefore: new Set() } as never).workspaces[0]!.idle.length }; };
-	assert.deepEqual([listed(idle).idle, listed(idle).rows[0]!.stale], [1, true], "with no place it is idle, as before");
+	const listed = (net: Net) => { const rows = boardRows([{ session: "s-a", updated: w.clock.now() - 3 * HOUR, now: "tests", items: [{ text: "run", done: false }], src: "set" }] as never, mainsOfNet(net), w.clock.now()); return { rows, rests: factsOf({ ...net, board: rows.map((r) => ({ ...r, items: [] })) }, { now: w.clock.now(), since: 0, notes: [], stalls: [] }).workspaces[0]!.finished }; };
+	assert.deepEqual([listed(idle).rests, listed(idle).rows[0]!.stale], [true, true], "with no place it is idle, as before");
 	line.join(who);
 	w.clock.advance(6_000); // the board's reading of the queues is kept for 5 seconds
-	const net = await read(), unit = net.bases[0]!.tabs[0]!.units[0]!, { rows, idle: count } = listed(net);
+	const net = await read(), unit = net.bases[0]!.tabs[0]!.units[0]!, { rows, rests } = listed(net);
 	assert.equal(unit.mark, "commanding");
-	assert.deepEqual([count, rows[0]!.stale], [0, undefined]);
+	assert.deepEqual([rests, rows[0]!.stale], [false, undefined]);
 	if (who === "s-a") assert.match(boardText(rows, w.clock.now()), /1st in line box2/);
 	// boss_watch tells `idle` for a mark, so it tells none now.
 	const idleAfter = async (shown: Net) => { const at = { now: w.clock.now() }, r = createWatchRead({ net: { onRead: () => () => {}, last: () => shown, lookup: () => undefined, read: async () => shown }, now: () => at.now, timer: (_ms, fn) => { const t = setImmediate(fn); return () => clearImmediate(t); } }); try { const first = await r.read({ key: "s-a", idleMs: MIN }); at.now += 5 * MIN; return (await r.read({ key: "s-a", idleMs: MIN, since: String(first.since) })).state; } finally { r.stop(); } };

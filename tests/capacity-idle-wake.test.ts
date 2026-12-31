@@ -77,7 +77,7 @@ test("restarting while red keeps the gate closed before and after sampling; a re
 	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
 	assert.equal((await w.sample(1))?.pressure, "amber");
 	await w.sample(1);
-	assert.deepEqual(w.messages.map(([s]) => s), ["one"]);
+	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "stale"], ["one", "recovered"]], "it rested with ready work since the start; the drop itself wakes once");
 });
 
 test("a restart during rising load retains the hot sample count and when the red readings began", async t => {
@@ -97,7 +97,7 @@ for (const reset of ["expired", "corrupt", "missing"] as const) test(`sampler ch
 	w.logs.length = 0; w.restart();
 	assert.equal((await w.sample(40))?.pressure, "green");
 	assert.equal((await w.sample(40))?.pressure, "amber");
-	assert.deepEqual(w.messages, []);
+	assert.deepEqual(w.messages.filter(([, text]) => text.startsWith("capacity recovered")), []);
 	assert.equal(w.logs.filter(e => e === "load-state-reset").length, 1);
 });
 
@@ -138,16 +138,17 @@ test("a drop respects main and per-todo snoozes; a failed delivery retries only 
 
 test("a stale reminder delivered to the main on the drop already wakes it", async t => {
 	const w = world(t);
-	w.main("one", { entryUpdated: w.clock.now() - 119 * MIN });
+	w.main("one", { entryUpdated: w.clock.now() - 14 * MIN });
 	await w.tick("red"); await w.tick("green"); await w.tick("green");
 	assert.equal(w.messages.length, 1);
 	assert.match(w.messages[0]![1], /^capacity stale .*dispatch your ready work/);
 });
 
-test("the attended stale notice names the board-line clock, not the time since the main last worked", async t => {
+test("the attended stale notice counts from the main's last turn, not from its board line", async t => {
 	const w = world(t), at = w.clock.now();
 	w.main("active-until-recently", { entryUpdated: at - 3564 * MIN, worked: at - MIN });
+	for (let i = 0; i < 14; i++) await w.tick("amber");
+	assert.deepEqual(w.messages, []);
 	await w.tick("amber");
-	assert.match(w.messages[0]![1], /work board line unchanged for 3565 min/);
-	assert.doesNotMatch(w.messages[0]![1], /no move for 3565 min/);
+	assert.match(w.messages[0]![1], /no recorded session or board activity for 16 min/);
 });
