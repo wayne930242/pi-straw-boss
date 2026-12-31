@@ -19,7 +19,7 @@ export interface BlockHost {
 	doc?: string;
 	/** What the page's lock for these blocks is keyed by (blocklock.ts): a chat message's session and entry, a document's capability and the hash of its text. Without it nothing is kept across drawings. */
 	scope?: string[];
-	/** The URL the page may load for a review item's `image`, or none: only the host's own route (a document's capability), never what the author wrote. */
+	/** The URL the page may load for a review item's `image` or a picture in the text, or none: only the host's own route (a document's capability), never what the author wrote. */
 	image?(ref: string): string | undefined;
 	/** Resolves once the server's record of answered blocks has been put into the page's locks (false: it could not be read). A host without one has nothing to read. */
 	ready?(): Promise<boolean>;
@@ -162,5 +162,5 @@ const invalid = (seg: InvalidSegment) => h("pre", { class: "pbs-invalid", title:
 
 /** Replaces the children of `into` with `text` drawn: prose, blocks, and the source of what is not a block. `known` is false when the server's record of answered blocks could not be read: the blocks are open, with a note that says so. */
 export function drawBlocks(into: HTMLElement, text: string, host: BlockHost, known = true) {
-	into.replaceChildren(...parse(text).map((seg) => (seg.type === "markdown" ? mount(markdown(seg.text)) : seg.type === "invalid" ? invalid(seg) : block(seg, host, known))));
+	into.replaceChildren(...parse(text).map((seg) => (seg.type === "markdown" ? mount(markdown(seg.text), host.image) : seg.type === "invalid" ? invalid(seg) : block(seg, host, known))));
 }

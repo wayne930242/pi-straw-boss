@@ -42,19 +42,21 @@ export function keypad({ name, state, post, stream, blip, taken, enterConfirms, 
 		return b;
 	};
 	const row = (...kids: Node[]) => h("div", { class: "pad-row" }, ...kids), group = (...kids: Node[]) => h("div", { class: "pad", role: "group", "aria-label": m.keys_for({ name }) }, ...kids, note);
-	/** The phone's layout: the keyboard's own button and 符合寬度 come to their slots from the tile's bar (mirror.ts). */
+	/** The phone's layout: the keyboard's own button and 符合寬度 come to their slots from the tile's bar (mirror.ts). Ctrl+C, which no on-screen keyboard has, stops what runs in a plain terminal. */
 	const phoned = () => {
 		const [first, second, third] = ROWS.map((keys) => [...keys]) as [typeof ROWS[number], typeof ROWS[number], typeof ROWS[number]];
 		const named = ([key, label, said]: (typeof ROWS)[number][number]): [string, string, () => string] => (key === "esc" ? [key, m.ade_key_leave(), m.ade_key_leave] : key === "enter" ? [key, m.ade_key_ok(), m.ade_key_ok] : key === "tab" ? [key, "Tab", said] : [key, label, said]);
 		const slot = (cls: string) => h("span", { class: cls }), [shiftTab, ...arrows] = second;
-		const more = h("details", { class: "pad-more" }, h("summary", null, m.ade_more_keys()), row(...[shiftTab!, ...third].map(button), slot("pad-fit")), row(...DIGITS.map((d) => button([d, d, () => d]))));
+		const more = h("details", { class: "pad-more" }, h("summary", null, m.ade_more_keys()), row(...[shiftTab!, ["ctrl+c", "Ctrl+C", m.key_interrupt] as typeof shiftTab, ...third].map((k) => button(k!))), row(...DIGITS.map((d) => button([d, d, () => d])), slot("pad-fit")));
 		return group(row(...first.map((k) => button(named(k)))), row(slot("pad-kb"), ...arrows.map(button)), more);
 	};
 	const el = slim() ? phoned() : group(...ROWS.map((keys) => row(...keys.map(button))), h("details", { class: "pad-digits" }, h("summary", null, "1–9"), row(...DIGITS.map((d) => button([d, d, () => d])))));
 	const say = (text: string, tone = "") => ((note.dataset.tone = tone), note.replaceChildren(text));
 	/** The server's confirm, inline: its reason (in the page's words by its token), then the same key again with the token it named, or nothing. */
-	const ask = (key: string, reason: string, token: string) =>
-		confirmBar(note, confirmReason(token, reason), key === "enter" ? m.send_enter() : key === "esc" ? m.send_escape() : m.send_key({ key: spoken(key) }), () => writer.confirm(key, token), () => say(""), { enter: enterConfirms?.() });
+	const ask = (key: string, reason: string, token: string) => {
+		const from = document.activeElement as HTMLElement | null, back = () => from?.classList?.contains("term-sink") && from.focus({ preventScroll: true }); // the terminal he typed in has the keyboard again
+		confirmBar(note, confirmReason(token, reason), key === "enter" ? m.send_enter() : key === "esc" ? m.send_escape() : m.send_key({ key: spoken(key) }), () => (writer.confirm(key, token), back()), () => (say(""), back()), { enter: enterConfirms?.() });
+	};
 	/** A Ctrl or Alt chord as the server names it, or undefined for one that stays the browser's. */
 	const chord = (e: KeyboardEvent) => {
 		if (e.ctrlKey === e.altKey || e.shiftKey) return undefined; // both, or with Shift: the browser's or the system's

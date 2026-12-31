@@ -18,7 +18,8 @@ import { deliver, failure, type PressDeps, type PressDoor, raiserOf } from "./wa
 export interface Settled { command?: true; by: string; name: string; quote: string; where: string; at: string }
 export const SETTLE = { quote: 300, where: 80 } as const;
 
-function line(what: string, value: unknown, max: number): string {
+/** One line of a settle, cleaned: his words or where he said them. Throws what is wrong with it. */
+export function saidLine(what: "quote" | "where", value: unknown, max: number): string {
 	const text = typeof value === "string" ? clean(value, 1_000_000) : "";
 	if (!text) throw new Error(`${what} is missing: ${what === "quote" ? "give the boss's own words" : "say where he said it (a form, this pane, a message of which main)"}`);
 	if (Array.from(text).length > max) throw new Error(`${what} is too long: at most ${max} characters`);
@@ -43,7 +44,7 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 	if (e.state !== "open" && e.state !== "answered") throw new Refused(`${e.id} is ${e.state} already`);
 	const told = e.restated ?? e.at;
 	if (away.on && !(Date.parse(told) <= Date.parse(away.since ?? ""))) throw new Refused(`${e.id} was ${e.restated ? "restated" : "raised"} at ${hhmm(told)}, after he had left (auto mode is on${away.since ? ` since ${hhmm(away.since)}` : ""}), so he cannot have answered it. It stays on his list for his return`);
-	const at = iso(now), settled: Settled = { by: json.asker, name: command ? "command center" : from.name, quote: line("quote", json.quote, SETTLE.quote), where: line("where", json.where, SETTLE.where), at, ...(command && { command: true as const }) };
+	const at = iso(now), settled: Settled = { by: json.asker, name: command ? "command center" : from.name, quote: saidLine("quote", json.quote, SETTLE.quote), where: saidLine("where", json.where, SETTLE.where), at, ...(command && { command: true as const }) };
 	if (command) {
 		if (typeof json.quote !== "string" || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(json.quote)) throw new Refused("Quote the boss's verbatim input");
 		settled.quote = json.quote;
@@ -58,15 +59,20 @@ export function settleWait(m: Memory, now: number, json: Record<string, unknown>
 /** Every card that stands ended this way, of each tower and the head, for the return list (nightlist.ts). A memory that does not read has none. */
 export const settledCards = (slot: Slot): SettledRow[] => [...towerKeys(slot), HEAD_KEY].flatMap((workspace) => loadMemory(slot, workspace).memory.entries.flatMap(({ id, settled: s, state, card }) => (s && state === "resolved" ? [{ workspace, id, at: s.at, by: s.name, card: card?.do ?? "", quote: s.quote, where: s.where }] : [])));
 
-/** A foreign card is settled only against the current holder's witnessed terminal submission. The request itself cannot supply the witness. */
+/** Whether these are words the boss typed in the command center's pane in its current turn, by the seat's own record: all he wrote, or a part of it. The request itself cannot supply the witness. */
+export function witnessed(stateDir: string, asker: unknown, quote: unknown): "whole" | "part" | undefined {
+	const record = commandRecord(stateDir), who = record.read();
+	if (!who.holder || who.holder !== asker || record.owner() !== who.holder || typeof quote !== "string") return undefined;
+	const mark = who.turn?.split(" ").find((x) => x.split(PART)[0] === fingerprint(quote));
+	return mark ? (mark.endsWith(PART) ? "part" : "whole") : undefined;
+}
+/** A foreign card is settled only against the current holder's witnessed terminal submission. */
 export async function commandSettle(d: SettleDeps & Pick<PressDeps, "send" | "live">, workspace: string, json: Record<string, unknown>, via: PressDoor) {
-	const record = commandRecord(d.slot.stateDir);
-	const who = record.read();
-	let mark: string | undefined;
-	if (via !== "ask" || !who.holder || who.holder !== json.asker || record.owner() !== who.holder || typeof json.quote !== "string" || !(mark = who.turn?.split(" ").find(x => x.split(PART)[0] === fingerprint(json.quote as string)))) return failure(new Refused("Only the command center can quote the boss's verbatim words typed in its current turn"));
+	const words = via === "ask" ? witnessed(d.slot.stateDir, json.asker, json.quote) : undefined;
+	if (!words) return failure(new Refused("Only the command center can quote the boss's verbatim words typed in its current turn"));
 	let e: Entry;
 	try {
-		e = updateMemory(d.slot, workspace, d.now(), m => settleWait(m, d.now(), json, id => raiserOf(d, id), d.away?.(), mark!.endsWith(PART) ? "part" : "whole"), undefined, "elsewhere").value;
+		e = updateMemory(d.slot, workspace, d.now(), m => settleWait(m, d.now(), json, id => raiserOf(d, id), d.away?.(), words), undefined, "elsewhere").value;
 	} catch (error) { return failure(error); }
 	const s = e.settled!, from = e.card!.from!, to = raiserOf(d, from.id)!;
 	const text = `The boss's words through the command center at ${s.at} (${s.where}) for ${e.id} (${e.card!.do}): ${JSON.stringify(s.quote)}. His decision applies only within those words. No new permission.`;

@@ -1,3 +1,4 @@
+import { h } from "./dom.ts";
 import { m as msg } from "./sentences.ts";
 
 // A small markdown renderer of its own (D8): text in, a tree of plain nodes out, then DOM nodes built from the tree. Nothing is ever
@@ -8,8 +9,8 @@ export type N = string | { tag: string; kids: N[]; attrs?: Record<string, string
 const el = (tag: string, kids: N[], attrs?: Record<string, string>): N => ({ tag, kids, attrs });
 const SAFE = /^(?:https?:\/\/|mailto:)[^\s\u0000-\u001f]+$/i;
 const link = (href: string, kids: N[]): N => el("a", kids, { href, rel: "noopener noreferrer", target: "_blank" });
-// Every span is bounded, so text with many unmatched markers stays linear.
-const INLINE = /(`+)([^`]|[^`][^]{0,1000}?[^`])\1(?!`)|\*\*([^*][^]{0,1000}?)\*\*|~~([^~][^]{0,1000}?)~~|\*([^\s*][^*]{0,500}?)\*|(?<![\w])_([^\s_][^_]{0,500}?)_(?![\w])|\[([^\]]{1,500})\]\(([^)\s]{1,2000})(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>)\]]+)/g;
+// Every span is bounded, so text with many unmatched markers stays linear. The last one is a picture named by a path: its source as written, until a host that has the file draws it (`mount`). A message has none; a document has those beside it (doc.ts).
+const INLINE = /(`+)([^`]|[^`][^]{0,1000}?[^`])\1(?!`)|\*\*([^*][^]{0,1000}?)\*\*|~~([^~][^]{0,1000}?)~~|\*([^\s*][^*]{0,500}?)\*|(?<![\w])_([^\s_][^_]{0,500}?)_(?![\w])|\[([^\]]{1,500})\]\(([^)\s]{1,2000})(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>)\]]+)|!\[([^\]]{0,500})\]\((?!https?:|mailto:)([^)\s]{1,2000})(?:\s+"[^"]*")?\)/g;
 
 export function inline(src: string): N[] {
 	const out: N[] = [];
@@ -22,7 +23,7 @@ export function inline(src: string): N[] {
 		else if (m[4] !== undefined) out.push(el("del", inline(m[4])));
 		else if (m[5] !== undefined || m[6] !== undefined) out.push(el("em", inline((m[5] ?? m[6])!)));
 		else if (m[7] !== undefined) out.push(SAFE.test(m[8]!) ? link(m[8]!, inline(m[7])) : m[0]);
-		else out.push(link(m[9]!, [m[9]!]));
+		else out.push(m[9] !== undefined ? link(m[9], [m[9]]) : el("img", [m[0]], { alt: m[10]!, src: m[11]! }));
 	}
 	if (at < src.length) out.push(src.slice(at));
 	return out;
@@ -96,10 +97,14 @@ export function parse(md: string, depth = 0, lines = md.replace(/\r\n?/g, "\n").
 	return out;
 }
 
-/** The tree as DOM nodes. */
-export function mount(nodes: N[]): DocumentFragment {
+/** The tree as DOM nodes. `image`: the URL the page may load for a picture's path; without one it stays the text that names it. */
+export function mount(nodes: N[], image?: (ref: string) => string | undefined): DocumentFragment {
 	const put = (n: N): Node => {
 		if (typeof n === "string") return document.createTextNode(n);
+		if (n.tag === "img") {
+			const src = image?.(n.attrs!.src!);
+			return src === undefined ? document.createTextNode(n.kids.join("")) : h("span", { class: "md-pic" }, h("img", { alt: n.attrs!.alt!, src, loading: "lazy", role: "button", tabindex: "0", "aria-label": `${msg.image_viewer()}: ${n.attrs!.alt!}` })); // a wide one scrolls in its box; doc.ts opens it large
+		}
 		const node = document.createElement(n.tag);
 		for (const [k, v] of Object.entries(n.attrs ?? {})) node.setAttribute(k, v);
 		node.append(...n.kids.map(put));

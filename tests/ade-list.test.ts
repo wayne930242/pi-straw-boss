@@ -56,6 +56,21 @@ test("the rows: what needs him on top, then projects in the net's order; every a
 	]);
 });
 
+test("in a project his agents come first, then the integrator, the releaser and the trains, each with its subagents; one that needs him stands above all the same", () => {
+	const net = known({ bases: [base("harbor", [
+		unit("train 1231we", "working", { role: "train" }), unit("ship", "idle", { duty: "releaser", subs: [unit("probe", "working", { role: "subagent" })] }), unit("billing", "idle", { duty: "coordinator" }),
+		unit("integ", "idle", { duty: "integrator" }), unit("train 1231gu", "working", { role: "train" }), unit("watch", "idle", { duty: "standing" }), unit("search"),
+	])], plain: plains("harbor", 1) });
+	const names = (o = {}) => listed(net, o).rows.map((l) => l.name);
+	assert.deepEqual(names(), ["HARBOR", "billing", "watch", "search", "integ", "ship", "train 1231we", "train 1231gu", "shell 0"]);
+	assert.deepEqual(names({ flips: new Set(["a:ship"]) }).slice(5, 7), ["ship", "probe"]);
+	assert.deepEqual(startAt(net, { at: 0 }), { view: "agent", agent: "billing" }, "ADE opens with one of his agents too");
+	const held = known({ bases: [base("harbor", [unit("integ", "waiting", { duty: "integrator" }), unit("billing", "working")])] });
+	assert.deepEqual(top(held), ["integ [need]"]);
+	const both = known({ bases: [base("harbor", [unit("integ", "waiting", { duty: "integrator" }), unit("billing", "waiting")])] });
+	assert.deepEqual([top(both), startAt(both, { at: 0 })], [["billing [need]", "integ [need]"], { view: "agent", agent: "billing" }], "both wait: it opens the one the list has first");
+});
+
 test("folding: a flipped agent shows its subagents, a flipped project only its name; one that needs him stands above, in no fold", () => {
 	const net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [unit("tests", "waiting", { role: "subagent" }), unit("review", "done", { role: "subagent", ended: true })] })])] });
 	const at = (...flips: string[]) => below(net, { flips: new Set(flips) });

@@ -85,10 +85,11 @@ class El {
 }
 let focused: El | undefined;
 const fine = { on: false };
+const resized: (() => void)[] = [];
 Object.assign(globalThis, {
 	document: { createElement: (tag: string) => new El(tag), addEventListener() {}, hidden: false, get activeElement() { return focused; } },
 	matchMedia: () => ({ matches: fine.on }),
-	ResizeObserver: class { observe() {} disconnect() {} },
+	ResizeObserver: class { constructor(run: () => void) { resized.push(run); } observe() {} disconnect() {} },
 	requestAnimationFrame: (run: () => void) => run(),
 	getSelection: () => ({ isCollapsed: true }),
 	innerHeight: 800,
@@ -137,6 +138,38 @@ test("the Keyboard button focuses the text box on a phone (no fine pointer), and
 	assert.equal(focused, sink);
 	off();
 	assert.equal(focused, undefined, "switching away from the terminal closes it");
+});
+
+test("a terminal that stood at its end stays there when the keyboard takes height from it; one scrolled up stays where it is", () => {
+	fine.on = false;
+	const { scroll } = world(), at = (o: object) => Object.assign(scroll, o), box = scroll as unknown as { scrollTop: number }, resize = resized.at(-1)!;
+	at({ scrollHeight: 900, clientHeight: 600, scrollTop: 300 });
+	resize(); // as first laid out
+	at({ clientHeight: 300 });
+	resize();
+	assert.equal(box.scrollTop, 900, "at the end: a browser stops it there");
+	at({ clientHeight: 600, scrollTop: 100 });
+	resize();
+	at({ clientHeight: 300 });
+	resize();
+	assert.equal(box.scrollTop, 100);
+});
+
+test("a confirm gives the keyboard back to the terminal he typed in, whichever button he presses", async () => {
+	for (const [cls, sends] of [["pad-yes", 2], ["pad-no", 1]] as const) {
+		fine.on = true;
+		const w = world("live", { ok: false, status: 409, body: { error: "confirm", confirm: "command", reason: "x" } });
+		w.scroll.fire("click");
+		assert.equal(focused, w.sink);
+		w.sink.fire("keydown", { key: "Enter", code: "Enter" });
+		await gap();
+		assert.notEqual(focused, w.sink, "the confirm has it");
+		w.find(cls).onclick!({ isTrusted: true });
+		assert.equal(focused, w.sink);
+		await gap();
+		assert.equal(w.sent.length, sends);
+		w.off();
+	}
 });
 
 test("a phone's click into the mirror does not claim the keyboard; a desktop's does, and its physical keys go to the pane", async () => {

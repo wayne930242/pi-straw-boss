@@ -18,7 +18,10 @@ export type AnswerBy = "terminal" | "gui" | "phone" | "owner";
 export type CloseWhy = "esc" | "abort" | "auto" | "owner" | "asker-ended" | "withdrawn" | "rule";
 export interface Asker { session: string; name: string; role?: string; workspace?: string; workspaceLabel?: string; tab?: string; tabLabel?: string; pane?: string; device?: string }
 export interface AskQuestion { question: string; options: string[] }
-export interface AskAnswer { by: AnswerBy; at: number; answerId: string; replies?: Reply[]; cancel?: true }
+/** His words said somewhere else, as a session wrote them down for him (needsettle.ts): it alone says that they are his. `command`: he typed them to the command center, for another main's card. */
+export interface Said { quote: string; where: string; session: string; name: string; command?: true }
+/** `by` `owner`: not given on the card. A need card then has `said`. */
+export interface AskAnswer { by: AnswerBy; at: number; answerId: string; replies?: Reply[]; cancel?: true; said?: Said }
 export interface AskRecord {
 	v: 1; id: string; n: number; kind: AskRecordKind; blocking: boolean; mirror?: string; asker: Asker; subject: string; questions?: AskQuestion[]; digest?: string; toolCallId?: string; item?: AskItem; since: number;
 	state: "open" | "answered" | "cancelled" | "closed"; answer?: AskAnswer; closed?: { at: number; why: CloseWhy };
@@ -46,7 +49,7 @@ export const ASK_KEEP_MS = 7 * 86_400_000, ENDED_MAX = 500;
 export const DECISION_KEEP_MS = 90 * 86_400_000, ACT_KEEP_MS = 14 * 86_400_000;
 /** A blocking Ask's asker is gone when two readings at least this far apart found no unit of its session. */
 export const GONE_MS = 60_000;
-const WHERE: Record<AnswerBy, string> = { terminal: "in the asker's terminal", gui: "on this computer's page", phone: "on the phone", owner: "where it was asked" };
+const WHERE: Record<AnswerBy, string> = { terminal: "in the asker's terminal", gui: "on this computer's page", phone: "on the phone", owner: "somewhere else, in words its asker wrote down" };
 const HEX = /^[0-9a-f]{32}$/;
 export { phrase as oneLine, SUBJECT_MAX } from "./phrase.ts";
 /** The questions as the dialog contract hashes them (owners.ts), so the store's digest is the relay's. */
@@ -115,6 +118,14 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 			const answer: AskAnswer = { by: a.by, at: now(), answerId: a.answerId, ...("answers" in checked ? { replies: checked.answers } : { cancel: true as const }) };
 			missed.delete(r.id);
 			return { status: 200, body: { outcome: "accepted", ask: save({ ...r, state: answer.cancel ? "cancelled" : "answered", answer, ...(a.batch ? { told: { status: "waiting" as const, batch: a.batch, at: answer.at } } : {}) }) } };
+		},
+		/** An open need card ends with words he said somewhere else (needsettle.ts judges whose). `batch`: its asker did not write them down itself and hears them in a message. */
+		settle(id: string, said: Said, reply: Reply, batch?: string): AskRecord | undefined {
+			const r = asks.get(id);
+			if (!r?.need || r.state !== "open") return undefined;
+			const at = now();
+			missed.delete(r.id);
+			return save({ ...r, state: "answered", answer: { by: "owner", at, answerId: randomBytes(16).toString("hex"), replies: [reply], said }, ...(batch ? { told: { status: "waiting" as const, batch, at } } : {}) });
 		},
 		/** What became of the message with his answer; the answer itself never changes. */
 		told(id: string, told: NonNullable<AskRecord["told"]>): void {

@@ -1,5 +1,5 @@
 import { DEQUEUE_KEY } from "./dequeuekey.ts";
-import type { Overlay } from "./lan/faces.ts";
+import { keysPass, type Overlay, screenOpen } from "./lan/faces.ts";
 import type { Found } from "./net.ts";
 import { type Editor, operateKeyRefusal, operateRawRefusal, operateRefusal } from "./probe.ts";
 import type { Taken } from "./runs.ts";
@@ -13,7 +13,7 @@ import type { Taken } from "./runs.ts";
 // (from when Herdr took the first) to a session that neither works nor waits runs pi's double-Escape action, so it needs a confirm; once
 // confirmed both Escapes go, as two writes 60 ms apart (one write of two ESC bytes reads as Ctrl+Alt+[ to a terminal without the kitty
 // protocol, and pi pairs Escapes only within 500 ms), or one if the confirm came within 450 ms of the first, which pi pairs with it.
-// Letters, `/`, Ctrl, and Alt are never a pad key. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
+// Letters, `/`, Ctrl, and Alt are never a pad key, but for Ctrl+C on ADE's pad on a phone. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
 // and rate: typed text (`{text, stream}`), one raw write of at most 64 printable characters, so no Enter, Escape, or escape sequence rides
 // along and Enter still comes alone and probed; a paste (`{paste, stream}`), up to 4,000 characters with line breaks and tabs but no other
 // control character, inside the bracketed-paste markers so pi takes it as one paste and a line break submits nothing; Delete; and Ctrl or
@@ -37,7 +37,7 @@ export const RATE = 8, RATE_MS = 1000, DOUBLE_MS = 1000, PAIR_MS = 450, MAX_TYPE
 /** C0 and C1 controls and DEL: what could end a line, start an escape sequence, or signal; typed text holds none, a paste only line breaks and tabs. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/, PASTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 export interface Reply { status: number; body: unknown }
-export interface KeyDeps { /** The marks of the `/boss gui lan` overlay (lan/faces.ts): a paired device sends Escape only to a marked pane. */ overlay?: Overlay; fresh(stream: string, key: string, pane: string): boolean; secret(file: string): Promise<boolean>; answerable(key: string): Promise<boolean>; linkRequest?(found: Found, session: string): Promise<boolean>; /** The editor class; with a `nonce` the bridge also tells the MAC of a command line under it (probe.ts). */ probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; /** The one-tap grants (runs.ts): the nonce to probe with, and what an answer id says of the prompt line's MAC. */ run?: { nonce(session: string, answerId: string): string | undefined; take(session: string, answerId: string, mac: string | undefined): Taken }; now?(): number }
+export interface KeyDeps { /** The marks of the screens only this computer answers (lan/faces.ts): a paired device sends Escape only to a marked pane, but the sheet of open questions takes its keys. */ overlay?: Overlay; fresh(stream: string, key: string, pane: string): boolean; secret(file: string): Promise<boolean>; answerable(key: string): Promise<boolean>; linkRequest?(found: Found, session: string): Promise<boolean>; /** The editor class; with a `nonce` the bridge also tells the MAC of a command line under it (probe.ts). */ probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; /** The one-tap grants (runs.ts): the nonce to probe with, and what an answer id says of the prompt line's MAC. */ run?: { nonce(session: string, answerId: string): string | undefined; take(session: string, answerId: string, mac: string | undefined): Taken }; now?(): number }
 /** `text`: typed characters, sent as they are, or a paste already inside its markers (key is then "text" or "paste"). */
 export interface Asked { key: string; stream?: string; confirmed?: unknown; text?: string; remote?: boolean; /** An operate session's key (docs/specs/2026-11-07-link-operate.md §7): Enter and Alt+Enter are probed for a shell line or a /boss command, and Ctrl+M is never sent. */ operate?: true; /** The answer id of a one-tap run (Enter only). */ run?: string }
 type Pane = { pane_id: string; agent_status?: string };
@@ -63,12 +63,17 @@ const confirm = (token: string) => no(409, "confirm", ASK[token] ?? `Enter would
 
 export function createKeys({ overlay, fresh, secret, answerable, linkRequest = async () => false, probe, run, now = Date.now }: KeyDeps) {
 	const sent = new Map<string, number[]>(), escaped = new Map<string, number>(), interrupted = new Map<string, number>();
-	const guard = async (session: string, found: Found, pane: Pane, a: Asked) => {
+	/** `pad`: a key of the terminal view, not the composer's take-back. */
+	const guard = async (session: string, found: Found, pane: Pane, a: Asked, pad = true) => {
 		if (a.stream !== undefined && !fresh(a.stream, session, pane.pane_id)) throw no(409, "no_mirror", "Keys are sent only while this page shows the session's terminal live; open it again.");
 		if (a.key !== "esc" && ((await secret(found.file!)) || (await answerable(session)))) throw no(409, "blocked", "While it waits on a secret or a question only Escape is sent from here; answer the question in its panel or the terminal.");
 		// A link_request's approval dialog in the terminal takes Enter as Yes, and its high-risk actions are approved on this computer only: a paired device sends Escape (No) and nothing else.
-		// A face of /boss gui lan answers on keys: while one is open on this pane, a paired device (either network) sends Escape and nothing else; control.ts looks again right before each write.
-		if (a.key !== "esc" && a.remote && overlay?.marked(found.pane)) throw no(409, "lan_overlay_open", "A /boss gui lan screen is open in this session; only Escape can be sent to it from a paired device.");
+		// A screen that only this computer answers takes keys as its answer: while one is open on this pane, a paired device (either network) sends Escape and nothing else, but for the keys the sheet of open questions takes (`keysPass`); control.ts looks again right before each write.
+		const mark = a.key !== "esc" && a.remote ? overlay?.mark(found.pane) : undefined;
+		if (mark && !(pad && keysPass(mark, a.operate))) {
+			const { reason, ...screen } = screenOpen(mark, a.operate);
+			throw no(409, "lan_overlay_open", reason, screen);
+		}
 		if (a.key !== "esc" && a.remote && (await linkRequest(found, session))) throw no(403, "local_only", "While it waits on a link request, a paired device can only send Escape; approve it on this computer's own page or terminal.");
 	};
 	/** Counts a key toward the session's rate, or says it is past it. */
@@ -81,11 +86,11 @@ export function createKeys({ overlay, fresh, secret, answerable, linkRequest = a
 	};
 	return {
 		/** The composer's Edit (`dequeue` in control.ts): pi's own dequeue key (`key`, one the session's bridge named, DEQUEUE_KEY), which takes back the queue. Like typing it needs no mirror, and like any key but Escape it is not sent while a secret or a question waits; it counts toward the rate. */
-		async dequeue(session: string, found: Found, pane: Pane, key: string, remote = false): Promise<Plan> {
+		async dequeue(session: string, found: Found, pane: Pane, key: string, remote = false, operate = false): Promise<Plan> {
 			if (!DEQUEUE_KEY.test(key)) throw no(409, "no_key", "pi's dequeue key is not one this page can send; press it in the terminal.");
 			const limited = counted(session);
 			if (limited) throw limited;
-			await guard(session, found, pane, { key, remote });
+			await guard(session, found, pane, { key, remote, ...(operate ? { operate: true as const } : {}) }, false);
 			return { keys: [key], double: false, calls: [["pane.send_input", { pane_id: pane.pane_id, keys: [key] }]] };
 		},
 		/** The body as one pad key (or Stop's Escape), or why not, before Herdr is asked; a request that passes counts toward the rate. */
@@ -107,9 +112,9 @@ export function createKeys({ overlay, fresh, secret, answerable, linkRequest = a
 			return stop ? { key: "esc", remote, ...op } : typed ? { key: "text", text: json.text as string, stream: json.stream as string, remote, ...op } : { key: json.key as string, stream: json.stream as string, confirmed: json.confirmed, remote, ...op, ...(json.run !== undefined && { run: json.run as string }) };
 		},
 		/**
-		 * The calls that send a checked key to a pane an answer opened (answerpane.ts), which is no pi session (`live` has just refused it, ending its grant, if it runs an agent or carries `sb_role`): only the mirror precondition (this page's stream holds that pane's mirror, live) and the keys `check` let through.
+		 * The calls that send a checked key to a pane an answer opened or a plain terminal (answerpane.ts), which is no pi session (`live` has just refused it, ending its grant, if it runs an agent or carries `sb_role`): only the mirror precondition (this page's stream holds that pane's mirror, live) and the keys `check` let through.
 		 * Nothing of a session's guards applies (a secret, a dialog, a link_request, the LAN overlay, the editor probe, the confirms for Enter, Ctrl+D, Ctrl+C and a second Escape): they guard what pi does with a key, and this pane runs a shell
-		 * (or a wrapper that shows a command and waits for Enter). Whoever may answer the dialog that opened it may key into it, as the boss's keyboard would.
+		 * (or a wrapper that shows a command and waits for Enter). Whoever may answer the dialog that opened it, or sees the plain terminal, may key into it, as the boss's keyboard would.
 		 */
 		bare(grant: string, pane: string, a: Asked): Plan {
 			if (a.stream !== undefined && !fresh(a.stream, grant, pane)) throw no(409, "no_mirror", "Keys are sent only while this page shows the pane's terminal live; open it again.");

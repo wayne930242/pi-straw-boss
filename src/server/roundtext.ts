@@ -36,15 +36,16 @@ ${NIGHT_RULE}`;
 export const amendText = ({ words, cli }: { words: string; cli: string }): string => `The boss changed his words for tonight. ${quoted(words)} Your plan, your cards and his answers stay. Report again only if this changes your plan or your needs: ${cli} auto report. This is still not auto mode and grants nothing.`;
 
 /** One card with what he said, every word of it as the record holds it. */
-function answerLine(r: AskRecord): string {
+export function answerLine(r: AskRecord): string {
 	const q = r.questions![0]!, reply = r.answer!.replies?.[0], pick = reply?.choices?.[0];
 	const said = !reply ? "DECLINED: he does not want it done." : pick !== undefined ? `「${q.options[pick]}」${pick === r.need!.recommend ? " (as you recommended)" : " (not the one you recommended)"}` : `his own words 「${reply.text ?? ""}」`;
 	const holds = !reply ? "" : r.over !== undefined ? ` It was over at ${clock(new Date(r.over).toISOString())}: ask again before the act.` : r.need!.touches.length ? " Holds until auto mode ends, or for 24 hours if it never starts." : " A decision: it stays.";
-	return `Q${r.n} 「${q.question}」 → ${said}${reply?.note ? ` His words: 「${reply.note}」` : ""}${holds}`;
+	const elsewhere = r.answer!.said, from = elsewhere ? ` Not on the card: ${elsewhere.where}, written down by ${elsewhere.name}.` : "";
+	return `Q${r.n} 「${q.question}」 → ${said}${reply?.note ? ` His words: 「${reply.note}」` : ""}${from}${holds}`;
 }
 /** What the asker of these cards gets: all its answers of one submit, by the records alone, so the same submit always makes the same message. */
 export const answersText = (records: AskRecord[], cli: string): string => [
-	`The boss answered at ${clock(new Date(Math.min(...records.map((r) => r.answer!.at))).toISOString())} (his own answer, sent by sb from the card, word for word):`,
+	`The boss answered at ${clock(new Date(Math.min(...records.map((r) => r.answer!.at))).toISOString())} (${records[0]!.answer!.said ? "his words typed to the command center, not on the card" : "his own answer, sent by sb from the card"}, word for word):`,
 	...records.map(answerLine),
 	...(records.some((r) => r.answer!.replies?.some((x) => x.note)) ? ["His words are part of the answer: where a condition in them is not met, it does not cover the act; post the question anew with `auto ask`."] : []),
 	`Act on it. It covers what the card says and nothing more, and replaces no release gate. Check: ${cli} auto show Q${records[0]!.n}`,

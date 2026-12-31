@@ -75,7 +75,7 @@
     "@types/node": "26.6.5",
     "esbuild": "0.28.2",
     "jsqr": "1.4.0",
-    "pi-better-show": "0.12.0",
+    "pi-better-show": "0.15.0",
     "pi-loop-monitor": "0.2.8",
     "pi-team-work": "0.7.0",
     "pi-todo-ledger": "0.23.0",

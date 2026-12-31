@@ -460,7 +460,7 @@ test("the session reads as blocked from before the first draw to the close; a pa
 	const r = rig({ pane: null });
 	await r.ready();
 	assert.ok(r.order.indexOf("undrawn:block-true") >= 0, "blocked before the overlay existed");
-	assert.deepEqual(r.cmds("gui-lan-face")[0], { cmd: "gui-lan-face", pane: null, open: true });
+	assert.deepEqual(r.cmds("gui-lan-face")[0], { cmd: "gui-lan-face", pane: null, open: true, kind: "lan" });
 	r.overlay.handleInput!(ESC);
 	await r.settled;
 	assert.deepEqual(r.blocks, [true, false]);

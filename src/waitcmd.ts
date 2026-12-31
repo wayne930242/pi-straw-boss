@@ -63,7 +63,7 @@ export async function runWaitCommand(args: string, d: WaitCmdDeps): Promise<void
 		try {
 			const only = parsed.workspace === undefined ? undefined : await resolveOnly(d, parsed.workspace);
 			const drafts = waitDrafts(d);
-			await d.here(() => picker(d, only, drafts)).finally(drafts.close);
+			await d.here(() => picker(d, only, drafts), "wait").finally(drafts.close);
 		} catch (error) {
 			d.tell((error as Error).message, "error");
 		}

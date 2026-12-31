@@ -50,14 +50,14 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 }
 
 interface Row extends Said { text: string; about?: string; row: string }
-/** His answers on the question cards of these sessions. A card the night rule decided (`ruled`) is not his. */
+/** His answers on the question cards of these sessions. A card the night rule decided (`ruled`) is not his, and words that an agent wrote down for him (`said`) are no witness of themselves. */
 function askRows(dir: string, sessions: ReadonlySet<string>): Row[] {
 	let names: string[];
 	try { names = readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.json$/.test(n)); } catch { return []; }
 	return names.flatMap((name) => {
 		let r: AskRecord;
 		try { r = JSON.parse(readFileSync(join(dir, name), "utf8")) as AskRecord; } catch { return []; }
-		if (r?.state !== "answered" || r.ruled || !r.answer || r.answer.cancel || !r.asker || !sessions.has(r.asker.session)) return [];
+		if (r?.state !== "answered" || r.ruled || !r.answer || r.answer.cancel || r.answer.said || !r.asker || !sessions.has(r.asker.session)) return [];
 		const { at, replies } = r.answer;
 		return (replies ?? []).flatMap((x, i) => {
 			const q = r.questions?.[i];

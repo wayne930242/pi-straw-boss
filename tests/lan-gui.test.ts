@@ -45,7 +45,7 @@ async function world() {
 	const log: [string, Record<string, unknown>][] = [], seen: unknown[] = [];
 	const gui = await startGui({
 		read: async () => ({ bases: [] }), hub, dir: bundle, paired: join(scratch, `paired-${Math.random().toString(36).slice(2)}.json`), pollMs: 50, idleMs: 600_000,
-		lan: { panel: { on: async () => ({ status: 200, body: {} }), off: async () => ({ status: 200, body: {} }), pair: () => ({ status: 200, body: { code: "x" } }), approve: () => ({ status: 200, body: {} }), ca: () => ({ status: 200, body: {} }), pending: () => ({ status: 200, body: { pending: [] } }), file: (name) => (name === "straw-boss-lan-ca.crt" ? { type: "application/x-x509-ca-cert", bytes: Buffer.from("PUBLIC") } : undefined) }, overlay: { marked: () => false, wrote: () => {} }, notify: (e) => void seen.push(e), log: (event, fields) => void log.push([event, fields]) },
+		lan: { panel: { on: async () => ({ status: 200, body: {} }), off: async () => ({ status: 200, body: {} }), pair: () => ({ status: 200, body: { code: "x" } }), approve: () => ({ status: 200, body: {} }), ca: () => ({ status: 200, body: {} }), pending: () => ({ status: 200, body: { pending: [] } }), file: (name) => (name === "straw-boss-lan-ca.crt" ? { type: "application/x-x509-ca-cert", bytes: Buffer.from("PUBLIC") } : undefined) }, overlay: { mark: () => undefined, wrote: () => {} }, notify: (e) => void seen.push(e), log: (event, fields) => void log.push([event, fields]) },
 	});
 	running.push(gui);
 	gui.access.lan.enable();

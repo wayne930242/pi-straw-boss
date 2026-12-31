@@ -18,7 +18,27 @@ const MAX_FACES = 64;
 const MAX_PANES = 512;
 const PANE = /^[A-Za-z0-9:_.-]{1,64}$/;
 
-interface Face { id: string; pane: string | null; opened: number; until: number }
+/**
+ * What a marked screen is, as the session that opened it says: the overlay of `/boss gui lan`, a wait card's dialog (one key answers it), the sheet of open questions (autosheet.ts: a key marks, and only its confirmation sends), or another question
+ * of sb's own (a confirm, a choice, a token). A session of an older version says none.
+ */
+export const FACE_KINDS = ["lan", "wait", "sheet", "ask"] as const;
+export type FaceKind = (typeof FACE_KINDS)[number];
+/** The mark on a pane; no `kind` for an older session's. */
+export interface Mark { kind?: FaceKind }
+interface Face extends Mark { id: string; pane: string | null; opened: number; until: number }
+
+/** Whether the keys of the caller pass a mark: his paired device's to the sheet, whose confirmation stands between a key and an answer. An operate session is a teammate's device, so none of its keys do. */
+export const keysPass = (mark: Mark, operate?: boolean): boolean => mark.kind === "sheet" && !operate;
+const GENERAL = "A screen is open in this session that is answered at the computer. Only Escape can be sent to it from here.";
+const SCREEN: Record<FaceKind, string> = {
+	lan: "The /boss gui lan screen is open in this session, and it is answered at the computer. Only Escape can be sent to it from here.",
+	wait: "A wait card is open in this session. Answer it on the page, or at the computer when it asks for a secret. Only Escape can be sent to it from here.",
+	sheet: "The list of open questions is on this session's screen. Answer it with the keys of the terminal view; a message cannot go in meanwhile.",
+	ask: "sb asks something in this session's terminal, and it is answered at the computer. Only Escape can be sent to it from here.",
+};
+/** Why a paired device's write is refused, by what is open; `screen` lets the page say it in its own language. An operate session hears the general sentence: it answers none of these anywhere. */
+export const screenOpen = ({ kind }: Mark, operate?: boolean): { reason: string; screen?: FaceKind } => (kind && !operate ? { reason: SCREEN[kind], screen: kind } : { reason: GENERAL });
 
 /** Why a face's answer is not taken: the face is not live (never was, lapsed, or closed), or a paired device wrote into its pane as it opened. */
 export type FaceVerdict = { ok: true } | { ok: false; error: "unknown_face" | "typed_into" };
@@ -37,13 +57,13 @@ export function createFaces(now: () => number = Date.now) {
 		return face;
 	};
 	return {
-		/** A face opens in `pane` (null: a pi outside Herdr, which has no pane the GUI can type into): its id, or undefined when the pane is not a pane id or there are too many faces. */
-		open(pane: unknown): string | undefined {
+		/** A face opens in `pane` (null: a pi outside Herdr, which has no pane the GUI can type into): its id, or undefined when the pane is not a pane id or there are too many faces. A `kind` this version does not know is none. */
+		open(pane: unknown, kind?: unknown): string | undefined {
 			if (pane !== null && (typeof pane !== "string" || !PANE.test(pane))) return undefined;
 			sweep();
 			if (faces.size >= MAX_FACES) return undefined;
-			const id = randomBytes(16).toString("hex"), t = now();
-			faces.set(id, { id, pane, opened: t, until: t + LEASE_MS });
+			const id = randomBytes(16).toString("hex"), t = now(), known = FACE_KINDS.find((k) => k === kind);
+			faces.set(id, { id, pane, opened: t, until: t + LEASE_MS, ...(known ? { kind: known } : {}) });
 			return id;
 		},
 		/** The overlay's poll: false when the face is unknown (the server restarted, or the lease lapsed), and the overlay then opens a new one. */
@@ -57,12 +77,16 @@ export function createFaces(now: () => number = Date.now) {
 			const face = live(id);
 			return face ? faces.delete(face.id) : false;
 		},
-		/** Whether any live face holds a mark on `pane`: a paired device's write there is Escape only. Called right before each write. */
-		marked(pane: string | undefined): boolean {
-			if (!pane) return false;
+		/** The mark on `pane`, if any live face holds one: a paired device's write there is Escape only, but for what `keysPass` lets through. Of several faces one that lets nothing through counts, the last opened first. Called right before each write. */
+		mark(pane: string | undefined): Mark | undefined {
+			if (!pane) return undefined;
 			sweep();
-			for (const face of faces.values()) if (face.pane === pane) return true;
-			return false;
+			const on = [...faces.values()].filter((face) => face.pane === pane), face = on.findLast((x) => !keysPass(x)) ?? on.at(-1);
+			return face && (face.kind ? { kind: face.kind } : {});
+		},
+		/** Whether any live face holds a mark on `pane`. */
+		marked(pane: string | undefined): boolean {
+			return this.mark(pane) !== undefined;
 		},
 		/** Whether any face at all is live (for deciding whether a pending request needs a session notice). */
 		any(): boolean {
@@ -87,4 +111,4 @@ export function createFaces(now: () => number = Date.now) {
 }
 export type Faces = ReturnType<typeof createFaces>;
 /** What the writing routes need of the marks. */
-export type Overlay = Pick<Faces, "marked" | "wrote">;
+export type Overlay = Pick<Faces, "mark" | "wrote">;

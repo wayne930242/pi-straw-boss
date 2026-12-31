@@ -67,6 +67,29 @@ test("a relayed dialog binds to the unit on its pane with its file: it waits at 
 	assert.equal((await read(x, path)).unit.pending, undefined, "a list naming another file is not this unit's");
 });
 
+test("ade-next-F001: while a reading has not come to the unit yet, a quick answer goes by the last one, as long as the same bridge lists the same one dialog; a key does not", async () => {
+	const x = hub(), path = file([["c1", "robot_hand"]]), other = { ...SELECT, title: "Another" };
+	const again = (paneId = "wA:p1") => void x.h.relayed([{ id: "S", herdrLocation: { status: "current", paneId } }], new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }]])); // a reading that got no further
+	const first = async () => (x.h.receive("S", x.list([dialog()], { file: path })), await read(x, path), x.h.target("S"));
+	const had = await first();
+	again();
+	assert.deepEqual([x.h.target("S"), x.h.target("S", true)], [undefined, had]);
+	for (const [what, list] of [["another question", x.list([dialog({ id: "d2" })], { file: path })], ["other words", x.list([dialog({ select: other, digest: selectDigest(other) })], { file: path })], ["two at once", x.list([dialog(), dialog({ id: "d2" })], { file: path })], ["another bridge", x.list([dialog()], { file: path, bridgeId: "C" })], ["none", x.list([], { file: path })]] as const) {
+		await first();
+		x.h.receive("S", list);
+		again();
+		assert.equal(x.h.target("S", true), undefined, what);
+	}
+	await first();
+	again("wA:p2");
+	assert.equal(x.h.target("S", true), undefined, "another pane");
+	await first();
+	const unreadable = file([["c9", "bash"]]);
+	x.h.receive("S", x.list([dialog()], { file: unreadable }));
+	await read(x, unreadable);
+	assert.equal(x.h.target("S", true), undefined, "a reading that came to the unit and refused it has the last word");
+});
+
 test("why a session rests is bound to its unit with the session that said it; an older bridge says nothing, and a word out of shape is none", async () => {
 	const x = hub(), path = file([]), refs = new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }]]);
 	const said = () => x.h.relayed([{ id: "S", herdrLocation: { status: "current", paneId: "wA:p1" } }], refs).restOf!("S");
@@ -171,6 +194,45 @@ test("a bridge's plan graph reaches the unit through the hub's rebuild, and an u
 	assert.deepEqual((await read(x, path)).unit.todo, { done: 0, total: 2, graph: "fan-out/fan-in" });
 	x.h.receive("S", x.list([dialog()], { file: path, todo: { done: 0, total: 2, graph: "chain" } as never }));
 	assert.equal((await read(x, path)).unit.todo, undefined, "a graph outside GRAPHS refuses the summary");
+});
+
+test("a dialog on another call than the question's never takes the question's words, answerable or not", async () => {
+	const x = hub(), gate = dialog({ owner: "pi-code", toolCallId: "c1" }), path = file([["c1", "bash"], ["c2", "ask_user_question"]]);
+	const seen = async (d: Dialog) => { x.h.receive("S", x.list([d], { file: path })); const p = (await read(x, path)).unit.pending!; return [p.callId, p.tool, p.ask ?? p.asks, Boolean(p.answer)]; };
+	assert.deepEqual(await seen(gate), ["c1", "bash", undefined, true]);
+	assert.deepEqual(await seen({ ...gate, busy: true }), ["c1", "bash", undefined, false], "the panel that sent the answer stays");
+	assert.deepEqual(await seen({ ...gate, big: true, select: undefined }), ["c1", "bash", undefined, false]);
+	assert.deepEqual(await seen({ ...gate, digest: "0".repeat(64) }), ["c1", "bash", undefined, false]);
+	assert.deepEqual(await seen(dialog({ owner: "pi-mcp-adapter", toolCallId: undefined })), ["d1", "dialog", undefined, true], "one that names no call is itself, not the question");
+	x.h.receive("S", x.list([gate, dialog({ id: "d2", toolCallId: "c3" })], { file: path }));
+	assert.equal((await read(x, path)).unit.pending?.ask, undefined, "two dialogs, neither the question's");
+});
+
+test("a waiting session no bridge has spoken for in a minute says so, while others are connected; it is told no more once its bridge is back", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+	const x = hub(), path = file([["c1", "bash"], ["c2", "ask_user_question"]]), other = file([]), from = [["S", "wA:p1"], ["O", "wA:p2"]];
+	const look = async () => {
+		const refs = new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }], ["O", { key: "O", base: "wA", name: "o", role: "main", file: other, pane: "wA:p2" }]]), out = net(), u = out.bases[0]!.tabs[0]!.units[0]!;
+		u.mark = "waiting"; // Herdr says the pane is blocked
+		await withPending(out, (key) => refs.get(key)?.file, x.h.relayed(from.map(([id, paneId]) => ({ id: id!, herdrLocation: { status: "current" as const, paneId: paneId! } })), refs));
+		return u.pending!;
+	};
+	await look();
+	t.mock.timers.tick(120_000);
+	assert.equal((await look()).unlinked, undefined, "no bridge at all speaks yet: the server itself has just started");
+	x.h.receive("O", x.list([], { bridgeId: "BO", pane: "wA:p2", file: other }));
+	assert.equal((await look()).unlinked, undefined, "the minute starts when the first bridge is back");
+	t.mock.timers.tick(60_000);
+	const seen = await look();
+	assert.deepEqual([seen.callId, seen.unlinked], ["c2", true], "and the question beside the finished call is the one shown");
+	x.h.receive("S", x.list([], { file: path }));
+	assert.equal((await look()).unlinked, undefined);
+	x.h.receive("S", x.list([], { file: null })); // it lost its place: the minute starts anew
+	assert.equal((await look()).unlinked, undefined);
+	t.mock.timers.tick(59_999);
+	assert.equal((await look()).unlinked, undefined);
+	t.mock.timers.tick(1);
+	assert.equal((await look()).unlinked, true);
 });
 
 test("each rule that keeps a dialog in the terminal says why", async () => {

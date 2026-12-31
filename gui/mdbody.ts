@@ -23,7 +23,7 @@ export { count as drawing, whenDrawn };
 
 /** The `class` element holding `text`; with a `host` that says where its blocks' answers go, a text with blocks is redrawn with them once the block code is loaded. */
 export function mdBody(text: string, cls: string, host?: BlockHost): HTMLElement {
-	const body = h("div", { class: cls }, mount(parse(text)));
+	const body = h("div", { class: cls }, mount(parse(text), host?.image));
 	if (host && hasBlocks(text)) {
 		const job = import("./blockschunk.ts").then(async ({ drawBlocks }) => drawBlocks(body, text, host, host.ready ? await host.ready() : true)).catch(() => {}); // the Markdown above stays
 		drawing.add(job);

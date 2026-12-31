@@ -159,17 +159,18 @@ MP Center（6）
 Skald（5）
  …
 原有等待卡（3）
-↑↓ 移動 · 空白 勾選 · 曾顯示的建議：a 本組 · A 全部
-Enter 看內容或改答案 · s 送出 · Esc 離開
+Enter 選擇 · ↑/↓ 移動 · 按 n 新增備註 · Tab 切換問題 · Esc 取消
 ```
 
 - **Enter** opens the card: question, why, options with the recommended one first, undo, what stops without it. He may pick another option, add a condition to it, write his own answer, or decline.
-- **`a` and `A`** mark recommendations for this project or all projects, but only for card versions already shown on screen.
+- **Use seen recommendations**, a row of the confirmation, marks the recommendation of every open need card whose version was fully shown on screen and that has no answer or draft.
   The list counts cards above and below the screen; a detail counts lines. Enter scrolls to unseen options before it can mark one.
-- **`s`** shows the number marked, confirms that all appeared on screen and counts them by kind.
-  In a sheet he opened himself, Enter sends after a fresh check. ← goes back to edit, Esc leaves without sending and any other key returns to the list without marking.
-  In a sheet the agent opened, the cursor starts on **Back to the list**: ↓ moves to the send row, and Enter sends only from there.
-  In both, an Enter within one second of the confirmation appearing goes back to the list, which says that nothing was sent and waits for ↑ or ↓: more Enters must not open a card and change its answer.
+- **Tab** and Shift+Tab, or → and ←, change cards. Behind the last card stands **Submit**, the confirmation: the marked answers, their number and their kinds.
+  In a sheet he opened himself, Enter sends after a fresh check. ↑ and ↓ move between its rows, Esc leaves without sending and most other keys return to the card without marking.
+  In a sheet the agent opened, the cursor starts on **Back to edit**: ↓ moves to the send row, and Enter sends only from there.
+  A sheet he opened turns to that order at the first Enter on the send row once a paired device typed into it: the phone shows the review later than the terminal, so that Enter may have been meant for the last card.
+  In both, an Enter on **Submit answers** within one second of the counts appearing sends nothing; **Back to edit** works at once. The confirmation stays, says so and starts the second again.
+  The second is counted in ticks of the running process, not by the clock: while it stands still he sees nothing new, and his keys wait.
 - **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.
 - New cards join their group while the sheet is open and never move the row he is on.
 - Doubles are not merged. Merging needs someone to reword two cards, and that is the copy he ruled out. Cards of one project stand together, which is where doubles meet.
@@ -178,28 +179,32 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 ### Focus, drafts and recovery
 
 Herdr shows the pane as waiting for an answer while the sheet is open.
-When the tool opens the sheet, the footer says **Press ↑ or ↓ to begin; Esc closes**.
-The same lock applies to restored drafts, a refresh that closes a detail or confirmation, and a change to or removal of the card under the list cursor.
-It also applies when cards arrive in an empty list.
-Waiting never unlocks the sheet, and neither does the repeat event of an arrow already held. Opening it by command without a draft needs no unlocking, unless it took more than a second to appear: by then he may be typing elsewhere, so it counts as one the agent opened.
-A terminal without the Kitty protocol reports a held arrow as separate presses, so a held arrow can unlock the sheet there; the confirmation below still stops the text after it.
-The first arrow moves the cursor, and consecutive arrows move it even before the next frame. Opening, marking and sending require a frame showing the target.
-Typing within 30 ms of the unlocking arrows keeps the sheet locked.
+The sheet opens unlocked and the first key works, however it was opened (the owner, 2026-12-31).
+The same holds for a restored draft, a refreshed list and the return from a confirmation.
+Opening, marking and sending require a frame showing the target, so a key handled before the frame is painted does nothing there.
+A refresh keeps the cursor on the same question. When that question was answered, withdrawn or replaced, it stays under the cursor with nothing to choose until he presses Tab, Shift+Tab, ← or →; no other card takes its place. ↑ and ↓ do nothing there: they may have been meant for its options.
+When the card under the cursor is revised, the cursor stays on the option with the same words. If that option is gone, it stands on none, and Enter does nothing until he moves.
+The sheet the tool opened, or one that took more than a second to appear, starts its confirmation on **Back to edit**: he may be typing elsewhere.
 
-One stray arrow can still unlock a sheet the agent opened while he types for elsewhere.
-The sentence that follows may tick cards, since `a` and Space are part of it. It must not send them.
-No pause and no speed tells a typed `s` and Enter from meant ones, so sending there needs a key that no text produces.
+Text typed for elsewhere may then mark cards. It must not send them.
+No pause and no speed tells a typed Enter from a meant one, so sending from such a sheet needs a key that no text produces.
 That key is ↓, which already moves through every list of the sheet, and the confirmation names it.
 The cursor starts on the harmless row, a repeat event does not move it, nor does a ↓ in the first second of the confirmation, and the send row must be on screen before Enter counts.
-What remains needs a stray arrow, a tick, an `s` and, over a second later, another stray ↓ and an Enter.
+What remains needs a tick, the Submit tab, a stray ↓ over a second later and an Enter.
 
-If a look finishes in the 30 ms after Space, `a` or `A`, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
+A paste is recognised by pi's bracketed paste, which arrives as one event, and marks nothing.
+The time between keys is not evidence on the list: a stalled process handles separate presses together.
+A terminal that does not bracket a paste delivers it key by key, like typing.
+In an editor an Enter therefore waits 10 ms: words that follow at once are the next line of such a paste and stay in the editor. A Tab that begins that line stays in the text like a pasted one. Any other key lets the Enter through first.
+On the confirmation, where a wrong key can send, keys handled less than 30 ms apart still count as a burst and send nothing.
+
+If a look finishes in the 30 ms after an Enter on the confirmation, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
 If Enter arrives during a check, the confirmation says **Checking…**. The same check accepts that Enter once if the confirmation still stands and the marked versions match.
-Outside the editor, a paste, a multi-character event or a burst of keys less than 30 ms apart cannot mark or send a card.
+Outside the editor, a paste or another multi-character event cannot mark or send a card.
 If the card closes during an edit, the text stays available to copy. Enter sends nothing.
 
 The editor counts remaining characters against 2,048 bytes for a condition or 8,192 for an answer, preserving excess text for editing.
-A paste keeps tabs and newlines and reports the number of other control characters removed.
+The Tab key does nothing in the editor. A paste keeps its tabs and newlines and reports the number of other control characters removed.
 A failed look pauses sending until the server answers and the sheet checks the card versions again.
 After 60 seconds of failures the sheet closes and reports what it kept. It restores a draft only for the same session, card and digest.
 When a card changes or closes, the terminal prints the draft and the words inside its mark for copying. It does the same when his own key removes such a mark, or puts a condition in place of his own answer or the other way round.
@@ -212,20 +217,20 @@ The collector's status line follows a rotation and returns after a teammate's tu
 ### 清單操作與草稿
 
 打開清單時，Herdr 會顯示這個分頁正在等你回答。
-自己輸入 `/boss auto ask` 可直接操作，重開草稿或清單超過一秒才出現時除外。
-智慧體打開清單、重開草稿、更新後自動退回清單、游標所在的卡片變更或關閉，或空的清單收到新卡片時，底下會顯示「按 ↑ 或 ↓ 開始作答，Esc 先關閉」。
-等再久也不會解鎖，在能分辨長按的終端機上，原本就按住不放的箭頭也不會。第一下箭頭就會移動游標，連按也算；要打開、勾選或送出，必須先看到對應的畫面。
-解鎖的箭頭與打字相隔不到 30 毫秒，清單仍會鎖住。
-在清單或確認畫面貼上文字、一次輸入多個字元，或接連按鍵相隔不到 30 毫秒，都不會勾選或送出。
+清單一打開就能操作，第一個按鍵就有效，不論是你還是智慧體打開的。
+要打開、勾選或送出，必須先看到對應的畫面。
+游標所在的卡片在別處回答、撤回或換掉時，畫面會停在原卡，沒有選項可按；按 Tab、Shift+Tab、← 或 → 才換到別張。
+卡片內容改過時，游標留在同一個選項；那個選項不在了，就不會停在任何選項上。
+在清單或確認畫面貼上文字，不會勾選或送出。終端機沒有標示為貼上的文字，會當成你在打字。在確認畫面，接連按鍵相隔不到 30 毫秒也不會送出。
 
 箭頭旁的數字表示畫面上方和下方各還有幾張卡或幾行字。
-按 `a` 勾選本專案的建議，按 `A` 勾選所有專案的建議，都只勾選顯示過的版本。
+確認畫面的「採用看過且未答的建議」會勾選所有完整顯示過、還沒回答也沒有草稿的建議。
 卡片裡還有選項沒顯示過，按 Enter 會先捲到那裡。
-按 `s` 核對張數和種類，確認每張都顯示過，再按 Enter 送出。
-如果清單是智慧體打開的，要先按 ↓ 移到「送出」，再按 Enter。你可能還在打別的字，而一句話裡可以有 `s` 和 Enter，不會有箭頭。
-核對畫面出現不到一秒就按 Enter，會退回清單並告訴你沒有送出，先按 ↑ 或 ↓ 再繼續。
+按 Tab 走到最後的「Submit」，核對答案、張數和種類，再按 Enter 送出。
+如果清單是智慧體打開的，要先按 ↓ 移到「送出答案」，再按 Enter。你可能還在打別的字，而一句話裡可以有數字和 Enter，不會有箭頭。
+核對畫面出現不到一秒就在「送出答案」按 Enter，不會送出。畫面會告訴你，並重新計算一秒。
 看到「檢查中」不用再按一次。確認畫面還在、勾選的卡片也都沒變，檢查通過就會送出。
-按 ← 修改，按 Esc 離開不送，其他鍵退回清單。
+選「返回修改」會立刻回到卡片，按 Esc 離開不送。
 同一個工作階段執行 `/reload` 會保留勾選，內容改過的卡片除外。
 
 條件最多 2,048 位元組，自己寫的答案最多 8,192 位元組。畫面會估算剩餘字數，超過仍可修改。
@@ -379,13 +384,40 @@ V1 needs the new build only in the server and in the pane he types in. Other ses
 
 **Left out of V1, in this order:**
 
-1. The page and phone: an alert field, the cards, the sheet. Until then the page lists no need cards, so the net snapshot and the probe rows of pi-todo-ledger do not change.
+1. The page and phone: an alert field, the cards, the sheet. Built on 2026-12-31 for the cards, see [On the page and the phone](#on-the-page-and-the-phone). The alert field and the probe rows of pi-todo-ledger are still left out.
 2. The head tower's door ("auto alert" in his words to it), and the on notice's new lines in older sessions, which come with their next reload.
 3. The tower brief section and Q ids as `basis`. Until then his answer reaches the asker only, and a tower that needs proof records a wait.
 4. `u` for undo in the sheet; in V1 the list prints how, and he tells the main.
 5. The server gathering "stopped safely" at the target.
 
 If V1 must be smaller still, drop the night rule's go and let every new question wait: the round alone covers the 22 of 32 needs that the rule would never let through. It should be the last thing to drop, since the rest is what gets stuck at 3 a.m.
+
+### On the page and the phone
+
+He decided on 2026-12-31 that his paired phone shows the cards' texts, that he answers on this computer's page and on the paired phone, and that it goes on today's page. Two guards came with it: a card has to be opened before it can be marked, and one list of what will be sent, with counts by kind, comes before anything goes.
+
+- The answers go through the same `createAnswers().answer` as the terminal's, with the door that they came by (`gui`, `phone`); the store, the digest check, the secret check and the one message per asker stay in one place.
+- Shown before marked is the page's rule. The digest proves only that the page had this version of the card.
+- The page offers no "all as recommended" and cannot decline: it has no cancel in this version.
+- The [behaviour and the table of doors](../how-it-works.md#kept-for-the-morning-in-ade) are in how-it-works.
+
+The same day at 17:48 an agent opened the sheet while he was at his phone. Every key but Esc was refused, and the refusal named another screen. So his paired phone works the sheet in the terminal view too:
+
+- The pane keeps its here mark, now with a kind (`src/lan/faces.ts`). For the kind `sheet` the keys of his paired device pass; the composer and the take-back do not. A key marks, and only the confirmed review sends, which is what the mark protects elsewhere: a wait card's own dialog acts on one key, so it stays local.
+- An operate session is a teammate's device and passes no mark. A teammate's turn, a run and a subagent open no sheet and answer no card, as before.
+- `by` stays `terminal`: phone and keyboard keys reach the sheet through the same pane, so nothing tells which one sent.
+- A secret card's first step says that he is at the computer. The server knows whether a paired device typed into the marked pane, and such a sheet does not send that card.
+- Every other marked screen stays Escape only, and its refusal says what is open and where it is answered.
+
+### Answered somewhere else
+
+He told another main his answer that evening, and it could not be written on the card, which closed with no answer. A wait card has had a way for this since 2026-12-25 ([amendment](2026-11-07-wait-cards.md#amendment-a-card-he-answered-elsewhere-ends-2026-12-25)); a need card now has the same one (`src/server/needsettle.ts`).
+
+- `boss_wait_ask {ids, quote, where}` takes `Q<n>`. Only the main that asked the card, or the session it rotated into, ends it; the command center may end another main's with words that he typed in its pane this turn.
+- The answer is stored with `by: "owner"` and `said: { quote, where, session, name }`. `auto show`, the message to an asker and the return list say that he did not give it on the card.
+- The quote answers the card as a whole. It chooses an option only when it is that option's text and nothing else; otherwise it stands as free text.
+- It is the asker's word. It is no witness for one of his rules, and it must not become a `basis` when towers take Q ids (V2, item 3).
+- The first answer stands: a card he answered is reported as answered, and a settled one takes no later answer. A wait card lets a later press replace the note; a need card cannot, since its asker has acted on the answer by then. He tells that main, which asks him again.
 
 ## Tasks
 

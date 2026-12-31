@@ -1,7 +1,7 @@
 import type { Ask, Pending } from "../src/ask.ts";
 import type { Answerable, Choice, Reply } from "../src/owners.ts";
 import { access, answered, controlsOf, type DialogState, keyOf, panelChange, resultOf } from "./ask/flow.ts";
-import { actions, choices, type Group, mark, option, question, say, sendButton, statusLine, wire } from "./askview.ts";
+import { actions, choices, type Group, mark, NAMES, option, question, say, sendButton, statusLine, wire, WHY } from "./askview.ts";
 import { untilElsewhere } from "./focusback.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
@@ -123,11 +123,11 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		const x: Panel = { retain, copy: a?.select?.copy, key: keyOf(p), el: h("section", { class: "ask" }), note: statusLine(), controls: [], pick: () => undefined, done: false, sending: false };
 		if (a) (x.send = sendButton()).onclick = () => void (x.pick() && answer(x, bodyOf(a, x.pick()!, crypto.randomUUID())));
 		if (a && cancel) (x.cancel = h("button", { type: "button", class: "ask-cancel", tabindex: "0" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
-		const term = h("p", { class: "ask-term" }, p.why && asks.length ? p.why : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
+		const why = p.why && (WHY[p.why]?.() ?? p.why), term = h("p", { class: "ask-term" }, p.unlinked ? [asks.length > 0 && why, m.ask_unlinked()].filter(Boolean).join(" ") : why && asks.length ? (NAMES.has(p.why!) ? why : `${why} ${m.answer_it()}`) : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
 		const show = terminal && !secret && h("button", { type: "button", class: "cmp-link" }, terminalLabel());
 		if (show) show.onclick = terminal.show;
 		const during = p.answer?.twin && p.tool && p.tool !== "dialog" ? [h("p", { class: "ask-why" }, m.opened_during({ tool: p.tool }))] : []; // a dialog bound to the one call in flight may be unrelated to it
-		x.el.append(...during, ...(a ? (a.select ? select(x, a, usable) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, secret ? (elsewhere ? m.secret_remote() : m.secret_terminal()) : (p.why ?? m.waits_dialog()))]), actions(secret ? h("p", { class: "ask-term" }, m.answer_it()) : term, show)]), x.note);
+		x.el.append(...during, ...(a ? (a.select ? select(x, a, usable) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, secret ? (elsewhere ? m.secret_remote() : m.secret_terminal()) : (why ?? m.waits_dialog()))]), actions(secret ? h("p", { class: "ask-term" }, m.answer_it()) : !p.unlinked && !asks.length && NAMES.has(p.why ?? "") ? undefined : term, show)]), x.note);
 		if (x.cancel) x.controls.push(x.cancel); // draw() enables it with the rest
 		return x;
 	}

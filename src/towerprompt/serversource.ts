@@ -52,7 +52,7 @@ export function serverSource(ctx: Ctx, workspace: string, pid: number = process.
 	};
 	// The picker's own asks: token-less requests with the state folder's secret, as the posts are. The here mark is asked as a session asks it (the pane's own id). Only a server that is not there marks nothing, as no page can type then; a server that is slow
 	// to answer, refuses, or sits in a folder that is not the boss's refuses the mode (heremark.ts: any other refusal refuses the screen).
-	const here: Here = createHereMark({ ask: (request) => ask(request, TELL_MS).then((reply) => ({ ok: reply.ok === true, ...reply }), (cause: Error) => ({ ok: false, error: cause instanceof Absent ? "no server" : cause.message })), pane, every });
+	const here: Here = createHereMark({ ask: (request) => ask(request, TELL_MS).then((reply) => ({ ok: reply.ok === true, ...reply }), (cause: Error) => ({ ok: false, error: cause instanceof Absent ? "no server" : cause.message })), pane, every, kind: "wait" });
 	let head = false; // the last poll said this prompt stands in for the head tower
 	let cursor: number | undefined; // the last transcript line this viewer printed (headless runs)
 	// Where the boss's words are written: a viewer, while the polls carry a transcript (headless runs on); the standing pane's prompt, 0.84.0's `pane`, while they do not.

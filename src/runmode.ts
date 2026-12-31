@@ -253,7 +253,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	};
 	// `/boss wait` in the run's own pane (waitcmd.ts): the one /boss command a run takes, typed by the boss. It makes the requests a session makes (the hello secret, never this run's token: `tower-memory` and `boss-waits` stay refused to a run
 	// token) and draws its dialogs terminal-only, under the here mark. The run's model is given no tool that presses, and an event reaches it as a message, never as typed input, so nothing a model or a peer writes can run the command.
-	const bossHere = createHereMark({ ask: (request) => ask(request), pane: where(env).paneId ?? null, every: cfg.face?.every ?? every });
+	const bossHere = createHereMark({ ask: (request) => ask(request), pane: where(env).paneId ?? null, every: cfg.face?.every ?? every, kind: "wait" });
 	// A session's request from this pane's dialogs: the boss's reply to a card names this pane as its sender, and one to this run's own tower (the head's, for the head's run) says it was written here (`door`), as the pane's prompt says of its posts.
 	const paneAsk = (request: Record<string, unknown>) => ask(request.cmd === "boss-waits" && request.ask === true ? { ...request, history: true } : request.cmd === "tower-event" || request.cmd === "head-event" ? { ...request, session: env.PI_INTERCOM_SESSION_ID, pane: where(env).paneId, pid: process.pid, ...((request.cmd === "tower-event" ? request.workspace === claim?.workspace : claim?.kind === "head") ? { door: "pane" } : {}) } : request);
 	async function waits(args: string, context: ExtensionContext): Promise<void> {
