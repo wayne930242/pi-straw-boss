@@ -143,7 +143,7 @@ test("a grouped review and a multi review reach the agent and reload with all th
 	t.off();
 });
 
-test("while sb reads the documents, one whose tab is shut stays readable by its capability; without a reader it is listed, and read no more", async () => {
+test("while sb reads the documents, one whose tab is shut stays readable and can be answered by its capability; without a reader it is listed, and read no more", async () => {
 	const t = await host(), plan = () => t.listed.docs.find((d) => d.display === "plan.md")!, turn = () => new Promise((r) => setImmediate(r));
 	await show.show(work, ["plan.md"], "Read this", "page");
 	bus.emit(READER2, { version: 2, present: true });
@@ -153,6 +153,11 @@ test("while sb reads the documents, one whose tab is shut stays readable by its 
 	const kept = await ask(t.gui, `api/doc/${t.relay()["plan.md"]}`);
 	assert.equal(kept.status, 200);
 	assert.match(String(json(kept).text), /```options/);
+	const before = sent.length, answer = { kind: "pick", title: "Store", fields: [["picked", "Postgres"]], ref: { block: 0 } };
+	const r = await ask(t.gui, `api/doc/${t.relay()["plan.md"]}/answer`, { method: "POST", body: { answerId: "d".repeat(32), answer, rev: json(kept).rev } });
+	assert.equal(r.status, 200, r.body);
+	assert.equal(sent.length, before + 1, "its answer reaches the agent with no tab open");
+	assert.match(sent.at(-1)!.message.content, /Postgres/);
 	bus.emit(READER2, { version: 2, present: false });
 	await turn();
 	tabsShut();

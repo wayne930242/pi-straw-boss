@@ -229,6 +229,7 @@ test("before anything goes he sees one list: how many of each kind, each questio
 	assert.equal(w.sent().length, 0, "looking sends nothing");
 	assert.equal(w.text(".ru-read h2"), m.nd_review({ n: 5 }));
 	const n = (k: number) => m.nd_n({ n: k });
+	assert.equal(w.all(".nd-kinds .ade-ico").length, 6, "each of the five kinds and what cannot be undone has its mark");
 	assert.deepEqual(w.all(".nd-kinds > div").map((x) => x.children.map((y) => y.textContent)), [
 		[m.nd_production(), n(1)], [m.nd_delete(), n(1)], [m.nd_access(), n(1)], [m.nd_money(), n(2)], [m.nd_outside(), n(1)], [m.nd_undo_no(), n(2)], [m.nd_plain(), n(1)],
 	]);

@@ -4,7 +4,7 @@ import { whenOf } from "./aderest.ts";
 import { drawState, iconSlot } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
-import { choices, facts, riskParts, saidOf, TOUCHES, touchPart } from "./needcard.ts";
+import { choices, facts, noWay, riskParts, saidOf, TOUCHES, touchPart } from "./needcard.ts";
 import { change, draftOf, drop, going, leftOver, markOf, requestsOf, tooLong, wordsOf } from "./needkept.ts";
 import { type Answer, get, post } from "./post.ts";
 import { psheet } from "./psheet.ts";
@@ -228,7 +228,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 		const cards = sent.map((id) => rec(id)!), kinds = (Object.keys(TOUCHES) as (keyof typeof TOUCHES)[]).map((k) => [touchPart(k), cards.filter((c) => c.touches.includes(k)).length] as const);
 		const count = (name: Kid, n: number) => n > 0 && h("div", null, h("dt", null, name), h("dd", null, m.nd_n({ n }))), rest = ids().filter((id) => free(id) && !sent.includes(id)).length;
 		pane.replaceChildren(...nodes(heading(m.nd_review({ n: sent.length })), offline(),
-			h("dl", { class: "nd-kinds", "aria-label": m.nd_touch() }, ...nodes(...kinds.map(([name, n]) => count(name, n)), count(m.nd_undo_no(), cards.filter((c) => c.undo === false).length), count(m.nd_plain(), cards.filter((c) => !c.touches.length && c.undo !== false).length))),
+			h("dl", { class: "nd-kinds", "aria-label": m.nd_touch() }, ...nodes(...kinds.map(([name, n]) => count(name, n)), count(noWay(), cards.filter((c) => c.undo === false).length), count(m.nd_plain(), cards.filter((c) => !c.touches.length && c.undo !== false).length))),
 			...places.map((p) => ((own) => own.length > 0 && hc("section", "ru-group", h("h3", null, h("span", null, p.label)), ...own.map((c) => {
 				const d = draftOf(c), b = tap("ru-row", hc("span", "ru-means", c.question), hc("span", "nd-answer", saidOf(c, d)), d.pick !== "own" && d.note.trim() && hc("span", "nd-answer", m.nd_with({ note: d.note.trim() })));
 				put(b, "data-focus", `sent:${c.id}`);

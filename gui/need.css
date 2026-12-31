@@ -21,6 +21,7 @@ html[data-mode="ade"] .nd-line:is([data-first], [aria-current]) > span { font-we
 .nd-page .ru-pick > small { flex: 1 0 100%; padding-left: 24px; line-height: 20px; }
 /* The last list says everything that goes, cut nowhere. */
 .nd-page .ru-read .ru-means { display: block; color: var(--dim); }
+.nd-page .nd-kinds > div { grid-template-columns: 136px 1fr; }
 .nd-answer { grid-column: 1 / -1; font-weight: 600; white-space: pre-wrap; }
 .nd-answer + .nd-answer { font-weight: 400; }
 .nd-page .ru-read > .ru-group { margin-inline: -12px; }
