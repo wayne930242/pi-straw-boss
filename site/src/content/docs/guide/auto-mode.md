@@ -93,7 +93,7 @@ stateDiagram-v2
 
 ## The head tower keeps watch
 
-Day and night, the sb server itself wakes a main 15 minutes after its last turn if it has a todo it can do now, never one whose todos all wait.
+Day and night, the sb server itself wakes a main 15 minutes after its last turn if it has a todo it can do now, never one whose todos all wait. While those todos stay the same, these wakes come further apart: at most 7 in a night of 10 hours, or 20 on an unattended device.
 
 While auto mode is on, the sb server reads every workspace every 15 minutes and wakes the head tower when a reading holds something new. A calm reading wakes nobody and costs no head tower run; it is only counted. The watch pauses while the Mac sleeps. Once the Mac stays awake for 30 seconds, the server takes one overdue reading rather than replaying each missed one. A server restart resumes the same watch.
 

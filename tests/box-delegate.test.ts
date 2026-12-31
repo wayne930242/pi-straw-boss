@@ -71,7 +71,7 @@ test("a main counts as told only once its part went: what did not go stays, and 
 	for (let i = 1; i <= 8; i++) (w.mains.push(w.main(`b${i}`, { name: `pilot-build-${i}`, worked: old, fileMtime: old })), w.cap(`b${i}`, [1, 2, 3].map((n) => ({ id: n, subject: `${n} ${long}` }))));
 	link.room = 1;
 	const watch = make();
-	await pass(watch, 32);
+	await pass(watch, 34); // three mains a look
 	const first = names(link.sent[0]!.text);
 	assert.ok(first.length > 1 && first.length < 8);
 	assert.deepEqual(pending(w).map((p) => p.name).sort(), Array.from({ length: 8 }, (_, i) => `pilot-build-${i + 1}`).filter((n) => !first.includes(n)));
@@ -110,17 +110,28 @@ async function reminded(answer: [name: string, args: Record<string, unknown>] | 
 	});
 	return { w, out };
 }
-for (const [how, answer] of [["words alone", undefined], ["todo list", ["todo", { action: "list" }]], ["git status", ["bash", { command: "git status" }]]] as const)
-	for (const budget of [undefined, 4]) test(`a reminder answered with ${how} starts no new episode${budget ? ", with a worker cap set" : ""}: a day brings one notice to the delegate, the tower and the standing mains`, async () => {
+for (const [how, answer] of [["words alone", undefined], ["todo list", ["todo", { action: "list" }]], ["git status", ["bash", { command: "git status" }]], ["an act that leaves the list as it was", ["todo", { action: "update", id: 1 }]]] as const)
+	for (const budget of [undefined, 4]) test(`a reminder answered with ${how} begins nothing new${budget ? ", with a worker cap set" : ""}: a day brings one notice to the delegate, the tower and the standing mains`, async () => {
 		const { w, out } = await reminded(answer as Parameters<typeof reminded>[0], budget);
 		assert.equal(out.filter((o) => /capacity stale/.test(o.text)).length, 1);
 		assert.equal(w.of("m1").filter((e) => !e.mainOnly).length, 1);
 		assert.ok(w.of("m1").length >= 40, "the main itself is told each interval, as before");
 	});
-test("a reminder answered with an act starts a new episode: the main is woken 15 minutes after each, and nobody else hears", async () => {
-	const { w, out } = await reminded(["todo", { action: "update", id: 1 }]);
-	assert.ok(w.of("m1").length > 80 && w.of("m1").every((e) => e.mainOnly));
-	assert.deepEqual(out.filter((o) => /capacity stale/.test(o.text)), []);
+test("a notice the delegate never got, because the main moved first, comes again while the main rests on the same todos (AN-F001)", async () => {
+	const { w, make, pass, link } = box(), watch = make();
+	w.cap("s-a", [{ id: 7, subject: "Write the notes" }]);
+	link.up = false;
+	await pass(watch, 47);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["stale"]);
+	w.mains[0]!.worked = w.clock.now();
+	await pass(watch, 5);
+	assert.deepEqual(pending(w), [], "it moved");
+	link.up = true;
+	await pass(watch, 60);
+	assert.equal(link.sent.length, 1);
+	w.mains[0]!.worked = w.clock.now();
+	await pass(watch, 120);
+	assert.equal(link.sent.length, 1, "heard once of these todos");
 });
 
 const T = Date.parse("2026-12-24T02:00:00Z"), stamp = (min: number) => new Date(T + min * MIN).toISOString();
@@ -278,7 +289,7 @@ test("a main the server does not see for a while is not reported, and is again w
 	await pass(watch, 1);
 	assert.equal(link.sent.length, 1);
 	link.up = false;
-	all[0]!.worked = w.clock.now();
+	all[0]!.worked = w.clock.now(); w.cap("s-a", [{ id: 8, subject: "Send the notes" }]);
 	await pass(watch, 47);
 	w.mains = [];
 	link.up = true;

@@ -19,8 +19,8 @@ import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_H
 // The capacity watch (docs/specs/2026-11-24-capacity.md): once a minute the sb server, with no model, joins the mains' capacity files with what runs, writes the device row, and raises the flags. A flag
 // that is entered is one event to the tower of the main's workspace and to this device's standing main (`under` and `stale` to the main itself too, unless its Herdr pane is working); the same flag of the same main (or ally device) at
 // most once per 30 minutes, and nothing when it clears except a quota that resumed. A main still under 30 minutes after its own notice, and an ally still silent 2 hours after its first, is escalated
-// once. The reads of the machine and the sending are capops.ts's. A stale episode (docs/specs/2026-11-28-stale-snooze.md) is the main's last move and its open todos. It begins with a wake of the main alone, 15 minutes after that move
-// (boss 2027-01-01); while both stay, the main is told again each interval, the first time with its tower and the standing main; a snooze that ended starts a new episode, once (r2-F002). On an unattended device each main's notice goes on to the controller's side too (boxnotice.ts).
+// once. The reads of the machine and the sending are capops.ts's. The stale reminder (docs/specs/2026-11-28-stale-snooze.md) wakes an idle main 15 minutes after its last move (boss 2027-01-01). While the todos it could do now stay the same, whatever it did in
+// between, the time to its next wake doubles up to the interval, and the second one goes to its tower and the standing main too (AN-F001); a snooze that ended wakes it at once, once (r2-F002). On an unattended device each main's notice goes on to the controller's side too (boxnotice.ts).
 
 const MIN = 60_000;
 /** An ally device as the link holder last heard of it: how old its last board is, whether it is online now, and whether that board had open work. */
@@ -51,8 +51,10 @@ const FIRST = "first:", ESCALATED = "escalated:";
 /** A main still under capacity this long after its own `under` notice is escalated once per episode (`under-30m`), to its tower and the standing main; its marks are kept as a silence's are. */
 export const UNDER_ESCALATE_MS = 30 * MIN;
 const UFIRST = "under-first:", UESCALATED = "under-escalated:";
-/** The stale reminder's marks in `_sent.json` (docs/specs/2026-11-28-stale-snooze.md): a snooze's first end and its told wake, by `snoozeId`; a main's last notice, its move then, its open todos then (its episode), and when others were told of that episode, kept while it is live or for a day. */
-const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE_TODOS = "notice-todos:", NOTICE_ALL = "notice-all:";
+/** The stale reminder's marks in `_sent.json` (docs/specs/2026-11-28-stale-snooze.md): a snooze's first end and its told wake, by `snoozeId`; a main's last notice, its move then, the todos it could do then (`todosKey`), how many notices it had of just these, and when others were told of them, kept while it is live or for a day. */
+const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE_TODOS = "notice-todos:", NOTICE_ALL = "notice-all:", NOTICE_N = "notice-n:";
+/** The most mains one look wakes: after a red, a long sleep or an upgrade many are due at once (AN-F005). */
+const WAKES_A_LOOK = 3;
 /** One event: `subject` is the main's session (none for an ally device), `workspace` its workspace, `standing` this device's standing main other than the subject, when there is one. */
 /** `tag` is part of the flag's identity: a quota's resume time, so a new pause to another time is a new flag, told inside the 30 minutes. */
 /** `main`: the subject main's own session, told too for `under` and `stale` (field, box 2 2026-11-24: notices to the standing main and the tower alone started nothing for hours). */
@@ -138,7 +140,7 @@ function besideText(r: MainRow): string {
 	return `it ${/^\d/.test(r.line!) || r.line!.startsWith("in ") ? "waits " : ""}${r.line!}; ${(r.todos ?? []).slice(0, 3).map((x) => `#${x.id} ${q(x.subject.slice(0, 60))}`).join(", ")}${n > 3 ? `, +${n - 3} more` : ""} do${n === 1 ? "es" : ""} not need it`;
 }
 
-/** A main whose last move is unknown (it lies before the session file's readable tail) keeps the move its stale episode was told with, persisted in `sent` across a restart; a recognised reminder never stands in for one (r3-F002). */
+/** A main whose last move is unknown (it lies before the session file's readable tail) keeps the move its last reminder was told with, persisted in `sent` across a restart; a recognised reminder never stands in for one (r3-F002). */
 export function knownMoves<F extends Pick<MainFacts, "session" | "worked" | "movedUnknown">>(facts: F[], sent: Readonly<Record<string, number>>): F[] {
 	return facts.map((m) => (m.movedUnknown && m.worked === undefined && (sent[NOTICE_MOVED + m.session] ?? 0) > 0 ? { ...m, worked: sent[NOTICE_MOVED + m.session]! } : m));
 }
@@ -270,7 +272,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			// A held box raises no `under` for its own mains: its free room is the holder's, told there as `held-room` (D5).
 			const under = !held && underFor(dev, now) !== undefined ? dev.mains.filter((r) => !r.line && r.minReady !== undefined && dev.points + r.minReady <= dev.budget!) : [], underKeys = new Set(under.map((r) => r.session));
 			const flagged: CapEvent[] = [
-				...dev.mains.filter((r) => r.wake).map((r): CapEvent => ({ ...of("stale", r), ...(held ? { held: true as const } : {}) })),
+				...dev.mains.filter((r) => r.wake).sort((a, b) => (a.basis ?? 0) - (b.basis ?? 0)).map((r): CapEvent => ({ ...of("stale", r), ...(held ? { held: true as const } : {}) })),
 				...under.map((r) => of("under", r)),
 				...dev.mains.filter((r) => r.paused).map((r) => ({ ...of("quota", r), tag: String(r.paused!.until ?? "") })),
 				...silent.map((a) => ally("silent", a)),
@@ -280,12 +282,17 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				...mine.ended.filter((e) => e.reason === "ended-there" && now - e.at < THROTTLE_MS).map((e): CapEvent => ((a) => ({ kind: "hold-ended", key: `${e.team}:${e.device}@${e.since}`, text: holdEndedThereText(a?.label ?? shortOf(e.device), a?.short ?? shortOf(e.device)), main: e.session, mainOnly: true }))(allies.find((x) => x.device === e.device))),
 			];
 			const next = new Set<string>();
-			const sameEpisode = (r: MainRow) => sent[NOTICE + r.session] !== undefined && sent[NOTICE_MOVED + r.session] === (r.basis ?? 0) && sent[NOTICE_TODOS + r.session] === (r.todosKey ?? 0);
-			/** A main told of its stale episode: when, and its move and open todos then, which are the episode (r2-F002). `all`: the others heard of it too. */
+			// While a red lasts no main is woken for the first time: its end wakes those with ready work itself (caprecovery.ts), in the look that still holds the mark.
+			let wakes = 0;
+			const red = pressure === "red" || (pressure !== undefined && sent[RED_SEEN] !== undefined);
+			/** The notices a main had while the todos it could do now were just these. */
+			const toldOf = (r: MainRow) => (sent[NOTICE + r.session] !== undefined && sent[NOTICE_TODOS + r.session] === (r.todosKey ?? 0) ? (sent[NOTICE_N + r.session] ?? 1) : 0);
+			/** A main told: when, its move then, and of which todos. `all`: the others heard of it too. */
 			const noted = (r: MainRow, all = false) => {
+				const n = toldOf(r);
 				if (all) sent[NOTICE_ALL + r.session] = now;
-				else if (!sameEpisode(r)) delete sent[NOTICE_ALL + r.session];
-				Object.assign(sent, { [NOTICE + r.session]: now, [NOTICE_MOVED + r.session]: r.basis ?? 0, [NOTICE_TODOS + r.session]: r.todosKey ?? 0 });
+				else if (!n) delete sent[NOTICE_ALL + r.session];
+				Object.assign(sent, { [NOTICE + r.session]: now, [NOTICE_MOVED + r.session]: r.basis ?? 0, [NOTICE_TODOS + r.session]: r.todosKey ?? 0, [NOTICE_N + r.session]: n + 1 });
 			};
 			for (const e of flagged) {
 				const mark = markOf(e);
@@ -298,15 +305,17 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 					}
 					continue;
 				}
-				// An idle main with work: a new episode (no notice yet, or its move or its open todos changed since the last) wakes the main itself, and nobody else; the same one again each interval after the last notice, whatever
-				// looks in between saw it held. The first of those goes to all, as every flag does: the main slept through its wake. So does a first one that cannot reach the main (its pane says working). A snooze's end not told yet starts
-				// a new episode at once, with its own tag (the throttle does not hold it back); once told, it routes nothing.
+				// An idle main with work: the first wake for the todos it could do now is its own, and nobody else's. While these stay, the next comes after 15 minutes doubled for each it had, at most the interval, whatever it did or a look in
+				// between saw: a small act after each wake would else bring one every 15 minutes, all night (AN-F001). The second goes to all, as every flag does: nothing came of the first. So does one that cannot reach the main (its pane says
+				// working), once per move. A snooze's end not told yet wakes it at once, with its own tag (the throttle does not hold it back); once told, it routes nothing.
 				const r = dev.mains.find((x) => x.session === e.key)!, s = r.session, last = sent[NOTICE + s], wake = r.woke && sent[WAKE + r.woke.id] === undefined ? WAKE + r.woke.id : undefined;
-				const same = sameEpisode(r), gap = same ? every : Math.min(IDLE_WAKE_MS, every), all = e.main === undefined || (same && !wake && sent[NOTICE_ALL + s] === undefined);
+				const n = toldOf(r), rested = n > 0 && sent[NOTICE_MOVED + s] === (r.basis ?? 0), gap = Math.min(IDLE_WAKE_MS * 2 ** n, every), heard = n > 0 && sent[NOTICE_ALL + s] !== undefined, all = e.main === undefined || (n > 0 && !wake && !heard);
 				next.add(mark);
-				if (!wake && ((last !== undefined && now - last < gap) || (same && (e.main === undefined || r.line !== undefined)))) continue; // one that waits in a queue hears once per episode
-				if (all) own?.raise("stale", r, `${r.basis}:${r.todosKey}`, e.text, bySession.get(s)?.openedFor);
-				if (await send({ ...e, every: gap, ...(wake ? { tag: wake } : {}), ...(all ? {} : { mainOnly: true as const }) }, now)) (noted(r, all), wake && (sent[wake] = now));
+				if (!wake && ((last !== undefined && now - last < gap) || (rested && (r.line !== undefined || (e.main === undefined && heard))))) continue; // one that waits in a queue hears once per move
+				if (e.main !== undefined && (wakes >= WAKES_A_LOOK || (red && !n && !wake))) continue;
+				// The delegate hears once of these todos; what it never got, because the main moved first, is news again at the next wake.
+				if (e.main === undefined || (n > 0 && !wake)) own?.raise("stale", r, `${r.todosKey}${e.main === undefined ? `:${r.basis}` : ""}`, e.text, bySession.get(s)?.openedFor);
+				if (await send({ ...e, every: gap, ...(wake ? { tag: wake } : {}), ...(all ? {} : { mainOnly: true as const }) }, now)) (noted(r, all), e.main !== undefined && wakes++, wake && (sent[wake] = now));
 			}
 			// A silence is escalated once, 2 hours after its first notice was told (2 hours this device watched, B3), and routed as that notice; it ends when the device is heard again.
 			for (const a of silent) {
@@ -367,7 +376,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 			last = rows;
 			const spell = (k: string) => [FIRST, ESCALATED].find((p) => k.startsWith(p)), episode = (k: string) => [UFIRST, UESCALATED].find((p) => k.startsWith(p));
 			// A snooze's marks last while a main's file still holds it; a main's notice while the main is live, or a day.
-			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE_ALL, NOTICE].find((p) => k.startsWith(p));
+			const live = new Set(facts.map((m) => m.session)), snoozed = new Set(caps.flatMap((c) => (c.snoozes ?? []).map((s) => snoozeId(c.session, s)))), ofSnooze = (k: string) => [SNOOZE_END, WAKE].find((p) => k.startsWith(p)), notice = (k: string) => [NOTICE_MOVED, NOTICE_TODOS, NOTICE_ALL, NOTICE_N, NOTICE].find((p) => k.startsWith(p));
 			sent = Object.fromEntries(Object.entries(sent).filter(([k, at]) => (queueMark(k) || recoveryMark(k) || k === LOOK_AT || k === WATCHED || k.startsWith(HOLD_MARK) || k.startsWith(HOLD_MAIN) || k.startsWith("quota-open:") ? true : ofSnooze(k) ? snoozed.has(k.slice(ofSnooze(k)!.length)) : notice(k) ? ((m) => live.has(m) || now - (sent[NOTICE + m] ?? 0) < 24 * 3600_000)(k.slice(notice(k)!.length)) : k.startsWith("episode:stale:") ? false : episode(k) ? underKeys.has(k.slice(episode(k)!.length)) : spell(k) ? ((key) => silentKeys.has(key) || unsureKeys.has(key))(k.slice(spell(k)!.length)) : now < heldUntil(k, at, k.startsWith("stale:") ? Math.max(every, THROTTLE_MS) : THROTTLE_MS))));
 			try { writeSent(d.dir, sent); } catch (error) { d.log("capacity-error", { text: (error as Error).message.slice(0, 200) }); }
 			return dev;

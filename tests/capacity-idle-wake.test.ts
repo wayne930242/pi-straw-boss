@@ -77,7 +77,7 @@ test("restarting while red keeps the gate closed before and after sampling; a re
 	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
 	assert.equal((await w.sample(1))?.pressure, "amber");
 	await w.sample(1);
-	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "stale"], ["one", "recovered"]], "it rested with ready work since the start; the drop itself wakes once");
+	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "recovered"]], "it rested with ready work since the start: not woken at red, and once by its end");
 });
 
 test("a restart during rising load retains the hot sample count and when the red readings began", async t => {
@@ -136,12 +136,24 @@ test("a drop respects main and per-todo snoozes; a failed delivery retries only 
 	assert.deepEqual(w.messages.map(([s]) => s), ["wait", "retry"], "do not replay the drop after a snooze or a reply between looks");
 });
 
+test("a main that would be woken for the first time during a red is woken by its end, once", async t => {
+	const w = world(t);
+	w.main("one", { entryUpdated: w.clock.now() - 14 * MIN });
+	for (let i = 0; i < 5; i++) await w.tick("red");
+	assert.equal(w.messages.length, 0);
+	await w.tick("green"); await w.tick("green");
+	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "recovered"]]);
+});
+
 test("a stale reminder delivered to the main on the drop already wakes it", async t => {
 	const w = world(t);
 	w.main("one", { entryUpdated: w.clock.now() - 14 * MIN });
-	await w.tick("red"); await w.tick("green"); await w.tick("green");
+	for (let i = 0; i < 30; i++) await w.tick("amber");
 	assert.equal(w.messages.length, 1);
-	assert.match(w.messages[0]![1], /^capacity stale .*dispatch your ready work/);
+	await w.tick("red"); await w.tick("green"); await w.tick("green");
+	const mine = w.messages.filter(([s]) => s === "one");
+	assert.equal(mine.length, 2, "its second reminder fell due on the drop: no `recovered` beside it");
+	for (const [, text] of mine) assert.match(text, /^capacity stale .*dispatch your ready work/);
 });
 
 test("the attended stale notice counts from the main's last turn, not from its board line", async t => {

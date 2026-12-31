@@ -166,6 +166,14 @@ test("an hourly loop that reads does not renew the reminder's clock; a main whos
 
 // ---- waits nobody asks about
 
+test("a todo blocked behind one that waits in words is no work it can do, so the question about that wait still comes (AN-F003)", async () => {
+	const { w, make, pass } = box();
+	w.cap("s-a", [{ id: 1, subject: "Ship the export", until: NEVER, on: "the duty main on the Mac" }, { id: 2, subject: "Tell the team", blocked: true }]);
+	await pass(make(), 50 * 60);
+	assert.deepEqual([w.of("s-a", "stale").length, w.of("s-a", "waits").length], [0, 2], "asked once a day, and never woken as if it had work");
+	assert.match(w.of("s-a", "waits")[0]!.text, /#1 "Ship the export" waits for "the duty main on the Mac" · is it still so\?/);
+});
+
 const waiting = [{ id: 1, subject: "Ship the export", until: NEVER, on: "the duty main on the Mac" }, { id: 2, subject: "Fix APP-12", until: NEVER, on: "acme's answer" }, { id: 3, subject: "Rebase", until: NEVER }, { id: 4, subject: "Tidy up", until: NEVER, on: "Friday" }, { id: 5, subject: "Close the list", until: NEVER, on: "the vote" }];
 const linked = { waits: [{ id: 3, links: ["ticket:APP-12"], since: [0], rev: 0 }] } as unknown as Partial<MainCap>;
 
@@ -260,7 +268,7 @@ test("the log says once that a worker no longer counts", async () => {
 
 // ---- who else hears
 
-test("what one look finds goes to the delegate's standing main as one message, once per main and episode; the main is told as before", async () => {
+test("what one look finds goes to the delegate's standing main as one message, once per main and list of todos; the main is told as before", async () => {
 	const { w, make, pass, link } = box(), watch = make(), at = w.clock.now();
 	w.mains.push(w.main("s-b", { name: "web", workspace: "w2" }));
 	w.cap("s-a", todo); w.cap("s-b", [{ id: 1, subject: "Fix the filter" }]);
@@ -276,8 +284,11 @@ test("what one look finds goes to the delegate's standing main as one message, o
 	assert.equal(link.sent.length, 1, "the repeats are the main's own");
 	assert.equal(w.of("s-a").length, 4, "one each interval, as today");
 	w.mains[0]!.worked = w.clock.now();
-	await pass(watch, 46);
-	assert.equal(link.sent.length, 2, "it moved and rests again: a new episode");
+	await pass(watch, 60);
+	assert.equal(link.sent.length, 1, "it moved, and rests on the same todo");
+	w.mains[0]!.worked = w.clock.now(); w.cap("s-a", [{ id: 8, subject: "Send the notes" }]);
+	await pass(watch, 47);
+	assert.equal(link.sent.length, 2, "another todo: news");
 });
 
 test("an attended device tells no delegate", async () => {
