@@ -124,7 +124,11 @@ function block(seg: BlockSegment, host: BlockHost, known: boolean): HTMLElement 
 		lock.pend(index);
 		void host.send(answer, text).catch((): Delivery => ({ ok: false, reason: m.unsure() })).then((r) => {
 			sending = false;
-			if (r.ok) return lock.done(index, answer.fields);
+			if (r.ok) {
+				lock.done(index, answer.fields);
+				if (host.doc !== undefined) wrap.scrollIntoView?.({ block: "nearest" }); // a long form is a few lines once it went: they would stand above what he sees, and he would not know that it did
+				return;
+			}
 			if (r.answered) lock.done(index, r.answered);
 			else lock.cancel(index);
 			say(r.reason, r.answered ? undefined : "error");
