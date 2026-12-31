@@ -25,7 +25,7 @@ If that card was answered or withdrawn elsewhere, it stays there with nothing to
   Pick an option, press `n` to add a condition, write your own answer or decline.
   Choose separately for each wait card.
 - Tab to **Submit**, after the last card, to review your answers, then press Enter to send your answers directly to the askers.
-  If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Submit answers** first, then Enter.
+  If the agent opened the sheet, it took more than a second to appear, or you used your phone in it, press ↓ to move to **Submit answers** first, then Enter.
   This way, a sentence you were typing for the prompt can’t send anything.
   An Enter on **Submit answers** in the first second sends nothing, and the second starts again.
   **Use seen recommendations** marks the recommendation of each open card you have seen in full and not answered.

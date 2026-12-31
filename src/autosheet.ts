@@ -60,6 +60,8 @@ export interface SheetMemory {
 	drafts: Map<string, Draft>; // unfinished inline answers and notes on other tabs
 }
 interface Screen {
+	/** Whether a paired device typed into this sheet. */
+	typed(): Promise<boolean>;
 	memory: SheetMemory; tool: boolean; lang: Locale; ui: Pick<ExtensionContext["ui"], "custom">; first: Snapshot;
 	blocked(active: boolean, label: string): void;
 	showDraft(name: string, text: string): void;
@@ -236,6 +238,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 			};
 			close = () => finish(zh ? "已中止" : "Stopped");
 			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
+			// The review begins on Back, and only a ↓ goes to Send: a sheet he did not open himself, or one a paired device typed into.
+			let byArrow = d.tool;
 			let lastKey = -Infinity, held: { data: string; lines: number } | undefined;
 			const refresh = async (batch?: Marks) => {
 				if (settled) return;
@@ -256,7 +260,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 						stopKey(); waiting = undefined;
 						if (!hint) hint = renewed;
 					}
-					if (pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted) return finish(undefined, pendingSend);
+					const sends = () => pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted;
+					if (sends()) {
+						const far = !byArrow && await d.typed();
+						if (settled) return;
+						// His phone shows the screen later than it is drawn here, so its Enter may have been meant for the card before: from now on Send takes a ↓ first, as in a sheet he did not open.
+						if (sends()) { if (!far) return finish(undefined, pendingSend); byArrow = true; index = 0; read = undefined; drawn = false; }
+					}
 					if (!confirm && versions(list) !== old) drawn = false;
 				} catch {
 					if (!settled) failedSince ??= d.now();
@@ -290,13 +300,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (next < 0) next = list.findIndex(remaining);
 				visit(next < 0 ? list.length : next);
 			};
-			const sendRow = Number(d.tool), backRow = 1 - sendRow;
 			const reviewKey = (step: number, enter: boolean) => {
+				const sendRow = Number(byArrow), backRow = 1 - sendRow;
 				if (step) {
 					if (!drawn) return;
-					const next = d.tool && index === 2 && step < 0 ? backRow : (index + step + 3) % 3;
-					// Only a fresh ↓ from Back after the counts were visible can select Send in a tool-opened sheet.
-					if (d.tool && ((next === sendRow && tooSoon()) || (pendingSend && index === sendRow && step > 0))) return;
+					const next = byArrow && index === 2 && step < 0 ? backRow : (index + step + 3) % 3;
+					// Only a fresh ↓ from Back after the counts were visible can select Send in such a sheet.
+					if (byArrow && ((next === sendRow && tooSoon()) || (pendingSend && index === sendRow && step > 0))) return;
 					index = next; hint = ""; pendingSend = undefined; drawn = false; return;
 				}
 				if (!enter || index === backRow) return backToCard();
@@ -417,7 +427,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (edit && !enter) {
 						if (!repeat || matchesKey(data, "backspace") || matchesKey(data, "left") || matchesKey(data, "right")) key(data);
 					} else if ((repeat || burst) && (!arrow || confirm)) {
-						if (confirm && !(d.tool && arrow)) backToCard();
+						if (confirm && !(byArrow && arrow)) backToCard();
 					} else if (edit) {
 						held = { data, lines: 1 }; stopHeld = d.every(() => { release(); if (!settled) tui.requestRender(); }, 10);
 					} else if (drawn && confirm && enter) {
@@ -442,9 +452,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const height = Math.max(1, tui.terminal.rows - 1);
 					if (confirm) {
 						const actions = zh ? ["送出答案", "返回修改", `採用看過且未答的建議（${eligible().length} 張）`] : ["Submit answers", "Back to edit", `Use seen recommendations (${eligible().length})`];
-						if (d.tool) [actions[0], actions[1]] = [actions[1], actions[0]];
+						if (byArrow) [actions[0], actions[1]] = [actions[1], actions[0]];
 						if (pendingSend) warnings.push(zh ? "檢查中" : "Checking…");
-						const hint = d.tool ? zh ? "↓ 移到「送出答案」，再按 Enter · Esc 取消" : "↓ to Submit answers, then Enter · Esc to cancel" : undefined;
+						const hint = byArrow ? zh ? "↓ 移到「送出答案」，再按 Enter · Esc 取消" : "↓ to Submit answers, then Enter · Esc to cancel" : undefined;
 						const lines = drawAsk(theme, width, height, page, { ...common, ...reviewOf(list, confirm, zh, unfinished()), actions, hint });
 						drawn = page.fits;
 						if (drawn) read ??= 0; else read = undefined;

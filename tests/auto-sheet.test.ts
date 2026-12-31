@@ -1013,6 +1013,27 @@ test("boss_wait_ask with his words ends a need card and draws nothing, also unde
 	assert.ok(!t.requests.some((r) => r.cmd === "gui-lan-face" || r.cmd === "auto-settle" && r.command), "no screen, and no main that is not the command center speaks as it");
 });
 
+test("in a sheet his phone typed into, the Enter he gave twice sends nothing: Send then takes a ↓, and the review still comes from the card", async () => {
+	for (const typed of [true, false]) {
+		const t = await terminal(1), { done } = await t.open(); t.state.typed = typed; t.key("1");
+		t.pause(1100); assert.match(t.draw(), /❯ 1\. 送出答案/); t.key(enter); await settle();
+		assert.equal(t.sends().length, typed ? 0 : 1);
+		if (typed) {
+			assert.match(t.draw(), /❯ 1\. 返回修改[\s\S]*↓ 移到「送出答案」/);
+			t.key(down, enter); await settle(); assert.equal(t.sends().length, 0, "nor a ↓ within the second");
+			assert.ok(t.component); while (!/檢查你的答案/.test(t.draw())) t.key("1");
+			t.key(send); await settle(); assert.equal(t.sends().length, 1);
+		}
+		await done;
+	}
+});
+test("a phone that takes the sheet over while its last look is under way holds the batch back too", async () => {
+	const t = await terminal(1), { done } = await t.open(); t.key("1"); t.pause(1100);
+	for (const f of [...t.ticks.keys()]) f();
+	t.state.typed = true; t.key(enter); await settle();
+	assert.equal(t.sends().length, 0); assert.match(t.draw(), /❯ 1\. 返回修改/); t.key(esc); await done;
+});
+
 test("a sheet that his phone typed into sends the answers and keeps back the card that asks for a secret at the computer", async () => {
 	for (const typed of [true, false]) {
 		const t = await terminal(1); t.state.typed = typed;

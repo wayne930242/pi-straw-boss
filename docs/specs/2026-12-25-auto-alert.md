@@ -168,6 +168,7 @@ Enter 選擇 · ↑/↓ 移動 · 按 n 新增備註 · Tab 切換問題 · Esc 
 - **Tab** and Shift+Tab, or → and ←, change cards. Behind the last card stands **Submit**, the confirmation: the marked answers, their number and their kinds.
   In a sheet he opened himself, Enter sends after a fresh check. ↑ and ↓ move between its rows, Esc leaves without sending and most other keys return to the card without marking.
   In a sheet the agent opened, the cursor starts on **Back to edit**: ↓ moves to the send row, and Enter sends only from there.
+  A sheet he opened turns to that order at the first Enter on the send row once a paired device typed into it: the phone shows the review later than the terminal, so that Enter may have been meant for the last card.
   In both, an Enter on **Submit answers** within one second of the counts appearing sends nothing; **Back to edit** works at once. The confirmation stays, says so and starts the second again.
   The second is counted in ticks of the running process, not by the clock: while it stands still he sees nothing new, and his keys wait.
 - **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.

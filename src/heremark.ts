@@ -56,9 +56,9 @@ export function createHereMark({ ask, pane, every, kind: usual = "ask" }: HereDe
 		const stop = every(() => void renew(), POLL_MS);
 		try {
 			return await fn({ async typed() {
-				const r = await ask({ cmd: "gui-lan-face", face, typed: true });
-				// A server from before this knows no `typed`, and lets no paired device's key but Escape through.
-				return anew || (r.ok ? r.typed === true : r.error === "unknown_face");
+				const r = await ask({ cmd: "gui-lan-face", face, typed: true }).catch(() => undefined);
+				// A server from before this knows no `typed` (`bad_request`), and lets no paired device's key but Escape through. Any other failure leaves it unknown.
+				return anew || (r?.ok ? r.typed === true : r?.error !== "bad_request");
 			} });
 		} finally {
 			over = true;

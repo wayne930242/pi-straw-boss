@@ -1563,6 +1563,7 @@ A refresh keeps the cursor on the same question. When that one was answered, wit
 A bracketed paste marks and sends nothing; one that the terminal does not bracket counts as typing. On the review, keys less than 30 ms apart send nothing either.
 
 The boss's paired phone works the sheet with the keys of the terminal view, as this computer's keyboard does: a key only marks, and only the confirmed review sends.
+His phone shows the terminal a moment late, so in a sheet it typed into the first Enter on **Submit answers** sends nothing: the cursor goes to **Back to edit**, and sending takes a ↓ and an Enter.
 The composer's message does not go in, and an operate session, a teammate's turn, a run and a subagent are refused as everywhere.
 The server cannot tell which key sent the answers, so they are recorded as `terminal`.
 A secret card in the sheet is still answered at the computer: one marked in a sheet that a paired device typed into is not sent, and the result says so.

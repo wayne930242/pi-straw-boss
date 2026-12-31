@@ -194,7 +194,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
 			message = await asBoss(() => d.here(async (held) => {
-				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: async () => view(await snapshot()), only });
+				const out = await drawSheet({ typed: async () => await held?.typed() ?? false, showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: async () => view(await snapshot()), only });
 				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
 				const done = out.batch && await send(out.batch, ac.signal, zh, held), result = done ? done.text : out.reason;
 				if (done) ({ sent, failed } = done);
