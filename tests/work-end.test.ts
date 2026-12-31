@@ -9,7 +9,7 @@ import { addRoute } from "../src/server/allyroute.ts";
 import { jobOwner } from "../src/server/jobrun.ts";
 import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { adoptWork, endPiece, KEEP_MS, leaveWork, passWork, takeWork } from "../src/work/store.ts";
+import { adoptWork, endPiece, endWorkOf, KEEP_MS, leaveWork, passWork, senderOf, takeWork } from "../src/work/store.ts";
 import { waitsHere } from "../src/work/ways.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
@@ -288,6 +288,29 @@ test("a wait that a main handed on is settled where the main has it; the helper 
 	await w.minutes(1);
 	assert.deepEqual([id, helper].map((x) => w.piece(x)!.parts[0]!.lost), [true, undefined]);
 	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
+});
+
+test("a wait that the one who has it answers is settled there, whoever it had it from: handed on after the wait closed, taken up again after its own piece ended, or from a main that had ended", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper, heir] = [w.main(A), w.main(B), w.main("33333333-3333-4333-8333-333333333333")];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	const first = w.piece(id)!.id;
+	endWorkOf(w.stateDir, id, "done", w.now()); // quiet while it waited for an answer of its own
+	w.pass(1000);
+	w.take(id, senderOf(w.stateDir, id)!);
+	assert.notEqual(w.piece(id)!.id, first);
+	assert.equal(w.piece(id)!.parts[0]!.origin.parent, first);
+	passWork(w.stateDir, { from: id, to: heir, now: w.now() });
+	for (const x of [id, helper, heir]) w.todos(x, 1);
+	w.pass(1000);
+	ledger("done");
+	w.pass(1000);
+	passWork(w.stateDir, { from: id, to: helper, now: w.now() }); // before any look
+	await w.minutes(1);
+	const done = (x: string) => w.piece(x)!.parts[0]!.done !== undefined;
+	assert.deepEqual([id, helper, heir].map(done), [true, true, false], "the one it was handed to while its giver still had it goes on");
 });
 
 test("no ledger folder that can be read: nothing of a wait is settled by that", async () => {

@@ -14,11 +14,12 @@ export const linkDevice = (id: string | undefined) => (id?.startsWith("link:") ?
 
 /** The session or program that posted it here, or that a tower posted it for. */
 export const posterOf = (it: Item) => (it.dispatch?.requester.id ?? it.posted.by).replace(/^session:/, "");
-/** Who a pool item comes from: the device that sent it, else whom its poster served when it posted it (`Item.work`), else the ticket it is bound to. */
+/** Who a pool item comes from: the device that sent it, else whom its poster served when it posted it (`Item.work`), else the ticket it is bound to. A standing item serves its poster's sender in its first round; of the later ones only the teams stay. */
 export function itemOrigin(it: Item): Origin {
 	if (it.from) return { kind: it.from.give ? "give" : "item", device: it.from.device, team: it.from.team, ref: it.id };
 	const device = linkDevice(posterOf(it)), ticket = ticketOf(it);
-	return device ? { kind: "message", device } : it.work ?? (ticket ? { kind: "ticket", ref: ticket } : { kind: "unknown" });
+	const { team, teams, parent } = it.work ?? {}, work: Origin | undefined = it.work && it.every !== undefined && it.runs > 0 ? { kind: "unknown", ...(team ? { team } : {}), ...(teams ? { teams } : {}), ...(parent ? { parent } : {}) } : it.work;
+	return device ? { kind: "message", device } : work ?? (ticket ? { kind: "ticket", ref: ticket } : { kind: "unknown" });
 }
 const ticketOf = (it: Item) => { const t = it.source?.id ?? it.task.metadata?.ticket; return typeof t === "string" && t ? t : undefined; };
 

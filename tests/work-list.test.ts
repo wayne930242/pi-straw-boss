@@ -710,6 +710,42 @@ test("an item that a main at work took for a thing and finished: the thing is do
 	assert.deepEqual(machine().list()!.things, [], "what was settled is told for 24 hours, also of a piece that goes on");
 });
 
+test("an item left over from a thing that is done takes nothing back when it is dropped, whichever ends last; one of a thing nobody did is lost", async () => {
+	const poster = w.main(sid(1), { status: "working" });
+	w.todos(poster, 1);
+	waitsAre("taken", "taken");
+	takeWait(poster, 1);
+	const one = posted(poster);
+	w.pass(1000);
+	waitsAre("done", "taken");
+	await w.look(1000);
+	assert.deepEqual(is(), { m1: "open" });
+	w.pass(1000);
+	updateItem(w.stateDir, itemKey(), one, undefined, (it) => ({ ...it, state: "dropped", last: { at: w.now(), outcome: "dropped" } }));
+	assert.deepEqual(is(), { m1: "done" });
+	takeWait(poster, 2);
+	const two = posted(poster);
+	waitsAre("done", "declined");
+	await w.look(1000);
+	w.pass(1000);
+	updateItem(w.stateDir, itemKey(), two, undefined, (it) => ({ ...it, state: "dropped", last: { at: w.now(), outcome: "dropped" } }));
+	assert.deepEqual(is(), { m1: "done", m2: "lost" });
+});
+
+test("a standing item serves what its poster served in its first round only; the later ones keep the team", async () => {
+	const [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	w.todos(poster, 1);
+	waitsAre("taken");
+	takeWait(poster, 1);
+	const it = posted(poster, { every: HOUR });
+	const round = () => { const n = claimed(it, taker), origin = w.piece(taker)!.parts.at(-1)!.origin; finishItem(w.stateDir, itemKey(), it, { n, now: w.now() }); return origin; };
+	assert.equal(round().ref, "m1");
+	w.pass(HOUR + 1000);
+	await w.look(1000); // the look settles the round
+	const later = round();
+	assert.deepEqual([later.kind, later.ref, later.team], ["unknown", undefined, A]);
+});
+
 /** The waits of the workspace `wA` here, as its ledger has them: `m1` is wait 1, and so on. */
 function waitsAre(...states: string[]) {
 	mkdirSync(join(w.stateDir, "tower", "wA"), { recursive: true });

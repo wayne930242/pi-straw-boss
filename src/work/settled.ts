@@ -1,7 +1,7 @@
 import { CLOSING_WAIT_STATES, WAIT_KEEP_MS } from "../link/kinds.ts";
 import type { Item } from "../pool/rule.ts";
 import { type Origin, type Part, type Piece, senderNow } from "./piece.ts";
-import { changePiece, lastPiece, safely } from "./store.ts";
+import { changePiece, lastPiece, readPiece, safely } from "./store.ts";
 import { type KeptWait, waitsHere } from "./ways.ts";
 
 // When a part of a piece is settled though its main goes on, as the pool and the towers' ledgers say it: for the server's look (server/worklook.ts), and for what a session serves at the moment it posts something, before any look.
@@ -27,9 +27,10 @@ function open(p: Piece, part: Part, it: Item | undefined, by: HeldBy): boolean {
 }
 /**
  * When a part that its piece still holds was settled, and whether without having been done; undefined while it is not. The part of a wait ends with the wait, though its main goes on: also one that a turn took up from the wait's own words, which has the
- * wait's id, but not one that another main was handed (`parent`), whose work it is then. A wait that is gone without a word of its end was not done, as far as anybody can tell.
+ * wait's id, but not one that was handed on (`parent`, read by `gave`) by a main that still had its piece when the wait closed: that one answered it, and what it handed on is work of its own. What was handed on later, or came from a piece that had
+ * ended by then (an adopted wait, a main woken again), ends with the wait. A wait that is gone without a word of its end was not done, as far as anybody can tell.
  */
-function settledAt(p: Piece, x: Part, now: number, { waits, unread }: ReturnType<typeof waitsHere>, by: HeldBy): { done: number; lost?: true } | undefined {
+function settledAt(p: Piece, x: Part, now: number, { waits, unread }: ReturnType<typeof waitsHere>, by: HeldBy, gave: (piece: string) => Piece | undefined): { done: number; lost?: true } | undefined {
 	if (x.item !== undefined || x.ticket !== undefined) {
 		try {
 			const it = x.item === undefined ? undefined : by.item(x.item);
@@ -37,15 +38,17 @@ function settledAt(p: Piece, x: Part, now: number, { waits, unread }: ReturnType
 			return open(p, x, it, by) ? undefined : { done: now, ...(it && !it.from && (it.every === undefined ? it.state : it.last?.outcome) !== "done" ? { lost: true as const } : {}) };
 		} catch { return undefined; } // a busy pool settles nothing
 	}
-	const w = x.wait !== undefined ? waits.find((y) => y.key === x.wait) : x.origin.ref === undefined || x.origin.parent !== undefined ? undefined : waits.find((y) => y.dir === "in" && y.wait === x.origin.ref), key = w?.key ?? x.wait;
+	const w = x.wait !== undefined ? waits.find((y) => y.key === x.wait) : x.origin.ref === undefined ? undefined : waits.find((y) => y.dir === "in" && y.wait === x.origin.ref), key = w?.key ?? x.wait;
 	if (key === undefined || unread(key)) return undefined;
 	if (!w) return { done: now, lost: true };
 	const fate = waitFate(w, now);
-	return !fate || fate.is === "open" ? undefined : { done: fate.at, ...(fate.is === "lost" ? { lost: true as const } : {}) };
+	if (!fate || fate.is === "open") return undefined;
+	const giver = x.wait === undefined && x.origin.parent !== undefined && x.at <= fate.at ? gave(x.origin.parent) : undefined;
+	return giver && (giver.end === undefined || giver.end.at > fate.at) ? undefined : { done: fate.at, ...(fate.is === "lost" ? { lost: true as const } : {}) };
 }
 /** `p` with each part that is settled marked so, on the disk too while it is open. */
 export function settle(stateDir: string, p: Piece, now: number, waits: ReturnType<typeof waitsHere>, by: HeldBy): Piece {
-	const how = new Map(p.parts.flatMap((x) => { const got = x.done === undefined ? settledAt(p, x, now, waits, by) : undefined; return got ? [[keyOf(x), got] as const] : []; }));
+	const how = new Map(p.parts.flatMap((x) => { const got = x.done === undefined ? settledAt(p, x, now, waits, by, (piece) => readPiece(stateDir, piece)) : undefined; return got ? [[keyOf(x), got] as const] : []; }));
 	const marked = (q: Piece): Piece => ({ ...q, parts: q.parts.map((y) => (y.done === undefined ? { ...y, ...how.get(keyOf(y)) } : y)) });
 	return how.size ? changePiece(stateDir, p.id, marked) ?? marked(p) : p;
 }
