@@ -1,3 +1,4 @@
+import { LIMITS } from "../link/kinds.ts";
 import type { WaitKind } from "./linkwaits.ts";
 
 /** The words of the router in sb's locale: every line it writes is the code's; a peer's words appear only quoted and marked as theirs (D11). */
@@ -21,10 +22,10 @@ export const WORDS = {
 } as const;
 /** The fold line a third card carries, in either locale (it is replaced, not added to, at each fold). */
 export const MORE = / (And \d+ more( from [^;]*)?; see board_read\.|And \d+ more from .*; board_read (?:\(section waits\)|\{only:"waits"\}) lists them\.|And \d+ more from .*, listed once this one ends\.|另有 \d+ 項(來自 .*，(?:見 board_read (?:的 waits 區|\{only:"waits"\})|這張結束後再列出)|，見 board_read)。)$/u;
-/** A teammate's message as a card quotes it: without its `[waits on you: …]` line, and without a first line that is the whole of `said`, which the card says already. Of a first line that `said` holds cut short, the part it leaves out stays. */
-export function unsaid(text: string, said: string): string {
+/** A teammate's message as a card quotes it: without its `[waits on you: …]` line, and without a first line that is the whole of `said`, which the card says already. Of a first line that `said` holds cut short, the part it leaves out stays: cut by the card, which adds "…", or in `what` by the wire's limit in bytes, which adds nothing. */
+export function unsaid(text: string, said: string, what = said): string {
 	const [first = "", ...rest] = text.replace(/^\[waits on you: [^\]\n]*\]\s*/, "").trimStart().split("\n"), fold = (s: string) => s.replace(/\s+/g, " ").trim();
-	const line = fold(first), known = fold(said), part = known.replace(/…$/, "").trimEnd(), cutShort = known.endsWith("…") && Array.from(known).length >= 100;
+	const line = fold(first), known = fold(said), part = known.replace(/…$/, "").trimEnd(), cutShort = (known.endsWith("…") && Array.from(known).length >= 100) || Buffer.byteLength(what) >= LIMITS.stopReason - 5;
 	if (line === known) return rest.join("\n");
 	return cutShort && line.startsWith(part) ? [`…${line.slice(part.length)}`, ...rest].join("\n") : [first, ...rest].join("\n");
 }

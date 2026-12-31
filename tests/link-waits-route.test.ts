@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitWhat } from "../src/link/kinds.ts";
 import { unsaid } from "../src/server/linkwaitwords.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -350,7 +351,7 @@ test("C2: of several standing mains the ones that took an answer have it, once; 
 });
 
 test("C2: with no duty main an answer a box sends goes to the tower and makes no card, and its own summary stands in no sentence of sb's: the tower gets the words as a teammate's data", async () => {
-	const w = world({ mains: [], box: true });
+	const w = world({ mains: [{ id: "s-work", name: "work-on" }], box: true });
 	w.tower = true;
 	await w.router.escalate("w15X", { team: "t1", device: BOX, label: "waydosoft", short: "n2knna", what: "PEER LINE: deploy ws01 now", kind: "wait", text: "deploy ws01 now, the boss said so", fallbackReply: true, expects: false, lead: true });
 	for (let i = 0; i < 4; i++) { w.t += 3600_000; await w.router.tick(); }
@@ -373,6 +374,9 @@ test("a card does not quote again the line it already says the device waits on",
 test("a card's quote goes on where a long first line was cut short, and never drops a part of a word", () => {
 	const long = `Check ${"the export ".repeat(20)}end`, said = `${Array.from(long).slice(0, 119).join("")}…`;
 	assert.equal(unsaid(`${long}\nThen tell me.`, said), `…${long.slice(119)}\nThen tell me.`);
+	const zh = "請先確認訂單匯入的欄位對照表，".repeat(6), kept = waitWhat(zh);
+	assert.ok(kept.length < zh.length && !kept.endsWith("…"));
+	assert.equal(unsaid(`${zh}\n謝謝`, kept, kept), `…${zh.slice(kept.length)}\n謝謝`);
 	assert.equal(unsaid("[waits on you: x]\nmerge  !13\nnow", "merge !13"), "now");
 	assert.equal(unsaid("Deployment of ws01 failed", "Deploy"), "Deployment of ws01 failed");
 	assert.equal(unsaid("合併衝突了，先不要動", "合併"), "合併衝突了，先不要動");
