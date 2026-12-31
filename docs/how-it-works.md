@@ -1554,12 +1554,13 @@ A tab label alone does not count, and wait cards always require an individual ch
 Only Enter on **Submit answers** sends anything; unanswered cards stay open.
 **Back to edit** returns to the cards and Esc leaves without sending.
 
-When the tool opens the sheet, or his own command takes over a second to open it, the sheet starts locked and the review starts on **Back to edit**.
-Only a fresh ↑ or ↓ unlocks the sheet.
+The sheet opens unlocked: the first key works, also for a restored draft or a refreshed list.
+When the tool opens the sheet, or his own command takes over a second to open it, the review starts on **Back to edit**.
 After the counts have been visible for a second, ↓ moves to **Submit answers**.
 If his command opened the sheet within a second, the review starts on **Submit answers** instead.
-Pressing Enter there in the first second returns to the cards and locks the sheet.
-A draft reopening, a change to the current card or a marked card under review, or the first arrival on an empty sheet also locks it.
+Pressing Enter there in the first second returns to the cards and sends nothing.
+A refresh keeps the cursor on the same question. When that one was answered, withdrawn or replaced, it stays under the cursor with nothing to choose until Tab or an arrow.
+A bracketed paste marks and sends nothing. On the review, keys less than 30 ms apart send nothing either.
 The sheet closes after ten idle minutes but keeps marks and drafts, even across a reload in the same session.
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).

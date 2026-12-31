@@ -169,7 +169,7 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 - **`s`** shows the number marked, confirms that all appeared on screen and counts them by kind.
   In a sheet he opened himself, Enter sends after a fresh check. ← goes back to edit, Esc leaves without sending and any other key returns to the list without marking.
   In a sheet the agent opened, the cursor starts on **Back to the list**: ↓ moves to the send row, and Enter sends only from there.
-  In both, an Enter within one second of the confirmation appearing goes back to the list, which says that nothing was sent and waits for ↑ or ↓: more Enters must not open a card and change its answer.
+  In both, an Enter within one second of the confirmation appearing goes back to the list, which says that nothing was sent. A card opens there on its marked answer, so more Enters keep it.
 - **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.
 - New cards join their group while the sheet is open and never move the row he is on.
 - Doubles are not merged. Merging needs someone to reword two cards, and that is the copy he ruled out. Cards of one project stand together, which is where doubles meet.
@@ -178,24 +178,26 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 ### Focus, drafts and recovery
 
 Herdr shows the pane as waiting for an answer while the sheet is open.
-When the tool opens the sheet, the footer says **Press ↑ or ↓ to begin; Esc closes**.
-The same lock applies to restored drafts, a refresh that closes a detail or confirmation, and a change to or removal of the card under the list cursor.
-It also applies when cards arrive in an empty list.
-Waiting never unlocks the sheet, and neither does the repeat event of an arrow already held. Opening it by command without a draft needs no unlocking, unless it took more than a second to appear: by then he may be typing elsewhere, so it counts as one the agent opened.
-A terminal without the Kitty protocol reports a held arrow as separate presses, so a held arrow can unlock the sheet there; the confirmation below still stops the text after it.
-The first arrow moves the cursor, and consecutive arrows move it even before the next frame. Opening, marking and sending require a frame showing the target.
-Typing within 30 ms of the unlocking arrows keeps the sheet locked.
+The sheet opens unlocked and the first key works, however it was opened (the owner, 2026-12-31).
+The same holds for a restored draft, a refreshed list and the return from a confirmation.
+Opening, marking and sending require a frame showing the target, so a key handled before the frame is painted does nothing there.
+A refresh keeps the cursor on the same question. When that question was answered, withdrawn or replaced, it stays under the cursor with nothing to choose until he presses Tab or an arrow; no other card takes its place.
+The sheet the tool opened, or one that took more than a second to appear, starts its confirmation on **Back to edit**: he may be typing elsewhere.
 
-One stray arrow can still unlock a sheet the agent opened while he types for elsewhere.
-The sentence that follows may tick cards, since `a` and Space are part of it. It must not send them.
-No pause and no speed tells a typed `s` and Enter from meant ones, so sending there needs a key that no text produces.
+Text typed for elsewhere may then mark cards. It must not send them.
+No pause and no speed tells a typed Enter from a meant one, so sending from such a sheet needs a key that no text produces.
 That key is ↓, which already moves through every list of the sheet, and the confirmation names it.
 The cursor starts on the harmless row, a repeat event does not move it, nor does a ↓ in the first second of the confirmation, and the send row must be on screen before Enter counts.
-What remains needs a stray arrow, a tick, an `s` and, over a second later, another stray ↓ and an Enter.
+What remains needs a tick, the Submit tab, a stray ↓ over a second later and an Enter.
 
-If a look finishes in the 30 ms after Space, `a` or `A`, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
+A paste is recognised by pi's bracketed paste, which arrives as one event, and marks nothing.
+The time between keys is not evidence on the list: a stalled process handles separate presses together.
+A terminal that does not bracket a paste delivers it key by key, like typing.
+On the confirmation, where a wrong key can send, keys handled less than 30 ms apart still count as a burst and send nothing.
+
+If a look finishes in the 30 ms after an Enter on the confirmation, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
 If Enter arrives during a check, the confirmation says **Checking…**. The same check accepts that Enter once if the confirmation still stands and the marked versions match.
-Outside the editor, a paste, a multi-character event or a burst of keys less than 30 ms apart cannot mark or send a card.
+Outside the editor, a paste or another multi-character event cannot mark or send a card.
 If the card closes during an edit, the text stays available to copy. Enter sends nothing.
 
 The editor counts remaining characters against 2,048 bytes for a condition or 8,192 for an answer, preserving excess text for editing.

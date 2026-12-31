@@ -202,21 +202,20 @@ test("wait cards have no recommendation: explicit choice only, with the recorded
 	assert.deepEqual([press.workspace, press.via, json.op, json.act, json.option, json.asker], ["wA", "ask", "press", "choose", 1, undefined]); assert.equal(json.sheetDigest, digestOf([t.state.waits[0]]));
 });
 
-const lock = /按 ↑ 或 ↓ 開始作答，Esc 先關閉/;
 for (const [prefix, suffix, gap] of [
 	["please", " run the tests\r", 150], ["please run", " the tests\r", 150], ["wait for", " all tests\r", 150],
 	["go", "\r\r", 150], ["ok", "\rnow do it\rrun tests\r", 150], ["ㄐ", "ㄧㄣ\r", 150], ["今", "天先不要動\r", 150],
 	...[150, 400, 1200].flatMap(ms => ["ask them to wait\r", "please run the tests\r", "go slow\r"].map(words => ["", words, ms] as const)),
-] as const) test(`tool opening: ${prefix} | ${JSON.stringify(suffix)} at ${gap} ms cannot mark or send`, async () => {
+] as const) test(`tool opening: ${prefix} | ${JSON.stringify(suffix)} at ${gap} ms cannot send`, async () => {
 	const t = await terminal(); for (const c of t.cards) c.need!.touches = ["production", "delete"];
 	const { done } = await t.open(true);
 	for (const ch of prefix) { t.component!.handleInput!(ch); t.pause(150); }
 	if (prefix) t.pause(1150);
 	for (const ch of suffix) {
-		t.component!.handleInput!(ch); t.pause(gap); await settle();
-		assert.equal(t.sends().length, 0); assert.doesNotMatch(t.draw(), /■|檢查你的答案/);
+		if (!t.component) break;
+		t.component.handleInput!(ch); t.pause(gap); await settle(); assert.equal(t.sends().length, 0);
 	}
-	assert.match(t.draw(), lock); t.key(esc); await done;
+	if (t.component) t.key(esc); if (t.component) t.key(esc); await done;
 });
 
 test("stray prose with digits and several Enters reaches the tool review and attempts Enter there without sending", async () => {
@@ -266,12 +265,13 @@ test("↑ while the last check runs takes the Enter back; another ↓ does not",
 	}
 });
 
-test("an Enter within a second goes back to the list, which says so and waits for an arrow; it sends after that second", async () => {
+test("an Enter within a second goes back to the list, which says so; it sends after that second", async () => {
 	for (const wait of [0, 900]) {
 		const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.pause(wait); assert.match(t.draw(), /❯ 1\. 送出答案/); t.key(enter); await settle();
 		assert.equal(t.sends().length, 0); assert.ok(t.component); assert.match(t.draw(), /■ Q1 /); assert.doesNotMatch(t.draw(), /檢查你的答案/);
-		assert.match(t.draw(), /太快，沒有送出/); assert.match(t.draw(), lock); t.key(enter, enter, tab); assert.doesNotMatch(t.draw(), /檢查你的答案/); assert.match(t.draw(), /■ Q1 /);
-		t.key(up, tab); t.pause(1000); t.key(enter); await done; assert.equal(t.sends().length, 1);
+		assert.match(t.draw(), /太快，沒有送出/);
+		t.key(tab); assert.match(t.draw(), /檢查你的答案/); t.pause(1000); t.key(enter); await done; assert.equal(t.sends().length, 1);
+		assert.deepEqual(t.answers().map(a => a.replies), [[{ choices: [1] }], [{ choices: [1] }]]);
 	}
 });
 
@@ -284,11 +284,10 @@ test("after the tool opened the sheet a ↓ in the first second of the confirmat
 	}
 });
 
-test("a sheet he asked for that comes up over a second later is locked and has the send row: his fingers may be elsewhere by then", async () => {
+test("a sheet he asked for that comes up over a second later has the send row of a tool's: his fingers may be elsewhere by then", async () => {
 	for (const late of [900, 1100]) {
-		const t = await terminal(2); t.state.late = late; const { done } = await t.open();
-		if (late < 1000) { assert.doesNotMatch(t.draw(), lock); t.key("1", "1"); assert.match(t.draw(), /❯ 1\. 送出答案/); }
-		else { assert.match(t.draw(), lock); t.key("1", up, "1", "1"); assert.match(t.draw(), /❯ 1\. 返回修改/); }
+		const t = await terminal(2); t.state.late = late; const { done } = await t.open(); t.key("1", "1");
+		assert.match(t.draw(), late < 1000 ? /❯ 1\. 送出答案/ : /❯ 1\. 返回修改/);
 		t.key(send); await done; assert.equal(t.answers().length, 2);
 	}
 });
@@ -308,39 +307,37 @@ test("his own answer replaced by a condition, or the other way round, is printed
 	t.key("3", "改寫", enter); assert.match(t.notes(), /只限週五之前/); t.key(esc); await done;
 });
 
-test("a held arrow's repeats never unlock; letting go and pressing again does", async () => {
-	const t = await terminal(3), { done } = await t.open(true);
-	for (let i = 0; i < 5; i++) { t.component!.handleInput!("\x1b[1;1:2A"); t.pause(33); assert.match(t.draw(), lock); }
-	t.key("1"); assert.doesNotMatch(t.draw(), /■/); t.key(down); assert.doesNotMatch(t.draw(), lock); t.key("\x1b[1;1:2A", enter); assert.match(t.draw(), /■ Q1 /); t.key(esc); await done;
+test("the first key works, whoever opened the sheet: a number, Enter or an arrow", async () => {
+	for (const tool of [true, undefined]) for (const [key, shown] of [["1", /■ Q1 /], [enter, /■ Q1 /], [down, /❯ 2\. 原樣/], [tab, /要改第2頁嗎/], ["n", /備註：/]] as const) {
+		const t = await terminal(2), { done } = await t.open(tool); assert.doesNotMatch(t.draw(), /開始作答/);
+		t.key(key); assert.match(t.draw(), shown); t.key(esc); if (t.component) t.key(esc); await done;
+	}
 });
 
-test("cards that arrive in an empty list lock it, whoever opened it", async () => {
-	const t = await terminal(0), { done } = await t.open(); assert.doesNotMatch(t.draw(), lock); t.cards.push(card(1)); await t.tick(); assert.match(t.draw(), lock);
-	for (const ch of " run all tests\r") { t.component!.handleInput!(ch); t.pause(150); await settle(); }
-	assert.doesNotMatch(t.draw(), /■/); assert.equal(t.sends().length, 0); t.key(down, "1"); assert.match(t.draw(), /■ Q1 /);
-	t.cards.shift(); await t.tick(); t.key(down); t.cards.push(card(2), card(3)); await t.tick(); assert.match(t.draw(), lock); t.key(esc); await done;
+test("cards that arrive in an empty list take keys once they are on screen", async () => {
+	const t = await terminal(0), { done } = await t.open(); t.cards.push(card(1));
+	for (const f of [...t.ticks.keys()]) f(); await settle(); // received, not painted
+	t.component!.handleInput!("1"); assert.doesNotMatch(t.draw(), /■/); t.key("1"); assert.match(t.draw(), /■ Q1 /); t.key(esc); await done;
 });
 
-test("a look during the 30 ms of a number, Enter or bulk cancels the key only if its cards changed, and says so", async () => {
-	for (const press of ["1", enter, "bulk"]) for (const change of ["none", "other", "own"]) {
-		const t = await terminal(8), { done } = await t.open(); if (press === "bulk") t.key(tab, prev, prev, up);
-		t.component!.handleInput!(press === "bulk" ? enter : press); t.state.now += 10;
-		if (change === "other") t.cards.push(card(9, "乙專案")); // never on screen, so no key acts on it
-		if (change === "own") t.cards[press === "bulk" ? 1 : 0]!.digest = "new";
+test("a look during the 30 ms of the bulk key cancels it only if its cards changed, and says so", async () => {
+	for (const change of ["none", "other", "own"]) {
+		const t = await terminal(8), { done } = await t.open(); t.key(tab, prev, prev, up);
+		t.component!.handleInput!(enter); t.state.now += 10;
+		if (change === "other") t.cards.push(card(9, "乙專案")); // never on screen, so the key does not act on it
+		if (change === "own") t.cards[1]!.digest = "new";
 		for (const [f, ms] of [...t.ticks]) if (ms === 2000) f();
 		await settle(); t.pause(50);
-		if (change !== "own") assert.equal(t.draw().match(/■/g)?.length, press === "bulk" ? 2 : 1, press + change);
-		else { assert.doesNotMatch(t.draw(), /■/); assert.match(t.draw(), press === "bulk" ? /清單剛更新，請再按一次/ : lock); }
+		if (change !== "own") assert.equal(t.draw().match(/■/g)?.length, 2, change);
+		else { assert.doesNotMatch(t.draw(), /■/); assert.match(t.draw(), /清單剛更新，請再按一次/); }
 		t.key(esc); await done;
 	}
 });
 
-test("a stalled process, buffered keys, paste and thirty seconds of silence do not unlock the sheet", async () => {
-	const t = await terminal(), { done } = await t.open(true); t.key(..."please"); t.state.now += 1200;
-	for (const ch of " run") { t.component!.handleInput!(ch); t.state.now++; }
-	t.pause(150); for (const ch of " all the tests\r") { t.component!.handleInput!(ch); t.pause(150); await settle(); assert.equal(t.sends().length, 0); }
-	t.pause(30_000); t.key("\x1b[200~\x1b[BAs\r\x1b[201~", "A", "s", enter); await settle();
-	assert.equal(t.sends().length, 0); assert.doesNotMatch(t.draw(), /■/); assert.match(t.draw(), lock); t.key(esc); await done;
+test("a bracketed paste on the list marks nothing, whatever it holds", async () => {
+	const t = await terminal(), { done } = await t.open(true);
+	for (const words of ["1", "\r", "\x1b[B\r", "1111\r"]) { t.key(`\x1b[200~${words}\x1b[201~`); assert.match(t.draw(), /❯ 1\. 修改/); }
+	assert.doesNotMatch(t.draw(), /■/); t.key(esc); await done; assert.equal(t.sends().length, 0);
 });
 
 test("a closed card keeps its editor and the rest of the sentence cannot answer another card", async () => {
@@ -360,7 +357,7 @@ for (const mode of ["detail", "confirm", "edit"]) test(`refresh closes ${mode}: 
 		for (const ch of " when the build passes\r") {
 			t.component!.handleInput!(ch); t.pause(gap); await settle(); assert.equal(t.sends().length, 0); assert.deepEqual(t.draw().match(/■ Q\d+/g), marked);
 		}
-		if (mode === "edit") { assert.match(t.draw(), /only when the build passes/); t.key(esc); } else assert.match(t.draw(), lock);
+		if (mode === "edit") { assert.match(t.draw(), /only when the build passes/); t.key(esc); }
 		t.key(esc); await done;
 	}
 });
@@ -372,25 +369,39 @@ test("four arrows before paint move four rows; only the painted target accepts a
 	assert.match(t.draw(), /❯ 5\. 第五/); assert.doesNotMatch(t.draw(), /■/); t.key(enter); assert.match(t.draw(), /■ Q1 /); t.key(esc); await done;
 });
 
-test("the first arrow steps immediately, including in a burst, and locked Esc always closes", async () => {
+test("the first arrow steps immediately, including in a burst", async () => {
 	const t = await terminal(6, "en_US.UTF-8"); t.cards[0].questions![0].options.push("Third", "Fourth", "Fifth"); const { done } = await t.open(true);
-	assert.match(t.draw(), /Press ↑ or ↓ to begin; Esc closes/);
 	for (let i = 0; i < 4; i++) t.component!.handleInput!(down);
 	t.pause(50); assert.match(t.draw(), /❯ 5\. Fifth/); t.key(enter); assert.match(t.draw(), /■ Q1 /); t.key(esc); await done;
-	const again = await t.open(true); t.key(esc); assert.ok(!t.component); await again.done;
 });
 
-test("an arrow buffered together with typing is not an intentional unlock", async () => {
-	for (const keys of [["x", down], [down, "x"]]) {
-		const t = await terminal(), { done } = await t.open(true);
-		for (const k of keys) t.component!.handleInput!(k);
-		t.pause(1500); t.key("1", prev, enter); await settle(); assert.equal(t.sends().length, 0); assert.match(t.draw(), lock); t.key(esc); await done;
+test("a refreshed list keeps the cursor on the same question, whatever was added or removed above it", async () => {
+	const t = await terminal(4), { done } = await t.open(); t.key(tab, tab, down);
+	t.cards.shift(); t.cards.unshift(card(8), card(9)); await t.tick();
+	assert.match(t.draw(), /要改第3頁嗎/); assert.match(t.draw(), /❯ 2\. 原樣/); t.key(enter); assert.match(t.draw(), /■ Q3 /);
+	assert.equal(t.draw().match(/■/g)?.length, 1); t.key(esc); await done;
+});
+
+test("a question closed under the cursor stays there with nothing to choose; no other card takes its place until he moves", async () => {
+	for (const [key, next] of [[tab, /要改第2頁嗎/], [down, /要改第2頁嗎/], [up, /檢查你的答案/]] as const) {
+		const t = await terminal(3), { done } = await t.open(); t.cards.shift(); await t.tick(); await t.tick();
+		assert.match(t.draw(), /要改第1頁嗎/); assert.match(t.draw(), /Q1: 已變更或關閉，未勾選/); assert.match(t.draw(), /Tab 看下一張/); assert.doesNotMatch(t.draw(), /❯/);
+		t.key("1", enter, "n", "2", enter); assert.match(t.draw(), /要改第1頁嗎/); assert.doesNotMatch(t.draw(), /■/);
+		t.key(key); assert.match(t.draw(), next); assert.doesNotMatch(t.draw(), /Q1 /); t.key(esc); await done;
 	}
 });
 
-test("a row closing under the cursor locks numbers and Enter until an arrow", async () => {
-	const t = await terminal(3), { done } = await t.open(); t.cards.shift(); await t.tick(); t.draw(); t.pause(50); t.key("1", enter);
-	assert.doesNotMatch(t.draw(), /■|檢查你的答案/); assert.match(t.draw(), lock); t.key(down, "1"); assert.match(t.draw(), /■ Q2 /); t.key(esc); await done;
+test("a question revised under the cursor stays selected, and a key pressed before it is repainted does nothing", async () => {
+	const t = await terminal(3), { done } = await t.open(); t.key(tab); t.cards[1]!.digest = "new"; t.cards.shift();
+	for (const f of [...t.ticks.keys()]) f(); await settle();
+	t.component!.handleInput!(enter); t.pause(50); assert.match(t.draw(), /要改第2頁嗎/); assert.doesNotMatch(t.draw(), /■/);
+	t.key(enter); assert.match(t.draw(), /■ Q2 /); t.key(esc); await done;
+});
+
+test("a question that closed while he reviewed is not replaced by another when the confirmation goes away", async () => {
+	const t = await terminal(3), { done } = await t.open(); t.key(tab, "1"); t.key(prev, prev); assert.match(t.draw(), /要改第1頁嗎/);
+	t.key(prev); assert.match(t.draw(), /檢查你的答案/); t.cards.shift(); await t.tick(); t.pause(); t.key(down, enter); // Back to edit
+	assert.match(t.draw(), /要改第1頁嗎/); assert.match(t.draw(), /Tab 看下一張/); t.key(tab); assert.match(t.draw(), /要改第2頁嗎/); t.key(esc); await done;
 });
 
 for (const change of ["none", "digest", "back", "lost"]) test(`Enter during an in-flight look: ${change}`, async () => {
@@ -407,7 +418,7 @@ for (const change of ["none", "digest", "back", "lost"]) test(`Enter during an i
 
 test("a changed card in the final look cancels the entire confirmation", async () => {
 	const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.cards.shift(); t.key(send); await settle();
-	assert.equal(t.sends().length, 0); assert.match(t.draw(), lock); t.key(esc); await done;
+	assert.equal(t.sends().length, 0); assert.doesNotMatch(t.draw(), /檢查你的答案/); t.key(esc); await done;
 });
 
 test("Kitty repeats move both ways and erase, never repeat Enter", async () => {
@@ -501,11 +512,22 @@ test("an unrelated key, IME event, paste or held key backs out of confirmation",
 	}
 });
 
-test("bursts under 30 ms suppress even their first mark or final send; genuine arrow sequences work", async () => {
-	const t = await terminal(2), { done } = await t.open();
-	const burst = (...keys: string[]) => { for (const k of keys) { if (!t.component) break; t.component.handleInput!(k); t.pause(29); } t.pause(31); };
-	burst("1", "s", "k"); assert.doesNotMatch(t.draw(), /■/); burst(enter, enter, enter, enter); assert.doesNotMatch(t.draw(), /■/);
-	t.key(tab, "1", prev); t.pause(); burst(enter, enter); await settle(); assert.equal(t.sends().length, 0); assert.match(t.draw(), /■ Q2 /); t.key(esc); await done;
+test("on the confirmation, keys under 30 ms apart send nothing; on the list each one counts", async () => {
+	const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.pause();
+	for (const keys of [[enter, enter], [enter, "x"], ["x", enter]]) {
+		if (!/檢查你的答案/.test(t.draw())) t.key(tab);
+		t.pause(); for (const k of keys) { t.component!.handleInput!(k); t.pause(29); } t.pause(31); await settle(); assert.equal(t.sends().length, 0, JSON.stringify(keys));
+	}
+	t.key(esc); if (t.component) t.key(esc); await done;
+});
+
+test("presses queued while the process stood still are each handled: the first key counts, and so does one after the repaint", async () => {
+	const t = await terminal(3), { done } = await t.open(true);
+	t.component!.handleInput!("1"); t.component!.handleInput!("1"); // Q2 was not on screen yet for the second
+	assert.match(t.draw(), /■ Q1 .*□ Q2 /);
+	t.component!.handleInput!(enter); assert.match(t.draw(), /■ Q1 .*■ Q2 .*□ Q3 /);
+	t.component!.handleInput!(down); t.draw(); t.component!.handleInput!(enter); assert.match(t.draw(), /■ Q3 /); // ↓ and Enter, no time between
+	assert.equal(t.sends().length, 0); t.pause(); t.key(esc); await done;
 });
 
 test("one failed look keeps a draft and marks; a successful look checks the digest before sending", async () => {
@@ -530,8 +552,8 @@ test("60 seconds of failures: announce and refill only the draft for this card a
 		assert.match(t.a.notices.at(-1)!.text, /草稿.*保留|保留.*草稿/); t.state.lost = false; if (replaced) t.cards[1]!.digest = "new";
 		const next = await t.open();
 		if (replaced) { assert.doesNotMatch(t.draw(), /草稿字句/); assert.match(t.a.notices.at(-1)!.text, /草稿字句/); t.key(esc); }
-		else { assert.match(t.draw(), /草稿字句/); t.pause(30_000); t.key("X", enter); assert.match(t.draw(), /草稿字句/); assert.doesNotMatch(t.draw(), /草稿字句X|■/); t.key(up, enter, enter, prev, send); }
-		await next.done; if (!replaced) assert.deepEqual(t.answers()[0]!.replies, [{ choices: [0], note: "草稿字句" }]);
+		else { assert.match(t.draw(), /草稿字句/); t.key("X", enter, enter, prev, send); }
+		await next.done; if (!replaced) assert.deepEqual(t.answers()[0]!.replies, [{ choices: [0], note: "草稿字句X" }]);
 	}
 });
 
@@ -673,10 +695,10 @@ test("held and rapid page keys scroll the review both ways without leaving it", 
 	t.key(esc); await done;
 });
 
-test("fold and unfold do not unlock a tool sheet or trap a sheet locked by refresh", async () => {
+test("a folded sheet takes no choice, and works as soon as it is unfolded", async () => {
 	const fold = "\x1d", t = await terminal(2), { done } = await t.open(true);
-	t.key(fold); assert.match(t.draw(), /展開/); t.key(down, fold, "1"); assert.match(t.draw(), lock);
-	t.key(down, fold); t.cards.shift(); await t.tick(); t.key(fold, "1"); assert.match(t.draw(), lock); assert.doesNotMatch(t.draw(), /■/); t.key(esc); await done;
+	t.key(fold); assert.match(t.draw(), /展開/); t.key(down, "1", enter, fold); assert.doesNotMatch(t.draw(), /■/);
+	t.key("1"); assert.match(t.draw(), /■ Q1 /); t.key(esc); await done;
 });
 
 test("a whitespace-only note never enters an answer or a draft count", async () => {
@@ -730,7 +752,7 @@ test("Esc can leave an over-limit or offline note without attaching it or losing
 		t.key("n", words); t.state.lost = lost; await t.tick(); t.key(esc);
 		assert.ok(!t.component, "an unsavable note exits with its draft"); await done;
 		assert.match(t.notes(), /草稿已保留/); assert.equal(t.sends().length, 0); t.state.lost = false;
-		const again = await t.open(); assert.match(t.draw(), lost ? /再看一次/ : /超過上限/); t.key(esc); await again.done;
+		const again = await t.open(); assert.match(t.draw(), lost ? /再看一次/ : /超過上限/); t.key(esc); if (t.component) t.key(esc); await again.done;
 	}
 });
 
