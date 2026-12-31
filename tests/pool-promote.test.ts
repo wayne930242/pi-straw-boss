@@ -169,7 +169,7 @@ test("before T5: no early write, standing, reach without dispatch, ticket hint, 
 		assert.equal(refused.isError, true); assert.match(text(refused), reason); assert.deepEqual(a.notices(id), []);
 	}
 	assert.match(text(await promote(a.m, other, { project: a.r.ttt })), /own project's pool/);
-	assert.match(text(await promote(a.m, early, { why: "boss" })), /only an item id and project/);
+	assert.match(text(await promote(a.m, early, { why: "boss" })), /why unused for pool promote; .*only item project/);
 	assert.deepEqual(a.calls, []);
 });
 

@@ -357,9 +357,9 @@ export function createPool(kit: Kit, d: PoolDeps) {
 			pi.registerTool({
 				name: "pool", label: "pool", description: POOL_DESCRIPTION + (linked ? ' Box duty: post device,to,ticket claims it.' : ''), parameters: poolParameters(linked), defaultActive: false,
 				execute: async (_id, params, _signal, _update, ctx) => {
+					if (params.action !== 'help' && !poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					checkPoolFields(params, who() === 'tower' ? 'tower' : undefined);
 					if (params.action === 'help') return { content: [{ type: 'text', text: poolHelp(linked ? 'linked' : 'local', params.topic) }], details: undefined };
-					if (!poolEnabled(guiDir)) throw new Error("The work pool is off on this computer (config.json pool.enabled: false)");
 					const { text, details, isError } = await body(params as Json, (ctx as { cwd?: string } | undefined)?.cwd ?? cfg.cwd());
 					return { content: [{ type: "text" as const, text }], details, ...(isError && { isError }) };
 				},

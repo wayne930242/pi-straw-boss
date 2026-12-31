@@ -1,7 +1,7 @@
 // Check the selected form before any side effects (including a ticket claim).
 const forms: Record<string, string> = {
 	help: 'topic', drain: 'device until', rule: 'device text', accept: 'item why',
-	answer: 'keep back', list: 'all', promote: 'item project', offer: 'item for',
+	answer: 'keep back why', list: 'all', promote: 'item project', offer: 'item for',
 	done: 'item why', return: 'item why', drop: 'item why', unplaceable: 'item why', claim: 'item',
 };
 export function checkPoolFields(p: Record<string, unknown>, role?: 'tower' | 'child') {

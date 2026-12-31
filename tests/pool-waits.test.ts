@@ -107,7 +107,8 @@ for (const seat of ['lead', 'coordinator'] as const) test(`the live ${seat} can 
 	const { lead, main } = await w.pair(), a = seat === 'lead' ? lead : main;
 	const { project, key } = poolKey(a.cwd);
 	const { id } = postItem(w.stateDir, { project, by: 'session:another', task: { subject: 'review' }, now: w.now });
-	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h', role: 'coordinator', lead: true });
+	const wait = () => a.call('pool', { action: 'wait', item: id, until: '1h' });
+	assert.equal((await a.call('pool', { action: 'wait', item: id, until: '1h', role: 'coordinator', lead: true })).isError, true, 'a seat is not claimed in the call');
 	const ok = await wait(); assert.equal(ok.isError, false, ok.result.content[0]!.text ?? 'wait failed');
 	assert.equal(readItem(w.stateDir, key, id)?.until, w.now + 3600000);
 	const pane = w.herdr.pane(a.pane), cwd = pane.cwd;
