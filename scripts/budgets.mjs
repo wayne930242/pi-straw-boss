@@ -49,8 +49,10 @@ export function measureBudgets(dir) {
 	const ade = [...chunks, ...css].filter(name => /^ade/.test(name)), loaded = [...chunks, ...css].filter(name => /^loaded-/.test(name));
 	// So is the page of his rules and preferences (gui/rules.ts).
 	const rules = [...chunks, ...css].filter(name => /^rules-/.test(name));
-	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules].some(own => own.includes(name)));
-	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules]]) {
+	// And that of the questions kept for him (gui/need.ts), which loads with the first of them.
+	const need = [...chunks, ...css].filter(name => /^need-/.test(name));
+	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need].some(own => own.includes(name)));
+	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need]]) {
 		assert.ok(!(name in rows), `theme name collides with page budget: ${name}`);
 		rows[name] = sizes(Array.from(files, file => join(assets, file)));
 	}
