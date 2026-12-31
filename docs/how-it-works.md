@@ -3031,7 +3031,7 @@ A session that shows documents with [pi-better-show](https://www.npmjs.com/packa
 
 While a server takes a session's documents, the session's bridge tells pi-better-show so (`better-show:reader`), and pi-better-show 0.15.0 or newer then keeps its page server running with every tab closed. `show_doc` opens its browser tab as before. The bridge takes it back when the session ends, or when the server has been gone for a minute, and says it again when a server is back. An older pi-better-show ignores the message: its documents can be read here only while a tab is open on the computer, and otherwise the page says that the document's page is closed there.
 
-The GUI bundles pi-better-show 0.12.0 for Markdown blocks.
+The GUI bundles pi-better-show 0.15.0 for Markdown blocks.
 In a multi-question `form`, you can revise answers locally until you click **Send all answers**.
 If a selected value differs from its label, sb shows the outgoing text for confirmation before sending it.
 In a standalone `options` block, **Choose and send** sends that choice immediately, without a confirmation step.

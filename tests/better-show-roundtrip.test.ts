@@ -39,7 +39,9 @@ const bus = {
 };
 const sent: { message: { content: string }; options: unknown }[] = [];
 const pi = { registerTool: () => {}, on: () => () => {}, sendMessage: (message: { content: string }, options: unknown) => sent.push({ message, options }), events: bus } as unknown as ExtensionAPI;
-const show = install(pi, { ...defaultDeps(), openUrl: () => {}, watch: () => () => {}, launch: async () => {}, editor: "fake-editor", onPath: () => true });
+/** What the page server says once no tab has been open for a while: a test shuts the last tab by it. */
+let tabsShut = () => {};
+const show = install(pi, { ...defaultDeps(), servePages: (o) => ((tabsShut = () => o.onIdle?.()), defaultDeps().servePages(o)), openUrl: () => {}, watch: () => () => {}, launch: async () => {}, editor: "fake-editor", onPath: () => true });
 show.setContext({ cwd: work, hasUI: false, isIdle: () => true, ui: { notify: () => {} } } as never);
 const running: Gui[] = [];
 after(async () => {
@@ -141,12 +143,19 @@ test("a grouped review and a multi review reach the agent and reload with all th
 	t.off();
 });
 
-test("a pi-better-show that knows no reader (the bundled 0.12.0) goes on as before when sb announces one", async () => {
-	const t = await host();
+test("while sb reads the documents, one whose tab is shut stays readable by its capability; without a reader it is listed, and read no more", async () => {
+	const t = await host(), plan = () => t.listed.docs.find((d) => d.display === "plan.md")!, turn = () => new Promise((r) => setImmediate(r));
 	await show.show(work, ["plan.md"], "Read this", "page");
-	const before = t.listed.docs;
-	for (const present of [true, false]) bus.emit(READER2, { version: 2, present });
-	assert.deepEqual(t.listed.docs, before);
-	assert.equal((await ask(t.gui, `api/doc/${t.relay()["plan.md"]}`)).status, 200);
+	bus.emit(READER2, { version: 2, present: true });
+	await turn();
+	tabsShut();
+	assert.equal(plan().onScreen, false);
+	const kept = await ask(t.gui, `api/doc/${t.relay()["plan.md"]}`);
+	assert.equal(kept.status, 200);
+	assert.match(String(json(kept).text), /```options/);
+	bus.emit(READER2, { version: 2, present: false });
+	await turn();
+	tabsShut();
+	assert.equal(plan().capability, undefined);
 	t.off();
 });
