@@ -43,6 +43,8 @@ export interface Cars { handovers?(): Promise<ReadonlyMap<string, string>>; /** 
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
+/** How long the rows wait for the moves of the session's todos, and how long one read of the role records says who took over from whom: a question asks that of every holder of a car, and 188 records took 65 to 130 ms a read on an idle Mac. */
+const MOVES_WAIT_MS = 2_000, HEIRS_MS = 1_000;
 
 // What git gets from the server's own environment (RR3-F002): an allow-list, so no GIT_* of the server (GIT_DEFAULT_HASH, GIT_DIR, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_CONFIG_*, GIT_EXEC_PATH, GIT_TRACE...), proxy or ssl setting reaches it.
 const KEEP_ENV = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|LANG|LC_[A-Z_]+|SSH_AUTH_SOCK|SSL_CERT_FILE|SSL_CERT_DIR|SystemRoot|SYSTEMROOT|USERPROFILE|APPDATA|LOCALAPPDATA|PATHEXT|COMSPEC)$/;
@@ -93,7 +95,8 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 			}
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
-			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
+			// The rows do not wait for late moves: the session asks for those again with its next question.
+			if (request.todos === true && cars.todos) return soon(cars.todos.ask(request.session, request.links), MOVES_WAIT_MS).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
 			return Promise.resolve({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(request.session) ?? [] });
 		case "cars-moved":
 			if (typeof request.session !== "string" || !cars.todos || !isObject(request.said)) return Promise.resolve({ ok: false, error: "sb: cars-moved needs a session id, the move and what came of it" });
@@ -105,6 +108,13 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });
 	}
+}
+
+/** What `work` gives within `ms`; undefined when it is later than that. */
+function soon<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>((done) => void (timer = setTimeout(done, ms, undefined)).unref?.());
+	return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 async function handoffs(cars: Cars, session: string, sent: unknown[]) {
@@ -209,7 +219,9 @@ export function startCars(o: StartCars): Cars {
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
 	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
-	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, stray: (uid, session, copy) => strayWord(o.slot.stateDir, uid, session, o.now(), copy), log: o.log, kick: () => notices?.kick() });
+	let heirs: { at: number; links: Promise<ReadonlyMap<string, string>> } | undefined;
+	const heirsNow = () => (heirs && o.now() - heirs.at < HEIRS_MS ? heirs : (heirs = { at: o.now(), links: roleFiles(o.slot.stateDir).then((files) => handovers(o.slot.stateDir, files)) })).links;
+	todos = new CarTodos({ book, now: o.now, successor: async (id) => successorOf(id, await heirsNow(), ""), departures: () => book.departures(), over: ends, stray: (uid, session, copy) => strayWord(o.slot.stateDir, uid, session, o.now(), copy), log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry, steps: Steps) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;

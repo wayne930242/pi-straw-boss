@@ -32,22 +32,22 @@ export function patience(ctx: Ctx, request: Record<string, unknown>, o: { timeou
 		}
 	};
 	const retryHello = request.cmd === "claim" ? { retryHello: true } : {};
+	/** `heard`: the answer is the server's own; without it nobody answered, and `answer` says why. */
+	const tell = (record: ServerRecord) => again(async (): Promise<{ answer: Answer; heard?: true; late?: true }> => {
+		const ms = o.deadline === undefined ? o.timeoutMs : Math.max(1, Math.min(o.timeoutMs, o.deadline - ctx.now())), budget = left();
+		if (budget <= 0) return { answer: { ok: false, error: `the sb server (pid ${record.pid}) did not answer hello before the request's time to reach it ran out`, ...retryHello } };
+		try {
+			const { reply } = await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget), { at: presend, now: ctx.now });
+			return reply ? { answer: reply, heard: true } : { answer: { ok: false, error: "the sb server gave no answer" } };
+		} catch (error) {
+			if (request.cmd === "core-move" && error instanceof ControlError && error.sent) return { answer: { ok: false, error: "unconfirmed" } };
+			const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
+			return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };
+		}
+	}, (got) => got.late === true);
 	return {
-		retryHello,
+		retryHello, tell,
 		probe: (): Promise<Probe> => again(() => probe(ctx, o.deadline, false, Math.max(1, Math.min(probeMs, left()))), (seen) => seen.slow === true && !seen.live),
-		async send(record: ServerRecord): Promise<Answer> {
-			const sent = await again(async (): Promise<{ answer: Answer; late?: true }> => {
-				const ms = o.deadline === undefined ? o.timeoutMs : Math.max(1, Math.min(o.timeoutMs, o.deadline - ctx.now())), budget = left();
-				if (budget <= 0) return { answer: { ok: false, error: `the sb server (pid ${record.pid}) did not answer hello before the request's time to reach it ran out`, ...retryHello } };
-				try {
-					return { answer: (await callControl(record.socket, record.secret, { ...request, cmd: String(request.cmd) }, ms, Math.min(helloMs, budget), { at: presend, now: ctx.now })).reply ?? { ok: false, error: "the sb server gave no answer" } };
-				} catch (error) {
-					if (request.cmd === "core-move" && error instanceof ControlError && error.sent) return { answer: { ok: false, error: "unconfirmed" } };
-					const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
-					return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };
-				}
-			}, (got) => got.late === true);
-			return sent.answer;
-		},
+		send: async (record: ServerRecord): Promise<Answer> => (await tell(record)).answer,
 	};
 }

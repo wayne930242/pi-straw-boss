@@ -144,6 +144,10 @@ export function joinOf(net: Net): YardJoin {
 	return { trains: units.flatMap((u) => (u.role === "train" && u.train ? [{ key: u.key, project: u.train.project, code: u.train.code }] : [])), mains: new Set(units.filter((u) => u.role === "main").map((u) => u.key)), integrators: new Set(units.filter((u) => u.role === "main" && (u.duty === "integrator" || u.duty === undefined)).map((u) => u.key)) };
 }
 
+/** How long each reading took: it shows the net as it was when it began, however late it came (569 s on 2026-12-31). */
+const spans = new WeakMap<Net, number>();
+export const tookMs = (net: Net): number => spans.get(net) ?? 0;
+
 export function netSource(env: { commandReceipts?: () => import("./contracts/snapshot.ts").CommandReceipt[]; command?: () => string | null | undefined; agents?: Agents; /** The plain terminals, for a source that pages draw from. */ plain?: PlainPanes; leads?: () => ReadonlySet<string>; auto?: () => AutoSnap | undefined; autoable?: () => boolean; /** The resource lines (lineview.ts), from the server's one reading of them. */ lines?: () => LinesView | undefined; /** The server's watches, for why a unit rests (restnet.ts). */ watches?: () => WatchBook | undefined; waking?: () => ReadonlySet<string>; board?: BoardSeam; trainyard?: { yards(join: YardJoin): Yards | undefined; load(): NetLoad | undefined }; services?(workspace: string): TowerView | undefined; head?: HeadSeam; run: HerdrRun; world?: HerdrWorld; sessions(): Promise<Session[]>; sessionDir?: string; hub?: { relayed(sessions: Session[], refs: Map<string, Ref>): Relayed }; trust?: { asks(panes: Pane[], workspaces: Workspace[]): TrustAsk[] } }) {
 	let refs = new Map<string, Ref>(), live: Session[] = [];
 	const gone = new Map<string, { ref: Ref; at: number }>(), sessions = async () => (live = await env.sessions()), dismissed = new Set<string>(), ended = new Set<string>();
@@ -176,15 +180,21 @@ export function netSource(env: { commandReceipts?: () => import("./contracts/sna
 		return { ...shown, yards, ...(load ? { load } : {}) };
 	}
 	// A reading also binds dialogs, updates activity and replaces the live registry. Run these steps in request order.
-	let queue: Promise<void> = Promise.resolve(), latest: { done?: number; result: Promise<Net> } | undefined;
+	let queue: Promise<void> = Promise.resolve(), latest: { done?: number; result: Promise<Net> } | undefined, next: Promise<Net> | undefined;
 	const queued = (lite: boolean) => {
-		const result = queue.then(() => read(lite)), entry: { done?: number; result: Promise<Net> } = { result };
+		const result = queue.then(async () => {
+			if (next === result) next = undefined;
+			const began = Date.now(), net = await read(lite);
+			spans.set(net, Date.now() - began);
+			return net;
+		}), entry: { done?: number; result: Promise<Net> } = { result };
 		latest = entry;
 		queue = result.then(() => void (entry.done = Date.now()), () => void (latest === entry && (latest = undefined))); // the caller gets the error; later reads still run
 		return result;
 	};
 	return {
-		read: () => queued(false),
+		/** A reading that begins after it was asked for. Those asked for while another runs share the one that comes next: a reading each piled up faster than a busy Mac made them, and the page's own came last. */
+		read: () => (next ??= queued(false)),
 		/** A reading for a timer that only needs the registry and the dialogs bound: the one in flight, or one finished less than `maxAgeMs` ago, is shared (S3 of docs/specs/2026-12-03-priority-load.md). */
 		recent: (maxAgeMs: number): Promise<Net> => (latest && (latest.done === undefined || Date.now() - latest.done < maxAgeMs) ? latest.result : queued(true)),
 		lookup(key: string): Found | undefined {

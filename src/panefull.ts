@@ -15,7 +15,7 @@ import { createBossWatch } from "./bosswatch.ts";
 import { leadTool } from "./leadtool.ts";
 import { createWard } from "./wardtool.ts";
 import { createBossAsk } from "./bossask.ts";
-import { askRowsOf, STALE_MS } from "./askrows.ts";
+import { askRowsOf, inTurn, openQuestions, rowsTurn, STALE_MS } from "./askrows.ts";
 import { createBossPair } from "./bosspair.ts";
 import { createCloseMain } from "./closemain.ts";
 import { createDigest } from "./digest.ts";
@@ -174,16 +174,12 @@ export function createStrawBoss(deps: Deps = {}) {
 		}, (): boolean => wrap.wrappedGuard());
 		const control = createCloseMain(kit, { closeSelf, check: bridge.closeCheck, turn: bridge.turn, acceptsAbort: proof => trainGuard?.acceptsAbort(proof) === true });
 		const factory = factoryChannel(kit), leaveFactory = factoryExit(kit, reach, factory, () => Boolean(s.remoteOrigin || link.remoteScope()));
+		const turn = rowsTurn(), rowsAsk = inTurn(cfg.ask ?? look?.ask, turn); // one `asks-rows` of this session at a time (askrows.ts)
 		const wrap = createWrapUp(kit, { past: past.wrap, parked: () => !!parking?.busy(), reportTo:link.reportTo,stopReport:async(device,main,request)=>String((await link.waitOp({op:'report-stop',device,main,request})).text),reach, factory, closeSelf, here: host.here, sentHere: carRows.sentHere,
 			questions: async () => {
-				const [cards, answer] = await Promise.all([ownCards.list(), (cfg.ask ?? look?.ask)?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
-				const ids = cards.filter(r => r.wait.state === 'open').map(r => r.wait.id);
-				if (!answer?.ok || !Array.isArray(answer.rows)) {
-					if (ids.length) return [...ids, 'other questions (unreadable)'];
-					throw new Error('Cannot read open questions');
-				}
-				return [...ids, ...answer.rows.filter(r => r.mine && !ids.includes(r.wait)).map(r => r.subject)];
-			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: cfg.ask ?? look?.ask, first: async c => {
+				const [cards, answer] = await Promise.all([ownCards.list(), rowsAsk?.({ cmd: 'asks-rows', session: kit.me() }, { start: 'never' }).catch(() => undefined)]);
+				return openQuestions(cards.filter(r => r.wait.state === 'open').map(r => r.wait.id), answer);
+			}, flushMoves: cwd => pool.flushMoves(cwd, true), blockers: transferring => bridge.turn?.blockers(transferring), duty: () => mainDuty.now(), remote: () => Boolean(link.remoteScope()), attended: () => link.attended(), control, ask: rowsAsk, first: async c => {
 			if (!s.isTrain) return await rot.look(c) || !!draining(kit.guiDir,cfg.now()) || await switchReport(kit,c,link.reportTo,wrap.probe,async(handoff,model,check,retained)=>{
 				const done=await tools.handover({handoff,reason:'The box duty requested a model switch'},c,model,check,retained);
 				return 'main' in done.details?done.details.main:undefined;
@@ -194,7 +190,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		const rot = createRotationClose(kit, { control, running: transferred => wrap.running(transferred), reach, closeSelf, remote: () => Boolean(link.remoteScope()) }); // an old main closes itself once its successor took over (rotclose.ts)
 		const rotate = createMainRotation(kit, { reportTo:link.reportTo,membership, probe: wrap.probe, remote: () => Boolean(link.remoteScope()), topics, forks, parkingBusy: () => parking?.busy() ?? false }, cfg.ask ?? look?.ask); // boss_rotate: a fresh session in this pane, by pi's own newSession (rotate.ts)
 		const remind = registerLongRun(kit, { probe: wrap.probe, canAdvise: rotate.canAdviseHandover, ownWake: wrap.ownWake, snoozed: capFill.snoozed, parked: () => !!parking?.busy() }, deps.longRun);
-		const asks = askRowsOf(kit), lately = (at: number | undefined) => at !== undefined && now() - at <= STALE_MS;
+		const asks = askRowsOf(kit, turn), lately = (at: number | undefined) => at !== undefined && now() - at <= STALE_MS;
 		const riding = deps.claims?.cars ?? (() => (!cars.enabled() ? [] : lately(carRows.answered()) ? carRows.rows() : undefined)); // this session's cars; undefined while no server says
 		const claims = registerClaims(kit, { pool, dialogs, cars: riding, asks: () => (lately(asks.answered()) ? asks.rows() : undefined), write: capFill.claims, before: capFill.before, paused: capFill.paused, ownWake: wrap.ownWake, ask: cfg.ask ?? look?.ask, ...deps.claims }); // claimed work nobody works on (claimlook.ts)
 		const watch = createBossWatch(kit, { forward: rot.forward, ask: cfg.ask ?? look?.ask, control, openTower: reach.openTower, remote: () => Boolean(link.remoteScope()), owned: (request) => ward.owned(request) });
