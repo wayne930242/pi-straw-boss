@@ -8,6 +8,7 @@ import { after, mock, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type Ack, type Dialogs, guiNamespace, type LocalHub, REGISTER, startBridge, type ToHub } from "../src/bridge.ts";
+import { docsOf } from "../src/documents.ts";
 import { secretDigest, selectDigest } from "../src/owners.ts";
 import { newKeys, seal } from "../src/seal.ts";
 import { askClient } from "../src/askclient.ts";
@@ -747,11 +748,13 @@ test("documents: the owner's list goes to G with the dialogs, asked for at the s
 	assert.deepEqual(docsSent(s).at(-1)!.documents, [], "a v1 list out of shape counts as none: the older list never stays");
 	owner.publish(Array.from({ length: 32 }, (_, i) => ({ ...DOC, id: `doc-${i}`, display: "d".repeat(400), reason: "r".repeat(400) })));
 	const cut = docsSent(s).at(-1)!;
-	assert.deepEqual([cut.documents, cut.docsCut], [[], true], "a list over the 15 KiB message cap goes as none, with the reason");
+	assert.deepEqual([cut.documents!.at(-1)!.id, cut.documents!.length < 32 && cut.documents!.length > 10, cut.docsCut], ["doc-31", true, true], "of a list over the 15 KiB message cap the newest go, and the unit says that some were left out");
+	assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= 15 * 1024);
 	const cjk = Array.from({ length: 20 }, (_, i) => ({ ...DOC, id: `doc-${i}`, display: `文件/規格-${i}.html`, reason: "請審閱這份規格".repeat(40) }));
 	assert.ok(JSON.stringify(cjk).length < 14 * 1024 && Buffer.byteLength(JSON.stringify(cjk)) > 15 * 1024, "under the cap in characters, over it in bytes");
 	owner.publish(cjk);
-	assert.equal(docsSent(s).at(-1)!.docsCut, true, "the cap counts bytes: CJK text is three bytes a character");
+	const lean = docsSent(s).at(-1)!;
+	assert.deepEqual([lean.documents!.length, lean.docsCut, lean.documents![0]!.reason.length], [20, undefined, 200], "the cap counts bytes: CJK text is three bytes a character, and shorter reasons make the room");
 	owner.publish([DOC]);
 	assert.deepEqual([docsSent(s).at(-1)!.documents, docsSent(s).at(-1)!.docsCut], [[DOC], undefined]);
 	s.open();
@@ -1015,4 +1018,76 @@ test("a session tells that it compacts, and that it no longer does, whether pi f
 	idle = true;
 	s.bridge.sync();
 	assert.equal(compact(), undefined, "an idle pi compacts nothing");
+});
+
+/** What pi-better-show hears of a reader on the bus. */
+const readerOf = (s: ReturnType<typeof session>) => {
+	const heard: unknown[] = [];
+	s.events.on("better-show:reader", (raw) => heard.push(raw));
+	return heard;
+};
+const HERE = { version: 2, present: true }, AWAY = { version: 2, present: false };
+
+test("documents v2: the bridge says that the documents are read here once a server takes them, never as a viewer (which would stop the tab), and takes it back at the session's end", () => {
+	const s = session(), heard = readerOf(s), viewer: unknown[] = [];
+	s.events.on("better-show:viewer", (raw) => viewer.push(raw));
+	s.fire("session_start");
+	assert.deepEqual(heard, [], "no server owns the channel yet");
+	s.own();
+	assert.deepEqual(heard, [HERE]);
+	s.bridge.sync();
+	assert.deepEqual(heard, [HERE], "said once");
+	s.fire("session_start");
+	assert.deepEqual(heard, [HERE, HERE], "again at each start: the documents' owner may be a new one, as after /reload");
+	s.fire("session_shutdown");
+	assert.deepEqual(heard, [HERE, HERE, AWAY]);
+	assert.deepEqual(viewer, []);
+	const quiet = session(), said = readerOf(quiet);
+	quiet.fire("session_shutdown");
+	assert.deepEqual(said, [], "a session with no server never spoke");
+});
+
+test("documents v2: a brief reconnect is no loss; a server gone for a minute is, and one that is back is told again", () => {
+	mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
+	const run = (ms: number) => { for (let at = 0; at < ms; at += 2000) mock.timers.tick(2000); }; // one long tick would move the clock to its end before the polls in it run
+	try {
+		const s = session(), heard = readerOf(s);
+		s.own();
+		s.connected = false;
+		run(30_000);
+		s.connected = true;
+		run(90_000);
+		assert.deepEqual(heard, [HERE], "half a minute without the broker");
+		s.record("G", 2 ** 22 + 7); // the server's process ended
+		run(50_000);
+		assert.deepEqual(heard, [HERE]);
+		run(14_000);
+		assert.deepEqual(heard, [HERE, AWAY], "gone for good: the page server may stop again");
+		run(120_000);
+		assert.deepEqual(heard, [HERE, AWAY], "said once");
+		s.record("G");
+		run(2_000);
+		assert.deepEqual(heard, [HERE, AWAY, HERE]);
+		s.fire("session_shutdown");
+	} finally {
+		mock.timers.reset();
+	}
+});
+
+test("documents v2: the 32 documents of a session that a reader keeps readable all reach the server, each with its capability; with long names the newest do", () => {
+	const s = session(), url = (i: number) => `${BASE2}/doc/6f1e2d3c-4b5a-4968-8776-${String(i).padStart(12, "0")}/`;
+	const listed = (name: string) => Array.from({ length: 32 }, (_, i) => ({ ...DOC2, id: url(i).split("/").at(-2)!, display: `docs/${name}-${i}.md`, reason: "請看這份規格".repeat(8), onScreen: false, capability: `${url(i)}plan.md`, assets: url(i) }));
+	const owner = betterShow(s, listed("plan"));
+	s.own();
+	s.fire("session_start");
+	const sent = docsSent(s).at(-1)!;
+	assert.ok(Buffer.byteLength(JSON.stringify(listed("plan"))) > 15 * 1024, "whole they would not fit");
+	assert.deepEqual([sent.documents!.length, sent.docsCut, sent.documents!.every((d) => d.capability)], [32, undefined, true]);
+	assert.deepEqual(docsOf({ version: 1, documents: sent.documents })!.map((d) => d.assets), listed("plan").map((d) => d.assets), "and the server works out where their pictures are");
+	owner.publish(listed("a-long-name".repeat(30)));
+	const cut = docsSent(s).at(-1)!;
+	assert.deepEqual([cut.documents!.at(-1)!.id, cut.documents!.length > 10, cut.docsCut], [listed("x")[31]!.id, true, true]);
+	assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= 15 * 1024);
+	owner.off();
+	s.fire("session_shutdown");
 });

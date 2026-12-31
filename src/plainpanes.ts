@@ -4,7 +4,7 @@ import { isPiPane } from "./answerpane.ts";
 import type { PlainPane } from "./contracts/snapshot.ts";
 import type { Pane } from "./herdr.ts";
 
-// Plain terminals (docs/specs/2026-12-24-ade.md §4): the panes of a project that run no agent, by title and folder. The boss's own page and his paired devices see them and may show one live, read-only;
+// Plain terminals (docs/specs/2026-12-24-ade.md §4): the panes of a project that run no agent, by title and folder. The boss's own page and his paired devices see them and may show one live and type into it;
 // an operate session gets none (operateslice.ts names what it passes on). The page knows a pane by an unguessable id made here, never by Herdr's, and the id is void once the pane closes, runs an agent, or is another terminal.
 
 export interface PlainRef { pane: string; terminal?: string }

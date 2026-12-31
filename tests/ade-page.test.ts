@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { rulesOf, scopedRulesOf } from "./css-rules.ts";
 import { popped } from "../gui/backstack.ts";
@@ -25,7 +26,7 @@ function world(stored: Record<string, string> = {}) {
 	const kept = new Map(Object.entries(stored)), shell = new El("div"), shows: string[] = [], w = { went: [] as string[], route: { view: "map" } as Route, net: undefined as Net | undefined, shows, info: false, steps: 0 };
 	page.body.replaceChildren(shell);
 	const ade = mountAde({
-		shell: shell as never, store: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) },
+		...NO_PAGES, shell: shell as never, store: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) },
 		go: (route) => (w.went.push(formatRoute(route)), (w.route = route), draw()),
 		embed: async (key) => (shows.push(`+${key}`), () => void shows.push(`-${key}`)),
 		info: { open: () => w.info, close: () => void (w.info = false), back: () => w.steps > 0 && Boolean(w.steps--) }, now: () => 0,
@@ -86,7 +87,7 @@ test("an address of an agent nobody knows goes to one that is here", () => {
 test("F005: the Tab key meets the list after the header and before the conversation", () => {
 	const shell = new El("div"), parts = ["hud", "stage", "foot"].map((id) => Object.assign(new El("div"), { id }));
 	shell.append(...parts);
-	mountAde({ shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
+	mountAde({ ...NO_PAGES, shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
 	assert.deepEqual(shell.children.slice(0, 5).map((el) => el.id || el.className), ["hud", "ade-list", "ade-menu", "stage", "foot"]);
 });
 
@@ -183,7 +184,7 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	frame("session", false);
 	const home = [...order()].map((x) => x.id), bar = acts();
 	assert.ok(bar.includes("roster-open"));
-	const ade = mountAde({ shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
+	const ade = mountAde({ ...NO_PAGES, shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
 	const net: Net = { bases: [base("harbor", [unit("billing")])] }, to = { view: "agent", agent: "billing" } as Route, at = { view: "session", ws: "harbor", key: "billing" } as Route;
 	learn(net);
 	ade.draw(true, net, to, at);
@@ -366,6 +367,7 @@ test("on a phone the list comes up from the bottom as a sheet over the bar, the 
 	assert.match(phoned, /\.drawer \{[^}]*translateY\(calc\(\(1 - var\(--dk, 0\)\) \* 100%\)\)/);
 	assert.match(phoned, /\.ade-find \{[^}]*grid-area: 4 \/ 1/);
 	assert.match(phoned, /\.comms-in \{[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/);
+	assert.match(phoned, /\.ade-plain \{[^}]*top: var\(--vvt, 0px\)[^}]*height: calc\(var\(--vvh, 100dvh\) - var\(--ade-bar\)\)/, "a plain terminal's keys stay over the keyboard too");
 	assert.match(sheet.slice(0, sheet.indexOf("@media (max-width: 640px)")), /:is\(\.ade-bar, \.ade-sheet, \.ade-next, \.ade-rows-fold\) \{ display: none; \}/);
 });
 
@@ -434,6 +436,12 @@ test("on a phone 鍵盤 and 符合寬度 in the pad have their word in the middl
 	const sheet = css("ade.css"), phone = sheet.slice(sheet.indexOf("@media (max-width: 640px)"));
 	const body = /:is\(\.pad-key, \.pad-kb > button, \.pad-fit > button\) \{([^}]*)\}/.exec(phone)?.[1] ?? "";
 	assert.match(body, /display: flex; align-items: center; justify-content: center;/);
+});
+
+test("on a wide screen the pad's keys go and what it says of a key stays: refused, or to be confirmed", () => {
+	const sheet = css("ade.css"), wide = sheet.slice(sheet.indexOf("@media (min-width: 641px)"), sheet.indexOf("@media (max-width: 640px)"));
+	assert.match(wide, /:is\(\.term-root, \.ade-shell\) :is\(\.pad > :not\(\.pad-note\), \.pad:has\(> \.pad-note:empty\)\) \{ display: none; \}/);
+	assert.doesNotMatch(wide, /\.pad \{ display: none/);
 });
 
 /** A window that can cross 640 px: every listener hears it, and how many there are can be asked. */

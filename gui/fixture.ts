@@ -24,6 +24,7 @@ import { adeFromUrl, adeHistory, adeTodos, isAde } from "./demo-ade.ts";
 import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
 import { linesFromUrl } from "./demo-lines.ts";
+import { needFromUrl } from "./demo-need.ts";
 import { rulesFromUrl } from "./demo-rules.ts";
 import { installAutoDemo } from "./demo-auto.ts";
 import { RUN_STATES, runsFromUrl, runsHeadless } from "./demo-runs.ts";
@@ -173,6 +174,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	linesFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?lines=<state>` (demo-lines.ts)
 	adeFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?ade`: an error, a full session, one that goes on in another (demo-ade.ts)
 	rulesFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?rules=<state>`: his rules and preferences, in ADE (demo-rules.ts)
+	needFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?need=<state>`: the questions kept until the morning, in ADE (demo-need.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)

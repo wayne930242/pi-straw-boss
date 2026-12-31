@@ -14,6 +14,7 @@ import { ACTIONS, HERE_ONLY } from "../src/link/request.ts";
 import { canonical } from "../src/history.ts";
 import type { Editor } from "../src/probe.ts";
 import { lineMac } from "../src/runs.ts";
+import { timedParts } from "../src/watch.ts";
 import type { Found, Net, Ref } from "../src/net.ts";
 import { type Dialog, linkRequest } from "../src/owners.ts";
 import { REGISTER } from "../src/bridge.ts";
@@ -343,7 +344,7 @@ test("the pad: a second Escape within 1 s to an idle session asks first; confirm
 });
 
 /** A server whose hub answers for sess-1 with `target`; `send` records what reached the bridge and answers with `reply`. */
-async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane> } = {}) {
+async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane>, host = undefined as unknown, over = {} as Partial<Parameters<typeof startGui>[0]> } = {}) {
 	const calls: [string, Record<string, unknown>][] = [], sent: unknown[] = [], stored = new Map<string, { status: number; body: unknown }>();
 	const state: Pane = { pane_id: "wA:p1", agent: "pi", agent_status: "blocked", agent_session: { value: FILE }, ...pane };
 	const call = async (method: string, params: Record<string, unknown>) => (calls.push([method, params]), method === "pane.get" ? { pane: state } : {});
@@ -362,7 +363,7 @@ async function answering({ reply = { status: 200, body: { outcome: "accepted" } 
 		pull: async (_key: string, step: string) => (step === "begin" ? { pending: true, ticket: "T", key: "alt+up" } : { text: "queued text" }),
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true } : undefined);
-	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50 });
+	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50, ...(host ? { operateHost: host as never } : {}), ...over });
 	running.push(gui);
 	return { gui, calls, sent, hub, answer, state, typed: () => calls.filter(([m]) => m !== "pane.get") };
 }
@@ -385,6 +386,53 @@ test("answer: the bridge gets the checked answer, nothing is typed into Herdr, a
 	assert.equal(sent.length, 1, "a replay never reaches the bridge again");
 	assert.deepEqual(typed(), [], "no key and no text reach Herdr");
 	assert.deepEqual(calls.map(([m]) => m), ["pane.get"], "only the pane check");
+});
+
+test("answer: a page whose conversation never finishes loading holds up no answer, and is not asked again while it loads", { timeout: 60_000 }, async () => {
+	const loading = Promise.withResolvers<void>();
+	let asked = 0, reads = 0, next = Promise.withResolvers<void>();
+	const bridge = { watch: () => ({ refresh: () => (asked++, loading.resolve(), new Promise<void>(() => {})), stop() {} }), claim: () => undefined, mirrorOpen() {}, mirrorClose() {} };
+	const merge = (n: unknown) => (reads++, next.resolve(), (next = Promise.withResolvers()), n); // once a reading
+	const { gui, sent } = await answering({ host: { bridge, merge, page: () => () => {}, onChange: () => () => {}, stop() {} } });
+	const page = get(`${gui.url}events?watch=long`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => res.resume()).on("error", () => {});
+	try {
+		await loading.promise;
+		assert.deepEqual(await send(gui, "sessions/sess-1/answer", body()), { status: 200, body: { outcome: "accepted" } });
+		assert.equal(sent.length, 1);
+		for (const from = reads; reads < from + 3; ) await next.promise;
+		assert.equal(asked, 1, "one load at a time");
+	} finally { page.destroy(); }
+});
+
+test("a part of a net reading that takes over 10 s is named with its time, also when it fails; a quick one is not", async () => {
+	const told: [string, number][] = [];
+	let at = 0;
+	const timed = timedParts((part, ms) => told.push([part, ms]), () => at);
+	assert.equal(await timed("read", async () => ((at += 10_000), "net")), "net");
+	await assert.rejects(timed("page", async () => { at += 10_001; throw new Error("lost"); }), /lost/);
+	assert.deepEqual(told, [["page", 10_001]]);
+});
+
+test("a reading that never ends holds up no answer from the page: each act replies, a dialog's answer with another digest is refused, and a key still waits for the reading", { timeout: 60_000 }, async () => {
+	const done: string[] = [], act = (name: string) => () => (done.push(name), { status: 200, body: { did: name } });
+	let stuck = false, reads = 0;
+	const { gui, sent, calls } = await answering({ over: {
+		read: async () => (reads++, stuck ? new Promise<never>(() => {}) : { bases: [] }), pollMs: 3_600_000, idleMs: 3_600_000, soonMs: 20,
+		asks: { answer: async () => act("ask")() }, need: { read: act("read"), answer: act("need") }, rules: { read: async () => act("read")(), write: async () => act("rule")() } as never, board: { drop: async () => act("drop")() } as never,
+	} });
+	await send(gui, "need/answer", { answers: [] }); // the first reading is over
+	stuck = true;
+	assert.deepEqual(await send(gui, "asks/Q1/answer", { answerId: "a".repeat(16), replies: [] }), { status: 200, body: { did: "ask" } });
+	assert.deepEqual(await send(gui, "need/answer", { answers: [] }), { status: 200, body: { did: "need" } });
+	assert.deepEqual(await send(gui, "sessions/sess-1/answer", body({ digest: "b".repeat(64), answerId: "c".repeat(16) })).then((r) => [r.status, r.body.error]), [409, "changed"]);
+	assert.equal(sent.length, 0);
+	assert.deepEqual(await send(gui, "sessions/sess-1/answer", body()), { status: 200, body: { outcome: "accepted" } });
+	assert.equal(sent.length, 1);
+	const before = calls.length;
+	void send(gui, "sessions/sess-1/key", { key: "enter", pane: "wA:p1" }).catch(() => {});
+	await new Promise((r) => setTimeout(r, 100));
+	assert.ok(calls.slice(before).every(([method]) => method !== "pane.send_keys"), "a question the last reading did not know of may stand there");
+	assert.ok(reads <= 3, "one reading at a time, however many wait for it");
 });
 
 test("answer: the write guards, then the body, then the dialog it names must still be the one open here", async () => {
@@ -1096,11 +1144,14 @@ test("clean: /compact during a compaction, which Herdr may show as rest, asks fi
 	assert.equal((await input(gui, "/compact", "send", { clean: true, confirmed: true })).status, 200);
 });
 
-test("F004: a plain terminal is shown to read: the server takes no key for one, from this computer or a phone", async () => {
-	const { gui, typed } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+test("a plain terminal takes keys only while the page shows it live, from this computer or a phone, and an id it never listed is no terminal", async () => {
+	const { gui, typed, state } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+	Object.assign(state, { agent: undefined, tokens: undefined, terminal_id: "term-p1" });
 	const key = { stream: "s", key: "enter" };
-	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [403, "view_only"]);
+	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [409, "no_mirror"]);
 	assert.equal((await send(gui, "panes/plain2/keys", key)).status, 404);
+	state.agent = "pi";
+	assert.deepEqual((await post("panes/plain1/keys", key)).body.error, "pane_closed", "an agent runs there by now: its own guards stand in front of it");
 	assert.deepEqual(typed(), []);
 });
 

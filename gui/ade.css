@@ -176,8 +176,8 @@ html[data-mode="ade"] .ade-shell { flex: 1; min-height: 0; }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-tile { gap: 0; height: 100%; }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-bar { min-height: 36px; padding: 0 24px; color: var(--dim); }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-scroll { border: 0; border-radius: 0; padding: 0 24px 8px; }
-/* What is not shown here either; `.ade-shell`: nothing is typed into a plain terminal from a page. */
-html[data-mode="ade"] .ade-list .link-ade > .link-long, html[data-mode="ade"] .ade-shell :is(.pad, .term-kb), html[data-mode="ade"] .dossier:not(.full), html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line), html[data-mode="ade"] .d-rest[hidden] { display: none; }
+/* What is not shown here either. */
+html[data-mode="ade"] .ade-list .link-ade > .link-long, html[data-mode="ade"] .dossier:not(.full), html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line), html[data-mode="ade"] .d-rest[hidden] { display: none; }
 
 /* The facts about an agent: a sheet, today's dossier in plain rows. */
 html[data-mode="ade"] .side { display: block; position: static; }
@@ -186,13 +186,14 @@ html[data-mode="ade"] .dossier.full { position: fixed; z-index: 2; inset: var(--
 html[data-mode="ade"] .dossier.full[data-doc] { inset: 0 0 0 auto; width: var(--ade-doc); display: flex; padding: 0; overflow: hidden; }
 html[data-mode="ade"] .dossier.full[data-doc="wide"] { z-index: 3; inset: var(--ade-h) 0 0 var(--ade-w); width: auto; }
 html[data-mode="ade"] .dossier[data-doc] > .dossier-in, html[data-mode="ade"] .d-view[hidden], html[data-mode="ade"] .d-view > [hidden] { display: none; }
-html[data-mode="ade"] .d-view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+html[data-mode="ade"] .d-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 html[data-mode="ade"] .ds-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 12px; }
 html[data-mode="ade"] .ds-name { flex: 1; font: 600 13px var(--sans); white-space: nowrap; }
 html[data-mode="ade"] .ds-bar button { flex: none; min-width: 28px; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); cursor: pointer; }
 html[data-mode="ade"] .ds-bar .ds-x { padding: 0; font-size: 16px; }
 html[data-mode="ade"] .d-view > .doc-tile { flex: 1; min-height: 0; height: auto; padding: 0 24px 24px; }
 html[data-mode="ade"] .d-view .doc-text { padding: 0; border: 0; border-radius: 0; background: none; }
+html[data-mode="ade"] .d-view :is(th, td) { min-width: 6em; } /* so that a wide table scrolls, not one letter a line */
 html[data-mode="ade"] .dossier-in { justify-items: stretch; gap: 16px; text-align: left; min-height: 100%; display: flex; flex-direction: column; align-items: stretch; }
 html[data-mode="ade"] .dossier-in .load-open { align-self: flex-start; margin: 0; min-height: 32px; padding: 0 12px; font-size: 13px; }
 html[data-mode="ade"] .load-open::after { content: "  ›"; color: var(--dim); white-space: pre; }
@@ -245,8 +246,9 @@ html[data-mode="ade"] #connect-help { color: var(--dim); font-size: 12px; }
 html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--amber); color: var(--ink); font: 600 13px var(--sans); letter-spacing: 0; text-transform: none; }
 
 @media (min-width: 641px) {
-	/* No pad over the terminal: a keyboard types into it. */
-	html[data-mode="ade"] .ade-menu, html[data-mode="ade"] .term-root .pad { display: none; }
+	/* No keys under the terminal: a keyboard types into it. What the pad says of a key (refused, or to be confirmed) shows. */
+	html[data-mode="ade"] .ade-menu, html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.pad > :not(.pad-note), .pad:has(> .pad-note:empty)) { display: none; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad { padding: 0 24px 8px; }
 	html[data-mode="ade"] .comms-in { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); height: auto; min-height: 0; }
 	html[data-mode="ade"] .connect[open] { padding-left: calc(var(--ade-w) + 24px); }
 }
@@ -295,7 +297,7 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	html[data-mode="ade"] .ade-need-count { position: absolute; top: 3px; left: calc(50% + 4px); box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--amber); color: var(--ink); font: 600 12px/18px var(--sans); }
 	html[data-mode="ade"] .shell:not([data-tools]) > .ade-menu, html[data-mode="ade"]:is([data-kbd], :has(> body[data-route="settings"])) .ade-bar, html[data-mode="ade"] .ade-bar[hidden], html[data-mode="ade"] .shell[data-tools] > .ade-bar, html[data-mode="ade"] .ade-need-count[hidden], html[data-mode="ade"] .ade-to-talk, html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-term, html[data-mode="ade"] body:not([data-route="settings"]) .drawer > :not(.ade-list, .psheet-grab), html[data-mode="ade"] .ade-list::after, html[data-mode="ade"] .ade-list::before, html[data-mode="ade"] .ade-sheet[hidden], html[data-mode="ade"] .ade-sheet [hidden], html[data-mode="ade"] .ade-sheet .link-ade > .link-short, html[data-mode="ade"] .comms-in > .ade-rows-fold[hidden], html[data-mode="ade"][data-kbd] .comms-in:has(.composer:focus-within) > :is(.ade-rows-fold, .ade-next), html[data-mode="ade"][data-kbd] .comms-in > .ade-next, html[data-mode="ade"] .comms-in:has(> .term-root:not([hidden])) > :not(.comms-head, .term-root), html[data-mode="ade"] body:not([data-route="settings"]) .psheet.psheet[data-aside] > :not(.psheet-grab) { display: none; }
 	/* Lit: what is open. */
-	html[data-mode="ade"] body:has(> .drawer.on) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden], .ade-pop, [data-aside]), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles:not([data-aside]) :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+	html[data-mode="ade"] body:has(> .drawer.on, .nd-page) .ade-bar > [data-act="list"], html[data-mode="ade"] body:has(.ade-sheet:not([hidden], .ade-pop, [data-aside], .nd-page), .roster-sheet[open], .yard[open], #link-alerts-pop:popover-open, .tiles:not([data-aside]) :is(.spawn, .pair)) .ade-bar > [data-act="more"], html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-bar > [data-act="term"], html[data-mode="ade"] body:has(#dossier.full) .ade-bar > [data-act="info"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	/* A pairing request or a turn in the roster waits in the sheet of 更多: a dot says so. */
 	html[data-mode="ade"] body:has(.ade-sheet :is(#lan-wait, .roster-need):not([hidden])) .ade-bar > [data-act="more"]::after { content: ""; position: absolute; top: 6px; left: calc(50% + 10px); width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
 	html[data-mode="ade"] .ade-bar > button:disabled, html[data-mode="ade"] body:has(#dossier[hidden]) .ade-bar > [data-act="info"], html[data-mode="ade"] body:has(.comms-head .modes[hidden]) .ade-bar > [data-act="term"], html[data-mode="ade"] .ade-sheet .ade-item[aria-disabled="true"] { color: var(--ade-off); }
@@ -369,27 +371,27 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	html[data-mode="ade"] .modes { padding: 0; border: 0; }
 	html[data-mode="ade"] .comms-in { height: calc(var(--vvh, 100dvh) - var(--ade-bar)); }
 	html[data-mode="ade"] :is(.ade-start, .ade-plain) { bottom: var(--ade-bar); }
+	html[data-mode="ade"] .ade-plain { top: var(--vvt, 0px); bottom: auto; height: calc(var(--vvh, 100dvh) - var(--ade-bar)); } /* its keys stay over the on-screen keyboard, as the conversation does */
 	html[data-mode="ade"] .dock { display: contents; } /* its cards are sheets of their own */
 	html[data-mode="ade"] .tcard { padding-bottom: 14px; }
 
 	/* The terminal: fitted to the width (mirror.ts), two rows of keys, the rest under 更多按鍵 (keypad.ts). */
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
-	html[data-mode="ade"] .term-root .pad { gap: 5px; padding-bottom: 8px; }
-	html[data-mode="ade"] .term-root .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-	html[data-mode="ade"] .term-root :is(.pad-key, .pad-kb > button, .pad-fit > button) { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
-	html[data-mode="ade"] .term-root .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
-	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk, html[data-mode="ade"] .term-root .pad-kb { display: grid; }
-	html[data-mode="ade"] .term-root .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
-	html[data-mode="ade"] .term-root .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad { gap: 5px; padding-bottom: 8px; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.pad-key, .pad-kb > button, .pad-fit > button) { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
+	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk, html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-kb { display: grid; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
 
 	html[data-mode="ade"] .dossier.full { display: flex; flex-direction: column; padding: 0 16px 16px; }
 	html[data-mode="ade"] .dossier.full > :is(.dossier-in, .loaded) { flex: 1 0 auto; min-height: 0; }
 	html[data-mode="ade"] .dossier.full .d-x { width: 44px; height: 44px; }
-	html[data-mode="ade"] .dossier.full[data-doc] { padding: 0; }
-	html[data-mode="ade"] .d-view { min-height: 0; }
 	html[data-mode="ade"] .ds-bar button { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .d-view > .doc-tile { padding: 0 16px max(16px, env(safe-area-inset-bottom)); }
+	html[data-mode="ade"] .d-view :is(.md, .doc-pre) { font-size: 15px; }
 	html[data-mode="ade"] .d-go > .ade-act, html[data-mode="ade"] .d-quit:not([hidden]), html[data-mode="ade"] .dossier-in .load-open, html[data-mode="ade"] .ade-act, html[data-mode="ade"] .ade-first, html[data-mode="ade"] .connect-retry, html[data-mode="ade"] .dossier .token { min-height: 44px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles:has(.tile) { flex-direction: column; gap: 8px; padding: 0 0 8px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .tiles > .tile { flex: 1 1 0; box-sizing: border-box; width: 100%; max-width: none; height: auto; min-height: 0; border: 0; border-radius: 0; background: none; }

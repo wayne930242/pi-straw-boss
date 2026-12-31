@@ -1,6 +1,7 @@
 import type { RunDialog } from "./net.ts";
 
-export interface Reply { status: number; body: unknown }
+/** `after` runs once the response has been written (gui.ts), as `[AFTER]` does on the control socket. */
+export interface Reply { status: number; body: unknown; after?(): void }
 /**
  * The tower service the sb server runs for a workspace (docs/specs/2026-10-26-sb-backend.md, GUI): the composer writes to it as the boss (an event, which wakes a run), a run's notices have their buttons
  * (retry the crash loop, deliver a parked event again or drop it), and a tower with no live run has no terminal for keys or a mirror (409 `standing`).

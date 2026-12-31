@@ -1607,7 +1607,7 @@ The sheet closes after ten idle minutes but keeps marks and drafts, even across 
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).
 The server checks each answer against the version he saw and sends the recorded words directly to each asker. A refusal names the card and leaves other answers alone.
-Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends.
+Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends, or [on the page and the phone](#kept-for-the-morning-in-ade) at any time.
 
 Auto mode takes the round along. The confirm shows the target, how many cards are open and where they change something, and which mains did not report. When the target or the open cards change while it is open, his yes starts nothing and it is drawn again, with "No" first. A session's `auto-check` then also carries his words, the target and who collects, and its notice says so. A main opened for a teammate's device gets the plain notice, since its text may reach that device. When Herdr is slow to say whose a pane is, the session hears neither the target nor his words and asks again. Words typed with `/boss auto on` may name another time, so the session that collects is woken to set the target anew. The pane he starts auto mode in collects from then on. At the target the server tells the collector once to have the others stop at a safe point. When the collector has been gone for a minute with no successor, the head tower gets that message. A round that cannot be read or written costs its own part, never a switch.
 
@@ -2817,7 +2817,7 @@ The tile shows what the unit's pane shows, with colours and attributes, updated 
 
 ##### Key pad
 
-Under the mirror, the key pad sends one key per tap: `esc`, `tab`, `⇧tab`, the arrows, `enter`, `space`, `⌫`, `home`, `end`, `pgup`, `pgdn`, and `1`–`9` (folded away). It has no letters, `/`, Ctrl, or Alt, and the server refuses them as keys.
+Under the mirror, the key pad sends one key per tap: `esc`, `tab`, `⇧tab`, the arrows, `enter`, `space`, `⌫`, `home`, `end`, `pgup`, `pgdn`, and `1`–`9` (folded away). It has no letters, `/`, Ctrl, or Alt; only ADE's pad on a phone has `Ctrl+C`, under **More keys**.
 
 <details>
 <summary>Details</summary>
@@ -2940,7 +2940,7 @@ A question is answered from the keyboard alone: a dialog opens with the focus on
 
 While the focus is in a text box the page's own keys are off, Escape excepted. A choice that acts on this computer (robot_hand's clipboard) is offered on a paired device's page too, with the note that says where it acts, and accepted from it. No key is sent and the screen is never read: each session's dialog bridge (in every pi in Herdr, subagents too) relays the dialogs its packages publish on pi's event bus to the GUI server's session over an intercom extension channel only that session may own. The server lets the page answer a dialog only when it is the session's one open dialog, belongs to one of the session file's open calls (the owner's own tool call, or for the hook gate the call it names), and matches what the page showed (dialog id and digest; see [Answering pi dialogs](specs/2026-10-18-dialog-answers.md)).
 
-Everything else stays read-only with the reason and **Show terminal**, which opens its screen on the page: `ask_user` (pi-ask-user), several open dialogs (the page says so only when the bridge relays more than one, or when the one it relays names no open call; a session whose last message left several calls unanswered is answerable while its one relayed dialog names one of them), an answer already on its way, a dialog too long to relay, or one that differs from the session file.
+Everything else stays read-only with the reason and **Show terminal**, which opens its screen on the page: `ask_user` (pi-ask-user), several open dialogs (the page says so only when the bridge relays more than one, or when the one it relays names no open call and not exactly one of the open calls is a question; a session whose last message left several calls unanswered is answerable while its one relayed dialog names one of them), an answer already on its way, a dialog too long to relay, or one that differs from the session file. A session that waits while no dialog bridge of it has reached the server for a minute, though others have, says that it is not connected to sb and that `/reload` usually connects it again.
 
 `secret_drop` is never answerable from a page: a secret is entered in the terminal only. pi-intercom identities are self-reported, so a same-user process could pose as the asking session's bridge, relay a secret dialog under its own key, and receive the value the page seals to it. Until intercom can verify who a bridge is, the bridge does not relay a secret dialog at all (no label, steps, destination, or key leave the session) and refuses any answer to one, and the server takes no `value` from any request (400 from this computer's page, 403 from a paired device) and sends none.
 
@@ -2948,7 +2948,7 @@ The panel is a read-only wait on every page, with no field and no Show terminal 
 
 The `secret_drop` call itself is still shown in a device's comms history with its arguments (label, steps, and destination) as any tool call is; the value never is. Beside another open dialog the unit shows only that it waits for a secret. A unit with an open dialog counts as waiting at once; otherwise it is waiting while Herdr reports its pane `blocked`, which pi reports from the `herdr:blocked` event. Straw Boss relays rpiv's `rpiv:ask-user:blocked` into it, once per open questionnaire, and pi's own dialogs too (see [Blocked dialogs](#blocked-dialogs)).
 
-The question shown is the newest unanswered call on the session's current branch (for a hook gate answered among several open calls, the call it gates); a call longer than 256 KB is read from further back in the file (up to 16 MB, shown clipped), and a longer one says it is too long to read.
+The question shown is the newest unanswered call on the session's current branch (for a hook gate answered among several open calls, the call it gates; for several open calls with one question among them and no `secret_drop`, that question, with a note that the terminal may show something else); a call longer than 256 KB is read from further back in the file (up to 16 MB, shown clipped), and a longer one says it is too long to read.
 
 </details>
 
@@ -3065,23 +3065,27 @@ A button or link the mouse left focused (the logo after a click) does not hold S
 
 #### Documents
 
-A session that shows documents with pi-better-show lists them in its dossier under **Documents**, and a click opens one as a tile beside the current view. An HTML document runs in a sandboxed frame without scripts; a text document renders read only.
+A session that shows documents with pi-better-show lists them in its dossier under **Documents**, and a click opens one as a tile beside the current view. In ADE each document of a `show_doc` call also has a card in the conversation, with its file name, the agent's reason, and **Read**, which opens it in the sheet. With pi-better-show 0.15.0 or newer in the session, a document stays readable here and on a paired phone for as long as the session lists it, also after its browser tab on the computer is closed. An HTML document runs in a sandboxed frame without scripts; a text document renders read only.
 
 <details>
 <summary>Details</summary>
 
 A session that shows documents with [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 or newer (`show_doc`, or a Mini SDD spec that opens on its own) lists them in its dossier under **Documents** within 2 s, and a parchment badge on a unit's token counts those still on screen in its terminal (a tower lists them only in its dossier). On that session's comms a document that arrives opens as a tile beside the log without taking focus, unless four tiles are open already (it never pushes out one you opened); anywhere else (the map, a base, another session) only the badge changes, and a page that opens on a session with documents opens none. Straw Boss still lists documents from the archived pi-herdr-doc-review; only pi-better-show delivers interactive Markdown block answers to the owner.
 
-The GUI bundles pi-better-show 0.11.0 for Markdown blocks.
+While a server takes a session's documents, the session's bridge tells pi-better-show so (`better-show:reader`), and pi-better-show 0.15.0 or newer then keeps its page server running with every tab closed. `show_doc` opens its browser tab as before. The bridge takes it back when the session ends, or when the server has been gone for a minute, and says it again when a server is back. An older pi-better-show ignores the message: its documents can be read here only while a tab is open on the computer, and otherwise the page says that the document's page is closed there.
+
+The GUI bundles pi-better-show 0.15.0 for Markdown blocks.
 In a multi-question `form`, you can revise answers locally until you click **Send all answers**.
 If a selected value differs from its label, sb shows the outgoing text for confirmation before sending it.
 In a standalone `options` block, **Choose and send** sends that choice immediately, without a confirmation step.
 
-A click in the dossier opens one, and so does **open beside** on a `show_doc` card while its document is listed (an older card stays text). An HTML document is a frame sandboxed without scripts: the page's attribute and the server's policy both leave it an opaque origin, so it runs no script, cannot read the API or the cookie, and loads only images, stylesheets, and fonts from its own directory. Its links open in a new tab, and a form with `action="cgi-bin:pi-answer"` answers the session exactly as a Chawan submission does (the owner delivers it): each page view can send once, so **Back** and submit says "Already sent" and **Reload** sends again.
+A click in the dossier opens one, and so does **open beside** on a `show_doc` card while its document is listed (an older card stays text). In ADE the card's **Read** does, and a document that is not in the list says so in its place; a picture opens on the computer only, and so does a document of a computer you operate. A document outside the session's folder and your home folder is listed by its file name alone: the card offers it only when the agent's reason fits too and no other listed document does, so that it never opens another file of that name. A Markdown document shows the pictures of its own folder. A tap on one opens it large, with the document's other pictures a step away. An HTML document is a frame sandboxed without scripts: the page's attribute and the server's policy both leave it an opaque origin, so it runs no script, cannot read the API or the cookie, and loads only images, stylesheets, and fonts from its own directory. Its links open in a new tab, and a form with `action="cgi-bin:pi-answer"` answers the session exactly as a Chawan submission does (the owner delivers it): each page view can send once, so **Back** and submit says "Already sent" and **Reload** sends again.
 
 Answers travel in the URL of a GET, as in Chawan, and stay in the browser's history: keep secrets out of document forms. **Open in a new tab** shows the same sandboxed page. A text document renders read only, as markdown for `.md` and as plain text otherwise. When the owner reports a new revision a tile that shows reloads, and a hidden one (another tab of tiles) says so and loads when it shows; a document closed in its session, or a session that ended, leaves its tile saying it is no longer listed.
 
-A session lists at most 32 documents; a list too large for the dialog channel is dropped (the dossier says to read them in the terminal), and documents never hold back its dialogs.
+When the computer is too busy to hand a document over within the time limit, the page says that it is still open and offers **Load again**; an answer sent at that moment is not delivered, and the page says to send it again.
+
+A session lists at most 32 documents. Of a list too large for the dialog channel the newest are kept (the dossier says that the oldest are left out), and documents never hold back its dialogs.
 
 </details>
 
@@ -3335,6 +3339,39 @@ If no answer comes, the page says so and does not claim that anything was done.
 It never repeats an act: it reads the entries again and then tells you whether the act arrived.
 What you type stays in the tab's session storage until it is saved or you press **Cancel**.
 The types are in `src/contracts/rules.ts`.
+
+#### Kept for the morning in ADE
+
+**Kept for the morning** under what needs you opens the questions that agents kept for you, by project, on this computer and on a paired phone.
+The line is there only while a card is open.
+While a round collects, it reads **To ask you before you rest** and stands first.
+Its number is in neither the count of what needs you nor the one on the phone's bar.
+The snapshot carries numbers alone, `need: { open, oldest, round? }`, and no text of a card.
+The page loads as a chunk of its own with the first card, reads `GET /<token>/api/need`, and reads again ten seconds after each reply while it is visible.
+
+You answer a card only on its own page: nothing is marked in the list, by a scroll or a swipe, or in the first half second after a card comes up.
+The recommended option stands first and is not chosen for you.
+**Review answers to send** shows every question with your answer, and how many touch production, delete data, change access, cost money, go to others, or cannot be undone.
+Nothing leaves before you press **Send answers** there, and that button takes no press in its first second.
+If a card on that list ends or changes, you look again first.
+
+`POST /<token>/api/need/answer` takes `{ answers: [{ id, digest, answerId, replies }] }` and judges each card alone, as `/boss auto ask` does.
+The reply has a result per card and the names of the agents that hear of it (`src/contracts/need.ts`).
+A card that you answered elsewhere says where, and what you typed stays until you press **No need to keep it**.
+A request holds up to 64 KB, so the page fills each with at most 48,000 bytes of answers: some two hundred plain ones, or three of the longest.
+If no reply comes, the page says so and claims nothing; sending again uses the same `answerId`, so an answer never counts twice.
+What you choose and type stays in the tab's session storage until it is sent.
+
+| Who asks | Number | Texts | Answers |
+|---|---|---|---|
+| This computer's page | Yes | Yes | Yes, recorded as `gui` |
+| A paired device | Yes | Yes | Yes, recorded as `phone` |
+| An operate session | None | 403 `operate_refused` | 403 `operate_refused` |
+| Anyone on an unattended computer | None | 409 `unattended` | 409 `unattended` |
+| A remote browser that is not paired | None | 401 | 401 |
+
+The page cannot decline a card or take one back; `/boss auto ask` can decline.
+The routes of a blocking question, `asks/<id>/answer` and the socket's `ask-answer`, still refuse need cards.
 
 #### The ADE toolbox
 
@@ -3823,7 +3860,7 @@ The list and what stands around the conversation are a chunk of their own (`gui/
 
 **The conversation.** ADE has no map, so it goes to the agent you were on last on this device, else to the first that waits for you. A question is at the end of its conversation, and no dialog comes over it; only a folder to trust still asks in one. **Terminal** opens the terminal under the conversation (on a phone, in its place) and closes it again. **Details** is the dossier as a sheet, with the agent's Quit; a document an agent shows waits there instead of opening by itself. Escape closes the sheet, and never leaves the agent. On a phone every panel is one kind of sheet (`gui/psheet.ts`): it comes up from the bar at the bottom and never covers it, and a swipe down on its grabber, its header or content that is not scrolled closes it; there is no swipe to the right or left. A sheet that holds a question or a terminal step, or a form you have typed in, is put aside to one line under the header instead, also by Back and by a press beside it, and nothing is answered, dismissed or lost. Turning the phone leaves what is open as it is.
 
-**Plain terminals.** A pane in a project that runs no agent, such as a dev server, is at the end of its project (`src/plainpanes.ts`), on this computer's page and on your paired devices, never in an operate session. Opening one shows its screen live. Nothing can be typed into it from a page: the server refuses keys with 403 `view_only`. A terminal where nothing runs has a cross at the end of its row, and *Close* in its menu: one press closes it, with no question. **Close N idle** (`關閉 N 個空白的`) closes all of a project's, from the line of its terminals or the project's menu. Nothing runs when no other process has the terminal, in front, in the background, stopped or disowned, except the prompt's own helpers, and the shell waits at its prompt (`src/shellidle.ts`); a text you typed and did not send looks the same, and so does a question a sourced script asks with `select`, `vared`, or `read -e`. While a page listens, one process reads all terminals at each reading of the net. The page posts `close/plain {ids}`, and the server reads each terminal again right before it closes it (`src/plainclose.ts`): one where something has started stays open and its row says what runs. The last pane of a project stays too, since Herdr would close the workspace with it. What cannot be read is not offered, and on Windows nothing is.
+**Plain terminals.** A pane in a project that runs no agent, such as a dev server, is at the end of its project (`src/plainpanes.ts`), on this computer's page and on your paired devices, never in an operate session. Opening one shows its screen live, and you type into it as into an agent's terminal: from the keyboard on a computer, and with the key pad and its **Keyboard** button on a phone. The keys go straight to the shell or the program that runs there, with no confirm, as they would in Herdr. A terminal where nothing runs has a cross at the end of its row, and *Close* in its menu: one press closes it, with no question. **Close N idle** (`關閉 N 個空白的`) closes all of a project's, from the line of its terminals or the project's menu. Nothing runs when no other process has the terminal, in front, in the background, stopped or disowned, except the prompt's own helpers, and the shell waits at its prompt (`src/shellidle.ts`); a text you typed and did not send looks the same, and so does a question a sourced script asks with `select`, `vared`, or `read -e`. While a page listens, one process reads all terminals at each reading of the net. The page posts `close/plain {ids}`, and the server reads each terminal again right before it closes it (`src/plainclose.ts`): one where something has started stays open and its row says what runs. The last pane of a project stays too, since Herdr would close the workspace with it. What cannot be read is not offered, and on Windows nothing is.
 
 **Its place.** ADE keeps its own address while the page is open: the switch brings Dashboard back to where you left it, and ADE to its agent. The agent and the folds are kept in this browser's `localStorage` (`sb.ade.agent`, `sb.ade.folds`).
 

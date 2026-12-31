@@ -63,6 +63,7 @@ import { newer } from "../semver.ts";
 import { createRulesPage, RULES_SINCE } from "./rulespage.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 import type { Remote } from "./remote.ts";
+import type { AutoRound } from "./autoround.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
 // spawn and deploys, the closer, the mirrors, documents and uploads, and remote access over Tailscale, which a pi session ran until 0.45.0 (host.ts). It runs on the server's own intercom
@@ -97,6 +98,7 @@ const RESUME_WAIT_MS = 3000;
 /** A net reading this recent is shared by the timers that read the net (the auto backstop, the dialog forwarder). */
 export const SHARE_MS = 2000;
 
+const NOT_YET = { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } };
 export interface GuiHostOptions {
 	meter?: JobMeter;
 	slot: Slot;
@@ -139,6 +141,8 @@ export interface GuiHostOptions {
 	auto?: GuiOptions["auto"];
 	/** The Asks (askops.ts), once they exist (main.ts builds them after the GUI host, over its readings): the net's `asks` and the page's answer route. */
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
+	/** The need cards kept for him (autoround.ts `need`), once the round exists; the primary server's alone. */
+	need?: () => AutoRound["need"] | undefined;
 	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
 	lines?: () => ReturnType<typeof createLineWatch> | undefined;
 	/** The server's watches, once they exist (main.ts builds them after the GUI host): why a unit rests (restnet.ts). */
@@ -313,14 +317,15 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
-			meter: o.meter, toolbox, rules: rulesPage, ...(o.machines ? { machines: o.machines } : {}),
+			meter: o.meter, slow: (part, ms) => log.line("gui-tick-slow", { part, ms }), toolbox, rules: rulesPage, ...(o.machines ? { machines: o.machines } : {}),
 			read: async (pages): Promise<Net> => {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
-				const link = await homeLink(o.link), asks = o.asks?.()?.view(read); // the watchers kept the Asks in step with this reading
-				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...link };
+				const link = await homeLink(o.link), asks = o.asks?.()?.view(read), need = o.need?.()?.count(); // the watchers kept the Asks in step with this reading
+				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
 			},
-			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } } },
+			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? NOT_YET },
+			...(o.need ? { need: { read: () => o.need!()?.read() ?? NOT_YET, answer: (json, remote) => o.need!()?.answer(json, remote) ?? NOT_YET } } : {}),
 			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),
 			net, stateDir: slot.stateDir, call: cfg.call, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),

@@ -1,5 +1,8 @@
 // The server's write API: a POST with a JSON body and the CSRF secret the server put in the page. Every answer is JSON; a refusal carries its reason.
 
+/** The id of an answer, by which a server knows one that is sent again. */
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); // randomUUID needs a secure context, and a phone may reach this page over plain http
+
 export interface Answer { ok: boolean; status: number; body: { error?: string; reason?: string } & Record<string, unknown> }
 
 const csrf = () => document.querySelector<HTMLMetaElement>('meta[name="sb-csrf"]')?.content ?? "";

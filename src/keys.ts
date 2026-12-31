@@ -13,7 +13,7 @@ import type { Taken } from "./runs.ts";
 // (from when Herdr took the first) to a session that neither works nor waits runs pi's double-Escape action, so it needs a confirm; once
 // confirmed both Escapes go, as two writes 60 ms apart (one write of two ESC bytes reads as Ctrl+Alt+[ to a terminal without the kitty
 // protocol, and pi pairs Escapes only within 500 ms), or one if the confirm came within 450 ms of the first, which pi pairs with it.
-// Letters, `/`, Ctrl, and Alt are never a pad key. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
+// Letters, `/`, Ctrl, and Alt are never a pad key, but for Ctrl+C on ADE's pad on a phone. A desktop's keyboard, while the terminal has focus, sends more, each under the same guards
 // and rate: typed text (`{text, stream}`), one raw write of at most 64 printable characters, so no Enter, Escape, or escape sequence rides
 // along and Enter still comes alone and probed; a paste (`{paste, stream}`), up to 4,000 characters with line breaks and tabs but no other
 // control character, inside the bracketed-paste markers so pi takes it as one paste and a line break submits nothing; Delete; and Ctrl or
@@ -107,9 +107,9 @@ export function createKeys({ overlay, fresh, secret, answerable, linkRequest = a
 			return stop ? { key: "esc", remote, ...op } : typed ? { key: "text", text: json.text as string, stream: json.stream as string, remote, ...op } : { key: json.key as string, stream: json.stream as string, confirmed: json.confirmed, remote, ...op, ...(json.run !== undefined && { run: json.run as string }) };
 		},
 		/**
-		 * The calls that send a checked key to a pane an answer opened (answerpane.ts), which is no pi session (`live` has just refused it, ending its grant, if it runs an agent or carries `sb_role`): only the mirror precondition (this page's stream holds that pane's mirror, live) and the keys `check` let through.
+		 * The calls that send a checked key to a pane an answer opened or a plain terminal (answerpane.ts), which is no pi session (`live` has just refused it, ending its grant, if it runs an agent or carries `sb_role`): only the mirror precondition (this page's stream holds that pane's mirror, live) and the keys `check` let through.
 		 * Nothing of a session's guards applies (a secret, a dialog, a link_request, the LAN overlay, the editor probe, the confirms for Enter, Ctrl+D, Ctrl+C and a second Escape): they guard what pi does with a key, and this pane runs a shell
-		 * (or a wrapper that shows a command and waits for Enter). Whoever may answer the dialog that opened it may key into it, as the boss's keyboard would.
+		 * (or a wrapper that shows a command and waits for Enter). Whoever may answer the dialog that opened it, or sees the plain terminal, may key into it, as the boss's keyboard would.
 		 */
 		bare(grant: string, pane: string, a: Asked): Plan {
 			if (a.stream !== undefined && !fresh(a.stream, grant, pane)) throw no(409, "no_mirror", "Keys are sent only while this page shows the pane's terminal live; open it again.");

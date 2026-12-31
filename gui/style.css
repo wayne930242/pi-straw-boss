@@ -209,7 +209,7 @@ body:has(#remind[data-state="blocked"]) .prefs-btn { color: var(--err-soft); } /
 .reads { margin-top: 0; } .reads > figure { margin: 0; max-width: 100%; } .reads figcaption { max-width: 240px; margin-top: 2px; overflow: hidden; color: var(--dim); font: 11px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; overflow: auto; border: 0; background: color-mix(in srgb, var(--bg) 94%, transparent); }
 .lightbox[open] { display: grid; place-items: center; } .lightbox::backdrop { background: transparent; }
-.lightbox img { max-width: 94vw; max-height: 88dvh; object-fit: contain; cursor: zoom-in; } .lightbox.zoom[open] { place-items: start; }
+.lightbox > [hidden] { display: none; } .lightbox img { max-width: 94vw; max-height: 88dvh; object-fit: contain; cursor: zoom-in; } .lightbox.zoom[open] { place-items: start; }
 .lightbox.zoom img { max-width: none; max-height: none; cursor: zoom-out; }
 .lightbox button { position: fixed; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--text); font-size: 26px; line-height: 1; }
 .lb-close { top: 14px; right: 14px; } .lb-prev, .lb-next { top: calc(50% - 22px); } .lb-prev { left: 14px; } .lb-next { right: 14px; }
@@ -496,15 +496,13 @@ body:not([data-recorded])[data-stale="true"] :is(.map, .stats) { opacity: 0.4; }
 .tower-notices .tnote .wait-card span { color: inherit; } /* a wait row is a card: its spans keep the card's colours, not the notice's */
 .tower-notices .tnote .tnote-fail { flex: 1 1 100%; color: var(--err-soft); font-size: 0.95em; } .tower-notices .tnote .tnote-fail:empty { display: none; }
 .tower-notices .tnote button:disabled { opacity: 0.6; cursor: progress; }
-.wait-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; } .wait-text { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; } .wait-panel .tnote-fail { flex: 1 1 100%; color: var(--err-soft); font-size: 0.95em; } .wait-panel .tnote-fail:empty { display: none; }
+.wait-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; } .wait-panel .tnote-fail { flex: 1 1 100%; color: var(--err-soft); font-size: 0.95em; } .wait-panel .tnote-fail:empty { display: none; }
 .tnote:has(.wait-panel[data-gone]) > span { display: none; }
 .tower-notices .tnote-flash { margin: 0; color: var(--ok); font-size: 0.85em; }
-.wait-panel .pair-btn[hidden] { display: none; } .dialog[data-wait] .go { background: none; border: 1px solid var(--line); color: var(--text); } .dialog[data-wait] .wait-go { border: 0; background: var(--accent); color: var(--ink); } /* a wait's dialog: Handle (then Send) is the act, the comms link the secondary one */ .tower-notices .tnote .wait-panel { flex: 1 1 100%; margin-top: 0; }
-.wait-form { display: grid; gap: 4px; flex: 1 1 100%; margin: 0; min-width: 0; } .wait-form[hidden] { display: none; }
+.wait-panel .pair-btn[hidden] { display: none; } .dialog[data-wait] .go { background: none; border: 1px solid var(--line); color: var(--text); } /* a wait's dialog: Handle (then Send) is the act, the comms link the secondary one */ .tower-notices .tnote .wait-panel { flex: 1 1 100%; margin-top: 0; }
 html:not([data-view="zen"]) .wait-box { box-sizing: border-box; width: 100%; min-height: 44px; resize: none; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--sunken); color: var(--text); font: 14px/1.4 var(--sans); } /* the answer box: the composer's look in Standard and Geek; Zen draws it as its own input (zen.css) */
 @supports (field-sizing: content) { html:not([data-view="zen"]) .wait-box { field-sizing: content; max-height: 220px; } }
 html:not([data-view="zen"]) .wait-box:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 50%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-.wait-note { margin: 0; color: var(--err-soft); font-size: 0.95em; } .wait-note:empty { display: none; }
 /* A wait card (waitcard.ts, docs/specs/2026-11-10-wait-cards-tui.md, section 4) is the question panel (`.ask` above, every view's look): the head (the kind's tag, the parked mark, who raised it), the parts (a label above its text; what you do is the panel's question), the acts as radio rows, Send, and the status line.
    What follows is only what a card has beyond a question: the head's line, the parts, the URL and command blocks, the clamp, the reveal under a picked row, and a row's folded line. The dock's dialog shows it whole; a row folds it to one line. Zen's own skin is in zen.css. */
 .wait-card { min-width: 0; flex: 1 1 100%; text-align: left; } .wait-card[hidden], .wait-card [hidden] { display: none; }
@@ -585,7 +583,7 @@ html:not([data-view="zen"]) .wait-box:focus { outline: none; border-color: color
 .card.ticked { padding-bottom: 11px; } .subs .ticks { left: 44px; }
 /* The map's overview in a corner (minimap.ts). */
 .minimap { position: fixed; right: 20px; bottom: 20px; z-index: 4; box-sizing: content-box; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); opacity: 0.65; cursor: pointer; transition: opacity 0.2s; }
-.minimap:hover { opacity: 1; } body:has(.tile) .minimap { opacity: 0; pointer-events: none; } body:has(.tile-layer:not([hidden])) .minimap { opacity: 0; pointer-events: none; } body:has(.ally-asks:not([hidden]) .ally-asks-list:not([hidden])) .minimap { opacity: 0; pointer-events: none; } /* an opened question panel on an ally base's card (allyasks.ts) is the boss's to answer: its Send answer and Cancel row sits at the foot of the window, where the overview is, so the overview steps aside while it is open */ .minimap.away { opacity: 0; pointer-events: none; } .mm-in { position: absolute; inset: 6px; } .mm-in i { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--c) 35%, var(--surface-1)); }
+.minimap:hover { opacity: 1; } body:has(.tile) .minimap { opacity: 0; pointer-events: none; } body:has(.ally-asks:not([hidden]) .ally-asks-list:not([hidden])) .minimap { opacity: 0; pointer-events: none; } /* an opened question panel on an ally base's card (allyasks.ts) is the boss's to answer: its Send answer and Cancel row sits at the foot of the window, where the overview is, so the overview steps aside while it is open */ .minimap.away { opacity: 0; pointer-events: none; } .mm-in { position: absolute; inset: 6px; } .mm-in i { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--c) 35%, var(--surface-1)); }
 .mm-view { position: absolute; left: 4px; right: 4px; top: 6px; border: 1px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; }
 .credit { padding: 0 6px; color: var(--dim); font-size: 11px; }
 /* The location bar, with the states' legend at its right end. */
@@ -882,6 +880,7 @@ summary::-webkit-details-marker { display: none; }
 .md blockquote { padding: 6px 12px; background: color-mix(in srgb, var(--tint) 4%, transparent); color: var(--dim); }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; }
 .md th, .md td { padding: 4px 10px; border: 1px solid var(--line); }
+.md-pic { display: block; overflow: auto; } .md-pic img { max-width: max(100%, 640px); cursor: zoom-in; } /* on a phone a wide picture keeps a size that can be read, and scrolls */
 
 /* Tiles: documents beside the view, sharing its width; tabs when the width runs out. */
 .tiles { flex: 1 1 0; display: flex; gap: 20px; min-width: 0; }
@@ -931,7 +930,7 @@ summary::-webkit-details-marker { display: none; }
 .ask-opt b::before { content: counter(opt) ". "; color: var(--dim); } .ask-opt b[data-n]::before { content: attr(data-n) ". "; }
 .ask-opt small { color: var(--dim); font-size: 12px; }
 .ask-acts { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; } .ask-acts > :last-child { margin-left: auto; }
-.ask-term { color: var(--gold); font-size: 12px; }
+.ask-term { color: var(--gold); font-size: 12px; } .comms-in .ask-acts > .ask-term { flex: 1 1 14rem; min-width: 0; margin: 0; } /* a sentence, beside or over the buttons: never the look of one (the list's own Terminal button is `.ask-row > .ask-term`) */
 .ask button:disabled { opacity: 0.45; cursor: default; }
 .ask-note:empty { display: none; }
 .ask-note { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 12px; color: var(--dim); } .ask-note[data-tone="error"] { color: var(--err-soft); } .ask-note[data-tone="ok"] { color: var(--ok); }
@@ -1506,7 +1505,7 @@ html:not([data-view="raven"])[data-calm] :is([data-slot], [data-slot] > i), html
 .ask-subject { grid-area: subject; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .ask-who { grid-area: who; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--dim); } .ask-blocks:empty { display: none; } .ask-blocks { grid-area: blocks; justify-self: end; white-space: nowrap; font-size: 11px; color: var(--gold); }
 .ask-open > .age { grid-area: age; font: 11px/1.4 var(--mono); color: var(--dim); }
-.ask-term { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; } .ask-term[hidden] { display: none; }
+.ask-row > .ask-term { flex: none; min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; } .ask-row > .ask-term[hidden] { display: none; }
 .head-log { min-width: 0; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; }
 .head-log > summary { display: flex; align-items: center; gap: 4px 12px; box-sizing: border-box; min-height: 44px; padding: 6px 12px; font-size: 13px; cursor: pointer; list-style: none; }
 .head-log > summary::-webkit-details-marker { display: none; }

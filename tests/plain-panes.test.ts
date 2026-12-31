@@ -65,18 +65,20 @@ test("his paired devices get them as this computer's page does; an operate sessi
 	assert.ok(!JSON.stringify(slice).includes("dev server") && !("plain" in slice));
 });
 
-test("a page shows one live and types nothing into it, on this computer or a phone", async () => {
-	const plain = { id: "plain1", session: "", pane: "p1", terminal: "term-p1", at: 0, view: true as const }, shown: unknown[] = [], typed: string[] = [];
+test("a page shows one live and types into it, on this computer or a phone; one that is an agent by now takes nothing", async () => {
+	const plain = { id: "plain1", session: "", pane: "p1", terminal: "term-p1", at: 0 }, shown: unknown[] = [], typed: string[] = [];
+	let gone = false;
 	const ask = (action: string, json: Record<string, unknown>, remote: boolean) => panes({
-		grants: { get: (id) => (id === "plain1" ? plain : undefined), live: async () => pane("p1"), drop: () => {} },
+		grants: { get: (id) => (id === "plain1" ? plain : undefined), live: async () => { if (gone) throw { status: 409, body: { error: "pane_closed" } }; return pane("p1"); }, drop: () => {} },
 		mirrors: { toggle: (key: string, _json: unknown, bare: unknown) => (shown.push([key, bare]), { status: 200, body: { attached: true } }) } as never,
 		pad: { check: () => ({ key: "a" }), bare: () => ({ keys: [], double: false, calls: [["pane.send_text", {}]] }) } as never, call: (async (method: string) => void typed.push(method)) as never, busy: new Set(), refused: () => ({ status: 500, body: {} }),
 	}, "plain1", action, json, remote);
 	for (const remote of [false, true]) {
 		assert.equal((await ask("mirror", { stream: "s", on: true }, remote)).status, 200);
-		const refused = await ask("keys", { stream: "s", key: "enter" }, remote);
-		assert.deepEqual([refused.status, (refused.body as { error: string }).error], [403, "view_only"]);
+		assert.equal((await ask("keys", { stream: "s", key: "enter" }, remote)).status, 200);
 	}
+	gone = true;
+	assert.equal((await ask("keys", { stream: "s", key: "enter" }, true)).status, 409);
 	const [key, bare] = shown[0] as [string, { pane: string; terminal: string }];
-	assert.deepEqual([key, bare.pane, bare.terminal, typed], ["grant:plain1", "p1", "term-p1", []]);
+	assert.deepEqual([key, bare.pane, bare.terminal, typed], ["grant:plain1", "p1", "term-p1", ["pane.send_text", "pane.send_text"]]);
 });

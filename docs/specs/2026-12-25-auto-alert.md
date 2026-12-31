@@ -379,13 +379,22 @@ V1 needs the new build only in the server and in the pane he types in. Other ses
 
 **Left out of V1, in this order:**
 
-1. The page and phone: an alert field, the cards, the sheet. Until then the page lists no need cards, so the net snapshot and the probe rows of pi-todo-ledger do not change.
+1. The page and phone: an alert field, the cards, the sheet. Built on 2026-12-31 for the cards, see [On the page and the phone](#on-the-page-and-the-phone). The alert field and the probe rows of pi-todo-ledger are still left out.
 2. The head tower's door ("auto alert" in his words to it), and the on notice's new lines in older sessions, which come with their next reload.
 3. The tower brief section and Q ids as `basis`. Until then his answer reaches the asker only, and a tower that needs proof records a wait.
 4. `u` for undo in the sheet; in V1 the list prints how, and he tells the main.
 5. The server gathering "stopped safely" at the target.
 
 If V1 must be smaller still, drop the night rule's go and let every new question wait: the round alone covers the 22 of 32 needs that the rule would never let through. It should be the last thing to drop, since the rest is what gets stuck at 3 a.m.
+
+### On the page and the phone
+
+He decided on 2026-12-31 that his paired phone shows the cards' texts, that he answers on this computer's page and on the paired phone, and that it goes on today's page. Two guards came with it: a card has to be opened before it can be marked, and one list of what will be sent, with counts by kind, comes before anything goes.
+
+- The answers go through the same `createAnswers().answer` as the terminal's, with the door that they came by (`gui`, `phone`); the store, the digest check, the secret check and the one message per asker stay in one place.
+- Shown before marked is the page's rule. The digest proves only that the page had this version of the card.
+- The page offers no "all as recommended" and cannot decline: it has no cancel in this version.
+- The [behaviour and the table of doors](../how-it-works.md#kept-for-the-morning-in-ade) are in how-it-works.
 
 ## Tasks
 

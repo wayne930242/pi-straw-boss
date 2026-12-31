@@ -9,7 +9,7 @@ import { DEMO_REVIEW_PICKS } from "../gui/demo-blocks.ts";
 import { createAnswered } from "../src/answered.ts";
 import { type FormMessage, type FormReply, REGISTER } from "../src/bridge.ts";
 import { createHub } from "../src/dialogs.ts";
-import { type Doc, listenDocs, submitAnswer } from "../src/documents.ts";
+import { type Doc, listenDocs, READER2, submitAnswer } from "../src/documents.ts";
 import { type Gui, startGui } from "../src/gui.ts";
 import { canonical } from "../src/history.ts";
 import type { Found, Ref } from "../src/net.ts";
@@ -39,7 +39,9 @@ const bus = {
 };
 const sent: { message: { content: string }; options: unknown }[] = [];
 const pi = { registerTool: () => {}, on: () => () => {}, sendMessage: (message: { content: string }, options: unknown) => sent.push({ message, options }), events: bus } as unknown as ExtensionAPI;
-const show = install(pi, { ...defaultDeps(), openUrl: () => {}, watch: () => () => {}, launch: async () => {}, editor: "fake-editor", onPath: () => true });
+/** What the page server says once no tab has been open for a while: a test shuts the last tab by it. */
+let tabsShut = () => {};
+const show = install(pi, { ...defaultDeps(), servePages: (o) => ((tabsShut = () => o.onIdle?.()), defaultDeps().servePages(o)), openUrl: () => {}, watch: () => () => {}, launch: async () => {}, editor: "fake-editor", onPath: () => true });
 show.setContext({ cwd: work, hasUI: false, isIdle: () => true, ui: { notify: () => {} } } as never);
 const running: Gui[] = [];
 after(async () => {
@@ -138,5 +140,22 @@ test("a grouped review and a multi review reach the agent and reload with all th
 		assert.deepEqual(sent.slice(before).map((s) => s.message.content), [['User reviewed "":', ...lines].join("\n")]);
 	}
 	assert.deepEqual((json(await ask(t.gui, path)).answered as { done: unknown }).done, choices.map(({ fields }, i) => [i, fields]));
+	t.off();
+});
+
+test("while sb reads the documents, one whose tab is shut stays readable by its capability; without a reader it is listed, and read no more", async () => {
+	const t = await host(), plan = () => t.listed.docs.find((d) => d.display === "plan.md")!, turn = () => new Promise((r) => setImmediate(r));
+	await show.show(work, ["plan.md"], "Read this", "page");
+	bus.emit(READER2, { version: 2, present: true });
+	await turn();
+	tabsShut();
+	assert.equal(plan().onScreen, false);
+	const kept = await ask(t.gui, `api/doc/${t.relay()["plan.md"]}`);
+	assert.equal(kept.status, 200);
+	assert.match(String(json(kept).text), /```options/);
+	bus.emit(READER2, { version: 2, present: false });
+	await turn();
+	tabsShut();
+	assert.equal(plan().capability, undefined);
 	t.off();
 });

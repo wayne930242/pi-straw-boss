@@ -9,7 +9,7 @@ import type { Net } from "./net.ts";
 import { type OperateScope, plan, refusalReply, unitsOfTab } from "./operateroutes.ts";
 import { sliceNet } from "./operateslice.ts";
 import { store, target as uploadTarget } from "./upload.ts";
-import { api, type Hub as Files, image, type Send, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
+import { api, type Hub as Files, image, type Send, refreshPages, type Timed, type Transcripts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
 
 // The box's GUI, entered in process for one operate session (docs/specs/2026-11-07-link-operate.md §6.1): no listener, token, cookie or CSRF is involved, and nothing new listens on the box. The bridge (a later task) holds one
 // `OperateSession` per operator and carries what comes out of its sink to the controller as sealed frames. Each entry takes the session's `scope` and reads it afresh, so a roster or policy change reaches the next request.
@@ -63,9 +63,11 @@ export interface SeamDeps {
 	call?: HerdrCall;
 	/** Sessions were opened or ended: the server's polling follows `size`. */
 	active(): void;
+	/** Times each watch's load (watch.ts `timedParts`). */
+	timed?: Timed;
 }
 
-export function createOperate({ control, files, mirrors, net, call, active }: SeamDeps) {
+export function createOperate({ control, files, mirrors, net, call, active, timed }: SeamDeps) {
 	const sessions = new Set<{ enforce(scope?: OperateScope): Promise<void>; refresh(): Promise<void>; stop(): void }>(), listeners = new Set<() => void>();
 	const readProcesses = call && socketProcessReader(call);
 	const FLAGS: Flags = { remote: true, secure: true, operate: true, foreground: async (pane) => piInForeground(await readProcesses?.(pane, "missing-on-rejection")) };
@@ -104,7 +106,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 			};
 			const self = {
 				enforce,
-				refresh: async () => { await enforce(); await Promise.all([...watches.values()].map((h) => h.w.refresh().catch(() => {}))); },
+				refresh: async () => { await enforce(); refreshPages([...watches.values()].map((h) => h.w), timed); },
 				stop() {
 					ended = true;
 					newest.clear();
@@ -140,7 +142,7 @@ export function createOperate({ control, files, mirrors, net, call, active }: Se
 						const send: Send = (event, data, ...rest) => sink(id, event, event === "history" ? plain(data) : data, ...rest), hub = scoped(() => held.scope, transcripts);
 						held.w = workspace ? watchWorkspace(hub, at.slice(2), send) : watchSession(hub, at, send);
 						watches.set(id, held);
-						void held.w.refresh().catch(() => {});
+						refreshPages([held.w], timed);
 						return { status: 200, body: { watching: true } };
 					} finally {
 						if (newest.get(id) === mine) newest.delete(id);

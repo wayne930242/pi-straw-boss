@@ -112,6 +112,7 @@ export function checkAnswer(t: Answerable, json: Record<string, unknown>): { cho
 	return Buffer.byteLength(JSON.stringify(out)) > REPLY_BYTES.all ? "The answers are too long together." : { answers: out };
 }
 
+const UNLINKED_MS = 60_000;
 export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?: (note: AllowNote) => void) {
 	// `active`: a page listens (start/stop). `tracking`: the sb server keeps the hub's channel and gate tracking up whether or not a page listens, so the Allows of an ally run's gated calls (allows.ts)
 	// are noted after `/boss gui stop` and when no GUI could start (track()).
@@ -123,6 +124,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		for (const w of [...watchers]) try { w(); } catch { /* a subscriber must not break the relay */ }
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string; loaded?: string }>(), placed = new Map<string, string>();
+	/** The targets of the reading before, each until this reading comes to its unit: what a quick answer goes by meanwhile. */
+	let prior = new Map<string, Target>();
 	const bridges = new Map<string, Dialogs & { seenEpoch?: string }>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
 	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>(), reloads = new Map<string, (r?: ReloadResult) => void>();
 	const loads = new Map<string, (r?: LoadedReply) => void>(), parts = new Map<string, ReturnType<typeof readParts>>();
@@ -146,6 +149,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		else gates.delete(from);
 	};
 	let shelves = new Map<string, Shelf>();
+	/** Since when no bridge is bound to a unit: a session whose sb did not load (12/30: a reload dropped it) has none for good, one that starts has none for a moment. */
+	let unreached = new Map<string, number>();
 	const owner = () => channel?.snapshot().owner?.sessionId === me;
 	const sync = () => {
 		local.sync();
@@ -228,26 +233,28 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	};
 	// `calls`: the file's open calls (several when its newest assistant message left more than one unanswered); without them, the file's one call.
 	const merge = (key: string, file: Pending | undefined, ds: Dialog[], readable: boolean, calls: OpenCall[] = file && file.why !== SEVERAL ? [{ id: file.callId, name: file.tool }] : []): Pending => {
+		prior.delete(key);
 		const d = ds[0]!, adapter = OWNERS.find((o) => o.name === d.owner), base = file ?? { callId: d.toolCallId ?? d.id, tool: adapter?.tool ?? "dialog" }, at = bound.get(key)!;
-		const terminal = (why: string): Pending => ({ ...base, why });
+		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
+		// The file's question belongs to its own call: among several, a dialog on another call or naming none has its own identity, and the words show only when a dialog names that call.
+		const { why: _, ask, asks, ...bare } = base, own = ds.length === 1 && call && call.id !== base.callId ? { callId: call.id, tool: call.name } : ds.length === 1 && !d.toolCallId && calls.length > 1 ? { callId: d.id, tool: adapter?.tool ?? "dialog" } : calls.length > 1 && !ds.some((x) => x.toolCallId === base.callId) ? bare : { ...bare, ...(ask && { ask }), ...(asks && { asks }) };
+		const terminal = (why: string): Pending => ({ ...own, why });
 		// A secret_drop open anywhere, or a secret dialog, keeps everything in the terminal (SB-F001).
 		if (d.secret || file?.tool === "secret_drop" || calls.some((c) => c.name === "secret_drop")) return file?.tool === "secret_drop" ? file : terminal(SECRET);
 		if (ds.length !== 1) return terminal(SEVERAL);
 		if (d.big) return terminal("It is too long to show here; answer it in the terminal.");
 		// A dialog naming a tool call answers only for one of the open calls: of its owner's own tool, or of any tool when the owner is a gate (which must name one).
-		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
 		if (!adapter || !readable || (d.toolCallId ? !call || !(adapter.gate || call.name === adapter.tool) : adapter.gate)) return terminal(base.why ?? "Answer it in the terminal.");
 		if ((d.select ? selectDigest(d.select) : d.questions ? questionsDigest(d.questions) : undefined) !== d.digest) return terminal("The question here differs from the one in the terminal; answer it there.");
-		const answer: Answerable = { dialog: d.id, digest: d.digest, ...(d.command === true ? { command: true as const } : {}), ...(adapter.twin ? { twin: true as const } : {}), ...(adapter.cancellable && d.cancellable === true ? { cancel: true as const } : {}), ...(d.select ? { select: d.select } : { questions: d.questions }) }, { why: _, ...kept } = base;
-		const rest = call && call.id !== base.callId ? { callId: call.id, tool: call.name } : kept; // the file's question belongs to its first call, not to another one the dialog is bound to
+		const answer: Answerable = { dialog: d.id, digest: d.digest, ...(d.command === true ? { command: true as const } : {}), ...(adapter.twin ? { twin: true as const } : {}), ...(adapter.cancellable && d.cancellable === true ? { cancel: true as const } : {}), ...(d.select ? { select: d.select } : { questions: d.questions }) };
 		// While an answer is on its way the page shows it read-only, but the bridge still hears that answer resent (Check again: it replays) and any other (busy).
 		targets.set(key, { from: at.from, bridgeId: at.b.bridgeId, answer });
-		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...rest, answer };
+		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...own, answer };
 	};
 	const hub: LocalHub & {
 		loaded(key: string, id?: string): Promise<LoadedReply | undefined>;
 		attention(sessions: Session[]): boolean | undefined;
-		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
+		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; /** `quick`: while a reading is on its way, by the one before it when the same dialog still stands there. */ target(key: string, quick?: boolean): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
 		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string, more?: Ask): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; bridgeOf(session: string): { id: string; reload: boolean; running: number; sb?: SbFacts } | undefined; reload(session: string, ask: { pass: string; armed: boolean; deadline?: number; note?: string; noteOnly?: true; movePid?: number }): Promise<{ accepted: boolean; reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
@@ -303,7 +310,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		stop() {
 			active = false;
 			change = () => {};
-			[bridges, bound, targets, reach, placed, shelves, gates].forEach((m) => m.clear());
+			[bridges, bound, targets, prior, reach, placed, shelves, gates].forEach((m) => m.clear());
 			caps.clear(); // a capability lives as long as its server
 			[...loads.values(), ...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values(), ...parks.values(), ...reloads.values()].forEach((w) => w());
 			// What was relayed is gone with the page's state: the bridges are asked for their open dialogs again, so a gate still open is known when it closes.
@@ -313,6 +320,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		monitors: () => [...bridges].flatMap(([from, b]) => (b.monitors ?? []).filter((x) => x.status === "running").map((x) => ({ pane: placed.get(from) ?? b.pane, what: x.what, at: x.at }))),
 		/** Binds each relayed list to a unit, from this net reading's sessions and registry. */
 		relayed(sessions, refs) {
+			prior = targets;
 			[bound, targets, reach, placed] = [new Map(), new Map(), new Map(), new Map()];
 			const shelved: { key: string; from: string; bridgeId: string; docs: Doc[] }[] = [], cut = new Set<string>(), queues = new Map<string, Queued[]>(), mons = new Map<string, Monitor[]>(), backgrounds = new Map<string, Background>(), todos = new Map<string, TodoSum>(), compacts = new Map<string, Compact>(), rests = new Map<string, { session: string; rest: RestWire }>();
 			for (const [from, b] of bridges) {
@@ -328,16 +336,22 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 				if (ref && b.rest) rests.set(ref.key, { session: from, rest: b.rest });
 				if (ref && (b.dialogs.length || b.closed.length)) bound.set(ref.key, { from, b });
 			}
+			const at = Date.now(), silent = new Map([...refs.keys()].filter((key) => !reach.has(key)).map((key) => [key, unreached.get(key) ?? at]));
+			unreached = reach.size > 0 ? silent : new Map(); // no bridge at all (a start, a broker gone): each one's minute starts when the first is back
 			const cards = caps.bind(shelved, new Set([...bridges].flatMap(([from, b]) => (b.documents ?? []).map((d) => `${from}\n${b.bridgeId}\n${d.id}`))));
 			shelves = new Map([...cards].flatMap(([key, docs]): [string, Shelf][] => (docs.length || cut.has(key) ? [[key, { ...(docs.length ? { docs } : {}), ...(cut.has(key) ? { docsCut: true as const } : {}) }]] : [])));
-			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
+			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, unlinked: (key) => at - (unreached.get(key) ?? at) >= UNLINKED_MS, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
 		},
 		/** How a dialog that is no longer open here ended: `accepted` for the answer that won it, else `stale` with who closed it. */
 		ended(key, dialog, answerId) {
 			const c = bound.get(key)?.b.closed.find((x) => x.id === dialog);
 			return c && { status: 200, body: c.by === "unconfirmed" ? { outcome: "unknown" } : c.by === "remote" && c.answerId === answerId ? { outcome: "accepted" } : { outcome: "stale", by: c.by } };
 		},
-		target: (key) => targets.get(key),
+		target(key, quick) {
+			const now = targets.get(key), old = quick && !now ? prior.get(key) : undefined, at = old && bound.get(key), only = at?.b.dialogs;
+			// The reading under way has not come to this unit yet: the last one holds while the same bridge lists the same one dialog.
+			return old && at?.from === old.from && at.b.bridgeId === old.bridgeId && only?.length === 1 && only[0]!.id === old.answer.dialog && only[0]!.digest === old.answer.digest ? old : now;
+		},
 		replay(answerId, key) {
 			const hit = done.get(answerId);
 			return hit?.key === key && Date.now() - hit.at < KEEP_MS ? hit.sent : undefined;

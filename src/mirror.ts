@@ -7,7 +7,7 @@ import type { Found } from "./net.ts";
 // 250 ms while the screen changed in the last 2 s, else every second, with every row again on attach, after a size change, and every 10 s.
 // A stream asks for a session's mirror with POST …/mirror {stream, on}; the reads are shared by every stream on that session and stop when
 // the last one leaves, when the unit leaves the registry or its pane runs something else, or after 10 failed reads in a row (`ended`).
-// A pane an answer opened (answerpane.ts; keys `grant:<id>`) is mirrored the same way as a "bare" reader: no registry entry, no pi on it, no secret to hide. Because nothing hides a pi pane's secret, the pane
+// A pane an answer opened or a plain terminal (answerpane.ts; keys `grant:<id>`) is mirrored the same way as a "bare" reader: no registry entry, no pi on it, no secret to hide. Because nothing hides a pi pane's secret, the pane
 // is looked at with every read (`pane.get` beside `pane.read`) and a frame is sent only if it still has its terminal and runs no agent and carries no `sb_role`; if not, the reader ends with "The pane closed."
 // and its grant ends with it (`Bare.drop`), as it does when Herdr no longer has the pane. A bare reader does not count toward a page's two terminals.
 // While the session file's open call is secret_drop no row is read, and the streams hear `hidden` instead. Rows are display data only:

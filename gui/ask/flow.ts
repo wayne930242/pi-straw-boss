@@ -23,7 +23,7 @@ export function resultOf(r?: Answer) {
 }
 
 /** One panel per dialog and digest, under whichever call the server reads it; anything else by call and reason. */
-export const keyOf = (p: Pending) => p.answer ? `d\n${p.answer.dialog}\n${p.answer.digest}` : `c\n${p.callId}\n${p.why ?? ""}`;
+export const keyOf = (p: Pending) => p.answer ? `d\n${p.answer.dialog}\n${p.answer.digest}` : `c\n${p.callId}\n${p.why ?? ""}\n${p.unlinked ?? ""}`;
 export interface DialogState { key: string; retain: boolean; done: boolean; sending: boolean; busy?: boolean; spell?: boolean }
 export const controlsOf = (p: DialogState, ready: boolean, busy: boolean) => ({ disabled: !ready || busy || p.done, away: !ready && !busy && !p.done && !p.sending });
 /** Keep our answer on show through the same call's read-only echo. Only a still-open draft can come back after another panel. */
