@@ -52,7 +52,17 @@ Neither drafts nor marks carry over to another session.
 
 Check the target time and outstanding cards when you start `/boss auto on`.
 Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
-The sheet is available only in the terminal.
+
+### On the page or your phone
+
+In the ADE view, **Kept for the morning** appears under what needs you while a card is open. During a round it reads **To ask you before you rest**.
+Press it to see the questions by project, on this computer or on a paired phone.
+
+1. Open a question and choose an answer, or write your own. Nothing is chosen for you, and the list itself marks nothing.
+2. Go on with **Next question**, or press **Review answers to send**.
+3. Check every question with your answer, and which ones touch production, cost money or cannot be undone. Then press **Send answers**.
+
+Questions you skip stay on the list. To decline one, use `/boss auto ask` in the terminal.
 
 ## Turning it on and off
 

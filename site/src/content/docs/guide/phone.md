@@ -55,6 +55,12 @@ Rotate after a gap you do not trust.
 - `/boss gui devices` lists the paired phones; `/boss gui unpair <id|all>` unpairs them.
 - The settings page's **Phone & devices** section does the same.
 
+## Read an agent's documents
+
+When an agent opens a document with `show_doc`, the ADE view puts a card for it in the conversation. Press **Read** to open it on your phone.
+Tap a picture to enlarge it, and answer the document's forms in place.
+With pi-better-show 0.15.0 or newer in the agent's session, this also works after the document's browser tab on the computer is closed.
+
 ## What a phone may not do
 
 A paired phone answers questions, writes to sessions, and opens and quits units.
