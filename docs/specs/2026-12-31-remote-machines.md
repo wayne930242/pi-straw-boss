@@ -48,7 +48,8 @@ The origin `{ kind, team?, device?, ref?, parent? }` is written with the piece, 
 | Message (ally run), and a main it opens | `runstart.ts` `beginAlly`, `towerruntool.ts` | `message`, device | same |
 | Ticket the machine picked up | `reserveTicket` in `pool/tickets.ts` | `ticket` | 機器自己接的票 |
 | Anything from the other machine | the rows above | its device id; from slice 2 a push also carries `behind`, the sender of the piece it comes from | that person, else that machine's name |
-| One piece hands work to another main there | `opener.ts`, `towergate.ts` | the parent's, and `parent` | the parent's sender |
+| One piece hands work to another main there | `opener.ts`, `towergate.ts` | that of the parent's parts that are not settled, and `parent`; `unknown` when they have several senders; with none left, the newest part's | the parent's sender |
+| A teammate's wait or evidence request that wakes a main | the turn's cause, from the wait's ledger or the run it names | `message` or `job`, device | that device's sender |
 | A timer, watch or duty main that starts by itself | the turn's cause | `self` | 機器自己 |
 | Typed at the machine | any other `interactive` turn | `hand` | 直接在那台機器上開的 |
 | Typed in a terminal view | `operatebox.ts` notes each `input` or enter with device and pane just before the write. The next `input` event of source `interactive`, or `user_bash`, in that pane takes the note, once: within 20 seconds of the write it is his, however late its turn starts. A note not taken by then marks only the first such event after it `unknown`, never `hand`. Messages that an extension sends take none | `operate`, device | 你從終端機畫面開的; for another device its name instead of 你 |
@@ -61,12 +62,12 @@ Sessions already running at an update get an origin only from a claim's `from`, 
 They order the list and 全部停下. Ticked at the start: 「這台 Mac 送的」 (also `operate` from this Mac) and 「這台機器自己的」 (`ticket`, `self`). Not ticked: one group for each other person or machine, 「直接在那台機器上開的」 (`hand`, since anyone with a login may have typed it), and 「來源不明」. A piece with even one part from a group that is not ticked stands in that group; with several, in the first of them in this order, and the row names the rest.
 
 ### The report
-`unit-status` gets a fourth field, `work`, only for a granted device with `machine.v1`; today's decoder refuses more than three. It holds `{ at, sb, can, intake, seen, rows, more, hidden, ended }`.
+`unit-status` gets a fourth field, `work`, only for a granted device with `machine.v1`; today's decoder refuses more than three. It holds `{ at, sb, can, intake, seen, rows, more, hidden, ended, endedMore }`.
 A row: id, title, parts, origin, project folder name, `since`, state (working, monitoring, queued n, waiting for an answer, put away, away), helpers by name and state, running commands by name and age, `stop` (section 3), and what stays (folder, branch, head, commits not on origin, number of uncommitted files).
-- **Size.** 48,000 bytes, as `boxreports.ts` keeps: 40 open rows, then those that ended in the last 24 hours. A title is cut at 300 bytes with a mark. The rest is counted: 「還有 n 件沒列出來」. A row with a stop always goes.
+- **Size.** 48,000 bytes, as `boxreports.ts` keeps: 40 open rows, then those that ended in the last 24 hours. A title is cut at 300 bytes with a mark. The rest is counted, open rows in `more` and ended ones in `endedMore`: 「還有 n 件沒列出來」. A row with a stop always goes.
 - **Age.** On a change, at most every 5 seconds, and once a minute. The Mac dates it by its own clock; after 3 minutes without one (`UNITS_FRESH_MS`) the machine is 連不上.
 - **Kept.** The Mac writes the last list of each team to `<state>/remote/<device>/list-<team>.json`, so 「最後一份清單 05:52」 outlives a restart. `unitsSeen` is memory only and drops a box after 30 minutes. A team's file goes when this Mac or the machine leaves the team.
-- **Teams.** An envelope is sealed for one team. Each piece, a hidden one too, is in exactly one: that of the team that owns it, or the first team of the machine's policy that holds the device. So the page joins the files by adding rows, `more` and `hidden`. `intake`, `seen` and `can` are the whole machine's in each, and the newest counts. The age is each team's own; the machine is 連不上 when all are too old, and before that the older rows stand under their time.
+- **Teams.** An envelope is sealed for one team. Each piece, a hidden one too, is in exactly one: that of the team that owns it, or the first team of the machine's policy that holds the device. A part that came by another team than the envelope's is counted in the row, without its title and its sender. So the page joins the files by adding rows, `more` and `hidden`. `intake`, `seen` and `can` are the whole machine's in each, and the newest counts. The age is each team's own; the machine is 連不上 when all are too old, and before that the older rows stand under their time.
 
 ## 2. No new work
 **One rule: a start passes only when it names an open piece and adds no part to it. Everything else is new and is refused while the switch is off.**
@@ -168,10 +169,13 @@ The new core brings its own `WorkEnder` for the sessions it holds. Records, requ
 
 ## 4. What was sent
 One record a thing sent, on the Mac: `<state>/remote/<device>/sent/<id>.json`, mode 0600. `id` is the origin's `ref`. It is written before the message leaves; if that fails, nothing is sent. A message gets its id inside `outbox.submit`, so its record is written in that callback, before the envelope is saved; when `holdsend.ts` sends it again as plain `tower`, the record gets the second id too.
-Slice 1 writes it with id, tab, title and time, which is what names the sending tab. Slice 4 adds to the same record: the text in full (title, brief, check, limits, or the message); files by name, size and sha256 with a copy; the commit (sha, subject, branch, on GitHub, not, or not known, size of the bundle); the tab's session, name and project, or 「你」; what sb left out, by name; the machine's receipt (section 5).
-**State,** with times: 等對方收下, 對方收下了，還沒開始, 進行中, 做完, 已停下, 已收回. A message is 做完 when it was answered or its piece ended. Writers: `pool/away.ts` `pushItem`, `link/holdsend.ts`, `server/jobask.ts`.
-**Kept** 90 days, file contents 30 days, 500 MB in all, oldest ended first; unfinished ones always. Items from before the update come from their pool record under 「更新前送的，只查得到這些」. Older messages are not listed: only their ids were kept.
-**最近發生的事** is `<state>/remote/<device>/events.jsonl`: sends, starts, ends, stops, take-backs, switches, the machine lost (連不上這台機器) and back, and one line a visit through the terminal view, without the keys. 30 days or 1 MB; the page shows 30.
+Slice 1 writes it with id, tab, title and time, which is what names the sending tab. A message has no title of its own: the start of its text stands for it, at most 300 bytes, in this record on the sender's own computer. Slice 4 adds to the same record: the text in full (title, brief, check, limits, or the message); files by name, size and sha256 with a copy; the commit (sha, subject, branch, on GitHub, not, or not known, size of the bundle); the tab's session, name and project, or 「你」; what sb left out, by name; the machine's receipt (section 5).
+**State,** with times: 等對方收下, 對方收下了，還沒開始, 進行中, 做完, 已停下, 已收回, 中斷了 (`lost`), 已結束 (`ended`). A message is 做完 when it was answered or its piece ended as done.
+`ended` is for a piece that ended while the Mac heard nothing of it for longer than the 24 hours a list names ended ones: when the current lists of all the machine's teams leave nothing out and none names the piece, that it ended is known, and how is not. So it is neither 做完 nor 中斷了.
+What a list says changes a record in bounds, since the Mac does not trust a machine: a record keeps its last 20 states, a piece that broke off does not go on, and one machine's lists change 2 records a second after the first 100.
+What asks for no work there (an answer, a notice, a wait) is listed once a piece names it; a wait is named by its own id. Writers: `pool/away.ts` `pushItem`, `link/holdsend.ts`, `server/jobask.ts`.
+**Kept** 90 days, file contents 30 days, 500 MB in all, oldest ended first; unfinished ones always, but for a message or job that no list has named by then. Items from before the update come from their pool record under 「更新前送的，只查得到這些」. Older messages are not listed: only their ids were kept.
+**最近發生的事** is `<state>/remote/<device>/events.jsonl`: sends, starts, ends, stops, take-backs, switches, the machine lost (連不上這台機器) and back, and one line a visit through the terminal view, without the keys. 30 days or 1 MB; the page shows 30. What a machine says of its own work has a part of both, and never pushes out what the Mac noted.
 **「收回」**
 - Not received: `cancel`, now with `round`. A later ack gets `cancel` too. Received, not begun: the machine drops it and confirms with `back`.
 - Begun: a stop with `then: "back"`. Only the confirmed stop, or 「知道了」, sends `back`, with folder, branch, head and what is not pushed. The item is then open on the Mac, bound to its tab, with that text and no `device`, so `auto` does not send it again. While the stop is held, it stays 進行中; after 「知道了」 the item says that the stop was not proven.
@@ -236,7 +240,7 @@ The boss sees these with slice 1, as pictures of the built page or as text; each
 
 | Mac | Machine | What happens |
 |---|---|---|
-| new | old | Rows from `unit-status`, sender only where `by` names a device. Head: 「這台機器的 straw-boss 太舊，還不能：關掉接新工作、確認停下」. 停下 is `unit-stop` with its 15 minutes and never becomes 已停下. 全部停下 and the switch are off, with that reason. |
+| new | old | Rows from `unit-status`, which lists only its mains: no ally run, no job and no other session. They have no `since` (so that field is optional), and a sender only where `by` names a device. Head: 「這台機器的 straw-boss 太舊，還不能：關掉接新工作、確認停下」. 停下 is `unit-stop` with its 15 minutes and never becomes 已停下. 全部停下 and the switch are off, with that reason. |
 | new | new, no grant | 「這台機器沒有讓這台 Mac 看它的工作」, and what this Mac sent. |
 | old | new | No new field or op is sent. `unit-stop` and the drain work as now; a closed switch still refuses, with its reason. |
 | new | `can` lacks an ability | That control is off and names what is missing. |
