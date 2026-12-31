@@ -24,7 +24,7 @@ import { noteLedger } from "./ledger.ts";
 import { type Card, CARD, type Delivery, type Raiser } from "./waitcard.ts";
 
 import { waitAcks } from "./waitacks.ts";
-import { MORE, WORDS } from "./linkwaitwords.ts";
+import { MORE, unsaid, WORDS } from "./linkwaitwords.ts";
 import { waitOnce } from "./waitonce.ts";
 import { cardedOf } from "./waitreach.ts";
 
@@ -195,7 +195,7 @@ function writeWaits(slot: Slot, ws: string, ledger: Ledger): void {
 
 const fold = foldName;
 /** The teammate's message as a card quotes it: its first line `[waits on you: …]` dropped, whitespace folded, control and format characters removed. */
-const excerptOf = (text: string) => clean(text.replace(/^\[waits on you: [^\]\n]*\]\s*/, ""), TEXT_SHOWN); // control and format characters go, as checkCard drops them (WR3B-F002)
+const excerptOf = (text: string) => clean(text, TEXT_SHOWN); // control and format characters go, as checkCard drops them (WR3B-F002)
 
 export function createLinkWaits(d: WaitsDeps) {
 	const words = () => WORDS[d.locale()];
@@ -303,9 +303,7 @@ export function createLinkWaits(d: WaitsDeps) {
 	};
 	const cardBody = (w: LinkWait): Omit<Card, "from"> => {
 		const t = words(), label = restrictLabel(w.label), head = t.happened(label, cut(w.what, 120), w.kind), told = t.told(w.missed ?? []);
-		// A message whose first line is what it waits on is not quoted from that line again.
-		const whole = excerptOf(w.text), said = cut(w.what, 120).replace(/…$/, ""), rest = said && whole.startsWith(said) ? whole.slice(said.length).trim() : whole;
-		const room = CARD.happened * 2 - Array.from(head + t.quoted("") + told).length, excerpt = /[\p{L}\p{N}]/u.test(rest) ? rest : "";
+		const room = CARD.happened * 2 - Array.from(head + t.quoted("") + told).length, excerpt = excerptOf(unsaid(w.text, cut(w.what, 120)));
 		const happened = cut(excerpt && room >= 24 ? head + t.quoted(cut(excerpt, room)) + told : head + told, CARD.happened * 2);
 		return { type: "action", lang: d.locale(), happened, do: cut(t.do(w.kind), CARD.do * 2), after: cut(t.after(label), CARD.after * 2) };
 	};
@@ -411,6 +409,7 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (await d.post(duty.ws, [duty.id], text, 'link_wait', { wait: id }).catch(() => false)) await boxTold({ws, w}, duty);
 			return;
 		}
+		const parked = again || (box && w.kind !== "reply"); // with no duty main a box's question stays for the next one; an answer goes on as any other
 		const mains = given ?? (net ? waitMains(ws, net, d.deviceId()) : await mainsOf(ws).catch(() => undefined));
 		if (!mains) return;
 		if (w.toHolder) {
@@ -454,14 +453,14 @@ export function createLinkWaits(d: WaitsDeps) {
 			if (!target || target.worker || !d.report?.(target.id, target.opener, w.team, w.device)) return defer();
 		}
 		// An approval no main here can decide goes back to its device's boss (D14): it never becomes a card on this computer's list.
-		if (!to.length) return again || box ? undefined : w.kind === "reply" ? toTower(ws, w) : w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
+		if (!to.length) return parked ? undefined : w.kind === "reply" ? toTower(ws, w) : w.kind === "notice" ? (w.re !== undefined || w.noteOn ? toTower(ws, w, out) : undefined) : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
 		const tell = (ids: string[]) => d.post(ws, ids, wake(w, !!one, out && { out, raiser: !!raiser }), "link_wait", { wait: `L${w.n}`, peer: peer(w) }).catch(() => false);
 		// An answer that one of several standing mains took is that main's: the others' refusal sends it nowhere else.
 		const each = w.kind === "reply" && to.length > 1;
 		if (each) for (const m of [...to]) if (!(await tell([m.id]))) to.splice(to.indexOf(m), 1);
 		const told = each ? to.length > 0 : await tell(to.map((m) => m.id));
 		if (!told && strict) return defer();
-		if (!told) return again || box ? undefined : w.kind === "reply" ? (missed(ws, w) ? undefined : toTower(ws, w)) : w.kind === "notice" ? undefined : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
+		if (!told) return parked ? undefined : w.kind === "reply" ? (missed(ws, w) ? undefined : toTower(ws, w)) : w.kind === "notice" ? undefined : w.kind === "approval" ? bounce(ws, n) : toList(ws, n);
 		// A press that landed on the card while the wake was on its way keeps the card on the wait, so `pressed` settles it (review R-F004).
 		const move = !!w.card && (!again || movable(ws, w, d.now()));
 		if (move) closeCard(ws, w, `told ${to.map((m) => m.name).join(", ")}`);
@@ -711,7 +710,7 @@ export function createLinkWaits(d: WaitsDeps) {
 					}
 					const box = boxMatter(d, w);
 					if (box && !w.boxOrigin) change(ws, l => { l.entries.find(e => e.n === n)!.boxOrigin = true; });
-					if (box) {
+					if (box && (w.kind !== 'reply' || w.dutyId || !net || dutyReserved(d) || dutyOf(d, net))) {
 						if (w.kind === 'notice' && now - w.since >= CLOSED_KEEP_MS) { close(ws,w,'expired','a notice lapses after a day'); continue; }
 						if (!net || dutyReserved(d)) continue;
 						if (dutyOf(d, net)) { boxes.push({ws,w}); continue; }
@@ -724,7 +723,7 @@ export function createLinkWaits(d: WaitsDeps) {
 						boxes.push({ws,w});
 						if (w.dutyId || w.state === 'open' || !mains?.some(m => (w.claimedBy ? w.claimedBy.id === m.id : w.toldTo?.some(t => t.id === m.id)))) {
 							if (w.state !== 'open' && !w.dutyId) set(ws, n, {state: 'open', toldTo: undefined, claimedBy: undefined});
-							if (mains?.some(m => m.standing)) await route(ws, n, false, mains, targets);
+							if (w.kind === 'reply' || mains?.some(m => m.standing)) await route(ws, n, false, mains, targets);
 						}
 						continue;
 					}

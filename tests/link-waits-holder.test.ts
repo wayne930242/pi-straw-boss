@@ -277,6 +277,7 @@ test("C2: a main one reading missed gets its answer whole when it is seen again,
 	b.skew = 10 * 60_000;
 	await b.holder.drain();
 	assert.equal(b.orphans.length, 0, "nobody shown: nobody gone");
+	assert.deepEqual(b.holder.summary().alerts, [], "it waits for its main, not for a tower: nothing for the boss to read");
 	b.net = seen;
 	void b.holder.drain();
 	await until(() => b.offers.some((x) => x.tower === "main-1" && x.id === id), 3000, "the offer to the main that is back");

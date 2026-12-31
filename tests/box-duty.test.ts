@@ -249,6 +249,33 @@ test('a full list does not abort a sweep or lose the warning',async t=>{
 	r.step(5*hour); await r.router.tick(); await r.router.tick(); assert.equal(loadMemory(r.slot,'w2').memory.entries.length,1);
 });
 
+const answer = (r: ReturnType<typeof rig>) => r.router.escalate('w1', { team: 'team', device: 'box', label: 'box', short: 'peer', what: 'secret-topic', kind: 'wait', text: 'the answer', fallbackReply: true, expects: false, lead: true });
+test('an answer from a box: the duty main gets, reads and closes it as before, and however long it waits it makes no card', async t => {
+	const r = rig(t); r.seat(); await answer(r);
+	assert.deepEqual([r.posts.map(p => p.to), r.entries()[0]!.kind, r.entries()[0]!.dutyId], [[['beta']], 'reply', 'beta']);
+	for (let i = 0; i < 6; i++) { r.step(hour); await r.router.tick(); }
+	assert.deepEqual([r.cards().length, r.entries()[0]!.state], [0, 'told']);
+	assert.deepEqual((await r.router.boxes('beta')).map(w => w.id), ['L1@w1']);
+	await assert.rejects(r.router.act('alpha', 'L1', 'done'));
+	await r.router.act('beta', 'L1@w1', 'done');
+	assert.equal(r.entries()[0]!.state, 'done');
+});
+test('an answer told to a duty main that left goes on after two looks: to a standing main, else to the tower; never to a card', async t => {
+	for (const standing of [true, false]) {
+		const notices: string[] = [], r = rig(t, standing, { notify: (_ws, text) => (notices.push(text), true) }), leave = r.seat();
+		await answer(r); leave();
+		await r.router.tick();
+		assert.equal(r.entries()[0]!.toldTo?.[0]?.id, 'beta', 'one look is no proof');
+		for (let i = 0; i < 4; i++) { r.step(hour); await r.router.tick(); }
+		assert.deepEqual([r.cards().length, notices.length, r.entries()[0]!.state, r.posts.at(-1)!.to], standing ? [0, 0, 'told', ['alpha']] : [0, 1, 'done', ['beta']]);
+	}
+});
+test('an empty seat: a question from a box still makes the one card, and an answer beside it is not counted', async t => {
+	const r = rig(t, false, { notify: () => false }); await r.take(); await answer(r);
+	r.step(3*hour); await r.router.tick();
+	assert.equal(r.cards().length, 1);
+	assert.match(r.cards()[0]!.card!.happened, /\b1 box matters wait/);
+});
 test('one missed look keeps the duty claim',async t=>{
 	const r=rig(t,true);const leave=r.seat();await r.take();await r.router.act('beta','L1@w1','taken');leave();await r.router.tick();r.seat();await r.router.tick();
 	assert.equal(r.entries()[0]?.state,'taken');assert.equal(r.posts.length,1);

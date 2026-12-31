@@ -125,12 +125,16 @@ export class TowerInbox {
 				const main = net.sessions.find((s) => s.id === item.reply!.main), mainPane = main && net.panes.find((p) => p.pane_id === main.herdrLocation?.paneId);
 				const live = !!main && mainPane?.tokens?.sb_role === "main", was = this.offered.get(id), first = live && was?.tower === main.id ? (was.first ?? was.at) : this.c.now();
 				const over = live && !this.c.o.waits && this.c.now() - first >= REPLY_OFFER_MS, expired = this.c.now() - item.received >= REPLY_HOLD_MS;
+				const entry = this.waiting.get(id)!;
+				delete entry.absent;
 				if (live) this.absent.delete(id);
 				else if (!expired && this.c.o.waits) {
+					entry.absent = true;
 					if (!net.sessions.length || !net.panes.length) continue;
 					const since = this.absent.get(id) ?? this.c.now();
 					this.absent.set(id, since);
 					if (this.c.now() - since < REPLY_ABSENT_MS) continue; // it stays here whole, and goes to that main in any workspace once it is seen
+					delete entry.absent;
 				}
 				if (!live || over || expired) {
 					const { reply, ...plain } = item, why = !main ? "gone" : !live ? "not-main" : expired ? "expired" : "not-taken";

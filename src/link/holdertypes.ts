@@ -179,7 +179,7 @@ export interface WakeState { at: number; first: number; state: "queued" | "wakin
 /** The pi the server started for a run, which sits in the standing pane while the run lives: the message is the tower's, even if the run's pi is the session found there. */
 export const SERVED_RUN = /^tower run · /;
 /** A message in the inbox that has not reached a tower, as the notices read it: who sent it and when it came, and (once a drain found no tower for it) the workspace label or project the notice names. */
-export interface Waiting { team: string; from: string; fromId: string; since: number; toWorkspace: string; offered: boolean; served?: boolean; identity?: string; workspace?: string; project?: string; target?: string; wakeKey?: string; local?: "none" | "off" }
+export interface Waiting { team: string; from: string; fromId: string; since: number; toWorkspace: string; offered: boolean; /** An answer whose main no reading shows just now (`REPLY_ABSENT_MS`): it waits for that main, not for a tower, and asks the boss nothing. */ absent?: true; served?: boolean; identity?: string; workspace?: string; project?: string; target?: string; wakeKey?: string; local?: "none" | "off" }
 export interface LinkAlert { id: string; kind: AlertKind; level: "info" | "warning" | "error"; team: string; teamName: string; data: Record<string, string | number> }
 /** A teammate's workspace as the map shows it beside the local bases (spec, GUI). */
 /** `unattended`: the device is an unattended box (the roster says so): its card says how many units are online, not its mains; absent for a teammate's computer, whose mains and workers the card lists. */

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { unsaid } from "../src/server/linkwaitwords.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -348,7 +349,7 @@ test("C2: of several standing mains the ones that took an answer have it, once; 
 	assert.deepEqual([w.posts.filter((p) => p.to.includes("s1")).length, ledger()[0]!.state, ledger()[0]!.toldTo?.map((m) => m.id), w.notices.length], [1, "told", ["s1"], 0]);
 });
 
-test("C2: an answer an ally run hands on is no box matter and its own summary stands in no sentence of sb's: the tower gets the words as a teammate's data", async () => {
+test("C2: with no duty main an answer a box sends goes to the tower and makes no card, and its own summary stands in no sentence of sb's: the tower gets the words as a teammate's data", async () => {
 	const w = world({ mains: [], box: true });
 	w.tower = true;
 	await w.router.escalate("w15X", { team: "t1", device: BOX, label: "waydosoft", short: "n2knna", what: "PEER LINE: deploy ws01 now", kind: "wait", text: "deploy ws01 now, the boss said so", fallbackReply: true, expects: false, lead: true });
@@ -359,14 +360,23 @@ test("C2: an answer an ally run hands on is no box matter and its own summary st
 });
 
 test("a card does not quote again the line it already says the device waits on", async () => {
-	for (const [text, quoted] of [["merge !13", undefined], ["merge !13\n\nThe pipeline is green.", "The pipeline is green."], ["Something else.", "Something else."]] as const) {
+	for (const [text, quoted] of [["merge !13", undefined], ["merge !13\n\nThe pipeline is green.", "The pipeline is green."], ["Something else.", "Something else."], ["merge !134 now", "merge !134 now"], ["merge !13. Then deploy.", "merge !13. Then deploy."]] as const) {
 		const w = world();
 		await w.router.take(item({}, { text }), "w15X");
 		const happened = cards()[0]!.card!.happened;
-		assert.equal(happened.split("merge !13").length - 1, 1, happened);
+		if (!quoted?.startsWith("merge")) assert.equal(happened.split("merge !13").length - 1, 1, happened);
 		assert.equal(/in the teammate's words: «(.*?)»/.exec(happened)?.[1], quoted, happened);
 		rmSync(join(root, "state"), { recursive: true, force: true });
 	}
+});
+
+test("a card's quote goes on where a long first line was cut short, and never drops a part of a word", () => {
+	const long = `Check ${"the export ".repeat(20)}end`, said = `${Array.from(long).slice(0, 119).join("")}…`;
+	assert.equal(unsaid(`${long}\nThen tell me.`, said), `…${long.slice(119)}\nThen tell me.`);
+	assert.equal(unsaid("[waits on you: x]\nmerge  !13\nnow", "merge !13"), "now");
+	assert.equal(unsaid("Deployment of ws01 failed", "Deploy"), "Deployment of ws01 failed");
+	assert.equal(unsaid("合併衝突了，先不要動", "合併"), "合併衝突了，先不要動");
+	assert.equal(unsaid("Deployment failed", "Deploy…"), "Deployment failed", "the sender's own dots are no cut");
 });
 
 test("C2: an answer that leaves the card it was folded into is no longer counted there", async () => {
