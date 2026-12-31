@@ -87,6 +87,21 @@ test("an answer from a block goes to the document's answer route as the Answer w
 	assert.equal((posts[1]![1].answer as { kind: string }).kind, "review");
 });
 
+test("a form that shrinks as its answer went stays in view: only the block answered here, only once it went", async () => {
+	const root = await open(card("docs/plan.md")), form = root.find((el) => el.tagName === "pbs-form")[0] as Locked;
+	const moved: [string, boolean, unknown][] = [];
+	for (const b of root.find((el) => el.className === "pbs-block")) Object.assign(b, { scrollIntoView: (how: unknown) => moved.push([b.getAttribute("data-kind")!, form.answered !== undefined, how]) });
+	const detail = { kind: "form", title: "Decide the store", fields: [["store", "SQLite"], ["why", "simple"]], ref: { block: 4 } };
+	reply = { ok: false, status: 503, body: { error: "slow" } };
+	fire(form, detail);
+	await settle();
+	assert.deepEqual(moved, [], "one that did not go is as tall as before");
+	reply = { ok: true, status: 200, body: { accepted: true } };
+	fire(form, detail);
+	await settle();
+	assert.deepEqual(moved, [["form", true, { block: "nearest" }]]);
+});
+
 test("grouped and multi reviews send ordered fields to the document and lock with every pick", async () => {
 	const root = await open(card("docs/plan.md"));
 	const reviews = root.find((el) => el.tagName === "pbs-review").slice(1) as Locked[];
