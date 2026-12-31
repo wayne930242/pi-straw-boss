@@ -124,6 +124,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		for (const w of [...watchers]) try { w(); } catch { /* a subscriber must not break the relay */ }
 	};
 	let bound = new Map<string, { from: string; b: Dialogs }>(), targets = new Map<string, Target>(), reach = new Map<string, { from: string; bridgeId: string; loaded?: string }>(), placed = new Map<string, string>();
+	/** The targets of the reading before, each until this reading comes to its unit: what a quick answer goes by meanwhile. */
+	let prior = new Map<string, Target>();
 	const bridges = new Map<string, Dialogs & { seenEpoch?: string }>(), waiting = new Map<string, (ack?: Ack) => void>(), done = new Map<string, { key: string; at: number; sent: Sent }>(), retries = new Map<string, (local?: boolean) => void>(), probes = new Map<string, (e?: Editor) => void>(), lists = new Map<string, (c?: Cmd[]) => void>(), pulls = new Map<string, (p?: Pull) => void>();
 	const closes = new Map<string, (r?: Pick<CloseResult, "accepted" | "reason">) => void>(), checks = new Map<string, (r?: { reason?: string }) => void>(), parks = new Map<string, (r?: ParkResult) => void>(), reloads = new Map<string, (r?: ReloadResult) => void>();
 	const loads = new Map<string, (r?: LoadedReply) => void>(), parts = new Map<string, ReturnType<typeof readParts>>();
@@ -231,6 +233,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	};
 	// `calls`: the file's open calls (several when its newest assistant message left more than one unanswered); without them, the file's one call.
 	const merge = (key: string, file: Pending | undefined, ds: Dialog[], readable: boolean, calls: OpenCall[] = file && file.why !== SEVERAL ? [{ id: file.callId, name: file.tool }] : []): Pending => {
+		prior.delete(key);
 		const d = ds[0]!, adapter = OWNERS.find((o) => o.name === d.owner), base = file ?? { callId: d.toolCallId ?? d.id, tool: adapter?.tool ?? "dialog" }, at = bound.get(key)!;
 		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
 		// The file's question belongs to its own call: among several, a dialog on another call or naming none has its own identity, and the words show only when a dialog names that call.
@@ -251,7 +254,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	const hub: LocalHub & {
 		loaded(key: string, id?: string): Promise<LoadedReply | undefined>;
 		attention(sessions: Session[]): boolean | undefined;
-		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; target(key: string): Target | undefined;
+		localRetry(session: string, turn: string): Promise<boolean>; readonly running: boolean; readonly me: string; onChange(cb: () => void): () => void; answerable(): Offer[]; openIds(): string[]; monitors(): { pane: string; what: string }[]; outcome(dialogId: string): Outcome; start(onChange: () => void): void; track(): void; stop(): void; relayed(sessions: Session[], refs: Map<string, Ref>): Relayed; /** `quick`: while a reading is on its way, by the one before it when the same dialog still stands there. */ target(key: string, quick?: boolean): Target | undefined;
 		has(key: string, owner: string, at?: { pane?: string; file?: string }): boolean; replay(answerId: string, key: string): Sent | undefined; ended(key: string, dialog: string, answerId: string): Sent | undefined; send(key: string, t: Target, a: Answer): Promise<Sent>;
 		probe(key: string, nonce?: string, flags?: boolean): Promise<Editor | undefined>; pull(key: string, step: "begin" | "finish", ref?: string): Promise<Pull | undefined>; commands(key: string, prefix: string, more?: Ask): Promise<Cmd[] | undefined>; close(key: string, keepPane: boolean, checkBeforeClose?: boolean): Promise<{ accepted: boolean; reason?: string } | undefined>; closeCheck(key: string): Promise<{ reason?: string } | undefined>; parkable(key: string): boolean | undefined; park(key: string, op: "park" | "unpark"): Promise<ParkResult | undefined>; bridgeOf(session: string): { id: string; reload: boolean; running: number; sb?: SbFacts } | undefined; reload(session: string, ask: { pass: string; armed: boolean; deadline?: number; note?: string; noteOnly?: true; movePid?: number }): Promise<{ accepted: boolean; reason?: string } | undefined>; doc(cap: string): { key: string; doc: Doc } | undefined; form(cap: string, answerId: string, fields: Fields, answer?: BlockAnswer): Promise<FormResult | undefined>;
 	} = {
@@ -307,7 +310,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		stop() {
 			active = false;
 			change = () => {};
-			[bridges, bound, targets, reach, placed, shelves, gates].forEach((m) => m.clear());
+			[bridges, bound, targets, prior, reach, placed, shelves, gates].forEach((m) => m.clear());
 			caps.clear(); // a capability lives as long as its server
 			[...loads.values(), ...waiting.values(), ...retries.values(), ...probes.values(), ...lists.values(), ...pulls.values(), ...forms.values(), ...closes.values(), ...checks.values(), ...parks.values(), ...reloads.values()].forEach((w) => w());
 			// What was relayed is gone with the page's state: the bridges are asked for their open dialogs again, so a gate still open is known when it closes.
@@ -317,6 +320,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		monitors: () => [...bridges].flatMap(([from, b]) => (b.monitors ?? []).filter((x) => x.status === "running").map((x) => ({ pane: placed.get(from) ?? b.pane, what: x.what }))),
 		/** Binds each relayed list to a unit, from this net reading's sessions and registry. */
 		relayed(sessions, refs) {
+			prior = targets;
 			[bound, targets, reach, placed] = [new Map(), new Map(), new Map(), new Map()];
 			const shelved: { key: string; from: string; bridgeId: string; docs: Doc[] }[] = [], cut = new Set<string>(), queues = new Map<string, Queued[]>(), mons = new Map<string, Monitor[]>(), backgrounds = new Map<string, Background>(), todos = new Map<string, TodoSum>(), compacts = new Map<string, Compact>(), rests = new Map<string, { session: string; rest: RestWire }>();
 			for (const [from, b] of bridges) {
@@ -343,7 +347,11 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			const c = bound.get(key)?.b.closed.find((x) => x.id === dialog);
 			return c && { status: 200, body: c.by === "unconfirmed" ? { outcome: "unknown" } : c.by === "remote" && c.answerId === answerId ? { outcome: "accepted" } : { outcome: "stale", by: c.by } };
 		},
-		target: (key) => targets.get(key),
+		target(key, quick) {
+			const now = targets.get(key), old = quick && !now ? prior.get(key) : undefined, at = old && bound.get(key), only = at?.b.dialogs;
+			// The reading under way has not come to this unit yet: the last one holds while the same bridge lists the same one dialog.
+			return old && at?.from === old.from && at.b.bridgeId === old.bridgeId && only?.length === 1 && only[0]!.id === old.answer.dialog && only[0]!.digest === old.answer.digest ? old : now;
+		},
 		replay(answerId, key) {
 			const hit = done.get(answerId);
 			return hit?.key === key && Date.now() - hit.at < KEEP_MS ? hit.sent : undefined;

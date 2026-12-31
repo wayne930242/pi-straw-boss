@@ -67,6 +67,29 @@ test("a relayed dialog binds to the unit on its pane with its file: it waits at 
 	assert.equal((await read(x, path)).unit.pending, undefined, "a list naming another file is not this unit's");
 });
 
+test("ade-next-F001: while a reading has not come to the unit yet, a quick answer goes by the last one, as long as the same bridge lists the same one dialog; a key does not", async () => {
+	const x = hub(), path = file([["c1", "robot_hand"]]), other = { ...SELECT, title: "Another" };
+	const again = (paneId = "wA:p1") => void x.h.relayed([{ id: "S", herdrLocation: { status: "current", paneId } }], new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }]])); // a reading that got no further
+	const first = async () => (x.h.receive("S", x.list([dialog()], { file: path })), await read(x, path), x.h.target("S"));
+	const had = await first();
+	again();
+	assert.deepEqual([x.h.target("S"), x.h.target("S", true)], [undefined, had]);
+	for (const [what, list] of [["another question", x.list([dialog({ id: "d2" })], { file: path })], ["other words", x.list([dialog({ select: other, digest: selectDigest(other) })], { file: path })], ["two at once", x.list([dialog(), dialog({ id: "d2" })], { file: path })], ["another bridge", x.list([dialog()], { file: path, bridgeId: "C" })], ["none", x.list([], { file: path })]] as const) {
+		await first();
+		x.h.receive("S", list);
+		again();
+		assert.equal(x.h.target("S", true), undefined, what);
+	}
+	await first();
+	again("wA:p2");
+	assert.equal(x.h.target("S", true), undefined, "another pane");
+	await first();
+	const unreadable = file([["c9", "bash"]]);
+	x.h.receive("S", x.list([dialog()], { file: unreadable }));
+	await read(x, unreadable);
+	assert.equal(x.h.target("S", true), undefined, "a reading that came to the unit and refused it has the last word");
+});
+
 test("why a session rests is bound to its unit with the session that said it; an older bridge says nothing, and a word out of shape is none", async () => {
 	const x = hub(), path = file([]), refs = new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }]]);
 	const said = () => x.h.relayed([{ id: "S", herdrLocation: { status: "current", paneId: "wA:p1" } }], refs).restOf!("S");
