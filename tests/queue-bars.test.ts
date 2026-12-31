@@ -349,9 +349,12 @@ test("ADE on a phone: each queued message says it can be edited, and a press on 
 	await new Promise((r) => setImmediate(r));
 	row!.bubble("keydown", { key: "Enter", preventDefault() {} });
 	assert.equal(takes, 2);
-	assert.deepEqual([declared(".queue-list .q-back span", "-webkit-line-clamp"), declared("[data-kbd] .queue-list .q-back span", "-webkit-line-clamp")], ["2", "1"], "in view while he types too, a line each");
-	assert.deepEqual([declared("[data-kbd] .queue-list:has(.q-back)", "max-height"), declared(".queue-list .q-back", "min-height")], ["92px", "44px"]);
+	assert.deepEqual([declared(".queue-list.q-view span", "-webkit-line-clamp"), declared("[data-kbd] .queue-list.q-view span", "-webkit-line-clamp")], ["2", "1"], "in view while he types too, a line each");
+	assert.deepEqual([declared(".queue-list.q-view", "max-height"), declared("[data-kbd] .queue-list.q-view", "max-height"), declared(".queue-list .q-back", "min-height")], ["132px", "92px", "44px"]);
 	const many = show([one, { text: "then ship", as: "followUp" }]);
 	assert.deepEqual(many.map((x) => x.textContent.endsWith(m.queue_edit())), [false, true], "with several it says that all come back, once");
-	for (const [server, back] of [[true, true], [false, false]] as const) assert.equal(show([one], server, back)[0]!.textContent.includes(m.ade_edit()), false, `${server} ${back}`);
+	for (const [server, back] of [[true, true], [false, false]] as const) {
+		assert.equal(show([one], server, back)[0]!.textContent.includes(m.ade_edit()), false, `${server} ${back}`);
+		assert.equal(list.classList.contains("q-view"), back, "a busy tower's queue keeps the same limits on a phone, or it pushes the message box off the screen");
+	}
 });

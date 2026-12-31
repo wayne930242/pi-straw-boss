@@ -18,6 +18,7 @@ export function drawQueued(view: HTMLElement, list: Queued[] | undefined, sessio
 	if (!box) return;
 	box.hidden = !list?.length;
 	const act = view.querySelector<HTMLElement>(".queue-act");
+	box.classList?.toggle("q-view", back); // the limits on its height hold for a tower's rows too, which nothing takes back
 	back &&= !server && Boolean(act);
 	if (act) act.hidden = !list?.length || server || back;
 	const label = (q: Queued) => q.as === "start" ? m.queued_start() : q.why ? { off: m.queued_wait_off, refused: m.queued_wait_refused, full: m.queued_wait_full, offline: m.queued_wait_offline, unproven: m.queued_wait_unproven }[q.why]() : server ? m.queued_server() : q.as === "steer" ? m.queued_steer() : m.queued_follow();
