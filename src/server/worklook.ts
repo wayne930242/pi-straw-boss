@@ -46,9 +46,9 @@ const STAYS_MS = 60_000, STAYS_IDLE_MS = 5 * 60_000;
 
 export function createWorkLook(d: WorkLookDeps) {
 	const dir = d.slot.stateDir, git = d.git ?? runGit, home = d.home ?? homedir();
-	/** The looks that saw a loss, the last time a piece was seen busy, and what the last look saw. */
-	/** `without`: the sessions the last look found at work without a piece, though their sb opens its own. */
+	/** The sessions the last look found at work without a piece, though their sb opens its own. */
 	let without = new Set<string>();
+	/** The looks that saw a loss, the last time a piece was seen busy, and what the last look saw. */
 	const lost = new Map<string, { first: number; looks: number }>(), busy = new Map<string, number>(), seen = new Map<string, Seen>(), stays = new Map<string, { at: number; cwd: string; value: Stays | undefined }>();
 
 	/** The switch of the recording: with the policy, and before anything is claimed at a start. */
@@ -109,9 +109,9 @@ export function createWorkLook(d: WorkLookDeps) {
 		without = new Set();
 		let pieces = openPieces(dir);
 		for (const s of r.sessions) {
-			const role = paneOf(s)?.tokens?.sb_role;
-			if ((role !== "main" && role !== "train" && role !== "member") || pieces.some((p) => p.owners.some((o) => o.id === s.id))) continue;
-			const l = liveOf(s), gate = hasGate(dir, s.id);
+			const role = paneOf(s)?.tokens?.sb_role, gate = hasGate(dir, s.id);
+			if ((role === undefined ? !gate : role !== "main" && role !== "train" && role !== "member") || pieces.some((p) => p.owners.some((o) => o.id === s.id))) continue;
+			const l = liveOf(s);
 			if (gate && !l.rows.length && (l.working || l.open)) { without.add(s.id); if (!already.has(s.id)) continue; }
 			else if (!(l.rows.length || (!gate && (l.working || l.asking || l.mons.length || l.open)))) continue;
 			const device = linkDevice(l.pane?.tokens?.sb_opened_by), route = device && world.opened(l.pane!.workspace_id ?? "").find((x) => x.to === s.id && x.device === device);

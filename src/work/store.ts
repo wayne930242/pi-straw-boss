@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sideLock } from "../pool/side.ts";
-import { cutLine, holder, joined, merged, newPieceId, type Origin, type Part, type Piece, PIECE_ID, type PieceOwner, pieceOf, senderNow } from "./piece.ts";
+import { caused, cutLine, holder, joined, merged, newPieceId, type Origin, type Part, type Piece, PIECE_ID, type PieceOwner, pieceOf, senderNow } from "./piece.ts";
 
 // The pieces of work of an unattended machine (docs/specs/2026-12-31-remote-machines.md, section 1), one file each: `<state>/work/<id>.json`. Only this module writes them, whole and renamed, under one lock.
 // Recording never stops or slows the work it records: a write that fails is noted in `work/failed.log` and the caller goes on; the piece is then missing, or its sender 來源不明.
@@ -67,13 +67,13 @@ const write = (stateDir: string, p: Piece) => put(fileOf(stateDir, p.id), `${JSO
 /** The open piece a session, run or job works for: at most one, and none it has left. */
 export const pieceFor = (stateDir: string, id: string, among = openPieces(stateDir)): Piece | undefined => among.findLast((p) => !p.left && p.owners.some((o) => o.id === id));
 
-export interface Take { owner: Pick<PieceOwner, "kind" | "id">; part: Omit<Part, "at">; now: number; name?: string; cwd?: string; /** Its session is reserved and starts until then. */ opening?: number; /** Only when it has no piece: a hand-on and a turn add no part to an open one. */ fresh?: true; /** The session is a main or a train. */ main?: boolean }
+export interface Take { owner: Pick<PieceOwner, "kind" | "id">; part: Omit<Part, "at">; now: number; name?: string; cwd?: string; /** Its session is reserved and starts until then. */ opening?: number; /** Only when it has no piece: a hand-on and a turn add no part to an open one. */ fresh?: true; /** When the turn that takes it began. */ began?: number; /** The session is a main or a train. */ main?: boolean }
 /** The work `owner` takes: a new piece, or a part of the one it has open. */
 export const takeWork = (stateDir: string, t: Take): Piece | undefined => safely(stateDir, "take", () => locked(stateDir, () => {
 	const mine = pieceFor(stateDir, t.owner.id), part: Part = { ...t.part, ...(t.part.title ? { title: cutLine(t.part.title) } : {}), at: t.now };
 	if (!part.title) delete part.title;
 	const extra = { ...(t.name ? { name: cutLine(t.name) } : {}), ...(t.cwd ? { cwd: t.cwd } : {}), ...(t.main ? { main: true as const } : {}) };
-	const next: Piece = mine ? { ...(t.fresh ? mine : joined(mine, part)), ...extra, touched: Math.max(mine.touched, t.now) }
+	const next: Piece = mine ? { ...(!t.fresh ? joined(mine, part) : t.began !== undefined ? caused(mine, part, t.began) : mine), ...extra, touched: Math.max(mine.touched, t.now) }
 		: { v: 1, id: newPieceId(), at: t.now, ...extra, parts: [part], owners: [{ ...t.owner, at: t.now }], touched: t.now, ...(t.opening !== undefined ? { opening: t.opening } : {}) };
 	write(stateDir, next);
 	return next;
@@ -120,10 +120,8 @@ export const leaveWork = (stateDir: string, session: string) => void safely(stat
 	const p = pieceFor(stateDir, session);
 	if (p && !p.main && holder(p).id === session) changePiece(stateDir, p.id, (x) => ({ ...x, left: "done" }));
 });
-/** `to` takes up the work of the closed `from` (an adopt): its open piece goes on; one that ended stays ended, and the new one has its sender. */
+/** `to` takes up the work of the closed `from` (an adopt), in a piece of its own with that one's sender. If that one is open still, the server's look joins them by the lineage (`handOnWork`). */
 export function adoptWork(stateDir: string, from: string, to: string, now: number, name?: string): void {
-	if (!recording(stateDir)) return;
-	if (safely(stateDir, "adopt", () => pieceFor(stateDir, from))) return handOnWork(stateDir, from, to, now);
 	const last = safely(stateDir, "adopt", () => readPieces(stateDir).findLast((p) => p.owners.some((o) => o.id === from)));
 	const title = last && (last.parts.findLast((x) => x.done === undefined) ?? last.parts.at(-1)!).title;
 	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(last ? { or: { ...senderNow(last), parent: last.id } } : {}), ...(title ? { title } : {}) });

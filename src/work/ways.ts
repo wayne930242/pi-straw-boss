@@ -46,14 +46,13 @@ export function takeForward(stateDir: string, me: string, mail: { from: string; 
 	if (from && /^sb-(tower|head)/.test(mail.from) && f?.kind === "tower_reply") passWork(stateDir, { from, to: me, now, join: true });
 }
 const alike = (list: readonly Origin[]): Origin | undefined => (new Set(list.map((o) => JSON.stringify(o))).size === 1 ? list[0] : undefined);
-/** The teammate whose wait a `link_wait` tells of: the header names its number and the device's short id, and this computer's record of it (server/linkwaits.ts, a file for each workspace) the device, the team and the id it was sent under. */
-function waitOrigin(stateDir: string, f: Record<string, string>): Origin | undefined {
-	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), dir = join(stateDir, "tower");
+/** The teammate whose wait a `link_wait` tells of: the header names its number and the device's short id, and the ledger of the tower that wrote it (server/linkwaits.ts) the device, the team and the id the wait was sent under. A tower of a second Herdr server (its id carries that server's slot) has its ledger elsewhere, so its waits stay `unknown`. */
+function waitOrigin(stateDir: string, tower: string, f: Record<string, string>): Origin | undefined {
+	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), ws = /^sb-tower-(.+)$/.exec(tower)?.[1], dir = join(stateDir, "tower");
 	if (!n || !f.device) return undefined;
 	try {
-		return alike(readdirSync(dir).flatMap((ws): Origin[] => {
-			let kept: { entries?: { n?: number; dir?: string; short?: string; device?: string; team?: string; wait?: string }[] };
-			try { kept = JSON.parse(readFileSync(join(dir, ws, "linkwaits.json"), "utf8")); } catch { return []; }
+		return alike((tower === "sb-head" ? [join(stateDir, "head")] : ws === undefined ? [] : readdirSync(dir).filter((x) => x.toLowerCase() === ws).map((x) => join(dir, x))).flatMap((at): Origin[] => {
+			const kept = JSON.parse(readFileSync(join(at, "linkwaits.json"), "utf8")) as { entries?: { n?: number; dir?: string; short?: string; device?: string; team?: string; wait?: string }[] };
 			return (kept.entries ?? []).flatMap((w): Origin[] => (w.n === n && w.dir === "in" && w.short === f.device && DEVICE.test(w.device ?? "") && w.team ? [{ kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) }] : []));
 		}));
 	} catch { return undefined; }
@@ -71,7 +70,7 @@ export function mailOrigin(stateDir: string, mail: { from: string; text: string 
 			const run = openPieces(stateDir).findLast((p) => holder(p).kind === "run" && p.parts.some((x) => x.origin.device === device));
 			return run ? { ...senderNow(run), parent: run.id } : { kind: "message", device };
 		}
-		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || (f?.kind === "link_wait" && waitOrigin(stateDir, f)) || { kind: "unknown" };
+		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || (f?.kind === "link_wait" && waitOrigin(stateDir, mail.from, f)) || { kind: "unknown" };
 	}
 	// The server's own notices (capacity, a line, a job that ended) are the machine's, not a person's; a teammate's request that it passes on is that teammate's.
 	if (/^sb-server-/.test(mail.from)) return f?.kind === "evidence_request" ? evidenceOrigin(stateDir, mail.text) ?? { kind: "unknown" } : { kind: "self" };

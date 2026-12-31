@@ -1,5 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { giveOf } from "../src/pool/give.ts";
+import { receivedItem } from "../src/link/pool.ts";
+import { findItem, putItem } from "../src/pool/store.ts";
+import { giveTick } from "../src/server/gives.ts";
 import { capDir, removeCap, writeCap } from "../src/capacity.ts";
 import type { Pane, Session } from "../src/herdr.ts";
 import { recordPath, type RoleRecord } from "../src/roles.ts";
@@ -58,6 +62,26 @@ export function workWorld(o: { recording?: boolean } = {}) {
 		},
 		/** A close on purpose: the role record goes too. */
 		closed(id: string) { w.gone(id); unlinkSync(recordPath(stateDir, fileOf(id))); },
+		/** A helper it launched, at work in a pane of its own; the answer ends it. */
+		kid(id: string, kid: string, name: string): () => void {
+			const file = join(sessionsRoot, "--h--", `t_${kid}.jsonl`), art = join(sessionsRoot, "--h--", "artifacts", id);
+			for (const d of ["subagent-activity", "subagent-scripts"]) mkdirSync(join(art, d), { recursive: true });
+			writeFileSync(file, "");
+			writeFileSync(join(art, "subagent-activity", `${kid}.json`), JSON.stringify({ phase: "active" }));
+			writeFileSync(join(art, "subagent-scripts", `${name}-${kid}.sh`), `PI_SUBAGENT_NAME='${name}' PI_SUBAGENT_ID='${kid}' PI_SUBAGENT_SESSION='${file}' pi`);
+			const pane = { pane_id: `w1:${kid}`, tab_id: `w1:t-${kid}`, workspace_id: "w1", agent: "pi", agent_status: "working", cwd: checkout, tokens: {}, agent_session: { value: file } } as unknown as Pane;
+			panes.push(pane);
+			return () => void panes.splice(panes.indexOf(pane), 1);
+		},
+		/** `device` gives an item to the main `to`, or to a new one, which `open` opens; the machine's own look at its gives takes it. */
+		async give(o: { id: string; subject: string; device: string; team: string; to: string; open?(claim: string): Promise<void> }): Promise<void> {
+			const it = receivedItem({ give: giveOf({ device: "lab", to: o.to, brief: "run checks", what: "checks", points: 2, check: "test", ...(o.to === "new" ? { model: "small" } : {}) }), repo: "harbor-api", task: { subject: o.subject }, posted: { at: 1 } } as never, { item: o.id, pushId: "3".repeat(32), team: o.team, device: o.device, project: checkout, label: "desk", now });
+			putItem(stateDir, checkout, o.id, () => ({ ...it, from: { ...it.from!, confirmed: now } }));
+			writeFileSync(join(stateDir, "config.json"), JSON.stringify({ workers: { models: ["small"] } }));
+			const facts = sessions.map((s) => ({ session: s.id, name: s.name!, role: "main" as const }));
+			const give = { stateDir, now: () => now, log() {}, checkReceived: () => undefined, reports: () => ({ box: "lab", facts, cwd: () => checkout, allowed: () => true, tell: async () => "delivered" as const }), send: async () => {}, open: async (x: { claim: { id: string } }) => (await o.open?.(x.claim.id), { main: x.claim.id }) };
+			await giveTick(give as never, findItem(stateDir, o.id)!.item, async (_x, why) => { throw new Error(why); });
+		},
 		openedFor: (id: string, device: string, team: string) => addRoute(slot, "w1", { kind: "opened", to: id, name: "", device, team, label: "", short: device.slice(0, 6), at: now, pane: `w1:p${id.slice(-3)}` } as never, now),
 		take: (id: string, origin: Origin = { kind: "self" }, title?: string) => takeWork(stateDir, { owner: { kind: "session", id }, part: { origin, ...(title ? { title } : {}) }, now, main: true, cwd: checkout })!,
 		piece: (id: string) => readPieces(stateDir).findLast((p) => p.owners.some((x) => x.id === id)),

@@ -19,17 +19,17 @@ const agreed = (list: readonly Origin[]): Origin | undefined => {
 const AGAIN_MS = 5000;
 
 export function registerWorkGate({ pi, cfg, guiDir, s, me, role }: Kit, off: () => boolean, pane: string | undefined): void {
-	/** Typed inputs no turn has taken yet; the cause of the turn under way; whether that turn has its piece; when writing it failed last, and the cause of an earlier turn that never got its piece. */
-	let typed: Origin[] = [], cause: Origin | undefined, opened = false, failed: number | undefined, missed: { cause: Origin; at: number } | undefined;
+	/** Typed inputs no turn has taken yet; the cause of the turn under way; whether that turn has its piece; when that turn began; when writing it failed last, and the cause of an earlier turn that never got its piece. */
+	let typed: Origin[] = [], cause: Origin | undefined, opened = false, began: number | undefined, failed: number | undefined, missed: { cause: Origin; at: number } | undefined;
 	const here = () => !off() && !s.isTower && recording(guiDir);
-	const settled = () => { cause = undefined; opened = false; failed = undefined; }, clear = () => { typed = []; missed = undefined; settled(); };
+	const settled = () => { cause = undefined; opened = false; began = undefined; failed = undefined; }, clear = () => { typed = []; missed = undefined; settled(); };
 	const session = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId() || me();
 	/** Whether the session has its piece now. One that an earlier turn failed to write may be that turn's work: with another cause than this one's, nobody can say whose it is. */
 	const take = (ctx: ExtensionContext, turn: Origin): boolean => {
 		const id = session(ctx), now = cfg.now(), before = missed && now - missed.at < QUIET_MS ? [missed.cause] : [], origin = agreed([...before, turn])!;
 		if (!id) return false;
 		if (!hasGate(guiDir, id)) noteGate(guiDir, id);
-		const got = takeWork(guiDir, { owner: { kind: "session", id }, part: { origin }, now, fresh: true, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], id), cwd: ctx.cwd, main: role() === "main" || role() === "train" });
+		const got = takeWork(guiDir, { owner: { kind: "session", id }, part: { origin }, now, fresh: true, began: began ?? now, name: mainName([pi.getSessionName(), s.ownName, s.info.tab], id), cwd: ctx.cwd, main: role() === "main" || role() === "train" });
 		missed = got ? undefined : { cause: origin, at: now };
 		return got !== undefined;
 	};
@@ -46,6 +46,7 @@ export function registerWorkGate({ pi, cfg, guiDir, s, me, role }: Kit, off: () 
 	});
 	pi.on("message_start", (event, ctx) => {
 		if (!here()) return;
+		began ??= cfg.now();
 		const mail = mailOf(event.message);
 		if (mail) takeForward(guiDir, session(ctx), mail, cfg.now());
 		if (event.message.role === "user") { cause ??= agreed(typed); typed = []; }

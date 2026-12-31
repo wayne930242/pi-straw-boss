@@ -9,7 +9,7 @@ import type { Item } from "../pool/rule.ts";
 import { readItems, readPools } from "../pool/store.ts";
 import { addEvents, DEVICE, dropEvent, readEvents, shownEvents, trimEvents } from "./remotefiles.ts";
 import { createRemoteLists } from "./remotelists.ts";
-import { createSentRecord, over, type Sending, type SentRecord, stateOf } from "./sentrecord.ts";
+import { createSentRecord, idsOf, over, type Sending, type SentRecord, stateOf } from "./sentrecord.ts";
 
 // The unattended machines as an attended computer knows them (docs/specs/2026-12-31-remote-machines.md, sections 1, 4 and 7): their lists of work (remotelists.ts), what was sent there (sentrecord.ts) and what happened lately
 // (remotefiles.ts), put together for the page. It asks a machine for nothing and changes nothing there. On an unattended computer it does nothing.
@@ -81,17 +81,15 @@ export function createRemote(d: RemoteDeps) {
 	}
 	type Doing = ReturnType<typeof doing>;
 	type Now = { state: SentState; at?: number; refused?: boolean; piece?: string } | undefined;
-	/** When the piece of a running record was last on a list. */
-	const named = new Map<string, number>();
-	/** The piece a running record named is on no list, though they name all there is: it ended while nobody here listened. */
-	function vanished(device: string, r: SentRecord, w: Doing): Now {
-		const { state, piece } = stateOf(r), key = `${device}\n${r.id}`;
-		if (state !== "running" || !piece) return void named.delete(key);
-		const there = w.pieces.get(piece);
-		if (there !== undefined) return void named.set(key, there);
-		const last = named.get(key);
-		if (last === undefined) return void named.set(key, d.now()); // not seen since this server started: the next lists tell
-		return w.whole !== undefined && w.whole - last >= GONE_MS ? { state: "ended", at: d.now(), piece } : undefined;
+	/** For a running record, the piece that does it and when a list last held that piece. */
+	const named = new Map<string, { piece: string; at: number }>();
+	/** The piece of a running record is on no list, though they name all there is: it ended while nobody here listened. `row` is the piece that names the record now. */
+	function vanished(device: string, r: SentRecord, w: Doing, row: WireRow | undefined): Now {
+		const { state, piece } = stateOf(r), key = `${device}\n${r.id}`, last = named.get(key), at = row?.id ?? last?.piece ?? piece;
+		if (state !== "running" || !at) return void named.delete(key);
+		const there = w.pieces.get(at);
+		if (there !== undefined || !last) return void named.set(key, { piece: at, at: there ?? d.now() }); // one not seen since this server started: the next lists tell
+		return w.whole !== undefined && w.whole - last.at >= GONE_MS ? { state: "ended", at: d.now(), piece: at } : undefined;
 	}
 	const room = new Map<string, { left: number; at: number }>();
 	/** Whether a machine's lists may change one more record now. */
@@ -111,18 +109,18 @@ export function createRemote(d: RemoteDeps) {
 		if (it.state !== "sent") return { state: "back" };
 		const row = w.open.get(it.id), end = w.ended.get(it.id);
 		if (row) return { state: "running", at: row.since, piece: row.id };
-		return end?.how === "lost" ? { state: "lost", at: end.at, piece: end.id } : { state: was === "running" || was === "lost" ? was : "received", ...(a.acked !== undefined ? { at: a.acked } : {}) };
+		return end?.how === "lost" ? { state: "lost", at: end.at, piece: end.id } : { state: was === "running" || was === "lost" || was === "ended" ? was : "received", ...(a.acked !== undefined ? { at: a.acked } : {}) };
 	}
-	function jobNow(id: string, w: Doing): Now {
+	function jobNow(id: string, was: SentState, w: Doing): Now {
 		const a = (() => { try { return readAsk(d.stateDir, id); } catch { return undefined; } })(), s = a?.states.at(-1), no = a?.states.find((x) => x.op === "refused" || x.op === "stale");
 		if (a?.result) return { state: "done", ...(s ? { at: s.at } : {}) };
 		if (no) return { state: "back", at: no.at, refused: no.op === "refused" };
-		const row = w.open.get(id), queued = a?.states.find((x) => x.op === "queued");
+		const row = w.open.get(id), queued = was === "waiting" ? a?.states.find((x) => x.op === "queued") : undefined;
 		return row ? { state: "running", at: row.since, piece: row.id } : queued ? { state: "received", at: queued.at } : undefined;
 	}
-	/** `was`: an alias of a message that went again is found by the record's other ids. */
+	/** A message that went again, and one that opened a wait, are found by the record's other ids. */
 	function messageNow(r: SentRecord, w: Doing): Now {
-		const ids = [r.id, ...(r.also ?? [])], row = ids.map((id) => w.open.get(id)).find(Boolean), end = ids.map((id) => w.ended.get(id)).find(Boolean);
+		const ids = idsOf(r), row = ids.map((id) => w.open.get(id)).find(Boolean), end = ids.map((id) => w.ended.get(id)).find(Boolean);
 		return row ? { state: "running", at: row.since, piece: row.id } : end ? { state: end.how, at: end.at, piece: end.id } : undefined;
 	}
 	/** Brings each record to what the pool, the job ledger and the lists say now. A record that cannot be written keeps its state until the next look. */
@@ -131,11 +129,12 @@ export function createRemote(d: RemoteDeps) {
 		for (const r of sent.list(m.device)) {
 			const it = r.kind === "item" ? items.get(r.id) : undefined, was = stateOf(r).state;
 			if (over(r) && !(it && (it.state === "sending" || it.state === "sent") && it.away?.device === m.device && was !== "done")) continue;
-			let now = r.kind === "item" ? it && itemNow(it, m.device, was, w) : r.kind === "job" ? jobNow(r.id, w) : messageNow(r, w);
-			const known = [r.id, ...(r.also ?? [])].some((id) => w.open.has(id) || w.ended.has(id)), gone = known ? undefined : vanished(m.device, r, w);
-			if (!now || now.state === was) now = gone;
+			const ids = idsOf(r), gone = vanished(m.device, r, w, ids.map((id) => w.open.get(id)).find(Boolean));
+			let now = r.kind === "item" ? it && itemNow(it, m.device, was, w) : r.kind === "job" ? jobNow(r.id, was, w) : messageNow(r, w);
+			if ((!now || now.state === was) && !ids.some((id) => w.ended.has(id))) now = gone;
 			// A piece that broke off does not go on: only another one can have taken the thing up again.
-			if (!now || now.state === was || (now.state === "running" && r.states.some((x) => x.state === "lost" && x.piece === now!.piece)) || !mayChange(m.device)) continue;
+			if (!now || now.state === was || (now.state === "running" && r.states.some((x) => x.state === "lost" && x.piece === now!.piece))) continue;
+			if (now.piece && !mayChange(m.device)) continue; // the pool and the job ledger are this computer's own word
 			try {
 				if (sent.mark(m.device, r.id, now.state, now.at, now) && now.state === "back") happened(m.device, [{ at: Math.max(r.at, now.at ?? d.now()), what: "back", title: r.title, by: r.tab ? { is: "tab", tab: r.tab } : { is: "mac" } }]);
 			} catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); }
@@ -144,7 +143,7 @@ export function createRemote(d: RemoteDeps) {
 	}
 	function sentRows(m: Machine, items: Map<string, Item>, w: Doing): { rows: SentRow[]; more: number } {
 		const piece = (ids: string[]) => ids.map((id) => w.open.get(id)?.id ?? w.ended.get(id)?.id).find(Boolean);
-		const rows = sent.list(m.device).filter((r) => !r.quiet || stateOf(r).state !== "waiting").map((r): SentRow => { const s = stateOf(r), p = piece([r.id, ...(r.also ?? [])]); return { id: r.id, kind: r.kind, title: r.title, ...(r.tab ? { tab: r.tab } : {}), at: r.at, state: s.state, ...(s.refused ? { refused: true } : {}), ...(p ? { piece: p } : {}) }; });
+		const rows = sent.list(m.device).filter((r) => !r.quiet || stateOf(r).state !== "waiting").map((r): SentRow => { const s = stateOf(r), p = piece(idsOf(r)); return { id: r.id, kind: r.kind, title: r.title, ...(r.tab ? { tab: r.tab } : {}), at: r.at, state: s.state, ...(s.refused ? { refused: true } : {}), ...(p ? { piece: p } : {}) }; });
 		// What went before there were records is known from the pool alone.
 		for (const it of items.values()) if (it.away?.device === m.device && !sent.find(m.device, it.id)) { const p = piece([it.id]); rows.push({ id: it.id, kind: "item", title: it.task.subject, ...(it.posted.name ? { tab: it.posted.name } : {}), at: it.away.at, state: itemNow(it, m.device, "received", w)!.state, ...(p ? { piece: p } : {}), before: true }); }
 		const late = (r: SentRow) => r.state !== "done" && r.state !== "back" && r.state !== "stopped" && r.state !== "ended";
@@ -228,7 +227,8 @@ export function createRemote(d: RemoteDeps) {
 		lists.take(m);
 		if (x) settle(x);
 	}
-	const takeWaiting = () => { for (const m of [...waiting.values()]) take(m); };
+	const soon = (key: string, now: number) => { const last = taken.get(key); return last !== undefined && now >= last && now - last < LIST_MS; };
+	const takeWaiting = () => { for (const [key, m] of [...waiting]) if (!soon(key, d.now())) take(m); };
 	const sink: RemoteSink = {
 		// The first of a message that goes again may have been taken back by its refusal: then this is the one there is.
 		sending: (m) => { if (m.first && sent.find(m.device, m.first)) sent.again(m.device, m.first, m.id); else note({ id: m.id, ...(m.wait ? { wait: m.wait } : {}), kind: "message", title: bodyOf(m.text), team: m.team, device: m.device, at: m.at, ...(m.tab ? { tab: m.tab } : {}), ...(m.quiet ? { quiet: true } : {}) }); },
@@ -239,8 +239,8 @@ export function createRemote(d: RemoteDeps) {
 			if (!d.attended()) return;
 			lists.heard(m);
 			if (!m.work) return;
-			const key = `${m.device}\n${m.team}`, next = { ...m, work: m.work }, last = taken.get(key);
-			if (last !== undefined && m.at - last < LIST_MS && m.at >= last) waiting.set(key, next); else take(next);
+			const key = `${m.device}\n${m.team}`, next = { ...m, work: m.work };
+			if (soon(key, m.at)) waiting.set(key, next); else take(next);
 		},
 	};
 	return {

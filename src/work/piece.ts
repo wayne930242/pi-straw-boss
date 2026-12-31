@@ -73,10 +73,10 @@ export const SEVERAL = "several";
  * Who the work a piece does now is from, for what it hands on: the sender of its unsettled parts; `unknown` when they have several; the newest part's when none is left. What those parts do not share is left out: with two ids nobody can say which one
  * the handed work belongs to. The team stays with an unknown sender too, since it says who may read of the work.
  */
-export function senderNow(p: Pick<Piece, "parts">): Origin {
+export function senderNow(p: Pick<Piece, "parts" | "team">): Origin {
 	const undone = p.parts.filter((x) => x.done === undefined), from = (undone.length ? undone : p.parts.slice(-1)).map((x) => x.origin), last = from.at(-1)!;
 	const all = <K extends keyof Origin>(key: K) => { const vs = new Set(from.map((o) => o[key])); return vs.size === 1 ? last[key] : undefined; };
-	const teams = new Set(from.flatMap((o) => o.team ?? [])), team = teams.size > 1 ? SEVERAL : [...teams][0], teamed = team === undefined ? {} : { team };
+	const teams = new Set(from.flatMap((o) => o.team ?? [])), team = teams.size > 1 ? SEVERAL : [...teams][0] ?? (p.team && "team" in p.team ? p.team.team : undefined), teamed = team === undefined ? {} : { team };
 	if (from.some((o) => senderKey(o) !== senderKey(last))) return { kind: "unknown", ...teamed };
 	const kind = all("kind") ?? from.findLast((o) => o.kind !== "operate" && o.kind !== "ticket")!.kind, ref = all("ref"), parent = all("parent");
 	return { kind, ...teamed, ...(last.device ? { device: last.device } : {}), ...(ref ? { ref } : {}), ...(parent ? { parent } : {}) };
@@ -91,6 +91,13 @@ export function joined(p: Piece, part: Part): Piece {
 	if (part.item === undefined && part.ticket !== undefined && open.some((x) => x.ticket?.toLowerCase() === part.ticket!.toLowerCase())) return p;
 	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && bare(p.parts[0]!) && (o.ref !== undefined || part.item !== undefined)) { const { team: _team, ...rest } = p; return { ...rest, parts: [part] }; }
 	return { ...p, parts: [...p.parts, part] };
+}
+/** The piece the server's look has made of a turn before its first tool call, with nobody known, gets that turn's cause: `began` is when the turn did. */
+export function caused(p: Piece, part: Part, began: number): Piece {
+	const [only] = p.parts;
+	if (p.at < began || p.parts.length > 1 || !bare(only!) || only!.origin.kind !== "unknown" || Object.keys(only!.origin).length > 1) return p;
+	const { team: _team, ...rest } = p;
+	return { ...rest, parts: [part] };
 }
 /** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out. */
 export const merged = (p: Piece, mine: Piece): Piece =>
@@ -117,7 +124,7 @@ export type Verdict = { is: "open" } | { is: "parked" } | { is: "away" } | { is:
 /** Section 1's table. */
 export function verdictOf(p: Pick<Piece, "opening" | "touched" | "left">, f: EndFacts): Verdict {
 	const over = (how: "done" | "lost", why: string): Verdict => (f.kids ? { is: "left", how } : { is: "end", how, why });
-	if (p.left) return over(p.left, "its last helper ended");
+	if (p.left) return over(p.left, "its session was left, and no helper of it runs");
 	if (f.live) {
 		const l = f.live;
 		if (l.working || l.asking || l.helpers || l.monitoring || l.queued || l.open || f.kids) return { is: "open" };

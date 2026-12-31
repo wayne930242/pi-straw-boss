@@ -8,7 +8,8 @@ import { filesIn, getJson, putJson, remoteFile } from "./remotefiles.ts";
 
 export interface SentRecord {
 	v: 1; id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; at: number; states: SentStep[];
-	/** Its other ids: a message that went again as a plain `tower` has a second one, and a wait has the one it is known by there. */ also?: string[];
+	/** A message that went again as a plain `tower` has a second id. */ also?: string[];
+	/** The id of the wait it opened there, by which the machine names it. */ wait?: string;
 	/** An answer, a notice or a wait: nobody there says that it came, so it is listed only once a piece of work names it. */ quiet?: true;
 }
 /** `piece`: the one a list of the machine named for it. */
@@ -20,22 +21,24 @@ export const STEPS = 20;
 const OVER: readonly SentState[] = ["done", "stopped", "back"];
 const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", "ended", ...OVER];
 export const stateOf = (r: SentRecord) => r.states.at(-1)!;
+/** Every id the machine can name it by. */
+export const idsOf = (r: SentRecord) => [r.id, ...(r.also ?? []), ...(r.wait ? [r.wait] : [])];
 /** Nothing that a list says changes it any more. */
 export const over = (r: SentRecord) => OVER.includes(stateOf(r).state);
 const shortened = (steps: SentStep[]) => (steps.length > STEPS ? [steps[0]!, ...steps.slice(1 - STEPS)] : steps);
 /** Whether the record can go once it is old. An item's state is the pool's to tell, and a piece that a list named may run on. For the rest nobody will ever say more: a message that no piece of work names stays as it was sent. */
-const spent = (r: SentRecord) => over(r) || r.quiet === true || stateOf(r).state === "ended" || (r.kind !== "item" && stateOf(r).state !== "running");
+const spent = (r: SentRecord) => over(r) || stateOf(r).state === "ended" || (r.kind !== "item" && stateOf(r).state !== "running");
 
 function recordOf(v: unknown): SentRecord | undefined {
 	const r = v as SentRecord | undefined;
 	return r?.v === 1 && typeof r.id === "string" && ["item", "message", "job"].includes(r.kind) && typeof r.title === "string" && Number.isFinite(r.at) && typeof r.team === "string" && (r.tab === undefined || typeof r.tab === "string")
-		&& Array.isArray(r.states) && r.states.length > 0 && r.states.every((s) => STATES.includes(s?.state) && Number.isFinite(s.at)) && (r.also === undefined || Array.isArray(r.also)) ? r : undefined;
+		&& Array.isArray(r.states) && r.states.length > 0 && r.states.every((s) => STATES.includes(s?.state) && Number.isFinite(s.at)) && (r.also === undefined || Array.isArray(r.also)) && (r.wait === undefined || typeof r.wait === "string") ? r : undefined;
 }
 
 export function createSentRecord(d: { stateDir: string; now(): number; changed(): void }) {
 	const kept = new Map<string, Map<string, SentRecord>>(), names = new Map<string, string>();
 	const file = (device: string, id: string) => remoteFile(d.stateDir, device, "sent", `${id}.json`);
-	const learn = (device: string, r: SentRecord) => { for (const id of [r.id, ...(r.also ?? [])]) names.set(`${device}\n${id}`, r.id); };
+	const learn = (device: string, r: SentRecord) => { for (const id of idsOf(r)) names.set(`${device}\n${id}`, r.id); };
 	const of = (device: string): Map<string, SentRecord> => {
 		let mine = kept.get(device);
 		if (!mine) {
@@ -54,7 +57,7 @@ export function createSentRecord(d: { stateDir: string; now(): number; changed()
 		/** Before it leaves: throws when it cannot be written. The answer takes it back, for a send that then failed; what was sent under that id before stands again. */
 		note(s: Sending): () => void {
 			const before = of(s.device).get(s.id), title = cutLine(s.title);
-			save(s.device, { v: 1, id: s.id, kind: s.kind, title, ...(s.tab ? { tab: cutLine(s.tab, 100) } : {}), team: s.team, at: s.at, ...(s.wait ? { also: [s.wait] } : {}), ...(s.quiet ? { quiet: true as const } : {}), states: shortened([...(before?.states ?? []), { state: "waiting", at: s.at }]) });
+			save(s.device, { v: 1, id: s.id, kind: s.kind, title, ...(s.tab ? { tab: cutLine(s.tab, 100) } : {}), team: s.team, at: s.at, ...(s.wait ? { wait: s.wait } : {}), ...(s.quiet ? { quiet: true as const } : {}), states: shortened([...(before?.states ?? []), { state: "waiting", at: s.at }]) });
 			return () => { if (before) save(s.device, before); else { rmSync(file(s.device, s.id), { force: true }); of(s.device).delete(s.id); d.changed(); } };
 		},
 		/** The same message under a second id. */
