@@ -161,6 +161,8 @@ test("from an old reading nobody is called stopped: not while the new one is lat
 	assert.equal((await w.rows("main-1", idle)).stopped, end);
 });
 
+/** Enough for what a step of `hosted` sets off: promises only, no file. A settle at each of its thousands of steps took two minutes on a busy Mac. */
+const turns = async () => { for (let i = 0; i < 3; i++) await new Promise((done) => setImmediate(done)); };
 /** The Asks on a net that the page's host reads every 10 s, as it does with no page open; each reading takes `ms`. Time is the mocked `Date` and `setTimeout`; `run` moves it on in half seconds, with what a test does at each. */
 function hosted(t: TestContext, ms: number) {
 	const listeners = new Set<(n: Net) => void>(), end = Date.now() - 2 * STOP_MS, began = Date.now();
@@ -177,7 +179,7 @@ function hosted(t: TestContext, ms: number) {
 		async run(until: () => boolean, step: () => void = () => {}) {
 			for (;;) {
 				if (at() % 10_000 === 0) void read();
-				await settle(); step(); await settle();
+				await turns(); step(); await turns();
 				if (until()) return;
 				t.mock.timers.tick(500);
 			}
