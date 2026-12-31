@@ -1021,7 +1021,7 @@ test("in a sheet his phone typed into, the Enter he gave twice sends nothing: Se
 		if (typed) {
 			assert.match(t.draw(), /❯ 1\. 返回修改[\s\S]*↓ 移到「送出答案」/);
 			t.key(down, enter); await settle(); assert.equal(t.sends().length, 0, "nor a ↓ within the second");
-			assert.ok(t.component); while (!/檢查你的答案/.test(t.draw())) t.key("1");
+			assert.ok(t.component); for (let i = 0; i < 3 && !/檢查你的答案/.test(t.draw()); i++) t.key("1");
 			t.key(send); await settle(); assert.equal(t.sends().length, 1);
 		}
 		await done;
@@ -1040,7 +1040,9 @@ test("a sheet that his phone typed into sends the answers and keeps back the car
 		t.state.waits.push({ id: "W1", state: "open", text: "token", at: "2026-12-25", card: { type: "secret", lang: "zh-TW", do: "輸入部署權杖", secret: { name: "DEPLOY" }, from: { id: "m1", name: "main-1", role: "main" } } });
 		const { done } = await t.open();
 		for (let i = 0; i < 9 && !/檢查你的答案/.test(t.draw()); i++) t.key("1");
-		t.key(send); await done;
+		t.key(send); await settle();
+		if (typed) t.key(send); // from the phone it takes the ↓ of the second look
+		await done;
 		assert.deepEqual(t.sends().map((r) => r.cmd), typed ? ["auto-answer"] : ["auto-answer", "tower-memory"]);
 		if (typed) assert.match(t.a.notices.at(-1)!.text, /電腦前輸入機密.*手機操作過/); else assert.equal((t.sends()[1]!.json as { act: string }).act, "secret");
 	}

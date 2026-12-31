@@ -148,6 +148,12 @@ test("the mark tells whether a paired device typed since it opened, and says yes
 		assert.equal(await held!.typed(), true, "and the new one does not know what came before it");
 	}, "sheet");
 });
+test("a mark whose question fails says that a paired device typed; only a server too old to know lets the answer be no", async () => {
+	for (const [error, typed] of [["timeout", true], ["bad_request", false]] as const) {
+		const h = hereWorld("wA:p1", { reply: (r) => (r.typed === true ? { ok: false, error } : undefined) });
+		await h.here(async (held) => assert.equal(await held!.typed(), typed, error), "sheet");
+	}
+});
 
 // ---------- his words end a need card ----------
 const { world, root } = roundWorlds();
