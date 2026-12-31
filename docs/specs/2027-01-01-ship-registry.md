@@ -83,13 +83,14 @@ An app is a repository. A repository with several apps has one lane, since one p
 | `read` | exit 0 of `deploy` counts, and the target says 未回讀 |
 | `after` | the target takes what is merged. With it, only what is live on the target it names |
 | `ask` | the target ships by itself. `true` means `mon wed fri 17:00`, local time |
+| `name` | the page shows the target's key. `$SHIP_TARGET` is replaced in it |
 
 A **first target** below is one with neither `after` nor `ask`. A key with several names gives each name a target; `$SHIP_TARGET` is replaced in `after` too. An `after` that names no target, or goes in a circle, is a wrong value.
 
 - **Where it is read:** at the tip of the base, never the entry's own copy, so an entry cannot change the gate it is judged by. Where the base has no such file, the untracked one in the repository's main checkout counts; for a submodule that is its folder in the umbrella.
 - **`base` is fixed** when the repository is switched on. Changing it takes `/boss ship on` again.
 - **A wrong file:** each joined head's `ship.json` is checked before the gate, and the entry that broke it comes back. If the base has a wrong one all the same, the last valid settings stay in force and the lead is told, so its repair can ship.
-- **His yes to a target.** A target without `ask` is held until the boss presses yes once, on a card with its name and its command, when: sb has never deployed there, its `deploy` changed, or it had `ask` before. One card holds all such targets of a repository. `/boss ship on`, typed by him, shows them and counts as that yes.
+- **His yes to a target.** A target without `ask` is held until the boss presses yes once, on a card with its name and its command, when: sb has never deployed there, its `deploy` changed, or it had `ask` before. One card holds the new and the changed targets of a repository. A target that had `ask` gets a card of its own, since that yes lets versions reach a customer without him from then on. `/boss ship on`, typed by him, shows them all and counts as that yes, but for a target that had `ask`.
 - **How commands run:** `sh -c`, in a clean worktree of the version, with `SHIP_REPO`, `SHIP_TARGET`, `SHIP_VERSION`, `SHIP_COMMIT`, `SHIP_PREVIOUS` (what ran before), `SHIP_CLI` (sb's own `cli.mjs`) and `SHIP_ROOT`. A gate and `merge` also get `SHIP_BRANCH` (`ship/<version>`), which goes when the join ends. `SHIP_VERSION` is empty when an undo asks for a commit that stands for no version. `SHIP_ROOT` is a clean worktree of the umbrella at the tip of its default branch, one per command's worktree, which sb fetches and refreshes before each run; a shared main checkout can be far behind. Without an umbrella it is the command's own worktree.
 - **Exit 75** is "not now": closed hours, a lock held elsewhere. sb asks again every 15 minutes, calls it no failure, and tells the lead after 2 hours for a gate or `merge` and 24 for a target. The list and the plan show the command's last line, so that is also how a target says that another app has to be newer there first, or that a version is barred at one customer. Any other status but 0 failed.
 - **A gate on a shared machine** takes its turn inside the command: `node "$SHIP_CLI" turn run --line box --what gate --est 20-40m -- scripts/gate`.
@@ -150,7 +151,7 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 | `joining` | 合併中 | Joining | in the newest `round`, or in a `join` with none yet, that has neither `merged` nor `left` | See Lane. |
 | `merged` | 已合併 | Merged | in a `merged` | The targets are looked at again. |
 | `shipping` | 部署中 | Deploying | a `deploy` runs for a version that carries it | See Target. |
-| `live` | 已上線 | Live | D6, on every first target | Worked out again. |
+| `live` | 已上線 | Live | D6, on every first target he has said yes to, and at least one | Worked out again. |
 | `back` | 退回 | Came back | `back` | The notice is sent again if it was not confirmed. |
 | gone | 已撤回 | Withdrawn | `gone` | Nothing. A replaced entry is not shown. |
 
@@ -502,7 +503,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 ```
 
 - A press on an entry opens its owner's conversation; one on a version its entries; one on 退回 the reason with the end of the log.
-- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了 or 等你：不再詢問, with its command and a button 可以上線. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again.
+- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了 or 等你：不再詢問, and opens the card: the whole commands, then the button 可以上線. The row itself has no button, as it cuts a long command. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again.
 - His buttons: 暫停 and 繼續 on a target or the lane, 現在就排計畫, 可以上線, and the card itself. They do what the commands do. 暫停 on the lane lets a running join end and starts no new one. Where nobody could be told, the card also has 開一個 agent, which does what ＋ in the list does.
 - **Reasons in plain words.** `why` of the reader, joiner and deployer is one line in the boss's language, without file names. Where no model was asked (one entry, a red gate), the row says the step, 測試沒過, and the first line of the log that names a failure.
 - `ShipView` also carries what the frames show: since when, who was told and what comes next for a stop or hold; the steps of a join and of a plan with their times; per version the targets that have it; the version an entry went live inside; the owner's session; the last lines of a log; when the view was read.
