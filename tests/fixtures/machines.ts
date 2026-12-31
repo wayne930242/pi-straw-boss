@@ -1,7 +1,7 @@
 import type { MachineGroup, MachineView, MachinesView, SentRecordView, SentRow, Sender, WorkRow } from "../../src/contracts/machines.ts";
 
 // Made-up answers of `GET api/machines` (src/contracts/machines.ts), one for each thing the page must show. Every name, title and machine is invented.
-// `work`: both machines, all groups, a mixed piece, one put away, one away, one that broke off, hidden and more, sent things with and without a record. `lost`: the first machine is 連不上. `partly`: online, and one team's rows are old.
+// `work`: both machines, all groups, a mixed piece, one put away, one away, one that broke off, hidden and more, sent things with and without a record, and one that ended while the Mac was away. `lost`: the first machine is 連不上. `partly`: online, and one team's rows are old.
 // `old`: the second machine's straw-boss is too old. `no-grant`: the second machine shows this Mac nothing. `silent`: nothing has come from the second machine yet. `empty`: no work, and nothing was sent.
 
 export const MACHINE_STATES = ["work", "lost", "partly", "old", "no-grant", "silent", "empty"] as const;
@@ -50,6 +50,7 @@ export function machinesFixture(state: MachineState, now: number, say: Say = (zh
 		{ id: "p_broke22222", kind: "item", title: say("換掉舊的圖示", "Replace the old icons"), tab: say("分頁管理", "tabs-main"), at: now - 6 * HOUR, state: "lost" },
 		{ id: "p_minutes222", kind: "item", title: say("清單的時間改成幾分鐘前", "Minutes ago in the list"), tab: say("分頁管理", "tabs-main"), at: now - 9 * HOUR, state: "done" },
 		{ id: "p_before2222", kind: "item", title: say("更新前交出去的工作", "Work handed over before the update"), at: now - 30 * HOUR, state: "running", before: true },
+		{ id: "m_overnight2", kind: "message", title: say("查一下上週的備份有沒有跑完", "Did last week’s backups finish"), tab: say("測試排隊", "queue-main"), at: now - 55 * HOUR, state: "ended" },
 	];
 	const one: MachineView = {
 		device: ONE, label: "harbor-01", reach: "online", list: "full", at: now - 20_000, sb: "0.210.0", can: [], running: rows.length + 3 + 2,

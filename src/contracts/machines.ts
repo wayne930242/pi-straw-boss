@@ -28,7 +28,7 @@ export interface WorkRow {
 	id: string;
 	/** The first part's title and sender. */
 	title: string; by: Sender;
-	/** Every part, the first included; `partsMore` counts those not listed (their senders are all in the list). */
+	/** Every part, the first included; `partsMore` counts those not listed. Their senders are all in the list, but for a part that came by another team than the row: it is only counted, so with `partsMore` the row does not say that all of it is one sender's. */
 	parts: WorkPart[]; partsMore?: number;
 	/** Its parts have different senders. */
 	mixed?: true;
@@ -52,8 +52,9 @@ export interface MachineGroup { key: string; kind: "mac" | "self" | "device" | "
 
 /**
  * A thing this Mac sent. `waiting`: 等對方收下. `received`: 對方收下了，還沒開始. `running`: 進行中. `done`: 做完. `stopped`: 已停下. `back`: 已收回, with `refused` when the machine sent it back by itself. `lost`: its piece broke off.
+ * `ended`: its piece ended while this Mac heard nothing of it for over a day, so that it ended is known and how is not. It is not 做完, and not `lost` either.
  */
-export type SentState = "waiting" | "received" | "running" | "done" | "stopped" | "back" | "lost";
+export type SentState = "waiting" | "received" | "running" | "done" | "stopped" | "back" | "lost" | "ended";
 export interface SentRow {
 	id: string; kind: "item" | "message" | "job"; title: string; at: number; state: SentState; refused?: true;
 	/** The tab that sent it. */
