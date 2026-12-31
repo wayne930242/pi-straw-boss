@@ -616,8 +616,8 @@ function fakePi() {
 }
 const ctxOf = (statuses: (string | undefined)[] = [], signal?: AbortSignal) => ({ cwd: "/work/web", signal, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => key === "sb-heavy" && statuses.push(text) }, sessionManager: { getSessionId: () => "sess-1" } });
 /** A guard with the job threads off (`capacity.jobThreads: 0`), so no level caps: tests/heavycaps.test.ts has them. */
-function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tower?: () => boolean } = {}, pi = fakePi()) {
-	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: fast, node: "/node", cli: "/cli.mjs", threads: () => 0 });
+function guard(w: World, o: { env?: NodeJS.ProcessEnv; boss?: () => boolean; tower?: () => boolean; sleep?: (ms: number) => Promise<void> } = {}, pi = fakePi()) {
+	heavyGuard(pi as never, { env: o.env ?? {}, stateDir: w.base, table: w.table(), config: () => ({ slots: w.total, rules: {} }), bossTurn: o.boss ?? (() => false), tower: o.tower ?? (() => false), now: () => w.t, sleep: o.sleep ?? fast, node: "/node", cli: "/cli.mjs", threads: () => 0 });
 	return pi;
 }
 /** Moves the clock `ms` in steps of at most 48 s, each after a look of the waiting call (`looks` counts them) and followed by `beat`: a wait the waiter saw pass, never a wake. */
@@ -674,15 +674,16 @@ test("bash yields at two minutes or on user input; only its session's matching m
 	}
 });
 
-/** A session whose calls wait behind a held slot: `run` moves the clock in 20 s steps until they end, and gives the seconds that took. */
+/** A session whose calls wait behind a held slot: `run` moves the clock 20 s for each sleep, so a call that only looks adds nothing, until they end, and gives the seconds that took. */
 function behind(tools?: string[]) {
 	const w = world(1), table = w.table(), x = table.ticket(req("x")).try().held!, pi = Object.assign(fakePi(), tools && { getActiveTools: () => tools }), statuses: (string | undefined)[] = [];
-	guard(w, {}, pi);
+	let sleeps = 0;
+	guard(w, { sleep: (ms) => { if (ms > 0) sleeps++; return fast(); } }, pi);
 	const bash = (id: string, command = "npm test") => pi.fire("tool_call", { toolName: "bash", toolCallId: id, input: { command } }, ctxOf(statuses));
 	const batch = async (...commands: string[]) => { const out: (Fired | undefined)[] = []; for (const [i, c] of commands.entries()) out.push(await bash(`c${i}`, c)); return out; }; // as pi prepares them
 	const run = async <T>(p: Promise<T>, each?: (seconds: number) => void) => {
 		let ended = false; void p.then(() => (ended = true)); const from = w.t;
-		while (!ended) { const n = statuses.length; await until(() => ended || statuses.length > n, "a look"); if (!ended) { w.t += 20_000; x.beat(); each?.((w.t - from) / 1000); } }
+		while (!ended) { const n = sleeps; await until(() => ended || sleeps > n, "a sleep"); if (!ended) { w.t += 20_000; x.beat(); each?.((w.t - from) / 1000); } }
 		return { seconds: (w.t - from) / 1000, out: await p };
 	};
 	return { w, table, x, pi, bash, batch, run, statuses };
@@ -719,6 +720,16 @@ test("a second message pi still holds ends the wait of the next calls, one that 
 	await read();
 	const second = await s.run(call("b"), (seconds) => { if (seconds === 600) s.x.release(); });
 	assert.ok(second.seconds >= 600); assert.equal(second.out?.block, undefined);
+});
+test("a message he took back does not end the waits after it", async () => {
+	const s = behind(["bash"]); let held = 0;
+	const ctx = () => ({ ...ctxOf(s.statuses), hasPendingMessages: () => held > 0 });
+	await s.pi.fire("input", { source: "interactive", streamingBehavior: "steer" }, ctx()); held = 1;
+	held = 0; // the dequeue key
+	await s.pi.fire("input", { source: "interactive", streamingBehavior: "followUp" }, ctx()); held = 1;
+	await s.pi.fire("turn_start", {}, ctx());
+	const { seconds, out } = await s.run(s.pi.fire("tool_call", { toolName: "bash", toolCallId: "a", input: { command: "npm test" } }, ctx()), (at) => { if (at === 600) s.x.release(); });
+	assert.ok(seconds >= 600, `${seconds} s`); assert.equal(out?.block, undefined);
 });
 test("only waiting counts to the two minutes, not the run of the call before", async () => {
 	const s = behind(["bash", "MonitorCreate"]);
