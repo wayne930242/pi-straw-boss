@@ -122,9 +122,9 @@ export interface HolderOptions {
 }
 /** Only `sending` may throw: a message whose record cannot be written is not sent. */
 export interface RemoteSink {
-	/** A message to `device` got the id `id` and is about to be kept and posted; `first` is the id it had before, when it goes again as a plain `tower`. */
-	sending(m: { id: string; first?: string; team: string; device: string; text: string; tab?: string; at: number; /** An answer, a notice or an approval: it asks for no work there. */ quiet?: true }): void;
-	/** The relay refused envelope `id` for good. */
+	/** A message to `device` got the id `id` and is about to be kept and posted; `first` is the id it had before, when it goes again as a plain `tower`; `wait` that of the wait it opens there. */
+	sending(m: { id: string; first?: string; wait?: string; team: string; device: string; text: string; tab?: string; at: number; /** An answer, a notice or a wait: no work there begins by it at once. */ quiet?: true }): void;
+	/** Envelope `id` did not go: the relay refused it for good, or it could not be kept here. */
 	unsent(id: string): void;
 	/** The answer to the ask in envelope `id` came. */
 	answered(id: string): void;

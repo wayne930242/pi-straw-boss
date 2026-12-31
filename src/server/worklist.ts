@@ -25,20 +25,22 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 		}
 		return name || undefined;
 	};
+	/** Whether the part may be told in an envelope of `team`: it came by that team, or by none. */
+	const own = (x: Part, team: string) => x.origin.team === undefined || x.origin.team === team;
 	const by = (o: Origin): WireOrigin => ({ kind: o.kind, ...(o.device ? { device: o.device } : {}), ...(o.ref ? { ref: o.ref } : {}) });
 	const titleOf = (p: Piece, x: Part) => x.title ?? p.name ?? projectOf(p.cwd) ?? "";
-	/** The first part, one of each sender, and then the newest that are not settled. */
-	function partsOf(p: Piece): Pick<WireRow, "parts" | "partsMore"> {
-		const key = (x: Part) => `${x.origin.kind}\0${x.origin.device ?? ""}`, picked = new Set<number>(), senders = new Set<string>();
-		p.parts.forEach((x, i) => { if (!senders.has(key(x)) && picked.size < ROW_SENDERS) (senders.add(key(x)), picked.add(i)); });
-		for (const settled of [false, true]) for (let i = p.parts.length - 1; i > 0 && picked.size < ROW_PARTS; i--) if ((p.parts[i]!.done !== undefined) === settled) picked.add(i);
-		const more = p.parts.length - picked.size + (p.dropped ?? 0);
-		return { parts: [...picked].sort((a, b) => a - b).map((i) => ({ title: titleOf(p, p.parts[i]!), by: by(p.parts[i]!.origin) })), ...(more ? { partsMore: more } : {}) };
+	/** The first part, one of each sender, and then the newest that are not settled. The envelope is `team`'s: what another team sent is only counted in it. */
+	function partsOf(p: Piece, team: string): Pick<WireRow, "parts" | "partsMore"> {
+		const key = (x: Part) => `${x.origin.kind}\0${x.origin.device ?? ""}`, all = p.parts.filter((x) => own(x, team)), picked = new Set<number>(), senders = new Set<string>();
+		all.forEach((x, i) => { if (!senders.has(key(x)) && picked.size < ROW_SENDERS) (senders.add(key(x)), picked.add(i)); });
+		for (const settled of [false, true]) for (let i = all.length - 1; i > 0 && picked.size < ROW_PARTS; i--) if ((all[i]!.done !== undefined) === settled) picked.add(i);
+		const more = p.parts.length - picked.size;
+		return { parts: [...picked].sort((a, b) => a - b).map((i) => ({ title: titleOf(p, all[i]!), by: by(all[i]!.origin) })), ...(more ? { partsMore: more } : {}) };
 	}
-	function rowOf(p: Piece, now: number): WireRow {
+	function rowOf(p: Piece, team: string, now: number): WireRow {
 		const s = d.seen(p.id), project = projectOf(p.cwd), helpers = s?.helpers ?? [], commands = s?.commands ?? [];
 		return {
-			id: p.id, ...partsOf(p), ...(project ? { project } : {}), since: p.at,
+			id: p.id, ...partsOf(p, team), ...(project ? { project } : {}), since: p.at,
 			// A piece no look has seen yet has just begun.
 			state: s?.state ?? (p.away !== undefined ? "away" : now - p.touched < FRESH_MS ? "working" : "idle"), ...(s?.state === "queued" ? { place: s.place ?? 1 } : {}),
 			helpers: helpers.slice(0, ROW_NAMES), ...(helpers.length > ROW_NAMES ? { helpersMore: helpers.length - ROW_NAMES } : {}),
@@ -52,13 +54,13 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 		const teams = [...policy.teams.keys()], scope = { teams, box: true }, may = (owner: Piece["team"]) => checkOperate({ policy, member: d.member, owner: () => owner }, { team, from: device, scope }, { unit: "piece" }).ok;
 		if (!may({ box: true })) return undefined; // no member of this team, not attended, or no longer at `dispatch`
 		const with_ = teams.filter((t) => d.member(t, device)?.attended);
-		const here = (p: Piece) => ((own) => (own !== undefined && with_.includes(own) ? own : with_[0]))(p.team && "team" in p.team ? p.team.team : undefined) === team;
-		// A piece that took work of several teams is shown only to a device that may see each of them.
-		const open = (p: Piece) => p.team !== undefined && may(p.team) && [...new Set(p.parts.flatMap((x) => x.origin.team ?? []))].every((t) => may({ team: t }));
+		const here = (p: Piece) => ((its) => (its !== undefined && with_.includes(its) ? its : with_[0]))(p.team && "team" in p.team ? p.team.team : undefined) === team;
+		// A piece that took work of several teams is shown only to a device that may see each of them, and never by a first part that is another team's than the envelope.
+		const open = (p: Piece) => p.team !== undefined && may(p.team) && own(p.parts[0]!, team) && [...new Set(p.parts.flatMap((x) => x.origin.team ?? []))].every((t) => may({ team: t }));
 		const rows: WireRow[] = [], ended: WireEnded[] = [];
 		let hidden = 0;
 		for (const p of readPieces(d.stateDir).filter(here).reverse()) {
-			if (!p.end) { if (open(p)) rows.push(rowOf(p, now)); else hidden++; continue; }
+			if (!p.end) { if (open(p)) rows.push(rowOf(p, team, now)); else hidden++; continue; }
 			if (now - p.end.at > DAY || !open(p)) continue;
 			const first = p.parts[0]!, project = projectOf(p.cwd);
 			ended.push({ id: p.id, title: titleOf(p, first), by: by(first.origin), refs: [...new Set(p.parts.flatMap((x) => (x.origin.device === device && x.origin.ref ? [x.origin.ref] : [])))], ...(project ? { project } : {}), since: p.at, at: p.end.at, how: p.end.how });

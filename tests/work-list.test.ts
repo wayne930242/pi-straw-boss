@@ -424,7 +424,7 @@ test("the reads of the page: this computer's and its paired phones', never an op
 	assert.deepEqual([verdictOf("GET", ["machines"]), verdictOf("GET", ["machines", BOX, "sent", "m1"]), verdictOf("POST", ["machines", BOX, "stop"])], ["refused", "refused", "refused"]);
 	const x = mac();
 	mkdirSync(join(x.stateDir, "remote", BOX), { recursive: true });
-	writeFileSync(join(x.stateDir, "remote", BOX, `list-${A}.json`), JSON.stringify({ v: 1, at: w.now(), skew: 0, last: 0, list: { ...listOf([row(1), { ...row(2), id: "x" }]) } }));
+	writeFileSync(join(x.stateDir, "remote", BOX, `list-${A}.json`), JSON.stringify({ v: 1, at: w.now(), skew: 0, last: 0, own: w.now(), list: { ...listOf([row(1), { ...row(2), id: "x" }]) } }));
 	writeFileSync(join(x.stateDir, "remote", BOX, `list-${B}.json`), "{");
 	assert.deepEqual([x.view().rows.length, x.view().more], [1, 1]);
 });

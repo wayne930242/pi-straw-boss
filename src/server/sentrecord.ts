@@ -7,16 +7,24 @@ import { filesIn, getJson, putJson, remoteFile } from "./remotefiles.ts";
 // it yet. It is written before the thing leaves, and a write that fails stops the send. The machine names the id as its work's sender, so the record is what gives a row there its tab. The sb server is its one writer.
 
 export interface SentRecord {
-	v: 1; id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; at: number; states: { state: SentState; at: number; refused?: true }[];
-	/** A message that went again as a plain `tower` has a second id. */ also?: string[];
-	/** An answer, a notice or an approval: nobody there says that it came, so it is listed only once a piece of work names it. */ quiet?: true;
+	v: 1; id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; at: number; states: SentStep[];
+	/** Its other ids: a message that went again as a plain `tower` has a second one, and a wait has the one it is known by there. */ also?: string[];
+	/** An answer, a notice or a wait: nobody there says that it came, so it is listed only once a piece of work names it. */ quiet?: true;
 }
-export interface Sending { id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; device: string; at: number; quiet?: true }
+/** `piece`: the one a list of the machine named for it. */
+export interface SentStep { state: SentState; at: number; refused?: true; piece?: string }
+export interface Sending { id: string; kind: SentRow["kind"]; title: string; tab?: string; team: string; device: string; at: number; quiet?: true; wait?: string }
 export const SENT_MS = 90 * 24 * 3600_000;
+/** The states a record keeps: how it was sent, and the last ones. What a machine says of a thing can change without end. */
+export const STEPS = 20;
 const OVER: readonly SentState[] = ["done", "stopped", "back"];
-const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", ...OVER];
+const STATES: readonly SentState[] = ["waiting", "received", "running", "lost", "ended", ...OVER];
 export const stateOf = (r: SentRecord) => r.states.at(-1)!;
+/** Nothing that a list says changes it any more. */
 export const over = (r: SentRecord) => OVER.includes(stateOf(r).state);
+const shortened = (steps: SentStep[]) => (steps.length > STEPS ? [steps[0]!, ...steps.slice(1 - STEPS)] : steps);
+/** Whether the record can go once it is old. An item's state is the pool's to tell, and a piece that a list named may run on. For the rest nobody will ever say more: a message that no piece of work names stays as it was sent. */
+const spent = (r: SentRecord) => over(r) || r.quiet === true || stateOf(r).state === "ended" || (r.kind !== "item" && stateOf(r).state !== "running");
 
 function recordOf(v: unknown): SentRecord | undefined {
 	const r = v as SentRecord | undefined;
@@ -46,16 +54,16 @@ export function createSentRecord(d: { stateDir: string; now(): number; changed()
 		/** Before it leaves: throws when it cannot be written. The answer takes it back, for a send that then failed; what was sent under that id before stands again. */
 		note(s: Sending): () => void {
 			const before = of(s.device).get(s.id), title = cutLine(s.title);
-			save(s.device, { v: 1, id: s.id, kind: s.kind, title, ...(s.tab ? { tab: cutLine(s.tab, 100) } : {}), team: s.team, at: s.at, ...(s.quiet ? { quiet: true as const } : {}), states: [...(before?.states ?? []).slice(-20), { state: "waiting", at: s.at }] });
+			save(s.device, { v: 1, id: s.id, kind: s.kind, title, ...(s.tab ? { tab: cutLine(s.tab, 100) } : {}), team: s.team, at: s.at, ...(s.wait ? { also: [s.wait] } : {}), ...(s.quiet ? { quiet: true as const } : {}), states: shortened([...(before?.states ?? []), { state: "waiting", at: s.at }]) });
 			return () => { if (before) save(s.device, before); else { rmSync(file(s.device, s.id), { force: true }); of(s.device).delete(s.id); d.changed(); } };
 		},
 		/** The same message under a second id. */
 		again(device: string, first: string, id: string): void { const r = find(device, first); if (r) save(device, { ...r, also: [...(r.also ?? []), id] }); },
 		/** Its state now, with `at` when that is known; one it has already changes nothing. */
-		mark(device: string, id: string, state: SentState, at = d.now(), refused = false): boolean {
+		mark(device: string, id: string, state: SentState, at = d.now(), more: { refused?: boolean | undefined; piece?: string | undefined } = {}): boolean {
 			const r = find(device, id);
 			if (!r || stateOf(r).state === state) return false;
-			save(device, { ...r, states: [...r.states, { state, at: Math.max(at, r.at), ...(refused ? { refused: true as const } : {}) }] });
+			save(device, { ...r, states: shortened([...r.states, { state, at: Math.max(at, r.at), ...(more.refused ? { refused: true as const } : {}), ...(more.piece ? { piece: more.piece } : {}) }]) });
 			return true;
 		},
 		/** The machine and record of an envelope, whatever machine it went to. */
@@ -64,8 +72,8 @@ export function createSentRecord(d: { stateDir: string; now(): number; changed()
 			return undefined;
 		},
 		drop(device: string, id: string): void { const r = find(device, id); if (!r) return; rmSync(file(device, r.id), { force: true }); of(device).delete(r.id); d.changed(); },
-		/** Ended ones go after 90 days; one that has not ended stays, unless nobody will ever say so. */
-		prune(): void { for (const device of devices()) for (const r of of(device).values()) if ((over(r) || r.quiet) && d.now() - stateOf(r).at > SENT_MS) { rmSync(file(device, r.id), { force: true }); of(device).delete(r.id); } },
+		/** After 90 days: what has ended, and what nobody will ever say more of. */
+		prune(): void { for (const device of devices()) for (const r of of(device).values()) if (spent(r) && d.now() - stateOf(r).at > SENT_MS) { rmSync(file(device, r.id), { force: true }); of(device).delete(r.id); } },
 		view(device: string, id: string): SentRecordView | undefined {
 			const r = find(device, id);
 			return r && { id: r.id, kind: r.kind, title: r.title, ...(r.tab ? { tab: r.tab } : {}), at: r.at, states: r.states.map(({ state, at }) => ({ state, at })) };

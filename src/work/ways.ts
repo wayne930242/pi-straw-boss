@@ -1,6 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { bodyOf, fieldsOf } from "../headerfields.ts";
+import { readRuns } from "../jobs/ledger.ts";
 import type { Item } from "../pool/rule.ts";
-import { type Origin, runOwner } from "./piece.ts";
+import { holder, type Origin, runOwner, senderNow } from "./piece.ts";
 import { openPieces, passWork, pieceFor, recording, senderOf, takeWork } from "./store.ts";
 
 // The ways work comes in, each with what the code holds of its sender (docs/specs/2026-12-31-remote-machines.md, "Where the sender comes from"). A way whose sender nobody recorded is `unknown`, never a guess.
@@ -25,7 +28,7 @@ export function takeItem(stateDir: string, it: Item, o: { by: string; now: numbe
 	const owner = { kind: o.by.startsWith("script:") ? ("script" as const) : ("session" as const), id: o.by };
 	const mine = pieceFor(stateDir, o.by), own = it.posted.by === o.by || it.posted.by === `session:${o.by}`;
 	// What a session or a script posts and takes itself is work it has already: its item says when that is finished, and is no second sender.
-	const origin = own ? (mine ? mine.parts[0]!.origin : { kind: "self" as const }) : itemOrigin(stateDir, it), ticket = ticketOf(it);
+	const origin = own ? (mine ? senderNow(mine) : { kind: "self" as const }) : itemOrigin(stateDir, it), ticket = ticketOf(it);
 	takeWork(stateDir, { owner, part: { origin, title: it.task.subject, item: it.id, ...(ticket ? { ticket } : {}) }, now: o.now, ...(o.opening !== undefined ? { opening: o.opening } : {}) });
 }
 
@@ -42,18 +45,37 @@ export function takeForward(stateDir: string, me: string, mail: { from: string; 
 	const f = fieldsOf(mail.text), from = f?.["fwd-from"];
 	if (from && /^sb-(tower|head)/.test(mail.from) && f?.kind === "tower_reply") passWork(stateDir, { from, to: me, now, join: true });
 }
+const alike = (list: readonly Origin[]): Origin | undefined => (new Set(list.map((o) => JSON.stringify(o))).size === 1 ? list[0] : undefined);
+/** The teammate whose wait a `link_wait` tells of: the header names its number and the device's short id, and this computer's record of it (server/linkwaits.ts, a file for each workspace) the device, the team and the id it was sent under. */
+function waitOrigin(stateDir: string, f: Record<string, string>): Origin | undefined {
+	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), dir = join(stateDir, "tower");
+	if (!n || !f.device) return undefined;
+	try {
+		return alike(readdirSync(dir).flatMap((ws): Origin[] => {
+			let kept: { entries?: { n?: number; dir?: string; short?: string; device?: string; team?: string; wait?: string }[] };
+			try { kept = JSON.parse(readFileSync(join(dir, ws, "linkwaits.json"), "utf8")); } catch { return []; }
+			return (kept.entries ?? []).flatMap((w): Origin[] => (w.n === n && w.dir === "in" && w.short === f.device && DEVICE.test(w.device ?? "") && w.team ? [{ kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) }] : []));
+		}));
+	} catch { return undefined; }
+}
+/** The teammate whose query an `evidence_request` asks a standing main to decide on: the ledger's run of the id its text names (server/evidenceapprove.ts). */
+function evidenceOrigin(stateDir: string, text: string): Origin | undefined {
+	const id = /^evidence_request ([0-9a-f]{8}) /.exec(bodyOf(text).trimStart())?.[1];
+	try { return id ? alike(readRuns(stateDir).flatMap((r): Origin[] => (r.id.startsWith(id) ? [{ kind: "job", device: r.from, team: r.team, ref: r.id }] : []))) : undefined; } catch { return undefined; }
+}
 /** Who a turn that a message began works for: the sender of the piece that wrote it; for a tower's, the one it writes for. */
 export function mailOrigin(stateDir: string, mail: { from: string; text: string }): Origin {
 	const f = fieldsOf(mail.text), device = /^remote:(.+)$/.exec(f?.origin ?? "")?.[1];
 	if (/^sb-(tower|head)/.test(mail.from)) {
 		if (device && DEVICE.test(device)) {
-			const run = openPieces(stateDir).findLast((p) => p.owners.at(-1)!.kind === "run" && p.parts[0]!.origin.device === device);
-			return run ? { ...run.parts[0]!.origin, parent: run.id } : { kind: "message", device };
+			const run = openPieces(stateDir).findLast((p) => holder(p).kind === "run" && p.parts.some((x) => x.origin.device === device));
+			return run ? { ...senderNow(run), parent: run.id } : { kind: "message", device };
 		}
-		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || { kind: "unknown" };
+		return (f?.["fwd-from"] && senderOf(stateDir, f["fwd-from"])) || (f?.kind === "link_wait" && waitOrigin(stateDir, f)) || { kind: "unknown" };
 	}
-	// The server's own notices (capacity, a wait that ended) are the machine's, not a person's.
-	return /^sb-server-/.test(mail.from) ? { kind: "self" } : senderOf(stateDir, mail.from) ?? { kind: "unknown" };
+	// The server's own notices (capacity, a line, a job that ended) are the machine's, not a person's; a teammate's request that it passes on is that teammate's.
+	if (/^sb-server-/.test(mail.from)) return f?.kind === "evidence_request" ? evidenceOrigin(stateDir, mail.text) ?? { kind: "unknown" } : { kind: "self" };
+	return senderOf(stateDir, mail.from) ?? { kind: "unknown" };
 }
 /** The messages an ally run takes: its piece, and one part for each. An answer of a session here is none: it belongs to work that has its piece already. */
 export function takeRun(stateDir: string, workspace: string, run: string, items: readonly { id: string; device: string; team?: string | undefined; text: string; local?: unknown }[], now: number): void {

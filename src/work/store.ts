@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sideLock } from "../pool/side.ts";
-import { cutLine, holder, joined, newPieceId, type Origin, type Part, type Piece, PIECE_ID, type PieceOwner, pieceOf } from "./piece.ts";
+import { cutLine, holder, joined, merged, newPieceId, type Origin, type Part, type Piece, PIECE_ID, type PieceOwner, pieceOf, senderNow } from "./piece.ts";
 
 // The pieces of work of an unattended machine (docs/specs/2026-12-31-remote-machines.md, section 1), one file each: `<state>/work/<id>.json`. Only this module writes them, whole and renamed, under one lock.
 // Recording never stops or slows the work it records: a write that fails is noted in `work/failed.log` and the caller goes on; the piece is then missing, or its sender 來源不明.
@@ -104,32 +104,41 @@ export const undoPart = (stateDir: string, owner: string, is: (p: Part) => boole
 	if (!p || !gone) return;
 	if (p.parts.length > 1) return write(stateDir, { ...p, parts: p.parts.filter((x) => x !== gone) });
 	if (p.at === gone.at && p.touched === gone.at) return rmSync(fileOf(stateDir, p.id), { force: true });
-	write(stateDir, { ...p, parts: [{ origin: { kind: "self" }, at: gone.at }] });
+	const { team: _team, ...rest } = p; // it was the part's; whose the piece is now has to be asked again
+	write(stateDir, { ...rest, parts: [{ origin: { kind: "self" }, at: gone.at }] });
 }));
-/** The successor of `from` goes on with its piece. */
-export const handOnWork = (stateDir: string, from: string, to: string, now: number) => void safely(stateDir, "hand on", () => {
-	const p = from === to ? undefined : pieceFor(stateDir, from);
+/** The successor of `from` goes on with its piece. What it took up before the hand-over was written (its first tool call can come earlier) joins that piece, since a session has one open piece at most. */
+export const handOnWork = (stateDir: string, from: string, to: string, now: number) => void safely(stateDir, "hand on", () => locked(stateDir, () => {
+	const open = openPieces(stateDir), p = from === to ? undefined : pieceFor(stateDir, from, open);
 	if (!p || holder(p).id === to) return;
-	changePiece(stateDir, p.id, (x) => ({ ...x, owners: [...x.owners.filter((o) => o.id !== to), { kind: "session", id: to, at: now }], touched: Math.max(x.touched, now), away: undefined }));
+	const mine = pieceFor(stateDir, to, open), { away: _away, ...x } = mine && mine.id !== p.id ? merged(p, mine) : p;
+	write(stateDir, { ...x, owners: [...x.owners.filter((o) => o.id !== to), { kind: "session", id: to, at: now }], touched: Math.max(x.touched, mine?.touched ?? 0, now) });
+	if (mine && mine.id !== p.id) rmSync(fileOf(stateDir, mine.id), { force: true });
+}));
+/** The session was left for good (`/quit`, `/new`, `/resume`, `/fork`), and it has no role record that would say so: its piece ends as done, once its last helper has ended. */
+export const leaveWork = (stateDir: string, session: string) => void safely(stateDir, "leave", () => {
+	const p = pieceFor(stateDir, session);
+	if (p && !p.main && holder(p).id === session) changePiece(stateDir, p.id, (x) => ({ ...x, left: "done" }));
 });
 /** `to` takes up the work of the closed `from` (an adopt): its open piece goes on; one that ended stays ended, and the new one has its sender. */
 export function adoptWork(stateDir: string, from: string, to: string, now: number, name?: string): void {
 	if (!recording(stateDir)) return;
 	if (safely(stateDir, "adopt", () => pieceFor(stateDir, from))) return handOnWork(stateDir, from, to, now);
 	const last = safely(stateDir, "adopt", () => readPieces(stateDir).findLast((p) => p.owners.some((o) => o.id === from)));
-	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(last ? { or: { ...last.parts[0]!.origin, parent: last.id }, ...(last.parts[0]!.title ? { title: last.parts[0]!.title } : {}) } : {}) });
+	const title = last && (last.parts.findLast((x) => x.done === undefined) ?? last.parts.at(-1)!).title;
+	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(last ? { or: { ...senderNow(last), parent: last.id } } : {}), ...(title ? { title } : {}) });
 }
-/** The sender of a session's open piece, for what it hands on. */
+/** The sender of what a session's open piece does now, for what it hands on. */
 export function senderOf(stateDir: string, id: string): Origin | undefined {
 	const p = recording(stateDir) ? pieceFor(stateDir, id) : undefined;
-	return p && { ...p.parts[0]!.origin, parent: p.id };
+	return p && { ...senderNow(p), parent: p.id };
 }
-/** `from` gives work to the main `to`: a piece of its own, or with `join` a part of the one it has open, with the sender of the giver's piece; without one, `or`, else nobody knows. */
+/** `from` gives work to the main `to`: a piece of its own, or with `join` a part of the one it has open, with the sender of what the giver does now; without one, `or`, else nobody knows. */
 export function passWork(stateDir: string, o: { from: string; to: string; now: number; title?: string; name?: string; cwd?: string; join?: true; or?: Origin }): void {
 	if (o.from === o.to || !recording(stateDir)) return;
 	const giver = safely(stateDir, "pass on", () => pieceFor(stateDir, o.from)), taker = safely(stateDir, "pass on", () => pieceFor(stateDir, o.to));
 	if (taker && (!o.join || taker.id === giver?.id)) return;
-	const origin: Origin = giver ? { ...giver.parts[0]!.origin, parent: giver.id } : o.or ?? { kind: "unknown" };
+	const origin: Origin = giver ? { ...senderNow(giver), parent: giver.id } : o.or ?? { kind: "unknown" };
 	takeWork(stateDir, { owner: { kind: "session", id: o.to }, part: { origin, ...(o.title ? { title: o.title } : {}) }, now: o.now, main: true, ...(o.name ? { name: o.name } : {}), ...(o.cwd ? { cwd: o.cwd } : {}) });
 }
 

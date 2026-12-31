@@ -11,7 +11,7 @@ import { createPoolBox } from "../src/server/poolbox.ts";
 import { createPoolLink } from "../src/pool/away.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
-import { joined, MAX_PARTS, type Origin, runOwner, senderKey } from "../src/work/piece.ts";
+import { type Origin, runOwner } from "../src/work/piece.ts";
 import { KEYS_MS, noteKeys, openPieces, readPieces, setRecording, takeKeys, takeWork } from "../src/work/store.ts";
 import { World } from "./fakes.ts";
 import { DEVICES } from "./link/scenario.ts";
@@ -74,7 +74,7 @@ test("an item one session here posts for another carries the poster's sender, an
 	assert.deepEqual(w.piece(b)!.parts[0]!.origin, { kind: "item", device: DESK, team: TEAM, ref: "p_dddddddddd", parent: from.id });
 });
 
-test("the item of a second sender joins the open piece as a part, and settled parts make room without losing a sender", () => {
+test("the item of a second sender joins the open piece as a part", () => {
 	const a = w.main(sid(1)), key = poolKey(w.checkout).key;
 	w.take(a, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
 	for (const [id, device] of [["p_eeeeeeeeee", OTHER], ["p_ffffffffff", DESK]] as const) {
@@ -84,11 +84,6 @@ test("the item of a second sender joins the open piece as a part, and settled pa
 	}
 	assert.equal(w.open().length, 1);
 	assert.deepEqual(w.piece(a)!.parts.map((p) => p.origin.device), [DESK, OTHER, DESK]);
-	let p = w.piece(a)!;
-	p = { ...p, parts: p.parts.map((x) => ({ ...x, done: 1 })) };
-	for (let i = 0; i < 2 * MAX_PARTS; i++) p = joined(p, { origin: { kind: "ticket", ref: `T-${i}` }, ticket: `T-${i}`, at: i, done: 1 });
-	assert.deepEqual([p.parts.length, p.dropped, p.parts[0]!.origin.ref], [MAX_PARTS, MAX_PARTS + 3, "m1"], "the first names the row");
-	assert.deepEqual([...new Set(p.parts.map((x) => senderKey(x.origin)))].sort(), ["self", `device:${DESK}`, `device:${OTHER}`].sort());
 });
 
 test("a message to the tower: the ally run has a piece from its device, and so has the main it opens", async () => {

@@ -186,7 +186,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	};
 	// The box's towers read an applied adjustment in their digest at their next run, which it does not start (review R-F008).
 	const digest = createDigest(o.run, o.now), note = (text: string) => { for (const r of listServices(o.slot)) void digest.note(r.workspace, text).catch(() => undefined); };
-	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, ...sentTo, attended: () => o.link()?.policyMode() === "attended", note });
+	const capAdjust = createCapAdjust({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", note });
 	const deliver = createDeliver({ stateDir: o.slot.stateDir, sessions: o.sessions, panes: () => panes(o.run), client: () => o.client?.(), serverId: o.serverId ?? "sb-server", log: o.log });
 	// A box's runner (jobrun.ts): a sender that left the roster, fell below dispatch, or lost the box to another controller's hold has its queued and running jobs stopped at the next look.
 	const allowed = (rec: { team: string; from: string }) => {

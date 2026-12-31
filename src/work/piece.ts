@@ -19,8 +19,7 @@ export interface Piece {
 	v: 1; id: string; at: number;
 	/** The main's name and folder, as last seen: what a piece without a titled part goes by. */
 	name?: string; cwd?: string;
-	parts: Part[]; /** Settled parts that were dropped from the list; each one's sender is still in it. */ dropped?: number;
-	owners: PieceOwner[]; team?: PieceTeam;
+	parts: Part[]; owners: PieceOwner[]; team?: PieceTeam;
 	/** The last sign from its session (a turn's first tool call, a part taken): no look that was taken before it ends the piece. */
 	touched: number;
 	/** Its session is reserved and starts until then. */ opening?: number;
@@ -34,7 +33,7 @@ export interface Piece {
 export const PIECE_ID = /^w_[a-z2-7]{10}$/;
 const B32 = "abcdefghijklmnopqrstuvwxyz234567";
 export const newPieceId = () => `w_${[...randomBytes(10)].map((b) => B32[b & 31]).join("")}`;
-export const TITLE_BYTES = 300, MAX_PARTS = 100;
+export const TITLE_BYTES = 300;
 /** One line, cut on a character at `max` bytes, with a mark. */
 export function cutLine(text: string, max = TITLE_BYTES): string {
 	const flat = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
@@ -68,24 +67,34 @@ export const runOwner = (workspace: string, run: string) => `run:${workspace}/${
 export const holder = (p: Piece): PieceOwner => p.owners.at(-1)!;
 /** The sender as far as the machine can tell it: a device, the machine itself, a hand at it, or nobody known. The Mac finds the tab by `ref`. */
 export const senderKey = (o: Origin) => (o.kind === "ticket" || o.kind === "self" ? "self" : o.kind === "hand" || o.kind === "unknown" ? o.kind : `device:${o.device ?? ""}`);
-/** A part joins: once, and in place of the empty self part of the turn that went to fetch it. */
+/** No team's id: work that came by several teams at once, so that no reader is shown it as one team's. */
+export const SEVERAL = "several";
+/**
+ * Who the work a piece does now is from, for what it hands on: the sender of its unsettled parts; `unknown` when they have several; the newest part's when none is left. What those parts do not share is left out: with two ids nobody can say which one
+ * the handed work belongs to. The team stays with an unknown sender too, since it says who may read of the work.
+ */
+export function senderNow(p: Pick<Piece, "parts">): Origin {
+	const undone = p.parts.filter((x) => x.done === undefined), from = (undone.length ? undone : p.parts.slice(-1)).map((x) => x.origin), last = from.at(-1)!;
+	const all = <K extends keyof Origin>(key: K) => { const vs = new Set(from.map((o) => o[key])); return vs.size === 1 ? last[key] : undefined; };
+	const teams = new Set(from.flatMap((o) => o.team ?? [])), team = teams.size > 1 ? SEVERAL : [...teams][0], teamed = team === undefined ? {} : { team };
+	if (from.some((o) => senderKey(o) !== senderKey(last))) return { kind: "unknown", ...teamed };
+	const kind = all("kind") ?? from.findLast((o) => o.kind !== "operate" && o.kind !== "ticket")!.kind, ref = all("ref"), parent = all("parent");
+	return { kind, ...teamed, ...(last.device ? { device: last.device } : {}), ...(ref ? { ref } : {}), ...(parent ? { parent } : {}) };
+}
+/** Whether it says nothing yet of what its turn is about. */
+const bare = (x: Part) => !x.title && x.item === undefined && x.ticket === undefined;
+/** A part joins: once, and in place of the empty self part of the turn that went to fetch it. The piece is then that part's, so whose it is has to be asked again. */
 export function joined(p: Piece, part: Part): Piece {
 	const o = part.origin, open = p.parts.filter((x) => x.done === undefined);
 	if (part.item !== undefined ? open.some((x) => x.item === part.item) : o.ref !== undefined && o.kind !== "ticket" && open.some((x) => x.origin.ref === o.ref && x.origin.kind === o.kind)) return p;
 	if (part.item === undefined && o.parent !== undefined && open.some((x) => x.item === undefined && x.origin.parent === o.parent)) return p;
 	if (part.item === undefined && part.ticket !== undefined && open.some((x) => x.ticket?.toLowerCase() === part.ticket!.toLowerCase())) return p;
-	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && !p.parts[0]!.title && (o.ref !== undefined || part.item !== undefined)) return { ...p, parts: [part] };
-	const parts = [...p.parts, part];
-	let dropped = p.dropped ?? 0;
-	// A main that lives for weeks: a settled part goes when another one of the same sender is listed. The first stays, it names the row.
-	while (parts.length > MAX_PARTS) {
-		const i = parts.findIndex((x, n) => n > 0 && x.done !== undefined && parts.some((y, m) => m !== n && senderKey(x.origin) === senderKey(y.origin)));
-		if (i < 0) break;
-		parts.splice(i, 1);
-		dropped++;
-	}
-	return { ...p, parts, ...(dropped ? { dropped } : {}) };
+	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && bare(p.parts[0]!) && (o.ref !== undefined || part.item !== undefined)) { const { team: _team, ...rest } = p; return { ...rest, parts: [part] }; }
+	return { ...p, parts: [...p.parts, part] };
 }
+/** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out. */
+export const merged = (p: Piece, mine: Piece): Piece =>
+	mine.parts.filter((x) => x.origin.parent !== p.id && !(bare(x) && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
 
 /** The parts that name something its session holds: they say when its last item is finished. */
 export const held = (p: Pick<Piece, "parts">) => p.parts.filter((x) => x.item !== undefined || x.ticket !== undefined);

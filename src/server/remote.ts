@@ -7,7 +7,7 @@ import type { MainStatus } from "../link/kinds.ts";
 import { WORK_CAP, type WireOrigin, type WireRow } from "../link/workwire.ts";
 import type { Item } from "../pool/rule.ts";
 import { readItems, readPools } from "../pool/store.ts";
-import { addEvents, DEVICE, dropEvent, EVENTS_SHOWN, readEvents, trimEvents } from "./remotefiles.ts";
+import { addEvents, DEVICE, dropEvent, readEvents, shownEvents, trimEvents } from "./remotefiles.ts";
 import { createRemoteLists } from "./remotelists.ts";
 import { createSentRecord, over, type Sending, type SentRecord, stateOf } from "./sentrecord.ts";
 
@@ -29,6 +29,10 @@ export const SENT_SHOWN = 50, VISIT_MS = 10 * 60_000;
 /** A machine that speaks without a list this long lets this computer see none; one whose list stood before, after 3 minutes. */
 const BARE_MS = 90_000;
 const DAY = 24 * 3600_000;
+/** What one machine can make this computer do: one list of a team is taken every 2 seconds (the newest of those that come sooner waits for the next look), and its lists change at most 100 records at once and 2 a second after that. */
+const LIST_MS = 2000, CHANGES = 100, CHANGE_MS = 500;
+/** Two lists of different teams that are written together do not come together: one has to be this much newer than the last that named a piece before it says that the piece is gone. */
+const GONE_MS = 30_000;
 
 export function createRemote(d: RemoteDeps) {
 	let rev = d.now(), said = "", pruned = 0;
@@ -65,17 +69,37 @@ export function createRemote(d: RemoteDeps) {
 	// ---- What became of a thing that was sent ------------------------------------------------------------------------------------------------------------
 
 	const poolItems = (): Map<string, Item> => { try { return new Map(readPools(d.stateDir).flatMap((p) => readItems(d.stateDir, p.key)).map((it) => [it.id, it])); } catch { return new Map(); } };
-	/** What this computer's things became there, by the lists: the piece that does each, or the one that did it. */
+	/** What this computer's things became there, by the lists: the piece that does each, or the one that did it. `pieces`: every open one with the time of its list. `whole`: the time of the oldest list, when together they name all that is open there now. */
 	function doing(m: Machine) {
-		const open = new Map<string, WireRow>(), ended = new Map<string, { id: string; at: number; how: "done" | "lost" }>(), self = d.self();
-		for (const { list } of standing(m)) {
+		const open = new Map<string, WireRow>(), ended = new Map<string, { id: string; at: number; how: "done" | "lost" }>(), pieces = new Map<string, number>(), self = d.self(), lists = standing(m), now = d.now();
+		for (const { list, at } of lists) {
 			for (const r of list.ended) for (const ref of r.refs) if ((ended.get(ref)?.at ?? -1) < r.at) ended.set(ref, r);
-			for (const r of list.rows) for (const p of r.parts) if (p.by.ref && p.by.device === self) open.set(p.by.ref, r);
+			for (const r of list.rows) { pieces.set(r.id, at); for (const p of r.parts) if (p.by.ref && p.by.device === self) open.set(p.by.ref, r); }
 		}
-		return { open, ended };
+		const whole = lists.length === m.teams.length && lists.every((x) => now - x.at <= UNITS_FRESH_MS && !x.list.more && !x.list.hidden) ? Math.min(...lists.map((x) => x.at)) : undefined;
+		return { open, ended, pieces, whole };
 	}
 	type Doing = ReturnType<typeof doing>;
-	type Now = { state: SentState; at?: number; refused?: boolean } | undefined;
+	type Now = { state: SentState; at?: number; refused?: boolean; piece?: string } | undefined;
+	/** When the piece of a running record was last on a list. */
+	const named = new Map<string, number>();
+	/** The piece a running record named is on no list, though they name all there is: it ended while nobody here listened. */
+	function vanished(device: string, r: SentRecord, w: Doing): Now {
+		const { state, piece } = stateOf(r), key = `${device}\n${r.id}`;
+		if (state !== "running" || !piece) return void named.delete(key);
+		const there = w.pieces.get(piece);
+		if (there !== undefined) return void named.set(key, there);
+		const last = named.get(key);
+		if (last === undefined) return void named.set(key, d.now()); // not seen since this server started: the next lists tell
+		return w.whole !== undefined && w.whole - last >= GONE_MS ? { state: "ended", at: d.now(), piece } : undefined;
+	}
+	const room = new Map<string, { left: number; at: number }>();
+	/** Whether a machine's lists may change one more record now. */
+	function mayChange(device: string): boolean {
+		const now = d.now(), was = room.get(device), left = was ? Math.min(CHANGES, was.left + Math.max(0, now - was.at) / CHANGE_MS) : CHANGES;
+		room.set(device, { left: left < 1 ? left : left - 1, at: now });
+		return left >= 1;
+	}
 	function itemNow(it: Item, device: string, was: SentState, w: Doing): Now {
 		const a = it.away?.device === device ? it.away : undefined;
 		if (!a) {
@@ -86,20 +110,20 @@ export function createRemote(d: RemoteDeps) {
 		if (it.state === "sending") return { state: "waiting" };
 		if (it.state !== "sent") return { state: "back" };
 		const row = w.open.get(it.id), end = w.ended.get(it.id);
-		if (row) return { state: "running", at: row.since };
-		return end?.how === "lost" ? { state: "lost", at: end.at } : { state: was === "running" || was === "lost" ? was : "received", ...(a.acked !== undefined ? { at: a.acked } : {}) };
+		if (row) return { state: "running", at: row.since, piece: row.id };
+		return end?.how === "lost" ? { state: "lost", at: end.at, piece: end.id } : { state: was === "running" || was === "lost" ? was : "received", ...(a.acked !== undefined ? { at: a.acked } : {}) };
 	}
 	function jobNow(id: string, w: Doing): Now {
 		const a = (() => { try { return readAsk(d.stateDir, id); } catch { return undefined; } })(), s = a?.states.at(-1), no = a?.states.find((x) => x.op === "refused" || x.op === "stale");
 		if (a?.result) return { state: "done", ...(s ? { at: s.at } : {}) };
 		if (no) return { state: "back", at: no.at, refused: no.op === "refused" };
 		const row = w.open.get(id), queued = a?.states.find((x) => x.op === "queued");
-		return row ? { state: "running", at: row.since } : queued ? { state: "received", at: queued.at } : undefined;
+		return row ? { state: "running", at: row.since, piece: row.id } : queued ? { state: "received", at: queued.at } : undefined;
 	}
 	/** `was`: an alias of a message that went again is found by the record's other ids. */
 	function messageNow(r: SentRecord, w: Doing): Now {
 		const ids = [r.id, ...(r.also ?? [])], row = ids.map((id) => w.open.get(id)).find(Boolean), end = ids.map((id) => w.ended.get(id)).find(Boolean);
-		return row ? { state: "running", at: row.since } : end ? { state: end.how, at: end.at } : undefined;
+		return row ? { state: "running", at: row.since, piece: row.id } : end ? { state: end.how, at: end.at, piece: end.id } : undefined;
 	}
 	/** Brings each record to what the pool, the job ledger and the lists say now. A record that cannot be written keeps its state until the next look. */
 	function settle(m: Machine, items = poolItems()): Doing {
@@ -107,10 +131,13 @@ export function createRemote(d: RemoteDeps) {
 		for (const r of sent.list(m.device)) {
 			const it = r.kind === "item" ? items.get(r.id) : undefined, was = stateOf(r).state;
 			if (over(r) && !(it && (it.state === "sending" || it.state === "sent") && it.away?.device === m.device && was !== "done")) continue;
-			const now = r.kind === "item" ? it && itemNow(it, m.device, was, w) : r.kind === "job" ? jobNow(r.id, w) : messageNow(r, w);
-			if (!now || now.state === was) continue;
+			let now = r.kind === "item" ? it && itemNow(it, m.device, was, w) : r.kind === "job" ? jobNow(r.id, w) : messageNow(r, w);
+			const known = [r.id, ...(r.also ?? [])].some((id) => w.open.has(id) || w.ended.has(id)), gone = known ? undefined : vanished(m.device, r, w);
+			if (!now || now.state === was) now = gone;
+			// A piece that broke off does not go on: only another one can have taken the thing up again.
+			if (!now || now.state === was || (now.state === "running" && r.states.some((x) => x.state === "lost" && x.piece === now!.piece)) || !mayChange(m.device)) continue;
 			try {
-				if (sent.mark(m.device, r.id, now.state, now.at, now.refused) && now.state === "back") happened(m.device, [{ at: Math.max(r.at, now.at ?? d.now()), what: "back", title: r.title, by: r.tab ? { is: "tab", tab: r.tab } : { is: "mac" } }]);
+				if (sent.mark(m.device, r.id, now.state, now.at, now) && now.state === "back") happened(m.device, [{ at: Math.max(r.at, now.at ?? d.now()), what: "back", title: r.title, by: r.tab ? { is: "tab", tab: r.tab } : { is: "mac" } }]);
 			} catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); }
 		}
 		return w;
@@ -120,7 +147,7 @@ export function createRemote(d: RemoteDeps) {
 		const rows = sent.list(m.device).filter((r) => !r.quiet || stateOf(r).state !== "waiting").map((r): SentRow => { const s = stateOf(r), p = piece([r.id, ...(r.also ?? [])]); return { id: r.id, kind: r.kind, title: r.title, ...(r.tab ? { tab: r.tab } : {}), at: r.at, state: s.state, ...(s.refused ? { refused: true } : {}), ...(p ? { piece: p } : {}) }; });
 		// What went before there were records is known from the pool alone.
 		for (const it of items.values()) if (it.away?.device === m.device && !sent.find(m.device, it.id)) { const p = piece([it.id]); rows.push({ id: it.id, kind: "item", title: it.task.subject, ...(it.posted.name ? { tab: it.posted.name } : {}), at: it.away.at, state: itemNow(it, m.device, "received", w)!.state, ...(p ? { piece: p } : {}), before: true }); }
-		const late = (r: SentRow) => r.state !== "done" && r.state !== "back" && r.state !== "stopped";
+		const late = (r: SentRow) => r.state !== "done" && r.state !== "back" && r.state !== "stopped" && r.state !== "ended";
 		rows.sort((a, b) => b.at - a.at);
 		const going = rows.filter(late).slice(0, 4 * SENT_SHOWN), shown = new Set([...going, ...rows.filter((r) => !late(r)).slice(0, Math.max(0, SENT_SHOWN - going.length))]);
 		return { rows: rows.filter((r) => shown.has(r)), more: rows.length - shown.size };
@@ -164,17 +191,19 @@ export function createRemote(d: RemoteDeps) {
 		return {
 			device: m.device, label: m.label, reach: l.reach, list: l.kind, ...(l.at !== undefined ? { at: l.at } : {}), ...(sb ? { sb } : {}), can: [], running: made.length + more + hidden,
 			groups: [...new Map(made.map((x) => [x.group.key, x.group])).values()], rows: made.map((x) => x.row), ended, ...(endedMore ? { endedMore } : {}), more, hidden,
-			sent: things.rows, ...(things.more ? { sentMore: things.more } : {}), events: readEvents(d.stateDir, m.device).slice(-EVENTS_SHOWN).reverse(),
+			sent: things.rows, ...(things.more ? { sentMore: things.more } : {}), events: shownEvents(readEvents(d.stateDir, m.device)),
 		};
 	}
 	const machines = () => (d.attended() ? d.machines()?.toSorted((a, b) => a.label.localeCompare(b.label) || (a.device < b.device ? -1 : 1)) : undefined) ?? [];
 	const reply = (status: number, body: unknown): Reply => ({ status, body });
 	function view(): MachinesView {
+		takeWaiting();
 		const items = poolItems(), all = machines().map((m) => viewOf(m, items));
 		return { rev: count()?.rev ?? rev, at: d.now(), machines: all };
 	}
 	/** What the snapshot carries: nothing when no team has an unattended machine. */
 	function count(): MachinesCount | undefined {
+		takeWaiting();
 		const all = machines();
 		if (!all.length) return undefined;
 		const looks = all.map((m) => ({ m, l: look(m) })), now = JSON.stringify(looks.map(({ m, l }) => [m.device, m.label, l.kind, l.reach, standing(m).map((k) => d.now() - k.at > UNITS_FRESH_MS)]));
@@ -189,12 +218,30 @@ export function createRemote(d: RemoteDeps) {
 		happened(s.device, [{ at: s.at, what: "sent", title, by: s.tab ? { is: "tab", tab: s.tab } : { is: "mac" } }]);
 		return () => { undo(); unhappened(s.device, s.at, title); };
 	};
+	/** The newest list of a team that came too soon after the one before it, and when that one was taken. */
+	const waiting = new Map<string, Told>(), taken = new Map<string, number>();
+	type Told = Parameters<typeof lists.take>[0];
+	function take(m: Told): void {
+		const key = `${m.device}\n${m.team}`, x = d.machines()?.find((y) => y.device === m.device);
+		waiting.delete(key);
+		taken.set(key, d.now());
+		lists.take(m);
+		if (x) settle(x);
+	}
+	const takeWaiting = () => { for (const m of [...waiting.values()]) take(m); };
 	const sink: RemoteSink = {
-		sending: (m) => { if (m.first) sent.again(m.device, m.first, m.id); else note({ id: m.id, kind: "message", title: bodyOf(m.text), team: m.team, device: m.device, at: m.at, ...(m.tab ? { tab: m.tab } : {}), ...(m.quiet ? { quiet: true } : {}) }); },
+		// The first of a message that goes again may have been taken back by its refusal: then this is the one there is.
+		sending: (m) => { if (m.first && sent.find(m.device, m.first)) sent.again(m.device, m.first, m.id); else note({ id: m.id, ...(m.wait ? { wait: m.wait } : {}), kind: "message", title: bodyOf(m.text), team: m.team, device: m.device, at: m.at, ...(m.tab ? { tab: m.tab } : {}), ...(m.quiet ? { quiet: true } : {}) }); },
 		// A message that went again under a second id is refused only with that one.
 		unsent: (id) => { const x = sent.holder(id); if (x && (x.record.also?.at(-1) ?? x.record.id) === id && stateOf(x.record).state === "waiting") try { sent.drop(x.device, id); unhappened(x.device, x.record.at, x.record.title); } catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); } },
 		answered: (id) => { const x = sent.holder(id); if (x && !over(x.record)) try { sent.mark(x.device, id, "done"); } catch (error) { d.log("sent-record-unsaved", { error: (error as Error).message.slice(0, 160) }); } },
-		told: (m) => { if (!d.attended()) return; lists.take(m); const x = m.work && d.machines()?.find((y) => y.device === m.device); if (x) settle(x); },
+		told: (m) => {
+			if (!d.attended()) return;
+			lists.heard(m);
+			if (!m.work) return;
+			const key = `${m.device}\n${m.team}`, next = { ...m, work: m.work }, last = taken.get(key);
+			if (last !== undefined && m.at - last < LIST_MS && m.at >= last) waiting.set(key, next); else take(next);
+		},
 	};
 	return {
 		sink, view, count,
@@ -209,6 +256,7 @@ export function createRemote(d: RemoteDeps) {
 		tick(): void {
 			const all = d.attended() ? d.machines() : undefined, now = d.now();
 			if (!all) return;
+			takeWaiting();
 			for (const { device, team } of lists.all()) { const m = all.find((x) => x.device === device), bare = lists.bareSince(device, team); if (d.member(team, device) === false || (m && bare !== undefined && now - bare > UNITS_FRESH_MS)) lists.drop(device, team); }
 			const items = all.length ? poolItems() : new Map<string, Item>();
 			for (const m of all) {
