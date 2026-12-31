@@ -9,7 +9,7 @@ export const SENTENCES: SentencePack = {
 		control_tower: "管家 · {state}",
 		no_tower: "自主活動",
 		quit_tower: "關掉管家",
-		doc_closed: "這份文件已經關掉了。想看的話，請眷屬再開一次。",
+		doc_closed: "這份文件現在不在清單上，可能已經關掉，也可能是文件太多沒列出來。想看的話，請眷屬再開一次。",
 		doc_no_page: "這份文件在電腦上的頁面已經關掉，這裡讀不到。請眷屬再開一次；那個 session 換上新版的 pi-better-show 之後，關掉頁面也讀得到。",
 		close_base_ask: "要關掉基地 {name} 嗎？裡面所有 agent 和管家都會退出。有會遺失的東西時什麼都不關。",
 		close_tower_ask: "要關掉管家 {name} 嗎？這個基地的血僕都會降格成狼。",

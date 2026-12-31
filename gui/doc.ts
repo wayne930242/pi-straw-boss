@@ -30,12 +30,16 @@ export function resolvePath(path: string, cwd = "") {
 	for (const part of (path.startsWith("/") ? path : `${cwd}/${path}`).split("/")) if (part === "..") out.pop(); else if (part && part !== ".") out.push(part);
 	return `/${out.join("/")}`;
 }
-/** The listed document a show_doc path names. Its display is a path in the session's directory; one outside it goes by a `~` path, or else by its file name alone, and then the call's `reason` tells two of one name apart. */
+/** Whether a listed reason is the call's: the list cuts a long one (src/documents.ts: at 2048 characters, or at 200 when the whole list is long). */
+const sameReason = (listed: string, call: string | undefined) => call !== undefined && (listed === call || ((listed.length === 200 || listed.length === 2048) && call.startsWith(listed)));
+/** The listed document a show_doc path names, or nothing when that is not sure: he would read and answer another one. Its display is a path in the session's directory; one outside it goes by a `~` path under a home folder, and else by its file name alone. A bare name therefore stands for any folder's file, so there the call's `reason` has to be the listed one's too, and only one may fit. */
 export function docFor(cards: DocCard[] | undefined, cwd: string | undefined, path: string, reason?: string) {
-	const at = resolvePath(path, cwd), exact = cards?.find((c) => resolvePath(c.display, cwd) === at);
-	if (exact || (!cwd && !path.startsWith("/")) || (cwd && at.startsWith(`${resolvePath(cwd)}/`))) return exact;
-	const home = /^\/(?:(?:Users|home)\/[^/]+|root)(?=\/)/.exec(at)?.[0], named = cards?.filter((c) => (c.display.startsWith("~/") ? home !== undefined && home + c.display.slice(1) === at : !c.display.includes("/") && at.endsWith(`/${c.display}`)));
-	return named?.find((c) => c.reason === reason) ?? named?.at(-1);
+	const at = resolvePath(path, cwd), one = (found: DocCard[] = []) => (found.length > 1 ? found.filter((c) => sameReason(c.reason, reason)) : found), only = (found: DocCard[]) => (found.length === 1 ? found[0] : undefined);
+	const exact = cards?.filter((c) => resolvePath(c.display, cwd) === at) ?? [];
+	if (exact.length || (!cwd && !path.startsWith("/")) || (cwd && at.startsWith(`${resolvePath(cwd)}/`))) return only(one(exact));
+	const home = /^\/(?:(?:Users|home)\/[^/]+|root)(?=\/)/.exec(at)?.[0];
+	if (home !== undefined) return cards?.find((c) => c.display.startsWith("~/") && home + c.display.slice(1) === at);
+	return only(cards?.filter((c) => !c.display.includes("/") && at.endsWith(`/${c.display}`) && sameReason(c.reason, reason)) ?? []);
 }
 /** What arrived since the unit's last snapshot (none the first time a unit is seen); `seen` keeps each unit's display names, which outlive
  *  a capability a restarted server or bridge mints afresh. */
@@ -124,7 +128,8 @@ export function refreshDocs(cards: Map<string, DocCard>) {
 	for (const o of open.values()) {
 		const c = cards.get(o.card.cap);
 		if (!c) {
-			if (!o.gone) say(o, m.doc_unlisted(), "error");
+			if (!o.gone && (o.drawn || o.frame)) say(o, m.doc_unlisted(), "error");
+			else if (!o.gone) (say(o, ""), o.body.replaceChildren(h("div", { class: "chat-empty", role: "status" }, h("p", null, m.doc_unlisted())))); // nothing to read is there, and to ask again would not help
 			o.gone = true;
 			continue;
 		}

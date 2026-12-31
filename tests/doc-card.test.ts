@@ -19,10 +19,10 @@ const show = (args: object, more: Partial<Item> = {}): Item[] => {
 	const paths = [(args as { paths: string | string[] }).paths].flat();
 	return [{ id: "1", kind: "assistant", at: AT, tools: [{ id: "c-1", name: "show_doc", summary: paths.join(", "), args: JSON.stringify(args, null, 1) }] }, { id: "r-1", kind: "result", callId: "c-1", text: "shown", at: AT, ...more }];
 };
-function log(items: Item[], listed: Set<string>, net: () => unknown = () => ({ bases: [] })) {
+function log(items: Item[], listed: Set<string>, net: () => unknown = () => ({ bases: [] }), kept = false) {
 	const at = new El("div"), opened: [string, string | undefined][] = [];
 	page.body.replaceChildren(at);
-	const docFor = (path: string, reason?: string) => (listed.has(path) ? () => void opened.push([path, reason]) : undefined);
+	const docFor = (path: string, reason?: string) => (listed.has(path) ? !kept && (() => void opened.push([path, reason])) : undefined);
 	const chat = mountChat(at as never, { older: async () => ({ items: [] }), latest: async () => ({ items: [] }), entry: async () => undefined } as never, { who: () => ({ key: "a1", name: "main", role: "main", mark: "idle" as const }), link: () => undefined, page: true, docFor, net } as never);
 	chat.apply({ key: "a1", reset: true, items });
 	const cards = () => at.find((el) => el.classes.has("doc-card")).map((el) => {
@@ -57,6 +57,17 @@ test("a document its session no longer lists says so in place of the button, and
 	w.chat.docs();
 	assert.deepEqual(w.cards().map((c) => [c.button, c.said]), [[true, undefined], [true, undefined]]);
 	assert.equal(log(show({ paths: ["shot.png"], reason: "r" }), new Set()).cards()[0]!.said, m.doc_picture(), "a picture is never listed: it was not closed");
+});
+
+test("ade-docs-F003: a document of an operated computer has no button that would fail, and says where it can be read", async () => {
+	for (const name of ["ade", "dashboard"] as const) {
+		mode(name);
+		const w = log(show({ paths: ["a.md"], reason: "r" }), new Set(["a.md"]), undefined, true);
+		await settle();
+		if (name === "ade") assert.deepEqual(w.cards().map((c) => [c.button, c.said]), [[false, m.doc_there()]]);
+		else assert.deepEqual(w.at.find((el) => el.textContent === m.open_beside()).map((b) => b.hidden), [true]);
+	}
+	mode("ade");
 });
 
 test("nothing is said of a document before it can be known: while the call runs, before the first snapshot, and in its first ten seconds", () => {

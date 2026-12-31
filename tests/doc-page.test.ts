@@ -169,8 +169,22 @@ test("a document outside the session's directory is found by its ~ path or its f
 	assert.equal(at("/srv/notes/plan.md"), undefined);
 	assert.equal(at("/tmp/a/out.md", "first"), "o1");
 	assert.equal(at("../b/out.md", "second"), "o2", "a relative path that leaves the directory too");
-	assert.equal(at("/tmp/c/out.md", "neither"), "o2", "the newest");
+	assert.equal(at("/tmp/c/out.md", "neither"), undefined, "another file of that name");
+	assert.equal(at("/tmp/c/out.md"), undefined);
 	assert.equal(at("docs/out.md", "first"), undefined, "a file of the directory is listed by its path, so this one is not listed");
+});
+
+test("ade-docs-F001: a card never opens another document of the same file name: not the project's own, not one of another folder, and none when two fit", () => {
+	const inside = card("in", "README.md", { reason: "both" }), other = card("ot", "~/other/README.md", { reason: "both" }), at = (cards: DocCard[], path: string, reason = "both") => docFor(cards, "/Users/me/proj", path, reason)?.cap;
+	assert.deepEqual([at([inside, other], "/Users/me/other/README.md"), at([inside, other], "README.md")], ["ot", "in"]);
+	assert.equal(at([inside], "/Users/me/other/README.md"), undefined, "no longer listed");
+	const long = "r".repeat(300), cut = card("ot", "~/other/README.md", { reason: long.slice(0, 200) });
+	assert.equal(at([cut, card("in", "README.md", { reason: "later" })], "/Users/me/other/README.md", long), "ot");
+	assert.equal(at([card("b", "spec.md", { reason: "b" })], "/tmp/a/spec.md", "a"), undefined, "/tmp/b/spec.md goes by the same name");
+	assert.equal(at([card("a", "spec.md", { reason: long.slice(0, 200) })], "/tmp/a/spec.md", long), "a", "the list cut its reason");
+	const twins = [card("x", "spec.md", { reason: "both" }), card("y", "spec.md", { reason: "both" })];
+	assert.deepEqual([at(twins, "/tmp/a/spec.md"), at(twins, "spec.md")], [undefined, undefined]);
+	assert.equal(at([card("x", "spec.md", { reason: "one" }), card("y", "spec.md", { reason: "two" })], "spec.md", "two"), "y");
 });
 
 test("a document the computer was too slow to hand over offers to load again; one whose page is shut there says that, with no button; a text he has stays in place", async () => {
@@ -191,6 +205,13 @@ test("a document the computer was too slow to hand over offers to load again; on
 	await settle();
 	assert.match(texts(t), /here now/, "the text he reads is not taken away");
 	assert.match(texts(t), /still open/);
+	docHooks.load = async () => "slow";
+	const left = docTile("u", card("left", "left.md")).body() as unknown as El;
+	await settle();
+	refreshDocs(new Map());
+	assert.match(texts(left), /No longer listed/);
+	assert.doesNotMatch(texts(left), /still open/);
+	assert.equal(button(left), undefined, "ade-docs-F004: a button that would do nothing is gone with its document");
 	docHooks.load = async () => "no_page";
 	const shut = docTile("u", card("shut", "shut.md")).body() as unknown as El;
 	await settle();

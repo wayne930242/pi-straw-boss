@@ -21,8 +21,8 @@ export function shownIn(t: Tool): { paths: string[]; reason: string } {
 }
 
 export interface DocCardDeps {
-	/** Opens a document while its session lists it (doc.ts `docFor`), or is undefined. */
-	find(path: string, reason: string): (() => void) | undefined;
+	/** Opens a document while its session lists it (doc.ts `docFor`), `false` when it can be read on its own computer only, or is undefined. */
+	find(path: string, reason: string): (() => void) | false | undefined;
 	/** Whether the page has the lists at all. */
 	known(): boolean;
 	/** Looks again at every card, once the list has had its time. */
@@ -33,12 +33,13 @@ export function docCards(t: Tool, r: Item | undefined, { find, known, again }: D
 	const { paths, reason } = shownIn(t), now = Date.now(), since = now - Date.parse(r?.at ?? ""), fresh = Math.abs(since) < LISTED_MS; // the two clocks may differ
 	if (!paths.length || r?.isError) return;
 	const cards = paths.map((path) => {
-		const name = path.split("/").pop() || path, go = h("button", { type: "button", class: "later", "aria-label": m.doc_open_named({ name }), hidden: "" }, m.doc_open()), said = h("em", { hidden: "" }, PICTURE.test(path) ? m.doc_picture() : m.doc_closed());
-		go.onclick = () => find(path, reason)?.();
+		const name = path.split("/").pop() || path, go = h("button", { type: "button", class: "later", "aria-label": m.doc_open_named({ name }), hidden: "" }, m.doc_open()), said = h("em", { hidden: "" });
+		go.onclick = () => (find(path, reason) || undefined)?.();
 		const draw = () => {
-			const listed = Boolean(find(path, reason));
-			go.hidden = !listed;
-			said.hidden = listed || !r || !known() || (fresh && Date.now() < now + LISTED_MS);
+			const found = find(path, reason), words = found === false ? m.doc_there() : PICTURE.test(path) ? m.doc_picture() : m.doc_closed();
+			go.hidden = !found;
+			said.hidden = Boolean(found) || (found === undefined && (!r || !known() || (fresh && Date.now() < now + LISTED_MS)));
+			if (said.textContent !== words) said.textContent = words;
 		};
 		return { el: h("div", { class: "doc-card" }, h("div", null, h("b", { title: path }, name), reason ? h("span", null, reason) : null, said), go), draw };
 	});

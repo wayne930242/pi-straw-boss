@@ -101,7 +101,7 @@ export function mountSession(scene: Readonly<Scene>, { view, data, openTile, ope
 			const hit = locate(scene.net, key), sub = hit?.u.subs.find((s) => s.name === name) ?? scene.net?.bases.flatMap((b) => [...b.tabs.flatMap((t) => t.units), ...b.outside]).find((x) => x.name === name);
 			return sub && linkTo({ view: "session", ws: locate(scene.net, sub.key)?.base.id ?? wsOf(scene), key: sub.key }, name);
 		};
-		const opener = (path: string, reason?: string, card = docFor(locate(scene.net, key)?.u.docs, scene.info?.header?.cwd, path, reason)) => card && (() => openDoc(who().name, card));
+		const opener = (path: string, reason?: string, card = docFor(locate(scene.net, key)?.u.docs, scene.info?.header?.cwd, path, reason)) => card && card.cap !== "" && (() => openDoc(who().name, card)); // no `cap`: an operated computer keeps its documents (src/server/operatesanitize.ts)
 		chat = mountChat(view.querySelector(".chat-root")!, data(key), { who, link, docFor: opener, page: true, away: () => !can(locate(scene.net, key)?.base, "input"), net: () => scene.net });
 		const raw = answerPost(key, () => data(key).post), headRoute = scene.route.view === "session" && scene.route.ws === HEAD_KEY;
 		// The head page's target (docs/specs/2026-11-24-zen-f.md §6): a button before `+` with its list; the target holds for the page, and a direct send stays here with a quiet note linking that tower's comms.
