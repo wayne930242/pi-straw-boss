@@ -865,7 +865,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 			const sessions=await client.listSessions(), monitors=new Set(guiHost?.dialogs().hub.monitors().map(m=>m.pane));
 			return sampleReports(link.holder.deviceId,device,reportFacts,sessions,f=>waitsHub?.delegateHears(f.session,f.openedFor)===true,tellVia(()=>client,serverId(slot),'capacity_notice'),monitors);
 		},
-		work: (team, device) => machines?.list(team, device),
+		work: (team, device, pass) => machines?.list(team, device, pass),
 		status: async (team, device, units, mains,reports, work) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendUnitStatus(team, device, units, mains,reports, work); },
 		notice: async (team, device, n) => { if (!link?.holder) throw new Error("The link holder is not running"); await link.holder.sendDialog(team, device, "notice", n); },
 		now, log: ({ event, ...rest }) => log.line(String(event), Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, typeof v === "number" || typeof v === "boolean" ? v : phrase(v, 200)]))),

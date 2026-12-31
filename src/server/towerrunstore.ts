@@ -114,11 +114,11 @@ export function writeRun(slot: Slot, run: RunRecord): void {
 /** The events a run settled: what its calls settled and what its accepted `tower_done` covers, of the ones it took. */
 export const settledOf = (rec: Pick<RunRecord, "events" | "acted" | "covered">): Set<string> => new Set([...(rec.acted ?? []), ...(rec.covered ?? [])].filter((id) => rec.events.includes(id)));
 /**
- * What an ally run's end says of its messages (work/piece.ts): done only when it ended by itself and had settled every one it was given or took; an earlier build's record holds no acks, so its `done` stands. A message it left goes to the next run
- * or is dropped, and nobody has done it. `settled` are the ones it did finish with.
+ * What an ally run's end says of its messages (work/piece.ts): done only when it had settled every one it was given or took, however it ended, since its end hands on none of these (runend.ts `allyEnd`); an earlier build's record holds no acks, so its
+ * `done` stands. A message it left goes to the next run or is dropped, and nobody has done it. `settled` are the ones it did finish with; the record does not tell an answer from a word that the work is under way.
  */
 export function runFate(rec: Pick<RunRecord, "outcome" | "events" | "admitted" | "acted" | "covered">): { how: "done" | "lost"; settled: Set<string> } {
-	const own = rec.outcome === "done" || rec.outcome === "quit", settled = own ? settledOf(rec) : new Set<string>(), all = [...(rec.admitted ?? []), ...rec.events];
+	const settled = settledOf(rec), all = [...(rec.admitted ?? []), ...rec.events];
 	return { how: (rec.outcome === "done" && legacyRecord(rec)) || (all.length > 0 && all.every((id) => settled.has(id))) ? "done" : "lost", settled };
 }
 /** A record of a build before the acks: it says nothing of what its run settled, so the car slip guard's restart rule of 0.117.3 still holds for it (runevents.ts `unforwardedSlip`). */

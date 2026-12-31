@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { bodyOf, fieldsOf } from "../headerfields.ts";
 import { readRuns } from "../jobs/ledger.ts";
@@ -12,12 +12,12 @@ const DEVICE = /^[a-z2-7]{26}$/;
 /** The device a `link:<device>` names, the prefix possibly doubled. */
 export const linkDevice = (id: string | undefined) => (id?.startsWith("link:") ? id.replace(/^(link:)+/, "") : undefined);
 
-/** Who a pool item comes from: the device that sent it, else the session that posted it here, else the ticket it is bound to. */
-export function itemOrigin(stateDir: string, it: Item): Origin {
+/** Who a pool item comes from: the device that sent it, else the session that posted it here, else the ticket it is bound to. `sender`: who a session here works for. */
+export function itemOrigin(it: Item, sender: (session: string) => Origin | undefined): Origin {
 	if (it.from) return { kind: it.from.give ? "give" : "item", device: it.from.device, team: it.from.team, ref: it.id };
 	const by = it.dispatch?.requester.id ?? it.posted.by, device = linkDevice(by);
 	if (device) return { kind: "message", device };
-	const from = senderOf(stateDir, by.replace(/^session:/, "")), ticket = ticketOf(it);
+	const from = sender(by.replace(/^session:/, "")), ticket = ticketOf(it);
 	return from ?? (ticket ? { kind: "ticket", ref: ticket } : { kind: "unknown" });
 }
 const ticketOf = (it: Item) => { const t = it.source?.id ?? it.task.metadata?.ticket; return typeof t === "string" && t ? t : undefined; };
@@ -28,7 +28,7 @@ export function takeItem(stateDir: string, it: Item, o: { by: string; now: numbe
 	const owner = { kind: o.by.startsWith("script:") ? ("script" as const) : ("session" as const), id: o.by };
 	const mine = pieceFor(stateDir, o.by), own = it.posted.by === o.by || it.posted.by === `session:${o.by}`;
 	// What a session or a script posts and takes itself is work it has already: its item says when that is finished, and is no second sender.
-	const origin = own ? (mine ? senderNow(mine) : { kind: "self" as const }) : itemOrigin(stateDir, it), ticket = ticketOf(it);
+	const origin = own ? (mine ? senderNow(mine) : { kind: "self" as const }) : itemOrigin(it, (id) => senderOf(stateDir, id)), ticket = ticketOf(it);
 	takeWork(stateDir, { owner, part: { origin, title: it.task.subject, item: it.id, ...(ticket ? { ticket } : {}) }, now: o.now, ...(o.opening !== undefined ? { opening: o.opening } : {}) });
 }
 
@@ -44,7 +44,7 @@ export function takeForward(stateDir: string, me: string, mail: { from: string; 
 	if (!recording(stateDir) || !/^sb-(tower|head)/.test(mail.from)) return;
 	const f = fieldsOf(mail.text), from = f?.["fwd-from"], told = f?.kind === "link_wait" ? toldWait(stateDir, mail.from, f) : undefined;
 	if (from && f?.kind === "tower_reply") passWork(stateDir, { from, to: me, now, join: true });
-	if (told?.work && told.kind !== "notice") takeWork(stateDir, { owner: { kind: "session", id: me }, part: { origin: told.work, title: told.what }, now });
+	if (told?.work && told.kind !== "notice") takeWork(stateDir, { owner: { kind: "session", id: me }, part: { origin: told.work, title: told.what, ...(told.key ? { wait: told.key } : {}) }, now });
 }
 /** What tells a main how its own question or wait stands: the boss's answer, the teammate's, or the server's word on it. */
 const ANSWERS = new Set(["link_reply", "link_wait_state", "wait_card", "wait_returned"]);
@@ -56,25 +56,42 @@ export function answerOrigin(stateDir: string, me: string, message: unknown): Or
 }
 const alike = (list: readonly Origin[]): Origin | undefined => (new Set(list.map((o) => JSON.stringify(o))).size === 1 ? list[0] : undefined);
 /** A link wait as its tower's ledger keeps it (server/linkwaits.ts), as far as it says whose work it is. */
-export interface Kept { n?: number; dir?: string; kind?: string; state?: string; short?: string; device?: string; team?: string; wait?: string; what?: string; since?: number; raiser?: { id?: string }; work?: Origin }
-function waitsIn(at: string): Kept[] {
-	try { const kept = JSON.parse(readFileSync(join(at, "linkwaits.json"), "utf8")) as { entries?: Kept[] }; return Array.isArray(kept.entries) ? kept.entries.filter((w) => typeof w === "object" && w !== null) : []; } catch { return []; }
+export interface KeptWait { /** Its ledger's folder and its number: what a part that came by it names it by. */ key: string; n?: number; dir?: string; kind?: string; state?: string; at?: number; short?: string; device?: string; team?: string; wait?: string; what?: string; since?: number; raiser?: { id?: string }; work?: Origin }
+/** The waits of each ledger read, by the file as it was. */
+const ledgers = new Map<string, { sign: string; waits: KeptWait[] | undefined }>();
+/** The waits in the ledger of `folder` (`tower/<workspace>`, `head`): none without one, undefined when it cannot be read. Read again only when the file changed. */
+function waitsIn(stateDir: string, folder: string): KeptWait[] | undefined {
+	const file = join(stateDir, folder, "linkwaits.json"), st = ((): ReturnType<typeof statSync> => { try { return statSync(file, { throwIfNoEntry: false }); } catch { return undefined; } })();
+	if (!st) return (ledgers.delete(file), []);
+	const sign = `${st.ino}:${st.mtimeMs}:${st.size}`, hit = ledgers.get(file);
+	if (hit?.sign === sign) return hit.waits;
+	let waits: KeptWait[] | undefined;
+	try {
+		const kept = JSON.parse(readFileSync(file, "utf8")) as { entries?: Omit<KeptWait, "key">[] };
+		waits = Array.isArray(kept?.entries) ? kept.entries.flatMap((w) => (typeof w === "object" && w !== null ? [{ ...w, key: `${folder}#${w.n}` }] : [])) : undefined;
+	} catch { /* said by `undefined` */ }
+	ledgers.set(file, { sign, waits });
+	return waits;
 }
 const towersIn = (stateDir: string): string[] => { try { return readdirSync(join(stateDir, "tower")); } catch { return []; } };
-/** Every link wait of this machine's towers and its head. */
-export const waitsHere = (stateDir: string): Kept[] => [...towersIn(stateDir).map((x) => join(stateDir, "tower", x)), join(stateDir, "head")].flatMap(waitsIn);
+/** Every link wait of this machine's towers and its head, and the ledgers that could not be read. */
+export function waitsHere(stateDir: string): { waits: KeptWait[]; unread: Set<string> } {
+	const unread = new Set<string>();
+	const waits = [...towersIn(stateDir).map((x) => `tower/${x}`), "head"].flatMap((folder) => waitsIn(stateDir, folder) ?? (unread.add(folder), []));
+	return { waits, unread };
+}
 /** The teammate a wait came from. */
-export const cameFrom = (w: Kept): Origin | undefined => (w.dir === "in" && DEVICE.test(w.device ?? "") && w.team ? { kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) } : undefined);
+export const cameFrom = (w: KeptWait): Origin | undefined => (w.dir === "in" && DEVICE.test(w.device ?? "") && w.team ? { kind: "message", device: w.device!, team: w.team, ...(w.wait ? { ref: w.wait } : {}) } : undefined);
 /**
  * The wait a `link_wait` tells of: the header names its number and the device's short id, and the ledger of the tower that wrote it the device, the team and the id the wait was sent under, or the work of the ally run that escalated it. A tower of
  * a second Herdr server (its id carries that server's slot) has its ledger elsewhere, so its waits stay `unknown`.
  */
-function toldWait(stateDir: string, tower: string, f: Record<string, string>): { origin: Origin; kind: string; what: string; work?: Origin } | undefined {
+function toldWait(stateDir: string, tower: string, f: Record<string, string>): { origin: Origin; kind: string; what: string; work?: Origin; key?: string } | undefined {
 	const n = Number(/^L(\d{1,6})$/.exec(f.wait ?? "")?.[1]), ws = /^sb-tower-(.+)$/.exec(tower)?.[1];
 	if (!n || !f.device) return undefined;
-	const all = (tower === "sb-head" ? [join(stateDir, "head")] : ws === undefined ? [] : towersIn(stateDir).filter((x) => x.toLowerCase() === ws).map((x) => join(stateDir, "tower", x))).flatMap(waitsIn).filter((w) => w.n === n && w.short === f.device && cameFrom(w));
+	const all = (tower === "sb-head" ? ["head"] : ws === undefined ? [] : towersIn(stateDir).filter((x) => x.toLowerCase() === ws).map((x) => `tower/${x}`)).flatMap((x) => waitsIn(stateDir, x) ?? []).filter((w) => w.n === n && w.short === f.device && cameFrom(w));
 	const origin = alike(all.map((w) => w.work ?? cameFrom(w)!)), first = all[0];
-	return origin && { origin, kind: first!.kind ?? "", what: first!.what ?? "", ...(first!.work ? { work: origin } : {}) };
+	return origin && { origin, kind: first!.kind ?? "", what: first!.what ?? "", ...(first!.work ? { work: origin } : {}), ...(all.length === 1 ? { key: first!.key } : {}) };
 }
 /** The teammate whose query an `evidence_request` asks a standing main to decide on: the ledger's run of the id its text names (server/evidenceapprove.ts). */
 function evidenceOrigin(stateDir: string, text: string): Origin | undefined {

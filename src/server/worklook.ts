@@ -16,7 +16,7 @@ import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { type EndFacts, type GoneFacts, held, type Helper, holder, type Part, type Piece, type PieceTeam, teamsOf, verdictOf } from "../work/piece.ts";
 import { changePiece, endPiece, handOnWork, hasGate, openPieces, pruneWork, readPiece, recording, setRecording, takeWork } from "../work/store.ts";
-import { linkDevice } from "../work/ways.ts";
+import { linkDevice, waitsHere } from "../work/ways.ts";
 import { jobOwner } from "./jobrun.ts";
 import { living } from "./living.ts";
 import { ownerOf } from "./operatescope.ts";
@@ -24,6 +24,7 @@ import { storeOwnerWorld } from "./operatewire.ts";
 import type { Slot } from "./record.ts";
 import { readRoutes } from "./allyroute.ts";
 import { readRun, runFate } from "./towerrunstore.ts";
+import { waitFate } from "./waitingwork.ts";
 import { type Git, runGit } from "./workeropen.ts";
 
 // The server's look at the pieces of work of an unattended machine, on the capacity watch's minute (docs/specs/2026-12-31-remote-machines.md, section 1): it records the sessions an older sb runs, follows a hand-over, settles what is
@@ -66,6 +67,22 @@ export function createWorkLook(d: WorkLookDeps) {
 			if (!it || it.state !== "claimed" || by === undefined || it.from?.finished) return false;
 			return p.owners.some((o) => o.id === by) || p.owners.some((o) => o.kind === "session" && lineageOf(dir, o.id).includes(by));
 		} catch { return true; } // a busy pool settles nothing
+	}
+	/**
+	 * When a part that its piece still holds was settled, and whether without having been done; undefined while it is not. The part of a wait ends with the wait, though its main goes on: also one that a turn took up from the wait's own words, which has the
+	 * wait's id. A wait that is gone without a word of its end was not done, as far as anybody can tell.
+	 */
+	function settledAt(p: Piece, x: Part, now: number, { waits, unread }: ReturnType<typeof waitsHere>): { done: number; lost?: true } | undefined {
+		if (x.item !== undefined || x.ticket !== undefined) {
+			if (open(p, x)) return undefined;
+			let it: ReturnType<typeof findItem>;
+			try { it = x.item === undefined ? undefined : findItem(dir, x.item); } catch { return undefined; }
+			return { done: now, ...(it && !it.item.from && it.item.state !== "done" ? { lost: true as const } : {}) };
+		}
+		const w = x.wait !== undefined ? waits.find((y) => y.key === x.wait) : x.origin.ref === undefined ? undefined : waits.find((y) => y.dir === "in" && y.wait === x.origin.ref);
+		if (!w) return x.wait === undefined || unread.has(x.wait.replace(/#\d+$/, "")) ? undefined : { done: now, lost: true };
+		const fate = waitFate(w, now);
+		return !fate || fate.is === "open" ? undefined : { done: fate.at, ...(fate.is === "lost" ? { lost: true as const } : {}) };
 	}
 	const worldOf = (r: Reading, now: number) => {
 		const refs = r.panes.flatMap((p): Ref[] => { const s = r.sessions.find((x) => x.herdrLocation?.paneId === p.pane_id), role = p.tokens?.sb_role; return s && p.workspace_id ? [{ key: s.id, base: p.workspace_id, name: "", role: role === "main" || role === "train" ? "main" : "member", pane: p.pane_id }] : []; });
@@ -118,7 +135,7 @@ export function createWorkLook(d: WorkLookDeps) {
 			const device = linkDevice(l.pane?.tokens?.sb_opened_by), route = device && world.opened(l.pane!.workspace_id ?? "").find((x) => x.to === s.id && x.device === device);
 			takeWork(dir, { owner: { kind: "session", id: s.id }, part: { origin: route ? { kind: "message", device: route.device, team: route.team } : { kind: "unknown" } }, now, fresh: true, main: l.main, ...(s.name ? { name: s.name } : {}), ...(l.pane?.cwd ? { cwd: l.pane.cwd } : {}) });
 		}
-		const deaths = new Map<string, Promise<DeadRow[]>>(), jobs = readRuns(dir);
+		const deaths = new Map<string, Promise<DeadRow[]>>(), jobs = readRuns(dir), waits = waitsHere(dir);
 		pieces = openPieces(dir);
 		for (const first of pieces) {
 			let p = first;
@@ -128,8 +145,8 @@ export function createWorkLook(d: WorkLookDeps) {
 				if (head !== at.id) { handOnWork(dir, at.id, head, now); p = readPiece(dir, p.id) ?? p; }
 			}
 			const owner = holder(p), session = owner.kind === "session" ? r.sessions.find((s) => s.id === owner.id) : undefined;
-			const settled = held(p).filter((x) => x.done === undefined && !open(p, x));
-			if (settled.length) p = changePiece(dir, p.id, (x) => ({ ...x, parts: x.parts.map((y) => (y.done === undefined && settled.some((z) => z.at === y.at && z.item === y.item && z.ticket === y.ticket) ? { ...y, done: now } : y)) })) ?? p;
+			const settled = p.parts.flatMap((x) => { const how = x.done === undefined ? settledAt(p, x, now, waits) : undefined; return how ? [{ x, how }] : []; });
+			if (settled.length) p = changePiece(dir, p.id, (now_) => ({ ...now_, parts: now_.parts.map((y) => { const it = y.done === undefined ? settled.find(({ x }) => x.at === y.at && x.item === y.item && x.ticket === y.ticket && x.wait === y.wait && x.origin.ref === y.origin.ref) : undefined; return it ? { ...y, ...it.how } : y; }) })) ?? p;
 			if (!p.team) { const team = teamOf(p, world); if (team) p = changePiece(dir, p.id, (x) => ({ ...x, team })) ?? p; }
 
 			if (owner.kind === "job") {

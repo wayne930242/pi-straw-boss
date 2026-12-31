@@ -147,7 +147,10 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
 		}
-		if (ally) { const { how, settled } = runFate(a.rec); endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), how, now(), `its run ended: ${outcome}`, settled); }
+		if (ally) {
+			const endWork = () => { const { how, settled } = runFate(a.rec); endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), how, now(), `its run ended: ${outcome}`, settled); }, late = a.settle;
+			if (late) a.settle = () => late().finally(endWork); else endWork(); // a call under way may still settle one of its messages
+		}
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
 		if (backoff) {
 			setBackoff(svc, scope, backoff);

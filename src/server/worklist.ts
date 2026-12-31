@@ -3,9 +3,12 @@ import { projectRoot } from "@weihung1017/work-store";
 import type { Policy } from "../link/policy.ts";
 import { fitThings, fitWork, ROW_NAMES, ROW_PARTS, ROW_SENDERS, type WireOrigin, type WireRow, type WireThing, type WorkList } from "../link/workwire.ts";
 import { type Origin, type Part, type Piece, holder, sentOf, teamOf, teamsOf } from "../work/piece.ts";
-import { readPieces } from "../work/store.ts";
+import { createPoolReader } from "../pool/reader.ts";
+import type { Item } from "../pool/rule.ts";
+import { handedBy, lastPieces, readPieces } from "../work/store.ts";
+import { waitsHere } from "../work/ways.ts";
 import { checkOperate, type MemberOf } from "./operatescope.ts";
-import { waitingWork } from "./waitingwork.ts";
+import { type Waiting, waitingWork } from "./waitingwork.ts";
 import type { Seen } from "./worklook.ts";
 
 // The list of its work an unattended machine gives one device on one team (docs/specs/2026-12-31-remote-machines.md, "The report"). Only a device the machine's own policy grants `operate: "box"` gets one, and each piece passes the operate
@@ -15,7 +18,22 @@ import type { Seen } from "./worklook.ts";
 const DAY = 24 * 3600_000, FRESH_MS = 2 * 60_000;
 export interface WorkListDeps { stateDir: string; now(): number; version: string; policy(): Policy; member: MemberOf; seen(id: string): Seen | undefined }
 
-export function createWorkList(d: WorkListDeps): (team: string, device: string) => WorkList | undefined {
+/** The pieces and what waits, as the disk had them at `at`. */
+interface Reading { at: number; pieces: Piece[]; waiting: Waiting[] }
+
+/** `pass`: any object; the lists asked for with the same one are made from one reading. */
+export function createWorkList(d: WorkListDeps): (team: string, device: string, pass?: object) => WorkList | undefined {
+	const pools = createPoolReader(d.stateDir); // it reads only the files that changed
+	let last: { pass: object; reading: Reading } | undefined;
+	function readingOf(pass: object | undefined): Reading {
+		if (pass && last?.pass === pass) return last.reading;
+		const at = d.now(), pieces = readPieces(d.stateDir), of = lastPieces(pieces);
+		let items: Item[] = [];
+		try { items = pools.projects().flatMap(({ key }) => pools.read(key).items); } catch { /* a pool that cannot be read says nothing */ }
+		const reading: Reading = { at, pieces, waiting: waitingWork({ waits: waitsHere(d.stateDir).waits, items, now: at, sender: (id) => handedBy(of(id)) }) };
+		last = pass && { pass, reading };
+		return reading;
+	}
 	const names = new Map<string, string>();
 	const projectOf = (cwd: string | undefined): string | undefined => {
 		if (!cwd) return undefined;
@@ -35,21 +53,23 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 		...(o.device === device && o.sent?.every((x) => x.device === device && x.ref !== undefined && things.get(x.ref)?.piece === piece) ? { several: true as const } : {}),
 	});
 	/**
-	 * What became of each thing `device` sent, by all the pieces of the last 24 hours: an open one before any that ended, and of several open ones the newest that is `shown`. A run may have settled one of its messages and not another. What it took of a
-	 * session here (`parent`) was that session's work: while that session goes on, and once the run has ended, that session's piece says how it goes. Work that waits here with nobody at it is open too.
+	 * What became of each thing `device` sent, by all the pieces and waits: open as long as any work for it is, else as the last of it ended, for 24 hours; of several open pieces the newest that is `shown`. A part that is settled is, though its main
+	 * goes on with other work. What a run took of a session here (`parent`) was that session's work: while that session goes on, and once the run has ended, that session's piece says how it goes. Of what the run passed on, the wait does.
 	 */
-	function thingsOf(pieces: readonly Piece[], device: string, now: number, shown: (p: Piece) => boolean): WireThing[] {
-		const out = new Map<string, WireThing>(), going = new Set(pieces.flatMap((p) => (p.end ? [] : [p.id])));
-		for (const p of pieces) if (!p.end || now - p.end.at <= DAY) for (const x of p.parts) for (const { device: from, ref } of sentOf(x.origin)) if (from === device && ref !== undefined) {
-			const run = holder(p).kind === "run", ran = run && p.end !== undefined, of = x.origin.parent;
-			if (run && of !== undefined && (ran || going.has(of))) continue;
-			const next: WireThing = { id: ref, is: ran && x.done !== undefined ? "done" : (p.end?.how ?? "open"), at: p.end?.at ?? x.at, ...(shown(p) ? { piece: p.id } : {}) }, was = out.get(ref);
-			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && next.at >= was.at)) out.set(ref, next);
+	function thingsOf({ pieces, waiting }: Reading, device: string, now: number, shown: (p: Piece) => boolean): WireThing[] {
+		const out = new Map<string, WireThing>(), going = new Set(pieces.flatMap((p) => (p.end ? [] : [p.id]))), refsOf = (o: Origin) => sentOf(o).flatMap((x) => (x.device === device && x.ref !== undefined ? [x.ref] : []));
+		const say = (next: WireThing) => {
+			const was = out.get(next.id);
+			if (next.is !== "open" && now - next.at > DAY) return;
+			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && next.at >= was.at)) out.set(next.id, next);
+		};
+		const passed = new Set(waiting.flatMap((x) => (x.passed ? refsOf(x.origin) : [])));
+		for (const p of pieces) for (const x of p.parts) for (const id of refsOf(x.origin)) {
+			const run = holder(p).kind === "run", of = x.origin.parent;
+			if (run && ((of !== undefined && (p.end || going.has(of))) || (p.end && passed.has(id)))) continue;
+			say({ id, ...(x.done !== undefined ? { is: x.lost ? "lost" : "done", at: x.done } : p.end ? { is: p.end.how, at: p.end.at } : { is: "open", at: x.at }), ...(shown(p) ? { piece: p.id } : {}) });
 		}
-		for (const { origin, at, known } of waitingWork(d.stateDir)) for (const { device: from, ref } of sentOf(origin)) if (from === device && ref !== undefined) {
-			const was = out.get(ref);
-			if (was ? was.is !== "open" : !known) out.set(ref, { id: ref, is: "open", at });
-		}
+		for (const { origin, is, at, known } of waiting) for (const id of refsOf(origin)) if (!known || out.has(id)) say({ id, is, at });
 		return [...out.values()];
 	}
 	/** A title that may speak of several teams' work goes in no one team's envelope: the piece then goes by its main's name. */
@@ -73,8 +93,8 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 			...(s?.stays ? { stays: s.stays } : {}),
 		};
 	}
-	return (team, device) => {
-		const policy = d.policy(), now = d.now();
+	return (team, device, pass) => {
+		const policy = d.policy();
 		if (policy.mode !== "unattended" || policy.operateRefused !== undefined || policy.operate.get(device) !== "box") return undefined;
 		const teams = [...policy.teams.keys()], scope = { teams, box: true }, may = (owner: Piece["team"]) => checkOperate({ policy, member: d.member, owner: () => owner }, { team, from: device, scope }, { unit: "piece" }).ok;
 		if (!may({ box: true })) return undefined; // no member of this team, not attended, or no longer at `dispatch`
@@ -82,7 +102,7 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 		const listed = (p: Piece) => ((its) => (its !== undefined && with_.includes(its) ? its : with_[0]))(teamOf(p));
 		// A piece that took work of several teams is shown only to a device that may see each of them; one whose owner nothing names yet, to none.
 		const open = (p: Piece) => { const owners = [...(p.team ? [p.team] : []), ...p.parts.flatMap((x) => teamsOf(x.origin)).map((t) => ({ team: t }))]; return (p.team !== undefined || teamOf(p) !== undefined) && owners.every(may); };
-		const pieces = readPieces(d.stateDir), told = fitThings(thingsOf(pieces, device, now, open)), named = new Map(told.things.map((t) => [t.id, t]));
+		const reading = readingOf(pass), { at: now, pieces } = reading, told = fitThings(thingsOf(reading, device, now, open)), named = new Map(told.things.map((t) => [t.id, t]));
 		const listOf = (t: string): WorkList => {
 			const mine = pieces.filter((p) => listed(p) === t).reverse(), shown = mine.filter(open), by = (p: Piece) => byOf(device, named, p.id);
 			const ended = shown.flatMap((p) => { const first = p.parts[0]!, project = projectOf(p.cwd); return p.end && now - p.end.at <= DAY ? [{ id: p.id, title: titleOf(p, first), by: by(p)(first.origin), ...(project ? { project } : {}), since: p.at, at: p.end.at, how: p.end.how }] : []; });

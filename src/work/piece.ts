@@ -19,8 +19,8 @@ export const teamsOf = (o: Origin): string[] => o.teams ?? (o.team === undefined
 export const teamOf = (p: Pick<Piece, "parts" | "team">): string | undefined => teamsOf(p.parts[0]!.origin)[0] ?? (p.team && "team" in p.team ? p.team.team : undefined);
 /** Every thing that a device sent and that this work serves. */
 export const sentOf = (o: Origin): Sent[] => o.sent ?? (o.device === undefined ? [] : [{ device: o.device, ...(o.ref === undefined ? {} : { ref: o.ref }) }]);
-/** `item`, `ticket`: the pool item and the ticket its session holds for it (an item bound to a ticket has both, so its pickup is no second part). `done`: when that was settled. */
-export interface Part { title?: string; origin: Origin; at: number; item?: string; ticket?: string; done?: number }
+/** `item`, `ticket`: the pool item and the ticket its session holds for it (an item bound to a ticket has both, so its pickup is no second part). `wait`: the link wait it came by (`KeptWait.key`). `done`: when any of these, or a message a run took, was settled; `lost`: without having been done. */
+export interface Part { title?: string; origin: Origin; at: number; item?: string; ticket?: string; wait?: string; done?: number; lost?: true }
 /** Who has done it: a session, an ally run (`run:<workspace>/<run>` as `id`), a job, or a script's claim. */
 export interface PieceOwner { kind: "session" | "run" | "job" | "script"; id: string; at: number; /** The process and its birth (procs/birth.ts), when the server's table names them. */ pid?: number; birth?: string }
 /** Whose the piece is, as the operate check reads it (server/operatescope.ts). Kept once it has been answered. */
@@ -61,7 +61,7 @@ const maybe = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || ok
 const listOk = (v: unknown, ok: (x: unknown) => boolean) => Array.isArray(v) && v.length > 0 && v.every((x) => ok(x));
 const originOk = (o: unknown): o is Origin => object(o) && (ORIGINS as readonly unknown[]).includes(o.kind) && [o.team, o.device, o.ref, o.parent].every((x) => maybe(x, text))
 	&& maybe(o.teams, (v) => listOk(v, text)) && maybe(o.sent, (v) => listOk(v, (x) => object(x) && text(x.device) && maybe(x.ref, text)));
-const partOk = (p: unknown): p is Part => object(p) && originOk(p.origin) && time(p.at) && maybe(p.title, text) && maybe(p.item, text) && maybe(p.ticket, text) && maybe(p.done, time);
+const partOk = (p: unknown): p is Part => object(p) && originOk(p.origin) && time(p.at) && maybe(p.title, text) && maybe(p.item, text) && maybe(p.ticket, text) && maybe(p.wait, text) && maybe(p.done, time);
 const ownerOk = (o: unknown): o is PieceOwner => object(o) && ["session", "run", "job", "script"].includes(o.kind as string) && text(o.id) && time(o.at);
 /** A file's piece, or nothing: one of a later version, or out of shape, is left alone. */
 export function pieceOf(raw: string, id: string): Piece | undefined {
@@ -120,7 +120,7 @@ export function caused(p: Piece, part: Part, began: number): Piece {
 export const merged = (p: Piece, mine: Piece): Piece =>
 	mine.parts.filter((x) => (x.origin.parent !== p.id || x.item !== undefined || x.ticket !== undefined) && !(bare(x) && !x.origin.sent && !teamsOf(x.origin).length && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
 
-/** The parts that name something its session holds: they say when its last item is finished. */
+/** The parts that name something its session holds: they say when its last item is finished. A wait is none: what else its main does goes on after the answer. */
 export const held = (p: Pick<Piece, "parts">) => p.parts.filter((x) => x.item !== undefined || x.ticket !== undefined);
 
 /** Ten quiet minutes end a piece whose session is there. */
