@@ -12,7 +12,7 @@ type PoolReading = { items: Item[]; link: Links; round?: PoolRound } | undefined
 import { freshPressure } from "./loadstate.ts";
 import { addSlept, asleepStep, awakeBetween, LATE_MS, readSlept, type Slept, SLEPT_MIN_MS, writeSlept } from "./awake.ts";
 import type { LoadSample } from "./loadsampler.ts";
-import { recovered, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
+import { recovered, recovering, recoveryEvents, recoveryMark, RED_SEEN } from "./caprecovery.ts";
 import { type BoxDeps, openBox } from "./boxnotice.ts";
 import { heldRoomText, heldText, holdEndedText, holdEndedThereText, HOLDER_CAP_HINT } from "../moments.ts";
 
@@ -53,7 +53,7 @@ export const UNDER_ESCALATE_MS = 30 * MIN;
 const UFIRST = "under-first:", UESCALATED = "under-escalated:";
 /** The stale reminder's marks in `_sent.json` (docs/specs/2026-11-28-stale-snooze.md): a snooze's first end and its told wake, by `snoozeId`; a main's last notice, its move then, the todos it could do then (`todosKey`), how many notices it had of just these, and when others were told of them, kept while it is live or for a day. */
 const WAKE = "wake:", NOTICE = "notice:", NOTICE_MOVED = "notice-moved:", NOTICE_TODOS = "notice-todos:", NOTICE_ALL = "notice-all:", NOTICE_N = "notice-n:";
-/** The most mains one look wakes: after a red, a long sleep or an upgrade many are due at once (AN-F005). */
+/** The most mains one look wakes, by a reminder or for the end of a red: after a red, a long sleep or an upgrade many are due at once (AN-F005). */
 const WAKES_A_LOOK = 3;
 /** One event: `subject` is the main's session (none for an ally device), `workspace` its workspace, `standing` this device's standing main other than the subject, when there is one. */
 /** `tag` is part of the flag's identity: a quota's resume time, so a new pause to another time is a new flag, told inside the 30 minutes. */
@@ -282,7 +282,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				...mine.ended.filter((e) => e.reason === "ended-there" && now - e.at < THROTTLE_MS).map((e): CapEvent => ((a) => ({ kind: "hold-ended", key: `${e.team}:${e.device}@${e.since}`, text: holdEndedThereText(a?.label ?? shortOf(e.device), a?.short ?? shortOf(e.device)), main: e.session, mainOnly: true }))(allies.find((x) => x.device === e.device))),
 			];
 			const next = new Set<string>();
-			// While a red lasts no main is woken for the first time: its end wakes those with ready work itself (caprecovery.ts), in the look that still holds the mark.
+			// While a red lasts no main is woken for the first time: its end wakes those with ready work itself (caprecovery.ts), from the look that still holds the mark until none is left to tell.
 			let wakes = 0;
 			const red = pressure === "red" || (pressure !== undefined && sent[RED_SEEN] !== undefined);
 			/** The notices a main had while the todos it could do now were just these. */
@@ -312,7 +312,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const n = toldOf(r), rested = n > 0 && sent[NOTICE_MOVED + s] === (r.basis ?? 0), gap = Math.min(IDLE_WAKE_MS * 2 ** n, every), heard = n > 0 && sent[NOTICE_ALL + s] !== undefined, all = e.main === undefined || (n > 0 && !wake && !heard);
 				next.add(mark);
 				if (!wake && ((last !== undefined && now - last < gap) || (rested && (r.line !== undefined || (e.main === undefined && heard))))) continue; // one that waits in a queue hears once per move
-				if (e.main !== undefined && (wakes >= WAKES_A_LOOK || (red && !n && !wake))) continue;
+				if (e.main !== undefined && (wakes >= WAKES_A_LOOK || (!n && !wake && (red || (pressure !== undefined && recovering(sent, s)))))) continue;
 				// The delegate hears once of these todos; what it never got, because the main moved first, is news again at the next wake.
 				if (e.main === undefined || (n > 0 && !wake)) own?.raise("stale", r, `${r.todosKey}${e.main === undefined ? `:${r.basis}` : ""}`, e.text, bySession.get(s)?.openedFor);
 				if (await send({ ...e, every: gap, ...(wake ? { tag: wake } : {}), ...(all ? {} : { mainOnly: true as const }) }, now)) (noted(r, all), e.main !== undefined && wakes++, wake && (sent[wake] = now));
@@ -368,7 +368,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				if (!next.has(`quota:${id}@`) && (rows.has(id) || allyMains.has(id) || now - seen >= 24 * 3600_000)) delete sent[k];
 			}
 			const recoveries = recoveryEvents(dev, bySession, Boolean(held), sent, woken);
-			for (const e of recoveries) if (await send(e, now)) recovered(sent, e.key);
+			for (const e of recoveries) if (wakes < WAKES_A_LOOK && (await send(e, now))) (recovered(sent, e.key), wakes++);
 			// Whatever woke a resting main in this look is the wake of its stretch.
 			for (const r of dev.mains) if (woken.has(r.session) && r.basis !== undefined && sent[NOTICE + r.session] !== now) noted(r);
 			active = next;

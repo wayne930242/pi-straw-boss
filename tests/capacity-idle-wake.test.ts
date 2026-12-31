@@ -145,6 +145,31 @@ test("a main that would be woken for the first time during a red is woken by its
 	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "recovered"]]);
 });
 
+test("the end of a red wakes at most three mains a look, the longest idle first; the others keep their mark, across a restart too", async t => {
+	const w = world(t), told = () => w.messages.splice(0).map(([s, text]) => [s, text.split(" ")[1]]), of = (...names: string[]) => names.map(n => [n, "recovered"]);
+	for (const [i, ago] of [30, 70, 5, 20, 60, 40, 80].entries()) w.main(`m${i}`, { entryUpdated: w.clock.now() - ago * MIN });
+	await w.tick("red"); await w.tick("green");
+	assert.deepEqual(told(), of("m6", "m1", "m4"));
+	w.restart(); await w.tick("green");
+	assert.deepEqual(told(), of("m5", "m0", "m3"), "no `stale` beside them, though each has rested for 15 minutes");
+	await w.tick("green");
+	assert.deepEqual(told(), of("m2"));
+	for (let i = 0; i < 5; i++) await w.tick("green");
+	assert.deepEqual(told(), [], "each once");
+});
+
+test("a reminder that falls due as a red ends is one of the three wakes of that look", async t => {
+	const w = world(t), told = () => w.messages.splice(0).map(([s, text]) => [s, text.split(" ")[1]]);
+	for (const name of ["a", "b"]) w.main(name, { entryUpdated: w.clock.now() - 14 * MIN });
+	for (let i = 0; i < 30; i++) await w.tick("amber");
+	assert.deepEqual(told(), [["a", "stale"], ["b", "stale"]]);
+	for (const [i, name] of ["c", "d", "e"].entries()) w.main(name, { entryUpdated: w.clock.now() - (9 - i) * MIN });
+	await w.tick("red"); await w.tick("green");
+	assert.deepEqual(told().filter(([s]) => s!.length === 1), [["a", "stale"], ["b", "stale"], ["c", "recovered"]]);
+	await w.tick("green");
+	assert.deepEqual(told(), [["d", "recovered"], ["e", "recovered"]]);
+});
+
 test("a stale reminder delivered to the main on the drop already wakes it", async t => {
 	const w = world(t);
 	w.main("one", { entryUpdated: w.clock.now() - 14 * MIN });
