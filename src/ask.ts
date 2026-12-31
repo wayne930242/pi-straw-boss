@@ -23,10 +23,11 @@ export interface Option { title: string; description?: string }
 /** `multiple`: it takes several choices; `freeform`: it takes the user's own words; `header`: the short tag ask_user_question gives a question. */
 export interface Ask { question: string; header?: string; context?: string; options: Option[]; multiple: boolean; freeform: boolean }
 /** What a waiting session waits on: `ask` for one question, `asks` for two to four (ask_user_question), else `why` there is nothing to show; `answer` when the page may answer it (never a secret: SB-F001). */
-export interface Pending { callId: string; tool: string; ask?: Ask; asks?: Ask[]; why?: string; answer?: Answerable; /** The todo the call names as the one it blocks (its `item` argument; docs/specs/2026-11-28-boss-asks.md). */ item?: number }
+export interface Pending { callId: string; tool: string; ask?: Ask; asks?: Ask[]; why?: string; answer?: Answerable; /** No sb bridge of this session has reached the server for a while (dialogs.ts `unlinked`), so nothing of it can be answered on a page. */ unlinked?: true; /** The todo the call names as the one it blocks (its `item` argument; docs/specs/2026-11-28-boss-asks.md). */ item?: number }
 export const SEVERAL = "It waits on more than one dialog.";
 /** What a wait on a secret says, and the one reading every page and `/boss answer` take it by: such a wait is never answerable (SB-F001). */
 export const SECRET = "It waits for a secret.";
+const QUESTIONS = new Set(["ask_user", "ask_user_question"]);
 interface Call { id: string; name: string; args: Json }
 /** An open tool call of the newest assistant message: what a dialog that names its `toolCallId` is bound to. */
 export interface OpenCall { id: string; name: string }
@@ -107,9 +108,11 @@ export const pendingOf = async (file: string) => (await pendingWith(file)).pendi
 async function pendingWith(file: string, guard?: EventReader): Promise<{ pending?: Pending; calls: OpenCall[] }> {
 	const s = await stat(file).catch(() => undefined), sig = s ? `${s.ino}:${s.size}:${s.mtimeMs}` : "", hit = CACHE.get(readerKey(file, guard));
 	if (hit?.sig === sig) return hit;
-	const found = s ? await openCalls(file, guard).catch(() => null) : [], calls = !found || found === "cut" ? [] : found, [c] = calls;
+	const found = s ? await openCalls(file, guard).catch(() => null) : [], calls = !found || found === "cut" ? [] : found;
+	// pi writes the results of one message's calls together, so a call beside a question may be done already: the one question among them is what the session waits on.
+	const asking = calls.some((x) => x.name === "secret_drop") ? [] : calls.filter((x) => QUESTIONS.has(x.name)), several = calls.length > 1 && asking.length !== 1, c = several ? calls[0] : (asking[0] ?? calls[0]);
 	const shape = c?.name === "ask_user" ? askOf(c.args) : c?.name === "ask_user_question" ? questionsOf(c.args) : { why: c?.name === "secret_drop" ? SECRET : "It waits on a dialog." };
-	const pending = found === "cut" ? { callId: `cut:${sig}`, tool: "dialog", why: "Its call is too long to read here." } : c && { callId: c.id, tool: c.name, ...(calls.length > 1 ? { why: SEVERAL } : shape), ...(Number.isSafeInteger(c.args?.item) && c.args.item > 0 ? { item: c.args.item as number } : {}) };
+	const pending = found === "cut" ? { callId: `cut:${sig}`, tool: "dialog", why: "Its call is too long to read here." } : c && { callId: c.id, tool: c.name, ...(several ? { why: SEVERAL } : shape), ...(Number.isSafeInteger(c.args?.item) && c.args.item > 0 ? { item: c.args.item as number } : {}) };
 	const entry = { sig, pending, calls: calls.map((x) => ({ id: x.id, name: x.name })), secret: !found || found === "cut" || calls.some((x) => x.name === "secret_drop"), linkRequest: !found || found === "cut" || calls.some((x) => x.name === "link_request") }; // a file it could not read through counts as a secret, and as a link_request
 	CACHE.set(readerKey(file, guard), entry);
 	if (CACHE.size > 64) CACHE.delete(CACHE.keys().next().value!);
@@ -121,7 +124,7 @@ export const waitsForSecret = async (file: string) => (await pendingOf(file), CA
 export const waitsForLinkRequest = async (file: string) => (await pendingOf(file), CACHE.get(file)?.linkRequest !== false);
 
 /** The dialogs bridges relay, by unit key, and how they join what the file says (dialogs.ts); `docsOf`, the documents they list. */
-export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(key: string, file: Pending | undefined, dialogs: Dialog[], readable: boolean, calls?: OpenCall[]): Pending; docsOf?(key: string): Pick<Unit, "docs" | "docsCut"> | undefined; queuedOf?(key: string): Queued[] | undefined; monitorsOf?(key: string): Monitor[] | undefined; backgroundOf?(key: string): Background | undefined; todoOf?(key: string): TodoSum | undefined; compactOf?(key: string): Compact | undefined; /** The session of a unit and what it said of why it rests. */ restOf?(key: string): { session: string; rest: RestWire } | undefined; /** A previous session of the same agent, even after its pane closed. */ replyOf?(session: string): ReplyWindow | undefined }
+export interface Relayed { dialogsOf(key: string): Dialog[] | undefined; merge(key: string, file: Pending | undefined, dialogs: Dialog[], readable: boolean, calls?: OpenCall[]): Pending; unlinked?(key: string): boolean; docsOf?(key: string): Pick<Unit, "docs" | "docsCut"> | undefined; queuedOf?(key: string): Queued[] | undefined; monitorsOf?(key: string): Monitor[] | undefined; backgroundOf?(key: string): Background | undefined; todoOf?(key: string): TodoSum | undefined; compactOf?(key: string): Compact | undefined; /** The session of a unit and what it said of why it rests. */ restOf?(key: string): { session: string; rest: RestWire } | undefined; /** A previous session of the same agent, even after its pane closed. */ replyOf?(session: string): ReplyWindow | undefined }
 
 /** Adds what each waiting unit waits on (and takes a subagent that still watches a running monitor out of the finished), and the documents each unit shows, to a snapshot. A unit with a relayed dialog waits even before Herdr reports its pane blocked. */
 export async function withPending(net: Net, fileOf: (key: string) => string | Ref | undefined, relayed?: Relayed, queue?: ReadonlyMap<string, Background>): Promise<Net> {
@@ -139,7 +142,7 @@ export async function withPending(net: Net, fileOf: (key: string) => string | Re
 			if (activity.reason === "watching") u.note = waits || background ? backgroundText(u.background!) : "watching a monitor";
 			if (activity.reason === "question") u.note = "waiting on a question";
 			const ref = u.mark === "waiting" ? fileOf(u.key) : undefined, file = typeof ref === "string" ? ref : ref?.file, guard = typeof ref === "object" ? ref.guard : undefined;
-			const join = (p?: Pending, calls?: OpenCall[]) => (dialogs?.length ? relayed!.merge(u.key, p, dialogs, Boolean(file), calls) : p);
+			const join = (p?: Pending, calls?: OpenCall[]) => (dialogs?.length ? relayed!.merge(u.key, p, dialogs, Boolean(file), calls) : p && u.control && relayed?.unlinked?.(u.key) ? { ...p, unlinked: true as const } : p);
 			if (file) jobs.push(pendingWith(file, guard).then(({ pending, calls }) => (u.pending = guard && guard.check()?.file !== file ? undefined : join(pending, calls))));
 			else if (dialogs?.length) u.pending = join();
 		}

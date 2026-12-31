@@ -112,6 +112,7 @@ export function checkAnswer(t: Answerable, json: Record<string, unknown>): { cho
 	return Buffer.byteLength(JSON.stringify(out)) > REPLY_BYTES.all ? "The answers are too long together." : { answers: out };
 }
 
+const UNLINKED_MS = 60_000;
 export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?: (note: AllowNote) => void) {
 	// `active`: a page listens (start/stop). `tracking`: the sb server keeps the hub's channel and gate tracking up whether or not a page listens, so the Allows of an ally run's gated calls (allows.ts)
 	// are noted after `/boss gui stop` and when no GUI could start (track()).
@@ -146,6 +147,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 		else gates.delete(from);
 	};
 	let shelves = new Map<string, Shelf>();
+	/** Since when no bridge is bound to a unit: a session whose sb did not load (12/30: a reload dropped it) has none for good, one that starts has none for a moment. */
+	let unreached = new Map<string, number>();
 	const owner = () => channel?.snapshot().owner?.sessionId === me;
 	const sync = () => {
 		local.sync();
@@ -328,9 +331,11 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 				if (ref && b.rest) rests.set(ref.key, { session: from, rest: b.rest });
 				if (ref && (b.dialogs.length || b.closed.length)) bound.set(ref.key, { from, b });
 			}
+			const at = Date.now(), silent = new Map([...refs.keys()].filter((key) => !reach.has(key)).map((key) => [key, unreached.get(key) ?? at]));
+			unreached = silent;
 			const cards = caps.bind(shelved, new Set([...bridges].flatMap(([from, b]) => (b.documents ?? []).map((d) => `${from}\n${b.bridgeId}\n${d.id}`))));
 			shelves = new Map([...cards].flatMap(([key, docs]): [string, Shelf][] => (docs.length || cut.has(key) ? [[key, { ...(docs.length ? { docs } : {}), ...(cut.has(key) ? { docsCut: true as const } : {}) }]] : [])));
-			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
+			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, unlinked: (key) => reach.size > 0 && at - (silent.get(key) ?? at) >= UNLINKED_MS, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
 		},
 		/** How a dialog that is no longer open here ended: `accepted` for the answer that won it, else `stale` with who closed it. */
 		ended(key, dialog, answerId) {

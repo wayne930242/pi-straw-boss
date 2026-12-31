@@ -18,7 +18,7 @@ const calls = async (f: string) => {
 const ARGS = { question: "Pick a color", context: "Which theme to ship.", options: [{ title: "red", description: "warm" }, { title: "green" }, { title: "blue" }], allowFreeform: true };
 // Session entries as pi writes them (one per line).
 const user = (text: string) => JSON.stringify({ type: "message", id: `u-${text}`, message: { role: "user", content: [{ type: "text", text }] } });
-const asked = (id: string, args: unknown = ARGS, name = "ask_user", more: { id: string; name: string }[] = []) => JSON.stringify({ type: "message", id: `a-${id}`, message: { role: "assistant", content: [{ type: "text", text: "Asking." }, { type: "toolCall", id, name, arguments: args }, ...more.map((m) => ({ type: "toolCall", id: m.id, name: m.name, arguments: {} }))] } });
+const asked = (id: string, args: unknown = ARGS, name = "ask_user", more: { id: string; name: string; arguments?: unknown }[] = []) => JSON.stringify({ type: "message", id: `a-${id}`, message: { role: "assistant", content: [{ type: "text", text: "Asking." }, { type: "toolCall", id, name, arguments: args }, ...more.map((m) => ({ type: "toolCall", id: m.id, name: m.name, arguments: m.arguments ?? {} }))] } });
 const result = (id: string, text: string) => JSON.stringify({ type: "message", id: `r-${id}`, message: { role: "toolResult", toolCallId: id, toolName: "ask_user", content: [{ type: "text", text }] } });
 let n = 0;
 /** A session file whose entries link to the one before them (type, id, parentId first, as pi writes them), unless an entry names its parent. */
@@ -129,6 +129,10 @@ test("an ask_user_question call shows its questions: one reads like an ask_user 
 	assert.deepEqual([many?.tool, many?.ask, many?.asks?.map((a) => a.question)], ["ask_user_question", undefined, [Q1.question, Q2.question]]);
 	assert.equal(await pendingOf(file(user("hi"), asked("q3", { questions: [Q1] }, "ask_user_question"), result("q3", "User answered"))), undefined);
 	assert.equal((await pendingOf(file(user("hi"), asked("q4", { questions: [Q1] }, "ask_user_question", [{ id: "q5", name: "ask_user_question" }]))))?.why, "It waits on more than one dialog.");
+	// A call beside the one question may be done already (pi writes the results of one message together): the question is what it waits on, whichever came first.
+	const beside = await pendingOf(file(user("hi"), asked("t1", {}, "team_work", [{ id: "q7", name: "ask_user_question", arguments: { questions: [Q1] } }])));
+	assert.deepEqual([beside?.callId, beside?.tool, beside?.ask?.question, beside?.why], ["q7", "ask_user_question", Q1.question, undefined]);
+	assert.equal((await pendingOf(file(user("hi"), asked("q8", { questions: [Q1] }, "ask_user_question", [{ id: "s1", name: "secret_drop" }]))))?.ask, undefined, "beside a secret nothing is shown");
 	assert.deepEqual((await pendingOf(file(user("hi"), asked("q6", { questions: [{ question: "" }] }, "ask_user_question"))))?.why, "Its question could not be read.");
 	// pi-ask-user's own tool stays readable: older session files hold it.
 	assert.equal((await pendingOf(file(user("hi"), asked("old", ARGS))))?.ask?.question, "Pick a color");

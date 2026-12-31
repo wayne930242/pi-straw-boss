@@ -25,6 +25,8 @@ export const offered = (a: Answerable) => (a.select?.choices ?? []).map((c, i) =
 export const replyOf = (picks: Set<number>, text: string, note: string): Reply => ({ ...(picks.size ? { choices: [...picks].sort((a, b) => a - b) } : {}), ...(text.trim() ? { text } : {}), ...(note.trim() ? { note } : {}) });
 export const bodyOf = (a: Answerable, pick: Pick, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, ...pick });
 export const cancelOf = (a: Answerable, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, cancel: true }); // its own id, never a pick
+/** The server's reasons (src/ask.ts, src/dialogs.ts) in the page's language; another one is shown as it came. */
+const WHY: Record<string, () => string> = { "It waits on more than one dialog.": m.ask_why_several, "It waits on a dialog.": m.waits_dialog, "Its question could not be read.": m.ask_why_unread, "It is too long to show here; answer it in the terminal.": m.ask_why_long, "Its call is too long to read here.": m.ask_why_long, "An answer is on its way; check the terminal.": m.ask_why_busy, "The question here differs from the one in the terminal; answer it there.": m.ask_why_differs };
 const REFUSED: Record<string, () => string> = { digest: m.refused_digest, "not-allowed": m.refused_not_allowed, malformed: m.refused_malformed };
 function words({ kind, reason, by, status, retry }: ReturnType<typeof resultOf>, cancelled: boolean): [tone: string, text: string, again?: true] {
 	if (kind === "accepted") return ["ok", cancelled ? m.cancelled() : m.answered()];
@@ -123,11 +125,11 @@ export function mountAsk(root: HTMLElement, post: AnswerPost, remote = location.
 		const x: Panel = { retain, copy: a?.select?.copy, key: keyOf(p), el: h("section", { class: "ask" }), note: statusLine(), controls: [], pick: () => undefined, done: false, sending: false };
 		if (a) (x.send = sendButton()).onclick = () => void (x.pick() && answer(x, bodyOf(a, x.pick()!, crypto.randomUUID())));
 		if (a && cancel) (x.cancel = h("button", { type: "button", class: "ask-cancel", tabindex: "0" }, m.cancel())).onclick = () => void answer(x, cancelOf(a, crypto.randomUUID())); // no pick needed: it ends the dialog the way Escape does in the terminal, the owner's own cancelled result
-		const term = h("p", { class: "ask-term" }, p.why && asks.length ? p.why : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
+		const why = p.why && (WHY[p.why]?.() ?? p.why), term = h("p", { class: "ask-term" }, p.unlinked ? m.ask_unlinked() : why && asks.length ? why : `${list ? m.answer_them() : m.answer_it()} ${list || !asks[0] ? "" : how(asks[0])}`.trim());
 		const show = terminal && !secret && h("button", { type: "button", class: "cmp-link" }, terminalLabel());
 		if (show) show.onclick = terminal.show;
 		const during = p.answer?.twin && p.tool && p.tool !== "dialog" ? [h("p", { class: "ask-why" }, m.opened_during({ tool: p.tool }))] : []; // a dialog bound to the one call in flight may be unrelated to it
-		x.el.append(...during, ...(a ? (a.select ? select(x, a, usable) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, secret ? (elsewhere ? m.secret_remote() : m.secret_terminal()) : (p.why ?? m.waits_dialog()))]), actions(secret ? h("p", { class: "ask-term" }, m.answer_it()) : term, show)]), x.note);
+		x.el.append(...during, ...(a ? (a.select ? select(x, a, usable) : questions(x, a)) : [...(asks.length ? asks.map((y) => block(y, list)) : [h("p", { class: "ask-why" }, secret ? (elsewhere ? m.secret_remote() : m.secret_terminal()) : (why ?? m.waits_dialog()))]), actions(secret ? h("p", { class: "ask-term" }, m.answer_it()) : term, show)]), x.note);
 		if (x.cancel) x.controls.push(x.cancel); // draw() enables it with the rest
 		return x;
 	}

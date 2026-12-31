@@ -173,6 +173,31 @@ test("a bridge's plan graph reaches the unit through the hub's rebuild, and an u
 	assert.equal((await read(x, path)).unit.todo, undefined, "a graph outside GRAPHS refuses the summary");
 });
 
+test("a waiting session no bridge has spoken for in a minute says so, while others are connected; it is told no more once its bridge is back", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+	const x = hub(), path = file([["c1", "bash"], ["c2", "ask_user_question"]]), other = file([]), from = [["S", "wA:p1"], ["O", "wA:p2"]];
+	const look = async () => {
+		const refs = new Map<string, Ref>([["S", { key: "S", base: "wA", name: "s", role: "main", file: path, pane: "wA:p1" }], ["O", { key: "O", base: "wA", name: "o", role: "main", file: other, pane: "wA:p2" }]]), out = net(), u = out.bases[0]!.tabs[0]!.units[0]!;
+		u.mark = "waiting"; // Herdr says the pane is blocked
+		await withPending(out, (key) => refs.get(key)?.file, x.h.relayed(from.map(([id, paneId]) => ({ id: id!, herdrLocation: { status: "current" as const, paneId: paneId! } })), refs));
+		return u.pending!;
+	};
+	await look();
+	t.mock.timers.tick(120_000);
+	assert.equal((await look()).unlinked, undefined, "no bridge at all speaks yet: the server itself has just started");
+	x.h.receive("O", x.list([], { bridgeId: "BO", pane: "wA:p2", file: other }));
+	const seen = await look();
+	assert.deepEqual([seen.callId, seen.unlinked], ["c2", true], "and the question beside the finished call is the one shown");
+	x.h.receive("S", x.list([], { file: path }));
+	assert.equal((await look()).unlinked, undefined);
+	x.h.receive("S", x.list([], { file: null })); // it lost its place: the minute starts anew
+	assert.equal((await look()).unlinked, undefined);
+	t.mock.timers.tick(59_999);
+	assert.equal((await look()).unlinked, undefined);
+	t.mock.timers.tick(1);
+	assert.equal((await look()).unlinked, true);
+});
+
 test("each rule that keeps a dialog in the terminal says why", async () => {
 	const x = hub(), robot = file([["c1", "robot_hand"]]), two = file([["c1", "robot_hand"], ["c2", "bash"]]), secret = file([["c1", "secret_drop"]]);
 	const why = async (dialogs: Dialog[], path: string | undefined = robot) => {
