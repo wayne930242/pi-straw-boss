@@ -23,7 +23,7 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // The need cards of the round (`Q<n>`, server/askstore.ts) are questions to the same person: a main is shown those it raised after its wait cards, in the sheet of `/boss auto ask` (autocollect.ts), whose keys and answer path they keep.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Show wait cards and need cards (Q) here, never ask_user_question. ids: W<n> or Q<n>, 1–4; omit for all in scope, W first (main, tower: own; head/command: all). No ids in the auto alert collector opens the sheet. Only the boss presses (Q: his phone too); first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your W or Q and where he said them; command needs verbatim input this turn for another main's.";
+export const WAIT_ASK_DESCRIPTION = "Show wait and need cards (Q) here, never ask_user_question. ids: W<n> or Q<n>, 1–4; omit for all in scope, W first (main, tower: own; head/command: all). No ids in the auto alert collector opens the sheet. Only the boss presses (Q: his phone too); first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your W or Q and where he said them; command needs verbatim input this turn for another main's.";
 export const waitAskParameters = () => Type.Object({
 	ids: Type.Optional(Type.Array(Type.String({ pattern: "^[WQ][0-9]+$" }), { minItems: 1, maxItems: 4 })),
 	quote: Type.Optional(Type.String()), where: Type.Optional(Type.String()),
