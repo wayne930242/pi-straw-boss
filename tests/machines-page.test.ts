@@ -109,7 +109,7 @@ test("the foot of the list holds in the narrowest list: a short name, no word br
 	has(w.part(".ade-machines").textContent, m.mx_short());
 	assert.match(w.part(".ade-machines").getAttribute("aria-label") ?? "", new RegExp(`^${m.mx_title()}`));
 	assert.match(css, /\.ade-set, \.ade-list > \.alert-row > button, \.ade-list > \.roster-btn\) \{ white-space: nowrap; \}/);
-	assert.match(css, /html\[lang="en"\]\[data-mode="ade"\] \.ade-list > \.alert-row \{ grid-area: 6 \/ 1 \/ auto \/ -1;/);
+	assert.match(css, /html\[data-mode="ade"\]\[lang="en"\] \.ade-list > \.alert-row \{ grid-area: 6 \/ 1 \/ auto \/ -1;/);
 });
 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {
