@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
+import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
 import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
 import { markHandedOver } from "../src/roles.ts";
+import { jobOwner } from "../src/server/jobrun.ts";
+import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { endWorkOf, KEEP_MS, takeWork } from "../src/work/store.ts";
+import { KEEP_MS, leaveWork, takeWork } from "../src/work/store.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
 
@@ -57,15 +60,36 @@ test("the piece ends when its last item is finished, though its session stays", 
 	assert.equal(end(A), "done");
 });
 
-test("closed on purpose, and left by /quit: it ends as done", async () => {
-	for (const id of [A, B]) { w.main(id); w.take(id); }
+test("closed on purpose, or left by /quit, /new, /resume or /fork: it ends as done", async () => {
+	const left = ["quit", "new", "resume", "fork"] as const, ids = left.map((_, i) => sid(10 + i));
+	for (const id of [A, ...ids]) { w.main(id); w.take(id); }
 	await w.look();
 	w.closed(A);
-	w.gone(B);
-	w.record(B, { ended: { reason: "quit", at: w.now() } });
+	for (const [i, id] of ids.entries()) { w.gone(id); w.record(id, { ended: { reason: left[i]!, at: w.now() } }); }
 	w.pass(2 * MIN);
 	await w.look();
-	assert.deepEqual([end(A), end(B)], ["done", "done"]);
+	assert.deepEqual([A, ...ids].map(end), ["done", "done", "done", "done", "done"]);
+});
+
+test("a session that is gone while its helper runs: the piece stands with the helper alone, and ends as done with it, a session without a role record too", async () => {
+	w.main(A);
+	w.take(A);
+	w.main(B, { role: "member" });
+	takeWork(w.stateDir, { owner: { kind: "session", id: B }, part: { origin: { kind: "hand" } }, now: w.now() });
+	const stop = [w.kid(A, "kid-1", "handoff-tests"), w.kid(B, "kid-2", "docs-check")];
+	await w.look();
+	w.closed(A);
+	leaveWork(w.stateDir, B); // what its own sb writes as it ends (workgate.ts)
+	w.gone(B);
+	await w.minutes(15);
+	assert.deepEqual([A, B].map((id) => [end(id), w.seen(w.piece(id)!.id)?.state, w.seen(w.piece(id)!.id)?.helpers]), [[undefined, "working", [{ name: "handoff-tests", state: "working" }]], [undefined, "working", [{ name: "docs-check", state: "working" }]]]);
+	w.back(A);
+	w.take(A, { kind: "self" }, "something new");
+	assert.equal(w.open().length, 3, "a session that comes back has left that piece");
+	for (const kid of stop) kid();
+	await w.minutes(1);
+	assert.deepEqual(w.open().map((p) => p.parts[0]!.title), ["something new"]);
+	assert.equal(end(B), "done");
 });
 
 test("a /quit that left only waiting todos keeps its piece, and ends it when the mark is dropped", async () => {
@@ -96,6 +120,21 @@ test("put away: open without the 10 minutes; handed over: the successor goes on 
 	assert.equal(w.piece(B)!.id, piece);
 	assert.deepEqual(w.piece(B)!.owners.map((o) => o.id), [A, B], "every session it ever had");
 	assert.equal(end(B), undefined);
+});
+
+test("a successor whose first tool call came before the hand-over was written has one piece: what it held goes into the one it was handed", async () => {
+	const [C, D] = [sid(3), sid(4)], item = { kind: "item", device: DESK, team: TEAM, ref: "p_1" } as const, other = { kind: "message", device: DESK, team: TEAM, ref: "m9" } as const;
+	for (const id of [A, B, C, D]) w.main(id, { status: "working" });
+	const pieces = [w.take(A, item, "Port the parser").id, w.take(C, item, "Port the lexer").id];
+	w.take(B); // the turn that read the hand-over
+	w.take(D, other, "Something else");
+	w.pass(1000);
+	markHandedOver(w.stateDir, w.fileOf(A), { at: w.now(), to: B });
+	markHandedOver(w.stateDir, w.fileOf(C), { at: w.now(), to: D });
+	assert.deepEqual(w.open().map((p) => p.id).sort(), [...pieces].sort());
+	assert.deepEqual([B, D].map((id) => [w.piece(id)!.id, w.piece(id)!.parts.map((p) => p.origin)]), [[pieces[0], [item]], [pieces[1], [item, other]]]);
+	await w.minutes(12);
+	assert.deepEqual([end(B), end(D), w.open().length], [undefined, undefined, 2]);
 });
 
 test("a crash or a kill: away, for as long as it can be revived, and the same piece when it comes back", async () => {
@@ -169,16 +208,22 @@ test("a reboot that brings nothing back: both are lost once the recovery is over
 	assert.equal(end(A), "lost");
 });
 
-test("an ally run and a job end with their own records", async () => {
-	const run = runOwner("w1", "0123456789abcdef"), pane = { pane: "w1:p9", device: DESK, team: TEAM };
-	takeWork(w.stateDir, { owner: { kind: "run", id: run }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m1" } }, now: w.now() });
-	takeWork(w.stateDir, { owner: { kind: "job", id: "script:job-01234567" }, part: { origin: { kind: "job", device: DESK, team: TEAM, ref: "j1" } }, now: w.now() });
-	w.s.allies = [pane];
-	await w.look();
-	assert.equal(end(run), undefined);
-	assert.equal(end("script:job-01234567"), "lost", "no record of the job is there");
-	endWorkOf(w.stateDir, run, "lost", w.now(), "its run ended: timeout");
-	assert.equal(end(run), "lost");
+test("an ally run and a job end with their own records, as the look reads them", async () => {
+	const job = (n: string): JobRecord => ({ v: 1, id: n.repeat(32), kind: "job", team: TEAM, from: DESK, fromLabel: "desk", request: { kind: "job", name: "unit", ref: "main", why: "gate", tier: "normal", by: "docs-main" }, sentAt: w.now(), at: w.now(), state: "running", startedAt: w.now() });
+	const run = (id: string, outcome?: Outcome) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: [], ...(outcome ? { endedAt: new Date(w.now()).toISOString(), outcome } : {}) });
+	const runs = { "0000000000000001": "done", "0000000000000002": "timeout", "0000000000000003": undefined } as const, jobs = [job("1"), job("2")], owner = (j: JobRecord) => `script:${jobOwner(j)}`;
+	const from = (kind: "message" | "job", ref: string) => ({ origin: { kind, device: DESK, team: TEAM, ref } });
+	for (const id of Object.keys(runs)) { run(id); takeWork(w.stateDir, { owner: { kind: "run", id: runOwner("w1", id) }, part: from("message", id), now: w.now() }); }
+	for (const j of jobs) { writeJob(w.stateDir, j); takeWork(w.stateDir, { owner: { kind: "job", id: owner(j) }, part: from("job", j.id), now: w.now() }); }
+	takeWork(w.stateDir, { owner: { kind: "job", id: "script:job-99999999" }, part: from("job", "9".repeat(32)), now: w.now() });
+	const ends = () => [...Object.keys(runs).map((id) => runOwner("w1", id)), ...jobs.map(owner), "script:job-99999999"].map(end);
+	await w.minutes(15);
+	assert.deepEqual(ends(), [undefined, undefined, undefined, undefined, undefined, "lost"], "they run; of the last job no record is there");
+	assert.deepEqual(w.seen(w.piece(owner(jobs[0]!))!.id)?.commands.map((c) => c.name), ["job unit"]);
+	for (const [id, outcome] of Object.entries(runs)) if (outcome) run(id, outcome);
+	writeJob(w.stateDir, { ...jobs[0]!, state: "done", endedAt: w.now() });
+	await w.minutes(1);
+	assert.deepEqual(ends(), ["done", "lost", undefined, "done", undefined, "lost"]);
 });
 
 test("the server's restart does not end a quiet piece at once, and an ended one is kept 7 days", async () => {

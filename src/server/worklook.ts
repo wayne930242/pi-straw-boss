@@ -46,6 +46,8 @@ const STAYS_MS = 60_000, STAYS_IDLE_MS = 5 * 60_000;
 
 export function createWorkLook(d: WorkLookDeps) {
 	const dir = d.slot.stateDir, git = d.git ?? runGit, home = d.home ?? homedir();
+	/** The sessions the last look found at work without a piece, though their sb opens its own. */
+	let without = new Set<string>();
 	/** The looks that saw a loss, the last time a piece was seen busy, and what the last look saw. */
 	const lost = new Map<string, { first: number; looks: number }>(), busy = new Map<string, number>(), seen = new Map<string, Seen>(), stays = new Map<string, { at: number; cwd: string; value: Stays | undefined }>();
 
@@ -102,13 +104,16 @@ export function createWorkLook(d: WorkLookDeps) {
 			return { pane, rows, mons, place: places[0], asking: inDialog({ state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}) }), working: mark === "working" || pane?.agent_status === "working", moved: file ? mtime(file) : undefined, open: caps.get(s.id)?.open ?? 0, main: pane?.tokens?.sb_role === "main" || pane?.tokens?.sb_role === "train" };
 		};
 
-		// A session that runs an older sb opens no piece itself; one whose own could not be written shows by its helpers.
+		// A session that runs an older sb opens no piece itself. One whose own could not be written shows by its helpers, or at a second look that finds it at work without one: at the first it may be about to open it.
+		const already = without;
+		without = new Set();
 		let pieces = openPieces(dir);
 		for (const s of r.sessions) {
-			const role = paneOf(s)?.tokens?.sb_role;
-			if ((role !== "main" && role !== "train" && role !== "member") || pieces.some((p) => p.owners.some((o) => o.id === s.id))) continue;
-			const l = liveOf(s), gate = hasGate(dir, s.id);
-			if (!(l.rows.length || (!gate && (l.working || l.asking || l.mons.length || l.open)))) continue;
+			const role = paneOf(s)?.tokens?.sb_role, gate = hasGate(dir, s.id);
+			if ((role === undefined ? !gate : role !== "main" && role !== "train" && role !== "member") || pieces.some((p) => p.owners.some((o) => o.id === s.id))) continue;
+			const l = liveOf(s);
+			if (gate && !l.rows.length && (l.working || l.open)) { without.add(s.id); if (!already.has(s.id)) continue; }
+			else if (!(l.rows.length || (!gate && (l.working || l.asking || l.mons.length || l.open)))) continue;
 			const device = linkDevice(l.pane?.tokens?.sb_opened_by), route = device && world.opened(l.pane!.workspace_id ?? "").find((x) => x.to === s.id && x.device === device);
 			takeWork(dir, { owner: { kind: "session", id: s.id }, part: { origin: route ? { kind: "message", device: route.device, team: route.team } : { kind: "unknown" } }, now, fresh: true, main: l.main, ...(s.name ? { name: s.name } : {}), ...(l.pane?.cwd ? { cwd: l.pane.cwd } : {}) });
 		}

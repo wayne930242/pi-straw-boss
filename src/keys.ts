@@ -33,6 +33,8 @@ export const COMBOS = /^(?:ctrl\+[a-y]|alt\+[a-z]|alt\+(?:enter|backspace)|(?:ct
 export const OPERATE_COMBOS = /^(?:ctrl\+[abefkuwyc]|alt\+[bdfy]|alt\+(?:enter|backspace)|(?:ctrl|alt)\+(?:left|right))$/;
 /** The keys Herdr cannot name, as the bytes a terminal sends for them. */
 export const SEQUENCES: Record<string, string> = { home: "\x1b[H", end: "\x1b[F", pageup: "\x1b[5~", pagedown: "\x1b[6~", delete: "\x1b[3~" };
+/** The keys that submit what the editor holds: Enter, and Alt+Enter, which queues it while pi works and acts as Enter else. */
+export const SUBMITS: ReadonlySet<string> = new Set(["enter", "alt+enter"]);
 export const RATE = 8, RATE_MS = 1000, DOUBLE_MS = 1000, PAIR_MS = 450, MAX_TYPED = 64, MAX_PASTE = 4000;
 /** C0 and C1 controls and DEL: what could end a line, start an escape sequence, or signal; typed text holds none, a paste only line breaks and tabs. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/, PASTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
@@ -135,7 +137,7 @@ export function createKeys({ overlay, fresh, secret, answerable, linkRequest = a
 		async keys(session: string, found: Found, pane: Pane, a: Asked): Promise<{ keys: string[]; double: boolean }> {
 			await guard(session, found, pane, a);
 			// Alt+Enter acts as Enter in pi while it is not streaming (it submits the draft, a `!` line included), so an operate session's is probed like Enter.
-			const probed = a.key === "enter" || (a.operate && a.key === "alt+enter");
+			const probed = a.key === "enter" || (a.operate && SUBMITS.has(a.key));
 			// An operate session's every key is first checked against pi's live bindings on the box: a user's keybindings.json may put the external editor, or any app action, on a key the pad sends (Tab and the arrows too).
 			const own = a.operate && !probed ? await probe(session, undefined, true) : undefined;
 			if (a.operate && !probed) {

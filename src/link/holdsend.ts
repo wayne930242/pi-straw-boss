@@ -70,22 +70,32 @@ export class HolderSend {
 		let kind: "tower" | "tower-reply" = req.inReplyTo !== undefined && peer.includes("tower-reply") && this.c.now() >= run.replyOffUntil ? "tower-reply" : "tower";
 		// What this Mac sends an unattended machine is on record before it leaves (server/sentrecord.ts), under the envelope's id, which the machine names as its sender. The state of a wait is no message of anyone's.
 		const record = this.c.o.remote && (this.c.o.attended?.() ?? true) && this.c.loadTeam(run.team).state.members.get(target.id)?.attended === false && (req.wait === undefined || req.wait.state === "open") ? this.c.o.remote : undefined;
-		const quiet = req.inReplyTo !== undefined || req.wait?.kind === "notice" || approval;
+		// A wait goes to a main that is there and not to an ally run, so no work begins by it at once; the machine names what a main then does about it by the wait's own id.
+		const quiet = req.inReplyTo !== undefined || req.wait?.kind === "notice" || withWait;
 		let first: string | undefined;
-		const submit = (as: "tower" | "tower-reply") => run.outbox.submit((seq) => {
-			const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);
-			if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
-			const envelope = buildEnvelope({
-				team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.c.now(), kind: as, to: [target.id],
-				plaintext: as === "tower-reply"
-					? encodePlaintext("tower-reply", { inReplyTo: req.inReplyTo!, text: req.text })
-					: encodePlaintext("tower", { fromWorkspace: allyLabel(workspace?.label), toWorkspace: req.workspace ?? "", replyExpected: req.reply, text, ...(withAsk ? { awaitsReply: req.awaitsReply! } : {}), ...(withWait ? { wait: wire! } : {}) }),
-			});
-			const id = envelope.header.id.toString("hex");
-			record?.sending({ id, ...(first ? { first } : {}), team: run.team, device: target.id, text: req.text, ...(req.tab ? { tab: req.tab } : {}), ...(quiet ? { quiet } : {}), at: this.c.now() });
-			first ??= id;
-			return envelope;
-		});
+		const submit = async (as: "tower" | "tower-reply") => {
+			let noted: string | undefined;
+			try {
+				return await run.outbox.submit((seq) => {
+					const { state } = this.c.loadTeam(run.team), key = state.keys.get(state.epoch);
+					if (!key) throw new Error(`This device holds no key for epoch ${state.epoch}`);
+					const envelope = buildEnvelope({
+						team: run.teamId, epoch: state.epoch, teamKey: key, head: state.head, from: this.device!.keys, seq, ts: this.c.now(), kind: as, to: [target.id],
+						plaintext: as === "tower-reply"
+							? encodePlaintext("tower-reply", { inReplyTo: req.inReplyTo!, text: req.text })
+							: encodePlaintext("tower", { fromWorkspace: allyLabel(workspace?.label), toWorkspace: req.workspace ?? "", replyExpected: req.reply, text, ...(withAsk ? { awaitsReply: req.awaitsReply! } : {}), ...(withWait ? { wait: wire! } : {}) }),
+					});
+					const id = envelope.header.id.toString("hex");
+					record?.sending({ id, ...(first ? { first } : {}), ...(withWait ? { wait: wire!.id } : {}), team: run.team, device: target.id, text: req.text, ...(req.tab ? { tab: req.tab } : {}), ...(quiet ? { quiet } : {}), at: this.c.now() });
+					noted = id;
+					first ??= id;
+					return envelope;
+				});
+			} catch (error) {
+				if (noted) record?.unsent(noted); // the envelope could not be kept, so nothing goes
+				throw error;
+			}
+		};
 		const post = async (as: "tower" | "tower-reply") => {
 			const queued = await submit(as), id = queued.id.toString("hex");
 			await new Promise<void>((resolve) => {

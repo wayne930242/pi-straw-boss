@@ -61,9 +61,9 @@ function fakeOperate(replies: { request?: (parts: string[]) => Reply } = {}) {
 }
 
 interface State { policy: Policy; roster: Record<string, { role: "admin" | "member" }>; gui: boolean; membersGone: boolean; /** The relay does not answer: a send never settles. */ stall: boolean }
-export function world(o: { budget?: number; transcripts?: BoxDeps["transcripts"]; observe?: BoxDeps["observe"] } = {}) {
+export function world(o: { budget?: number; transcripts?: BoxDeps["transcripts"]; observe?: BoxDeps["observe"]; typing?: BoxDeps["typing"]; request?: (parts: string[]) => Reply } = {}) {
 	const clock = fakeClock(1_800_000_000_000);
-	const fo = fakeOperate();
+	const fo = fakeOperate(o.request ? { request: o.request } : {});
 	const state: State = {
 		policy: {
 			mode: "unattended", teams: new Map([[A, tp("alpha")], [B, tp("beta")]]),
@@ -90,6 +90,7 @@ export function world(o: { budget?: number; transcripts?: BoxDeps["transcripts"]
 		...(o.budget !== undefined ? { budget: o.budget } : {}),
 		...(o.transcripts ? { transcripts: o.transcripts } : {}),
 		...(o.observe ? { observe: o.observe } : {}),
+		...(o.typing ? { typing: o.typing } : {}),
 	};
 	const box = createOperateBox(deps);
 	const ctls: Ctl[] = [], sent: { team: string; device: string; message: OperateMessage; at: number }[] = [];
