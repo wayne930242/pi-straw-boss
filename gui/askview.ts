@@ -7,6 +7,12 @@ import { m } from "./sentences.ts";
 
 export { type Group, wire } from "./askkeys.ts";
 
+/** The server's reasons (src/ask.ts, src/dialogs.ts) in the page's language; another one is shown as it came. */
+const BESIDE = "It has another call open in the same step, so its terminal may show something else."; // src/ask.ts, which reads files and stays out of the bundle
+const BUSY = "An answer is on its way; check the terminal.", THERE = "Answer it in the terminal.", SECRET = "It waits for a secret.";
+/** The reasons that name the terminal themselves. */
+export const NAMES = new Set([BUSY, THERE, SECRET]);
+export const WHY: Record<string, () => string> = { [BESIDE]: m.ask_why_beside, [THERE]: m.answer_it, "It asks several questions at once.": m.ask_why_questions, [SECRET]: m.secret_terminal, "It waits on more than one dialog.": m.ask_why_several, "It waits on a dialog.": m.waits_dialog, "Its question could not be read.": m.ask_why_unread, "It is too long to show here; answer it in the terminal.": m.ask_why_long, "Its call is too long to read here.": m.ask_why_long, [BUSY]: m.ask_why_busy, "The question here differs from the one in the terminal; answer it there.": m.ask_why_differs };
 /** A question longer than this many characters is marked `data-long`, so a view that sets questions as titles (Zen) can set it as text instead. */
 export const LONG_Q = 90;
 /** The question's own words. */

@@ -1,7 +1,7 @@
 import type { Ask, Pending } from "../src/ask.ts";
 import type { Answerable, Choice, Reply } from "../src/owners.ts";
 import { access, answered, controlsOf, type DialogState, keyOf, panelChange, resultOf } from "./ask/flow.ts";
-import { actions, choices, type Group, mark, option, question, say, sendButton, statusLine, wire } from "./askview.ts";
+import { actions, choices, type Group, mark, NAMES, option, question, say, sendButton, statusLine, wire, WHY } from "./askview.ts";
 import { untilElsewhere } from "./focusback.ts";
 import { h } from "./dom.ts";
 import { m } from "./sentences.ts";
@@ -25,10 +25,6 @@ export const offered = (a: Answerable) => (a.select?.choices ?? []).map((c, i) =
 export const replyOf = (picks: Set<number>, text: string, note: string): Reply => ({ ...(picks.size ? { choices: [...picks].sort((a, b) => a - b) } : {}), ...(text.trim() ? { text } : {}), ...(note.trim() ? { note } : {}) });
 export const bodyOf = (a: Answerable, pick: Pick, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, ...pick });
 export const cancelOf = (a: Answerable, answerId: string) => ({ dialog: a.dialog, digest: a.digest, answerId, cancel: true }); // its own id, never a pick
-/** The server's reasons (src/ask.ts, src/dialogs.ts) in the page's language; another one is shown as it came. */
-const BESIDE = "It has another call open in the same step, so its terminal may show something else."; // src/ask.ts, which reads files and stays out of the bundle
-const BUSY = "An answer is on its way; check the terminal.", THERE = "Answer it in the terminal.", SECRET = "It waits for a secret.", NAMES = new Set([BUSY, THERE, SECRET]); // these name the terminal themselves
-const WHY: Record<string, () => string> = { [BESIDE]: m.ask_why_beside, [THERE]: m.answer_it, "It asks several questions at once.": m.ask_why_questions, [SECRET]: m.secret_terminal, "It waits on more than one dialog.": m.ask_why_several, "It waits on a dialog.": m.waits_dialog, "Its question could not be read.": m.ask_why_unread, "It is too long to show here; answer it in the terminal.": m.ask_why_long, "Its call is too long to read here.": m.ask_why_long, [BUSY]: m.ask_why_busy, "The question here differs from the one in the terminal; answer it there.": m.ask_why_differs };
 const REFUSED: Record<string, () => string> = { digest: m.refused_digest, "not-allowed": m.refused_not_allowed, malformed: m.refused_malformed };
 function words({ kind, reason, by, status, retry }: ReturnType<typeof resultOf>, cancelled: boolean): [tone: string, text: string, again?: true] {
 	if (kind === "accepted") return ["ok", cancelled ? m.cancelled() : m.answered()];
