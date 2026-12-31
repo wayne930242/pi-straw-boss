@@ -29,6 +29,9 @@ html[data-mode="ade"] .nd-line:is([data-first], [aria-current]) > span { font-we
 	html[data-mode="ade"] .nd-line { height: 44px; font-size: 15px; }
 	html[data-mode="ade"] .nd-line > small { font-size: 13px; }
 	.nd-page .ru-read > .ru-group { margin-inline: 0; }
+	/* The button that goes on is whole: beside the others where it fits, else on a line of its own. */
+	.nd-page > .ru-foot { flex-wrap: wrap; }
+	.nd-page > .ru-foot > .ru-btn.ru-go { flex: 1 0 auto; }
 }
 }
 }

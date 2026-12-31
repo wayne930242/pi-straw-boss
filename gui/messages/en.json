@@ -2559,8 +2559,9 @@
 	"nd_changed": "This question has changed. Please read it again and choose.",
 	"nd_secret": "What you wrote looks like a password or key, so it was not sent. Take that part out and send again.",
 	"nd_refused": "This was not sent",
-	"nd_arrived": "It probably arrived",
-	"nd_arrived_more": "This question is no longer on the list.",
+	"nd_ended": "This question has ended",
+	"nd_ended_more": "It is not known whether this answer or another one ended it.",
+	"nd_unknown": "Not known whether it arrived: {n}.",
 	"nd_unsure": "It may not have arrived",
 	"nd_unsure_more": "You can send it again; it will not count twice."
 }

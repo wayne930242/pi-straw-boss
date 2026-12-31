@@ -329,8 +329,8 @@ test("an answer that never came claims nothing, stops what would go after it, an
 	const w = await world(t, { state: "lost" });
 	await w.mark(PROD, "pick:0");
 	await sendAll(w, 1);
-	assert.ok(!w.text(".ru-list > .ru-note").includes(m.nd_done({ n: 1 })));
-	assert.equal(w.row(PROD).querySelector(".ru-line")!.textContent, m.nd_arrived(), "the next read has the card no more: it did arrive, or someone else ended it");
+	assert.equal(w.text(".ru-list > .ru-note"), m.nd_unknown({ n: 1 }), "it says neither sent nor not sent");
+	assert.equal(w.row(PROD).querySelector(".ru-line")!.textContent, m.nd_ended(), "the next read has the card no more: it did arrive, or someone else ended it");
 	assert.ok(!w.buttons().includes(see(1)), "so there is nothing to send again");
 	const id = w.sent()[0]!.body!.answers[0]!.answerId;
 	assert.equal(draftOf(demoCards(START)[0]!).sent, id, "the page keeps the id, over a reload too");
@@ -343,6 +343,7 @@ for (const status of [500, 503]) test(`a ${status} is no refusal: it may have ar
 	w.it.reply = (c) => (c.body ? { status, body: {} } : undefined);
 	await sendAll(w, 1);
 	assert.match(w.row(PROD).textContent, new RegExp(m.nd_unsure()));
+	assert.equal(w.text(".ru-list > .ru-note"), m.nd_unknown({ n: 1 }));
 	w.it.reply = undefined;
 	await sendAll(w, 1);
 	const [a, b] = w.sent().map((c) => c.body!.answers[0]!.answerId);
@@ -355,6 +356,37 @@ for (const status of [500, 503]) test(`a ${status} is no refusal: it may have ar
 	w.it.reply = undefined;
 	await sendAll(w, 1);
 	assert.notEqual(w.sent()[2]!.body!.answers[0]!.answerId, w.sent()[3]!.body!.answers[0]!.answerId, "another answer has an id of its own");
+});
+test("ade-need-F003: when a request gets no reply those after it never go, and say so", async (t) => {
+	const w = await world(t), long = "x".repeat(8000), wanted = [PROD, BACKUP, BUTTON, TRIAL, PICTURES, "need-46", "need-47"];
+	for (const id of wanted) { await w.read(id); w.pick("pick:own"); w.type("text", long); }
+	w.it.reply = (c) => (c.body ? null : undefined);
+	await sendAll(w, wanted.length);
+	assert.equal(w.sent().length, 1, "the rest is not tried");
+	const went = w.sent()[0]!.body!.answers.map((a) => a.id), stayed = wanted.filter((id) => !went.includes(id));
+	assert.ok(went.length && stayed.length);
+	assert.equal(w.text(".ru-list > .ru-note"), `${m.nd_unknown({ n: went.length })} ${m.nd_left({ n: stayed.length })}`);
+	for (const id of went) assert.match(w.row(id).textContent, new RegExp(m.nd_unsure()));
+	for (const id of stayed) assert.match(w.row(id).textContent, new RegExp(m.nd_refused()));
+	for (const id of [went[0]!, stayed[0]!]) w.server.end(id, "terminal");
+	await w.later(10_000);
+	const line = (id: string) => w.row(id).querySelector(".ru-line")!.textContent;
+	assert.deepEqual([line(went[0]!), line(stayed[0]!)], [m.nd_ended(), m.nd_gone()], "one that never left the page did not end it");
+});
+test("ade-need-F004: he left while it was on its way: the next page tells what became of it, once", async (t) => {
+	const w = await world(t, { state: "refused", width: "phone" });
+	await w.mark(PROD, "pick:0");
+	await w.press(see(1));
+	at.now += 1100;
+	w.button(send(1)).click();
+	w.button(m.close()).click();
+	await tick();
+	assert.equal(w.all(".nd-page").length, 0);
+	await w.opened();
+	assert.match(w.row(PROD).textContent, new RegExp(m.nd_refused()));
+	await w.press(m.close());
+	await w.opened();
+	assert.doesNotMatch(w.row(PROD).textContent, new RegExp(m.nd_refused()));
 });
 test("a refusal of it all is told in words, with sb's reason small beneath, and the marks stay", async (t) => {
 	const w = await world(t, { state: "refused" });
@@ -566,6 +598,7 @@ test("its sheet wears the rules page's look: no colour and no side border of its
 	assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
 	assert.doesNotMatch(css, /border-(left|right|top|bottom)|url\(/);
 	assert.match(phone, /\.nd-line \{ height: 44px/);
+	assert.match(phone, /\.nd-page > \.ru-foot \{ flex-wrap: wrap; \}\s*\.nd-page > \.ru-foot > \.ru-btn\.ru-go \{ flex: 1 0 auto; \}/, "ade-need-F002: three buttons in English at 360 leave the last its whole words");
 	const rules = readFileSync(new URL("../gui/rules.css", import.meta.url), "utf8");
 	assert.match(rules, /\.ru-pick, \.ru-ex \{ min-height: 44px/);
 	assert.match(rules, /\.ru-page \.ru-btn \{ min-height: 44px/);

@@ -56,15 +56,17 @@ export function tooLong(d: Draft) {
 /** What he answers a card with, when it can go as it stands. */
 export const markOf = (card: NeedCardView): Reply | undefined => ((d) => (tooLong(d) ? undefined : replyOf(d)))(draftOf(card));
 
+/** These go now: from here on nobody knows whether they arrived until a reply says so. */
+export const going = (cards: readonly NeedCardView[], answers: readonly NeedAnswer[]) => { for (const a of answers) { const card = cards.find((c) => c.id === a.id); if (card) keep({ ...draftOf(card), sent: a.answerId }); } };
+
 /** The requests that carry these cards' answers, an asker's together where they fit: each hears one message a request. */
 export function requestsOf(cards: readonly NeedCardView[]): NeedAnswer[][] {
 	const askers = new Map<string, NeedAnswer[]>();
 	for (const card of cards) {
 		const reply = markOf(card), d = draftOf(card);
 		if (!reply) continue;
-		const sent = d.sent ?? newId(), who = `${card.ws ?? ""} ${card.asker}`;
-		keep({ ...d, sent });
-		askers.set(who, [...(askers.get(who) ?? []), { id: card.id, digest: card.digest, answerId: sent, replies: [reply] }]);
+		const who = `${card.ws ?? ""} ${card.asker}`;
+		askers.set(who, [...(askers.get(who) ?? []), { id: card.id, digest: card.digest, answerId: d.sent ?? newId(), replies: [reply] }]);
 	}
 	const out: NeedAnswer[][] = [];
 	for (const own of askers.values()) {

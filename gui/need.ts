@@ -5,7 +5,7 @@ import { drawState, iconSlot } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { choices, facts, riskParts, saidOf, TOUCHES, touchPart } from "./needcard.ts";
-import { change, draftOf, drop, leftOver, markOf, requestsOf, tooLong, wordsOf } from "./needkept.ts";
+import { change, draftOf, drop, going, leftOver, markOf, requestsOf, tooLong, wordsOf } from "./needkept.ts";
 import { type Answer, get, post } from "./post.ts";
 import { psheet } from "./psheet.ts";
 import { m } from "./sentences.ts";
@@ -26,13 +26,17 @@ const DEAF = 500, READ = 1000;
 /** What became of his answer to a card. `over`: nothing more can be said to it. */
 interface Told { text: string; more?: string; over?: boolean; /** He has to change it first. */ held?: boolean; done?: boolean }
 
+/** What became of answers whose replies came after he had left: the next page tells it. */
+const late = new Map<string, Told>();
+
 export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer }: PageDeps) {
 	const compact = matchMedia("(max-width: 839px)");
 	let view: NeedView | undefined, read: number | undefined, failed: "lost" | "refused" | undefined, closed = false, busy = false, asking = 0, listTop = 0, timer: ReturnType<typeof setTimeout> | undefined;
 	/** The rows, by project, in the order they took their places; `past`: cards that ended elsewhere and still hold words of his. */
 	let places: { key: string; label: string; ids: string[] }[] = [], past: string[] = [], open: string | undefined, review: string[] | undefined;
-	const seen = new Map<string, NeedCardView>(), told = new Map<string, Told>(), said = new Map<string, string>();
+	const seen = new Map<string, NeedCardView>(), told = new Map(late), said = new Map<string, string>();
 	let note: { text: string; more?: string; alert?: true } | undefined;
+	late.clear();
 
 	const head = h("header", null), list = hc("div", "ru-list"), pane = hc("div", "ru-read"), foot = hc("div", "ru-foot"), wideActs = hc("div", "ru-acts");
 	const title = () => ((view ? view.round : round) === "collecting" ? m.nd_first() : m.nd_title());
@@ -43,7 +47,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 	const placed = () => new Set([...places.flatMap((p) => p.ids), ...past]);
 	const held = () => ((has) => (view?.cards ?? []).filter((c) => !has.has(c.id)))(placed());
 	/** What is told of a card nobody can answer any more, or of an answer that did not go. */
-	const toldOf = (id: string): Told | undefined => ((t) => (t?.over || there(id) ? t : draftOf(rec(id)!).sent ? { text: m.nd_arrived(), more: m.nd_arrived_more(), over: true } : { text: m.nd_gone(), more: m.nd_gone_more(), over: true }))(told.get(id));
+	const toldOf = (id: string): Told | undefined => ((t) => (t?.over || there(id) ? t : draftOf(rec(id)!).sent ? { text: m.nd_ended(), more: m.nd_ended_more(), over: true } : { text: m.nd_gone(), more: m.nd_gone_more(), over: true }))(told.get(id));
 	const free = (id: string) => !toldOf(id)?.over, ids = () => places.flatMap((p) => p.ids);
 	/** The cards whose answer can go. */
 	const ready = () => ids().filter((id) => free(id) && !toldOf(id)?.held && markOf(rec(id)!));
@@ -103,12 +107,13 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 	async function send() {
 		if (busy || failed || !review) return;
 		const cards = review.map((id) => rec(id)!), names = new Set<string>();
-		let gone = 0;
+		let gone = 0, unsure = 0;
 		busy = true;
 		note = undefined;
 		for (const id of review) told.delete(id);
 		draw();
 		for (const answers of requestsOf(cards)) {
+			going(cards, answers);
 			const a = await ask("need/answer", { answers }).catch(() => undefined), mine = (t: Told) => answers.forEach((x: NeedAnswer) => told.set(x.id, t));
 			if (!a || a.status >= 500) { mine({ text: m.nd_unsure(), more: m.nd_unsure_more() }); break; }
 			if (!a.ok || !Array.isArray(a.body.results)) { mine({ text: m.nd_refused(), ...raw(a.body.reason) }); for (const x of answers) change(rec(x.id)!, {}); break; } // it did not arrive: no `sent` stays
@@ -117,11 +122,14 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 			for (const name of telling) names.add(name);
 			gone += results.filter((r) => r.outcome === "accepted").length;
 		}
-		if (closed) return;
-		const left = cards.length - gone;
+		// One that failed stopped those after it: they were not tried, though one of them may have gone the time before.
+		for (const c of cards) if (!told.has(c.id)) told.set(c.id, draftOf(c).sent ? { text: m.nd_unsure(), more: m.nd_unsure_more() } : { text: m.nd_refused() });
+		if (closed) return void told.forEach((t, id) => late.set(id, t));
+		for (const { id } of cards) if (!told.get(id)?.over && draftOf(rec(id)!).sent) unsure++;
+		const left = cards.length - gone - unsure;
 		[busy, review, turnedAt] = [false, undefined, now()];
 		if (compact.matches) open = undefined;
-		note = { text: [gone && m.nd_done({ n: gone }), names.size && m.nd_told({ names: [...names].join(m.nd_comma()) }), left && m.nd_left({ n: left })].filter(Boolean).join(" "), ...(left ? { alert: true as const } : {}) };
+		note = { text: [gone && m.nd_done({ n: gone }), names.size && m.nd_told({ names: [...names].join(m.nd_comma()) }), unsure && m.nd_unknown({ n: unsure }), left && m.nd_left({ n: left })].filter(Boolean).join(" "), ...(left || unsure ? { alert: true as const } : {}) };
 		draw("note");
 		void refresh();
 	}
