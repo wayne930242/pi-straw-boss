@@ -25,6 +25,8 @@ export interface Ask { question: string; header?: string; context?: string; opti
 /** What a waiting session waits on: `ask` for one question, `asks` for two to four (ask_user_question), else `why` there is nothing to show; `answer` when the page may answer it (never a secret: SB-F001). */
 export interface Pending { callId: string; tool: string; ask?: Ask; asks?: Ask[]; why?: string; answer?: Answerable; /** No sb bridge of this session has reached the server for a while (dialogs.ts `unlinked`), so nothing of it can be answered on a page. */ unlinked?: true; /** The todo the call names as the one it blocks (its `item` argument; docs/specs/2026-11-28-boss-asks.md). */ item?: number }
 export const SEVERAL = "It waits on more than one dialog.";
+/** Beside its one question: another call of the same message has no result either, so the question may be answered already or not open yet, and the terminal decides. */
+export const BESIDE = "It has another call open in the same step, so its terminal may show something else.";
 /** What a wait on a secret says, and the one reading every page and `/boss answer` take it by: such a wait is never answerable (SB-F001). */
 export const SECRET = "It waits for a secret.";
 const QUESTIONS = new Set(["ask_user", "ask_user_question"]);
@@ -112,7 +114,7 @@ async function pendingWith(file: string, guard?: EventReader): Promise<{ pending
 	// pi writes the results of one message's calls together, so a call beside a question may be done already: the one question among them is what the session waits on.
 	const asking = calls.some((x) => x.name === "secret_drop") ? [] : calls.filter((x) => QUESTIONS.has(x.name)), several = calls.length > 1 && asking.length !== 1, c = several ? calls[0] : (asking[0] ?? calls[0]);
 	const shape = c?.name === "ask_user" ? askOf(c.args) : c?.name === "ask_user_question" ? questionsOf(c.args) : { why: c?.name === "secret_drop" ? SECRET : "It waits on a dialog." };
-	const pending = found === "cut" ? { callId: `cut:${sig}`, tool: "dialog", why: "Its call is too long to read here." } : c && { callId: c.id, tool: c.name, ...(several ? { why: SEVERAL } : shape), ...(Number.isSafeInteger(c.args?.item) && c.args.item > 0 ? { item: c.args.item as number } : {}) };
+	const pending = found === "cut" ? { callId: `cut:${sig}`, tool: "dialog", why: "Its call is too long to read here." } : c && { callId: c.id, tool: c.name, ...(several ? { why: SEVERAL } : calls.length > 1 ? { why: BESIDE, ...shape } : shape), ...(Number.isSafeInteger(c.args?.item) && c.args.item > 0 ? { item: c.args.item as number } : {}) };
 	const entry = { sig, pending, calls: calls.map((x) => ({ id: x.id, name: x.name })), secret: !found || found === "cut" || calls.some((x) => x.name === "secret_drop"), linkRequest: !found || found === "cut" || calls.some((x) => x.name === "link_request") }; // a file it could not read through counts as a secret, and as a link_request
 	CACHE.set(readerKey(file, guard), entry);
 	if (CACHE.size > 64) CACHE.delete(CACHE.keys().next().value!);

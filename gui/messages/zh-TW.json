@@ -624,6 +624,8 @@
 	"answer_it": "請在終端機中回答。",
 	"show_terminal": "顯示終端機",
 	"ask_unlinked": "這位 agent 沒有接上 sb，只能在它的終端機裡回答。在終端機輸入 /reload 通常就會恢復。",
+	"ask_why_beside": "它同一步裡還有別的事沒結束，終端機上看到的可能不是這一題。",
+	"ask_why_questions": "它一次問了好幾題。",
 	"ask_why_several": "它同時在等不只一個對話框。",
 	"ask_why_unread": "讀不到它的題目。",
 	"ask_why_long": "內容太長，這裡放不下。",

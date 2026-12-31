@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { askOf, openCalls, pendingOf, questionsOf, waitsForSecret, withPending } from "../src/ask.ts";
+import { BESIDE, askOf, openCalls, pendingOf, questionsOf, waitsForSecret, withPending } from "../src/ask.ts";
 import type { Net, Unit } from "../src/net.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "psb-ask-test-"));
@@ -131,7 +131,7 @@ test("an ask_user_question call shows its questions: one reads like an ask_user 
 	assert.equal((await pendingOf(file(user("hi"), asked("q4", { questions: [Q1] }, "ask_user_question", [{ id: "q5", name: "ask_user_question" }]))))?.why, "It waits on more than one dialog.");
 	// A call beside the one question may be done already (pi writes the results of one message together): the question is what it waits on, whichever came first.
 	const beside = await pendingOf(file(user("hi"), asked("t1", {}, "team_work", [{ id: "q7", name: "ask_user_question", arguments: { questions: [Q1] } }])));
-	assert.deepEqual([beside?.callId, beside?.tool, beside?.ask?.question, beside?.why], ["q7", "ask_user_question", Q1.question, undefined]);
+	assert.deepEqual([beside?.callId, beside?.tool, beside?.ask?.question, beside?.why], ["q7", "ask_user_question", Q1.question, BESIDE]);
 	assert.equal((await pendingOf(file(user("hi"), asked("q8", { questions: [Q1] }, "ask_user_question", [{ id: "s1", name: "secret_drop" }]))))?.ask, undefined, "beside a secret nothing is shown");
 	assert.deepEqual((await pendingOf(file(user("hi"), asked("q6", { questions: [{ question: "" }] }, "ask_user_question"))))?.why, "Its question could not be read.");
 	// pi-ask-user's own tool stays readable: older session files hold it.

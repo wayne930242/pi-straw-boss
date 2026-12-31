@@ -232,20 +232,21 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	// `calls`: the file's open calls (several when its newest assistant message left more than one unanswered); without them, the file's one call.
 	const merge = (key: string, file: Pending | undefined, ds: Dialog[], readable: boolean, calls: OpenCall[] = file && file.why !== SEVERAL ? [{ id: file.callId, name: file.tool }] : []): Pending => {
 		const d = ds[0]!, adapter = OWNERS.find((o) => o.name === d.owner), base = file ?? { callId: d.toolCallId ?? d.id, tool: adapter?.tool ?? "dialog" }, at = bound.get(key)!;
-		const terminal = (why: string): Pending => ({ ...base, why });
+		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
+		// The file's question belongs to its own call: a dialog bound to another call, or naming none among several, never takes its words.
+		const { why: _, ask, asks, ...bare } = base, own = ds.length === 1 && call && call.id !== base.callId ? { callId: call.id, tool: call.name } : ds.length === 1 && !d.toolCallId && calls.length > 1 ? bare : { ...bare, ...(ask && { ask }), ...(asks && { asks }) };
+		const terminal = (why: string): Pending => ({ ...own, why });
 		// A secret_drop open anywhere, or a secret dialog, keeps everything in the terminal (SB-F001).
 		if (d.secret || file?.tool === "secret_drop" || calls.some((c) => c.name === "secret_drop")) return file?.tool === "secret_drop" ? file : terminal(SECRET);
 		if (ds.length !== 1) return terminal(SEVERAL);
 		if (d.big) return terminal("It is too long to show here; answer it in the terminal.");
 		// A dialog naming a tool call answers only for one of the open calls: of its owner's own tool, or of any tool when the owner is a gate (which must name one).
-		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
 		if (!adapter || !readable || (d.toolCallId ? !call || !(adapter.gate || call.name === adapter.tool) : adapter.gate)) return terminal(base.why ?? "Answer it in the terminal.");
 		if ((d.select ? selectDigest(d.select) : d.questions ? questionsDigest(d.questions) : undefined) !== d.digest) return terminal("The question here differs from the one in the terminal; answer it there.");
-		const answer: Answerable = { dialog: d.id, digest: d.digest, ...(d.command === true ? { command: true as const } : {}), ...(adapter.twin ? { twin: true as const } : {}), ...(adapter.cancellable && d.cancellable === true ? { cancel: true as const } : {}), ...(d.select ? { select: d.select } : { questions: d.questions }) }, { why: _, ...kept } = base;
-		const rest = call && call.id !== base.callId ? { callId: call.id, tool: call.name } : kept; // the file's question belongs to its first call, not to another one the dialog is bound to
+		const answer: Answerable = { dialog: d.id, digest: d.digest, ...(d.command === true ? { command: true as const } : {}), ...(adapter.twin ? { twin: true as const } : {}), ...(adapter.cancellable && d.cancellable === true ? { cancel: true as const } : {}), ...(d.select ? { select: d.select } : { questions: d.questions }) };
 		// While an answer is on its way the page shows it read-only, but the bridge still hears that answer resent (Check again: it replays) and any other (busy).
 		targets.set(key, { from: at.from, bridgeId: at.b.bridgeId, answer });
-		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...rest, answer };
+		return d.busy ? terminal("An answer is on its way; check the terminal.") : { ...own, answer };
 	};
 	const hub: LocalHub & {
 		loaded(key: string, id?: string): Promise<LoadedReply | undefined>;
@@ -332,10 +333,10 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 				if (ref && (b.dialogs.length || b.closed.length)) bound.set(ref.key, { from, b });
 			}
 			const at = Date.now(), silent = new Map([...refs.keys()].filter((key) => !reach.has(key)).map((key) => [key, unreached.get(key) ?? at]));
-			unreached = silent;
+			unreached = reach.size > 0 ? silent : new Map(); // no bridge at all (a start, a broker gone): each one's minute starts when the first is back
 			const cards = caps.bind(shelved, new Set([...bridges].flatMap(([from, b]) => (b.documents ?? []).map((d) => `${from}\n${b.bridgeId}\n${d.id}`))));
 			shelves = new Map([...cards].flatMap(([key, docs]): [string, Shelf][] => (docs.length || cut.has(key) ? [[key, { ...(docs.length ? { docs } : {}), ...(cut.has(key) ? { docsCut: true as const } : {}) }]] : [])));
-			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, unlinked: (key) => reach.size > 0 && at - (silent.get(key) ?? at) >= UNLINKED_MS, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
+			return { dialogsOf: (key) => bound.get(key)?.b.dialogs, merge, unlinked: (key) => at - (unreached.get(key) ?? at) >= UNLINKED_MS, docsOf: (key) => shelves.get(key), queuedOf: (key) => queues.get(key), monitorsOf: (key) => mons.get(key), backgroundOf: key => backgrounds.get(key), todoOf: (key) => todos.get(key), compactOf: (key) => compacts.get(key), restOf: (key) => rests.get(key), replyOf: (session) => replies.get(session) };
 		},
 		/** How a dialog that is no longer open here ended: `accepted` for the answer that won it, else `stale` with who closed it. */
 		ended(key, dialog, answerId) {

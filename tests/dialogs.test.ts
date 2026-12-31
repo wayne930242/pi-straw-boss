@@ -173,6 +173,15 @@ test("a bridge's plan graph reaches the unit through the hub's rebuild, and an u
 	assert.equal((await read(x, path)).unit.todo, undefined, "a graph outside GRAPHS refuses the summary");
 });
 
+test("a dialog on another call than the question's never takes the question's words, answerable or not", async () => {
+	const x = hub(), gate = dialog({ owner: "pi-code", toolCallId: "c1" }), path = file([["c1", "bash"], ["c2", "ask_user_question"]]);
+	const seen = async (d: Dialog) => { x.h.receive("S", x.list([d], { file: path })); const p = (await read(x, path)).unit.pending!; return [p.callId, p.tool, p.ask ?? p.asks, Boolean(p.answer)]; };
+	assert.deepEqual(await seen(gate), ["c1", "bash", undefined, true]);
+	assert.deepEqual(await seen({ ...gate, busy: true }), ["c1", "bash", undefined, false], "the panel that sent the answer stays");
+	assert.deepEqual(await seen({ ...gate, big: true, select: undefined }), ["c1", "bash", undefined, false]);
+	assert.deepEqual(await seen({ ...gate, digest: "0".repeat(64) }), ["c1", "bash", undefined, false]);
+});
+
 test("a waiting session no bridge has spoken for in a minute says so, while others are connected; it is told no more once its bridge is back", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
 	const x = hub(), path = file([["c1", "bash"], ["c2", "ask_user_question"]]), other = file([]), from = [["S", "wA:p1"], ["O", "wA:p2"]];
@@ -186,6 +195,8 @@ test("a waiting session no bridge has spoken for in a minute says so, while othe
 	t.mock.timers.tick(120_000);
 	assert.equal((await look()).unlinked, undefined, "no bridge at all speaks yet: the server itself has just started");
 	x.h.receive("O", x.list([], { bridgeId: "BO", pane: "wA:p2", file: other }));
+	assert.equal((await look()).unlinked, undefined, "the minute starts when the first bridge is back");
+	t.mock.timers.tick(60_000);
 	const seen = await look();
 	assert.deepEqual([seen.callId, seen.unlinked], ["c2", true], "and the question beside the finished call is the one shown");
 	x.h.receive("S", x.list([], { file: path }));

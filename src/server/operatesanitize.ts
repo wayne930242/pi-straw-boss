@@ -92,7 +92,7 @@ const select: P<unknown> = (v, rw) => {
 };
 const question = shape({ question: str(4000, true), multiple: bool, options: list(option, 50) }, { header: str(200) });
 const answerable = shape({ dialog: str(64), digest: hex(64) }, { select, questions: list(question, 8), twin: yes, cancel: yes });
-const pending = shape({ callId: str(200), tool: str(200) }, { ask, asks: list(ask, 4), why: str(600), answer: answerable });
+const pending = shape({ callId: str(200), tool: str(200) }, { ask, asks: list(ask, 4), why: str(600), answer: answerable, unlinked: yes });
 /** A shelf's cards keep their names; `cap` is what opens a document, and nothing crosses (decision 12). */
 const doc = shape<{ display: string; kind: "html" | "text" | "blocks"; reason: string; revision: number; onScreen: boolean; cap: string }>({ display: str(1024), kind: lit("html", "text", "blocks"), reason: str(2048, true), revision: int(1, 1e9), onScreen: bool });
 const shelf = { docs: (v: unknown, rw: Rewrite) => { const r = list(doc, 64)(v, rw); return r?.map((d) => ({ ...d, cap: "" })); }, docsCut: yes };

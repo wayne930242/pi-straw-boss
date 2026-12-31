@@ -688,6 +688,8 @@
 	"answer_it": "Answer it in the terminal.",
 	"show_terminal": "Show terminal",
 	"ask_unlinked": "This agent is not connected to sb, so it can only be answered in its terminal. A /reload there usually connects it again.",
+	"ask_why_beside": "It has another call open in the same step, so its terminal may show something else.",
+	"ask_why_questions": "It asks several questions at once.",
 	"ask_why_several": "It waits on more than one dialog.",
 	"ask_why_unread": "Its question could not be read.",
 	"ask_why_long": "It is too long to show here.",
