@@ -34,6 +34,9 @@ const turned = (open: boolean): Line["fold"] => (open ? "open" : "shut");
 /** One the server left open (plainclose.ts), with what runs there. */
 interface Stay { id: string; program?: string }
 const rankOf = (l: Line) => STATES[l.state!]?.rank;
+/** Those he seldom talks to stand after a project's other agents, in this order (the boss, 12/31: 「main agent 應該最上面，整合者、部署者、火車應該往下方」); 0 for everyone else. */
+const LOW = ["integrator", "releaser", "train"];
+const lowOf = (u: Pick<Row, "role" | "duty">) => LOW.indexOf(u.role === "train" ? "train" : (u.duty ?? "")) + 1;
 const lifted = (l: Line) => rankOf(l) !== undefined;
 
 /** The lines to draw. `flips`: the folds he turned from how they start (a project open, everything else shut). `query` looks through every fold and the group. `all`: the group shows every one. */
@@ -46,7 +49,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	const before = sections.flatMap((s) => s.agents).filter((a) => twice.has(agentOf(a.key)) && sessionOf(agentOf(a.key))?.key !== a.key);
 	const entries: Entry[] = [], lines: { ws: string; label: string; shut: boolean; tower?: Line; rows: Line[] }[] = [];
 	for (const s of sections) {
-		const agents = s.agents.filter((a) => !before.includes(a)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
+		const agents = s.agents.filter((a) => !before.includes(a)).sort((x, y) => lowOf(x) - lowOf(y)), plains = (net.plain ?? []).filter((p) => p.ws === s.id), shut = !words.length && flips.has(`p:${s.id}`);
 		/** The base's own tower, which `groupUnits` puts first. */
 		const boss = s.groups[0]!.id === "tower" ? s.agents[0] : undefined;
 		let tower: Line | undefined;
@@ -104,7 +107,7 @@ export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n <
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {
 	const all = unitsOf(net).filter((r) => !r.sub), own = all.filter((r) => r.base.id === ws), waits = waitsOf(net, at), from = own.length ? own : all;
-	const pick = (own.length ? undefined : all.find((r) => agentOf(r.unit.key) === kept)) ?? from.find((r) => waits.has(r.unit.key)) ?? from[0];
+	const pick = (own.length ? undefined : all.find((r) => agentOf(r.unit.key) === kept)) ?? from.find((r) => waits.has(r.unit.key)) ?? from.find((r) => !("role" in r.unit && lowOf(r.unit))) ?? from[0];
 	return pick && { view: "agent", agent: agentOf(pick.unit.key) };
 }
 
