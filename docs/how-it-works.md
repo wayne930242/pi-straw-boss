@@ -1558,8 +1558,8 @@ The sheet opens unlocked: the first key works, also for a restored draft or a re
 When the tool opens the sheet, or his own command takes over a second to open it, the review starts on **Back to edit**.
 After the counts have been visible for a second, ↓ moves to **Submit answers**.
 If his command opened the sheet within a second, the review starts on **Submit answers** instead.
-Pressing Enter there in the first second returns to the cards and sends nothing.
-A refresh keeps the cursor on the same question. When that one was answered, withdrawn or replaced, it stays under the cursor with nothing to choose until Tab or an arrow.
+An Enter in the first second of the review sends nothing and starts the second again; time in which the process stood still does not count.
+A refresh keeps the cursor on the same question. When that one was answered, withdrawn or replaced, it stays under the cursor with nothing to choose until Tab, ← or →.
 A bracketed paste marks and sends nothing. On the review, keys less than 30 ms apart send nothing either.
 The sheet closes after ten idle minutes but keeps marks and drafts, even across a reload in the same session.
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.

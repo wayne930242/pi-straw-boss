@@ -24,7 +24,7 @@ const worlds: World[] = [];
 afterEach(async () => { for (const world of worlds.splice(0)) await world.stopAll(); forget(); });
 async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(), id = "boss") {
 	if (!worlds.includes(world)) worlds.push(world);
-	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
+	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), due = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
 	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
 	const ask = async (r: Record<string, unknown>) => {
 		requests.push(r);
@@ -38,7 +38,7 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 		if (r.cmd === "tower-memory") return { ok: true, status: 200, body: {} };
 		return { ok: true };
 	};
-	const a = world.agent({ id, pane: "wA:p1", tab: "wA:t1", env: { LC_ALL: locale }, ui: true, deps: { ask, now: () => state.now, face: { every: (fn, ms) => (ticks.set(fn, ms), () => void ticks.delete(fn)) } } });
+	const a = world.agent({ id, pane: "wA:p1", tab: "wA:t1", env: { LC_ALL: locale }, ui: true, deps: { ask, now: () => state.now, face: { every: (fn, ms) => (ticks.set(fn, ms), due.set(fn, state.now + ms), () => void ticks.delete(fn)) } } });
 	a.terminalEditor();
 	let component: Component | undefined, protectedHere = false;
 	a.ui.custom = (factory: Parameters<ExtensionContext["ui"]["custom"]>[0]) => new Promise(resolve => {
@@ -47,9 +47,15 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 	});
 	await a.start(); await a.promote();
 	const draw = (width = 80) => { const lines = component!.render(width); assert.ok(lines.length <= 24 && lines.every(l => visibleWidth(l) <= width), lines.join("\n")); return lines.join("\n"); };
+	// As Node's intervals: one that is late, because a test moved the clock itself (the process stood still), runs once and does not catch up.
 	const pause = (ms = 1000) => {
-		state.now += ms;
-		for (const [fn, delay] of [...ticks]) if (delay <= 1000) fn();
+		const end = state.now + ms, soon = () => [...ticks].filter(([, delay]) => delay <= 1000).map(([fn, delay]) => ({ fn, delay, at: due.get(fn)! })).sort((a, b) => a.at - b.at)[0];
+		for (let next = soon(); next && next.at <= end; next = soon()) {
+			state.now = Math.max(state.now, next.at);
+			due.set(next.fn, state.now + Math.max(1, next.delay)); next.fn();
+			if (component) draw();
+		}
+		state.now = end;
 		if (component) draw();
 	};
 	const blocked = () => a.emitted.filter(([name]) => name === "herdr:blocked").map(([, payload]) => payload as { active: boolean; label?: string });
@@ -60,12 +66,12 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 			await Promise.race([until(() => !!component, "decision sheet"), done]);
 			assert.ok(component, `sheet not opened: ${a.notices.at(-1)?.text}`); assert.ok(protectedHere); draw(); return { done };
 		},
-		/** `send`: what the confirmation on screen names, once he has read it for a second. */
+		/** `send`: what the confirmation on screen names, once he has read it for over a second. */
 		key: (...keys: string[]) => {
 			const press = (key: string) => { component!.handleInput!(key); pause(50); };
 			for (const key of keys) {
 				if (key !== send) { press(key); continue; }
-				pause(1000);
+				pause(1100);
 				if (/❯ 1\. (?:返回修改|Back to edit)/.test(draw())) press(down);
 				press(enter);
 			}
@@ -151,7 +157,7 @@ test("only keys, no tool words: Esc keeps the selection across both doors; optio
 
 test("a stale detail or confirmation never marks the replacement; a new arrival during confirmation cannot ride along", async () => {
 	const t = await terminal(2), { done } = await t.open(); t.key(down); t.cards[0]!.digest = "new"; await t.tick();
-	assert.doesNotMatch(t.draw(), /■ Q1 /); t.key(down, "1", "1"); assert.match(t.draw(), /送出 2 張/); t.cards[0]!.digest = "newer"; await t.tick();
+	assert.doesNotMatch(t.draw(), /■ Q1 /); t.key("1", "1"); assert.match(t.draw(), /送出 2 張/); t.cards[0]!.digest = "newer"; await t.tick();
 	assert.doesNotMatch(t.draw(), /送出 2 張/); t.key(up, tab); t.cards.push(card(3)); await t.tick(); t.key(send); await done; assert.deepEqual(t.answers().map(a => a.id), ["id-2"]);
 });
 
@@ -265,12 +271,12 @@ test("↑ while the last check runs takes the Enter back; another ↓ does not",
 	}
 });
 
-test("an Enter within a second goes back to the list, which says so; it sends after that second", async () => {
-	for (const wait of [0, 900]) {
-		const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.pause(wait); assert.match(t.draw(), /❯ 1\. 送出答案/); t.key(enter); await settle();
-		assert.equal(t.sends().length, 0); assert.ok(t.component); assert.match(t.draw(), /■ Q1 /); assert.doesNotMatch(t.draw(), /檢查你的答案/);
-		assert.match(t.draw(), /太快，沒有送出/);
-		t.key(tab); assert.match(t.draw(), /檢查你的答案/); t.pause(1000); t.key(enter); await done; assert.equal(t.sends().length, 1);
+test("an Enter within a second sends nothing, says so and starts the second again; one after it sends", async () => {
+	for (const wait of [0, 800]) {
+		const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.pause(wait);
+		for (let i = 0; i < 3; i++) { assert.match(t.draw(), /❯ 1\. 送出答案/); t.key(enter); await settle(); t.pause(800); }
+		assert.equal(t.sends().length, 0); assert.ok(t.component); assert.match(t.draw(), /檢查你的答案/); assert.match(t.draw(), /太快，沒有送出/);
+		t.pause(300); t.key(enter); await done; assert.equal(t.sends().length, 1);
 		assert.deepEqual(t.answers().map(a => a.replies), [[{ choices: [1] }], [{ choices: [1] }]]);
 	}
 });
@@ -383,10 +389,10 @@ test("a refreshed list keeps the cursor on the same question, whatever was added
 });
 
 test("a question closed under the cursor stays there with nothing to choose; no other card takes its place until he moves", async () => {
-	for (const [key, next] of [[tab, /要改第2頁嗎/], [down, /要改第2頁嗎/], [up, /檢查你的答案/]] as const) {
+	for (const [key, next] of [[tab, /要改第2頁嗎/], ["\x1b[C", /要改第2頁嗎/], [prev, /檢查你的答案/]] as const) {
 		const t = await terminal(3), { done } = await t.open(); t.cards.shift(); await t.tick(); await t.tick();
 		assert.match(t.draw(), /要改第1頁嗎/); assert.match(t.draw(), /Q1: 已變更或關閉，未勾選/); assert.match(t.draw(), /Tab 看下一張/); assert.doesNotMatch(t.draw(), /❯/);
-		t.key("1", enter, "n", "2", enter); assert.match(t.draw(), /要改第1頁嗎/); assert.doesNotMatch(t.draw(), /■/);
+		t.key("1", down, enter, "n", up, "2", enter); assert.match(t.draw(), /要改第1頁嗎/); assert.doesNotMatch(t.draw(), /■/);
 		t.key(key); assert.match(t.draw(), next); assert.doesNotMatch(t.draw(), /Q1 /); t.key(esc); await done;
 	}
 });
@@ -396,6 +402,42 @@ test("a question revised under the cursor stays selected, and a key pressed befo
 	for (const f of [...t.ticks.keys()]) f(); await settle();
 	t.component!.handleInput!(enter); t.pause(50); assert.match(t.draw(), /要改第2頁嗎/); assert.doesNotMatch(t.draw(), /■/);
 	t.key(enter); assert.match(t.draw(), /■ Q2 /); t.key(esc); await done;
+});
+
+test("a revised question keeps the cursor on the option he was on, or on none when that option is gone", async () => {
+	const t = await terminal(2), { done } = await t.open(); t.key(down); assert.match(t.draw(), /❯ 2\. 原樣/);
+	t.cards[0]!.digest = "new"; t.cards[0]!.need!.recommend = 0; await t.tick(); assert.match(t.draw(), /❯ 1\. 原樣（建議）/);
+	t.cards[0]!.digest = "newer"; t.cards[0]!.questions![0]!.options[0] = "照舊"; await t.tick(); assert.doesNotMatch(t.draw(), /❯/);
+	t.key(enter, "n"); assert.doesNotMatch(t.draw(), /■|備註：/); t.key(down); assert.match(t.draw(), /❯ 1\. 照舊/); t.key(enter); assert.match(t.draw(), /■ Q1 /);
+	t.key(esc); await done;
+});
+
+for (const tool of [true, undefined] as const) for (const [when, stall] of [[0, 1000], [40, 1000], [300, 5000]] as const) test(`an Enter pressed while the process stood still for ${stall} ms, ${when} ms into the confirmation, sends nothing (${tool ? "tool" : "he"} opened it)`, async () => {
+	const t = await terminal(2), { done } = await t.open(tool); t.key("1"); t.component!.handleInput!("1"); t.draw(); t.pause(when);
+	t.state.now += stall; t.pause(0); // timers first, then the keys that waited
+	if (tool) { t.component!.handleInput!(down); t.draw(); }
+	t.component!.handleInput!(enter); t.pause(50); await settle();
+	assert.equal(t.sends().length, 0); assert.ok(t.component); if (!/檢查你的答案/.test(t.draw())) t.key(tab);
+	t.key(send); await done; assert.equal(t.answers().length, 2);
+});
+
+test("a second Enter right after the first marks no card he left open", async () => {
+	const t = await terminal(3), { done } = await t.open(); t.key("1", tab, "1", tab, tab); assert.match(t.draw(), /檢查你的答案/);
+	t.pause(100); t.key(enter); t.pause(100); t.key(enter); await settle();
+	assert.equal(t.draw().match(/■/g)?.length, 2); assert.match(t.draw(), /檢查你的答案/); assert.equal(t.sends().length, 0); t.key(esc); await done;
+});
+
+test("lines pasted into an editor by a terminal that marks no paste all stay in it; Enter alone saves", async () => {
+	for (const [open, end] of [["3", "\r"], ["n", "\r"], ["3", "\r\n"], ["3", "\r\r"]] as const) {
+		const t = await terminal(3), { done } = await t.open(); t.key(open);
+		for (const ch of `第一行${end}no, 2 lines${end}1`) t.component!.handleInput!(ch);
+		t.pause(50); assert.doesNotMatch(t.draw(), /■/); assert.match(t.draw(), /要改第1頁嗎/);
+		t.key(enter); if (open === "n") t.key(enter); t.key(...Array(2).fill(tab), send); await done;
+		const words = `第一行${"\n".repeat(end === "\r\r" ? 2 : 1)}no, 2 lines${"\n".repeat(end === "\r\r" ? 2 : 1)}1`;
+		assert.deepEqual(t.answers()[0]!.replies, [open === "n" ? { choices: [1], note: words } : { text: words }]);
+	}
+	const t = await terminal(3), { done } = await t.open(); t.key("3"); for (const ch of "好\r") t.component!.handleInput!(ch);
+	t.component!.handleInput!(down); t.pause(50); assert.match(t.draw(), /■ Q1 [\s\S]*❯ 2\. 原樣/); t.key(esc); await done; // another key lets the Enter through first
 });
 
 test("a question that closed while he reviewed is not replaced by another when the confirmation goes away", async () => {
