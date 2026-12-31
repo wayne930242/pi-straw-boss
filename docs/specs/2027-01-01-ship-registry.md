@@ -77,7 +77,7 @@ An app is a repository. A repository with several apps has one lane, since one p
 |---|---|
 | `base` | the remote's default branch; with no remote, the main checkout's `main` or `master` |
 | `gate` | the first that exists: `npm test` (a `test` script in package.json), `cargo test`, `go test ./...`, `dotnet test`, `make test`. Else none: the read alone decides, and the version says 沒有測試 |
-| `merge` | sb pushes the base itself, or opens a merge request where a push is refused. Set it where only a bot may move the base |
+| `merge` | sb pushes the base itself. Set it where a push is refused or only a bot may move the base |
 | `targets` | none: an entry ends when it is merged |
 | `deploy` | something else deploys (CI on merge): sb only reads |
 | `read` | exit 0 of `deploy` counts, and the target says 未回讀 |
@@ -117,7 +117,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 
 | `ev` | Fields | Written when |
 |---|---|---|
-| `ready` | `entry, place, branch, head, base, title, tickets[], owner {session, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, ci?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
+| `ready` | `entry, place, branch, head, base, title, tickets[], owner {session, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
 | `gone` | `entry, why: withdrawn \| replaced, with?` | the owner withdrew it, or a newer head took its place |
 | `join` | `join, base, entries[], settings` | the lane starts; the settings are frozen in it |
@@ -168,7 +168,7 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 | `run` with `exit.json` | writes `end` and goes on |
 | `run`, process alive (pid and start time, or its owner marker) | keeps watching it |
 | `run`, neither | `end: lost`; a guard, gate or read-back runs again, twice at most, then the lane stops or the target is held; a deploy is first read back |
-| green round, no `merged` | reads the base: it holds the head and its tree fits, so writes `merged`; it holds it with another tree, see [A protected base](#one-join); else pushes |
+| green round, no `merged` | reads the base: it holds the head and its tree fits, so writes `merged`; it holds it with another tree, see [Another tree](#one-join); else pushes, or runs `merge` |
 | `join`, no `round` | throws the worktree away and joins again |
 | `answer: yes`, steps open | reads each target back and goes on with the first step not done |
 
@@ -230,7 +230,6 @@ The four fields only the agent can know:
 | title | the todo's subject | the newest commit's subject |
 | tickets | the todo, the branch name, the commits | none |
 | proofs | the todo's witnessed runs and verdicts on this head, a review of this head, still-green's records | shown as 未見; only a strict entry needs one |
-| CI | `gh` or `glab`, whichever fits `origin`, 3 seconds | left out |
 | files, lines, overlap | the diff against the merge base, generated files not counted | never missing |
 | tier, `alone` | the diff, below | never missing |
 | target, notes, whom to tell | the settings, and the entries a version carries | none |
@@ -316,7 +315,8 @@ A need in the same repository is met when that entry is merged. One in another r
 - **A release commit is no move.** Release files are a constant list: `CHANGELOG*`, and in the known package files and their lock files the lines with the package's own version. When the base moved by nothing else, sb merges that tip into the joined head, checks that the result differs from the tested tree in release files only, and pushes it. The round keeps its gate and its read.
 - **The base moved** in any other way: a new round on the new tip. After three in a row the lane stops and says who pushes there.
 - **`merge`** runs in place of the push, with `SHIP_COMMIT` and the pushed `SHIP_BRANCH`, within the gate's limit. sb looks at the base right before it, and reads it back after it as always. A gate that is the pipeline of a merge request opens that request itself, since the branch is there before the gate.
-- **A protected base:** when the push is refused for that, sb opens a merge request from `ship/<version>` with `gh` or `glab`, waits for its checks within the gate's limit, reads the base once more and merges only if it has not moved. If the base's tree still differs from the one that passed in more than release files, here or after `merge`, sb writes no `merged` and deploys nothing: the base's tip becomes a new round, with gate and read. Red there is a red base.
+- **A refused push** without `merge` stops the lane and tells the lead or the tower: `main refuses the push. Set merge in ship.json, then go.` While it is stopped for this, the guard lets a merge request into the base through, so that the setting can get there.
+- **Another tree:** if the base's tree after `merge` differs from the one that passed in more than release files, sb writes no `merged` and deploys nothing: the base's tip becomes a new round, with gate and read. Red there is a red base.
 - **No remote:** sb moves the local base forward. If a checkout has the base open, it does so there with `git merge --ff-only`, and waits while that checkout has changes.
 - **Worktrees** lie in `~/.herdr/worktrees/<name>-<8 hex>/`: `ship` for the lane and the tabs, `guard` for guard steps, `deploy-<target>` for commands of a target. The pruning of worktrees leaves them alone.
 - **The version's label** is the first tag that contains the commit, once there is one. Until then it is only `v41`.
@@ -421,7 +421,7 @@ A longer stop is `/boss ship hold <target> until <time>`.
 |---|---|
 | Reader | the lane stops, and the lead or the tower is told |
 | Joiner, conflict | the later entry comes back with the files that conflict |
-| Joiner, red | sb takes off the newest half and tries again until it is green; those taken off go back to waiting, and the last one alone comes back |
+| Joiner, red | the lane stops, and the lead or the tower is told, with the failing step and its log |
 | Deployer | the target is held |
 
 So a join never hangs: it ends, or the lane stops and somebody was told.
@@ -552,7 +552,7 @@ Until then `prompts/main.md` says that in a repository with `ship` that tool is 
 | | Lines | Prompt text |
 |---|---|---|
 | Today | 14,117 in 91 files | 21.8 KB: 12.0 KB for three roles, 9.9 KB in the others |
-| New | about 5,500 | at most 4 KB: joiner 1.5, deployer 1.2, main 0.3, reader's brief 0.8 |
+| New | about 5,200 | at most 4 KB: joiner 1.5, deployer 1.2, main 0.3, reader's brief 0.8 |
 
 About 23,700 lines of tests go with the old flow, and 429 lines of `docs/how-it-works.md`.
 
@@ -575,14 +575,14 @@ Removed by slice 10:
 
 New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, which fail before it, and brings its part of the guide in both languages.
 
-**1. From `ready` to merged.** About 1,600 lines. Off unless `/boss ship on` was used.
+**1. From `ready` to merged.** About 1,400 lines. Off unless `/boss ship on` was used.
 
 - Files: `src/ship/{events,fold,store,settings,derive,lane,run,git,ops,parts}.ts`, `src/shiptool.ts`, `roles/reviewer.md` (its `verdict`), `src/contracts/ship.ts` (states, words, `ShipView`), `src/server/{main,cli,worktreeprune}.ts`, `/boss ship`, `on` and `off` in `src/commands.ts`.
 - `on` refuses a project with `integration` until slice 8 is in.
 - An entry joins by itself, and only when its head contains the base and was reviewed: the one case without a read, so no tab is needed yet. One whose head lacks the base, or falls behind, comes back with `Merge main into it and have that reviewed.`
 - `back` tells the owner from here on: `todo:reopen` and a message to its live session, else to the lead or the tower.
 - **The hooks** of the later slices are fixed here, in `src/ship/parts.ts`. A part is `{ event?(e, state), tick?(state, now) }`; the lane also calls `parts.read(round)` and `parts.repair(round, why)`. The named parts are `tabs`, `red`, `targets`, `tell`, `plan` and `link`. Each slice adds its file and one line there, and touches neither the lane nor `main.ts`.
-- Tests first: `tests/ship-fold.test.ts` (each state; a cut at each line; a newer event stops); `tests/ship-ready.test.ts` (no arguments from a main whose todo is bound to a worker's branch; each refusal; twice; after `back`; a newer head keeps place, todo and needs; a commit during the review is not reviewed); `tests/ship-lane.test.ts` (real git with a bare remote: merged and read back; base moved; a protected base that moved in between; a release commit keeps gate and read, one with another line does not; `merge` by a bot; the umbrella's worktree is fresh; time in a line is not counted; server killed after each event, the push included; lost twice; no remote; a second Herdr's server runs nothing); `tests/ship-random.test.ts` (the invariants).
+- Tests first: `tests/ship-fold.test.ts` (each state; a cut at each line; a newer event stops); `tests/ship-ready.test.ts` (no arguments from a main whose todo is bound to a worker's branch; each refusal; twice; after `back`; a newer head keeps place, todo and needs; a commit during the review is not reviewed); `tests/ship-lane.test.ts` (real git with a bare remote: merged and read back; base moved; a refused push stops the lane and names `merge`; another tree after `merge` is not merged; a release commit keeps gate and read, one with another line does not; `merge` by a bot; the umbrella's worktree is fresh; time in a line is not counted; server killed after each event, the push included; lost twice; no remote; a second Herdr's server runs nothing); `tests/ship-random.test.ts` (the invariants).
 - Real run: one change of a small repository, from `ship` to merged, with a server restart during the gate.
 
 **2. The tabs.** About 450 lines. After 1.
@@ -590,10 +590,10 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 - Files: `src/ship/{tabs,brief}.ts`, `src/shiptool.ts` (the verbs of the tabs), `src/server/capops.ts` (they count in the device row).
 - Tests first: `tests/ship-tabs.test.ts` (opens without a workspace; model and second model; a trust question; one verdict, only from its own tab; dead, then once more, then the way without a model; closed at the end; three at most). Real run: one reader in Herdr and one in Core.
 
-**3. The bus.** About 500 lines. After 2.
+**3. The bus.** About 420 lines. After 2.
 
 - Files: `src/ship/{read,red}.ts`, `roles/joiner.md`.
-- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model the join ends).
+- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane).
 
 **4. Deploys.** About 750 lines. After 2.
 
@@ -632,6 +632,14 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 After 1, slices 2, 5 and 6 can be built side by side, each in its own worktree; after 2, slices 3 and 4. Slices 1, 3, 4, 7 and 8 decide what is merged and deployed, so each gets a fresh reviewer; 9 is also reviewed for hostile input.
 
 **Proof after the release:** one real project for a week, `/boss ship times` beside the first table here: hours from ready to live, gate runs, deploys.
+
+## Left out at first
+
+Not forgotten; built only when the first use asks for it.
+
+- sb opening and merging a merge request itself with `gh` or `glab`: `merge` does it.
+- Splitting a red join in halves when no joiner can start: the lane stops and somebody is told.
+- Looking up the CI status of a head in `ready`: it decides nothing.
 
 ## Risks
 
