@@ -521,7 +521,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 | Terminal | the state word at the todo, by the row event the ledger draws already (`straw-boss:car-rows:v1`); `/boss ship` prints the list |
 | Phone, 360 px | the list as one column: state, number and title on one line, time and reason under it; targets as rows of 44 px; reached from the project's row. No sideways scrolling |
 
-`Net.ship: ShipView[]` takes the place of `yards`. It stays on this computer, as `yards` does now.
+`Net.ship: { repos, plan? }` takes the place of `yards`: one `ShipView` per repository, and beside them the plan of the home. His own page and his paired devices get it; an operate session, a teammate, the link and a remote turn do not. His presses have routes of their own (`ShipPresses`). Each names what he saw; if that is no longer so, nothing is done and the answer is 409 with the present view. The same press sent twice counts once.
 
 ### Commands
 
