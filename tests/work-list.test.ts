@@ -732,6 +732,16 @@ test("an item left over from a thing that is done takes nothing back when it is 
 	assert.deepEqual(is(), { m1: "done", m2: "lost" });
 });
 
+test("an item that carried the whole request is lost when it is dropped, though its poster's piece ended quietly", () => {
+	const poster = w.main(sid(1), { status: "working" });
+	w.take(poster, { kind: "message", device: DESK, team: A, ref: "m1" });
+	const it = posted(poster);
+	endWorkOf(w.stateDir, poster, "done", w.now());
+	w.pass(1000);
+	updateItem(w.stateDir, itemKey(), it, undefined, (x) => ({ ...x, state: "dropped", last: { at: w.now(), outcome: "dropped" } }));
+	assert.deepEqual(is(), { m1: "lost" });
+});
+
 test("a standing item serves what its poster served in its first round only; the later ones keep the team", async () => {
 	const [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
 	w.todos(poster, 1);

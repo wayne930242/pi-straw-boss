@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
@@ -9,7 +9,7 @@ import { addRoute } from "../src/server/allyroute.ts";
 import { jobOwner } from "../src/server/jobrun.ts";
 import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { adoptWork, endPiece, endWorkOf, KEEP_MS, leaveWork, passWork, senderOf, takeWork } from "../src/work/store.ts";
+import { adoptWork, changePiece, endPiece, endWorkOf, KEEP_MS, lastPiece, leaveWork, passWork, senderOf, takeWork } from "../src/work/store.ts";
 import { waitsHere } from "../src/work/ways.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
@@ -311,6 +311,49 @@ test("a wait that the one who has it answers is settled there, whoever it had it
 	await w.minutes(1);
 	const done = (x: string) => w.piece(x)!.parts[0]!.done !== undefined;
 	assert.deepEqual([id, helper, heir].map(done), [true, true, false], "the one it was handed to while its giver still had it goes on");
+});
+
+test("an answered wait is settled in what a main took up again though it had other work too: its own ended piece, an adopted one, and one a helper still holds up; several waits end one by one", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [again, closed, heir, helped, next] = [A, B, ...["3", "4", "5"].map((n) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`)].map((id) => w.main(id)) as [string, string, string, string, string];
+	mkdirSync(dir, { recursive: true });
+	const at = w.now(), ledger = (...states: string[]) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 9, entries: states.map((state, i) => ({ n: i + 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: `m${i + 1}`, since: at, at: w.now(), state })) }));
+	ledger("taken", "taken");
+	const wait = (id: string, n: number) => takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: `m${n}` }, wait: `tower/wA#${n}` }, now: w.now() });
+	for (const id of [again, closed, helped]) (w.take(id, { kind: "ticket", ref: "HBR-1" }, "what it was opened for"), wait(id, 1), wait(id, 2));
+	w.pass(1000);
+	for (const id of [again, closed]) endWorkOf(w.stateDir, id, "done", w.now());
+	changePiece(w.stateDir, w.piece(helped)!.id, (p) => ({ ...p, left: "done" }));
+	w.pass(1000);
+	adoptWork(w.stateDir, again, again, w.now());
+	adoptWork(w.stateDir, closed, heir, w.now());
+	adoptWork(w.stateDir, helped, next, w.now());
+	const open = (id: string) => lastPiece(w.stateDir, id)!.parts.filter((x) => x.done === undefined).flatMap((x) => [x.origin.kind, ...(x.origin.sent ?? []).map((s) => s.ref)]);
+	for (const id of [again, heir, next]) (w.todos(id, 1), assert.deepEqual(open(id), ["unknown", "m1", "m2"]));
+	w.pass(1000);
+	ledger("done", "taken");
+	await w.minutes(1);
+	for (const id of [again, heir, next]) assert.deepEqual(open(id), ["unknown", "m2"], "the other wait and the ticket go on");
+	ledger("done", "declined");
+	await w.minutes(1);
+	for (const id of [again, heir, next]) {
+		assert.deepEqual(open(id), ["unknown"], "the ticket goes on");
+		assert.deepEqual(lastPiece(w.stateDir, id)!.parts.filter((x) => x.done !== undefined).map((x) => [x.origin.ref, x.origin.team, x.lost]).sort(), [["m1", TEAM, undefined], ["m2", TEAM, true]]);
+	}
+});
+
+test("what a helper main was handed goes on when its giver's record is gone", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper] = [w.main(A), w.main(B)];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	passWork(w.stateDir, { from: id, to: helper, now: w.now() });
+	w.todos(helper, 1);
+	w.pass(1000);
+	ledger("done");
+	rmSync(join(w.stateDir, "work", `${w.piece(id)!.id}.json`));
+	await w.minutes(1);
+	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
 });
 
 test("no ledger folder that can be read: nothing of a wait is settled by that", async () => {

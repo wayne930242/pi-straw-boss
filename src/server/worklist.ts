@@ -59,7 +59,6 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string, 
 		const out = new Map<string, WireThing>(), did = new Set<string>(), going = new Set(pieces.flatMap((p) => (p.end ? [] : [p.id]))), refsOf = (o: Origin) => sentOf(o).flatMap((x) => (x.device === device && x.ref !== undefined ? [x.ref] : []));
 		const say = (next: WireThing) => {
 			const was = out.get(next.id);
-			if (next.is === "done") did.add(next.id);
 			if (next.is !== "open" && now - next.at > DAY) return;
 			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && (next.at > was.at || (next.at === was.at && (next.piece !== undefined || was.piece === undefined))))) out.set(next.id, next);
 		};
@@ -67,9 +66,10 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string, 
 		for (const p of pieces) for (const x of p.parts) for (const id of refsOf(x.origin)) {
 			const run = holder(p).kind === "run", of = x.origin.parent;
 			if (run && ((of !== undefined && (p.end || going.has(of))) || (p.end && passed.has(id)))) continue;
+			if (x.done !== undefined && !x.lost) did.add(id);
 			say({ id, ...(x.done !== undefined ? { is: x.lost ? "lost" : "done", at: x.done } : p.end ? { is: p.end.how, at: p.end.at } : { is: "open", at: x.at }), ...(shown(p) ? { piece: p.id } : {}) });
 		}
-		for (const rest of [false, true]) for (const { origin, is, at, known, left } of waiting) if ((left === true) === rest) for (const id of refsOf(origin)) if ((!known || out.has(id)) && !(left && did.has(id))) say({ id, is, at });
+		for (const rest of [false, true]) for (const { origin, is, at, known, left } of waiting) if ((left === true) === rest) for (const id of refsOf(origin)) if ((!known || out.has(id)) && !(left && did.has(id))) (is === "done" && did.add(id), say({ id, is, at }));
 		return [...out.values()];
 	}
 	/** A title that may speak of several teams' work goes in no one team's envelope: the piece then goes by its main's name. */
