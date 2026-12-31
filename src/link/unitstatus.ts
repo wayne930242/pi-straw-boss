@@ -4,6 +4,7 @@ import { cutBytes } from "./canon.ts";
 import type { RunSignal } from "../server/runtypes.ts";
 import { LIMITS, mainsForCaps, type MainStatus, type Notice, type UnitStatus } from "./kinds.ts";
 import { reaches, type Scope } from "./scope.ts";
+import { WORK_CAP, type WorkList } from "./workwire.ts";
 
 // What an unattended device tells its dispatch controllers beside the dialogs (docs/specs/2026-10-25-straw-link.md, Unattended devices): a `unit-status` (ephemeral) with each unit's
 // state, its running monitors and its last report, every minute and when it changes, and a `notice` (1 KB) when something went wrong that nobody at the device will see. The
@@ -21,7 +22,10 @@ export interface UnitReporterDeps {
 	report(unit: string, device: string, team: string): string;
 	/** The unit-status to one controller; `mains` are the mains it may stop (src/server/unitstop.ts `mainsFor`), sent only against its `caps`. */
 	reports?(team:string,device:string):Promise<import('./reports.ts').Reports|undefined>;
-	status(team: string, device: string, units: UnitStatus[], mains?: MainStatus[], reports?:import('./reports.ts').Reports): Promise<void>;
+	status(team: string, device: string, units: UnitStatus[], mains?: MainStatus[], reports?:import('./reports.ts').Reports, work?: WorkList): Promise<void>;
+	/** Its list of this machine's work (src/server/worklist.ts), for a device the policy grants `operate: "box"`; none for any other. */
+	/** `pass` is the same object for every list of one pass. */
+	work?(team: string, device: string, pass: object): WorkList | undefined;
 	/** The mains this controller may stop: its own, or every main of the team for an admin. Absent: none are told (an old box, a test). */
 	mains?(team: string, device: string): Promise<MainStatus[]>;
 	/** The controller's fresh capabilities; without them none of the mains go on the wire. */
@@ -62,15 +66,20 @@ export class UnitReporter {
 			const scoped = this.d.mains ? await this.d.mains(c.team, c.device).catch((error: Error) => (this.d.log({ event: "unit-mains-failed", error: String(error.message).slice(0, 200) }), undefined)) : undefined;
 			const mains = mainsForCaps(scoped, this.d.caps?.(c.team, c.device) ?? []);
 			const reports = this.d.caps?.(c.team,c.device).includes('report.v1') ? await this.d.reports?.(c.team,c.device) : undefined;
-			const sig = JSON.stringify(mains || reports ? { units, mains, reports } : units), before = this.sent.get(k);
+			const work = this.d.caps?.(c.team, c.device).includes(WORK_CAP) ? this.workOf(c.team, c.device, facts) : undefined;
+			const sig = JSON.stringify(mains || reports || work ? { units, mains, reports, ...(work ? { work: { ...work, at: 0 } } : {}) } : units), before = this.sent.get(k);
 			if (before && before.sig === sig && now - before.at < STATUS_EVERY_MS) continue;
 			try {
-				await this.d.status(c.team, c.device, units, mains, reports);
+				await this.d.status(c.team, c.device, units, mains, reports, work);
 				this.sent.set(k, { at: now, sig });
 			} catch (error) {
 				this.d.log({ event: "unit-status-post-failed", device: c.device, error: String((error as Error).message).slice(0, 200) });
 			}
 		}
+	}
+	/** A list that cannot be made leaves the status as it was before there was one. */
+	private workOf(team: string, device: string, pass: object): WorkList | undefined {
+		try { return this.d.work?.(team, device, pass); } catch (error) { return (this.d.log({ event: "work-list-failed", error: String((error as Error).message).slice(0, 200) }), undefined); }
 	}
 	/** Tells the controllers `scope` covers (the dispatcher and the admins; `EVERYONE` for all), once per `key`; nothing is remembered when there was nobody to tell, so the next trigger with the same key still goes out. Resolves whether anybody was addressed. */
 	async notify(key: string, notice: Notice, scope: Scope): Promise<boolean> {

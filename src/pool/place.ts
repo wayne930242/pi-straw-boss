@@ -1,6 +1,6 @@
 import { inside } from "../link/routing.ts";
 import { POOL_CAP, type PoolTarget, type PoolWire, type WirePoolItem, wireTask } from "../link/pool.ts";
-import { pushItem } from "./away.ts";
+import { pushItem, type SentNote } from "./away.ts";
 import {claimable, type Item, type Links} from "./rule.ts";
 import { readItems, updateItem } from "./store.ts";
 import { poolRound } from "./round.ts";
@@ -45,6 +45,7 @@ export interface PlaceDeps {
 	/** Every teammate (the link holder's `poolTargets`). */ targets(): PoolTarget[];
 	/** The folder a team binds on this computer. */ teamProject(team: string): string | undefined;
 	send(team: string, device: string, m: PoolWire): Promise<void>;
+	/** The record of what goes to a machine (server/sentrecord.ts). */ sent?: SentNote;
 	/** The items a teammate's last board names (the box's received items, Phase C). */ remote?(team: string, device: string): WirePoolItem[] | undefined;
 }
 /** The teammate a post names by its id, short id or label, or why none. */
@@ -64,7 +65,7 @@ export async function placeItem(d: PlaceDeps, key: string, id: string, target: P
 	if (!self) throw new Error("This computer's link holder is not running, so nothing was pushed");
 	const no = homeRefusal({ attended: d.attended(), self, target, item: it, teamProject: d.teamProject(target.team) });
 	if (no) throw new Error(`Not pushed to ${target.label}: ${no}`);
-	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, allow, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}) });
+	return pushItem({ stateDir: d.stateDir, key, id, target: { team: target.team, device: target.device, label: target.label }, allow, now: d.now(), send: (team, device, m) => d.send(team, device, m), ...(ask ? { ask } : {}), ...(d.sent ? { sent: d.sent } : {}) });
 }
 /** The server's look (§7): each `auto` item nobody here took in 5 minutes goes to the first box with room. Returns how many went. */
 export async function autoLook(d: PlaceDeps, round = poolRound(d.stateDir), held?: (it: Item) => boolean): Promise<number> {

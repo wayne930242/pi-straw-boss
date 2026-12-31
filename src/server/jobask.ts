@@ -9,6 +9,7 @@ import { JOB_CAP, type JobIn, type JobKind, type JobRun, JOB_LIMITS, jobLine, NA
 import { restrictLabel } from "../link/text.ts";
 import { isTier, type Tier } from "../priority.ts";
 import type { Deliver } from "./jobdeliver.ts";
+import type { Remote } from "./remote.ts";
 
 // The requester's side of the job wire (docs/specs/2026-12-06-straw-link-later.md §0): `link_job`'s actions (the `link-job` holder op) and the answers a runner sends back, kept in the requester's ledger
 // and told to the session that asked (jobdeliver.ts). Its look notes a request with no answer after 15 minutes and refuses it locally after 24 hours.
@@ -24,6 +25,7 @@ export interface AskDeps {
 	holder(): JobHolder | undefined;
 	/** Whether this computer is attended (no unattended policy). */ attended(): boolean;
 	deliver: Pick<Deliver, "deliver">;
+	/** What was sent to the machines (remote.ts): a job is on record before it goes. */ remote?(): Pick<Remote, "keeps" | "note"> | undefined;
 	/** `approve` and `decline`: the provider's side answers them (jobops.ts). */ decide(body: Record<string, unknown>, c: Caller): Promise<Answer>;
 }
 
@@ -118,9 +120,13 @@ export function createAsk(d: AskDeps) {
 		const id = randomBytes(16).toString("hex"), sent: JobRun = { kind, ...run, why: jobLine(run.why, JOB_LIMITS.why), tier, by: jobLine(c.name, JOB_LIMITS.by) };
 		const a: AskRecord = { v: 1, id, n: nextAskN(d.stateDir, kind), kind, session: c.session, sessionName: c.name, ...(c.ws ? { ws: c.ws } : {}), team: target.team, device: target.id, deviceLabel: restrictLabel(target.label), sent, at: d.now(), states: [{ op: "sent", at: d.now() }] };
 		save(a);
+		let undo: (() => void) | undefined;
 		try {
+			const remote = d.remote?.();
+			if (remote?.keeps(target.id)) undo = remote.note({ id, kind: "job", title: sent.name, tab: c.name, team: target.team, device: target.id, at: a.at });
 			await holder.sendJob(target.team, target.id, { op: "run", id, ...sent });
 		} catch (error) {
+			try { undo?.(); } catch { /* the ledger says that nothing went */ }
 			save({ ...a, states: [...a.states, { op: "refused", at: d.now(), why: `not sent: ${(error as Error).message.slice(0, 200)}` }] });
 			return { ok: false, error: `Nothing was sent to ${box}: ${(error as Error).message}` };
 		}

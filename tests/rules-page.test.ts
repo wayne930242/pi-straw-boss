@@ -15,7 +15,7 @@ import { mountRules } from "../gui/rules.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { fold } from "../gui/psheet.ts";
 
-// The page of his rules and preferences (gui/rules.ts, ruleread.ts, ruleform.ts) and the way into it (ruledoor.ts), in ADE's page over the demo's server (gui/demo-rules.ts): docs/specs/2026-12-24-ade.md §4, "Rules and preferences".
+// The page of his rules and preferences (gui/rules.ts, ruleread.ts, ruleform.ts) and the way into it (pagedoor.ts), in ADE's page over the demo's server (gui/demo-rules.ts): docs/specs/2026-12-24-ade.md §4, "Rules and preferences".
 sessionGlobals();
 const kept = new Map<string, string>(), START = new Date(2026, 11, 29, 17, 20).getTime();
 Object.assign(globalThis, {
@@ -163,7 +163,7 @@ test("on a phone it is 規定和偏好 in 更多, after the button for a new age
 test("a page that could not be loaded says so on its button, and a second press loads it", async (t) => {
 	const w = await world(t, { open: false }), shell = w.shell;
 	let tries = 0;
-	const { ruleDoor } = await import("../gui/ruledoor.ts");
+	const { ruleDoor } = await import("../gui/pagedoor.ts");
 	const door = ruleDoor(async () => { if (!tries++) throw new Error("gone"); return (deps) => mountRules({ ...deps, ask: async () => ({ ok: false, status: 500, body: {} }) }); }, (el) => shell.append(el as never), () => {});
 	const tools = new El("button");
 	shell.append(tools);

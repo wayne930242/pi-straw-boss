@@ -82,6 +82,8 @@ export interface StartCap {
 	allies(): AllySeen[];
 	/** The points of the workers opened for teammates' devices, by session (their routes). */
 	workerPoints?(): Map<string, number>;
+	/** The sessions and panes of the minute's reading, for the look at the pieces of work (worklook.ts). */
+	work?(net: LocalNet): void;
 	/** Latest capacity reading for the Link reporter; no second scan. */
 	activity?(facts: MainFacts[], scope: ReadonlyMap<string, { cwd: string; name: string }>): void;
 	/** One intercom message from the server to a live session (boardpanel.ts `tellVia`), under its own kind or `kind`. */
@@ -167,6 +169,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 				(id, pane) => wakesItself(join(homedir(), ".pi", "loops"), id, now, (pane !== undefined && monitors.has(pane)) || files.get(id)?.background?.kind === "monitor"), o.workerPoints?.(), o.watches, worked, o.unattended() ? (id) => files.get(id)?.runs : undefined);
 			// The same pane facts as the ally board, kept in memory only. Never substitute a session id for a missing name.
 			const mains = new Set(panes.filter(p => p.tokens?.sb_role === "main").map(p => p.pane_id));
+			o.work?.({ sessions, ps: panes });
 			o.activity?.(facts, new Map(sessions.flatMap(x => mains.has(x.herdrLocation?.paneId ?? "") && cwds.get(x.id) ? [[x.id, { cwd: cwds.get(x.id)!, name: x.name ?? "" }] as const] : [])));
 			net = { sessions, ps: panes };
 			return facts;

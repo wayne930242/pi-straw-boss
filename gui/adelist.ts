@@ -1,7 +1,7 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import { actsOf, holds, idles, type RowAct, type Wake } from "./adeacts.ts";
 import { shownName } from "./adelimits.ts";
-import { rowMenu } from "./ademenu.ts";
+import type { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
 import { restTurns, whenOf } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
@@ -226,10 +226,16 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	}
 	/** What the open menu was opened with. */
 	let given: RowAct[] = [];
-	const menu = rowMenu(el, ".ade-tower, .ade-row", (row) => {
+	/** A chunk of its own (ademenu.ts), asked for as the list mounts, so this one keeps its budget; until it is here there is no menu. */
+	let rows_: ReturnType<typeof rowMenu> | undefined;
+	const menu = { row: () => rows_?.row(), close: () => rows_?.close() };
+	let asked = false;
+	/** Asked for as the list mounts, and again with a later draw after it failed to load. */
+	const wantMenu = () => void (asked || ((asked = true), import("./ademenu.ts").then((chunk) => (rows_ = chunk.rowMenu(el, ".ade-tower, .ade-row", (row) => {
 		const l = lineOf(row);
 		return l && { name: shownName(l), state: l.state && STATES[l.state].word(), acts: (given = actsOf(net, l, away)).map((a) => ({ say: a.say, data: a.data, danger: a.do === "quit", press: () => press(a, l, row) })) };
-	}, () => void setTimeout(() => catchUp()));
+	}, () => void setTimeout(() => catchUp()))), () => (asked = false))));
+	wantMenu();
 	/** The pointer, or the keyboard's focus, is on what the list shows: a focus that a press of the mouse left there holds nothing, and neither does the search, whose focus a browser shows after a press too. */
 	const held = () => Boolean(menu.row()) || under || ((at) => Boolean(at && at !== el && at !== box && el.contains(at) && at.matches(":focus-visible")))(document.activeElement);
 	/** While he is in the list no row moves under him: the places stay, and what each says goes on. */
@@ -312,6 +318,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	return {
 		el, tools, menu, /** Its foot: the way to the settings. */ settings,
 		draw(next: Net, at: string | undefined) {
+			wantMenu();
 			[seen, net, here] = [next, left(next), at];
 			// The words are read at each draw: the language or the theme's words can change while the list stands.
 			[box.placeholder, settings.textContent] = [m.ade_search(), m.settings()];

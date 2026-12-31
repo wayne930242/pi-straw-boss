@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { repos } from "./topic-fixture.ts";
 import { writeDevice } from "../src/capacity.ts";
 import { runPool } from "../src/pool/cli.ts";
-import { findItem, readItems, poolKey, returnItem } from "../src/pool/store.ts";
+import { findItem, readItems, poolKey, postItem, returnItem } from "../src/pool/store.ts";
+import { setRecording, takeWork } from "../src/work/store.ts";
 
 // The pool's CLI (docs/specs/2026-12-02-todo-pool.md §3, §7 "Scripts"): post as a script, `pool run` posts and claims for `script:<label>` in one step and is refused with the admission's words on a full
 // unattended device, `done` ends it.
@@ -38,6 +39,16 @@ test("pool run on an attended device posts and claims for script:<label>; done e
 	assert.equal(runPool(["post", "--project", r.sb, "--subject", "x", "--every", "1d"], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
 	assert.equal(readItems(dir, poolKey(r.sb).key).filter((i) => i.kind === "standing").length, 1);
 	assert.equal(runPool(["post", "--project", r.sb], { stateDir: dir, ...sink, now: () => now }), 2, "a usage error");
+});
+
+test("pool list says nothing of whom an item's poster served", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sb-pool-cli-")), r = repos(), now = Date.now(), { o, io: sink } = io();
+	setRecording(dir, true, now);
+	takeWork(dir, { owner: { kind: "session", id: "main-1" }, part: { origin: { kind: "message", device: "desk", ref: "m1" } }, now });
+	const it = postItem(dir, { project: r.sb, task: { subject: "x" }, by: "session:main-1", now });
+	assert.equal(findItem(dir, it.id)!.item.work?.ref, "m1");
+	assert.equal(runPool(["list", "--project", r.sb], { stateDir: dir, ...sink, now: () => now }), 0, o.err);
+	assert.deepEqual([o.out.includes(it.id), o.out.includes("m1")], [true, false]);
 });
 
 test("/boss pool posts as the boss, lists, and drops", async () => {

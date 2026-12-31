@@ -8,7 +8,7 @@ import type { ClosePane } from "../terminal/operations.ts";
 import { clearOrder } from "../order.ts";
 import { runEndGate } from "./typegate.ts";
 import { verifiedSession } from "./eventsession.ts";
-import { addNote, pruneRuns, readTimer, type Outcome, settledOf, writeRun } from "./towerrunstore.ts";
+import { addNote, pruneRuns, readTimer, type Outcome, runFate, settledOf, writeRun } from "./towerrunstore.ts";
 import { addTold, parkEvent, type QueuedEvent, readQueue, removeEvent, updateEvent } from "./towerstore.ts";
 import { RUN_CAP_MINUTES } from "./towerbrief.ts";
 import { WATCH_KEY } from "./autowatch.ts";
@@ -17,6 +17,8 @@ import { recoverQueue } from "./crashhold.ts";
 import { infraCause, nextBackoff } from "./runinfra.ts";
 import { underLoad } from "./load.ts";
 import { type RunCore, LOOP_MAX } from "./runcore.ts";
+import { runOwner } from "../work/piece.ts";
+import { endWorkOf } from "../work/store.ts";
 
 export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(c.o).closePane) {
 	const { now, t, log, reap, error, alive, startOf, birthOf, slot, byToken, byRun, bossWasIn, loadLimit, scopeOf, backoffOf, heldRuns, confirms, itemsOf, setBackoff, reportHealth, recoveryOf, noticeOf, win, isHeadSvc, withoutTaken, lowered, ledger, liveById, procOf, resolve, standingOf, load, services } = c;
@@ -144,6 +146,10 @@ export function createRunEnd(c: RunCore, closePane: ClosePane = herdrOperations(
 			svc.lastRun = { endedAt: a.rec.endedAt, outcome };
 			svc.state = svc.state === "held" ? "held" : "standing";
 			if (!a.headless) svc.ref.freed(runEndGate(Boolean(a.unstarted)));
+		}
+		if (ally) {
+			const endWork = () => { const { how, settled } = runFate(a.rec); endWorkOf(slot.stateDir, runOwner(ws, a.rec.id), how, now(), `its run ended: ${outcome}`, settled); }, late = a.settle;
+			if (late) a.settle = () => late().finally(endWork); else endWork(); // a call under way may still settle one of its messages
 		}
 		log.line("run-end", { workspace: ws, run: a.rec.id, kind: a.rec.kind, outcome, ...(detail ? { detail: phrase(detail, 120) } : {}) });
 		if (backoff) {

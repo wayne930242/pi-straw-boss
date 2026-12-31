@@ -317,7 +317,7 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 			if (tracking) sync();
 		},
 		/** The monitors that run in the sessions that relayed to this hub, with the pane each runs in now, by intercom's placement once a net reading bound it (the sb server tells its controllers which units have background work). */
-		monitors: () => [...bridges].flatMap(([from, b]) => (b.monitors ?? []).filter((x) => x.status === "running").map((x) => ({ pane: placed.get(from) ?? b.pane, what: x.what }))),
+		monitors: () => [...bridges].flatMap(([from, b]) => (b.monitors ?? []).filter((x) => x.status === "running").map((x) => ({ pane: placed.get(from) ?? b.pane, what: x.what, at: x.at }))),
 		/** Binds each relayed list to a unit, from this net reading's sessions and registry. */
 		relayed(sessions, refs) {
 			prior = targets;

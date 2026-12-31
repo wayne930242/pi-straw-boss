@@ -19,6 +19,7 @@ import { towerContextArgs } from "./runcontext.ts";
 import { eventArgs } from "./eventsession.ts";
 import type { ChildExit } from "./runchild.ts";
 import { type RunCore, LOOP_MAX, NAMED_MAX, ALLY_BATCH } from "./runcore.ts";
+import { takeRun } from "../work/ways.ts";
 
 export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperations(c.o).splitPane) {
 	const { isHeadSvc, t, now, waitingOf, error, blocked, headlessOn, newId, agentName, slot, settings, noticeOf, log, byRun, scanBelow, win, start, procOf, resolve, paneInfo, reap, startFailure, foreground, load, headRun, ledger, append } = c;
@@ -414,6 +415,7 @@ export function createRunStart(c: RunCore, splitPane: SplitPane = herdrOperation
 			log.line("ally-gone", { workspace: svc.ref.workspace, device, run: id, n: items.length });
 			return;
 		}
+		takeRun(slot.stateDir, svc.ref.workspace, id, items.filter((x) => left.has(x.id)), now()); // who sent the work, before the run starts (work/ways.ts)
 		if (headlessOn()) active.headless = true;
 		else try {
 			const lead = svc.ref.record().pane, dir = await svc.ref.cwd();

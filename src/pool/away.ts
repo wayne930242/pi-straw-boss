@@ -26,8 +26,12 @@ export interface PoolLinkDeps {
 	contact?(session:string,receipt:boolean):void;
 	pullRefusal?(m: PoolIn,it: Item): string | undefined;
 	/** A pushed item was confirmed here: it may be offered, and a worker opened for it. */ confirmed?(it: Item): void;
+	/** The record of what goes to a machine (server/sentrecord.ts), written before it goes: a throw stops the push. */ sent?: SentNote;
 	/** One message to a live session of this computer: a pushed item's poster, told once it is done there. */ tell?(session: string, text: string): void;
 }
+
+/** Notes that `it` goes to `to` now; the answer takes the note back. */
+export type SentNote = (it: Item, to: { team: string; device: string }, now: number) => () => void;
 
 const isDir = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
 /** The target's project for a push: the folder its team binds when that is the repository named, else the folder of that name inside it; or why there is none. Either stays inside the bound folder, where
@@ -102,6 +106,11 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 					const target = { team: m.team, device: m.from, label: m.fromLabel };
 					const refuse = d.pullRefusal?.bind(d, m);
 					const reserved = refuse && reservePush({ stateDir: d.stateDir, key: found.key, id: msg.item, target, now }, { refuse });
+					if (reserved) try { d.sent?.(reserved.next, target, now); } catch (error) {
+						d.log("pool-sent-unrecorded", { item: msg.item, error: (error as Error).message.slice(0, 160) });
+						updateItem(d.stateDir, found.key, msg.item, undefined, (it) => (it.state === "sending" && it.away?.pushId === reserved.pushId ? reverted(it, now, "not sent: its record could not be written") : undefined));
+						return reply(msg, 'refuse', 'item is not available for transfer');
+					}
 					return reserved ? [{ op: 'push', pushId: reserved.pushId, item: reserved.next.id, push: reserved.body, approvedPull: true }] : reply(msg, 'refuse', 'item is not available for transfer');
 				}
 				const noted=updateItem(d.stateDir,found.key,msg.item,undefined,it=>{ if(it.dispatch||it.source||!it.posted.by.startsWith('session:')||it.from||it.device||it.kind!=='once'||!claimable(it,readItems(d.stateDir,found.key),now,it.for?.session,poolLinks(d.stateDir,found.key))||it.history.some(h=>h.what==='pull'&&h.by===m.from&&h.why===m.team&&h.n===offerRound(it)))return; return {...it,history:addHistory(it,{what:'pull',by:m.from,why:m.team,n:offerRound(it),at:now})}; });
@@ -137,13 +146,16 @@ export function createPoolLink(d: PoolLinkDeps): PoolSink {
 }
 
 /** The home pushes an open item to a teammate: `sending` first, then the message; a message that cannot go takes it back at once with the reason. */
-export async function pushItem(o: PushRequest & { send(team: string, device: string, m: PoolWire): Promise<void> }): Promise<Item> {
+export async function pushItem(o: PushRequest & { send(team: string, device: string, m: PoolWire): Promise<void>; sent?: SentNote }): Promise<Item> {
 	const reserved = reservePush(o);
 	if (!reserved) throw new Error(`Pool item ${o.id} is not open here, so it was not pushed`);
 	const { next, pushId, body } = reserved;
+	let undo: (() => void) | undefined;
 	try {
+		undo = o.sent?.(next, o.target, o.now);
 		await o.send(o.target.team, o.target.device, { op: "push", pushId, item: o.id, push: body, ...(o.allow && {approvedPull:true}) });
 	} catch (error) {
+		try { undo?.(); } catch { /* the record then says more than went; the item says so */ }
 		updateItem(o.stateDir, o.key, o.id, undefined, (it) => (it.state === "sending" && it.away?.pushId === pushId ? reverted(it, o.now, `not sent: ${(error as Error).message.slice(0, 160)}`) : undefined));
 		throw error;
 	}

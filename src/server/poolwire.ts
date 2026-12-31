@@ -4,7 +4,8 @@ import { heldHere } from "../hold.ts";
 import type { LinkHolder } from "../link/holder.ts";
 import {handleOf} from './unitstop.ts';
 import {noteContact,receiveNight} from './boxnight.ts';
-import { createPoolLink } from "../pool/away.ts";
+import { createPoolLink, type SentNote } from "../pool/away.ts";
+import type { Remote } from "./remote.ts";
 import { homeRefusal, type PlaceDeps, placeItem, targetOf, targetRefusal } from "../pool/place.ts";
 import type { Item } from "../pool/rule.ts";
 import { findItem } from "../pool/store.ts";
@@ -14,10 +15,13 @@ import { ASK_KEEP_MS, type Asks } from "./asks.ts";
 // push by this computer's trust of its sender and its hold (place.ts `targetRefusal`), and the placement's view of the holder for a push and the capacity minute's `auto` look.
 
 type Log = (event: string, facts: Record<string, string | number | boolean>) => void;
-interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined }
+interface Wire { stateDir: string; now(): number; log: Log; holder(): LinkHolder | undefined; /** What was sent to the machines (remote.ts). */ remote?(): Pick<Remote, "keeps" | "note"> | undefined }
+/** An item that goes to an unattended machine is on record first, under its poster's tab. */
+const sentOf = (o: Wire): SentNote | undefined => o.remote && ((it, to, now) => { const r = o.remote!(); return r?.keeps(to.device) ? r.note({ id: it.id, kind: "item", title: it.task.subject, ...(it.posted.name ? { tab: it.posted.name } : {}), team: to.team, device: to.device, at: now }) : () => undefined; });
 
 /** The holder's `pool` option: pushes judged by trust and hold, mapped into the project the team binds here. */
 export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): void; tell?(session: string, text: string): unknown }) => createPoolLink({
+	...((sent) => (sent ? { sent } : {}))(sentOf(o)),
 	contact:(id,receipt)=>{const box=o.holder()?.deviceId;if(box)noteContact(o.stateDir,handleOf(box,id),o.now(),receipt);},
 	night:m=>{
 		const h=o.holder();if(!h?.capsFor(m.team,m.from,true).includes('report.v1'))return [];
@@ -33,7 +37,7 @@ export const poolSink = (o: Wire & { attended():boolean; confirmed?(it: Item): v
 export const placeOf = (o: Wire & { attended(): boolean }): PlaceDeps => ({
 	stateDir: o.stateDir, now: o.now, log: o.log, self: () => o.holder()?.deviceId, attended: o.attended, targets: () => o.holder()?.poolTargets() ?? [], teamProject: (team) => o.holder()?.policyOf(team)?.project,
 	send: (team, device, m) => { const h = o.holder(); return h ? h.sendPool(team, device, m) : Promise.reject(new Error("This computer's link holder is not running")); },
-	remote: (team, device) => o.holder()?.poolBoard(team, device),
+	remote: (team, device) => o.holder()?.poolBoard(team, device), ...((sent) => (sent ? { sent } : {}))(sentOf(o)),
 });
 /**
  * A main's `pool post` with `device` (the `pool-push` holder op): its own item, pushed by code. A worker item carries an ask for the main, opened before the push goes: the box's

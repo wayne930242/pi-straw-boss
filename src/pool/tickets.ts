@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { safeSession } from "../board.ts";
 import { sideLock } from "./side.ts";
 import { isItemId, openPool, poolDir, readPools } from "./store.ts";
+import { takeWork, undoPart } from "../work/store.ts";
 
 // The user holds the record in the work store. Only this computer knows which session started it (§13.4).
 export interface TicketClaim {
@@ -53,6 +54,8 @@ export function ticketHolder(stateDir: string, key: string, ticket: string): str
 	const dir = ticketsDir(stateDir, key);
 	try { return current(dir, fileOf(dir, ticket)).session; } catch { return undefined; }
 }
+/** Whether any pool of this computer has a claim on the ticket: what a piece of work asks when it holds one (server/worklook.ts). A claim that cannot be read counts. */
+export const ticketClaimed = (stateDir: string, ticket: string) => readPools(stateDir).some(({ key }) => { try { return ticketTaken(stateDir, key, ticket); } catch { return true; } });
 /** One point read for the owner op; the minute look reads the directory instead. Neither trusts a file under the wrong name. */
 async function read(dir: string, file: string, invalid?: (file: string) => void): Promise<TicketClaim | undefined> {
 	try { return parse(file, dir, await readFile(file, "utf8")); }
@@ -106,7 +109,7 @@ export function reportedClaim(stateDir:string,ticket:string){
 		return Array.isArray(records)&&records.some(r=>!r.message?.ended&&r.message?.ticket?.toLowerCase()===ticket.toLowerCase());
 	}catch{return false;}
 }
-export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string; session: string; now: number }, head?: (session: string) => string): Reservation | { refusal: string } {
+export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string; session: string; now: number; /** Its title, where the caller has it, and the main whose child `session` is: whose piece of work it is (work/store.ts). */ title?: string; main?: string }, head?: (session: string) => string): Reservation | { refusal: string } {
 	try {
 		const { ticket, session, now: at } = o;
 		const blocked=draining(stateDir,at);if(blocked)return {refusal:blocked};
@@ -127,12 +130,14 @@ export function reserveTicket(stateDir: string, o: { cwd: string; ticket: string
 			}
 			const poolStart = head ? undefined : { token: randomUUID() };
 			put(dir, { v: 1, ticket, session, at, poolStart }, true);
+			const worker = o.main || session, undone = (freed: boolean) => (freed && undoPart(stateDir, worker, (p) => p.item === undefined && p.ticket === ticket && p.at === at), freed);
+			takeWork(stateDir, { owner: { kind: "session", id: worker }, part: { origin: { kind: "ticket", ref: ticket }, ticket, ...(o.title ? { title: o.title } : {}) }, now: at });
 			const mine = (c: TicketClaim) => !!poolStart && !c.uid && c.session === session && c.poolStart?.token === poolStart.token;
 			// A direct start by this same session during the point query owns the file now, not the pool.
 			const pending = (c: TicketClaim) => mine(c) && !c.poolStart?.entered;
 			// Record the outstanding request before invoking the tracker. A concurrent look may clear poolStart when it finds a uid.
 			const beginGive=()=>changeIf(dir,ticket,pending,{v:1,ticket,session,at,poolStart,unconfirmedGive:true});
-			return { key, beginGive, pending: () => existsSync(file) && pending(current(dir, file)), release: beforeStart => !!poolStart && changeIf(dir, ticket, beforeStart ? pending : mine) };
+			return { key, beginGive, pending: () => existsSync(file) && pending(current(dir, file)), release: beforeStart => undone(!!poolStart && changeIf(dir, ticket, beforeStart ? pending : mine)) };
 		}, 2000);
 	} catch { return { refusal: "Could not reserve this ticket on this computer. Check the local pool and retry." }; }
 }

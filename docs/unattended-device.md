@@ -89,7 +89,7 @@ belong to another user than the one the server runs as, neither is a symlink, an
 - `config.json`'s `link` section is **ignored** on an unattended device, relay included: the relay comes from the invite.
 - `operate` is optional and lets a controller see and type into the box's Herdr panes from its GUI ([What a controller sees](#7-what-a-controller-sees)). It maps a controller's 26-character device id to `"team"` or `"box"`:
   - `team`: the units of the teams the device is a roster admin of, and nothing else.
-  - `box`: the same, plus the box's own units (its tower service, local runs, a session opened at the box, a worker in a tab of its own). That is the box owner's grant.
+  - `box`: the same, plus the box's own units (its tower service, local runs, a session opened at the box, a worker in a tab of its own). That is the box owner's grant. Such a device is also sent the list of the work that runs on the box and who sent each piece, titles included ([What runs on a machine and who sent it](how-it-works.md#what-runs-on-a-machine-and-who-sent-it)); a piece of a team it is no admin of is only counted.
   - A device in `operate` must also be at `dispatch` in `trust`. One that is not has no operate, and the box logs that once (`policy-operate-idle`).
   - A malformed `operate` (not an object, a key that is no device id, a value other than `team` or `box`) turns operate off for the whole box and is logged once (`policy-operate-refused`); the rest of the policy stays in force.
   - With no `operate` field, or an empty one, nothing is advertised: the box lists no `operate/1` in its capabilities, builds no bridge, watches no policy file and writes no log line for it, and no controller opens a session to it.

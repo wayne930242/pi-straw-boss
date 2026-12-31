@@ -17,7 +17,7 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 /** A claim as the sidecar keeps it: who holds it now (`by`, which a hand-on moves while the record's holder stays its claimant) and the process facts. `imported` is the record's `holder.todo`. */
 export type SideClaim = Omit<Claim, "imported">;
 export interface Side {
-	v: 1; claim?: SideClaim; claims?: number; releasedThrough?: number; away?: Item["away"]; from?: Item["from"]; declines?: Item["declines"]; unplaceable?: Item["unplaceable"]; movedUid?: string; priorityProof?: Item["priorityProof"];
+	v: 1; claim?: SideClaim; claims?: number; releasedThrough?: number; away?: Item["away"]; from?: Item["from"]; work?: Item["work"]; declines?: Item["declines"]; unplaceable?: Item["unplaceable"]; movedUid?: string; priorityProof?: Item["priorityProof"];
 	runs?: number; returns?: number; held?: Item["held"]; device?: Item["device"];
 	/** A pushed item its home has not confirmed: kept here whole, since it gets its record only at the confirm (§6). */ pending?: Item;
 	/** Taken back at once (`removeItem`): dropped in the store, gone from sb's view. */ removed?: true;
@@ -125,7 +125,7 @@ export function itemOf(r: WorkRecord, s: Side | undefined, project: string, home
 		...(l.waits && waitFields(l.waits, l.reached)), ...(waitSince && { waitSince }), ...(l.reached && { reached: l.reached }), ...(l.until !== undefined ? { until: Date.parse(l.until) } : {}), ...(l.every !== undefined ? { every: l.every } : {}), ...(l.due !== undefined ? { due: Date.parse(l.due) } : {}),
 		state, ...(typeof queueSince === 'number' && Number.isSafeInteger(queueSince) && { queueSince }), ...(claim ? { claim } : {}), ...(holder ? { holder } : {}), ...(foreign ? { foreign: true as const } : {}), ...(side.claims !== undefined ? { claims: side.claims } : {}), ...(side.releasedThrough !== undefined && { releasedThrough: side.releasedThrough }), runs: side.runs ?? 0, ...(isObject(sb.last) ? { last: sb.last as Item["last"] } : {}),
 		...(side.returns !== undefined ? { returns: side.returns } : {}), ...(side.held ? { held: side.held } : {}), history: (l.log ?? []).map((e) => ({ ...e, at: Date.parse(e.at) })),
-		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
+		...(side.device ? { device: side.device } : {}), ...(side.away ? { away: side.away } : {}), ...(side.from ? { from: side.from } : {}), ...(side.work ? { work: side.work } : {}), ...(side.declines ? { declines: side.declines } : {}), ...(side.unplaceable ? { unplaceable: side.unplaceable } : {}), ...(side.dropTold !== undefined ? { dropTold: side.dropTold } : {}), ...(dispatch ? { dispatch } : {}),
 	};
 }
 
@@ -176,7 +176,7 @@ export function splitItem(it: Item, was?: WorkRecord, home?: string): { record: 
 	const posted = it.posted.by.startsWith("session:") ? { session: it.posted.by.slice(8) } : { sb: it.posted.by };
 	const record = { ...(was ?? { uid: it.id, created: iso(it.posted.at), by: { ...posted, ...(it.posted.name ? { name: it.posted.name } : {}) } }), local, ext: { ...(was?.ext ?? {}), sb } };
 	const { imported: _i, ...claim } = it.claim ?? ({} as Claim);
-	const side: Side = { v: 1, ...(it.claim ? { claim: claim as SideClaim } : {}), ...(it.claims !== undefined ? { claims: it.claims } : {}), ...(it.releasedThrough !== undefined && { releasedThrough: it.releasedThrough }), ...(it.away ? { away: it.away } : {}), ...(it.from ? { from: it.from } : {}),
+	const side: Side = { v: 1, ...(it.claim ? { claim: claim as SideClaim } : {}), ...(it.claims !== undefined ? { claims: it.claims } : {}), ...(it.releasedThrough !== undefined && { releasedThrough: it.releasedThrough }), ...(it.away ? { away: it.away } : {}), ...(it.from ? { from: it.from } : {}), ...(it.work ? { work: it.work } : {}),
 		...(it.declines ? { declines: it.declines } : {}), ...(it.unplaceable ? { unplaceable: it.unplaceable } : {}), ...(it.movedUid && { movedUid: it.movedUid }), ...(it.priorityProof ? { priorityProof: it.priorityProof } : {}), ...(it.runs ? { runs: it.runs } : {}),
 		...(it.returns !== undefined ? { returns: it.returns } : {}), ...(it.held ? { held: it.held } : {}), ...(it.device ? { device: it.device } : {}), ...(it.dropTold !== undefined ? { dropTold: it.dropTold } : {}), ...(dSide ? { dispatch: dSide } : {}) };
 	return { record: record as NewRecord & { local: Local }, side };

@@ -20,6 +20,7 @@ import { endClaim, endStrayClaims } from "../jobs/claim.ts";
 import { newUid, postItem, scriptClaim } from "../pool/store.ts";
 import { admitPoints } from "../workercap.ts";
 import type { KindHandler } from "./jobsink.ts";
+import { endWorkOf, takeWork } from "../work/store.ts";
 import { type Git, runGit } from "./workeropen.ts";
 import { serverCli } from "./version.ts";
 
@@ -99,6 +100,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 		const done = move(rec, ["running"], { state: "done", endedAt: now() });
 		if (!done) return; // another look ended it
 		halted.delete(rec.id);
+		endWorkOf(d.stateDir, scriptBy(rec), !exit && !rec.stopped ? "lost" : "done", now(), !exit && !rec.stopped ? "its runner ended without an exit code" : "its job ended");
 		d.owner?.bye(jobOwner(rec)); // what job exec left is the registry's to reap
 		d.send(done, m);
 		d.log("job-ended", { id: rec.id.slice(0, 8), name: rec.request.name, outcome, ms });
@@ -154,6 +156,7 @@ export function createJobRunner(d: RunnerDeps): KindHandler & { tick(): Promise<
 			if (!def.keep) await git(["worktree", "remove", "--force", worktree], checkout, GIT_MS).catch((error: Error) => d.log("job-worktree-left", { id: rec.id.slice(0, 8), error: error.message.slice(0, 120) }));
 			return void d.log("job-start-dropped", { id: rec.id.slice(0, 8), why: "it moved on during the fetch" });
 		}
+		takeWork(d.stateDir, { owner: { kind: "job", id: scriptBy(rec) }, part: { origin: { kind: "job", device: rec.from, team: rec.team, ref: rec.id }, title: `job ${rec.request.name}` }, now: now(), cwd: checkout }); // whose work it is, before it starts; its pool claim below joins it
 		const child = procs.start({ file: process.execPath, args: [d.cli ?? serverCli(), "job", "exec", "--id", rec.id], env: jobEnv(d.env ?? process.env, rec), pipes: false, owner: jobOwner(rec) }, {
 			mark: () => void move(running, ["running"], { starting: now() }), pid: (pid) => void move(running, ["running"], { pid, starting: undefined }),
 			started: (started, birth) => { const born = birth ? { birth } : {}, at = move(running, ["running"], { started, ...born }); if (at?.pid !== undefined) d.owner?.hello({ pid: at.pid, started, ...born, id: jobOwner(rec), cwd: worktree }); },

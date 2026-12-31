@@ -25,6 +25,7 @@ import { putAway } from '../waitparking.ts';
 import {idOfFile} from '../stragglerscan.ts';
 import {finishOf,type GiveObservation,type Finish} from '../pool/give.ts';
 import {handItem} from '../pool/store.ts';
+import {dropWork} from '../work/store.ts';
 export function reportChildren(pane:Pane,all:Pane[],now:number,runs?:readonly string[]){
  const rows=subagentsOfAll(all,now,Infinity)(pane).filter(r=>!r.ended);
  return living(rows,all,runs,now,file=>{try{return statSync(file).mtimeMs;}catch{return undefined;}}).live.length>0;
@@ -228,6 +229,7 @@ export async function giveTick(d:PoolBoxDeps,it:Item,home:(it:Item,why:string)=>
  const id=fresh?randomUUID():matches[0]!.session,got=claimItem(dir,key,it.id,{by:id,give:f.pushId,now,checkReceived:d.checkReceived,...(fresh&&{opening:now+OPENING_MS})});
  if('refusal' in got)return;
  if(fresh){try{await d.open({project:it.project,team:f.team,device:f.device,label:f.label,brief:`${g.brief}\nComplete with evidence and metadata.report {branch,sha,review,open}.`,spec:{label:g.name??it.task.subject,branch:g.branch??'main',model,points:it.task.points??1},claim:{...got,id,key}});}catch(e){
+  dropWork(dir,id);
   if(e instanceof NoTowerYet&&d.now()-f.confirmed!<TOWER_WAIT_MS){
    updateItem(dir,key,it.id,got.n,x=>x.claim?.by===id&&!x.claim.imported?{...x,state:'open',claim:undefined,claims:got.n-1}:undefined);return;
   }

@@ -70,6 +70,7 @@ export default defineConfig({
 						"guide/merge-train",
 						"guide/straw-link",
 						"guide/skylink",
+						"guide/remote-machines",
 						"guide/unattended-device",
 						"guide/herdr-plugins",
 						"guide/orca-plugin",

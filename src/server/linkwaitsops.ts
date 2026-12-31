@@ -41,6 +41,7 @@ import { isStandingPane, standingOf } from "../standing.ts";
 import { createApproval, slotCards } from "./evidenceapprove.ts";
 import { createEvidence } from "./evidencerun.ts";
 import { createJobs, type Jobs } from "./jobops.ts";
+import type { Remote } from "./remote.ts";
 import { createJobRunner } from "./jobrun.ts";
 import { heldHere } from "../hold.ts";
 import type { IntercomLike } from "./kit.ts";
@@ -73,6 +74,8 @@ export interface StartWaits {
 	serverId?: string;
 	/** The server's owner registry (procs.ts), read when used: a box's job exec is an owner of what it starts. */
 	owners?(): Pick<Procs, "hello" | "bye"> | undefined;
+	/** What was sent to the machines (remote.ts): an item or a job is on record before it goes. */
+	remote?(): Pick<Remote, "keeps" | "note"> | undefined;
 }
 export interface WaitsHub {
 	router: LinkWaits;
@@ -93,6 +96,7 @@ export interface WaitsHub {
 }
 
 export function startLinkWaits(o: StartWaits): WaitsHub {
+	const sentTo = o.remote ? { remote: o.remote } : {};
 	const net = async () => {
 		const [sessions, ps] = await Promise.all([o.sessions(), panes(o.run)]);
 		return { sessions, ps };
@@ -197,7 +201,7 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 	const send = (rec: Parameters<Jobs["send"]>[0], m: Parameters<Jobs["send"]>[1]) => jobs?.send(rec, m), sessions = { sessions: o.sessions, panes: () => panes(o.run) };
 	const approval = createApproval({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, standing: () => standingOf(sessions, undefined), tell: (to, text) => deliver.send(to, text, "evidence_request", false), cards: slotCards(o.slot, o.now, () => o.autoOn?.() === true, o.log) });
 	const evidence = createEvidence({ stateDir: o.slot.stateDir, now: o.now, log: o.log, send, approval, env: o.env, label: () => restrictLabel(o.link()?.holder?.deviceLabel ?? "this computer"), allowed: (rec) => (o.link()?.holder && !o.link()!.holder!.member(rec.team, rec.from) ? "the requester left the team" : undefined) });
-	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner, evidence } });
+	jobs = createJobs({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, ...sentTo, attended: () => o.link()?.policyMode() === "attended", deliver, handlers: { job: runner, evidence } });
 	if (o.tickMs !== false) {
 		const timer = setInterval(() => void jobs.tick().catch((e: Error) => o.log("job-tick-failed", { error: e.message.slice(0, 160) })), o.tickMs ?? WAIT_TICK_MS);
 		timer.unref?.();
@@ -397,8 +401,8 @@ export function startLinkWaits(o: StartWaits): WaitsHub {
 						if (!me || !(pane?.tokens?.sb_role==='main' || pane?.tokens?.sb_role==='tower' && body.op==='pool-pull' && body.approve===true)) return { ok: false, error: "Only a local main requests a pull; a posting tower may approve one" };
 						const duty=dutyOf({slot:o.slot} as Parameters<typeof dutyOf>[0],n)?.id===from;
 						if(body.op==='pool-push'&&findItem(o.slot.stateDir,String(body.item))?.item.device?.give&&!duty)throw Error('only the box duty gives work');
-						if(body.op==='pool-pull')return await pullOp(o.link()?.holder,placeOf({stateDir:o.slot.stateDir,now:o.now,log:o.log,holder:()=>o.link()?.holder,attended:()=>o.link()?.policyMode()==='attended'}),{from,duty,device:String(body.device??''),item:String(body.item??''),approve:body.approve===true});
-						return await pushOp(placeOf({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, attended: () => o.link()?.policyMode() === "attended" }), { from, name: nameOf(me) || from, item: String(body.item ?? ""), ...(ws ? { ws } : {}), ...(identity ? { identity } : {}), ...(o.asks?.open ? { asks: { open: o.asks.open.bind(o.asks) } } : {}) });
+						if(body.op==='pool-pull')return await pullOp(o.link()?.holder,placeOf({stateDir:o.slot.stateDir,now:o.now,log:o.log,holder:()=>o.link()?.holder,...sentTo,attended:()=>o.link()?.policyMode()==='attended'}),{from,duty,device:String(body.device??''),item:String(body.item??''),approve:body.approve===true});
+						return await pushOp(placeOf({ stateDir: o.slot.stateDir, now: o.now, log: o.log, holder: () => o.link()?.holder, ...sentTo, attended: () => o.link()?.policyMode() === "attended" }), { from, name: nameOf(me) || from, item: String(body.item ?? ""), ...(ws ? { ws } : {}), ...(identity ? { identity } : {}), ...(o.asks?.open ? { asks: { open: o.asks.open.bind(o.asks) } } : {}) });
 					}
 					case "cap-adjust": {
 						// A2 (the boss's decision, 2026-12-06): a standing main moves a linked box's worker cap by up to ±2 with no boss; a late answer comes to it as a notice from its workspace's tower identity.

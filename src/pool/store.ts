@@ -114,7 +114,7 @@ function mutate(stateDir: string, key: string, id: string, change: (was: Item | 
 				const side = readSide(p.folder, id), next = change(side && !side.removed ? side.pending : undefined);
 				if (!next) return undefined;
 				if (next.from && next.from.confirmed === undefined) return (writeSide(p.folder, id, { ...(side ?? { v: 1 }), pending: next, ...patch }), next);
-				const { record, side: s } = splitItem(next, undefined, homeOf(stateDir)), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
+				const { record, side: s } = splitItem(next.from ? next : { ...next, ...workOf(stateDir, posterOf(next), next.posted.at) }, undefined, homeOf(stateDir)), { pending: _p, removed: _r, ...was } = side ?? { v: 1 as const };
 				if (!p.store.info()) p.store.init({ root: p.project });
 				p.store.create("pool", record, { before: () => writeSide(p.folder, id, { ...keepSide(was as Side, s), ...patch }) });
 				return next;
@@ -218,6 +218,9 @@ export function claimSource(state: string, file: string, recipient: string): Poo
 export const holderName = (it: Item) => it.claim?.by ?? (it.holder ? (it.holder.kind === "session" ? it.holder.session : it.holder.kind === "user" ? `user ${it.holder.user}` : `device ${it.holder.label}`) : "another");
 import {draining} from '../boxstart.ts';
 import { itemStop } from '../rules/gate.ts';
+import type { Origin } from "../work/piece.ts";
+import { type HeldBy, servedBy, settleWork } from "../work/settled.ts";
+import { posterOf, takeItem } from "../work/ways.ts";
 export interface ClaimInput { give?:string; checkReceived?: ReceivedCheck; by: string; now: number; /** A main opened for this claim: held until then (review F007). */ opening?: number; launch?: MainLaunch; /** The uids the claimant's list holds: one of them gets a fresh uid. */ uids?: ReadonlySet<string>; pid?: number; lease?: number; /** The claimant's lineage head, for a directed item. */ who?: string }
 /** The claim (§4, "The call"): under the item's lock it must be claimable; the claim file is written first, then the sidecar, then the record `claimed`. */
 export function claimItem(stateDir: string, key: string, id: string, o: ClaimInput): { item: Item; file: string; n: number } | { refusal: string } {
@@ -247,7 +250,9 @@ export function claimItem(stateDir: string, key: string, id: string, o: ClaimInp
 		const claim: Claim = { n, by: o.by, at: o.now, uid, inherited: itemWaits(it), ...(o.pid !== undefined ? { pid: o.pid } : {}), ...(o.lease !== undefined ? { lease: o.lease } : {}), ...(o.opening !== undefined ? { opening: o.opening } : {}) };
 		return { ...(o.opening !== undefined && isDispatched(it) ? withOpened(it, o.by, o.now, required?.thinkingBias ? { ...o.launch, thinkingBias: required.thinkingBias } : o.launch) : it), ...queueStamp(it, o.now), state: "claimed", claim, claims: n, history: withHistory(it, { at: o.now, what: "claimed", n, by: o.by }) };
 	});
-	return next?.state === "claimed" && file ? { item: next, file, n } : { refusal };
+	if (next?.state !== "claimed" || !file) return { refusal };
+	takeItem(stateDir, next, o); // who sent the work, on an unattended machine (work/ways.ts); it never fails a claim
+	return { item: next, file, n };
 }
 /** Under the item lock, only for the given claim number if supplied. */
 export function updateItem(stateDir: string, key: string, id: string, n: number | undefined, change: (it: Item) => Item | undefined, patch?: Partial<Side>): Item | undefined {
@@ -381,6 +386,11 @@ export function findItem(stateDir: string, id: string): { key: string; item: Ite
 	for (const { key } of readPools(stateDir)) { const item = readItem(stateDir, key, id); if (item) return { key, item }; }
 	return undefined;
 }
+/** The `work` of what `id` posts now (work/settled.ts). */
+export const workOf = (stateDir: string, id: string, now: number): { work?: Origin } => { const work = servedBy(stateDir, id, now, itemsOf(stateDir)); return work ? { work } : {}; };
+/** Before `id` hands its work on: what it has finished is marked so (work/settled.ts). */
+export const settleFor = (stateDir: string, id: string, now: number) => void settleWork(stateDir, id, now, itemsOf(stateDir));
+const itemsOf = (stateDir: string): HeldBy => ({ item: (x) => findItem(stateDir, x)?.item });
 /** `pool.enabled` of `<state dir>/config.json`: false turns the pool off (§8, Removability); anything else, or no file, leaves it on. Read at each call. */
 export function poolEnabled(stateDir: string): boolean {
 	try { return (JSON.parse(readFileSync(join(stateDir, "config.json"), "utf8")) as { pool?: { enabled?: unknown } }).pool?.enabled !== false; } catch { return true; }
