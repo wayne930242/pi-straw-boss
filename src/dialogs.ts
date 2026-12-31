@@ -233,8 +233,8 @@ export function createHub(pi: ExtensionAPI, me: string, local: Bridge, onAllow?:
 	const merge = (key: string, file: Pending | undefined, ds: Dialog[], readable: boolean, calls: OpenCall[] = file && file.why !== SEVERAL ? [{ id: file.callId, name: file.tool }] : []): Pending => {
 		const d = ds[0]!, adapter = OWNERS.find((o) => o.name === d.owner), base = file ?? { callId: d.toolCallId ?? d.id, tool: adapter?.tool ?? "dialog" }, at = bound.get(key)!;
 		const call = d.toolCallId ? calls.find((c) => c.id === d.toolCallId) : undefined;
-		// The file's question belongs to its own call: a dialog bound to another call, or naming none among several, never takes its words.
-		const { why: _, ask, asks, ...bare } = base, own = ds.length === 1 && call && call.id !== base.callId ? { callId: call.id, tool: call.name } : ds.length === 1 && !d.toolCallId && calls.length > 1 ? bare : { ...bare, ...(ask && { ask }), ...(asks && { asks }) };
+		// The file's question belongs to its own call: among several, a dialog on another call or naming none has its own identity, and the words show only when a dialog names that call.
+		const { why: _, ask, asks, ...bare } = base, own = ds.length === 1 && call && call.id !== base.callId ? { callId: call.id, tool: call.name } : ds.length === 1 && !d.toolCallId && calls.length > 1 ? { callId: d.id, tool: adapter?.tool ?? "dialog" } : calls.length > 1 && !ds.some((x) => x.toolCallId === base.callId) ? bare : { ...bare, ...(ask && { ask }), ...(asks && { asks }) };
 		const terminal = (why: string): Pending => ({ ...own, why });
 		// A secret_drop open anywhere, or a secret dialog, keeps everything in the terminal (SB-F001).
 		if (d.secret || file?.tool === "secret_drop" || calls.some((c) => c.name === "secret_drop")) return file?.tool === "secret_drop" ? file : terminal(SECRET);

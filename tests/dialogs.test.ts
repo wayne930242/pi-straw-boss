@@ -180,6 +180,9 @@ test("a dialog on another call than the question's never takes the question's wo
 	assert.deepEqual(await seen({ ...gate, busy: true }), ["c1", "bash", undefined, false], "the panel that sent the answer stays");
 	assert.deepEqual(await seen({ ...gate, big: true, select: undefined }), ["c1", "bash", undefined, false]);
 	assert.deepEqual(await seen({ ...gate, digest: "0".repeat(64) }), ["c1", "bash", undefined, false]);
+	assert.deepEqual(await seen(dialog({ owner: "pi-mcp-adapter", toolCallId: undefined })), ["d1", "dialog", undefined, true], "one that names no call is itself, not the question");
+	x.h.receive("S", x.list([gate, dialog({ id: "d2", toolCallId: "c3" })], { file: path }));
+	assert.equal((await read(x, path)).unit.pending?.ask, undefined, "two dialogs, neither the question's");
 });
 
 test("a waiting session no bridge has spoken for in a minute says so, while others are connected; it is told no more once its bridge is back", async (t) => {
