@@ -89,6 +89,8 @@ export interface MachineView {
 	groups: MachineGroup[]; rows: WorkRow[]; ended: EndedRow[];
 	/** 「還有 n 件沒列出來」, 「有 n 件這台 Mac 不能看」. */
 	more: number; hidden: number;
+	/** Pieces of the last 24 hours that ended and did not fit in the list. */
+	endedMore?: number;
 	/** What this Mac sent there, newest first; `sentMore` counts the older ones not listed. */
 	sent: SentRow[]; sentMore?: number;
 	/** 最近發生的事, newest first, at most 30. */
