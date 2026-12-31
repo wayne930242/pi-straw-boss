@@ -96,7 +96,7 @@ function showAde() {
 	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
 	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
 		const facts = el("dossier").classList; // ADE's sheet
-		ade = mountAde({ toolsDemo, loadTools: __LIVE__ ? undefined : async () => {
+		ade = mountAde({ toolsDemo, loadRules: async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, loadNeed: async () => (await Promise.all([import("./need.ts"), import("./rules.css"), import("./need.css")]))[0].needDoor, loadTools: __LIVE__ ? undefined : async () => {
 			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
 		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: false, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });

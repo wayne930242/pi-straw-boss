@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { readdirSync } from "node:fs";
 import { roles } from "../gui/toolcopy.ts";
 import { packageTitle } from "../gui/toolentries.ts";
+import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { mountAde } from "../gui/ade.ts";
 import { demoToolbox, demoPreview, demoInstallFailure } from "../gui/demo-toolbox.ts";
@@ -15,7 +16,7 @@ async function open(t: TestContext, send: Send) {
 	const shell = new El("div"), stage = Object.assign(new El("div"), { id: "stage" }), draft = new El("textarea");
 	page.body.replaceChildren(shell); shell.append(stage); stage.append(draft); draft.type("still writing");
 	const store = new Map<string, string>(), ready = Promise.withResolvers<void>();
-	const ade = mountAde({ shell: shell as never, store: { getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
+	const ade = mountAde({ ...NO_PAGES, shell: shell as never, store: { getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) },
 		go() { assert.fail("the toolbox isn't another route"); }, embed: async () => () => {}, info: { open: () => false, close() {} },
 		loadTools: async () => {
 			const { mountToolbox } = await import("../gui/toolbox.ts");

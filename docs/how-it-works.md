@@ -1564,7 +1564,7 @@ The sheet closes after ten idle minutes but keeps marks and drafts, even across 
 A failed look pauses sending. After a minute without a reply the sheet closes, keeping the draft for the same card and digest.
 What the sheet still has to say when its session ends (a draft, his words inside marks, the result of answers on their way) waits in the process for the next `session_start`, or goes to stdout when the process ends (`src/sheetwords.ts`).
 The server checks each answer against the version he saw and sends the recorded words directly to each asker. A refusal names the card and leaves other answers alone.
-Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends.
+Cards left open still wait after auto mode starts, even when the change could be undone. He can answer them with `/boss auto ask` after it ends, or [on the page and the phone](#kept-for-the-morning-in-ade) at any time.
 
 Auto mode takes the round along. The confirm shows the target, how many cards are open and where they change something, and which mains did not report. When the target or the open cards change while it is open, his yes starts nothing and it is drawn again, with "No" first. A session's `auto-check` then also carries his words, the target and who collects, and its notice says so. A main opened for a teammate's device gets the plain notice, since its text may reach that device. When Herdr is slow to say whose a pane is, the session hears neither the target nor his words and asks again. Words typed with `/boss auto on` may name another time, so the session that collects is woken to set the target anew. The pane he starts auto mode in collects from then on. At the target the server tells the collector once to have the others stop at a safe point. When the collector has been gone for a minute with no successor, the head tower gets that message. A round that cannot be read or written costs its own part, never a switch.
 
@@ -3292,6 +3292,39 @@ If no answer comes, the page says so and does not claim that anything was done.
 It never repeats an act: it reads the entries again and then tells you whether the act arrived.
 What you type stays in the tab's session storage until it is saved or you press **Cancel**.
 The types are in `src/contracts/rules.ts`.
+
+#### Kept for the morning in ADE
+
+**Kept for the morning** under what needs you opens the questions that agents kept for you, by project, on this computer and on a paired phone.
+The line is there only while a card is open.
+While a round collects, it reads **To ask you before you rest** and stands first.
+Its number is in neither the count of what needs you nor the one on the phone's bar.
+The snapshot carries numbers alone, `need: { open, oldest, round? }`, and no text of a card.
+The page loads as a chunk of its own with the first card, reads `GET /<token>/api/need`, and reads again ten seconds after each reply while it is visible.
+
+You answer a card only on its own page: nothing is marked in the list, by a scroll or a swipe, or in the first half second after a card comes up.
+The recommended option stands first and is not chosen for you.
+**Review answers to send** shows every question with your answer, and how many touch production, delete data, change access, cost money, go to others, or cannot be undone.
+Nothing leaves before you press **Send answers** there, and that button takes no press in its first second.
+If a card on that list ends or changes, you look again first.
+
+`POST /<token>/api/need/answer` takes `{ answers: [{ id, digest, answerId, replies }] }` and judges each card alone, as `/boss auto ask` does.
+The reply has a result per card and the names of the agents that hear of it (`src/contracts/need.ts`).
+A card that you answered elsewhere says where, and what you typed stays until you press **No need to keep it**.
+A request holds up to 64 KB, so the page fills each with at most 48,000 bytes of answers: some two hundred plain ones, or three of the longest.
+If no reply comes, the page says so and claims nothing; sending again uses the same `answerId`, so an answer never counts twice.
+What you choose and type stays in the tab's session storage until it is sent.
+
+| Who asks | Number | Texts | Answers |
+|---|---|---|---|
+| This computer's page | Yes | Yes | Yes, recorded as `gui` |
+| A paired device | Yes | Yes | Yes, recorded as `phone` |
+| An operate session | None | 403 `operate_refused` | 403 `operate_refused` |
+| Anyone on an unattended computer | None | 409 `unattended` | 409 `unattended` |
+| A remote browser that is not paired | None | 401 | 401 |
+
+The page cannot decline a card or take one back; `/boss auto ask` can decline.
+The routes of a blocking question, `asks/<id>/answer` and the socket's `ask-answer`, still refuse need cards.
 
 #### The ADE toolbox
 

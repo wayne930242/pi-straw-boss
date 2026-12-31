@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
+import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import { rulesOf } from "./css-rules.ts";
@@ -49,7 +50,7 @@ async function world(t: TestContext, { state = "list", width = "wide", open = tr
 		return { ok: got.status < 400, ...got };
 	};
 	const ade = mountAde({
-		shell: shell as never, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) }, go: (r) => ((it.route = r), draw()),
+		...NO_PAGES, shell: shell as never, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) }, go: (r) => ((it.route = r), draw()),
 		embed: async () => () => {}, info: { open: () => false, close() {} }, now: () => at.now, loadRules: async () => (deps) => mountRules({ ...deps, now: () => at.now, ask }),
 	});
 	const draw = (on = true) => ade.draw(on, net, it.route, { view: "session", ws: "harbor", key: "billing" });
@@ -1230,7 +1231,7 @@ test("under 840 px one column shows, with 全部 to go back; turned wide, both d
 
 // ---------- the look, the demo ----------
 test("更多 is not lit by a page he put aside", () => {
-	assert.match(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), /\.ade-sheet:not\(\[hidden\], \.ade-pop, \[data-aside\]\)/);
+	assert.match(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"), /\.ade-sheet:not\(\[hidden\], \.ade-pop, \[data-aside\][^)]*\)/);
 });
 test("its sheet draws nothing outside ADE, and takes the brush by name with a plain ground where a theme has none", () => {
 	const css = readFileSync(new URL("../gui/rules.css", import.meta.url), "utf8");

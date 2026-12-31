@@ -1,6 +1,6 @@
 import type { Answer } from "pi-better-show";
 import { m } from "./sentences.ts";
-import type { Answer as Posted } from "./post.ts";
+import { type Answer as Posted, newId } from "./post.ts";
 import { operateWhy } from "./termwords.ts";
 import { towerWhy } from "./towerturns.ts";
 
@@ -21,7 +21,6 @@ export const deliverToUnit = (post: (body: Record<string, unknown>) => Promise<P
 	return post({ text, as: "send", guarded: true, block }).then(sent, () => ({ ok: false, reason: m.unsure() }));
 };
 
-const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); // randomUUID needs a secure context, and a phone may reach this page over plain http
 /** A document block's delivery: the Answer (its `ref.block` is the block) and the hash of the text the page drew it from, each answer with an id of its own, which the server spends once. */
 export const deliverToDoc = (post: (path: string, body: Record<string, unknown>) => Promise<Posted>, cap: string, rev: string) => async (answer: Answer): Promise<Delivery> =>
 	post(`doc/${encodeURIComponent(cap)}/answer`, { answerId: newId(), answer, rev }).then(sent, () => ({ ok: false, reason: m.unsure() }));
