@@ -22,23 +22,28 @@ export function refusedText(since: string | undefined, tool: string, kind: Agent
 	return `sb: auto mode is on (since ${clock(since)}; the boss is away): ${tool} waits for the boss and is refused. ${tailOf(kind, tool)}`;
 }
 export const cancelledText = (since: string | undefined, tool: string, kind: AgentKind) => `sb: auto mode started at ${clock(since)}: this ${tool} was cancelled by sb, not by the boss, who is away. ${tailOf(kind, tool)}`;
-/** The transition notice, once per confirmed rev (a steer while a turn runs, `nextTurn` while idle). `night`: the round he rests after (autoround.ts), with his words and his target; only a main posts cards and what it reached. */
+/** Whether he is away until a time, and his words of the night: what every notice of the night begins with. */
+const away = (night: Night | undefined) => `the boss is away${night?.until ? ` until about ${clock(night.until)}` : ""}.${night?.words ? ` His words: 「${night.words}」` : ""}`;
+/**
+ * The transition notice, once per confirmed rev (a steer while a turn runs, `nextTurn` while idle). `night`: the round he rests after (autoround.ts), with his words and his target; none with no round before it. Only a main posts cards and what it reached, and not one of a teammate's device (`none`).
+ * Each fact stands in the one message that needs it (boss 2027-01-01 「這邊也要一併修和精簡」): the form of a card is what `auto ask` prints, not part of this.
+ */
 export function onNotice(since: string | undefined, kind: AgentKind = "main", night?: Night): string {
-	const base = `sb: auto mode is on since ${clock(since)}: the boss is away until they end it. Nothing that waits for them runs; decide only where the boss's words cover it, or park it; never wait for the boss.`;
-	if (!night) return base;
-	const main = kind === "main" ? ` A tab's main posts each new question with \`${cliCommand()} auto ask\` (one CARD on stdin), and the server answers at once: go on as you recommend, or it waits for the morning. ${night.until ? `Before ${clock(night.until)}` : "Before you stop"}, post what you reached of your plan: \`auto report\` with {"reached": ["…"]}.` : "";
-	return `${base} He rests now${night.until ? `, until about ${clock(night.until)}` : ""}${night.collector ? `; ${night.collector} collects the night` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${main}${retarget(night)}${main ? `\n${CARD_TEXT}` : ""}`;
+	const base = `sb: auto mode is on since ${clock(since)}; ${away(night)} Decide only where his words cover it`;
+	if (kind !== "main" || night?.none) return `${base}, else park it; never wait for him.`;
+	const reached = night ? ` ${night.until ? `Before ${clock(night.until)}` : "Before you stop"} post what you reached of your plan: \`auto report\` with {"reached": ["…"]}.${collecting(night)}` : "";
+	return `${base}; never wait for him. Else post the question with \`${cliCommand()} auto ask\` (with no input it prints the form): the server answers at once, go on as you recommend or it waits for the morning.${reached}`;
 }
-/** To the session that collects: no code reads a time out of his words, so the target is still the one set before them. */
-const retarget = (night: Night) => (night.retarget ? ` You collect this night, and these words came with his switch: the target is ${night.until ? `still ${clock(night.until)}` : "not set"}. If they name another time, set it now: \`${cliCommand()} auto until 10:00\`.` : "");
+/** To the session that collects. On 2027-01-01 one read "you collect this night" as its order to patrol for idle mains; sb wakes those itself (capwatch.ts). Its target is told again only when his words seem to name another time (`otherTime`). */
+const collecting = (night: Night) => (night.collects ? ` You collect this night, which means waiting: sb gathers the reports and wakes an idle main that has work. Start no loop, patrol or nudge.${night.retarget ? ` ${night.until ? `The target is ${clock(night.until)}; if his words mean another time` : "No target is set; if his words mean a time"}: \`auto until 10:00\`.` : ""}` : "");
 /** What a session hears when the server could not tell it his words with the notice, and can now. */
-export const wordsNotice = (night: Night): string => `sb: of this night: ${night.collector} collects it${night.until ? `, and he rests until about ${clock(night.until)}` : ""}.${night.words ? ` His words: 「${night.words}」` : ""}${retarget(night)}`;
+export const wordsNotice = (night: Night): string => `sb: ${away(night)}${collecting(night)}`;
 /** The night of a server's reply, or none: an older server sends none, and nothing else of the reply hangs on it. */
 export function nightOf(value: unknown): Night | undefined {
 	const n = value as Partial<Night> | null | undefined;
 	if (typeof n !== "object" || n === null) return undefined;
 	if (n.none === true) return { none: true };
-	return { ...(typeof n.until === "string" ? { until: n.until } : {}), ...(typeof n.words === "string" && typeof n.collector === "string" ? { words: n.words, collector: n.collector, ...(n.retarget === true ? { retarget: true as const } : {}) } : {}) };
+	return { ...(typeof n.until === "string" ? { until: n.until } : {}), ...(typeof n.words === "string" && typeof n.collector === "string" ? { words: n.words, collector: n.collector, ...(n.collects === true || n.retarget === true ? { collects: true as const } : {}), ...(n.retarget === true ? { retarget: true as const } : {}) } : {}) };
 }
 /**
  * The end notice (§8 item 5; boss 2026-12-06, A1, which replaces AR-D3's return): a parked wait stays open for the boss, shown with the others as one list, and its answer comes as any answer does; nobody asks it again. A main and a

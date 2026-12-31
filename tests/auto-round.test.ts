@@ -31,7 +31,7 @@ test("the alert answers before the first send, tells four at a time five seconds
 	await s.pass(60_000);
 	assert.deepEqual(w.at.sent.map((x) => x.to).sort(), many(9).map((u) => u.key));
 	const { text } = w.at.sent[0]!;
-	for (const part of ["「我要睡了，十一點起床」", "This is not auto mode yet and grants nothing", "node '/pkg/dist/server/cli.mjs' auto report <<'JSON'", "auto ask", "boss-main"]) assert.ok(text.includes(part), part);
+	for (const part of ["「我要睡了，十一點起床」", "This is not auto mode yet and grants nothing", "node '/pkg/dist/server/cli.mjs' auto report <<'JSON'", "At night a question waits for the morning when", "boss-main"]) assert.ok(text.includes(part), part);
 	assert.deepEqual(w.file().asked.map((a) => a.told), Array(9).fill("delivered"));
 });
 
