@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { answerOk, cardKind, createCaps, docsOf, isBlocksDoc, listenDocs, loopbackUrl, submitAnswer } from "../src/documents.ts";
+import { answerOk, cardKind, createCaps, docsOf, fitDocs, isBlocksDoc, listenDocs, loopbackUrl, submitAnswer } from "../src/documents.ts";
 import type { Bus } from "../src/owners.ts";
 
 // Document contract v2 (pi-better-show 0.1.0, its README's "Event bus, contract version 2"): `better-show:documents` and `better-show:documents-request`, entries `{id, kind blocks|html|text, display, reason, revision, onScreen, capability?, assets?}` with no
@@ -145,4 +145,16 @@ test("pi-better-show 0.5.0: an answer of 64 questions plus the reserved `pi-note
 	const fields = [...Array.from({ length: 64 }, (_, i) => [`q${i}`, "x"]), ["pi-note", "late thought"]];
 	assert.equal(answerOk({ kind: "form", fields, ref: { block: 0 } }), true);
 	assert.equal(answerOk({ kind: "form", fields: [...fields, ["extra", "x"]], ref: { block: 0 } }), false, "one more is still too many");
+});
+
+test("a list goes into the room there is: whole; else without what the hub works out again and with short reasons; else the newest that fit, to the byte", () => {
+	const docs = Array.from({ length: 6 }, (_, i) => ({ ...V2, v: 2 as const, kind: "blocks" as const, id: `d${i}`, reason: "因".repeat(300), capability: `${BASE}/doc/d${i}/plan.md`, assets: `${BASE}/doc/d${i}/` })), size = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
+	assert.deepEqual(fitDocs(docs, size(docs)), { docs, cut: false });
+	const lean = fitDocs(docs, size(docs) - 1), exact = size(lean.docs);
+	assert.deepEqual([lean.cut, lean.docs.length, lean.docs.every((d) => d.assets === undefined && d.reason.length === 200)], [false, 6, true]);
+	assert.deepEqual(docsOf({ version: 1, documents: lean.docs })!.map((d) => d.assets), docs.map((d) => d.assets), "the hub has them back");
+	assert.equal(fitDocs(docs, exact).docs.length, 6);
+	const five = fitDocs(docs, exact - 1);
+	assert.deepEqual([five.cut, five.docs.map((d) => d.id)], [true, ["d1", "d2", "d3", "d4", "d5"]]);
+	assert.deepEqual(fitDocs(docs, 10), { docs: [], cut: true });
 });

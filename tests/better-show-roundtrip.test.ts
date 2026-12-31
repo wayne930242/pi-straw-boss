@@ -9,7 +9,7 @@ import { DEMO_REVIEW_PICKS } from "../gui/demo-blocks.ts";
 import { createAnswered } from "../src/answered.ts";
 import { type FormMessage, type FormReply, REGISTER } from "../src/bridge.ts";
 import { createHub } from "../src/dialogs.ts";
-import { type Doc, listenDocs, submitAnswer } from "../src/documents.ts";
+import { type Doc, listenDocs, READER2, submitAnswer } from "../src/documents.ts";
 import { type Gui, startGui } from "../src/gui.ts";
 import { canonical } from "../src/history.ts";
 import type { Found, Ref } from "../src/net.ts";
@@ -138,5 +138,15 @@ test("a grouped review and a multi review reach the agent and reload with all th
 		assert.deepEqual(sent.slice(before).map((s) => s.message.content), [['User reviewed "":', ...lines].join("\n")]);
 	}
 	assert.deepEqual((json(await ask(t.gui, path)).answered as { done: unknown }).done, choices.map(({ fields }, i) => [i, fields]));
+	t.off();
+});
+
+test("a pi-better-show that knows no reader (the bundled 0.12.0) goes on as before when sb announces one", async () => {
+	const t = await host();
+	await show.show(work, ["plan.md"], "Read this", "page");
+	const before = t.listed.docs;
+	for (const present of [true, false]) bus.emit(READER2, { version: 2, present });
+	assert.deepEqual(t.listed.docs, before);
+	assert.equal((await ask(t.gui, `api/doc/${t.relay()["plan.md"]}`)).status, 200);
 	t.off();
 });

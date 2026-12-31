@@ -3022,23 +3022,27 @@ A button or link the mouse left focused (the logo after a click) does not hold S
 
 #### Documents
 
-A session that shows documents with pi-better-show lists them in its dossier under **Documents**, and a click opens one as a tile beside the current view. An HTML document runs in a sandboxed frame without scripts; a text document renders read only.
+A session that shows documents with pi-better-show lists them in its dossier under **Documents**, and a click opens one as a tile beside the current view. In ADE each document of a `show_doc` call also has a card in the conversation, with its file name, the agent's reason, and **Read**, which opens it in the sheet. With pi-better-show 0.15.0 or newer in the session, a document stays readable here and on a paired phone for as long as the session lists it, also after its browser tab on the computer is closed. An HTML document runs in a sandboxed frame without scripts; a text document renders read only.
 
 <details>
 <summary>Details</summary>
 
 A session that shows documents with [pi-better-show](https://www.npmjs.com/package/pi-better-show) 0.1.0 or newer (`show_doc`, or a Mini SDD spec that opens on its own) lists them in its dossier under **Documents** within 2 s, and a parchment badge on a unit's token counts those still on screen in its terminal (a tower lists them only in its dossier). On that session's comms a document that arrives opens as a tile beside the log without taking focus, unless four tiles are open already (it never pushes out one you opened); anywhere else (the map, a base, another session) only the badge changes, and a page that opens on a session with documents opens none. Straw Boss still lists documents from the archived pi-herdr-doc-review; only pi-better-show delivers interactive Markdown block answers to the owner.
 
-The GUI bundles pi-better-show 0.11.0 for Markdown blocks.
+While a server takes a session's documents, the session's bridge tells pi-better-show so (`better-show:reader`), and pi-better-show 0.15.0 or newer then keeps its page server running with every tab closed. `show_doc` opens its browser tab as before. The bridge takes it back when the session ends, or when the server has been gone for a minute, and says it again when a server is back. An older pi-better-show ignores the message: its documents can be read here only while a tab is open on the computer, and otherwise the page says that the document's page is closed there.
+
+The GUI bundles pi-better-show 0.12.0 for Markdown blocks.
 In a multi-question `form`, you can revise answers locally until you click **Send all answers**.
 If a selected value differs from its label, sb shows the outgoing text for confirmation before sending it.
 In a standalone `options` block, **Choose and send** sends that choice immediately, without a confirmation step.
 
-A click in the dossier opens one, and so does **open beside** on a `show_doc` card while its document is listed (an older card stays text). An HTML document is a frame sandboxed without scripts: the page's attribute and the server's policy both leave it an opaque origin, so it runs no script, cannot read the API or the cookie, and loads only images, stylesheets, and fonts from its own directory. Its links open in a new tab, and a form with `action="cgi-bin:pi-answer"` answers the session exactly as a Chawan submission does (the owner delivers it): each page view can send once, so **Back** and submit says "Already sent" and **Reload** sends again.
+A click in the dossier opens one, and so does **open beside** on a `show_doc` card while its document is listed (an older card stays text). In ADE the card's **Read** does, and a document that is no longer listed says so in its place; a picture opens on the computer only. A Markdown document shows the pictures of its own folder. An HTML document is a frame sandboxed without scripts: the page's attribute and the server's policy both leave it an opaque origin, so it runs no script, cannot read the API or the cookie, and loads only images, stylesheets, and fonts from its own directory. Its links open in a new tab, and a form with `action="cgi-bin:pi-answer"` answers the session exactly as a Chawan submission does (the owner delivers it): each page view can send once, so **Back** and submit says "Already sent" and **Reload** sends again.
 
 Answers travel in the URL of a GET, as in Chawan, and stay in the browser's history: keep secrets out of document forms. **Open in a new tab** shows the same sandboxed page. A text document renders read only, as markdown for `.md` and as plain text otherwise. When the owner reports a new revision a tile that shows reloads, and a hidden one (another tab of tiles) says so and loads when it shows; a document closed in its session, or a session that ended, leaves its tile saying it is no longer listed.
 
-A session lists at most 32 documents; a list too large for the dialog channel is dropped (the dossier says to read them in the terminal), and documents never hold back its dialogs.
+When the computer is too busy to hand a document over within the time limit, the page says that it is still open and offers **Load again**; an answer sent at that moment is not delivered, and the page says to send it again.
+
+A session lists at most 32 documents. Of a list too large for the dialog channel the newest are kept (the dossier says that the oldest are left out), and documents never hold back its dialogs.
 
 </details>
 

@@ -161,3 +161,50 @@ test("a text tile renders read only: markdown for .md, plain text otherwise, fro
 	assert.equal(sb.find((e) => e.tag === "pre")?.textContent, "revision 2", "a slower load of an older revision does not win");
 	docHooks.load = undefined;
 });
+
+test("a document outside the session's directory is found by its ~ path or its file name, the call's reason telling two of one name apart; one inside is never guessed", () => {
+	const cards = [card("h", "~/notes/plan.md"), card("o1", "out.md", { reason: "first" }), card("o2", "out.md", { reason: "second" })], at = (path: string, reason?: string) => docFor(cards, "/work/app", path, reason)?.cap;
+	assert.equal(at("/Users/me/notes/plan.md"), "h");
+	assert.equal(at("/home/me/notes/plan.md"), "h");
+	assert.equal(at("/srv/notes/plan.md"), undefined);
+	assert.equal(at("/tmp/a/out.md", "first"), "o1");
+	assert.equal(at("../b/out.md", "second"), "o2", "a relative path that leaves the directory too");
+	assert.equal(at("/tmp/c/out.md", "neither"), "o2", "the newest");
+	assert.equal(at("docs/out.md", "first"), undefined, "a file of the directory is listed by its path, so this one is not listed");
+});
+
+test("a document the computer was too slow to hand over offers to load again; one whose page is shut there says that, with no button; a text he has stays in place", async () => {
+	const texts = (el: El): string => el.textContent, button = (el: El) => el.find((e) => e.tag === "button" && texts(e) === "Load again");
+	docHooks.load = async () => "slow";
+	const t = docTile("u", card("busy", "busy.md")).body() as unknown as El;
+	await settle();
+	assert.match(texts(t), /still open/);
+	assert.doesNotMatch(texts(t), /Unavailable/);
+	docHooks.load = async () => ({ text: "here now" });
+	button(t)!.onclick!();
+	await settle();
+	assert.match(texts(t), /here now/);
+	assert.equal(button(t), undefined);
+	docHooks.load = async () => "slow";
+	refreshDocs(new Map([["busy", card("busy", "busy.md", { revision: 2 })]]));
+	seen.at(-1)!([{ isIntersecting: true }]);
+	await settle();
+	assert.match(texts(t), /here now/, "the text he reads is not taken away");
+	assert.match(texts(t), /still open/);
+	docHooks.load = async () => "no_page";
+	const shut = docTile("u", card("shut", "shut.md")).body() as unknown as El;
+	await settle();
+	assert.match(texts(shut), /closed on the computer/);
+	assert.equal(button(shut), undefined, "asking again would not help");
+	docHooks.load = undefined;
+});
+
+test("a picture in a document's text is drawn from its own capability route; one that leaves the folder, or is on the web, stays text or a link", async () => {
+	docHooks.load = async () => ({ text: "![Map](./img/a%20b.png) ![Map](./img/map.png)\n\n![Up](../secret.png)\n\n![Web](https://example.com/x.png)" });
+	const t = docTile("u", card("pics", "pics.md")).body() as unknown as El, srcs: (string | undefined)[] = [];
+	await settle();
+	t.find((e) => (e.tag === "img" && srcs.push(e.attrs.get("src")), false));
+	assert.deepEqual(srcs, ["doc/pics/img/map.png"]);
+	assert.match(t.textContent, /!\[Up\]\(\.\.\/secret\.png\)/);
+	docHooks.load = undefined;
+});

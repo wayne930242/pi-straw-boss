@@ -18,8 +18,10 @@ import { unitsOf } from "./units.ts";
 
 export const SANDBOX = "allow-forms allow-popups allow-popups-to-escape-sandbox";
 export interface Loaded { text: string; /** The hash of the text, which an answer names (src/docs.ts). */ rev?: string; /** What the server's record says of the document's blocks. */ answered?: { done: [number, Fields][]; pending: number[]; unreadable?: boolean } }
-export const docHooks: { src?(cap: string): string; load?(cap: string): Promise<Loaded | undefined>; post?(path: string, body: Record<string, unknown>): ReturnType<typeof post>; image?(cap: string, ref: string): string | undefined } = {};
-type Open = { card: DocCard; tile: Tile; loaded: number; seq: number; failed?: boolean; shown: boolean; gone: boolean; body: HTMLElement; state: HTMLElement; off: HTMLElement; frame?: HTMLIFrameElement };
+/** Why a text did not come though its document is listed: the computer took too long, or the page it is read from is shut there (an older pi-better-show shuts it with the last tab). */
+export type Miss = "slow" | "no_page";
+export const docHooks: { src?(cap: string): string; load?(cap: string): Promise<Loaded | Miss | undefined>; post?(path: string, body: Record<string, unknown>): ReturnType<typeof post>; image?(cap: string, ref: string): string | undefined } = {};
+type Open = { card: DocCard; tile: Tile; loaded: number; seq: number; failed?: boolean; /** A text of it is on the page. */ drawn?: boolean; shown: boolean; gone: boolean; body: HTMLElement; state: HTMLElement; off: HTMLElement; frame?: HTMLIFrameElement };
 const open = new Map<string, Open>();
 
 /** A path folded the way show_doc resolves it against the session's directory, so a call's path and a document's display compare. */
@@ -28,8 +30,13 @@ export function resolvePath(path: string, cwd = "") {
 	for (const part of (path.startsWith("/") ? path : `${cwd}/${path}`).split("/")) if (part === "..") out.pop(); else if (part && part !== ".") out.push(part);
 	return `/${out.join("/")}`;
 }
-/** The listed document a show_doc path names. */
-export const docFor = (cards: DocCard[] | undefined, cwd: string | undefined, path: string) => cards?.find((c) => resolvePath(c.display, cwd) === resolvePath(path, cwd));
+/** The listed document a show_doc path names. Its display is a path in the session's directory; one outside it goes by a `~` path, or else by its file name alone, and then the call's `reason` tells two of one name apart. */
+export function docFor(cards: DocCard[] | undefined, cwd: string | undefined, path: string, reason?: string) {
+	const at = resolvePath(path, cwd), exact = cards?.find((c) => resolvePath(c.display, cwd) === at);
+	if (exact || (!cwd && !path.startsWith("/")) || (cwd && at.startsWith(`${resolvePath(cwd)}/`))) return exact;
+	const home = /^\/(?:(?:Users|home)\/[^/]+|root)(?=\/)/.exec(at)?.[0], named = cards?.filter((c) => (c.display.startsWith("~/") ? home !== undefined && home + c.display.slice(1) === at : !c.display.includes("/") && at.endsWith(`/${c.display}`)));
+	return named?.find((c) => c.reason === reason) ?? named?.at(-1);
+}
 /** What arrived since the unit's last snapshot (none the first time a unit is seen); `seen` keeps each unit's display names, which outlive
  *  a capability a restarted server or bridge mints afresh. */
 export function arrivals(seen: Map<string, Set<string>>, key: string, cards: DocCard[] = []) {
@@ -38,14 +45,14 @@ export function arrivals(seen: Map<string, Set<string>>, key: string, cards: Doc
 	return known ? cards.filter((c) => !known.has(c.display)) : [];
 }
 
-/** A Markdown document's blocks (docs/specs/2026-11-07-better-show-host.md): comfortable, answered on the document's own route, locked for this text (its hash: an edit opens the blocks again), and a review's images only from the document's capability route (src/docs.ts serves a Markdown document's images). A name is any letters, digits, and `_ .@+-`, as the server serves; no separator but `/` between folders, and `.` and `..` never. */
+/** A Markdown document's blocks (docs/specs/2026-11-07-better-show-host.md): comfortable, answered on the document's own route, locked for this text (its hash: an edit opens the blocks again), and its pictures, a review's and the text's own, only from the document's capability route (src/docs.ts serves a Markdown document's images). A name is any letters, digits, and `_ .@+-`, as the server serves; no separator but `/` between folders, and `.` and `..` never. */
 const SAFE_IMAGE = /^(?!\/)(?:[\p{L}\p{N}_ .@+-]+\/)*[\p{L}\p{N}_ .@+-]+\.(?:png|jpe?g|gif|webp|svg)$/iu;
 const docHost = (cap: string, rev: string, known: boolean) => ({
 	density: "comfortable" as const,
 	doc: cap,
 	scope: ["doc", cap, rev],
 	ready: async () => known,
-	image: (ref: string) => (SAFE_IMAGE.test(ref) && !ref.split("/").some((part) => part === ".." || part === ".") ? (docHooks.image?.(cap, ref) ?? `doc/${encodeURIComponent(cap)}/${ref.split("/").map(encodeURIComponent).join("/")}`) : undefined),
+	image: (written: string, ref = written.replace(/^(?:\.\/)+/, "")) => (SAFE_IMAGE.test(ref) && !ref.split("/").some((part) => part === ".." || part === ".") ? (docHooks.image?.(cap, ref) ?? `doc/${encodeURIComponent(cap)}/${ref.split("/").map(encodeURIComponent).join("/")}`) : undefined),
 	send: (answer: Parameters<ReturnType<typeof deliverToDoc>>[0]) => deliverToDoc((path, body) => (docHooks.post ?? post)(path, body), cap, rev)(answer),
 });
 
@@ -62,10 +69,19 @@ function load(o: Open) {
 	say(o, "");
 	if (o.frame) return void (o.frame.src = src(o.card.cap));
 	const cap = o.card.cap, blocks = o.card.kind === "blocks", seq = ++o.seq; // only the latest load lands
-	void (docHooks.load?.(cap) ?? fetch(`api/doc/${encodeURIComponent(cap)}`, { cache: "no-store" }).then((r) => (r.ok ? (r.json() as Promise<Loaded>) : undefined))).then(
-		(d) => o.seq !== seq || (d ? o.body.replaceChildren(blocks ? drawn(cap, d) : h("pre", { class: "doc-pre" }, d.text)) : fail(o, m.doc_gone())),
-		() => o.seq !== seq || fail(o, m.unreachable()),
+	void (docHooks.load?.(cap) ?? fetch(`api/doc/${encodeURIComponent(cap)}`, { cache: "no-store" }).then(async (r) => (r.ok ? (r.json() as Promise<Loaded>) : missOf(await r.json().catch(() => undefined))))).then(
+		(d) => o.seq !== seq || (typeof d === "object" ? ((o.drawn = true), o.body.replaceChildren(blocks ? drawn(cap, d) : h("pre", { class: "doc-pre" }, d.text))) : d === "slow" ? miss(o, m.doc_slow(), true) : miss(o, d ? m.doc_no_page() : m.doc_gone())),
+		() => o.seq !== seq || miss(o, m.unreachable(), true),
 	);
+}
+const missOf = (body: { error?: unknown } | undefined): Miss | undefined => (body?.error === "slow" || body?.error === "no_page" ? body.error : undefined);
+/** A text that did not come: where it would stand when nothing is there yet, with the button that asks again when that can help; else in the bar, over the text he has. */
+function miss(o: Open, text: string, again = false) {
+	if (o.drawn) return void fail(o, text);
+	fail(o, "");
+	const go = again && h("button", { type: "button", class: "later" }, m.doc_again());
+	if (go) go.onclick = () => o.gone || load(o);
+	o.body.replaceChildren(h("div", { class: "chat-empty", role: "status" }, h("p", null, text), go));
 }
 
 /** The tile of a document (the open one when it is open already); `unit` names its session in the title. `sheet`: the one ADE's sheet shows (docsheet.ts), apart from a tile that Dashboard has open. */

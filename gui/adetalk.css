@@ -3,9 +3,9 @@
 @media all {
 @layer standard {
 /* The conversation in ADE (adetalk.ts, adetail.ts): one reading column of 720 px that grows up from the message box. A card is edged in the colour of what it is, a question or an error; no shadow, no gradient, no motion.
-   The colours are the theme's; `--off` and `--need-line` are the Quiet theme's own and have a fallback, since ADE can wear any theme. */
+   The colours are the theme's; `--need-line`, and `--off` behind ade.css's `--ade-off`, are the Quiet theme's own and have a fallback, since ADE can wear any theme. */
 [data-mode="ade"] .comms-in {
-	--ade-off: var(--off, color-mix(in srgb, var(--dim) 72%, var(--bg))); --ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
+	--ade-need-line: var(--need-line, color-mix(in srgb, var(--amber) 40%, var(--line)));
 
 	> .chat-root { border-bottom: 0; }
 	.chat-scroll { display: flex; flex-direction: column; overscroll-behavior: auto; } .chat-scroll > * { flex: none; } .chat-scroll:focus-visible { outline: none; } /* the page focuses the log on entry: no ring across the window */
@@ -38,11 +38,14 @@
 	.dl > :is(i, b) { color: var(--dim); font-style: normal; font-weight: 400; user-select: none; } .dl > i { font-size: 12px; text-align: right; } .dl > b { text-align: center; }
 	.dl > span { padding-left: 6ch; text-indent: -6ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 	.dl[data-sign="+"] { background: var(--raised); } .dl[data-sign="+"] > b { color: var(--text); } .dl:is([data-sign="-"], [data-sign="gap"]) { color: var(--dim); }
+	/* The documents a call shows (doccard.ts), in sight under its shut row. */
+	.doc-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+	.doc-card > div { flex: 1; display: grid; min-width: 0; overflow-wrap: anywhere; } .doc-card > button { flex: none; } .doc-card :is(span, em) { color: var(--dim); font: 13px/20px var(--sans); }
 	.ade-more { min-height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 13px var(--sans); cursor: pointer; } .ade-more:hover { color: var(--text); } .ade-diff > .ade-more { margin-left: 56px; }
 	.tx:not([data-newest], [data-open]) .ade-fold > .md { max-height: calc(var(--lines) * 26px); overflow: hidden; } .tx:is([data-newest], [data-open]) .ade-fold > .ade-more { display: none; }
 
 	/* The cards at the end: what waits for him, and what stopped the agent. */
-	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } .ade-waits { display: grid; gap: 12px; }
+	.ade-tail { display: grid; gap: 12px; margin-top: 12px; } .ade-tail > :empty { display: none; } :is(.ade-waits, .doc-cards) { display: grid; gap: 12px; }
 	:is(.ade-tail > .ade-ask, .ade-tail .wait-card, .ade-error) { position: relative; box-sizing: border-box; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--ade-need-line); border-radius: 8px; background: var(--surface-0); }
 	.ade-tail .ade-error { border-color: color-mix(in srgb, var(--ade-state, var(--err)) 55%, var(--bg)); } .ade-error .ade-tag { color: var(--err-text, var(--err)); } .ade-tail .ade-error .ask-send:not(:disabled) { background: var(--ade-state, var(--err)); }
 	.ade-tail > .ade-ask:not(:has(.ask)) { display: none; }
@@ -90,12 +93,12 @@
 	[data-mode="ade"] .comms-in {
 		.chat-scroll { padding-inline: 16px; }
 		.act > summary { min-height: 44px; } .dl { font-size: 12px; }
-		.ade-tail button.ask-opt { min-height: 44px; padding-top: 10px; font-size: 15px; } .ade-tail button.ask-opt::before { top: 13px; } .ade-tail .ask-opt small { flex: 1 1 100%; }
+		.ade-tail .ask-opt small { flex: 1 1 100%; }
 		:is(.ade-more, .cmp-yes, .cmd-item), :is(.ade-tail, .composer) :is(.ask-send, .ask-cancel, .cmp-link, .cmp-send, .cmp-alt) { min-height: 44px; }
 		.ade-tail :is(.ask-send, .ask-cancel, .ask-acts .cmp-link) { min-height: 44px; } /* as exact as the rule that makes them 32 px on a wide screen, which won over the line above */
 		/* The question card as frame 13 has it: each choice one large target, and Send the lowest and widest, 8 px from the rest. */
 		.ade-tail .ask-opts { gap: 8px; }
-		.ade-tail button.ask-opt { min-height: 58px; align-content: center; padding: 10px 12px 10px 40px; border: 1px solid var(--line); border-radius: 8px; }
+		.ade-tail button.ask-opt { min-height: 58px; font-size: 15px; align-content: center; padding: 10px 12px 10px 40px; border: 1px solid var(--line); border-radius: 8px; }
 		.ade-tail button.ask-opt[aria-checked="true"] { border-color: var(--text); background: var(--ade-open); }
 		.ade-tail button.ask-opt::before { top: calc(50% - 7px); left: 14px; }
 		.ade-tail .ask-own { min-height: 48px; }
@@ -112,12 +115,10 @@
 		.cmd-list { right: 0; left: 0; bottom: 0; width: auto; }
 	}
 	/* While he types (frame 15): +, /, 收鍵盤 and Send on a row of their own over the keyboard; Stop waits until the keyboard is down, unless there is nothing to send. */
-	@media (max-width: 640px) {
-		[data-mode="ade"][data-kbd] .comms-in .composer:focus-within {
-			.cmp-hide { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
-			textarea:not(:placeholder-shown) ~ .cmp-acts > .cmp-stop { display: none; }
-			.cmp-send:not(:disabled) { min-width: 96px; background: var(--text); color: var(--bg); font-weight: 600; }
-		}
+	[data-mode="ade"][data-kbd] .comms-in .composer:focus-within {
+		.cmp-hide { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+		textarea:not(:placeholder-shown) ~ .cmp-acts > .cmp-stop { display: none; }
+		.cmp-send:not(:disabled) { min-width: 96px; background: var(--text); color: var(--bg); font-weight: 600; }
 	}
 	/* The keyboard leaves half a phone: the log gives way to the box, and while he types the todos and the monitors fold; one he is on stays under his finger. What he has queued stays, a line each (style.css). */
 	[data-mode="ade"][data-kbd] .comms-in {

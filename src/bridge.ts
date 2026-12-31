@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getPackageDir, VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER } from "./bridgewire.ts";
-import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, listenDocs, submitAnswer, submitForm } from "./documents.ts";
+import { answerOk, type BlockAnswer, type Doc, type Fields, fieldsOk, fitDocs, listenDocs, READER2, submitAnswer, submitForm } from "./documents.ts";
 import { type Answer, type Bus, type Dialog, OWNERS, type OwnerAdapter, takesCancel, type Verdict } from "./owners.ts";
 import { type Ask, type Cmd, listCommands, MAX_PREFIX, namesOk } from "./commands.ts";
 import { inPi } from "./picommands.ts";
@@ -37,7 +37,7 @@ import { trackRest } from "./restfacts.ts";
 // call, or the session's end. An answer whose verdict does not come within 2 s leaves it `unknown`: later answers get `busy` until it closes.
 // The bridge follows gui.json from the session's start (a stat every 2 s), so it is on G's channel whenever a server runs: the key pad's
 // Enter guard asks it what the editor would submit (`probe`, probe.ts), and it answers with a class and at most a command name, never the draft (for a command draft, and only when the probe carries a nonce, also the HMAC of the line under it: one-tap, runs.ts; and only when it carries `flags`, an operate session's, whether a command draft is a `!` shell line or a /boss command). It relays
-// the documents the session shows with its dialogs (documents.ts) and hands a form answer for one of them to their owner. The composer's `/` menu
+// the documents the session shows with its dialogs (documents.ts) and hands a form answer for one of them to their owner; while a server takes them it tells pi-better-show so (`readers`), which then keeps them readable with every browser tab closed. The composer's `/` menu
 // asks it (`commands`) for the session's commands that match what is typed, pi's built-ins among them when asked, and it answers with their names, sources, and descriptions.
 // A close button asks it (`close`) to quit its session the way /boss close does (panefull.ts), which answers whether it will. Close all asks it
 // first (`close-check`, closeall.ts) whether the session can be closed without losing work; that question never quits anything.
@@ -53,7 +53,7 @@ import { trackRest } from "./restfacts.ts";
 
 export { guiNamespace, MAX_QUEUED, QUEUED_TEXT, REGISTER };
 // pi-intercom has no unregister: every host the session joins stays one of its channels, and the broker takes at most 32 per session (the tab, the viewer, and the hub's own take a few).
-const VERDICT_MS = 2000, POLL_MS = 2000, KEEP_MS = 120_000, KEEP = 16, MAX_GUIS = 16, MAX_MESSAGE = 15 * 1024;
+const VERDICT_MS = 2000, POLL_MS = 2000, /** A server gone this long has stopped; a restart or a reconnect takes less. */ LOST_MS = 60_000, KEEP_MS = 120_000, KEEP = 16, MAX_GUIS = 16, MAX_MESSAGE = 15 * 1024;
 /** `finish` waits this long (in 50 ms steps) for pi to take its queue back after the key; a `begin` ticket is good for the same time and more. */
 const PULL_WAIT_MS = 1500, PULL_STEP_MS = 50, TICKET_MS = 10_000;
 /** What `finish` leaves alone before the hub's deadline, so an answer still arrives in time; and how long the messages handed over stay kept for the same take-back asked again. */
@@ -62,7 +62,7 @@ const clipQueued = (text: string) => (text.length > QUEUED_TEXT ? `${text.slice(
 export type Outcome = "accepted" | "rejected" | "stale" | "busy" | "unknown";
 export interface Ack { version: 1; type: "ack"; bridgeId: string; id: string; answerId: string; outcome: Outcome; reason?: string; by?: string }
 /** `closed`: dialogs closed in the last 2 minutes (at most 16), so an answer that comes late hears who closed it, and a resent one that won, that it won. */
-/** `documents`: what the document owner lists now; `docsCut` when they did not fit the message (they are dropped first). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
+/** `documents`: what the document owner lists now; `docsCut` when they did not all fit the message (the oldest are left out first, before anything else of it). `queued`: the session's queue, oldest first. `monitors`: its background monitors. `todo`: its todo list in short. */
 export interface Dialogs { version: 1; type: "dialogs"; loaded?: string; bridgeId: string; pane: string; file: string | null; dialogs: Dialog[]; secretOpen?: boolean; closed: Closed[]; documents?: Doc[]; docsCut?: true; queued?: Queued[]; monitors?: Monitor[]; background?: Background; todo?: TodoSum; /** What it knows of why it rests (restfacts.ts). */ rest?: RestWire; /** From how many tokens pi compacts, and whether it does now. */ compact?: Compact; /** The verbs this bridge answers beyond the first ones (`park`: /boss park all; `reload`: the reload pass), so a hub tells an older session apart from one that did not answer. */ can?: ("park" | "reload")[]; /** This session's sb: the version it loaded, how its runtime started, and the pass that reloaded it (reloadself.ts). */ sb?: SbFacts }
 /** `allow`: the dialog was a gate or an approval and ended with an explicit yes, whoever gave it (the page, the terminal, the sender's device). */
 export interface Closed { id: string; by: string; answerId?: string; allow?: true }
@@ -127,13 +127,30 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		const mons = final ? [] : (monitors?.list() ?? []);
 		let msg: Dialogs = { version: 1, type: "dialogs", loaded: reading?.session, bridgeId, pane: where(env).sbPane!, file: file() ?? null, dialogs, secretOpen: !final && open().some(r => r.state === "open" && r.d.secret), closed, documents: final ? [] : docs, ...(queue.length ? { queued: queue } : {}), ...(mons.length ? { monitors: mons } : {}), ...(!final && background?.current() ? { background: background.current() } : {}), ...(todo && !final ? { todo } : {}), ...(rest && !final ? { rest: rest.wire() } : {}), ...(compact && !final ? { compact } : {}), ...(park || reload ? { can: [...(park ? ["park" as const] : []), ...(reload ? ["reload" as const] : [])] } : {}), ...(reload ? { sb: {...reload.facts(),pi:PI_VERSION} } : {}) };
 		const big = () => Buffer.byteLength(JSON.stringify(msg)) > MAX_MESSAGE; // in bytes, as the broker counts
-		if (big()) msg = { ...msg, documents: [], docsCut: true }; // the documents go first: they stay in the terminal, and the unit says so
+		if (big()) { // the documents give way first, the oldest before the rest: they stay on the computer, and the unit says so
+			msg = { ...msg, documents: [] };
+			const fit = fitDocs(docs, MAX_MESSAGE - Buffer.byteLength(JSON.stringify(msg)) - 20); // 20: `docsCut`
+			msg = { ...msg, documents: fit.docs, ...(fit.cut ? { docsCut: true as const } : {}) };
+		}
 		if (big() && msg.rest) { // then why it rests: not known. The two times stay: without them the server would go on with the last ones it heard, and a successor could count as stopped while a reply is due
 			const { started, replyUntil } = msg.rest;
 			msg = { ...msg, rest: { ...(started !== undefined ? { started } : {}), ...(replyUntil !== undefined ? { replyUntil } : {}), uncertain: true } };
 		}
 		if (big()) msg = { ...msg, dialogs: dialogs.map(({ select, questions, ...d }) => ({ ...d, big: true as const })) }; // shown read-only: too long to show
 		send(target(), msg);
+	};
+	/** Whether a server takes this session's documents: the hub in this process, or G on its channel. */
+	const heard = () => {
+		if (local()) return true;
+		const at = g && g !== me() && alive() ? chans.get(g)?.snapshot() : undefined;
+		return Boolean(at?.connected && at.owner?.sessionId === g);
+	};
+	let reader = false, lost: number | undefined;
+	const announce = (present: boolean) => ((reader = present), (lost = undefined), bus.emit(READER2, { version: 2, present }));
+	/** Tells pi-better-show whether the listed documents are read here. Nothing but this and the session's end stops its page server, so a server that is gone for good is told too. */
+	const readers = () => {
+		if (heard()) reader ? (lost = undefined) : announce(true);
+		else if (reader && Date.now() - (lost ??= Date.now()) >= LOST_MS) announce(false);
 	};
 	// gui.json names the server's session; it is read at the session's start and then on every mtime change, checked every 2 s (unref'd).
 	const follow = () => {
@@ -169,7 +186,7 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		if (ch) chans.set(to, ch);
 	};
 	const onEvent = (from: string, ch: Channel, e: Event) => {
-		if (e.type === "owner" || e.type === "connection") return from === g && push();
+		if (e.type === "owner" || e.type === "connection") return from === g && (push(), readers());
 		const owner = ch.snapshot().owner, p = e.payload;
 		if (p?.type === "loaded" || p?.type === "retry-turn" || p?.type === "probe" || p?.type === "commands" || p?.type === "close" || p?.type === "close-check" || p?.type === "park" || p?.type === "reload") follow(); // a probe goes only to the server gui.json names at this moment
 		// Only G's own session, as the broker's current owner of this channel and the server gui.json names now, may answer, probe, or ask for a sync.
@@ -408,7 +425,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		offs = [...OWNERS.map((o) => o.listen(bus, report)), listenDocs(bus, (d) => ((docs = d), changed())), () => monitors?.off(), () => background?.off()];
 		seen = -1; // a new session file (/new, /resume) is told to the server at once
 		follow();
-		if (!poll) (poll = setInterval(follow, POLL_MS)).unref?.();
+		if (heard()) announce(true); // said again: the documents' owner may be a new one
+		if (!poll) (poll = setInterval(() => (follow(), readers()), POLL_MS)).unref?.();
 	});
 	pi.on("tool_execution_start", (e, ctx) => {
 		const signal = ctx.signal, entry: { tool: string; signal?: AbortSignal; stop?: () => void } = { tool: e.toolName, signal };
@@ -433,7 +451,8 @@ export function startBridge(pi: ExtensionAPI, { env, dir, local, close, verifyRe
 		[...calls.values()].forEach((c) => c.stop?.());
 		calls.clear();
 		offs.splice(0).forEach((off) => off());
+		if (reader) announce(false); // after the listeners are off: the list it brings is nobody's any more
 		(clearInterval(poll), (poll = undefined));
 	});
-	return { loaded: readLoaded, cancelWaits, deliver, sync: () => ((seen = -1), follow()), probe: (nonce, flags) => editor(nonce, flags), commands, form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
+	return { loaded: readLoaded, cancelWaits, deliver, sync: () => ((seen = -1), follow(), readers()), probe: (nonce, flags) => editor(nonce, flags), commands, form, close: shut, closeCheck, turn: { running: () => !idle(), blockers, abort: () => abort() }, pull };
 }
