@@ -12,26 +12,39 @@ import { graphed, type PlanAt, planOfTodos, planView } from "./plangraph.ts";
 const opened = new Map<string, Set<string>>();
 /** What each list shows, so that a net that says the same of the queue leaves its rows alone: a net comes every few seconds. The words and the view count too: a theme has its own words, and its letters may take a fourth line in a row of the same size, which no observer reports. */
 const drawn = new WeakMap<object, string>();
-/** What the session's queue holds, under the chat as the bubbles it will become, until a turn takes them. `server`: the tower's queue is the sb server's (events for its next run), not pi's: its rows say so, and there is no Edit, which the server always refuses. A row cut by the clamp opens to its full text on a click, Enter or Space, and closes again. */
-export function drawQueued(view: HTMLElement, list: Queued[] | undefined, session = "", server = false) {
+/** What the session's queue holds, under the chat as the bubbles it will become, until a turn takes them. `server`: the tower's queue is the sb server's (events for its next run), not pi's: its rows say so, and there is no Edit, which the server always refuses. A row cut by the clamp opens to its full text on a click, Enter or Space, and closes again. `back`: ADE on a phone, where every row stays in view, says so in a word and its press is Edit's. */
+export function drawQueued(view: HTMLElement, list: Queued[] | undefined, session = "", server = false, back = false) {
 	const box = view.querySelector<HTMLElement>(".queue-list");
 	if (!box) return;
 	box.hidden = !list?.length;
 	const act = view.querySelector<HTMLElement>(".queue-act");
-	if (act) act.hidden = !list?.length || server;
+	box.classList?.toggle("q-view", back); // the limits on its height hold for a tower's rows too, which nothing takes back
+	back &&= !server && Boolean(act);
+	if (act) act.hidden = !list?.length || server || back;
 	const label = (q: Queued) => q.as === "start" ? m.queued_start() : q.why ? { off: m.queued_wait_off, refused: m.queued_wait_refused, full: m.queued_wait_full, offline: m.queued_wait_offline, unproven: m.queued_wait_unproven }[q.why]() : server ? m.queued_server() : q.as === "steer" ? m.queued_steer() : m.queued_follow();
-	const said = JSON.stringify([session, document.documentElement?.dataset.view, ...(list ?? []).map((q) => [q.as, label(q), q.text])]);
+	const said = JSON.stringify([session, back, document.documentElement?.dataset.view, ...(list ?? []).map((q) => [q.as, label(q), q.text])]);
 	if (drawn.get(box) === said) return;
 	drawn.set(box, said);
 	const live = new Set<string>(), mine = opened.get(session) ?? new Set<string>(), seen = new Map<string, number>();
 	opened.set(session, mine);
-	box.replaceChildren(...(list ?? []).map((q) => {
+	box.replaceChildren(...(list ?? []).map((q, i, all) => {
 		const p = Object.assign(document.createElement("p"), { title: q.text }), body = document.createElement("span"); // the padding sits on `p`: padding inside a clamped box shows a sliver of the fourth line
 		const same = `${q.as}\n${q.text}`, nth = seen.get(same) ?? 0, key = `${same}\n${nth}`;
 		seen.set(same, nth + 1);
 		live.add(key);
 		body.append(Object.assign(document.createElement("b"), { textContent: label(q) }), q.text);
 		p.append(body);
+		if (back) {
+			p.className = "q-back";
+			// The session gives all it has queued back at once, so with several the last row says so.
+			if (i === all.length - 1) p.append(h("i", null, i ? m.queue_edit() : m.ade_edit()));
+			const take = () => act!.querySelector("button")?.click();
+			p.setAttribute("role", "button"), p.setAttribute("tabindex", "0");
+			p.addEventListener("mousedown", (e) => e.preventDefault()); // the box keeps the focus, and the keyboard stays up
+			p.addEventListener("click", take);
+			p.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), take()));
+			return p;
+		}
 		if (mine.has(key)) p.setAttribute?.("data-open", ""); // before it is laid out: the observer's notice would open it a frame late
 		const show = () => {
 			const open = mine.has(key);
@@ -126,12 +139,12 @@ export function drawMonitors(view: HTMLElement, list: Monitor[] | undefined) {
 		return li;
 	}));
 }
-/** ADE on a phone keeps the queue, the todos and the monitors as one row until he opens it (ade.css): what each holds, in a word. Elsewhere, and with nothing to say, there is no row. */
-export function drawRowsFold(view: HTMLElement, ade: boolean, todos: Todo[] | null | undefined, queued = 0, monitors = 0) {
+/** ADE on a phone keeps the todos and the monitors as one row until he opens it (ade.css): what each holds, in a word. Elsewhere, and with nothing to say, there is no row. */
+export function drawRowsFold(view: HTMLElement, ade: boolean, todos: Todo[] | null | undefined, monitors = 0) {
 	const row = view.querySelector<HTMLButtonElement>(".ade-rows-fold");
 	if (!row) return;
 	const done = todos?.filter((t) => t.status === "completed").length ?? 0;
-	const said = ade ? [todos?.length ? m.todos_count(todos[0]?.orderedPage ?? { done, total: todos.length }) : "", queued ? m.ade_rows_queued({ n: String(queued) }) : "", monitors ? m.ade_rows_background({ n: String(monitors) }) : ""].filter(Boolean) : [];
+	const said = ade ? [todos?.length ? m.todos_count(todos[0]?.orderedPage ?? { done, total: todos.length }) : "", monitors ? m.ade_rows_background({ n: String(monitors) }) : ""].filter(Boolean) : [];
 	row.hidden = !said.length;
 	row.replaceChildren(...said.map((x) => h("span", null, x)));
 }

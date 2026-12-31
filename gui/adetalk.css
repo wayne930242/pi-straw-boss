@@ -119,11 +119,11 @@
 			.cmp-send:not(:disabled) { min-width: 96px; background: var(--text); color: var(--bg); font-weight: 600; }
 		}
 	}
-	/* The keyboard leaves half a phone: the log gives way to the box, and while he types the rows of facts fold; one he is on stays under his finger. */
+	/* The keyboard leaves half a phone: the log gives way to the box, and while he types the todos and the monitors fold; one he is on stays under his finger. What he has queued stays, a line each (style.css). */
 	[data-mode="ade"][data-kbd] .comms-in {
 		> .chat-root { min-height: 0; }
 		> .tower-notes { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
-		&:has(.composer:focus-within) > :is(.queue-bar, .queue-list, .queue-act, .todos, .monitors):not(:focus-within, :active) { display: none; }
+		&:has(.composer:focus-within) > :is(.todos, .monitors):not(:focus-within, :active) { display: none; }
 	}
 }
 }

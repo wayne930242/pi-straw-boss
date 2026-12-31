@@ -26,12 +26,12 @@ export function createFollow() {
 		/**
 		 * A scroll event at `top`; `end` reads the largest offset, and is called only when it decides. A user's move up leaves the end at once, not 80 px later when the sentinel does, so no entry pulls a reader
 		 * back; any move that reaches the very end pins again. A log that shrank clamps its offset to the end, which is not a move up: a user's own move up never lands at the end, so a
-		 * move up that does is the clamp, and a reader it puts there follows. True when whether the log follows changed.
+		 * move up that does is the clamp, and a reader it puts there follows. `shaken`, asked last: the log's box is changing its height, so the move is not his. True when whether the log follows changed.
 		 */
-		moved(top: number, end: () => number) {
+		moved(top: number, end: () => number, shaken?: () => boolean) {
 			const dy = top - last;
 			last = top;
-			if (dy < -0.5 && pinned && end() - top > 1) return !(pinned = false);
+			if (dy < -0.5 && pinned && end() - top > 1 && !shaken?.()) return !(pinned = false);
 			return dy !== 0 && !pinned && near && end() - top <= 1 && ((pinned = true), (unseen = 0), true);
 		},
 		/** Opening at an anchor reads from there. */
