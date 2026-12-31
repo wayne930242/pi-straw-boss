@@ -11,6 +11,7 @@ import { handOnClaims } from "../src/pool/lineage.ts";
 import { DEAD_HOLD_MS } from "../src/pool/rule.ts";
 import { poolDir, poolKey, readPools } from "../src/pool/store.ts";
 import { type CarFile, emptyCar } from "../src/train/cars.ts";
+import { recordPath, rolesDir } from "../src/roles.ts";
 import { ownerReply } from "../src/server/ownerops.ts";
 import { createPoolWatch, type PoolWatchDeps } from "../src/server/poolwatch.ts";
 import { slipsOf, slipsOfFiles } from "../src/server/carplace.ts";
@@ -226,6 +227,20 @@ test("only continuous absence of the lineage head counts, across restarts; the t
 	assert.equal(existsSync(w.file), false); assert.deepEqual(w.store.get(uid), held);
 	assert.equal(w.towers.length, 1); assert.equal(w.towers[0]!.workspace, "near");
 	assert.match(w.towers[0]!.text, /MP-1.*In Progress.*team_work pickup/);
+});
+
+test("a main that sb put away holds its ticket until its wait ends, also one that took over from the holder; nobody is told to close it", async t => {
+	const w = rig(t), uid = w.record(), file = "/sessions/2026_second.jsonl".replace("second", w.second.id), until = w.clock.now() + 9 * DEAD_HOLD_MS;
+	w.start(w.first); w.claim(uid); await w.tick();
+	writeHeir(w.stateDir, w.first.id, w.second.id, w.clock.now());
+	const role = (over: object) => { mkdirSync(rolesDir(w.stateDir), { recursive: true }); writeFileSync(recordPath(w.stateDir, file), JSON.stringify({ v: 1, file, role: "main", pane: "w2:p1", tab: "w2:t1", workspace: "near", at: w.clock.now(), ...over })); };
+	role({ ended: { reason: "parked", at: w.clock.now() }, park: { session: w.second.id, name: "second", why: "a review", until, links: [], tickets: [] } });
+	w.live.clear(); await w.tick();
+	w.clock.advance(3 * DEAD_HOLD_MS); await w.tick(); await w.tick();
+	assert.ok(existsSync(w.file), "still claimed"); assert.deepEqual(w.towers, []);
+	role({ ended: { reason: "gone", at: w.clock.now() } });
+	await w.tick(); w.clock.advance(DEAD_HOLD_MS + 1); await w.tick();
+	assert.equal(existsSync(w.file), false, "one that really is gone lets go"); assert.equal(w.towers.length, 1);
 });
 
 test("a ticket whose holder wrapped once its car rode stays claimed until the car's end; the tower is not told to pick it up meanwhile, and hears of a landing that left it open; a return frees it at once for whoever reworks the car", async t => {
