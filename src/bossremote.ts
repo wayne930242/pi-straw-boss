@@ -6,7 +6,7 @@ import { line } from "./safetext.ts";
 // Whatever a machine sent goes through `line`: nothing it wrote repaints the screen.
 
 const en = {
-	none: "No team has an unattended machine.", noMatch: (q: string, names: string) => `No one machine is named “${q}”. There are: ${names}`,
+	none: "No team has an unattended machine.", self: "This computer is an unattended machine; run this on an attended one to see them.", oldOnly: "Only mains opened for someone are listed here; other work cannot be seen.", noMatch: (q: string, names: string) => `No one machine is named “${q}”. There are: ${names}`,
 	online: "connected", lost: "can’t reach it", lastList: (t: string) => `, last list ${t}`, running: (n: number) => `${n} running`, was: (n: number) => `${n} were running`, noWork: "no work running",
 	mayRun: "Work on the machine may still be running.", old: "This machine’s straw-boss is too old to: stop taking new work, confirm a stop", noGrant: "This machine does not let this Mac see its work", noList: "No list has come from this machine yet",
 	mac: "Sent by this Mac", other: "Not sent by this Mac", more: (n: number) => `${n} more not listed`, hidden: (n: number) => `${n} this Mac may not see`, ended: "Ended in the last 24 hours", endedMore: (n: number) => `${n} more that ended are not listed`,
@@ -22,7 +22,7 @@ const en = {
 /** A name as it stands before Chinese words: one that ends in a Latin letter or a figure is parted from them. */
 const apart = (name: string) => (/[A-Za-z0-9]$/.test(name) ? `${name} ` : name);
 const zh: typeof en = {
-	none: "沒有團隊有無人值守的機器。", noMatch: (q, names) => `沒有一台機器叫「${q}」。現有：${names}`,
+	none: "沒有團隊有無人值守的機器。", self: "這台電腦是無人值守的機器；要看清單，請在有人值守的電腦上跑。", oldOnly: "這裡只列出替人開的主分頁，其他工作看不到。", noMatch: (q, names) => `沒有一台機器叫「${q}」。現有：${names}`,
 	online: "連線中", lost: "連不上", lastList: (t) => `，最後一份清單 ${t}`, running: (n) => `在跑 ${n} 件`, was: (n) => `當時在跑 ${n} 件`, noWork: "沒有工作在跑",
 	mayRun: "機器上的工作可能還在跑。", old: "這台機器的 straw-boss 太舊，還不能：關掉接新工作、確認停下", noGrant: "這台機器沒有讓這台 Mac 看它的工作", noList: "還沒收到這台機器的清單",
 	mac: "這台 Mac 送的", other: "不是這台 Mac 送的", more: (n) => `還有 ${n} 件沒列出來`, hidden: (n) => `有 ${n} 件這台 Mac 不能看`, ended: "最近 24 小時結束的", endedMore: (n) => `還有 ${n} 件結束的沒列出來`,
@@ -33,7 +33,7 @@ const zh: typeof en = {
 	folder: "資料夾", branch: "分支", head: "版本", unpushed: (n) => `${n} 個版本還沒推上 origin`, dirty: (n) => `${n} 個檔案還沒提交`, lostRow: "中斷了，不會自己接著做", done: "做完",
 	state: { waiting: "等對方收下", received: "對方收下了，還沒開始", running: "進行中", done: "做完", stopped: "已停下", back: "已收回", lost: "中斷了", ended: "已結束" },
 	refused: "機器退回來了", before: "更新前送的，只查得到這些", sentAt: (t) => `${t} 送出`,
-	ev: { sent: "送出", started: "開始", ended: "結束", broke: "中斷", back: "收回", gone: "連不上這台機器", reached: "又連上了", visit: "看過它的終端機畫面" },
+	ev: { sent: "送出", started: "開始", ended: "結束", broke: "中斷", back: "回到這台 Mac", gone: "連不上這台機器", reached: "又連上了", visit: "看過它的終端機畫面" },
 };
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -53,7 +53,7 @@ const state = (t: typeof en, s: WorkState) => (s.is === "queued" ? t.queued(s.pl
 
 function rowLines(t: typeof en, r: WorkRow, full: boolean, now: number): string[] {
 	const parts = r.parts.length - 1 + (r.partsMore ?? 0);
-	const out = [`    ${line(r.title)}`, `      ${dot(state(t, r.state), r.since !== undefined && t.since(when(r.since, now)), sender(t, r.by), r.project !== undefined && line(r.project), parts > 0 && t.parts(parts), Boolean(r.mixed) && t.mixed, r.asOf !== undefined && t.asOf(when(r.asOf, now)))}`];
+	const out = [`    ${line(r.title)}`, `      ${dot(state(t, r.state), r.since !== undefined && t.since(when(r.since, now)), sender(t, r.by), r.project !== undefined && line(r.project), parts > 0 && t.parts(parts), Boolean(r.also?.length) && t.mixed, r.asOf !== undefined && t.asOf(when(r.asOf, now)))}`];
 	if (!full) return out;
 	const rest = (n: number | undefined) => (n ? ` +${n}` : "");
 	if (r.helpers.length) out.push(`      ${t.helpers}: ${r.helpers.map((h) => `${line(h.name)} (${h.state === "working" ? t.busy : t.quiet})`).join(", ")}${rest(r.helpersMore)}`);
@@ -65,9 +65,11 @@ function rowLines(t: typeof en, r: WorkRow, full: boolean, now: number): string[
 
 function machine(t: typeof en, x: MachineView, full: boolean, now: number): string[] {
 	const lost = x.reach === "lost", known = x.list === "full" || x.list === "old";
-	const out = [dot(line(x.label), lost ? `${t.lost}${x.at === undefined ? "" : t.lastList(when(x.at, now))}` : t.online, known && (lost ? t.was(x.running) : x.running ? t.running(x.running) : t.noWork))];
+	// An old machine lists only the mains opened for someone: none listed says nothing of its other work. Nothing heard yet is not a connection.
+	const counted = known && (x.list === "full" || x.running > 0);
+	const out = [dot(line(x.label), lost ? `${t.lost}${x.at === undefined ? "" : t.lastList(when(x.at, now))}` : x.at !== undefined && t.online, counted && (lost ? t.was(x.running) : x.running ? t.running(x.running) : t.noWork))];
 	if (lost && x.list !== "none") out.push(`  ${t.mayRun}`);
-	if (x.list === "old") out.push(`  ${t.old}${x.sb ? ` (straw-boss ${line(x.sb)})` : ""}`);
+	if (x.list === "old") out.push(`  ${t.old}${x.sb ? ` (straw-boss ${line(x.sb)})` : ""}`, `  ${t.oldOnly}`);
 	if (x.list === "no-grant") out.push(`  ${t.noGrant}`);
 	if (x.list === "none") out.push(`  ${t.noList}`);
 	for (const [name, mine] of [[t.mac, true], [t.other, false]] as const) {
@@ -82,10 +84,10 @@ function machine(t: typeof en, x: MachineView, full: boolean, now: number): stri
 	return out;
 }
 
-/** The text of the command: every machine, or the one `query` names (its label, or the start of it). `ok`: false when it names none or several. */
-export function remoteText(view: MachinesView, query: string, lang: Locale, now: number): { ok: boolean; text: string } {
+/** The text of the command: every machine, or the one `query` names (its label, or the start of it). `ok`: false when it names none or several. `unattended`: this computer is one of those machines, which lists none. */
+export function remoteText(view: MachinesView, query: string, lang: Locale, now: number, unattended = false): { ok: boolean; text: string } {
 	const t = lang === "zh-TW" ? zh : en, all = view.machines, low = query.trim().toLowerCase();
-	if (!all.length) return { ok: true, text: t.none };
+	if (!all.length) return { ok: true, text: unattended ? t.self : t.none };
 	const exact = all.filter((x) => x.label.toLowerCase() === low || x.device === query.trim()), hit = !low ? all : exact.length ? exact : all.filter((x) => x.label.toLowerCase().startsWith(low));
 	if (low && hit.length !== 1) return { ok: false, text: t.noMatch(line(query.trim()), all.map((x) => line(x.label)).join(", ")) };
 	return { ok: true, text: [...hit.map((x) => machine(t, x, Boolean(low), now).join("\n")), ...(low ? [] : [t.named])].join("\n\n") };

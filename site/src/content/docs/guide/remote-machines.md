@@ -42,7 +42,7 @@ A fact that no record holds is left out. The page never guesses a sender: it say
 | --- | --- |
 | Can't reach it, last list 05:52 | No list has come for 3 minutes. The rows are the last ones, and the work may still be running. |
 | This row is from the list of 06:14 | The machine is connected, but one team's list is old. |
-| This machine's straw-boss is too old to: stop taking new work, confirm a stop | It sends no list of work. The rows are its mains alone. Update straw-boss there. |
+| This machine's straw-boss is too old to: stop taking new work, confirm a stop | It sends no list of work. Only mains opened for someone are listed: other work there cannot be seen. Update straw-boss there. |
 | This machine does not let this Mac see its work | Its policy gives this computer no `operate` grant. What you sent is still listed. |
 | No list has come from this machine yet | Nothing has arrived since this server started keeping lists. |
 | 3 more not listed | The list has a size limit. |
@@ -51,4 +51,4 @@ A fact that no record holds is left out. The page never guesses a sender: it say
 ## While you are on the page
 
 The page reads again when something changes, and no row moves under you.
-What came in waits behind a line that says how many; press it to put them in.
+What came in waits behind a line at the foot that says how many; press it to put them in.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
@@ -90,6 +91,7 @@ test("on a phone it is in 更多 with how many run, and the page has a tile for 
 	assert.equal(w.all(".mx-tile").length, 2);
 	has(w.all(".mx-tile")[0]!.textContent, "harbor-01");
 	has(w.all(".mx-tile")[1]!.textContent, m.mx_running({ n: 2 }));
+	has(w.part(".ade-machines").textContent, m.mx_count({ n: w.net.machines!.running }));
 });
 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {
@@ -183,7 +185,7 @@ test("empty: nothing runs and nothing was sent", async (t) => {
 test("no state draws a control: every button opens, folds, closes or reads again", async (t) => {
 	for (const state of MACHINE_STATES) {
 		const w = await world(t, { state, width: "phone" });
-		for (const b of w.all("button").filter((x) => x.closest(".mx-page"))) assert.match(b.dataset.focus ?? b.className, /^(piece:|sent:|events:|tile:|x$|up$|leave$|held:|again$|to-|psheet|.*grab)/, `${state}: ${b.textContent}`);
+		for (const b of w.all("button").filter((x) => x.closest(".mx-page"))) assert.match(b.dataset.focus ?? b.className, /^(piece:|sent:|events:|tile:|x$|up$|leave$|held$|again|to-|psheet|.*grab)/, `${state}: ${b.textContent}`);
 		assert.equal(w.all("input").filter((x) => x.closest(".mx-page")).length, 0, state);
 		assert.equal(w.all("[role=switch]").length, 0, state);
 		w.ade.escape();
@@ -216,7 +218,7 @@ test("a new rev reads the list again and moves no row: what came in waits for hi
 	assert.equal(w.calls.length, 2);
 	assert.deepEqual(w.names(), before);
 	has(w.machine(0).textContent, m.mx_off_list());
-	await w.press(`held:${DEV}`);
+	await w.press("held");
 	has(w.machine(0).textContent, "新來的一件");
 });
 
@@ -229,6 +231,109 @@ test("a read that fails keeps what was read and says from when it is; the next r
 	w.server.down = false;
 	await w.press("again");
 	lacks(w.pageText(), m.mx_stale({ time: "06:40" }));
+});
+
+const rowOf = (w: Awaited<ReturnType<typeof world>>, id: string) => w.all(".mx-row").find((x) => x.dataset.focus === `piece:${DEV}:${id}`)!;
+
+test("an old version with nothing listed makes no claim about work", async (t) => {
+	const view = machinesFixture("old", NOW);
+	Object.assign(view.machines[1]!, { rows: [], groups: [], running: 0 });
+	const w = await world(t, { view });
+	has(w.machine(1).textContent, m.mx_old_only());
+	lacks(w.machine(1).textContent, m.mx_no_work());
+	await w.change((v) => void (v.machines[1]!.reach = "lost"));
+	lacks(w.machine(1).textContent, m.mx_was_running({ n: 0 }));
+});
+
+test("a machine that nothing has come from is not said to be connected", async (t) => {
+	const view = machinesFixture("silent", NOW);
+	view.machines[1]!.reach = "online";
+	const w = await world(t, { view });
+	has(w.machine(1).textContent, m.mx_none());
+	lacks(w.machine(1).textContent, m.mx_online());
+});
+
+test("an opened piece says that another team's work is in it, also with one part listed: no single sender stands for all", async (t) => {
+	const view = machinesFixture("work", NOW), row = view.machines[0]!.rows.find((r) => r.id === "w_handoff222")!;
+	assert.equal(row.parts.length, 1);
+	row.partsMore = 2;
+	const w = await world(t, { view });
+	await w.press(`piece:${DEV}:w_handoff222`);
+	has(w.part(".mx-read").textContent, m.mx_also());
+	has(w.part(".mx-read").textContent, m.mx_parts_unlisted({ n: 2 }));
+});
+
+test("a piece that has left the list shows nobody at work and nothing running, and what is on the machine as last reported", async (t) => {
+	const w = await world(t);
+	await w.press(`piece:${DEV}:w_handoff222`);
+	has(rowOf(w, "w_handoff222").textContent, "+2");
+	await w.change((v) => void (v.machines[0]!.rows = v.machines[0]!.rows.filter((r) => r.id !== "w_handoff222")));
+	const read = w.part(".mx-read").textContent;
+	for (const words of ["核對長度", "npm test -- handoff", m.mx_helpers(), m.mx_commands()]) lacks(read, words);
+	for (const words of [m.mx_stays_then(), "feat/handoff"]) has(read, words);
+	lacks(rowOf(w, "w_handoff222").textContent, "+2");
+});
+
+test("parts with other words for one sender are not said to be from different ones", async (t) => {
+	const view = machinesFixture("work", NOW), row = view.machines[0]!.rows.find((r) => r.id === "w_handoff222")!;
+	row.mixed = true;
+	const w = await world(t, { view });
+	lacks(rowOf(w, "w_handoff222").textContent, m.mx_mixed({ names: "" }).trim());
+});
+
+test("what comes in pushes no row down: the notices float at the foot, and a scrolled list makes up for what stands above", async (t) => {
+	const make = document.createElement;
+	let above = 0;
+	t.after(() => void (document.createElement = make));
+	document.createElement = ((tag: string) => {
+		const el = make.call(document, tag) as unknown as El, top = 300 + above; // a row stands where it was drawn
+		return Object.defineProperty(el, "offsetTop", { get: () => (el.classes.has("mx-row") ? top : 0) });
+	}) as never;
+	const w = await world(t), list = w.part(".mx-list"), foot = () => list.children.at(-1)!;
+	list.scrollTop = 200;
+	above = 40;
+	await w.change((v) => void (v.machines[0]!.rows = [{ ...v.machines[0]!.rows[0]!, id: "w_new2222222" }, ...v.machines[0]!.rows]));
+	assert.ok(foot().classes.has("mx-float"));
+	has(foot().textContent, m.mx_new({ n: 1 }));
+	assert.equal(w.machine(0).querySelectorAll(".mx-held").length, 0, "nothing of it stands above a row");
+	assert.equal(list.scrollTop, 240);
+	w.server.down = true;
+	above = 0;
+	await w.change(() => {});
+	has(foot().textContent, m.mx_stale({ time: "06:40" }));
+	assert.equal(list.scrollTop, 200);
+	assert.match(readFileSync(new URL("../gui/machines.css", import.meta.url), "utf8"), /\.mx-float \{ position: sticky; bottom: 0;/);
+});
+
+test("a running command is told with when it started, which stays true on a page left open", async (t) => {
+	const w = await world(t);
+	await w.press(`piece:${DEV}:w_handoff222`);
+	has(w.part(".mx-read").textContent, m.mx_pair({ a: "npm test -- handoff", b: m.mx_since({ time: "06:36" }) }));
+});
+
+test("a sent thing of a machine that cannot be reached says from when its list is", async (t) => {
+	const w = await world(t, { state: "lost" });
+	await w.press(`sent:${DEV}:p_handoff222`);
+	has(w.part(".mx-read").textContent, m.mx_last_list({ time: "05:52" }));
+});
+
+test("a read that fails while something is open says so beside it too", async (t) => {
+	const w = await world(t, { width: "phone" });
+	await w.press(`piece:${DEV}:w_handoff222`);
+	w.server.down = true;
+	await w.change(() => {});
+	has(w.part(".mx-read").textContent, m.mx_stale({ time: "06:40" }));
+	w.server.down = false;
+	await w.press("again-read");
+	lacks(w.part(".mx-read").textContent, m.mx_stale({ time: "06:40" }));
+});
+
+test("a group counts the rows that are still on the list", async (t) => {
+	const w = await world(t), group = () => w.machine(1).querySelectorAll("h5")[0]!.textContent;
+	has(group(), m.mx_count({ n: 1 }));
+	await w.change((v) => void (v.machines[1]!.rows = v.machines[1]!.rows.filter((r) => r.id !== "w_webbatch22")));
+	has(group(), m.mx_group_mac());
+	lacks(group(), m.mx_count({ n: 1 }));
 });
 
 test("who sent it, each way", () => {

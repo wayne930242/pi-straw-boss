@@ -5,6 +5,7 @@ import { createBossLink } from "./bosslink.ts";
 import { createBossHold } from "./bosshold.ts";
 import { createBossOpen } from "./bossopen.ts";
 import { remoteText } from "./bossremote.ts";
+import { unattendedNow } from "./link/policy.ts";
 import type { MachinesView } from "./contracts/machines.ts";
 import type { Here } from "./heremark.ts";
 import { hereOnlyOpts } from "./intercept.ts";
@@ -202,7 +203,7 @@ export function createBossPaths(kit: Kit, { host, server, closeSelf, post = post
 		async remote(query: string) {
 			const reply = await get(await record(), "machines", 10_000);
 			if (reply.status !== 200 || !Array.isArray(reply.body.machines)) return tell(why(reply), "error");
-			const said = remoteText(reply.body as unknown as MachinesView, query, lang(), cfg.now());
+			const said = remoteText(reply.body as unknown as MachinesView, query, lang(), cfg.now(), unattendedNow(cfg.link?.policy) === true);
 			tell(said.text, said.ok ? "info" : "error");
 		},
 		/** `/boss link …`: confirms, questions, invites, join, create, and leave are bosslink.ts's; status and decide are bossopen.ts's. */

@@ -1,6 +1,5 @@
 import type { EndedRow, MachineEvent, MachinesView, MachineView, Sender, SentRecordView, SentRow, SentState, WorkRow, WorkState } from "../src/contracts/machines.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
-import { shortSpan } from "./adelist.ts";
 import { drawState, iconSlot, type State } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
@@ -79,7 +78,7 @@ interface Places { rows: { id: string; mine: boolean }[]; ended: string[]; sent:
 interface Open { device: string; kind: "piece" | "sent"; id: string }
 
 export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDeps) {
-	let view: MachinesView | undefined, closed = false, asking = 0, failed = false, readAt = 0, wanted: number | undefined;
+	let view: MachinesView | undefined, closed = false, reading = false, again = false, failed = false, readAt = 0, wanted: number | undefined;
 	let open: Open | undefined, record: SentRecordView | "none" | "unread" | undefined, at = 0, from: string | undefined, listTop = 0;
 	const places = new Map<string, Places>(), last = new Map<string, MachineView>(), rowsSeen = new Map<string, WorkRow>(), endedSeen = new Map<string, EndedRow>(), sentSeen = new Map<string, SentRow>(), eventsSeen = new Map<string, MachineEvent>();
 	const unfolded = new Set<string>();
@@ -108,11 +107,30 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 			for (const e of x.events) eventsSeen.set(key(x.device, eventKey(e)), e);
 			const p = places.get(x.device);
 			if (!p || empty(p)) place(x);
+			forget(x);
 		}
 	}
-	async function refresh() {
-		const mine = ++asking, answer = await ask("machines").catch(() => undefined);
-		if (closed || mine !== asking) return;
+	/** What neither the lines on the page, the list as it is now, nor what he has open refers to is dropped: a machine may send new ids for as long as the page stands. */
+	function forget(x: MachineView) {
+		const p = places.get(x.device)!, of = open?.device === x.device ? open : undefined;
+		const keep = (seen: Map<string, unknown>, ids: (string | undefined)[]) => {
+			const kept = new Set(ids.map((id) => key(x.device, String(id))));
+			for (const k of seen.keys()) if (k.startsWith(`${x.device}/`) && !kept.has(k)) seen.delete(k);
+		};
+		keep(rowsSeen, [...p.rows.map((r) => r.id), ...x.rows.map((r) => r.id), of?.kind === "piece" ? of.id : of && sentSeen.get(key(x.device, of.id))?.piece]);
+		keep(endedSeen, [...p.ended, ...x.ended.map((r) => r.id)]);
+		keep(eventsSeen, [...p.events, ...x.events.map(eventKey)]);
+		keep(sentSeen, [...p.sent, ...x.sent.map((r) => r.id), of?.kind === "sent" ? of.id : undefined]);
+	}
+	/** One read at a time: an answer is never thrown away for a newer question, which waits its turn. One that does not come ends in 45 seconds. */
+	async function refresh(): Promise<void> {
+		if (reading) return void (again = true);
+		reading = true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const answer = await Promise.race([ask("machines").catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), 45_000)))]);
+		clearTimeout(timer);
+		reading = false;
+		if (closed) return;
 		const next = answer?.ok && Array.isArray(answer.body.machines) ? (answer.body as unknown as MachinesView) : undefined;
 		if (next) {
 			const start = !view;
@@ -124,6 +142,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 			failed = true;
 			draw();
 		}
+		if (again) ((again = false), void refresh());
 	}
 	async function fetchRecord(of: Open) {
 		const answer = await ask(`machines/${encodeURIComponent(of.device)}/sent/${encodeURIComponent(of.id)}`).catch(() => undefined);
@@ -147,7 +166,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		const device = open.device;
 		[open, record] = [undefined, undefined];
 		draw(from, `machine:${device}`);
-		if (narrow()) list.scrollTop = listTop;
+		if (matchMedia("(max-width: 1099px)").matches) list.scrollTop = listTop; // where it was hidden meanwhile (machines.css)
 		return true;
 	}
 
@@ -174,12 +193,12 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	function workRow(x: MachineView, id: string) {
 		const r = x.rows.find((y) => y.id === id), had = r ?? rowsSeen.get(key(x.device, id))!, end = r ? undefined : x.ended.find((y) => y.id === id);
 		const [state, word]: [State, string] = r ? [WORK[r.state.is][0], stateWords(r.state)] : end ? (end.how === "lost" ? ["stopped", m.mx_sent_lost()] : ["done", m.mx_sent_done()]) : ["unknown", m.mx_off_list()];
-		const parts = had.parts.length - 1 + (had.partsMore ?? 0), helpers = had.helpers.length + (had.helpersMore ?? 0);
+		const parts = had.parts.length - 1 + (had.partsMore ?? 0), helpers = r ? had.helpers.length + (had.helpersMore ?? 0) : 0; // of a piece off the list, nobody is said to run
 		const low = narrow(), since = had.since === undefined ? undefined : m.mx_since({ time: when(had.since, now()) });
 		const b = line(`piece:${x.device}:${id}`, state, had.title, [
 			under(low ? dot(senderWords(had.by, true), had.project, since) : dot(senderWords(had.by), had.project, helpers > 0 && m.mx_helpers_n({ n: helpers }))),
 			under(parts > 0 && m.mx_parts({ n: parts })),
-			under(Boolean(had.mixed || had.also?.length) && m.mx_mixed({ names: [had.group, ...(had.also ?? [])].map((k) => groupWords(x, k)).join(m.mx_and()) })),
+			under(Boolean(had.also?.length) && m.mx_mixed({ names: [had.group, ...(had.also ?? [])].map((k) => groupWords(x, k)).join(m.mx_and()) })),
 			under(r?.state.is === "away" && m.mx_away_more()),
 			under(r?.asOf !== undefined && m.mx_as_of({ time: when(r.asOf, now()) })),
 		], low ? [hc("span", "mx-sr", word)] : [h("span", null, word), since !== undefined && h("small", null, since)], () => show(x.device, "piece", id), helpers > 0 ? `+${helpers}` : undefined);
@@ -224,21 +243,25 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		const lost = x.reach === "lost", known = x.list === "full" || x.list === "old";
 		const reach = hc("span", lost ? "mx-reach mx-bad" : "mx-reach");
 		reach.append(icon(lost ? "error" : "done", reach), lost ? m.mx_lost() : m.mx_online());
-		const running = !known ? undefined : lost ? m.mx_was_running({ n: x.running }) : x.running ? m.mx_running({ n: x.running }) : m.mx_no_work();
-		return [reach, lost && x.at !== undefined && hc("span", "mx-dim", m.mx_last_list({ time: when(x.at, now()) })), running && h("b", null, running)];
+		// An old machine lists only the mains opened for someone: none listed says nothing of its other work.
+		const counted = known && (x.list === "full" || x.running > 0);
+		const running = !counted ? undefined : lost ? m.mx_was_running({ n: x.running }) : x.running ? m.mx_running({ n: x.running }) : m.mx_no_work();
+		return [(lost || x.at !== undefined) && reach, lost && x.at !== undefined && hc("span", "mx-dim", m.mx_last_list({ time: when(x.at, now()) })), running && h("b", null, running)];
 	}
 	function machine(x: MachineView) {
-		const p = places.get(x.device)!, news = held(x), id = `mx-${x.device}`;
+		const p = places.get(x.device)!, id = `mx-${x.device}`;
 		const title = h("h3", { id, tabindex: "-1", "data-focus": `machine:${x.device}` }, x.label);
 		const notes = [
 			x.reach === "lost" && x.list !== "none" && note(m.mx_may_run()),
 			x.list === "old" && note(x.sb ? `${m.mx_old()} (straw-boss ${x.sb})` : m.mx_old()),
+			x.list === "old" && note(m.mx_old_only()),
 			x.list === "no-grant" && note(m.mx_no_grant()),
 			x.list === "none" && note(m.mx_none()),
 		];
 		const running = (mine: boolean) => {
 			const rows = p.rows.filter((r) => r.mine === mine), name = mine ? m.mx_group_mac() : m.mx_group_other();
-			return rows.length > 0 && hc("div", "mx-group", h("h5", null, h("span", null, name), " ", h("small", null, m.mx_count({ n: rows.length }))), ul(name, ...rows.map((r) => workRow(x, r.id))));
+			const on = rows.filter((r) => x.rows.some((y) => y.id === r.id)).length; // a row that has ended keeps its place and is not counted
+			return rows.length > 0 && hc("div", "mx-group", h("h5", null, h("span", null, name), " ", on > 0 && h("small", null, m.mx_count({ n: on }))), ul(name, ...rows.map((r) => workRow(x, r.id))));
 		};
 		const ended = p.ended.filter((e) => !p.rows.some((r) => r.id === e));
 		const some = p.rows.length > 0 || ended.length > 0 || x.more > 0 || x.hidden > 0 || Boolean(x.endedMore);
@@ -250,8 +273,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		const side = hc("div", "mx-col mx-aside",
 			p.sent.length > 0 && part(x, "sent", m.mx_sent(), p.sent.length + (x.sentMore ?? 0), true, () => [ul(m.mx_sent(), ...p.sent.map((s) => sentRow(x, s))), Boolean(x.sentMore) && note(m.mx_sent_more({ n: x.sentMore! }))]),
 			p.events.length > 0 ? part(x, "events", m.mx_events(), undefined, false, () => [ul(m.mx_events(), ...p.events.map((e) => eventRow(x, e)))]) : note(m.mx_no_events()));
-		const fresh = news > 0 && button(m.mx_new({ n: news }), `held:${x.device}`, () => (place(x), draw(`machine:${x.device}`)), "mx-held");
-		return h("section", { class: "mx-machine", "aria-labelledby": id, "data-device": x.device }, hc("div", "mx-head", title, hc("div", "mx-status", ...status(x))), ...nodes(...notes, fresh), hc("div", "mx-cols", ...nodes(work || hc("div", "mx-col"), side)));
+		return h("section", { class: "mx-machine", "aria-labelledby": id, "data-device": x.device }, hc("div", "mx-head", title, hc("div", "mx-status", ...status(x))), ...nodes(...notes), hc("div", "mx-cols", ...nodes(work || hc("div", "mx-col"), side)));
 	}
 	const machines = () => [...places.keys()].flatMap((d) => view!.machines.find((x) => x.device === d) ?? []);
 	function tiles(all: MachineView[]) {
@@ -265,17 +287,24 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		}));
 	}
 	const card = (text: string, acts?: Kid) => h("div", { class: "mx-card", role: "status" }, h("p", null, text), acts ? acts : null);
+	const stale = (focus: string) => failed && view !== undefined && card(m.mx_stale({ time: when(readAt, now()) }), button(m.ade_retry(), focus, () => void refresh()));
+	/** What floats at the foot of what he reads, over no row's place. */
+	const float = (...kids: Kid[]) => nodes(...kids).length > 0 && hc("div", "mx-float", ...kids);
+	const marks = () => [...list.querySelectorAll<HTMLElement>(".mx-row")];
 	function drawList() {
-		const top = list.scrollTop;
+		// The first row in sight stays where it is: what comes in above it moves the scroll with it. At the top, what comes in is seen.
+		const top = list.scrollTop, anchor = top ? marks().find((x) => x.offsetTop >= top) : undefined, was = anchor?.offsetTop ?? 0, of = anchor?.dataset.focus;
 		if (!view) return list.replaceChildren(...nodes(failed ? card(m.mx_unread(), button(m.ade_retry(), "again", () => void refresh())) : h("p", { class: "mx-dim", role: "status" }, m.loading())));
 		const all = machines(), idle = all.length > 0 && all.every((x) => x.list === "full" && x.reach === "online" && !x.running);
+		const behind = all.filter((x) => held(x) > 0), news = behind.reduce((n, x) => n + held(x), 0);
 		list.replaceChildren(...nodes(
-			failed && card(m.mx_stale({ time: when(readAt, now()) }), button(m.ade_retry(), "again", () => void refresh())),
 			tiles(all),
 			idle && hc("div", "mx-none", hc("span", "mx-circle"), hc("div", "", h("h3", null, m.mx_empty()), h("p", null, m.mx_empty_more(), all.every((x) => !x.sent.length) ? m.mx_empty_unsent() : null))),
 			!all.length && note(m.mx_no_machines()),
-			...all.map(machine)));
-		list.scrollTop = top;
+			...all.map(machine),
+			float(stale("again"), news > 0 && button(m.mx_new({ n: news }), "held", () => (behind.forEach(place), draw(`machine:${behind[0]!.device}`)), "mx-held"))));
+		const still = of === undefined ? undefined : marks().find((x) => x.dataset.focus === of);
+		list.scrollTop = still ? top + still.offsetTop - was : top;
 	}
 
 	// ---------- what he opened ----------
@@ -288,7 +317,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		const r = x.rows.find((y) => y.id === id), had = r ?? rowsSeen.get(key(x.device, id));
 		if (!had) return [note(m.mx_off_list())];
 		const state = hc("p", "mx-state"), end = r ? undefined : x.ended.find((y) => y.id === id);
-		state.append(...nodes(icon(r ? WORK[r.state.is][0] : "unknown", state), h("span", null, r ? stateWords(r.state) : end ? (end.how === "lost" ? m.mx_lost_more() : m.mx_sent_done()) : m.mx_off_list()), had.since !== undefined && h("small", null, m.mx_since({ time: when(had.since, now()) }))));
+		state.append(...nodes(icon(r ? WORK[r.state.is][0] : end ? (end.how === "lost" ? "stopped" : "done") : "unknown", state), h("span", null, r ? stateWords(r.state) : end ? (end.how === "lost" ? m.mx_lost_more() : m.mx_sent_done()) : m.mx_off_list()), had.since !== undefined && h("small", null, m.mx_since({ time: when(had.since, now()) }))));
 		const stays = had.stays, sent = x.sent.find((s) => s.piece === id && !s.before);
 		const kept = !stays ? [] : [
 			stays.folder !== undefined && h("div", null, h("dt", null, m.mx_folder()), h("dd", null, stays.folder)),
@@ -304,12 +333,12 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 			x.reach === "lost" && x.at !== undefined && note(m.mx_last_list({ time: when(x.at, now()) })),
 			facts(
 				[m.mx_where(), x.label], [m.mx_who(), had.by.is === "tab" ? m.mx_who_tab({ name: had.by.tab }) : senderWords(had.by)], [m.mx_ticket(), had.by.is === "ticket" && had.by.ticket], [m.mx_project(), had.project],
-				[m.mx_also(), had.parts.length > 1 && each([...had.parts.slice(1).map((p) => `${p.title} · ${senderWords(p.by)}`), Boolean(had.partsMore) && m.mx_parts({ n: had.partsMore! })])],
-				[m.mx_helpers(), had.helpers.length > 0 && each([...had.helpers.map((p) => m.mx_pair({ a: p.name, b: p.state === "working" ? m.ade_word_busy() : m.mx_idle() })), Boolean(had.helpersMore) && m.mx_count_more({ n: had.helpersMore! })])],
-				[m.mx_commands(), had.commands.length > 0 && each([...had.commands.map((c) => m.mx_pair({ a: c.name, b: shortSpan(now() - c.since) })), Boolean(had.commandsMore) && m.mx_count_more({ n: had.commandsMore! })])],
+				[m.mx_also(), (had.parts.length > 1 || Boolean(had.partsMore)) && each([...had.parts.slice(1).map((p) => `${p.title} · ${senderWords(p.by)}`), Boolean(had.partsMore) && m.mx_parts_unlisted({ n: had.partsMore! })])],
+				[m.mx_helpers(), r !== undefined && had.helpers.length > 0 && each([...had.helpers.map((p) => m.mx_pair({ a: p.name, b: p.state === "working" ? m.ade_word_busy() : m.mx_idle() })), Boolean(had.helpersMore) && m.mx_count_more({ n: had.helpersMore! })])],
+				[m.mx_commands(), r !== undefined && had.commands.length > 0 && each([...had.commands.map((c) => m.mx_pair({ a: c.name, b: m.mx_since({ time: when(c.since, now()) }) })), Boolean(had.commandsMore) && m.mx_count_more({ n: had.commandsMore! })])],
 			),
 			sent ? button(m.mx_what_sent(), "to-sent", () => show(x.device, "sent", sent.id), "mx-link") : false,
-			nodes(...kept).length > 0 ? hc("div", "mx-card", h("h4", null, m.mx_stays()), h("dl", null, ...nodes(...kept))) : x.list === "old" && note(m.mx_old_facts()),
+			nodes(...kept).length > 0 ? hc("div", "mx-card", h("h4", null, r ? m.mx_stays() : m.mx_stays_then()), h("dl", null, ...nodes(...kept))) : x.list === "old" && note(m.mx_old_facts()),
 		];
 	}
 	function thing(x: MachineView, id: string): Kid[] {
@@ -319,6 +348,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		state.append(icon(icons, state), h("span", null, word()), h("small", null, r.tab ? m.mx_tab_sent_to({ tab: r.tab, time: when(r.at, now()), name: x.label }) : m.mx_sent_to({ time: when(r.at, now()), name: x.label })));
 		return [
 			h("h3", { tabindex: "-1", "data-focus": "title" }, r.title), state,
+			x.reach === "lost" && x.at !== undefined && note(m.mx_last_list({ time: when(x.at, now()) })),
 			r.refused && note(m.mx_refused()),
 			record === undefined ? h("p", { class: "mx-dim", role: "status" }, m.loading()) : record === "none" ? note(m.mx_no_record()) : record === "unread" ? card(m.mx_record_unread(), button(m.ade_retry(), "again-record", () => ((record = undefined), draw("title"), void fetchRecord(open!)))) : hc("div", "mx-card", h("h4", null, m.mx_history()), ul(m.mx_history(), ...record.states.map((s) => h("li", { class: "mx-event" }, h("time", null, when(s.at, now())), h("span", null, (SENT[s.state]?.[1] ?? m.ade_word_unknown)()))))),
 			r.piece !== undefined && x.rows.some((y) => y.id === r.piece) && button(m.mx_see_work(), "to-piece", () => show(x.device, "piece", r.piece!), "mx-link"),
@@ -326,7 +356,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	}
 	function drawRead() {
 		const top = pane.scrollTop, x = open && last.get(open.device);
-		pane.replaceChildren(...(x && open ? nodes(!narrow() && closer(() => void back()), ...(open.kind === "piece" ? piece(x, open.id) : thing(x, open.id))) : []));
+		pane.replaceChildren(...(x && open ? nodes(!narrow() && closer(() => void back()), ...(open.kind === "piece" ? piece(x, open.id) : thing(x, open.id)), float(stale("again-read"))) : [])); // the list may be hidden behind it
 		pane.scrollTop = top;
 	}
 	function closer(press: () => void) {
@@ -371,7 +401,6 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	function leave(focus = false) {
 		if (closed) return;
 		closed = true;
-		++asking;
 		deaf();
 		step(false);
 		const veil = el.nextElementSibling;

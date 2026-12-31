@@ -200,14 +200,11 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	assert.deepEqual(acts(), bar);
 });
 
-test("the list's foot is one line: 規定, 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
+test("the list's foot is one line: 遠端機器, 規定, 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
 	const sheet = css("ade.css"), rules = rulesOf(sheet), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
-	assert.match(of(".ade-rule"), /grid-area: 5 \/ 1/);
-	assert.ok(sheet.indexOf(".ade-rule {") > sheet.indexOf(".ade-tools {"), "it has both classes, and the later rule places it");
-	assert.match(of(".ade-tools"), /grid-area: 5 \/ 2/);
-	assert.match(of(".ade-set:not(.ade-tools)"), /grid-area: 5 \/ 3/);
-	assert.match(of(".ade-list > .alert-row"), /grid-area: 5 \/ 4/);
-	assert.match(of(".ade-list > .roster-btn"), /grid-area: 5 \/ 5/);
+	const items = [".ade-machines", ".ade-rule", ".ade-tools", ".ade-set:not(.ade-tools)", ".ade-list > .alert-row", ".ade-list > .roster-btn"];
+	assert.deepEqual(items.map((x) => /grid-area: (5 \/ \d)/.exec(of(x))?.[1]), ["5 / 1", "5 / 2", "5 / 3", "5 / 4", "5 / 5", "5 / 6"], "the frames' order, and a cell each: two in one are drawn over each other");
+	for (const door of [".ade-machines {", ".ade-rule {"]) assert.ok(sheet.indexOf(door) > sheet.indexOf(".ade-tools {"), "a door has both classes, and the later rule places it");
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row #link-alerts :is(.link-wide, .link-compact)"), /display: none/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .link-ade"), /display: inline/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .tog::before"), /content: none/);

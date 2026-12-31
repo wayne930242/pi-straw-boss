@@ -43,6 +43,21 @@ test("each state says what it is", () => {
 	has(said("work", "", "zh-TW").text, "在跑 16 件", "這台 Mac 送的", "小林的電腦送的");
 });
 
+test("an old machine with nothing listed is not said to be idle, and only its mains are said to be listed", () => {
+	const view = machinesFixture("old", NOW, (_zh, en) => en);
+	Object.assign(view.machines[1]!, { rows: [], running: 0 });
+	const text = remoteText(view, "harbor-02", "en", NOW).text;
+	has(text, "harbor-02 · connected\n", "Only mains opened for someone are listed here");
+	assert.ok(!text.includes("no work running"));
+});
+
+test("different senders are said only where there are some; an unattended computer is told where to look", () => {
+	const view = machinesFixture("work", NOW, (_zh, en) => en);
+	view.machines[1]!.rows[0]!.mixed = true;
+	assert.ok(!remoteText(view, "harbor-02", "en", NOW).text.includes("from different senders"));
+	assert.match(remoteText({ rev: 1, at: NOW, machines: [] }, "", "en", NOW, true).text, /is an unattended machine/);
+});
+
 test("a machine's text cannot repaint the screen, and with no machine it says so", () => {
 	const view = machinesFixture("work", NOW);
 	view.machines[0]!.rows[0]!.title = "a\u001b]52;c;x\u0007\nb";

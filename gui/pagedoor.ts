@@ -71,5 +71,6 @@ export const ruleDoor = (load: LoadRules, stand: PageDeps["stand"], focus: () =>
 export const machineDoor = (load: LoadMachines, stand: PageDeps["stand"], focus: () => void) => door<MachinesCount>({
 	cls: "ade-machines",
 	names: () => [m.mx_title(), m.mx_title()],
-	number: ({ running }, _seen, low) => ({ words: running ? (low ? m.mx_running({ n: running }) : String(running)) : "", badge: running ? h("small", null, ` ${running}`) : undefined }),
+	// The number alone: a machine that has not been reached for days may no longer run any of it.
+	number: ({ running }, _seen, low) => ({ words: running ? (low ? m.mx_count({ n: running }) : String(running)) : "", badge: running ? h("small", null, ` ${running}`) : undefined }),
 }, load, stand, focus);
