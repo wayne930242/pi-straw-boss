@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { discoverRules, type LayerView } from "./ttsr-load.ts";
+import { checkStreamRule } from "./ttsr-samples.ts";
 import { interrupts, render, type Rule, type Source, toolDigest, TtsrManager } from "./ttsr-rules.ts";
 
 // These names belong to the session file. Older TTSR installations wrote them too.
@@ -9,11 +10,12 @@ const MESSAGE_TYPE = "ttsr-injection";
 export function registerTtsr(pi: ExtensionAPI): void {
 	let view: LayerView | undefined;
 	let refresh: ((view: LayerView) => void) | undefined;
-	const unsubscribe = pi.events.on("pi-layers:resolved", data => {
+	const resolved = (data: unknown) => {
 		if (!data || typeof data !== "object" || !("cwd" in data) || typeof data.cwd !== "string") return;
 		view = data as LayerView;
 		refresh?.(view);
-	});
+	};
+	const unsubscribe = pi.events.on("pi-layers:resolved", resolved);
 	pi.on("session_shutdown", unsubscribe);
 	// Both old extensions register /ttsr in their factories. At session_start pi knows about both load orders.
 	pi.on("session_start", (_event, ctx) => {
@@ -26,11 +28,12 @@ export function registerTtsr(pi: ExtensionAPI): void {
 			return;
 		}
 		refresh = watch(pi, ctx, view);
-		if (view?.cwd !== ctx.cwd) pi.events.emit("pi-layers:query", {});
+		if (view?.cwd !== ctx.cwd) pi.events.emit("pi-layers:query", { reply: resolved });
 	});
 }
 
 function watch(pi: ExtensionAPI, ctx: ExtensionContext, view?: LayerView) {
+	pi.on("session_shutdown", pi.events.on("pi-layers:check-stream-rule", checkStreamRule));
 	const manager = new TtsrManager([]);
 	let warnings: string[] = [];
 	const buffers = new Map<string, string>();

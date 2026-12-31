@@ -10,6 +10,8 @@ To stop a reviewer from running the exact command `npm run publish-demo`, save t
 agents: [reviewer]
 condition: '^npm run publish-demo$'
 scope: tool:bash
+blocks: [npm run publish-demo]
+allows: [npm run build]
 ---
 Review the release without publishing the demo.
 ```
@@ -27,9 +29,25 @@ Stream rules (TTSR) run in pi even outside a tower or with the sb server down.
   If `agents` is empty or malformed, TTSR warns and applies the rule to everyone.
 - For the same rule name, the first matching file wins: `.pi/rules` in the working folder, the trusted folders pi-layers reports from the checkout outwards, then `~/.pi/agent/rules`.
   Without pi-layers, pi checks just the first and last folders.
+  Within each folder, TTSR checks files in name order.
   Rule names are filenames without `.md` or `.mdc`.
 - If another extension already registered `/ttsr`, Straw Boss leaves it in charge.
   `/boss doctor` names the extension.
+
+In a linked worktree, pi-layers can supply the rules of the project's main branch instead of the worktree's older copies.
+TTSR then uses those, also where a file or its folder is missing from the worktree.
+When pi-layers updates the list, TTSR keeps the turn count and remembers which rules have already fired.
+TTSR always reads `.mdc` files and the two folders `.pi/rules` and `~/.pi/agent/rules` from disk.
+With older versions of pi-layers that supply only paths, TTSR also reads the project’s `.md` files from disk.
+
+## Check a rule with `layers_edit`
+
+Before writing a stream rule, `layers_edit` asks the extension in charge of `/ttsr` to check the proposed text.
+Straw Boss needs at least one command in `blocks` and one in `allows`, as in the example above.
+It tests the commands without running them, for each shell tool in scope (`bash`, `MonitorCreate` or both).
+Every `blocks` command must be blocked even on a retry, and every `allows` command must pass.
+A rule with no shell tool in scope cannot pass this check.
+If the rule fails to load, produces a warning during parsing, fails a sample or takes too long to check, `layers_edit` reports the problem and leaves the file unchanged.
 
 ## What happens on a match
 

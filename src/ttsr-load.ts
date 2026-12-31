@@ -1,5 +1,5 @@
 import { type Dirent, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { discoverAgentDefinitions, ROLE_PACK_DISCOVERY_EVENT } from "@weihung1017/maestro/core/roles/discovery";
 import { buildRule, type Rule } from "./ttsr-rules.ts";
@@ -8,14 +8,21 @@ import { buildRule, type Rule } from "./ttsr-rules.ts";
 export interface LayerView {
 	cwd: string;
 	ruleDirs?: string[];
+	rules?: { path: string; text: string }[];
 	layers?: { trusted: boolean; contributes?: { rules?: string[] } }[];
+}
+
+interface RuleFile {
+	path: string;
+	/** Only disk files lack text. An empty published file stays empty. */
+	text?: string;
 }
 
 const absolute = (path: unknown): path is string => typeof path === "string" && isAbsolute(path);
 const markdown = (path: string) => /\.mdc?$/.test(path);
 
 // The two legacy folders are flat. Follow links below published folders, as pi-layers does, once per real folder.
-function files(dir: string, visited?: Set<string>): string[] {
+function files(dir: string, visited?: Set<string>, mdcOnly = false): RuleFile[] {
 	let entries: Dirent[];
 	try {
 		if (visited) {
@@ -27,20 +34,44 @@ function files(dir: string, visited?: Set<string>): string[] {
 	} catch {
 		return [];
 	}
-	const paths: string[] = [];
+	const paths: RuleFile[] = [];
 	for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
 		const path = join(dir, entry.name);
 		let isDir = entry.isDirectory();
 		if (visited && entry.isSymbolicLink()) {
 			try { isDir = statSync(path).isDirectory(); } catch { continue; }
 		}
-		if (isDir && visited) paths.push(...files(path, visited));
-		else if (!isDir && markdown(entry.name)) paths.push(path);
+		if (isDir && visited) paths.push(...files(path, visited, mdcOnly));
+		else if (!isDir && (mdcOnly ? entry.name.endsWith(".mdc") : markdown(entry.name))) paths.push({ path });
 	}
 	return paths;
 }
 
-function layerFiles(view?: LayerView): string[] {
+function inside(dir: string, path: string): boolean {
+	const rel = relative(dir, path);
+	return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+// Compare one entry at a time, as files() does when descending into a directory.
+function byName(a: RuleFile, b: RuleFile): number {
+	const left = a.path.split(sep), right = b.path.split(sep);
+	for (let i = 0; i < Math.min(left.length, right.length); i++) {
+		if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+	}
+	return left.length - right.length;
+}
+
+function layerFiles(view?: LayerView): RuleFile[] {
+	if (Array.isArray(view?.rules)) {
+		if (!Array.isArray(view.ruleDirs)) return [];
+		const effective = view.rules.filter(file => absolute(file?.path) && file.path.endsWith(".md") && typeof file.text === "string")
+			.map(({ path, text }) => ({ path: resolve(path), text }));
+		const visited = new Set<string>();
+		return view.ruleDirs.filter(absolute).reverse().flatMap(dir => {
+			const supplied = effective.filter(file => inside(dir, file.path));
+			return [...supplied, ...files(dir, visited, true)].sort(byName);
+		});
+	}
 	if (Array.isArray(view?.ruleDirs)) {
 		const visited = new Set<string>();
 		return view.ruleDirs.filter(absolute).reverse().flatMap(dir => files(dir, visited));
@@ -49,7 +80,7 @@ function layerFiles(view?: LayerView): string[] {
 	if (!Array.isArray(view?.layers)) return [];
 	return view.layers.filter(layer => layer?.trusted === true).reverse().flatMap(layer => {
 		const rules = layer.contributes?.rules;
-		return Array.isArray(rules) ? rules.filter(absolute).filter(markdown) : [];
+		return Array.isArray(rules) ? rules.filter(absolute).filter(markdown).map(path => ({ path })) : [];
 	});
 }
 
@@ -67,11 +98,14 @@ export function discoverRules(pi: ExtensionAPI, cwd: string, view?: LayerView): 
 	const warnings: string[] = [], rules = new Map<string, Rule>();
 	let known: Set<string> | null | undefined;
 	const paths = [...files(join(cwd, ".pi", "rules")), ...layerFiles(view?.cwd === cwd ? view : undefined), ...files(join(user, "rules"))];
-	for (const path of new Set(paths)) {
+	const seen = new Set<string>();
+	for (const { path, text } of paths) {
+		if (seen.has(path)) continue;
+		seen.add(path);
 		let rule: Rule | undefined;
 		try {
-			if (!statSync(path).isFile()) continue;
-			rule = buildRule(path, readFileSync(path, "utf8"), warnings);
+			if (text === undefined && !statSync(path).isFile()) continue;
+			rule = buildRule(path, text ?? readFileSync(path, "utf8"), warnings);
 		} catch (error) {
 			warnings.push(`${path}: ${(error as Error).message}`);
 			continue;
