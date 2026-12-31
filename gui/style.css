@@ -882,7 +882,7 @@ summary::-webkit-details-marker { display: none; }
 .md blockquote { padding: 6px 12px; background: color-mix(in srgb, var(--tint) 4%, transparent); color: var(--dim); }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; }
 .md th, .md td { padding: 4px 10px; border: 1px solid var(--line); }
-.md-pic { display: block; overflow: auto; } .md-pic img { max-width: max(100%, 640px); } /* on a phone a wide picture keeps a size that can be read, and scrolls */
+.md-pic { display: block; overflow: auto; } .md-pic img { max-width: max(100%, 640px); cursor: zoom-in; } /* on a phone a wide picture keeps a size that can be read, and scrolls */
 
 /* Tiles: documents beside the view, sharing its width; tabs when the width runs out. */
 .tiles { flex: 1 1 0; display: flex; gap: 20px; min-width: 0; }

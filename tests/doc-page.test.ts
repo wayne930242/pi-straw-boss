@@ -18,6 +18,7 @@ class El {
 	constructor(tag: string) {
 		this.tag = tag;
 	}
+	addEventListener() {}
 	setAttribute(name: string, value: string) {
 		this.attrs.set(name, value);
 	}

@@ -103,7 +103,7 @@ export function mount(nodes: N[], image?: (ref: string) => string | undefined): 
 		if (typeof n === "string") return document.createTextNode(n);
 		if (n.tag === "img") {
 			const src = image?.(n.attrs!.src!);
-			return src === undefined ? document.createTextNode(n.kids.join("")) : h("span", { class: "md-pic" }, h("img", { alt: n.attrs!.alt!, src, loading: "lazy" })); // a wide one scrolls in its box
+			return src === undefined ? document.createTextNode(n.kids.join("")) : h("span", { class: "md-pic" }, h("img", { alt: n.attrs!.alt!, src, loading: "lazy", role: "button", tabindex: "0", "aria-label": `${msg.image_viewer()}: ${n.attrs!.alt!}` })); // a wide one scrolls in its box; doc.ts opens it large
 		}
 		const node = document.createElement(n.tag);
 		for (const [k, v] of Object.entries(n.attrs ?? {})) node.setAttribute(k, v);
