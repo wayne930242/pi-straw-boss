@@ -10,6 +10,8 @@ description: 工具參數或回覆符合規則時，擋下工具呼叫或中斷�
 agents: [reviewer]
 condition: '^npm run publish-demo$'
 scope: tool:bash
+blocks: [npm run publish-demo]
+allows: [npm run build]
 ---
 Review the release without publishing the demo.
 ```
@@ -28,9 +30,25 @@ Review the release without publishing the demo.
 - 同名規則以第一份符合角色的檔案為準。
   pi 先查工作目錄的 `.pi/rules`，再從專案往外查 pi-layers 公布的可信任規則目錄，最後查 `~/.pi/agent/rules`。
   沒有 pi-layers 時，只查頭尾兩個目錄。
+  每個目錄裡，TTSR 依檔名順序檢查。
   規則名稱就是去掉 `.md` 或 `.mdc` 的檔名。
 - 若已有擴充套件註冊 `/ttsr`，Straw Boss 就交由該套件執行規則。
   輸入 `/boss doctor` 可以查到套件來源。
+
+在 linked worktree 裡，pi-layers 可以提供專案主分支的規則，取代 worktree 裡較舊的副本。
+TTSR 就改用那些規則，即使 worktree 裡沒有那個檔案或資料夾。
+pi-layers 更新清單時，TTSR 保留回合計數，也記得哪些規則已經觸發過。
+TTSR 一律從磁碟讀取 `.mdc` 檔，以及 `.pi/rules` 和 `~/.pi/agent/rules` 這兩個資料夾。
+較舊版本的 pi-layers 只提供路徑時，TTSR 也會從磁碟讀取專案的 `.md` 檔。
+
+## 用 `layers_edit` 檢查規則
+
+寫入串流規則之前，`layers_edit` 會請負責 `/ttsr` 的擴充套件檢查擬好的內容。
+Straw Boss 要求 `blocks` 和 `allows` 各至少有一行指令，如上面的範例。
+它會對範圍內的每個 shell 工具（`bash`、`MonitorCreate` 或兩者）測試這些指令，但不會實際執行。
+每一行 `blocks` 指令即使重試也必須被擋下，每一行 `allows` 指令必須通過。
+範圍內沒有任何 shell 工具的規則無法通過這項檢查。
+如果規則載入失敗、解析時出現警告、範例沒通過或檢查太久，`layers_edit` 會回報問題，檔案維持原狀。
 
 ## 符合規則時怎麼處理
 
