@@ -657,7 +657,7 @@ test("a run that ended while an answer of it is under way: looks in between do n
 	message(1, { awaitsReply: ask, replyExpected: true });
 	const r = await taken(1), look = lookOf(world);
 	let sent: (() => void) | undefined;
-	world.linkAnswers.set("send", () => new Promise((ok) => (sent = () => ok({ ok: true, text: "Sent." }))));
+	world.linkAnswers.set("send", () => (sent ? { ok: true, text: "Sent." } : new Promise((ok) => (sent = () => ok({ ok: true, text: "Sent." })))));
 	const answer = r.tool("tower_send", { device: DESK, message: "It is fixed.", inReplyTo: ask }).catch(() => {}); // nobody is left to hear how it went
 	await until(() => sent !== undefined, 5000, "the answer on its way");
 	const ended = r.end();
