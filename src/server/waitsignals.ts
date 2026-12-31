@@ -6,7 +6,7 @@ import { nudgeText, NUDGE_MS } from './waitreach.ts';
 
 const DAY = 86_400_000;
 export interface WaitMarks {
-	/** In, one an ally run escalated: whose work that run did, which goes on with the main that takes it (work/ways.ts). */
+	/** In, one an ally run escalated: whose work that run did, which goes on with the main that takes it (work/ways.ts). Out: whom its raiser served when it raised it. Read here only. */
 	work?: Origin;
 	gone?: number;
 	nudged?: true;

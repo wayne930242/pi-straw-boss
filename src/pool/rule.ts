@@ -30,6 +30,7 @@ export const ITEM_STATES: readonly ItemState[] = ["open", "claimed", "done", "dr
 export interface PoolWorker { branch: string; base?: string; model?: string }
 /** On the item's home: the teammate's device it was pushed to, the push, and what that device's board last said of it. */
 import type {Give,Progress} from './give.ts';
+import type { Origin } from '../work/piece.ts';
 export interface Away extends Progress { autoPull?:true; team: string; device: string; label: string; pushId: string; at: number; acked?: number; ask?: string; remote?: { state: string; holder?: string; sha?: string; at: number; /** Local only; a changed observation resets the warning. */ warnedBy?: string } }
 /** On the target: the device that pushed the item here and the push; offered only once `confirmed`; `reported` once its done went home. */
 export interface From extends Progress { team: string; device: string; label: string; pushId: string; at: number; confirmed?: number; reported?: number; worker?: PoolWorker; ask?: string }
@@ -41,6 +42,7 @@ export interface Item extends ItemWaits {
 	/** Local proofs from the poster's ledger or turn, never from a task. The original UID can differ from the claim's. */
 	movedUid?: string; priorityProof?: "ledger" | "boss-turn" | "ticket";
 	posted: { by: string; name?: string; at: number };
+	/** Whom its poster served when it posted it (work/settled.ts `servedBy`), where work is recorded. Kept in the sidecar and never sent or listed; none on an item that an older sb or another program wrote. */ work?: Origin;
 	/** Queue entry retained across a claim or an explicit lift, never an offer exemption. */ queueSince?: number;
 	for?: { session: string; until: number };
 	every?: number; due?: number; state: ItemState; claim?: Claim; /** Claims taken over the item's life: the next is `claims + 1`. */ claims?: number;

@@ -23,9 +23,9 @@ export function workWorld(o: { recording?: boolean } = {}) {
 	for (const d of [stateDir, join(stateDir, "roles"), join(sessionsRoot, "--h--"), checkout]) mkdirSync(d, { recursive: true });
 	const slot = slotOf(stateDir, { HOME: process.env.HOME!, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR! });
 	let now = Date.now();
-	const panes: Pane[] = [], sessions: Session[] = [], logs: string[] = [], s = { recovering: false, unattended: true, monitors: [] as MonitorSeen[], allies: [] as { pane: string; device: string; team?: string }[] };
+	const panes: Pane[] = [], sessions: Session[] = [], logs: string[] = [], s = { recovering: false, unattended: true, monitors: [] as MonitorSeen[], allies: [] as { pane: string; device: string; team?: string }[], /** Ended runs with a call under way. */ calling: new Set<string>() };
 	const deps: WorkLookDeps = {
-		slot, now: () => now, run: async () => "", root: sessionsRoot, unattended: () => s.unattended, recovering: () => s.recovering, monitors: () => s.monitors, allyPanes: () => s.allies,
+		slot, now: () => now, run: async () => "", root: sessionsRoot, unattended: () => s.unattended, recovering: () => s.recovering, monitors: () => s.monitors, allyPanes: () => s.allies, callsOf: (run) => s.calling.has(run),
 		log: (event, facts) => void logs.push(`${event} ${facts.why ?? ""}`), git: async () => { throw new Error("no repository"); }, home: root,
 	};
 	let look = createWorkLook(deps);

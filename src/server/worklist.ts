@@ -5,7 +5,7 @@ import { fitThings, fitWork, ROW_NAMES, ROW_PARTS, ROW_SENDERS, type WireOrigin,
 import { type Origin, type Part, type Piece, holder, sentOf, teamOf, teamsOf } from "../work/piece.ts";
 import { createPoolReader } from "../pool/reader.ts";
 import type { Item } from "../pool/rule.ts";
-import { handedBy, piecesAt, readPieces } from "../work/store.ts";
+import { readPieces } from "../work/store.ts";
 import { waitsHere } from "../work/ways.ts";
 import { checkOperate, type MemberOf } from "./operatescope.ts";
 import { type Waiting, waitingWork } from "./waitingwork.ts";
@@ -24,13 +24,12 @@ interface Reading { at: number; pieces: Piece[]; waiting: Waiting[] }
 /** `pass`: any object; the lists asked for with the same one are made from one reading. */
 export function createWorkList(d: WorkListDeps): (team: string, device: string, pass?: object) => WorkList | undefined {
 	const pools = createPoolReader(d.stateDir); // it reads only the files that changed
-	let last: { pass: object; reading: Reading } | undefined;
+	let last: { pass: object; reading: Reading } | undefined, items: Item[] = [];
 	function readingOf(pass: object | undefined): Reading {
 		if (pass && last?.pass === pass) return last.reading;
-		const at = d.now(), pieces = readPieces(d.stateDir), of = piecesAt(pieces);
-		let items: Item[] = [];
-		try { items = pools.projects().flatMap(({ key }) => pools.read(key).items); } catch { /* a pool that cannot be read says nothing */ }
-		const reading: Reading = { at, pieces, waiting: waitingWork({ waits: waitsHere(d.stateDir).waits, items, now: at, sender: (id, then) => handedBy(of(id, then)) }) };
+		const at = d.now(), pieces = readPieces(d.stateDir);
+		try { items = pools.projects().flatMap(({ key }) => pools.read(key).items); } catch { /* a pool that cannot be read is as it was last */ }
+		const reading: Reading = { at, pieces, waiting: waitingWork({ waits: waitsHere(d.stateDir).waits, items, now: at }) };
 		last = pass && { pass, reading };
 		return reading;
 	}

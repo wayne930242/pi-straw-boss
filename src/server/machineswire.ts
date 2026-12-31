@@ -15,7 +15,7 @@ export interface MachinesWire {
 	slot: Slot; version: string; run: HerdrRun; /** pi's sessions folder. */ sessions: string;
 	now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 	link(): LinkService | undefined; /** Where the policy is, before the link service is built. */ policy?: PolicyDeps;
-	towers(): { recovering(): boolean; runs: { allyPanes(): { pane: string; device: string; team?: string }[] } } | undefined;
+	towers(): { recovering(): boolean; runs: { allyPanes(): { pane: string; device: string; team?: string }[]; calling(run: string): boolean } } | undefined;
 	monitors(): MonitorSeen[]; integrationOff(): boolean;
 }
 
@@ -37,7 +37,7 @@ export function startMachines(o: MachinesWire): { remote: Remote; record(): void
 	const look = createWorkLook({
 		slot: o.slot, now: o.now, run: o.run, root: o.sessions, log: o.log, unattended: () => ((mode) => (mode === "refused" ? undefined : mode === "unattended"))(policy().mode),
 		// Without the tower service nobody has looked at what Herdr brings back.
-		recovering: () => o.towers()?.recovering() ?? true, monitors: o.monitors, allyPanes: () => o.towers()?.runs.allyPanes() ?? [],
+		recovering: () => o.towers()?.recovering() ?? true, monitors: o.monitors, allyPanes: () => o.towers()?.runs.allyPanes() ?? [], callsOf: (run) => o.towers()?.runs.calling(run) ?? false,
 		reportDelegate: () => o.link()?.config().delegate?.device, integrationOff: o.integrationOff,
 	});
 	const label = (device: string) => holder()?.list().flatMap((t) => t.devices).find((x) => x.id === device)?.label ?? device.slice(0, 6);

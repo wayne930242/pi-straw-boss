@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
@@ -10,6 +10,7 @@ import { jobOwner } from "../src/server/jobrun.ts";
 import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
 import { adoptWork, endPiece, KEEP_MS, leaveWork, passWork, takeWork } from "../src/work/store.ts";
+import { waitsHere } from "../src/work/ways.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
 
@@ -273,6 +274,50 @@ test("the part of a wait ends with the wait and leaves its main's piece as it is
 	w.todos(id, 0);
 	await w.minutes(11);
 	assert.equal(end(id), "done");
+});
+
+test("a wait that a main handed on is settled where the main has it; the helper main's part ends with its own work", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper] = [w.main(A), w.main(B)];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	passWork(w.stateDir, { from: id, to: helper, now: w.now(), title: "a part of it" });
+	for (const x of [id, helper]) w.todos(x, 1);
+	ledger("declined");
+	await w.minutes(1);
+	assert.deepEqual([id, helper].map((x) => w.piece(x)!.parts[0]!.lost), [true, undefined]);
+	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
+});
+
+test("no ledger folder that can be read: nothing of a wait is settled by that", async () => {
+	const tower = join(w.stateDir, "tower"), dir = join(tower, "wA"), id = w.main(A);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, since: w.now(), at: w.now(), state: "taken" }] }));
+	takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m1" }, wait: "tower/wA#1" }, now: w.now() });
+	takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m2" }, wait: "tower/wB#1" }, now: w.now() });
+	w.todos(id, 1);
+	assert.equal(waitsHere(w.stateDir).waits.length, 1);
+	for (const locked of [tower, dir]) {
+		chmodSync(locked, 0);
+		try { if (locked === tower) await w.minutes(2); else assert.equal(waitsHere(w.stateDir).waits.length, 1, "the last good reading"); } finally { chmodSync(locked, 0o700); }
+	}
+	assert.deepEqual(w.piece(id)!.parts.map((p) => p.done), [undefined, undefined]);
+	await w.minutes(1);
+	assert.deepEqual(w.piece(id)!.parts.map((p) => p.lost), [undefined, true], "wB is gone");
+});
+
+test("a run that ended while a call of it is under way keeps its piece until the call has answered", async () => {
+	const id = "0000000000000001", owner = runOwner("w1", id), run = (over: object) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: ["m1"], endedAt: new Date(w.now()).toISOString(), outcome: "quit", ...over });
+	takeWork(w.stateDir, { owner: { kind: "run", id: owner }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m1" } }, now: w.now() });
+	run({});
+	w.s.calling.add(id);
+	await w.minutes(3);
+	assert.equal(end(owner), undefined);
+	run({ acted: ["m1"] });
+	w.s.calling.clear();
+	await w.minutes(1);
+	assert.equal(end(owner), "done");
 });
 
 test("a worker that went quiet without its final report has not done its work; one that sent it has", async () => {

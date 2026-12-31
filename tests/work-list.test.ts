@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -11,7 +11,7 @@ import { dec } from "../src/link/canon.ts";
 import type { Level, TeamPolicy } from "../src/link/config.ts";
 import { LinkHolder } from "../src/link/holder.ts";
 import type { RemoteSink } from "../src/link/holdertypes.ts";
-import { decodePlaintext, encodePlaintext } from "../src/link/kinds.ts";
+import { decodePlaintext, encodePlaintext, WAIT_KEEP_MS } from "../src/link/kinds.ts";
 import type { OperateGrant, Policy } from "../src/link/policy.ts";
 import type { PoolWire } from "../src/link/pool.ts";
 import { addEntry, createEntry, type RosterEntry } from "../src/link/roster.ts";
@@ -19,9 +19,10 @@ import { LinkStore } from "../src/link/store.ts";
 import { UnitReporter } from "../src/link/unitstatus.ts";
 import { fitThings, fitWork, readWork, THINGS_BYTES, type WireThing, WORK_BYTES, WORK_CAP, WORK_ROWS, WORK_THINGS, type WorkList, writeWork } from "../src/link/workwire.ts";
 import { pushItem } from "../src/pool/away.ts";
-import { claimItem, finishItem, poolKey, postItem, readItem, readItems, updateItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolDir, poolKey, postItem, readItem, readItems, returnItem, updateItem } from "../src/pool/store.ts";
+import { sideFile } from "../src/pool/side.ts";
 import { reserveTicket } from "../src/pool/tickets.ts";
-import { createLinkWaits, WAIT_KEEP_MS } from "../src/server/linkwaits.ts";
+import { createLinkWaits } from "../src/server/linkwaits.ts";
 import { machinesOf } from "../src/server/machineswire.ts";
 import { createRemote, type Machine, type RemoteDeps } from "../src/server/remote.ts";
 import { readEvents } from "../src/server/remotefiles.ts";
@@ -563,7 +564,7 @@ async function boxOf(world: TowerWorld) {
 /** The server's look at that world's pieces, a minute later each time. */
 function lookOf(world: TowerWorld) {
 	let at = Date.now();
-	const look = createWorkLook({ slot: world.slot, now: () => at, run: async () => "", root: join(world.root, "sessions"), unattended: () => true, recovering: () => false, monitors: () => [], allyPanes: () => [], log: () => {}, git: async () => { throw new Error("no repository"); }, home: world.root } as never);
+	const look = createWorkLook({ slot: world.slot, now: () => at, run: async () => "", root: join(world.root, "sessions"), unattended: () => true, recovering: () => false, monitors: () => [], allyPanes: () => [], callsOf: (run: string) => world.expose!.runs.calling(run), log: () => {}, git: async () => { throw new Error("no repository"); }, home: world.root } as never);
 	return () => { at += MIN; return look.look({ sessions: world.sessions, panes: world.herdr.panes } as never); };
 }
 /** What `call_tower` `linkWait` does with a main's answer, on the ledger the escalation wrote. */
@@ -651,6 +652,24 @@ for (const at of ["work", "rest"] as const) test(`what a run escalates to a main
 	assert.equal(tell()[id(1)]![0], at === "work" ? "running" : "done", "what else it has is as it was");
 }));
 
+test("a run that ended while an answer of it is under way: looks in between do not end its work, and the answer still counts", () => box(async ({ world, message, taken }) => {
+	const ask = "c".repeat(32);
+	message(1, { awaitsReply: ask, replyExpected: true });
+	const r = await taken(1), look = lookOf(world);
+	let sent: (() => void) | undefined;
+	world.linkAnswers.set("send", () => new Promise((ok) => (sent = () => ok({ ok: true, text: "Sent." }))));
+	const answer = r.tool("tower_send", { device: DESK, message: "It is fixed.", inReplyTo: ask }).catch(() => {}); // nobody is left to hear how it went
+	await until(() => sent !== undefined, 5000, "the answer on its way");
+	const ended = r.end();
+	await until(() => readRun(world.slot, "wA", r.rid)?.endedAt !== undefined, 5000, "the run to end");
+	await look();
+	await look();
+	assert.equal(r.piece()!.end, undefined);
+	sent!();
+	await Promise.all([answer, ended]);
+	assert.deepEqual([r.piece()!.end!.how, r.piece()!.parts[0]!.done !== undefined], ["done", true]);
+}));
+
 test("a wait that nobody took, declined or expired: the run that passed the message on did not do it", () => box(async ({ world, id, tell, message, taken }) => {
 	message(1, { awaitsReply: "c".repeat(32), replyExpected: true }, "[waits on you: merge approval-api !13]\nIt is green.");
 	const r = await taken(1);
@@ -689,6 +708,134 @@ test("an item that a main at work took for a thing and finished: the thing is do
 	w.pass(25 * HOUR);
 	w.moved(taker);
 	assert.deepEqual(machine().list()!.things, [], "what was settled is told for 24 hours, also of a piece that goes on");
+});
+
+/** The waits of the workspace `wA` here, as its ledger has them: `m1` is wait 1, and so on. */
+function waitsAre(...states: string[]) {
+	mkdirSync(join(w.stateDir, "tower", "wA"), { recursive: true });
+	writeFileSync(join(w.stateDir, "tower", "wA", "linkwaits.json"), JSON.stringify({ v: 1, next: 50, entries: states.map((state, i) => ({ n: i + 1, dir: "in", kind: "wait", device: DESK, team: A, wait: `m${i + 1}`, what: "a wait", since: w.now(), at: w.now(), state })) }));
+}
+const takeWait = (id: string, n: number) => takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: A, ref: `m${n}` }, title: `wait ${n}`, wait: `tower/wA#${n}` }, now: w.now() })!;
+const posted = (by: string, over: object = {}) => postItem(w.stateDir, { project: w.checkout, task: { subject: "The other half" }, by: `session:${by}`, now: w.now(), ...over }).id;
+const itemKey = () => poolKey(w.checkout).key;
+const claimed = (id: string, by: string) => { const got = claimItem(w.stateDir, itemKey(), id, { by, now: w.now() }); assert.ok("item" in got, JSON.stringify(got)); return got.n; };
+const is = (l = machine().list()!) => Object.fromEntries(l.things.map((t) => [t.id, t.is]));
+
+test("an item is for what its poster served when it posted it, and for nothing it finished before or took since, also when the poster takes it itself", async () => {
+	const [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	w.todos(poster, 1);
+	waitsAre("taken");
+	takeWait(poster, 1);
+	const one = posted(poster);
+	w.pass(1000);
+	waitsAre("done", "taken");
+	takeWait(poster, 2);
+	w.pass(1000);
+	const two = posted(poster), own = posted(poster); // m1 was answered, and no look has seen it
+	await w.look(1000);
+	assert.deepEqual(is(), { m1: "open", m2: "open" });
+	waitsAre("done", "done", "taken");
+	takeWait(poster, 3);
+	claimed(own, poster);
+	assert.equal(w.piece(poster)!.parts.at(-1)!.origin.ref, "m2", "what it posted for m2 it takes for m2");
+	finishItem(w.stateDir, itemKey(), two, { n: claimed(two, taker), now: w.now() });
+	assert.equal(w.piece(taker)!.parts.at(-1)!.origin.ref, "m2");
+	finishItem(w.stateDir, itemKey(), own, { n: 1, now: w.now() });
+	waitsAre("done", "done", "done");
+	await w.look(MIN);
+	assert.deepEqual(is(), { m1: "open", m2: "done", m3: "done" }, "its first item still waits");
+	claimed(one, taker);
+	assert.deepEqual(w.piece(taker)!.parts.at(-1)!.origin, { kind: "message", device: DESK, team: A, ref: "m1", parent: w.piece(poster)!.id });
+});
+
+test("what a main posts of its own, or once all it had is finished, holds nothing open that it takes later; its team stays with it", async () => {
+	const poster = w.main(sid(1), { status: "working" });
+	w.todos(poster, 1);
+	w.take(poster, { kind: "self" }, "its own round");
+	posted(poster);
+	waitsAre("taken");
+	takeWait(poster, 1);
+	await w.look(1000);
+	assert.deepEqual(is(), { m1: "open" });
+	waitsAre("done");
+	await w.look(MIN);
+	assert.deepEqual(is(), { m1: "done" });
+	const other = w.main(sid(2), { status: "working" }), taker = w.main(sid(3), { status: "working" });
+	takeWait(other, 1);
+	claimed(posted(other), taker);
+	assert.deepEqual(w.piece(taker)!.parts[0]!.origin, { kind: "unknown", team: A, parent: w.piece(other)!.id });
+});
+
+test("a wait that a main raised is for what the main served then", async () => {
+	const main = w.main(sid(1), { status: "working" });
+	w.todos(main, 1);
+	waitsAre("taken");
+	takeWait(main, 1);
+	const router = createLinkWaits({ slot: w.slot, now: w.now, log() {}, locale: () => "en", net: async () => ({ sessions: w.sessions, ps: w.panes }) as never, post: async () => true, send: async () => ({ ok: true }), caps: () => [], deviceId: () => undefined, selfLabel: () => "here", workspaces: () => ["wA"] });
+	router.sent("wA", { wait: "e".repeat(32), device: LIN, team: A, label: "lin", short: LIN.slice(0, 6), raiser: { id: main, name: "main" }, owner: "", what: "a review", plain: false });
+	const file = join(w.stateDir, "tower", "wA", "linkwaits.json"), set = (n: number, state: string) => { const l = JSON.parse(readFileSync(file, "utf8")); writeFileSync(file, JSON.stringify({ ...l, entries: [...l.entries.filter((e: { n: number }) => e.n !== n), { n, dir: "in", kind: "wait", device: DESK, team: A, wait: `m${n}`, what: "a wait", since: w.now(), at: w.now(), state }] })); };
+	w.pass(1000);
+	set(1, "done");
+	set(2, "taken");
+	takeWait(main, 2);
+	set(2, "done");
+	await w.look(MIN);
+	assert.deepEqual(is(), { m1: "open", m2: "done" });
+	const l = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify({ ...l, entries: l.entries.map((e: { dir: string }) => (e.dir === "out" ? { ...e, state: "done" } : e)) }));
+	assert.deepEqual(is(), { m1: "done", m2: "done" });
+	assert.ok(!JSON.stringify(router.view({ workspaces: ["wA"] })).includes(DESK), "who it is for is in no list of waits");
+});
+
+test("an item outlives its poster's piece on the disk; one that names nobody shows nothing, and is no part of what its poster does today", async () => {
+	const poster = w.main(sid(1), { status: "working" }), taker = w.main(sid(2), { status: "working" });
+	const first = w.take(poster, { kind: "message", device: DESK, team: A, ref: "m1" }), one = posted(poster), old = posted(poster);
+	endWorkOf(w.stateDir, poster, "done", w.now());
+	unlinkSync(join(w.stateDir, "work", `${first.id}.json`)); // as after its 7 days
+	const file = sideFile(poolDir(w.stateDir, itemKey()), old), { work: _w, ...side } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+	writeFileSync(file, JSON.stringify(side)); // as an sb of before this wrote it
+	w.pass(HOUR);
+	w.take(poster, { kind: "message", device: DESK, team: A, ref: "m9" });
+	w.pass(1000);
+	endWorkOf(w.stateDir, poster, "done", w.now());
+	assert.deepEqual(is(), { m1: "open", m9: "done" });
+	updateItem(w.stateDir, itemKey(), one, undefined, (it) => ({ ...it, state: "dropped" }));
+	assert.deepEqual(is(), { m1: "lost", m9: "done" }, "nobody claimed it, and it was not done");
+	claimed(old, taker);
+	assert.deepEqual(w.piece(taker)!.parts[0]!.origin, { kind: "unknown" });
+});
+
+test("a round of a standing item that ended well is done, another main's or its poster's own; one given back is not", async () => {
+	const [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	const round = async (ref: string, by: string, end: (it: string, n: number) => void) => {
+		w.take(poster, { kind: "message", device: DESK, team: A, ref });
+		const it = posted(poster, { every: HOUR }), n = claimed(it, by);
+		if (by !== poster) endWorkOf(w.stateDir, poster, "done", w.now());
+		w.pass(1000);
+		assert.equal(is()[ref], "open");
+		end(it, n);
+		await w.look(MIN);
+		endWorkOf(w.stateDir, by, "done", w.now());
+		return is()[ref];
+	};
+	const done = (it: string, n: number) => void finishItem(w.stateDir, itemKey(), it, { n, now: w.now() });
+	assert.equal(await round("m1", taker, done), "done");
+	assert.equal(await round("m2", poster, done), "done");
+	assert.equal(await round("m3", taker, (it, n) => void returnItem(w.stateDir, itemKey(), it, { n, now: w.now(), why: "cannot" })), "lost");
+});
+
+test("a ledger that cannot be read for a while changes nothing that was known of its waits", async () => {
+	const run = runOwner("wA", "0000000000000001"), file = join(w.stateDir, "tower", "wA", "linkwaits.json"), m = machine();
+	takeWork(w.stateDir, { owner: { kind: "run", id: run }, part: { origin: { kind: "message", device: DESK, team: A, ref: "m1" } }, now: w.now() });
+	waitsAre("told");
+	const l = JSON.parse(readFileSync(file, "utf8"));
+	writeFileSync(file, JSON.stringify({ ...l, entries: [{ ...l.entries[0], work: { kind: "message", device: DESK, team: A, ref: "m1" } }] }));
+	endWorkOf(w.stateDir, run, "done", w.now());
+	assert.deepEqual(is(m.list()), { m1: "open" });
+	writeFileSync(file, "{");
+	assert.deepEqual(is(m.list()), { m1: "open" }, "not whole");
+	chmodSync(join(w.stateDir, "tower"), 0);
+	try { assert.deepEqual(is(m.list()), { m1: "open" }, "its folder cannot be read"); } finally { chmodSync(join(w.stateDir, "tower"), 0o700); }
 });
 
 test("a list costs what changed: the second reads no file again, and its looks at files do not grow with items times pieces", async () => {
@@ -885,7 +1032,7 @@ test("a machine that says another thing in each list: work that broke off goes o
 	assert.equal(running(), 150);
 });
 
-test("a list written before the answer came does not take it back; a list that is some milliseconds later than the last is not new; a `done` of an earlier build may still change", () => {
+test("a list written before the answer came, or as it came, does not take it back; a list that is some milliseconds later than the last is not new; a `done` of an earlier build may still change", () => {
 	const x = mac(), old = { ...now([doing(1, "m1")]), at: w.now() + 1000 };
 	sendAs(x, "m1");
 	x.tell(now([]));
@@ -893,6 +1040,13 @@ test("a list written before the answer came does not take it back; a list that i
 	x.remote.sink.answered("m1", "done");
 	x.tell(old);
 	assert.equal(states(x).m1![0], "done");
+	const tie = mac();
+	sendAs(tie, "m1");
+	tie.tell(now([]));
+	w.pass(5000);
+	tie.remote.sink.answered("m1", "done");
+	tie.tell(now([doing(1, "m1")]));
+	assert.equal(states(tie).m1![0], "done", "one written in the same millisecond may not have seen it");
 	const y = mac(), rev = () => y.remote.count()?.rev, one = (late: number) => { w.pass(MIN); y.tell(listOf([row(1)], { at: w.now() - late })); return rev(); };
 	one(300);
 	const seen = one(300);

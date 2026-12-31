@@ -36,7 +36,7 @@ import { forkPanes, forksDir, readFork } from "./fork.ts";
 import { forkHeld } from "./forktext.ts";
 import { claimOpen, forkPlan } from "./forkopen.ts";
 import { type PoolOpen, poolOpenFailed, poolOpenPlan, poolRequest, releaseOpening } from "./pool/open.ts";
-import { findItem, poolEnabled, poolKey, updateItem } from "./pool/store.ts";
+import { findItem, poolEnabled, poolKey, settleFor, updateItem } from "./pool/store.ts";
 export { openSuccessor, type Successor, type SuccessorEnv, type SuccessorRequest, successorPrompt } from "./reviver.ts";
 
 // Opening a main: start pi in a new, unfocused tab of this workspace. STRAW_BOSS_ROLE=main promotes it at join; never type into an existing pane.
@@ -248,7 +248,7 @@ export function opener(env: OpenerEnv) {
 		const explain = (decision: MainPick) => modelLine(decision, !!prior?.pick, pick?.by === "recorded" ? pick.ignored : !pick ? model : undefined);
 		// A fork retries the reserved id even after a failed start. Commit its pick before startPi; a joined but unsent fork still needs the handoff (fork-review-F001).
 		const recordFork = () => openedTopic({ dir: topicsDir(env.stateDir!), session: plan!.fork.id, given: plan!.topic, label: label ?? workspace.label, cwd: dir, tower: env.tower().id, now: Date.now(), pick: prior?.pick ?? launchPick({ model, thinking, thinkingBias, pick }) });
-		const finishFork = (main: Pick<Session, "id" | "name">, tab: string, pane: string, recorded = recordFork()) => (passWork(env.stateDir!, { from: plan!.fork.source.id, to: main.id, now: Date.now(), title: label ?? request, cwd: dir }),
+		const finishFork = (main: Pick<Session, "id" | "name">, tab: string, pane: string, recorded = recordFork()) => (settleFor(env.stateDir!, plan!.fork.source.id, Date.now()), passWork(env.stateDir!, { from: plan!.fork.source.id, to: main.id, now: Date.now(), title: label ?? request, cwd: dir }),
 			opening!.finish(main, tab, pane, request, workspace.label, recorded, explain(recorded.pick!)));
 		const existing = opening && await opening.existing();
 		if (plan && existing) {
@@ -381,9 +381,10 @@ export function opener(env: OpenerEnv) {
 			const opened: Opened = { tab: tabId, pane: paneId, main: main.id, sender: sender.id, ...(cwd && { cwd }), ...(line && { modelLine: line }), ...(train && departure ? { train, kept: door?.kept ?? { ...departure.kept, ...remote } } : {}), ...(integ ? { integrator: integ } : {}) };
 			// Whose work it is, written before the work reaches it; a pool item's was with its claim (work/ways.ts).
 			if (env.stateDir && !pooledAt) {
-				const device = peer && linkDevice(peer.id), at = Date.now();
-				if (adopted) adoptWork(env.stateDir, adopted.record.main.session, main.id, at, label);
-				else passWork(env.stateDir, { from: serves ?? sender.id, to: main.id, now: at, title: label ?? request, ...(cwd ?? main.cwd ? { cwd: cwd ?? main.cwd } : {}), ...(device ? { or: { kind: "message", device } } : {}) });
+				const device = peer && linkDevice(peer.id), at = Date.now(), from = adopted?.record.main.session ?? serves ?? sender.id;
+				settleFor(env.stateDir, from, at);
+				if (adopted) adoptWork(env.stateDir, from, main.id, at, label);
+				else passWork(env.stateDir, { from, to: main.id, now: at, title: label ?? request, ...(cwd ?? main.cwd ? { cwd: cwd ?? main.cwd } : {}), ...(device ? { or: { kind: "message", device } } : {}) });
 			}
 			const deliver = async () => {
 				const sent = await env.send(main.id, train ? trainHandoff(workspace.label, sender, request, env.tower(), train) : worker && peer ? workerHandoff(workspace.label, peer, worker, pooledAt ? poolRequest(request, pooledAt) : request, env.tower()) : integ ? integratorHandoff(workspace.label, integ, env.tower()) : withTopic(adopted ? adoptText(adopted.record, request) : handoff(workspace.label, sender, pooledAt ? poolRequest(request, pooledAt, await begun) : request, env.tower(), peer, openDuty === "standing" ? openDuty : undefined), recorded, line));

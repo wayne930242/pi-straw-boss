@@ -4,7 +4,8 @@ import { mainName } from "./closeoutrule.ts";
 import { signalSeen } from "./signalseen.ts";
 import { type Origin, QUIET_MS } from "./work/piece.ts";
 import { hasGate, leaveWork, noteGate, pieceFor, recording, takeKeys, takeWork } from "./work/store.ts";
-import { answerOrigin, mailOf, mailOrigin, takeForward } from "./work/ways.ts";
+import { answerOrigin, giverOf, mailOf, mailOrigin, takeForward } from "./work/ways.ts";
+import { settleFor } from "./pool/store.ts";
 
 // A main or member with nothing open takes up a piece of work at the first tool call of a turn, or at a `!` command (docs/specs/2026-12-31-remote-machines.md, section 1). Who it is for is the turn's cause: what was typed here, a message,
 // or else the machine itself (a timer, a watch, a child's result). Only on an unattended machine; it refuses nothing and waits for nobody.
@@ -48,7 +49,7 @@ export function registerWorkGate({ pi, cfg, guiDir, s, me, role }: Kit, off: () 
 		if (!here()) return;
 		began ??= cfg.now();
 		const mail = mailOf(event.message);
-		if (mail) takeForward(guiDir, session(ctx), mail, cfg.now());
+		if (mail) (settleFor(guiDir, giverOf(mail), cfg.now()), takeForward(guiDir, session(ctx), mail, cfg.now()));
 		if (event.message.role === "user") { cause ??= agreed(typed); typed = []; }
 		else cause ??= answerOrigin(guiDir, session(ctx), event.message) ?? (mail && mailOrigin(guiDir, mail));
 	});

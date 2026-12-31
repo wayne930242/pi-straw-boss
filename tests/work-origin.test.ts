@@ -283,6 +283,34 @@ test("a message from another session here carries that session's sender; one fro
 	assert.deepEqual(g.last(), { kind: "unknown" });
 }));
 
+/** A main with two waits of a teammate, the first of which it has just answered: no look has seen that. */
+function answeredOne(stateDir: string, id: string, now: number) {
+	mkdirSync(join(stateDir, "tower", "wZ"), { recursive: true });
+	writeFileSync(join(stateDir, "tower", "wZ", "linkwaits.json"), JSON.stringify({ v: 1, next: 3, entries: ["done", "taken"].map((state, i) => ({ n: i + 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: `m${i + 1}`, since: now, at: now, state })) }));
+	for (const n of [1, 2]) takeWork(stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: `m${n}` }, wait: `tower/wZ#${n}` }, now });
+}
+
+test("what a main has finished a moment ago does not go along with what it hands on, by an open or a message", async () => {
+	const world = new World();
+	try {
+		setRecording(world.stateDir, true, Date.now());
+		world.autoMains();
+		const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+		await tower.start();
+		const a = world.agent({ id: "sender-1", name: "docs-main", pane: "wA:p1", tab: "wA:t1" });
+		await a.start();
+		await a.promote();
+		answeredOne(world.stateDir, "sender-1", Date.now());
+		await tower.tool("boss_open_main", { request: "Fix the export button", sender: "docs-main", label: "export" });
+		assert.equal(openPieces(world.stateDir).find((p) => p.owners[0]!.id === "opened-wA:p101")!.parts[0]!.origin.ref, "m2");
+	} finally { await world.stopAll(); }
+	await gate(async (g) => {
+		answeredOne(g.world.stateDir, "giver-1", g.now());
+		await g.turn(undefined, { role: "custom", customType: "intercom_message", details: { from: { id: "giver-1" }, message: { content: { text: "please check" } } } });
+		assert.equal(openPieces(g.world.stateDir).find((p) => p.owners[0]!.id === "main-1")!.parts[0]!.origin.ref, "m2");
+	});
+});
+
 const head = (over: Partial<Stamp> & Pick<Stamp, "from" | "kind">, text: string) => stamp({ scope: "session", to: [{ name: "docs-main", id: "main-1", role: "session" }], reply: false, ...over }, text);
 const towerA = { name: "tower", id: "sb-tower-wa", role: "tower" as const, workspace: "Alpha" }, server = { name: "straw boss", id: "sb-server-01234567", role: "session" as const };
 
