@@ -41,7 +41,7 @@ function boundedCheck(path: string, text: string): string[] {
 		// runaway match. Only the fixed call is code; the proposal stays in the closure.
 		return runInNewContext("check()", { check: () => check(path, text) }, { timeout: 500 });
 	} catch (error) {
-		return [`TTSR could not check the samples: ${(error as Error).message}`];
+		return [`TTSR could not check the samples: ${(error as Error).message}. Simplify the pattern, or try again if the computer is busy.`];
 	}
 }
 

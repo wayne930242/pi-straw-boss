@@ -34,8 +34,8 @@ Stream rules (TTSR) run in pi even outside a tower or with the sb server down.
 - If another extension already registered `/ttsr`, Straw Boss leaves it in charge.
   `/boss doctor` names the extension.
 
-When pi-layers supplies the effective `.md` files for its folders, TTSR uses only those files and their supplied text.
-In a linked worktree, a rule from the base branch can therefore apply even if the file is missing from the worktree.
+In a linked worktree, pi-layers can supply the rules of the project's main branch instead of the worktree's older copies.
+TTSR then uses those, also where a file or its folder is missing from the worktree.
 When pi-layers updates the list, TTSR keeps the turn count and remembers which rules have already fired.
 TTSR always reads `.mdc` files and the two folders `.pi/rules` and `~/.pi/agent/rules` from disk.
 With older versions of pi-layers that supply only paths, TTSR also reads the project’s `.md` files from disk.
