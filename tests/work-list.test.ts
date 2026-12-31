@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { capDir, writeCap } from "../src/capacity.ts";
 import type { MachinesView } from "../src/contracts/machines.ts";
 import { startGui } from "../src/gui.ts";
 import { dec } from "../src/link/canon.ts";
@@ -17,8 +19,9 @@ import { LinkStore } from "../src/link/store.ts";
 import { UnitReporter } from "../src/link/unitstatus.ts";
 import { fitThings, fitWork, readWork, THINGS_BYTES, type WireThing, WORK_BYTES, WORK_CAP, WORK_ROWS, WORK_THINGS, type WorkList, writeWork } from "../src/link/workwire.ts";
 import { pushItem } from "../src/pool/away.ts";
-import { claimItem, poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { claimItem, finishItem, poolKey, postItem, readItem, readItems, updateItem } from "../src/pool/store.ts";
 import { reserveTicket } from "../src/pool/tickets.ts";
+import { createLinkWaits, WAIT_KEEP_MS } from "../src/server/linkwaits.ts";
 import { machinesOf } from "../src/server/machineswire.ts";
 import { createRemote, type Machine, type RemoteDeps } from "../src/server/remote.ts";
 import { readEvents } from "../src/server/remotefiles.ts";
@@ -26,6 +29,7 @@ import { createSentRecord } from "../src/server/sentrecord.ts";
 import { callControl } from "../src/server/socket.ts";
 import { readRun } from "../src/server/towerrunstore.ts";
 import { createWorkList } from "../src/server/worklist.ts";
+import { createWorkLook } from "../src/server/worklook.ts";
 import { verdictOf } from "../src/operateroutes.ts";
 import { markHandedOver } from "../src/roles.ts";
 import { runOwner } from "../src/work/piece.ts";
@@ -54,7 +58,7 @@ function machine(over: { grant?: OperateGrant | "none"; trust?: Level; admin?: s
 	const team = (name: string): TeamPolicy => ({ project: "/srv/work", share: "status", name });
 	const policy: Unattended = { mode: "unattended", teams: new Map((over.teams ?? [A, B]).map((t) => [t, team(t === B ? "beta" : "alpha")])), trust: new Map<string, Level>([[DESK, over.trust ?? "dispatch"]]), operate: new Map(over.grant === "none" ? [] : [[DESK, over.grant ?? "box"]]) } as Unattended;
 	const list = createWorkList({ stateDir: w.stateDir, now: w.now, ...over.on, version: "0.210.0", policy: () => policy, seen: w.seen, member: (t, d) => (d === DESK && (over.member ?? over.teams ?? [A, B]).includes(t) ? { role: (over.admin ?? over.teams ?? [A, B]).includes(t) ? "admin" : "member", attended: over.attended ?? true } : undefined) });
-	return { policy, list: (t = A) => list(t, DESK) };
+	return { policy, list: (t = A, pass?: object) => list(t, DESK, pass) };
 }
 /** What it says of each thing, without the times. */
 const fates = (l: WorkList) => Object.fromEntries(l.things.map((t) => [t.id, [t.is, t.piece]]));
@@ -556,6 +560,17 @@ async function boxOf(world: TowerWorld) {
 	const receipts = (a: string) => world.linkCalls.filter((c) => c.body.op === "send" && c.body.inReplyTo === a).map((c) => String(c.body.text));
 	return { world, x, id, tell, pieceOf, message, taken, run, receipts, tower: () => world.client("sb-tower-wa")! };
 }
+/** The server's look at that world's pieces, a minute later each time. */
+function lookOf(world: TowerWorld) {
+	let at = Date.now();
+	const look = createWorkLook({ slot: world.slot, now: () => at, run: async () => "", root: join(world.root, "sessions"), unattended: () => true, recovering: () => false, monitors: () => [], allyPanes: () => [], log: () => {}, git: async () => { throw new Error("no repository"); }, home: world.root } as never);
+	return () => { at += MIN; return look.look({ sessions: world.sessions, panes: world.herdr.panes } as never); };
+}
+/** What `call_tower` `linkWait` does with a main's answer, on the ledger the escalation wrote. */
+async function answerWait(world: TowerWorld, wait: string, state: "done" | "declined") {
+	const router = createLinkWaits({ slot: world.slot, now: Date.now, log() {}, locale: () => "en", net: async () => ({ sessions: world.sessions, ps: world.herdr.panes }) as never, post: async () => true, send: async () => ({ ok: true }), caps: () => [], deviceId: () => undefined, selfLabel: () => "here", workspaces: () => ["wA"] });
+	await router.act("opened-1", wait, state, "merged as 4d2a1f");
+}
 const open = { request: "Fix the export button", sender: `link:${DESK}` }, more = { to: "opened-1", message: "and the import one" };
 
 test("through the tools of real runs: a main is opened, gets more from a second run at work, idle and by the same request again, and each message is the main's until that has ended", () => box(async ({ world, x, id, tell, pieceOf, run }) => {
@@ -624,7 +639,87 @@ for (const at of ["work", "rest"] as const) test(`what a run escalates to a main
 	assert.equal(its.end, undefined);
 	assert.deepEqual(its.parts.at(-1)!.origin.ref, id(2));
 	assert.deepEqual(tell()[id(2)], ["running", its.id]);
+	// The main has a todo of its own, so its piece goes on; it answers the wait as a session does.
+	const look = lookOf(world);
+	writeCap(capDir(join(world.stateDir, "board")), { v: 1, session: "opened-1", updated: Date.now(), doing: [], ready: [], open: 1 } as never);
+	await look();
+	assert.deepEqual(tell()[id(2)], ["running", its.id], "a look settles no open wait");
+	await answerWait(world, "L1", "done");
+	await look();
+	assert.equal(pieceOf("opened-1")!.end, undefined, "the main goes on");
+	assert.deepEqual(tell()[id(2)], ["done", its.id]);
+	assert.equal(tell()[id(1)]![0], at === "work" ? "running" : "done", "what else it has is as it was");
 }));
+
+test("a wait that nobody took, declined or expired: the run that passed the message on did not do it", () => box(async ({ world, id, tell, message, taken }) => {
+	message(1, { awaitsReply: "c".repeat(32), replyExpected: true }, "[waits on you: merge approval-api !13]\nIt is green.");
+	const r = await taken(1);
+	await r.tool("ally_escalate", {});
+	await r.end("escalated");
+	assert.equal(tell()[id(1)]![0], "running");
+	const file = join(world.stateDir, "tower", "wA", "linkwaits.json"), was = JSON.parse(readFileSync(file, "utf8"));
+	const as = (over: object) => writeFileSync(file, JSON.stringify({ ...was, entries: was.entries.map((e: object) => ({ ...e, ...over })) }));
+	as({ since: Date.now() - WAIT_KEEP_MS - MIN });
+	assert.equal(tell()[id(1)]![0], "lost", "older than a wait is kept, though its tower is gone and nobody closed it");
+	for (const [state, is] of [["done", "done"], ["declined", "lost"], ["expired", "lost"], ["cancelled", "lost"]] as const) {
+		as({ state, at: Date.now() });
+		assert.equal(tell()[id(1)]![0], is, state);
+	}
+}));
+
+test("an item that a main at work took for a thing and finished: the thing is done, though the main goes on; one it gave back waits, and one dropped is lost", async () => {
+	const x = mac(), [poster, taker] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })], key = poolKey(w.checkout).key;
+	sendAs(x, "m1", "m2");
+	w.take(taker, { kind: "hand" }, "its own");
+	const post = (ref: string) => { w.take(poster, { kind: "message", device: DESK, team: A, ref }); const it = postItem(w.stateDir, { project: w.checkout, task: { subject: `for ${ref}` }, by: `session:${poster}`, now: w.now() }); endWorkOf(w.stateDir, poster, "done", w.now()); const got = claimItem(w.stateDir, key, it.id, { by: taker, now: w.now() }); assert.ok("item" in got); return { id: it.id, n: got.n }; };
+	const one = post("m1"), two = post("m2"), its = w.piece(taker)!.id;
+	w.todos(taker, 1);
+	relay(x);
+	assert.deepEqual(states(x), { m1: ["running", its], m2: ["running", its] });
+	finishItem(w.stateDir, key, one.id, { n: one.n, now: w.now(), report: { result: "ok" } } as never);
+	updateItem(w.stateDir, key, two.id, undefined, ({ claim: _c, ...it }) => ({ ...it, state: "open" }) as never);
+	await w.look(MIN);
+	relay(x);
+	assert.deepEqual([states(x).m1, states(x).m2![0], w.piece(taker)!.end], [["done", its], "running", undefined]);
+	updateItem(w.stateDir, key, two.id, undefined, (it) => ({ ...it, state: "dropped" }));
+	relay(x);
+	assert.equal(states(x).m2![0], "lost");
+	w.pass(25 * HOUR);
+	w.moved(taker);
+	assert.deepEqual(machine().list()!.things, [], "what was settled is told for 24 hours, also of a piece that goes on");
+});
+
+test("a list costs what changed: the second reads no file again, and its looks at files do not grow with items times pieces", async () => {
+	const key = poolKey(w.checkout).key, N = 50;
+	for (let i = 0; i < N; i++) {
+		w.take(sid(i), { kind: "message", device: DESK, team: A, ref: `m${i}` });
+		postItem(w.stateDir, { project: w.checkout, task: { subject: `item ${i}` }, by: `session:${sid(i)}`, now: w.now() });
+		endWorkOf(w.stateDir, sid(i), "done", w.now());
+	}
+	mkdirSync(join(w.stateDir, "tower", "wA"), { recursive: true });
+	writeFileSync(join(w.stateDir, "tower", "wA", "linkwaits.json"), JSON.stringify({ v: 1, next: 1, entries: [] }));
+	const m = machine(), calls = { read: 0, stat: 0 }, was = { readFileSync: fs.readFileSync, statSync: fs.statSync };
+	const count = async (teams = [A, B]) => {
+		calls.read = calls.stat = 0;
+		Object.assign(fs, { readFileSync: (...a: unknown[]) => (calls.read++, (was.readFileSync as (...x: unknown[]) => unknown)(...a)), statSync: (...a: unknown[]) => (calls.stat++, (was.statSync as (...x: unknown[]) => unknown)(...a)) });
+		syncBuiltinESMExports();
+		const got: (WorkList | undefined)[] = [];
+		try { await new UnitReporter({ controllers: () => teams.map((team) => ({ team, device: DESK })), units: async () => [], report: () => "", caps: () => [WORK_CAP], work: (t, _d, pass) => { const l = m.list(t, pass); got.push(l); return l; }, status: async () => {}, notice: async () => {}, now: w.now, log: () => {} }).tick(); } finally { Object.assign(fs, was); syncBuiltinESMExports(); }
+		return { ...calls, open: got.map((l) => l!.things.filter((t) => t.is === "open").length) };
+	};
+	const first = await count(), second = await count(), single = await count([A]);
+	console.log("file calls", JSON.stringify({ first, second, single }));
+	assert.deepEqual([first.open, second.open], [[N, N], [N, N]]);
+	assert.equal(second.read, 0);
+	assert.ok(second.stat <= 4 * N + 20, `${second.stat} stats`);
+	assert.equal(second.stat, single.stat, "one reading for every team of a pass");
+	endWorkOf(w.stateDir, sid(0), "done", w.now());
+	const it = readItems(w.stateDir, key)[0]!;
+	updateItem(w.stateDir, key, it.id, undefined, (y) => ({ ...y, state: "dropped" }));
+	const third = await count();
+	assert.deepEqual(third.open, [N - 1, N - 1], "a change is seen");
+	assert.ok(third.read <= 3, `${third.read} reads for one changed item`);
+});
 
 test("an answer to a main's own question changes nothing in its piece, and what the run that heard it opens is known to serve the same thing", () => box(async ({ world, x, id, tell, pieceOf, run, taken, tower }) => {
 	await run(1, "boss_open_main", open);

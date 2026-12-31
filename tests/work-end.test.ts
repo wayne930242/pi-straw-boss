@@ -281,13 +281,13 @@ test("what a team's main hands on before any look saw its own piece is that team
 
 test("a run did only the messages it settled: one that went quiet with one untouched is lost, and says which it did", async () => {
 	const run = (id: string, over: object) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: ["m1", "m2"], endedAt: new Date(w.now()).toISOString(), outcome: "quit", ...over });
-	const ids = { "0000000000000001": {}, "0000000000000002": { acted: ["m1"] }, "0000000000000003": { acted: ["m1", "m2"] }, "0000000000000004": { outcome: "done", acted: ["m1"], covered: ["m2"] }, "0000000000000005": { outcome: "crashed", acted: ["m1", "m2"] } } as Record<string, object>;
+	const ids = { "0000000000000001": {}, "0000000000000002": { acted: ["m1"] }, "0000000000000003": { acted: ["m1", "m2"] }, "0000000000000004": { outcome: "done", acted: ["m1"], covered: ["m2"] }, "0000000000000005": { outcome: "crashed", acted: ["m1"] }, "0000000000000006": { outcome: "timeout", acted: ["m1", "m2"] } } as Record<string, object>;
 	for (const [id, over] of Object.entries(ids)) {
 		for (const ref of ["m1", "m2"]) takeWork(w.stateDir, { owner: { kind: "run", id: runOwner("w1", id) }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref } }, now: w.now() });
 		run(id, over);
 	}
 	await w.minutes(1);
-	assert.deepEqual(Object.keys(ids).map((id) => [end(runOwner("w1", id)), w.piece(runOwner("w1", id))!.parts.map((p) => p.done !== undefined)]), [["lost", [false, false]], ["lost", [true, false]], ["done", [true, true]], ["done", [true, true]], ["lost", [false, false]]]);
+	assert.deepEqual(Object.keys(ids).map((id) => [end(runOwner("w1", id)), w.piece(runOwner("w1", id))!.parts.map((p) => p.done !== undefined)]), [["lost", [false, false]], ["lost", [true, false]], ["done", [true, true]], ["done", [true, true]], ["lost", [true, false]], ["done", [true, true]]]);
 });
 
 test("the server's restart does not end a quiet piece at once, and an ended one is kept 7 days", async () => {
