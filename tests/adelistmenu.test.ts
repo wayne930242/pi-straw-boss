@@ -82,14 +82,14 @@ test("plain terminals, projects and the folds", () => {
 	assert.deepEqual(actsOf(net, label, () => undefined), [], "a project's label in the fold is no row");
 });
 
-test("關閉 is the last act of an idle terminal, 關閉 N 個空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", () => {
+test("關閉 is the last act of an idle terminal, 關閉 N 個空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", async () => {
 	const all = plains("harbor", 3), net = (...idle: number[]) => known({ bases: [base("harbor", [unit("billing")])], plain: all.map((p, i): PlainPane => (idle.includes(i) ? { ...p, idle: true } : p)) });
 	assert.deepEqual(offered(net(1), "shell 1"), ["open", "copy", "shut"]);
 	assert.deepEqual(offered(net(1), "shell 0"), ["open", "copy"]);
 	assert.deepEqual(offered(net(1), "HARBOR"), ["add", "fold", "copy"], "one alone closes by its own row");
 	assert.deepEqual(offered(net(0, 1), "HARBOR"), ["add", "fold", "copy", "shut"], "with three or fewer there is no line of terminals to stand on");
 	assert.deepEqual(offered(known({ bases: [base("harbor", [unit("billing")])], plain: plains("harbor", 4).map((p) => ({ ...p, idle: true as const })) }), m.ade_terms({ n: "4" })), ["fold", "shut"]);
-	const w = drawn(net(0, 1));
+	const w = await drawn(net(0, 1));
 	w.context("shell 1");
 	assert.deepEqual(w.items(), [m.ade_open(), m.ade_copy_name(), m.close()]);
 	w.list.draw(net(0), undefined);
@@ -114,7 +114,7 @@ test("put away: it is looked back at, and woken only where the foot's button is 
 });
 
 test("a menu is titled by the name the row shows, and 複製名稱 takes the session's whole name", async (t) => {
-	const w = drawn(known({ bases: [base("harbor", [unit("billing", "working", { name: "main · billing" })])] })), copied: string[] = [], was = globalThis.navigator.clipboard;
+	const w = await drawn(known({ bases: [base("harbor", [unit("billing", "working", { name: "main · billing" })])] })), copied: string[] = [], was = globalThis.navigator.clipboard;
 	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
 	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
 	w.context("billing");
@@ -163,11 +163,12 @@ test("a long press is called off by a move, a scroll, a second finger and liftin
 	assert.equal(fired, 1);
 });
 
-/** The list as the page has it, with what its menu did. */
-function drawn(net: Net, flips: string[] = []) {
+/** The list as the page has it, with what its menu did. The menu is a chunk of its own, which is here a turn after the list mounts. */
+async function drawn(net: Net, flips: string[] = []) {
 	const said: string[] = [], flipped = new Set(flips), list = mountList({ flips: { get: () => flipped, flip: (id) => void (flipped.has(id) ? flipped.delete(id) : flipped.add(id)) }, plain: (id) => void said.push(`plain ${id}`), show: (what) => void said.push(what), now: () => 0, close: (ids) => (said.push(`close ${ids}`), new Promise(() => {})) });
 	page.body.replaceChildren(list.el as never);
 	list.draw(net, undefined);
+	await new Promise<void>((r) => setImmediate(r));
 	const el = list.el as unknown as El;
 	const row = (name: string) => el.all((x) => x.classes.has("ade-row")).find((r) => r.querySelector(".ade-go")!.textContent === name)!;
 	const context = (name: string, more: object = {}) => {
@@ -181,8 +182,8 @@ function drawn(net: Net, flips: string[] = []) {
 	return { list, el, said, row, context, menu, items, press };
 }
 
-test("a right click opens the menu on the row and marks it; Shift leaves the browser's; a label has none", () => {
-	const w = drawn(known({ bases: [base("harbor", [unit("billing"), unit("queue")])] }));
+test("a right click opens the menu on the row and marks it; Shift leaves the browser's; a label has none", async () => {
+	const w = await drawn(known({ bases: [base("harbor", [unit("billing"), unit("queue")])] }));
 	assert.equal(w.row("billing").querySelector(".ade-go")!.getAttribute("aria-haspopup"), "menu");
 	assert.equal(w.context("billing", { shiftKey: true }), false);
 	assert.equal(w.menu(), undefined);
@@ -193,8 +194,8 @@ test("a right click opens the menu on the row and marks it; Shift leaves the bro
 	assert.equal(w.row("billing").getAttribute("data-menu"), null, "one menu at a time");
 });
 
-test("the act goes to the row that was pressed, however the list would reorder; the menu closes when that agent is gone", () => {
-	const first = known({ bases: [base("harbor", [unit("billing"), unit("queue")])] }), w = drawn(first);
+test("the act goes to the row that was pressed, however the list would reorder; the menu closes when that agent is gone", async () => {
+	const first = known({ bases: [base("harbor", [unit("billing"), unit("queue")])] }), w = await drawn(first);
 	const went: string[] = [];
 	for (const name of ["billing", "queue"]) w.row(name).querySelector(".ade-go")!.addEventListener("click", () => went.push(name));
 	w.context("queue");
@@ -211,8 +212,8 @@ test("the act goes to the row that was pressed, however the list would reorder; 
 	assert.equal(w.menu(), undefined, "gone");
 });
 
-test("what the menu was opened with holds no longer: it closes, so 結束 never names the session before a handover, nor one it may not end now; other news leave it open", () => {
-	const w = drawn(known({ bases: [base("harbor", [unit("s1"), unit("queue")])] }));
+test("what the menu was opened with holds no longer: it closes, so 結束 never names the session before a handover, nor one it may not end now; other news leave it open", async () => {
+	const w = await drawn(known({ bases: [base("harbor", [unit("s1"), unit("queue")])] }));
 	const end = () => w.menu()?.all((x) => x.classes.has("ade-danger"))[0]?.dataset.key;
 	w.context("s1");
 	assert.equal(end(), "s1");
@@ -226,11 +227,11 @@ test("what the menu was opened with holds no longer: it closes, so 結束 never 
 	assert.equal(w.menu(), undefined, "its Quit is gone from the page too");
 });
 
-test("a small menu stays when the window only grows taller, as when a touch keyboard goes; a new width or a lower window shuts it", () => {
+test("a small menu stays when the window only grows taller, as when a touch keyboard goes; a new width or a lower window shuts it", async () => {
 	const g = globalThis as unknown as { addEventListener?: unknown; innerWidth?: number; innerHeight?: number }, was = [g.addEventListener, g.innerWidth, g.innerHeight] as const, on: (() => void)[] = [];
 	try {
 		Object.assign(g, { addEventListener: (type: string, run: () => void) => void (type === "resize" && on.push(run)), innerWidth: 900, innerHeight: 400 });
-		const w = drawn(known({ bases: [base("harbor", [unit("billing")])] })), size = (width: number, height: number) => { Object.assign(g, { innerWidth: width, innerHeight: height }); for (const run of on) run(); return Boolean(w.menu()); };
+		const w = await drawn(known({ bases: [base("harbor", [unit("billing")])] })), size = (width: number, height: number) => { Object.assign(g, { innerWidth: width, innerHeight: height }); for (const run of on) run(); return Boolean(w.menu()); };
 		w.context("billing");
 		assert.equal(size(900, 700), true);
 		assert.equal(size(800, 700), false);
@@ -243,7 +244,7 @@ test("a small menu stays when the window only grows taller, as when a touch keyb
 
 test("the menu on a tower's button is its agent's, on the rest of the heading row the project's; 複製名稱 takes the session's name; a handover closes it", async (t) => {
 	const towered = (o: Partial<Unit> = {}) => known({ bases: [base("harbor", [unit("billing")], { tower: { name: "tower · Harbor", mark: "idle", key: "t1", control: true, subs: [], ...o } as never })] });
-	const w = drawn(towered()), button = () => w.el.querySelector(".ade-tower")!, copied: string[] = [], was = globalThis.navigator.clipboard;
+	const w = await drawn(towered()), button = () => w.el.querySelector(".ade-tower")!, copied: string[] = [], was = globalThis.navigator.clipboard;
 	Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
 	t.after(() => void Object.defineProperty(globalThis.navigator, "clipboard", { configurable: true, value: was }));
 	const onButton = () => button().bubble("contextmenu", { button: 2, clientX: 5, clientY: 5, shiftKey: false, preventDefault() {} });
@@ -267,8 +268,8 @@ test("the menu on a tower's button is its agent's, on the rest of the heading ro
 	assert.equal(end(), "t2");
 });
 
-test("the acts press what the page has: the facts after the row, the fold, the ＋ of the project, Quit by quit.ts's own data", () => {
-	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [unit("tests", "idle", { role: "subagent" })] })])] }), w = drawn(net);
+test("the acts press what the page has: the facts after the row, the fold, the ＋ of the project, Quit by quit.ts's own data", async () => {
+	const net = known({ bases: [base("harbor", [unit("billing", "idle", { subs: [unit("tests", "idle", { role: "subagent" })] })])] }), w = await drawn(net);
 	w.context("billing");
 	w.press(m.ade_info());
 	assert.deepEqual(w.said, ["info"]);
@@ -285,9 +286,9 @@ test("the acts press what the page has: the facts after the row, the fold, the �
 	assert.deepEqual([quit.textContent, quit.dataset.close, quit.dataset.key, quit.classes.has("ade-danger")], [m.ade_quit(), "unit", "billing", true]);
 });
 
-test("the keyboard's menu key and Shift+F10 open it on the focused row", () => {
+test("the keyboard's menu key and Shift+F10 open it on the focused row", async () => {
 	for (const key of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
-		const w = drawn(known({ bases: [base("harbor", [unit("billing")])] }));
+		const w = await drawn(known({ bases: [base("harbor", [unit("billing")])] }));
 		const go = w.row("billing").querySelector(".ade-go")!;
 		go.focus();
 		go.bubble("keydown", key);

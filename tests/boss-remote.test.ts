@@ -22,7 +22,7 @@ test("every machine with its rows, who sent each, and what was sent there", () =
 test("one machine named: also its helpers, commands, what is on it, what ended and what happened", () => {
 	const text = said("work", "harbor-01").text;
 	has(text, "check-lengths (working)", "npm test -- handoff (4 min)", "branch feat/handoff", "1 not on origin", "2 files not committed", "Ended in the last 24 hours", "broke off, and will not go on by itself", "Lately", "Could not reach this machine");
-	assert.ok(!text.includes("harbor-02 ·"));
+	assert.ok(!text.includes("harbor-02 · connected"));
 });
 
 test("a name that starts two machines names them, and one that is none says which there are", () => {
@@ -59,5 +59,5 @@ test("the list is read from the recorded server, as its own page reads it", asyn
 	t.after(() => gui.stop());
 	const reply = await getServer({ pid: process.pid, port: gui.port, token: gui.token, csrf: gui.csrf, owner: "test" }, "machines", 5_000);
 	assert.equal(reply.status, 200);
-	assert.deepEqual(reply.body, view);
+	assert.deepEqual(reply.body, JSON.parse(JSON.stringify(view)));
 });

@@ -35,13 +35,13 @@ html[data-mode="ade"] .mx-page .mx-head > h3 { min-width: 140px; font: 700 16px/
 html[data-mode="ade"] .mx-page .mx-col h4 { padding: 8px 10px 2px; font: 600 15px/22px var(--serif, var(--sans)); }
 html[data-mode="ade"] .mx-page .mx-col h5 { padding: 6px 10px 2px; color: var(--dim); font: 13px/20px var(--sans); }
 .mx-page .mx-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; align-content: start; width: 100%; padding: 6px 10px; border-radius: 9px; }
-.mx-row > .ade-ico { grid-row: 1; margin-top: 3px; }
+html[data-mode="ade"] .mx-page .mx-row > .ade-ico { grid-area: 1 / 1; margin-top: 3px; }
 .mx-page button.mx-row:hover { background: var(--ade-hover); }
 .mx-page .mx-row[aria-current] { background: var(--ade-open); }
-.mx-name { display: flex; gap: 8px; }
+.mx-name { grid-area: 1 / 2; display: flex; gap: 8px; }
 .mx-more { display: none; color: var(--dim); }
 .mx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.mx-chevron { grid-row: 1; width: 6px; height: 10px; margin: 6px 0 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+.mx-chevron { grid-area: 1 / 1; width: 6px; height: 10px; margin: 6px 0 0 2px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
 .mx-off { visibility: hidden; }
 .mx-side > .ade-ico { display: inline-block; }
 .mx-side { grid-column: 3; grid-row: 1 / span 2; display: flex; flex-direction: column; align-items: flex-end; max-width: 14em; font-size: 13px; line-height: 20px; text-align: right; }
