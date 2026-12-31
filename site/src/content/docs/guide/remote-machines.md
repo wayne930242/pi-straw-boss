@@ -31,6 +31,7 @@ Press a row to see its helpers, running commands, folder, branch, version, commi
 
 **Sent from this Mac** lists what you posted, messaged or ran there, with what became of it.
 A row with a record opens to the times it was sent, received and started.
+**Ended** means the work ended while this computer heard nothing of it for over a day, so how it ended is not known.
 **Lately** lists what was sent, started, ended and broke off.
 
 A fact that no record holds is left out. The page never guesses a sender: it says **Source not known**.
