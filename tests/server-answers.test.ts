@@ -259,6 +259,37 @@ for (const [mark, asks, told] of [["idle", { idleMs: 60_000 }, "idle"], ["workin
 	await (await slowly(9_000))();
 	assert.equal((await waits).state, told);
 });
+test("a watch set again between two readings tells nothing from the last one once that is old, and the next one tells it what the session does", async (t) => {
+	const { w, read, slowly, now: becomes } = watched(t, "idle"), asks = { idleMs: 60_000 };
+	await read();
+	await w.read({ key: "main-1", ...asks });
+	t.mock.timers.tick(60_000);
+	await (await slowly(9_000))();
+	becomes("working");
+	t.mock.timers.tick(1_000);
+	const first = await w.read({ key: "main-1", ...asks }), waits = w.read({ key: "main-1", ...asks, since: String(first.since) });
+	assert.equal(first.state, "changed");
+	assert.equal(await now(waits), "held", "the last reading began 10 s ago");
+	await read();
+	assert.deepEqual([(await waits).state, ((await waits).unit as { mark: string }).mark], ["changed", "working"]);
+});
+test("a quiet time that a slow reading of over a minute showed in full is told by the next quick one, and a move takes it back", async (t) => {
+	for (const moves of [false, true]) {
+		const { w, read, slowly, now: becomes } = watched(t, "working"), asks = { quietMs: 60_000 };
+		await read();
+		const first = await w.read({ key: "main-1", ...asks }), waits = w.read({ key: "main-1", ...asks, since: String(first.since) });
+		t.mock.timers.tick(60_000);
+		await (await slowly(70_000))();
+		assert.equal(await now(waits), "held");
+		if (moves) becomes("idle");
+		await read();
+		assert.equal((await waits).state, moves ? "changed" : "stalled");
+		if (!moves) { t.mock.timers.reset(); continue; }
+		const again = w.read({ key: "main-1", ...asks, since: String((await waits).since) });
+		await read();
+		assert.equal(await now(again), "held", "it moved a moment ago");
+	}
+});
 test("a watch over two slow readings in a row, asked again between them, calls a session that began to work during the second not idle but changed", async (t) => {
 	const { w, read, slowly, now: becomes } = watched(t, "idle"), idleMs = 300_000;
 	await read();

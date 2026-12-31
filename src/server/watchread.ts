@@ -50,8 +50,8 @@ type Holder = Pick<Unit, "asks" | "pending" | "ended" | "mark" | "note" | "todo"
 interface Seen { unit: Holder; train?: YardTrainRow }
 /** What a stamp carries besides the instance: the facts' hash, the move the last `stalled` was told for (0: none), the short ids of the monitors whose load was told, the waits' hash, and the idle spell and stale status told (0: none). */
 interface Told { hash: string; stalled: number; load: string[]; waits: string; idle: number; offline: number }
-/** The quiet clock of one unit: `from` is where the quiet began (the last move, or the reading after a gap), `move` the last move itself, `at` the beginning of the last reading that had the unit. */
-interface Quiet { at: number; from: number; move: number; mark: string; note?: string; tick?: number; lines: Map<string, number>; asked: number }
+/** The quiet clock of one unit: `from` is where the quiet began (the last move, or the reading after a gap), `move` the last move itself, `at` the beginning of the last reading that had the unit, `due` the quiet time an old reading showed in full, which a gap after it does not take back. */
+interface Quiet { at: number; due?: number; from: number; move: number; mark: string; note?: string; tick?: number; lines: Map<string, number>; asked: number }
 /** An idle spell: `since` is when it was first shown and tells it from the next one, `seen` how far it has been followed, `idle` the time of it that counts. */
 interface Spell { since: number; seen: number; idle: number; asked: number }
 interface Hold { q: WatchQuery; told: Told; done(reply: Reply): void; cancel(): void }
@@ -129,7 +129,7 @@ export function createWatchRead(d: WatchReadDeps) {
 		if (!was) return void (asked !== undefined && quiets.set(key, { at: began, from: fed, move: fed, mark: unit.mark, note: unit.note, tick, lines, asked }));
 		const moved = was.mark !== unit.mark || was.note !== unit.note || was.tick !== tick || [...lines].some(([id, n]) => (was.lines.get(id) ?? -1) < n);
 		// A move seen across a gap is still a move, so the `stalled` told before it comes again (RP3-F004).
-		if (moved) was.from = was.move = fed;
+		if (moved) (was.from = was.move = fed), (was.due = undefined);
 		else if (began - was.at > GAP_MS) was.from = fed;
 		Object.assign(was, { at: began, mark: unit.mark, note: unit.note, tick, lines }, asked !== undefined ? { asked } : {});
 	};
@@ -183,11 +183,14 @@ export function createWatchRead(d: WatchReadDeps) {
 		if ((waits?.facts ?? "") !== told.waits) return (told.waits = waits?.facts ?? ""), answer("waiting", hold, at, seen, more);
 		if (hash !== told.hash) return (told.hash = hash), answer("changed", hold, at, seen, more);
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
-		// `idle` and `stalled` say how the unit is now, which a reading that took long does not show: the next quick one tells them.
-		if (fed - began >= ROWS_OLD_MS) return undefined;
-		if (q.idleMs !== undefined && spell && spell.idle >= q.idleMs && told.idle !== spell.since) return (told.idle = spell.since), answer("idle", hold, at, seen, more);
+		// `idle` and `stalled` say how the unit is now, which an old reading does not show, one that took long or came a while ago: the next young one tells them.
+		const old = at - began >= ROWS_OLD_MS;
+		if (!old && q.idleMs !== undefined && spell && spell.idle >= q.idleMs && told.idle !== spell.since) return (told.idle = spell.since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
-		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
+		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && Math.max(quiet.at - quiet.from, quiet.due ?? 0) >= q.quietMs && told.stalled !== quiet.move) {
+			if (!old) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
+			quiet.due = Math.max(quiet.at - quiet.from, quiet.due ?? 0);
+		}
 		return undefined;
 	};
 
