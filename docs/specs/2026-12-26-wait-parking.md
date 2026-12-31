@@ -70,6 +70,10 @@ In a pane too narrow for the whole line a brief one stands, and only the reason 
 
 Once pi has been asked to quit nothing holds it; what he types then is kept and wakes the tab, as before.
 
+## A place that comes next
+
+A joined place in a resource line or a held launch travels with the parked main. A place whose turn comes next, or a booking whose time is near, still counts as a wait, but the main stays: `boss_wrap` refuses with "next in line". A tab the boss closes meanwhile is put away with that place like any other.
+
 ## Closed by hand
 
 A pane or tab he closes, or a pi he ends, while every open todo waits is put away with those waits (`src/server/handclose.ts`, `byHim` in the record).

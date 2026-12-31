@@ -88,9 +88,10 @@ export function createWrapUp(kit: Kit, d: WrapDeps) {
 	const lead = leadWrap(kit, d, probe), parking = parkMain(kit, d, probe, name, refused);
 	let parkHint: string | undefined;
 	const ready = async (ctx: ExtensionContext): Promise<boolean> => {
-		if (drafting() || (await probe.nudge(parking.eligible())).length) return false;
-		const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed");
-		const due = open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now());
+		if (drafting()) return false;
+		const read = () => { const snapshot = snapshotOfBranch(s.branch()), deadlines = todoDeadlines(snapshot), open = capTasksOf(snapshot).filter(t => t.status !== "completed"); return { open, due: open.some(t => (deadlines.get(t.id) ?? 0) <= cfg.now()) }; };
+		if (!read().due && parking.stillTold(held() ? 'held' : 'alone') || (await probe.nudge(parking.eligible())).length) return false;
+		const { open, due } = read();
 		if (!due && parking.holdsHint()) return false; // only work that is due outweighs a question
 		const onHold = held(), hint = await parking.hint(ctx, onHold ? 'held' : 'alone');
 		if (drafting() || onHold !== held()) return false;

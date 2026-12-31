@@ -41,9 +41,10 @@ export function readQueues(stateDir: string, now: number, lines?: readonly LineL
 		const entry = (e: NonNullable<LineLook["holders"][number]["entry"]>, at: QueuePlace["at"], place?: number) => add([e.session, head(e.session)], { queue: "line", line: l.line, at, ...(place ? { place } : {}), since: e.queuedAt, ...(e.todo || e.title ? { todo: { ...(e.todo ? { uid: e.todo } : {}), ...(e.title ? { title: e.title } : {}) } } : {}) });
 		for (const h of l.holders) if (h.entry && !h.gone && !h.lapsed) entry(h.entry, h.entry.state === "offered" ? "offered" : "running");
 		for (const w of l.waiters) if (!w.parted) {
-			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing) && (o.park.closing || w.parked || !comesNext(l, w, now))) {
+			if (w.entry.kind === 'join' && w.entry.session === o.park?.session && (!w.kept || o.park.closing)) {
 				o.park.places.push({ id: w.entry.id, line: l.line });
 				if (w.parked) o.park.published.push([l.line, w.entry.id]);
+				else if (!o.park.closing && comesNext(l, w, now)) entry(w.entry, 'waiting', places.indexOf(w) + 1); // still a wait, but one that needs this session here
 				if (w.entry.todo) o.park.todos.add(w.entry.todo);
 			}
 			else if (!w.kept) entry(w.entry, 'waiting', places.indexOf(w) + 1);
@@ -92,7 +93,7 @@ export function inQueue(stateDir: string, now: number): (ids: Iterable<string | 
 }
 /** Whether a session waits in a queue, by itself or by a child it launched: what it asks of the files before it wakes itself as idle, or asks a child for its report. */
 export const waitsInQueue = (stateDir: string, session: string, file: string | undefined, now: number): boolean => inQueue(stateDir, now)([session, ...(file ? launched(file) : [])]);
-/** A joined place or a held launch travels with its own main. Commands, grants, children and a place whose turn comes next do not. */
+/** A joined place or a held launch travels with its own main. Commands, grants and children do not, and a place whose turn comes next counts as a wait but holds the session (`busy`). */
 export function parkQueue(stateDir: string, session: string, file: string | undefined, now: number, closing = false, ledger?: () => unknown) {
 	const places: ParkPlace[] = [], todos = new Set<string | number>(), published: [string, string][] = [];
 	const q = readQueues(stateDir, now, undefined, { park: { session, places, todos, published, closing, ledger } });

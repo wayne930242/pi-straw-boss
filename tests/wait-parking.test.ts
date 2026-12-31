@@ -874,3 +874,44 @@ test('R2-F005: one unclear wait is told once however often a loop starts a turn;
 	await turn(); assert.equal(count(), 2); await w.a.fire('agent_start'); await w.a.fire('agent_settled');
 	await w.a.fire('input', { source: 'interactive', text: 'go on' }); w.a.transcript.push(said({ role: 'user', content: 'go on' }), answer('I will.')); await turn(); assert.equal(count(), 3);
 });
+
+/** This main's place comes next, behind the turn of `other`. */
+async function nextInLine(todos: 'none' | 'done' | 'its own') {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line);
+	l.join('other'); l.start('other'); w.clock.now += 1000; l.join(id, { todo: 't_abcdefghij' }); w.clock.now += 1000;
+	w.ledger.commit(todos === 'none' ? [] : [{ id: 1, uid: 't_abcdefghij', subject: 'Build', status: todos === 'done' ? 'completed' : 'pending' }]);
+	assert.equal(parkQueue(w.dir, id, w.file, l.now()).busy, true);
+	return { ...w, line };
+}
+for (const todos of ['none', 'done', 'its own'] as const) test(`IP3-F001: a wrap of a main that comes next is refused and its place stays (todos: ${todos})`, async () => {
+	const w = await nextInLine(todos);
+	for (const input of [{ summary: 'Waits for box2.' }, { park: {} }]) await assert.rejects(w.a.tool('boss_wrap', input), /next in line/, JSON.stringify(input));
+	assert.equal(w.a.stopped, false); assert.equal(loadRecord(w.role)?.ended, undefined);
+	assert.equal(w.line.look().waiters.some(x => x.entry.session === id), true);
+});
+test('IP3-F001: a main that comes next and is quit by hand is put away, not ended', async () => {
+	const w = await nextInLine('its own'); await w.a.stop('quit');
+	assert.equal(loadRecord(w.role)?.ended?.waits, true);
+});
+test('IP3-F002, F003: an unclear wait is told again for its own words, not for what another main does', async () => {
+	const w = await rig('Luna replies', 0), count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	const turn = async (waitsOn: string, more: object = {}) => { w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn, ...more } }]); await w.a.fire('agent_start'); await w.a.fire('agent_settled'); w.clock.now += IDLE_MS; await w.tick(); return count(); };
+	assert.equal(await turn('Luna replies'), 1); assert.equal(await turn('Luna replies'), 1);
+	assert.equal(await turn('the customer signs the contract'), 2); assert.equal(await turn('the customer signs the contract'), 2);
+	assert.equal(await turn('timer', { until: new Date(w.clock.now + IDLE_MS + 50 * 60_000).toISOString() }), 2, 'within the hour it neither parks nor needs a word');
+	assert.equal(await turn('the customer signs the contract'), 3, 'it was a proper wait in between');
+});
+test('IP3-F004: what was told is not checked in full again at each look', async () => {
+	const w = await rig(), line = lineOf(w.dir, 'box2', {}, () => w.clock.now), l = shared(w, line); let asked = 0;
+	l.join('other'); l.start('other'); w.clock.now += 1000; l.join('third'); w.clock.now += 1000; l.join(id); w.ledger.commit([]);
+	const count = () => w.a.sent.filter(m => m.customType === WRAP_MESSAGE).length;
+	await w.look(); assert.equal(count(), 1);
+	for (let i = 0; i < 2; i++) { await w.a.fire('agent_start'); await w.a.fire('agent_settled'); } // the reminder's own turn, then one a loop starts
+	w.links.beforeReply = () => void asked++; w.clock.now += IDLE_MS; await w.tick();
+	assert.deepEqual([count(), asked], [1, 1], 'looked at in full once, and not told again'); asked = 0;
+	for (let i = 0; i < 5; i++) { w.clock.now += 60_000; await w.tick(); }
+	assert.equal(asked, 0);
+	w.clock.now += 10 * 60_000; await w.tick(); assert.equal(asked, 1, 'and once more after ten minutes');
+	w.ledger.commit([{ id: 1, subject: 'Build window', status: 'pending', metadata: { waitsOn: 'somebody else' } }]); w.clock.now += 60_000; await w.tick();
+	assert.equal(count(), 2, 'a change counts at once');
+});
