@@ -75,7 +75,8 @@ test("a job is its asker's from before it starts, and its own pool claim is no s
 	await runner.tick();
 	const from = { kind: "job", device: OTHER, team: TEAM, ref: id };
 	assert.deepEqual(seen, [[[from]]], "written before it starts");
-	assert.deepEqual(w.open().map((p) => [p.parts[0]!.title, [...new Set(p.parts.map((x) => JSON.stringify(x.origin)))]]), [["job unit", [JSON.stringify(from)]]]);
+	const [piece, ...others] = w.open();
+	assert.deepEqual([piece!.parts[0]!.title, piece!.parts.map((x) => x.origin), others], ["job unit", [from, from], []], "the claim's item is a part of the same piece, and says when the job is finished");
 });
 
 test("a ticket it picks up is its own; a second start of the same ticket adds no part, and a refused one leaves none", () => {
