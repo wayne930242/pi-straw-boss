@@ -176,6 +176,7 @@ test("a monitor stays reserved across turns until its own finish, including canc
 		await g.fire("tool_execution_end", { toolCallId: id, isError: false });
 		await g.fire("agent_end", {});
 		g.emit("monitor:finished", { monitorId: "other", status });
+		g.emit("monitor:finished", { monitorId: status, status: "stopped", reason: "displaced" });
 		assert.equal((await g.call(`during-${status}`)).result?.block, true);
 		g.emit("monitor:finished", { monitorId: status, status });
 		assert.deepEqual(w.files(), []);

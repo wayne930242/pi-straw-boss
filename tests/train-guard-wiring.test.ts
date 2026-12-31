@@ -93,6 +93,8 @@ test("an idle train with a finished check and no onDone delivery gets one turn, 
 	train.emit("monitor:started", { ...input, monitorId: "7" });
 	const wakes = () => train.sent.filter(m => m.customType === "straw-boss-train-step");
 	now += 600_000; await look(); assert.equal(wakes().length, 0, "a long-running check is not stuck");
+	train.emit("monitor:finished", { monitorId: "7", status: "stopped", reason: "displaced" });
+	for (let i = 0; i < 2; i++) { now += 600_000; await look(); } assert.equal(wakes().length, 0, "a check that another pi took over has not ended");
 	train.emit("monitor:finished", { monitorId: "7", status: "error", exitCode: 1 });
 	await look(); assert.equal(wakes().length, 0, "give the ordinary wake its turn");
 	now += 120_000; train.pending = true; await look(); train.pending = false;
