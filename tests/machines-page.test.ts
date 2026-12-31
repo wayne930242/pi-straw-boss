@@ -79,7 +79,7 @@ const DEV = "harborone22222222222222222";
 test("遠端機器 is first in the list's foot with the number that runs on all machines, and only while the snapshot counts machines", async (t) => {
 	const w = await world(t, { open: false }), foot = () => w.part(".ade-list").children.filter((x) => x.classes.has("ade-set"));
 	assert.ok(foot()[0]!.classes.has("ade-machines"));
-	assert.equal(w.part(".ade-machines").textContent, `${m.mx_title()} ${w.net.machines!.running}`);
+	assert.equal(w.part(".ade-machines").textContent, `${m.mx_short()} ${w.net.machines!.running}`);
 	delete w.net.machines;
 	w.draw();
 	assert.equal(w.all(".ade-machines").length, 0);
@@ -93,6 +93,23 @@ test("on a phone it is in 更多 with how many run, and the page has a tile for 
 	has(w.all(".mx-tile")[1]!.textContent, m.mx_running({ n: 2 }));
 	has(w.part(".ade-machines").textContent, m.mx_count({ n: w.net.machines!.running }));
 	lacks(w.part(".ade-machines").textContent, m.mx_running({ n: w.net.machines!.running }));
+});
+
+test("on a phone a piece opened and left again leaves the tile of the machine he was at", async (t) => {
+	const w = await world(t, { width: "phone" }), list = w.part(".mx-list"), at = () => w.all(".mx-tile").findIndex((x) => x.hasAttribute("aria-current"));
+	assert.equal(at(), 0);
+	await w.press(`piece:${DEV}:w_handoff222`); // over the list, which is hidden: nothing in it has a height or a place
+	list.dispatchEvent({ type: "scroll" });
+	await w.press("up");
+	assert.equal(at(), 0);
+});
+
+test("the foot of the list holds in the narrowest list: a short name, no word broken, and in English the notices below", async (t) => {
+	const w = await world(t), css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8");
+	has(w.part(".ade-machines").textContent, m.mx_short());
+	assert.match(w.part(".ade-machines").getAttribute("aria-label") ?? "", new RegExp(`^${m.mx_title()}`));
+	assert.match(css, /\.ade-set, \.ade-list > \.alert-row > button, \.ade-list > \.roster-btn\) \{ white-space: nowrap; \}/);
+	assert.match(css, /html\[lang="en"\]\[data-mode="ade"\] \.ade-list > \.alert-row \{ grid-area: 6 \/ 1 \/ auto \/ -1;/);
 });
 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {

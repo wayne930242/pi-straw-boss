@@ -368,7 +368,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		to?.focus({ preventScroll: true });
 	}
 	list.addEventListener("scroll", () => {
-		if (!narrow()) return;
+		if (!narrow() || (open && !list.clientHeight)) return; // hidden under what he opened, everything in it stands at 0
 		const all = [...list.querySelectorAll<HTMLElement>(".mx-machine")], end = list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
 		const next = end ? all.length - 1 : all.reduce((found, s, i) => (s.offsetTop - list.scrollTop <= 90 ? i : found), 0);
 		if (next === at || next < 0) return;

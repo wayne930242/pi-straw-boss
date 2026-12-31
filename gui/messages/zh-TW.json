@@ -2337,6 +2337,7 @@
 	"nd_unsure": "不確定有沒有送到",
 	"nd_unsure_more": "可以再送一次，不會重複回答。",
 	"mx_title": "遠端機器",
+	"mx_short": "遠端機器",
 	"mx_online": "連線中",
 	"mx_lost": "連不上",
 	"mx_last_list": "最後一份清單 {time}",

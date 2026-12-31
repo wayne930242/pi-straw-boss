@@ -2582,6 +2582,7 @@
 	"nd_unsure": "It may not have arrived",
 	"nd_unsure_more": "You can send it again; it will not count twice.",
 	"mx_title": "Remote machines",
+	"mx_short": "Machines",
 	"mx_online": "Connected",
 	"mx_lost": "Can’t reach it",
 	"mx_last_list": "Last list {time}",
