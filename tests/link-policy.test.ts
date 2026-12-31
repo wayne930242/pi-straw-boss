@@ -4,10 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readLinkConfig } from "../src/link/config.ts";
+import { existsSync as visible } from 'node:fs';
 import { createOperateNotes, operateIdle, type PolicyDeps, POLICY_PATH, policyProblem, policyStamp, readEffectiveConfig, readPolicy } from "../src/link/policy.ts";
 
 // Trust levels: config.json on an attended device, the policy file on an unattended one, which refuses to run unless that file and its folder are
 // owned by another user and not writable by its own (docs/specs/2026-10-25-straw-link.md, Storage and policy).
+
+test('the host policy is absent from test reads and watches', () => {
+	assert.equal(visible(POLICY_PATH), false);
+	assert.deepEqual(readPolicy(), { mode: 'attended' });
+	assert.equal(policyStamp(POLICY_PATH), policyStamp('/missing-test-policy-dir/policy.json'));
+});
 
 const ctrl = "cccccccccccccccccccccccccc", other = "dddddddddddddddddddddddddd";
 const file = (over: Record<string, unknown> = {}) => JSON.stringify({ unattended: true, trust: { [ctrl]: "dispatch", [other]: "forward" }, ...over });

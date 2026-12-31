@@ -40,6 +40,7 @@ export interface IdleFacts {
 	state?: ServiceState;
 	/** A local run or an ally run is live. */
 	run: boolean;
+	pool?: boolean;
 	/** Events that wake a run (a quiet one wakes none). */
 	queued: number;
 	/** A wake is due within `idleMs` (a milestone's hold). */
@@ -52,7 +53,7 @@ export function idleGate(f: IdleFacts): StowVerdict {
 	if (f.head) return keep("head");
 	if (!f.ready) return keep("unready");
 	if (f.cards > 0) return keep("cards");
-	if (f.run || f.state === "waking" || f.state === "running" || f.state === "closing") return keep("run");
+	if (f.pool || f.run || f.state === "waking" || f.state === "running" || f.state === "closing") return keep("run");
 	if (f.state === "held") return keep("held"); // its notices, and the pane's last lines, are what the boss reads
 	if (f.queued > 0) return keep("queued");
 	if (f.soon) return keep("soon");
@@ -141,6 +142,8 @@ export interface StowPort<L> extends ProcessSource {
 	/** A boss is at this device (no `unattended` box): only there does a headless viewer come back. */
 	attended(): boolean;
 	status(workspace: string): ServiceStatus | undefined;
+	/** Its workspace waits for a pool launch, whose worker needs the tower. */
+	pool(l: L): boolean;
 	queued(workspace: string): number;
 	soon(workspace: string, ms: number): boolean;
 	cards(l: L): number;
@@ -166,7 +169,7 @@ export function createStow<L>(o: StowPort<L>) {
 	const processInfo = (pane: string) => readProcesses(pane, "missing-on-rejection");
 	const idleOf = (l: L, at: number) => {
 		const ws = o.record(l).workspace, status = o.status(ws), from = since.get(ws);
-		return idleGate({ head: o.head(l), ready: o.ready(l), cards: o.cards(l), state: status?.state, run: Boolean(status?.run) || (status?.allyRuns.length ?? 0) > 0, queued: o.queued(ws), soon: o.soon(ws, t.idleMs), idleFor: from ? at - from.at : 0, idleMs: t.idleMs });
+		return idleGate({ head: o.head(l), ready: o.ready(l), cards: o.cards(l), state: status?.state, pool: o.pool(l), run: Boolean(status?.run) || (status?.allyRuns.length ?? 0) > 0, queued: o.queued(ws), soon: o.soon(ws, t.idleMs), idleFor: from ? at - from.at : 0, idleMs: t.idleMs });
 	};
 	const wants = (l: L) => reopenGate({ headless: o.headless(), stowed: o.record(l).stowed === true, attended: o.attended() });
 	const said1 = (ws: string, why: Keep) => {

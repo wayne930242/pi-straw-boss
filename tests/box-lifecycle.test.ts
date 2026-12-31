@@ -207,6 +207,20 @@ test('an unread second slip is named even when no car was on the claim',async()=
  journal(w,{},{status:'in_progress'});w.mains.shift();const look=watchGive(w,{slips:()=>[first,second]});for(let n=0;n<20;n++)await look();
  assert.match(w.seat[0]!,/check whether it landed: car:1234567abcdef/);
 });
+test('the lease and box settle a give from one car-book reading per pool look',async()=>{
+ const w=await started();
+ journal(w,{}, {status:'completed'});
+ let reads=0;
+ const unread=()=>++reads===1;
+ w.deps.unread=unread;
+ const box=createPoolBox(w.deps);
+ const watch=createPoolWatch({stateDir:w.dir,now:w.now,log(){},live:()=>new Set(w.mains),cwdOf:()=>w.project,tell:async()=>true,tellTower:async()=>true,budget:()=>9,tellHead:async()=>true,unread,
+  auto:async(...args)=>{await box.tick(...args);return 0;}});
+ await watch.tick(w.facts(),[]);
+ assert.equal(reads,1);assert.equal(w.desk().away?.finished,undefined);
+ await watch.tick(w.facts(),[]);
+ assert.equal(reads,2);assert.equal(w.desk().away?.finished?.results,'red');
+});
 test('while the car book cannot be read, neither an absent main nor a completed copy ends a give whose car may ride',async()=>{
  for(const done of [false,true]){
   const w=await started();w.step(1);let unread=true;const slip=receipt(w,'rides');w.deps.unread=()=>unread;

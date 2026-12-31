@@ -4,8 +4,8 @@ import type { Reply } from "../control.ts";
 import { stamp } from "../header.ts";
 import type { Net } from "../net.ts";
 import { dirname } from "node:path";
-import { withHistory } from "../pool/rule.ts";
-import { findItem, isItemId, updateItem } from "../pool/store.ts";
+import { tryDrop } from "../pool/drop.ts";
+import { findItem, isItemId } from "../pool/store.ts";
 
 // The head page's work board acts (docs/specs/2026-11-09-board-view.md, Server routes): `pool/drop {item}`. Clear (`board/clear`) went with the board line (docs/specs/2026-12-02-todo-pool.md §8, B3): a main's line is its todo list's,
 // and a row leaves with its main's capacity file at quit. `tellVia` is the server's one-message tell, which the auto and capacity notices use.
@@ -31,9 +31,10 @@ export function createBoardPanel(d: BoardPanelDeps) {
 			if (!isItemId(json.item)) return no(400, "bad_request", "Name the pool item to drop.");
 			const found = findItem(dirname(d.dir), json.item), now = Date.now();
 			if (!found) return no(404, "not_found", "No such pool item.");
-			if (found.item.from?.give) return no(409, 'refused', 'Ask the duty to withdraw this give.');
-			const done = updateItem(dirname(d.dir), found.key, found.item.id, undefined, (x) => (x.from?.give || x.state === "done" || x.state === "dropped" ? undefined : { ...x, state: "dropped", history: withHistory(x, { at: now, what: "dropped", by: "boss" }) }));
-			return done ? { status: 200, body: { dropped: true } } : no(409, "refused", `That item is ${found.item.state} already.`);
+			try {
+				const done = tryDrop(dirname(d.dir), found.key, found.item.id, { by: 'boss', tower: true, now });
+				return done ? { status: 200, body: { dropped: true } } : no(409, "refused", `That item is ${found.item.state} already.`);
+			} catch (error) { return no(409, 'refused', (error as Error).message); }
 		},
 	};
 }

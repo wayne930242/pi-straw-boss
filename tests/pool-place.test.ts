@@ -8,7 +8,11 @@ import type { PoolTarget, PoolWire } from "../src/link/pool.ts";
 import { createPoolLink } from "../src/pool/away.ts";
 import { AUTO_AFTER_MS, autoLook, homeRefusal, pickAuto, placeItem, targetOf, targetRefusal } from "../src/pool/place.ts";
 import type { Item } from "../src/pool/rule.ts";
-import { poolKey, postItem, readItem } from "../src/pool/store.ts";
+import { poolKey, postItem, readItem, updateItem } from "../src/pool/store.ts";
+import { dropPost } from "../src/pool/drop.ts";
+import { bossPool } from "../src/pool/boss.ts";
+import { createBoardPanel } from "../src/server/boardpanel.ts";
+import { syncRemote } from "../src/pool/place.ts";
 
 // Phase C of the work pool, C2 (docs/specs/2026-12-02-todo-pool.md §3 "Who may post, and where", §7 `device: "auto"`): posting to a teammate's device keeps today's trust rules. The target's policy must trust
 // the home at `dispatch`, and a box held by another controller refuses; the home refuses what it can see itself (an unattended home, the target's hold echo, a teammate without pool.v1). `auto` pushes only to
@@ -87,6 +91,30 @@ function world(o: { level?: string; heldBy?: string; davesRepos?: string[] } = {
 	return { a, d, send, posted, key: poolKey(join(a.bound, "app")).key, there: () => readItem(d.state, poolKey(join(d.bound, "app")).key, posted.id), clock: (t: number) => void (now = t) };
 }
 const deps = (w: ReturnType<typeof world>, targets: PoolTarget[], at = NOW) => ({ stateDir: w.a.state, now: () => at, self: () => ALICE, attended: () => true, targets: () => targets, teamProject: () => w.a.bound, send: w.send, log: () => {} });
+
+test("dropping a worker warns once per caller and observed claim before canceling", async () => {
+	const w = world(), dir = w.a.state, id = w.posted.id, d = deps(w, [target()]);
+	updateItem(dir, w.key, id, undefined, it => ({ ...it, device: { to: DAVE, worker: { branch: 'fix/parser' } } }));
+	await placeItem(d, w.key, id, target());
+	const observe = (holder: string, at: number) => syncRemote({ ...d, now: () => at, remote: () => [{ item: id, state: 'claimed', holder }] });
+	await observe('alpha', NOW);
+	const drop = () => dropPost(dir, w.key, id, { by: 's0', now: NOW + MIN });
+	assert.throws(drop, (e: Error) => {
+		for (const text of ['this device', 'ci-box', `observed since ${new Date(NOW).toISOString()}`, 'fix/parser', 'uncommitted files', 'expected', '~/.herdr/worktrees/app/fix-parser', 'again']) assert.ok(e.message.includes(text), e.message);
+		return true;
+	});
+	assert.equal(readItem(dir, w.key, id)?.state, 'sent');
+	await observe('beta', NOW + MIN);
+	assert.throws(drop, /beta/);
+	assert.match(bossPool(`drop ${id}`, dir, w.posted.project, NOW), /observed since/);
+	await observe('gamma', NOW + 2 * MIN);
+	const panel = createBoardPanel({ dir: join(dir, 'capacity') } as never);
+	assert.equal((await panel.drop({ item: id })).status, 409);
+	assert.throws(drop, /gamma/);
+	await observe('gamma', NOW + 3 * MIN);
+	assert.match(drop().text, /Dropped/);
+	assert.equal(readItem(dir, w.key, id)?.state, 'dropped');
+});
 
 test("a push to a box that trusts this computer at dispatch lands there, confirmed; one at forward is refused there and the item comes home with the reason", async () => {
 	const w = world();

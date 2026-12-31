@@ -40,10 +40,11 @@ export function lookText(l: AwayLook) {
 		'Last answer:', l.answer ?? '(none found in its file)'].join('\n').replace(/[^\P{Cc}\n]/gu, ' ');
 }
 /** `/boss board show <name or id>` and `/boss board wake <name or id> [-- words]`: the page's look and Wake now, in the terminal. */
-export function awayCommand(dir: string, act: 'show' | 'wake', rest: string, now: number) {
+export function awayCommand(dir: string, act: 'show' | 'wake', rest: string, now: number, sweepParked?: () => void) {
 	const cut = rest.indexOf(' -- '), who = (act === 'wake' && cut >= 0 ? rest.slice(0, cut) : rest).trim(), words = act === 'wake' && cut >= 0 ? rest.slice(cut + 4) : undefined;
 	try {
 		const done = act === 'show' ? lookAway(dir, who, now) : wakeAway(dir, who, { by: BOSS, ...(words && { words }) }, now);
+		if (done && act === 'wake') sweepParked?.();
 		return !done ? `Nothing put away is named ${who}. /boss board away lists them.` : 'text' in done ? done.text : lookText(done);
 	} catch (error) { return (error as Error).message; }
 }

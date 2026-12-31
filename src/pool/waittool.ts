@@ -1,3 +1,4 @@
+import { checkPoolFields } from './fields.ts';
 import { poolHelp } from '../toolhelp.ts';
 import { Type } from 'typebox';
 import type { Kit } from '../state.ts';
@@ -122,6 +123,7 @@ export function registerChildPool(kit: Kit) {
 	pi.registerTool({ name: 'pool', label: 'pool', description: 'Post work or wait on your item or #todo. Only a tab main claims.',
 		parameters: Type.Object({ action: Type.String({ enum: ['post', 'wait', 'help'] }), topic: Type.Optional(Type.String()), until: Type.Optional(Type.String()), what: Type.Optional(Type.String({maxLength:120})), item: Type.Optional(Type.String()), waitsOn: Type.Optional(Type.Array(Type.String())) }),
 		execute: async (_id, p, _signal, _progress, ctx) => {
+			checkPoolFields(p, 'child');
 			if (p.action === 'help') return { content: [{ type: 'text', text: poolHelp('child', p.topic) }], details: undefined };
 			if (!poolEnabled(guiDir) || cfg.env.STRAW_BOSS_RUN_NONCE) throw new Error('pool unavailable in this session');
 			const session = ctx.sessionManager.getSessionId(), { key, project } = poolKey(ctx.cwd), now = cfg.now();

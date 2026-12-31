@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { postTask } from "./post.ts";
-import { withHistory } from "./rule.ts";
-import { findItem, poolKey, updateItem } from "./store.ts";
+import { tryDrop } from "./drop.ts";
+import { findItem, poolKey } from "./store.ts";
 import { requestPromotion } from "./promote.ts";
 import { bossList } from "./bosslist.ts";
 export const POOL_USAGE = "Usage: /boss pool [list] [--project DIR] | /boss pool post <subject> [--points N] [--every 1d] [--project DIR] | /boss pool drop <item> | /boss pool promote <item>";
@@ -26,11 +26,7 @@ export function bossPool(args: string, stateDir: string, cwd: string, now: numbe
 		if (op === "drop" && rest.length === 1) {
 			const found = findItem(stateDir, rest[0]!);
 			if (!found) return `No pool item ${rest[0]}.`;
-			const done = updateItem(stateDir, found.key, found.item.id, undefined, (x) => {
-				if (x.from?.give) throw new Error('Ask the duty to withdraw this give.');
-				if (x.state === 'done' || x.state === 'dropped') return;
-				return { ...x, state: 'dropped', history: withHistory(x, { at: now, what: 'dropped', by: 'boss' }) };
-			});
+			const done = tryDrop(stateDir, found.key, found.item.id, { by: 'boss', tower: true, now });
 			return done ? `Dropped ${found.item.id}.` : `${found.item.id} is ${found.item.state} already.`;
 		}
 		return POOL_USAGE;

@@ -10,7 +10,7 @@ import { proofGate, seatGate, type SeatVerdict } from "./typegate.ts";
 import { deleteService, HEAD_KEY, type ServiceRecord, unbindDir, writeService } from "./towerstore.ts";
 import { type TowersCore, RECOVER_MS, FORMER_LABEL } from "./towercore.ts";
 
-export function createTowerSeat(core: TowersCore & ProcessSource, closePane: ClosePane) {
+export function createTowerSeat(core: TowersCore & ProcessSource, closePane: ClosePane, pool: (l: Live) => boolean) {
 	const readProcesses = processReader(core);
 	const { run, services, kindOf, now, log, tabless, isHeadL, error, slot, noteHead, cfg, headless } = core;
 	const CLEAR = { sb_role: null, sb_order: null, sb_mark: null, sb_indent: null, sb_name: null, sb_tab: null, sb_main_tab: null, sb_member_tab: null };
@@ -321,7 +321,7 @@ export function createTowerSeat(core: TowersCore & ProcessSource, closePane: Clo
 		writeService(slot, record);
 		return readopt(l, { fresh, seated: true, anew: true, ...(terminal ? { terminal } : {}) });
 	};
-	const stow = createStow<Live>({ meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
+	const stow = createStow<Live>({ pool, meter: core.o.meter, run, closePane, readProcesses, api: cfg.api, log, now, stateDir: slot.stateDir, ...(core.o.stow ? { timers: core.o.stow } : {}), list: () => [...services.values()].filter((l) => !l.stopped), current: (ws) => ((l) => (l && !l.stopped ? l : undefined))(services.get(ws)), record: (l) => l.record, place: (l, record) => void (l.record = record), head: isHeadL, seated: (l) => l.seated, recovering: () => now() < core.n.recoverUntil,
 		ready: (l) => l.state === "live" && l.seated && !l.stopped && !l.renewing && Boolean(l.client?.isConnected()), seat: async (l) => void ((l.seated = true), await core.hub.publish(l)), hold: (l) => ((was) => ((l.state = "registering"), (l.renewing = true), () => void ((l.state = was), (l.renewing = false))))(l.state),
 		headless, attended: () => !core.o.unattended?.(), status: (ws) => core.hub.runs.status(ws), queued: (ws) => core.hub.runs.queue(ws).filter((e) => !e.quiet).length, soon: (ws, ms) => core.hub.runs.startsWithin(ws, ms), cards: (l) => core.hub.cardsFor(l), prompt: (ws) => core.hub.standing.here(ws), reseat, lose });
 	return { proven, renew, stow, unstow, untab, follow, readopt, settled, holds, locate, lose, prove, herdrChanged, look, reseat, unseat };

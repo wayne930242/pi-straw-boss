@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -16,6 +16,9 @@ import { panes, TOWER_LABEL } from "../src/herdr.ts";
 import { hostFor } from "../src/hostpick.ts";
 import { coreClient } from "../src/sbcore/client.ts";
 import { fakeCore } from "./fake-core.ts";
+import { poolKey, postItem } from "../src/pool/store.ts";
+import { NoTowerYet } from "../src/server/poolbox.ts";
+import { bob, TEAM_HEX } from "./link/holder-world.ts";
 
 // A tower's standing pane closes between runs (the boss's order of 2026-11-28, 「只在有卡片等我時才留」; src/server/towerstow.ts): once no run is live, nothing waits to wake one, and no card waits for the boss, the
 // pane closes (never the tab: Herdr drops the emptied tab itself) and the service goes on with no pane. The next event, the boss's word, a card, or an ensure-tower opens it again as the first open did.
@@ -116,6 +119,29 @@ const stowed = async (pane: string) => {
 	await until(() => world.herdr.closed.includes(pane), `the standing pane ${pane} to close`);
 	await until(() => readService(world.slot, "wA")?.pane === "", "the service to stand with no pane");
 };
+
+test("the pane stays while a pool item waits for this tower to launch its worker, and closes once the launch is refused", async () => {
+	world.unattended = () => true;
+	mkdirSync(join(world.env.HOME!, "project"), { recursive: true });
+	const project = realpathSync.native(join(world.env.HOME!, "project"));
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ workers: { models: [] }, capacity: { budget: 8 } }));
+	world.herdr.addPane("wA:p1", "wA:t1", "shell");
+	(world.herdr.workspace("wA") as unknown as { worktree: unknown }).worktree = { checkout_path: project };
+	const s = await world.start();
+	await s.handle.ready;
+	const pane = String((await ask(s, { cmd: "ensure-tower", workspace: "wA", cwd: project })).pane);
+	const item = { ...postItem(world.stateDir, { project, task: { subject: "b" }, by: "boss", now: Date.now() }), from: { confirmed: Date.now() } };
+	const launch = () => world.expose!.poolWorker!({ project, claim: { key: poolKey(project).key, item, id: item.id, n: 1, file: join(world.root, "c") }, brief: "b", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "b", branch: "b", points: 1 } } as never);
+	const client = world.clients.filter((c) => c.sessionId === "sb-tower-wa").at(-1)! as unknown as { connected: boolean };
+	client.connected = false;
+	await assert.rejects(launch(), NoTowerYet);
+	client.connected = true;
+	const prompt = await promptIn(s, pane), from = prompt.polls;
+	await until(() => prompt.polls > from + 30, "well past the idle time"); // 20 ms a poll against 150 ms
+	assert.equal(world.herdr.closed.includes(pane), false, "it waits for the next try");
+	await assert.rejects(launch(), (e) => !(e instanceof NoTowerYet));
+	await stowed(pane);
+});
 
 test("a run that ends with no card waiting closes the standing pane, never its tab: the tab goes with its last pane, and the service, its identity and its token stay", async () => {
 	const { s, pane, tab } = await setup();

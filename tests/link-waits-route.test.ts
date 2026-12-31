@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { WaitWire } from "../src/link/kinds.ts";
 import type { InboxItem } from "../src/link/store.ts";
-import { CLOSED_PER_DEVICE, createLinkWaits, OPEN_PER_DEVICE, readWaits, TEXT_SHOWN, type WaitsDeps } from "../src/server/linkwaits.ts";
+import { CLOSED_PER_DEVICE, createLinkWaits, OPEN_PER_DEVICE, readWaits, TEXT_KEPT, TEXT_SHOWN, type WaitsDeps } from "../src/server/linkwaits.ts";
 import { slotOf, type Slot } from "../src/server/record.ts";
 import { waitBodies } from "../src/server/waitbodies.ts";
 import { recordPath } from "../src/roles.ts";
@@ -499,10 +499,18 @@ test("BMWR-F005: the raiser's line holds no word of the other end; a state sent 
 	assert.deepEqual(box.router.view({ workspaces: ["w15X"] }).map((r) => [r.state, r.heldBy]), [["taken", "work-on"]]);
 });
 
-test("BMWR-F004: a device's text is kept as board_read shows it, its open waits stop at the bound (the next stays in the inbox), and its closed entries past theirs go", async () => {
+test("a long notice is kept whole: the list shows its start, reading that one wait gives all of it", async () => {
+	const w = world({ mains: [{ id: "s-work", name: "work-on" }] }), text = `${"x".repeat(5000)}END`;
+	await w.router.take(item({ owner: "work-on" }, { text }), "w15X");
+	const id = `L${ledger()[0]!.n}`, read = (scope: object) => String(w.router.view({ workspaces: ["w15X"], ...scope })[0]!.text);
+	assert.equal(read({ wait: id }), text);
+	assert.equal(Array.from(read({})).length, TEXT_SHOWN);
+});
+
+test("BMWR-F004: a device's text is kept within its bound, its open waits stop at the bound (the next stays in the inbox), and its closed entries past theirs go", async () => {
 	const w = world();
-	assert.equal(await w.router.take(item({}, { text: "x".repeat(10 * TEXT_SHOWN) }), "w15X"), true);
-	assert.ok(Array.from(ledger()[0]!.text).length <= TEXT_SHOWN, "the text is cut when it is kept");
+	assert.equal(await w.router.take(item({}, { text: "x".repeat(TEXT_KEPT + 10) }), "w15X"), true);
+	assert.equal(Array.from(ledger()[0]!.text).length, TEXT_KEPT, "the text is cut when it is kept");
 	for (let i = 1; i < OPEN_PER_DEVICE; i++) assert.equal(await w.router.take(item({ what: `w${i}` }), "w15X"), true);
 	assert.equal(await w.router.take(item({ what: "one more" }), "w15X"), "held");
 	assert.equal(ledger().filter((e) => e.state === "open").length, OPEN_PER_DEVICE);

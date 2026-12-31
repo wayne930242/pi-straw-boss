@@ -10,7 +10,7 @@ import { netSource } from '../src/net.ts';
 import { writeCap } from '../src/capacity.ts';
 import { classify } from '../src/dead.ts';
 import type { ReviveRequest } from '../src/opener.ts';
-import { awayText, shortTime } from '../src/parkboard.ts';
+import { awayCommand, awayText, shortTime } from '../src/parkboard.ts';
 import { type DeadRow, parkWelcome, readLedger } from '../src/revive.ts';
 import { poolKey, postItem, updateItem } from '../src/pool/store.ts';
 import { changePark, loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
@@ -19,7 +19,7 @@ import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts'
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
 import { createControl } from '../src/control.ts';
 import { BOSS, BY_HAND, byHisHand, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
-import { World } from './fakes.ts';
+import { until, World } from './fakes.ts';
 
 // The put-away list (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, a look that wakes nobody, a wake by hand, and the tabs that closed by themselves.
 const dirs: string[] = [];
@@ -172,7 +172,7 @@ test('a red device: a tower’s wake says that it waits for room; his own press 
 	assert.equal(woke.status, 'waiting for room'); assert.match(woke.text, /device is red, so it waits up to 10 minutes for room/);
 	changePark(w.dir, file, at, p => ({ ...p, red: true }));
 	const his = wakeAway(w.dir, id, { by: BOSS }, at)!, park = loadRecord(recordPath(w.dir, file))!.park!;
-	assert.equal(his.status, 'already asked'); assert.doesNotMatch(his.text, /10 minutes/); assert.match(his.text, /within a minute or two, though the device is red; only critically short memory/);
+	assert.equal(his.status, 'already asked'); assert.doesNotMatch(his.text, /10 minutes/); assert.match(his.text, /checks now; only critically short memory/);
 	assert.deepEqual([park.pressed, park.red, awayOf(w.dir, at).room], [true, undefined, 0]);
 	changePark(w.dir, file, at, p => ({ ...p, critical: true })); assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /Memory is critically short, so nothing opens now/);
 	const late = w.closed(5); wakeAway(w.dir, late.id, { by: BOSS }, at); assert.equal(loadRecord(recordPath(w.dir, late.file))!.park!.pressed, true, 'a finished tab too');
@@ -231,6 +231,52 @@ test('put away is one status: neither quit, dead nor stale, whatever the age of 
 	const w = store(), { file } = w.park(1), record = loadRecord(recordPath(w.dir, file));
 	assert.equal(classify({ now: at + 9 * DAY, record, mtimeMs: at, held: false, listed: false, recovering: false }).state, 'parked');
 	assert.equal(classify({ now: at + 9 * DAY, record, mtimeMs: at, held: true, listed: false, recovering: false }).state, 'live');
+});
+
+test('Wake now and board wake start the ordinary sweep without waiting for a minute tick', async () => {
+	for (const page of [true, false]) {
+		const w = store(), s = sweeper(w), { id } = w.park(1);
+		let pending: Promise<void> | undefined;
+		const sweepParked = () => { pending = s.sweep(); };
+		if (page) {
+			const control = createControl({ stateDir: w.dir, tower: { sweepParked }, csrf: 'x' } as never);
+			const post = (op: string, session: string) => control.run(['board', op, ''], { session }, { remote: false, secure: false } as never);
+			await post('look', id); await post('wake', 'nobody'); assert.equal(pending, undefined);
+			await post('wake', id);
+		} else {
+			awayCommand(w.dir, 'show', id, at, sweepParked); awayCommand(w.dir, 'wake', 'nobody', at, sweepParked); assert.equal(pending, undefined);
+			awayCommand(w.dir, 'wake', id, at, sweepParked);
+		}
+		await pending;
+		assert.deepEqual(s.calls.map(c => c.session), [id]);
+	}
+});
+
+/** Sweeps with a launcher that `open`s or throws, on a device that is `red` or not. */
+function presses(w: ReturnType<typeof store>, red: boolean, open: (session: string) => Promise<void> = async () => {}) {
+	const calls: string[] = [], live: string[] = [];
+	const watch = createDeadWatch({ stateDir: w.dir, root: w.root, now: () => at, run: async () => JSON.stringify({ result: { panes: [] } }), sessions: async () => live.map(id => ({ id })), recovering: () => false, workspaces: async () => [{ workspace: 'wA' }], notice: () => true, log() {},
+		parking: { red: () => red, answered: () => false, revive: async (_: string, r: ReviveRequest) => { calls.push(r.session); await open(r.session); live.push(r.session); } } } as unknown as DeadWatchDeps);
+	return { calls, watch, press: (id: string) => { wakeAway(w.dir, id, { by: BOSS }, at); watch.kick(); } };
+}
+test('a press opens its own tab only: on a red device the waiting ones keep their turn of one a minute', async () => {
+	const w = store(), s = presses(w, true), due = [1, 2, 3].map(n => w.park(n, { wakeAt: at - 20 * 60_000 + n, wake: 'due' }).id), his = [11, 12].map(n => w.park(n).id);
+	for (const id of his) { s.press(id); await until(() => s.calls.includes(id), 'his tab opens'); }
+	await new Promise(r => setTimeout(r, 50));
+	assert.deepEqual(s.calls, his);
+	await s.watch.sweep(); assert.deepEqual(s.calls, [...his, due[0]]);
+});
+test('a press during a sweep costs no other tab its second try', async () => {
+	const w = store(), bad = w.park(1, { wake: 'due', wakeAt: at }), a = w.park(2);
+	let go = () => {}; const gate = new Promise<void>(r => (go = r));
+	const s = presses(w, false, async id => { if (id === bad.id) { await gate; throw new Error('Herdr is busy'); } }), first = s.watch.sweep();
+	await until(() => s.calls.length > 0, 'the first try');
+	s.press(a.id); s.press(a.id); go(); await first;
+	await until(() => s.calls.includes(a.id), 'his tab opens');
+	await new Promise(r => setTimeout(r, 50));
+	assert.deepEqual(s.calls, [bad.id, a.id]);
+	const park = loadRecord(recordPath(w.dir, bad.file))!.park!;
+	assert.deepEqual([park.failures, park.failed], [1, undefined]);
 });
 
 test('the page looks and wakes through the server, with his words; a session that is not put away is refused', async () => {

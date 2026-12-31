@@ -804,6 +804,27 @@ test("a rule of the boss against starting work holds the pool's offers until its
 	assert.deepEqual(w.told.map((t) => t.to), ["idle"]);
 });
 
+test('only released or uncounted claims leave an item offerable while the car book is unread', async () => {
+	const w = world(), blocked: string[] = [];
+	w.deps.unread = () => true;
+	const post = (subject: string) => postItem(w.dir, { project: w.r.sb, task: w.at(subject), by: 'boss', now: w.now() });
+	const retry = post('open failed'), worked = post('work returned'), released = post('no room');
+	const back = (id: string, n: number, flags: { release?: true; uncounted?: true }) => {
+		const got = claimItem(w.dir, w.key, id, { by: 'alpha', now: w.now() });
+		assert.ok('n' in got && got.n === n);
+		assert.ok(returnItem(w.dir, w.key, id, { n, now: w.now(), why: 'try again', ...flags }));
+	};
+	back(retry.id, 1, { uncounted: true }); back(retry.id, 2, { release: true });
+	back(released.id, 1, { release: true });
+	back(worked.id, 1, {}); back(worked.id, 2, { uncounted: true });
+	w.deps.auto = async (_, held) => {
+		for (const it of [retry, worked, released]) if (held(readItem(w.dir, w.key, it.id)!)) blocked.push(it.id);
+		return 0;
+	};
+	await createPoolWatch(w.deps).tick(w.facts, w.caps);
+	assert.deepEqual(blocked, [worked.id]);
+});
+
 test("R3-F001: while the car book cannot be read, an unclaimed item is still offered and a claimed one keeps its lease; no item claimed before is offered or asked to be placed, and all of it goes on once the book reads", async () => {
 	const w = world();
 	let unread = true;

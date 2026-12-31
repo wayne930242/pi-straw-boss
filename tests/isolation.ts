@@ -104,13 +104,16 @@ export function askedGit(root: string): string[] {
  * Notes each read of this checkout's `.git` or `.straw-boss` in the process: the way to its branch, and to the apps.json of the main checkout beside it (its own, where it is the main checkout), which a session takes when a test hands it this folder to work in. The load stamp of the subagent host
  * (src/host/load-stamp.ts) reads HEAD at each load, and no test asks for it.
  */
-function watchCheckout(): string[] {
+function watchCheckout(root: string): string[] {
+	// Hide both the fixed policy and the folder watchPolicy watches. No production env override.
+	const policy = resolve('/etc/straw-link');
 	const from = [".git", ".straw-boss"].map((name) => fileURLToPath(new URL(`../${name}`, import.meta.url))), seen: string[] = [];
 	type Calls = Record<string, (path: unknown, ...rest: unknown[]) => unknown>;
 	const watch = (at: Calls, names: string[]) => {
 		for (const name of names) {
 			const real = at[name]!, call = function (this: unknown, path: unknown, ...rest: unknown[]) {
 				const asked = path instanceof URL && path.protocol === "file:" ? fileURLToPath(path) : typeof path === "string" ? resolve(path) : "";
+				if (asked === policy || asked.startsWith(policy + sep)) path = join(root, 'absent-policy', relative(policy, asked));
 				if (asked && from.some((dir) => asked === dir || asked.startsWith(dir + sep))) {
 					const stack = new Error().stack ?? "";
 					if (!stack.includes("load-stamp.ts")) seen.push(stack.split("\n").filter((line) => line.includes("/src/") || line.includes("/tests/")).slice(1, 9).map((line) => line.trim()).join("\n    "));
@@ -120,7 +123,7 @@ function watchCheckout(): string[] {
 			at[name] = Object.assign(call, real); // realpathSync.native and the like stay
 		}
 	};
-	watch(fs as unknown as Calls, ["readFileSync", "readFile", "existsSync", "statSync", "lstatSync", "readdirSync", "openSync"]);
+	watch(fs as unknown as Calls, ["watch", "accessSync", "readFileSync", "readFile", "existsSync", "statSync", "lstatSync", "readdirSync", "openSync"]);
 	watch(fs.promises as unknown as Calls, ["readFile", "readdir", "stat", "lstat", "open", "access"]);
 	syncBuiltinESMExports();
 	return seen;
@@ -228,7 +231,7 @@ export function finish({ root, owner }: Isolation, watched?: Map<string, Set<str
 
 /** Installs the isolation and the exit check, once per process. */
 export function setup(): Isolation {
-	const isolation = installIsolation(), watched = topLevel(), gitReads = watchCheckout();
+	const isolation = installIsolation(), watched = topLevel(), gitReads = watchCheckout(isolation.root);
 	process.once("exit", () => void finish(isolation, watched, gitReads));
 	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.once(signal, () => process.exit(code));
 	return isolation;

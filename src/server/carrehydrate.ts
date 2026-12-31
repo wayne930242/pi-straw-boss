@@ -160,7 +160,12 @@ export function rehydrator(d: RehydrateDeps): { tick(): Promise<boolean> } {
 			}
 			const receipt = u.file.states[0]!, label = u.file.car.tickets[0] ?? u.key;
 			if ("session" in found) {
-				const { life, forward } = u.slip && slipFacts(u.slip) ? riding(u, found.session, route.path) : { life: { file: u.file, notice: u.told ?? { v: 1 as const, states: {} } }, forward: undefined };
+				// A known landing can outlive the slip. Keep the verified chain for the train's holder check.
+				const { life, forward } = u.slip && slipFacts(u.slip) ? riding(u, found.session, route.path) : {
+					life: { file: u.file, notice: u.told ?? { v: 1 as const, states: {} },
+						...(found.session !== receiver && { handover: { session: found.session, path: route.path } }) },
+					forward: undefined,
+				};
 				if (d.book.adopt(u, life, forward)) d.log?.("cars-rehydrated", { project: u.project, car: label.slice(0, 40), outcome: "kept" });
 				continue;
 			}

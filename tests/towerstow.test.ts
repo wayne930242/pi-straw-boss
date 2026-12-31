@@ -8,6 +8,11 @@ import { foregroundOf, type IdleFacts, idleGate, type PaneFacts, paneGate, reope
 const idle = (over: Partial<IdleFacts> = {}): IdleFacts => ({ head: false, ready: true, cards: 0, state: "standing", run: false, queued: 0, soon: false, idleFor: 31_000, idleMs: 30_000, ...over });
 const pane = (over: Partial<PaneFacts> = {}): PaneFacts => ({ pane: { agent: "tower" }, inTab: 1, inWorkspace: 2, parked: false, prompt: true, draft: false, foreground: "clean", ...over });
 
+test("a pool launch keeps the tower even after its worker adds a second pane", () => {
+	assert.deepEqual(paneGate(pane()), { stow: true });
+	assert.deepEqual(idleGate(idle({ pool: true })), { stow: false, why: "run" });
+});
+
 test("idleGate: an idle tower with no card stows; each rule alone keeps the pane, with its reason", () => {
 	assert.deepEqual(idleGate(idle()), { stow: true });
 	const cases: [Partial<IdleFacts>, string][] = [

@@ -132,6 +132,7 @@ export interface Towers {
 	/** The worker of a pool item a teammate pushed here (docs/specs/2026-12-02-todo-pool.md §8, Phase C): opened by code through the worker door of a live tower in the item's project (workerwire.ts `poolWorkerDoor`). */
 	poolWorker(w: PoolWorkerOpen): Promise<Opened>;
 	reportDeaths?():DeadRow[];
+	sweepParked?(): void;
 	reviveReport?(ws:string,session:string,delegate:string,key:string):Promise<void>;
 	/** The wait router's seams (linkwaits.ts): a workspace's tower identity, and a code-written line from it to local sessions. */
 	/** A watch line to a session (watches.ts), on the control channel as the workspace's tower identity: whether the session took it. */

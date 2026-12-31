@@ -154,6 +154,20 @@ test("a pool worker with no tower asks the server terminal for its project works
 	assert.deepEqual(raw.map(c => c.args), []);
 });
 
+test("a pool worker waits for the live tower's connection", async () => {
+	world.unattended = () => true;
+	const towers = await start(true), tower = await towers.ensure({ workspace: "wA", cwd: "/w" });
+	world.herdr.panes.push({ pane_id: "wA:p90", tab_id: "wA:t1", workspace_id: "wA", cwd: project } as (typeof world.herdr.panes)[number]);
+	writeFileSync(join(world.stateDir, "config.json"), JSON.stringify({ workers: { models: [] }, capacity: { budget: 8 } }));
+	const item = postItem(world.stateDir, { project, task: { subject: "build" }, by: "boss", now: Date.now() });
+	const claim = { key: poolKey(project).key, item, id: item.id, n: 1, file: join(world.root, "claim") };
+	const client = world.client(tower.id)!;
+	client.connected = false;
+	try {
+		await assert.rejects(towers.poolWorker({ project, claim, brief: "build", label: "box", device: bob.id, team: TEAM_HEX, spec: { label: "build", branch: "build", points: 1 } }), NoTowerYet);
+	} finally { client.connected = true; }
+});
+
 test("a tower made above the project takes its pool worker: the item waits for no second one", async () => {
 	world.unattended = () => true;
 	const towers = await start(true);

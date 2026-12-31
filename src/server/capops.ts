@@ -91,7 +91,7 @@ export interface StartCap {
 	/** The work pool's placement across devices (poolwire.ts `placeOf`), while a link holder runs: the minute's `auto` look pushes with it. */
 	place?(): PlaceDeps | undefined;
 	/** The box's side (poolbox.ts): what ended here goes home, a worker item waiting for a tower is tried again. */
-	box?: { tick(round?: PoolRound, held?: (it: Item) => boolean): Promise<void> };
+	box?: { tick(round: PoolRound, held: (it: Item) => boolean, bookUnread: boolean): Promise<void> };
 	/** This server's intercom id, the sender of its notices: a main's taking of a stale notice is told apart by it (worked.ts, r2-F003). */
 	from?: string;
 	/** The seams of a test; in a test run there is no watch without them. */
@@ -147,7 +147,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		tellHead, note: (to, text) => o.tellSession(to, text, undefined, { noWake: true }).then((r) => r === "delivered" || r === "queued", () => false),
 		towerWorkspace: (id) => ((t) => t?.status().find((r) => r.id === id)?.workspace ?? (t?.head.status()?.id === id ? t.head.status()?.workspace : undefined))(o.towers()),
 		nameOf: (id) => known.find((k) => k.id === id)?.name, ...(o.expectFor ? { expect: o.expectFor } : {}), ...(o.bookFor ? { book: o.bookFor } : {}),
-		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async (round, held) => { const p = o.place?.(); if (p) { await autoLook(p, round, held); await syncRemote(p, round); } await o.box?.tick(round, held); return 0; },
+		ledgerMoves: join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "todo-ledger", "moves"), auto: async (round, held, bookUnread) => { const p = o.place?.(); if (p) { await autoLook(p, round, held); await syncRemote(p, round); } await o.box?.tick(round, held, bookUnread); return 0; },
 		cancelPush: async (a, item) => { const p = o.place?.(); return p ? (await p.send(a.team, a.device, { op: "cancel", pushId: a.pushId, item }), true) : false; } });
 	// The local load monitor (loadsampler.ts) samples once a minute on its own timer; the watch reads its latest sample (a test's seams bring their own load).
 	const sampler = o.over ? undefined : startLoadSampler({ dir: join(capDir(boardDir), "load"), now: o.now, log: o.log });
