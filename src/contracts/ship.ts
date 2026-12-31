@@ -42,7 +42,7 @@ export const STEP_WORDS: Record<LaneStep, Words> = {
  * Why something came back, failed, stopped or is held. `is` has its words in `WHY_WORDS`.
  * `text`: one plain line by the reader, the joiner, the deployer or the boss. `raw`: where none of them was asked, the line of the log that names the failure, else its last line.
  */
-export interface Why { is: WhyCode; text?: string; raw?: string }
+export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true }
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"
@@ -78,7 +78,7 @@ export const WHY_WORDS: Record<WhyCode, Words> = {
 	lost: ["中斷了兩次", "It broke off twice"],
 	hold: ["有人按了暫停", "Somebody paused it"],
 	"unknown-event": ["紀錄裡有這版 sb 看不懂的內容", "The record holds something this sb does not know"],
-	"no-agent": ["沒有代理能處理", "No agent could take it"],
+	"no-agent": ["沒有 agent 能處理", "No agent could take it"],
 };
 
 /** A conversation a press can open: a live or saved session, with the name it had. `is`: what it does here. */
@@ -111,6 +111,9 @@ export interface ShipEntryView {
 	guarding?: true;
 	/** On `back`, or beside the state when the deployer named it. */
 	why?: Why; run?: string;
+	/** On `back`: how many others were in that join, and the version they were merged as, once they are. */
+	left?: { others: number; version?: string };
+	/** The version it was merged in; never on `back`. */
 	version?: string;
 	/** The version it went live inside, when that is a later one than its own. */
 	inside?: string;
@@ -119,7 +122,8 @@ export interface ShipVersionView {
 	/** `v41`, or its tag once one contains it. */
 	id: string; name: string;
 	at: number;
-	entries: string[];
+	/** With their titles: `ShipView.entries` no longer holds those that ended over a day ago. */
+	entries: { id: string; place: number; title: string }[];
 	/** The first targets it is live on, with the time; one that a later version covers counts too. */
 	live: { target: string; at: number }[];
 	/** Targets with `ask` that do not have it yet. */
@@ -134,6 +138,9 @@ export interface ShipLaneView {
 	join?: { version: string; since: number; round: number; entries: string[]; steps: ShipStepView[]; agents: ShipAgent[] };
 	stop?: ShipStop;
 }
+/** `id` names what he is asked; it changes with the targets and the commands in it. `before`: the command he allowed last. `card`: the card, where a tower holds one. */
+export interface ShipYes { id: string; why: Why; command: string; before?: string; since: number; card?: string }
+/** `target` in every type here is the key of ship.json; the page looks the name up in `ShipView.targets`, and shows the key of one that is no longer there. */
 export interface ShipTargetView {
 	/** Its key in ship.json, and the name shown (the key without one). */
 	target: string; name: string;
@@ -143,33 +150,64 @@ export interface ShipTargetView {
 	/** What answers there now. `foreign`: a commit that stands for no version. */
 	now?: { version?: string; commit: string; at: number; foreign?: true };
 	unread?: true;
+	/** The version it takes next. */
 	next?: string;
+	/** `next` is not live on `after` yet, so the target waits for that one. */
+	waits?: true;
 	running?: { version: string; since: number; undo?: true; run: string };
 	/** The command answered "not now", with its last line. */
 	notNow?: { line: string; since: number; again: number };
 	hold?: ShipStop;
-	/** It waits for his one yes to this very command. The row opens `card`, which shows the whole command above the button 可以上線; a target that no longer asks has a card of its own. */
-	yes?: { why: Why; command: string; card: string };
+	/** It waits for his one yes to this very command. The row opens it: the whole commands of all targets with the same `yes.id`, then the button 可以上線. A target that no longer asks has an id of its own. */
+	yes?: ShipYes;
 	/** The next plan for a target with `ask`. */
 	planAt?: number;
 }
 export type PlanState = "asking" | "running" | "done" | "half" | "no";
 export interface ShipPlanStep {
 	repo: string; target: string; from?: string; to: string;
-	/** Titles of the entries it brings. `lasting`: the line of each that nothing undoes. */
-	titles: string[]; lasting: string[];
-	/** Shown where it is new or changed. */
-	command?: string;
+	/** The `ShipPlanBrings.id` with what it brings. */
+	brings: string;
+	/** Shown where it is new or changed: with `before` it changed. */
+	command?: { now: string; before?: string };
 	state: "todo" | "doing" | "done" | "failed" | "notnow" | "skipped";
-	at?: number; end?: number; again?: number; why?: Why; /** What runs there after an undo. */ undoneTo?: string; run?: string;
+	at?: number; end?: number; why?: Why;
+	/** On `notnow`: the command's last line, when it is asked again, and when the step moves to the next plan. No failure. */
+	notNow?: { line: string; again: number; until: number };
+	/** What runs there after an undo. */
+	undoneTo?: string; run?: string;
 }
-/** The customer plan of this home; a newer version writes a new plan, so a press is always to the one he saw. */
-export interface ShipPlanView { id: string; at: number; state: PlanState; steps: ShipPlanStep[]; /** The next day it asks. */ next?: number; /** The card, where a tower holds one. */ card?: string }
+/** What one repository brings between two versions, once for all customers that make this step. `lasting`: the line of each entry that nothing undoes. `fresh`: it was not in the plan that this one replaced. */
+export interface ShipPlanBrings { id: string; repo: string; from?: string; to: string; entries: { id: string; title: string; lasting?: string; fresh?: true }[] }
+/** The customer plan of this home; a newer version writes a new plan, so a press is always to the one he saw. `instead`: the plan it took the place of. */
+export interface ShipPlanView { id: string; at: number; state: PlanState; steps: ShipPlanStep[]; brings: ShipPlanBrings[]; instead?: string; /** The next day it asks. */ next?: number; /** The card, where a tower holds one. */ card?: string }
+
+/** `Net.ship`: the repositories, and beside them the one plan of the home. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
+export interface ShipNet { repos: ShipView[]; plan?: ShipPlanView }
+
+/**
+ * His presses. `POST api/ship/<repo>/hold|go|allow` (`repo`: `ShipView.id`), `POST api/ship/plan` and `POST api/ship/answer`.
+ * `press`: an id the page makes for each press; the same one again answers as the first time and does nothing more, so a press sent twice after a lost reply counts once.
+ * Each names what he saw. When that is no longer so the answer is 409 with the present `ShipNet`, and nothing was done.
+ */
+export interface ShipPresses {
+	/** `on`: `lane` or a target's key. */
+	hold: { press: string; on: string; until?: number };
+	/** `since`: `ShipStop.since` of the stop he saw. */
+	go: { press: string; on: string; since: number };
+	/** `id`: `ShipYes.id`. */
+	allow: { press: string; id: string };
+	/** Write the plan now. */
+	plan: { press: string };
+	/** `id`: `ShipPlanView.id`. */
+	answer: { press: string; id: string; yes: boolean };
+}
 
 /** One repository. */
 export interface ShipView {
 	/** The registry's folder name, and the name shown. */
 	id: string; repo: string;
+	/** The project's group on the board, as `Base` names it; for a submodule its umbrella's. */
 	project?: string; base: string;
 	/** `asked`: the first call told what will happen, and nothing is registered yet. */
 	on: "on" | "off" | "asked"; onAt: number;
@@ -187,11 +225,12 @@ export interface ShipView {
 	readAt: number;
 }
 
-/** What a row or a chip says: at most two, the one furthest along first, a stop in the place of the first. */
+/** What a row or a chip says: at most two, the one furthest along first, a stop in the place of the first. `merged` counts only where a first target is still to come; without one it is an end. */
 export type ShipCount = { is: "stopped" } | { is: EntryState; count: number };
-export function shipCounts(view: Pick<ShipView, "lane" | "entries">): ShipCount[] {
-	const counts = (["shipping", "joining", "ready"] as const).flatMap(is => {
-		const count = view.entries.filter(e => e.state === is).length;
+export function shipCounts(view: Pick<ShipView, "lane" | "entries" | "targets">): ShipCount[] {
+	const goesOn = view.targets.some(t => t.kind === "first");
+	const counts = (["shipping", "merged", "joining", "ready"] as const).flatMap(is => {
+		const count = is === "merged" && !goesOn ? 0 : view.entries.filter(e => e.state === is).length;
 		return count ? [{ is, count }] : [];
 	});
 	return [...(view.lane.state === "stopped" ? [{ is: "stopped" as const }] : []), ...counts].slice(0, 2);
