@@ -728,6 +728,12 @@ test("only waiting counts to the two minutes, not the run of the call before", a
 	const y = s.table.ticket(req("y")).try().held!, b = s.run(s.bash("b"), (seconds) => { y.beat(); if (seconds === 60) y.release(); });
 	assert.equal((await b).out?.block, undefined);
 });
+test("slow looks between two sleeps count to the two minutes as well", async () => {
+	const s = behind(["bash", "MonitorCreate"]), from = s.w.t, ctx = ctxOf();
+	ctx.ui.setStatus = (_key, text) => { if (!text) return 0; s.w.t += 5_000; if (s.w.t - from > 300_000) s.x.release(); else s.x.beat(); return 0; };
+	const out = await s.pi.fire("tool_call", { toolName: "bash", toolCallId: "a", input: { command: "npm test" } }, ctx);
+	assert.equal(out?.block, true); assert.equal((s.w.t - from) / 1000, 120);
+});
 test("Escape in a resumed wait keeps the saved place", async () => {
 	const s = behind(["bash", "MonitorCreate"]), places = () => readdirSync(join(s.w.dir, "places")).length, esc = new AbortController();
 	await s.run(s.bash("a")); assert.equal(places(), 1);

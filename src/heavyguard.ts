@@ -130,22 +130,23 @@ export function heavyGuard(pi: GuardPi, d: HeavyGuardDeps): void {
 			const seen: { first?: Waiting; last?: Waiting } = {}, wait = new AbortController(), batch = message, monitor = canMonitor();
 			const resumed = holds.length || req.bypass ? undefined : resumePlace(d.stateDir, req.session, input.command, now()).queuedAt, queuedAt = resumed ?? now(), command = input.command;
 			const spoke = () => batch.spoke || (unread > 0 && (ctx.hasPendingMessages?.() ?? false));
+			let from: number | undefined;
+			/** Counts this call's wait up to now, the looks between two sleeps too: on a busy computer they take long. */
+			const count = () => { const at = now(); batch.waited += Math.max(0, at - Math.max(from ?? at, batch.at ?? 0)); from = batch.at = at; return batch.waited; };
 			const signal = ctx.signal ? AbortSignal.any([ctx.signal, wait.signal]) : wait.signal;
 			if (!holds.length) try {
 				held = await tableOf().take({ ...asks, queuedAt, tree: "marked", threads: () => d.threads?.() ?? readJobThreads(d.stateDir) }, {
 					signal, onHold: (by) => { holds = [...by]; },
 					onWait: (a) => {
 						seen.first ??= a;
+						from ??= now();
 						seen.last = a;
 						waiting.add(wait);
 						status(ctx, `waiting for a heavy slot · ${ordinal(a.place)} of ${a.waiting} · matched: ${req.matched}`);
 					},
 					sleep: async (ms) => {
-						const from = now();
-						if (!spoke()) await sleep(Math.max(0, monitor ? Math.min(ms, 120_000 - batch.waited) : ms));
-						batch.waited += Math.max(0, now() - Math.max(from, batch.at ?? from));
-						batch.at = now();
-						if (spoke() || (monitor && batch.waited >= 120_000)) wait.abort();
+						if (!spoke()) await sleep(Math.max(0, monitor ? Math.min(ms, 120_000 - count()) : ms));
+						if (spoke() || (monitor && count() >= 120_000)) wait.abort();
 					},
 				});
 			} catch {
