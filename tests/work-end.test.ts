@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
 import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
 import { markHandedOver } from "../src/roles.ts";
+import { addRoute } from "../src/server/allyroute.ts";
 import { jobOwner } from "../src/server/jobrun.ts";
 import { type Outcome, writeRun } from "../src/server/towerrunstore.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { KEEP_MS, leaveWork, takeWork } from "../src/work/store.ts";
+import { adoptWork, changePiece, endPiece, endWorkOf, KEEP_MS, lastPiece, leaveWork, passWork, senderOf, takeWork } from "../src/work/store.ts";
+import { waitsHere } from "../src/work/ways.ts";
 import { DEVICES } from "./link/scenario.ts";
 import { HOUR, MIN, sid, workWorld, type WorkWorld } from "./work-world.ts";
 
@@ -135,6 +138,27 @@ test("a successor whose first tool call came before the hand-over was written ha
 	assert.deepEqual([B, D].map((id) => [w.piece(id)!.id, w.piece(id)!.parts.map((p) => p.origin)]), [[pieces[0], [item]], [pieces[1], [item, other]]]);
 	await w.minutes(12);
 	assert.deepEqual([end(B), end(D), w.open().length], [undefined, undefined, 2]);
+	const [E, F] = [sid(5), sid(6)], several = { kind: "unknown", teams: [TEAM, "e".repeat(32)], sent: [{ device: DESK, ref: "m1" }, { device: DEVICES.bob.id, ref: "m2" }], parent: "w_aaaaaaaaaa" } as const;
+	for (const id of [E, F]) w.main(id, { status: "working" });
+	const its = w.take(E, item).id;
+	w.take(F, { ...several, teams: [...several.teams], sent: [...several.sent] }); // a turn that a main with several senders began
+	markHandedOver(w.stateDir, w.fileOf(E), { at: w.now(), to: F });
+	assert.deepEqual([w.piece(F)!.id, w.piece(F)!.parts.map((p) => p.origin)], [its, [item, several]], "nobody's by its sender, and still those things' work");
+});
+
+test("an item of its predecessor that a successor claims before the hand-over is written stays in the piece, and says when that is finished", async () => {
+	for (const id of [A, B]) w.main(id);
+	const piece = w.take(A, { kind: "message", device: DESK, team: TEAM, ref: "m1" }, "Port the parser").id, key = poolKey(w.checkout).key;
+	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "The other half" }, by: `session:${A}`, now: w.now() }), got = claimItem(w.stateDir, key, it.id, { by: B, now: w.now() });
+	assert.ok("item" in got);
+	assert.equal(w.piece(B)!.parts[0]!.origin.parent, piece);
+	markHandedOver(w.stateDir, w.fileOf(A), { at: w.now(), to: B });
+	assert.deepEqual(w.open().map((p) => [p.id, p.parts.map((x) => x.item)]), [[piece, [undefined, it.id]]]);
+	await w.minutes(12);
+	assert.equal(end(B), undefined, "the open item keeps it");
+	finishItem(w.stateDir, key, it.id, { n: got.n, now: w.now(), report: { result: "ok" } } as never);
+	await w.minutes(1);
+	assert.equal(end(B), "done");
 });
 
 test("a crash or a kill: away, for as long as it can be revived, and the same piece when it comes back", async () => {
@@ -224,6 +248,184 @@ test("an ally run and a job end with their own records, as the look reads them",
 	writeJob(w.stateDir, { ...jobs[0]!, state: "done", endedAt: w.now() });
 	await w.minutes(1);
 	assert.deepEqual(ends(), ["done", "lost", undefined, "done", undefined, "lost"]);
+});
+
+test("the part of a wait ends with the wait and leaves its main's piece as it is: answered is done, declined or gone is not, and a ledger that cannot be read says nothing", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), file = join(dir, "linkwaits.json"), own = "c".repeat(32), closed = w.now() - 5000;
+	mkdirSync(dir, { recursive: true });
+	const ledger = (states: Record<number, string>) => writeFileSync(file, JSON.stringify({ v: 1, next: 9, entries: Object.entries(states).map(([n, state]) => ({ n: Number(n), dir: "in", kind: "wait", device: DESK, team: TEAM, since: w.now() - MIN, at: closed, state, ...(n === "4" ? { wait: own } : {}) })) }));
+	const id = w.main(A), part = (ref: string, wait?: string) => takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref }, ...(wait ? { wait } : {}) }, now: w.now() });
+	for (const n of [1, 2, 3]) part(`m${n}`, `tower/wA#${n}`);
+	part(own); // a teammate's own wait, taken up from its words
+	part("m5");
+	w.todos(id, 1);
+	const parts = () => w.piece(id)!.parts.map((p) => [p.done, p.lost]), none = [undefined, undefined];
+	writeFileSync(file, "{");
+	await w.minutes(1);
+	assert.deepEqual(parts(), [none, none, none, none, none]);
+	ledger({ 1: "told", 2: "taken", 3: "open", 4: "told" });
+	await w.minutes(1);
+	assert.deepEqual(parts(), [none, none, none, none, none]);
+	ledger({ 1: "done", 2: "declined", 4: "done" });
+	await w.minutes(1);
+	assert.deepEqual(parts(), [[closed, undefined], [closed, true], [w.now(), true], [closed, undefined], none]);
+	await w.minutes(15);
+	assert.equal(end(id), undefined, "its todo is open");
+	w.todos(id, 0);
+	await w.minutes(11);
+	assert.equal(end(id), "done");
+});
+
+test("a wait that a main handed on is settled where the main has it; the helper main's part ends with its own work", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper] = [w.main(A), w.main(B)];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	passWork(w.stateDir, { from: id, to: helper, now: w.now(), title: "a part of it" });
+	for (const x of [id, helper]) w.todos(x, 1);
+	ledger("declined");
+	await w.minutes(1);
+	assert.deepEqual([id, helper].map((x) => w.piece(x)!.parts[0]!.lost), [true, undefined]);
+	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
+});
+
+test("a wait that the one who has it answers is settled there, whoever it had it from: handed on after the wait closed, taken up again after its own piece ended, or from a main that had ended", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper, heir] = [w.main(A), w.main(B), w.main("33333333-3333-4333-8333-333333333333")];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	const first = w.piece(id)!.id;
+	endWorkOf(w.stateDir, id, "done", w.now()); // quiet while it waited for an answer of its own
+	w.pass(1000);
+	w.take(id, senderOf(w.stateDir, id)!);
+	assert.notEqual(w.piece(id)!.id, first);
+	assert.equal(w.piece(id)!.parts[0]!.origin.parent, first);
+	passWork(w.stateDir, { from: id, to: heir, now: w.now() });
+	for (const x of [id, helper, heir]) w.todos(x, 1);
+	w.pass(1000);
+	ledger("done");
+	w.pass(1000);
+	passWork(w.stateDir, { from: id, to: helper, now: w.now() }); // before any look
+	await w.minutes(1);
+	const done = (x: string) => w.piece(x)!.parts[0]!.done !== undefined;
+	assert.deepEqual([id, helper, heir].map(done), [true, true, false], "the one it was handed to while its giver still had it goes on");
+});
+
+test("an answered wait is settled in what a main took up again though it had other work too: its own ended piece, an adopted one, and one a helper still holds up; several waits end one by one", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [again, closed, heir, helped, next] = [A, B, ...["3", "4", "5"].map((n) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`)].map((id) => w.main(id)) as [string, string, string, string, string];
+	mkdirSync(dir, { recursive: true });
+	const at = w.now(), ledger = (...states: string[]) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 9, entries: states.map((state, i) => ({ n: i + 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: `m${i + 1}`, since: at, at: w.now(), state })) }));
+	ledger("taken", "taken");
+	const wait = (id: string, n: number) => takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: `m${n}` }, wait: `tower/wA#${n}` }, now: w.now() });
+	for (const id of [again, closed, helped]) (w.take(id, { kind: "ticket", ref: "HBR-1" }, "what it was opened for"), wait(id, 1), wait(id, 2));
+	w.pass(1000);
+	for (const id of [again, closed]) endWorkOf(w.stateDir, id, "done", w.now());
+	changePiece(w.stateDir, w.piece(helped)!.id, (p) => ({ ...p, left: "done" }));
+	w.pass(1000);
+	adoptWork(w.stateDir, again, again, w.now());
+	adoptWork(w.stateDir, closed, heir, w.now());
+	adoptWork(w.stateDir, helped, next, w.now());
+	const open = (id: string) => lastPiece(w.stateDir, id)!.parts.filter((x) => x.done === undefined).flatMap((x) => [x.origin.kind, ...(x.origin.sent ?? []).map((s) => s.ref)]);
+	for (const id of [again, heir, next]) (w.todos(id, 1), assert.deepEqual(open(id), ["unknown", "m1", "m2"]));
+	w.pass(1000);
+	ledger("done", "taken");
+	await w.minutes(1);
+	for (const id of [again, heir, next]) assert.deepEqual(open(id), ["unknown", "m2"], "the other wait and the ticket go on");
+	ledger("done", "declined");
+	await w.minutes(1);
+	for (const id of [again, heir, next]) {
+		assert.deepEqual(open(id), ["unknown"], "the ticket goes on");
+		assert.deepEqual(lastPiece(w.stateDir, id)!.parts.filter((x) => x.done !== undefined).map((x) => [x.origin.ref, x.origin.team, x.lost]).sort(), [["m1", TEAM, undefined], ["m2", TEAM, true]]);
+	}
+});
+
+test("what a helper main was handed goes on when its giver's record is gone", async () => {
+	const dir = join(w.stateDir, "tower", "wA"), [id, helper] = [w.main(A), w.main(B)];
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: "m1", since: w.now(), at: w.now(), state }] }));
+	ledger("taken");
+	w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	passWork(w.stateDir, { from: id, to: helper, now: w.now() });
+	w.todos(helper, 1);
+	w.pass(1000);
+	ledger("done");
+	rmSync(join(w.stateDir, "work", `${w.piece(id)!.id}.json`));
+	await w.minutes(1);
+	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
+});
+
+test("no ledger folder that can be read: nothing of a wait is settled by that", async () => {
+	const tower = join(w.stateDir, "tower"), dir = join(tower, "wA"), id = w.main(A);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 2, entries: [{ n: 1, dir: "in", kind: "wait", device: DESK, team: TEAM, since: w.now(), at: w.now(), state: "taken" }] }));
+	takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m1" }, wait: "tower/wA#1" }, now: w.now() });
+	takeWork(w.stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m2" }, wait: "tower/wB#1" }, now: w.now() });
+	w.todos(id, 1);
+	assert.equal(waitsHere(w.stateDir).waits.length, 1);
+	for (const locked of [tower, dir]) {
+		chmodSync(locked, 0);
+		try { if (locked === tower) await w.minutes(2); else assert.equal(waitsHere(w.stateDir).waits.length, 1, "the last good reading"); } finally { chmodSync(locked, 0o700); }
+	}
+	assert.deepEqual(w.piece(id)!.parts.map((p) => p.done), [undefined, undefined]);
+	await w.minutes(1);
+	assert.deepEqual(w.piece(id)!.parts.map((p) => p.lost), [undefined, true], "wB is gone");
+});
+
+test("a run that ended while a call of it is under way keeps its piece until the call has answered", async () => {
+	const id = "0000000000000001", owner = runOwner("w1", id), run = (over: object) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: ["m1"], endedAt: new Date(w.now()).toISOString(), outcome: "quit", ...over });
+	takeWork(w.stateDir, { owner: { kind: "run", id: owner }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: "m1" } }, now: w.now() });
+	run({});
+	w.s.calling.add(id);
+	await w.minutes(3);
+	assert.equal(end(owner), undefined);
+	run({ acted: ["m1"] });
+	w.s.calling.clear();
+	await w.minutes(1);
+	assert.equal(end(owner), "done");
+});
+
+test("a worker that went quiet without its final report has not done its work; one that sent it has", async () => {
+	for (const [id, final] of [[A, undefined], [B, 1]] as const) {
+		w.main(id);
+		addRoute(w.slot, "w1", { kind: "opened", to: id, name: "", device: DESK, team: TEAM, label: "", short: DESK.slice(0, 6), at: w.now(), pane: `w1:p${id.slice(-3)}`, worker: { label: "MP-1", path: w.checkout, branch: "b", baseSha: "0" }, ...(final ? { final } : {}) } as never, w.now());
+		w.take(id, { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	}
+	await w.minutes(12);
+	assert.deepEqual([end(A), end(B)], ["lost", "done"]);
+});
+
+test("a session that sb revives after its piece has ended takes its own work up again; one whose piece is open goes on with it", () => {
+	const first = w.take(w.main(A), { kind: "message", device: DESK, team: TEAM, ref: "m1" });
+	adoptWork(w.stateDir, A, A, w.now());
+	assert.deepEqual(w.open().map((p) => [p.id, p.parts.length]), [[first.id, 1]]);
+	endPiece(w.stateDir, first.id, "lost", w.now());
+	adoptWork(w.stateDir, A, A, w.now());
+	assert.deepEqual(w.open().map((p) => p.parts.map((x) => x.origin)), [[{ kind: "message", device: DESK, team: TEAM, ref: "m1", parent: first.id }]]);
+});
+
+test("what a team's main hands on before any look saw its own piece is that team's; what the machine's own main hands on says nothing of who takes it", async () => {
+	const opened = { tokens: { sb_opened_by: `link:${DESK}` } }, [team, own, x, y] = [w.main(A, opened), w.main(B), w.main(sid(3)), w.main(sid(4), opened)];
+	w.openedFor(team, DESK, TEAM);
+	w.openedFor(y, DESK, TEAM);
+	w.take(team, { kind: "hand" });
+	w.take(own, { kind: "hand" });
+	passWork(w.stateDir, { from: team, to: x, now: w.now() });
+	passWork(w.stateDir, { from: own, to: y, now: w.now() });
+	await w.look();
+	assert.deepEqual([x, y, own].map((id) => w.piece(id)!.team), [{ team: TEAM }, { team: TEAM }, { box: true }]);
+});
+
+test("a run did only the messages it settled: one that went quiet with one untouched is lost, and says which it did", async () => {
+	const run = (id: string, over: object) => writeRun(w.slot, { id, workspace: "w1", kind: "ally", device: DESK, team: TEAM, pane: "w1:p9", agent: `run-${id}`, startedAt: new Date(w.now()).toISOString(), events: ["m1", "m2"], endedAt: new Date(w.now()).toISOString(), outcome: "quit", ...over });
+	const ids = { "0000000000000001": {}, "0000000000000002": { acted: ["m1"] }, "0000000000000003": { acted: ["m1", "m2"] }, "0000000000000004": { outcome: "done", acted: ["m1"], covered: ["m2"] }, "0000000000000005": { outcome: "crashed", acted: ["m1"] }, "0000000000000006": { outcome: "timeout", acted: ["m1", "m2"] } } as Record<string, object>;
+	for (const [id, over] of Object.entries(ids)) {
+		for (const ref of ["m1", "m2"]) takeWork(w.stateDir, { owner: { kind: "run", id: runOwner("w1", id) }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref } }, now: w.now() });
+		run(id, over);
+	}
+	await w.minutes(1);
+	assert.deepEqual(Object.keys(ids).map((id) => [end(runOwner("w1", id)), w.piece(runOwner("w1", id))!.parts.map((p) => p.done !== undefined)]), [["lost", [false, false]], ["lost", [true, false]], ["done", [true, true]], ["done", [true, true]], ["lost", [true, false]], ["done", [true, true]]]);
 });
 
 test("the server's restart does not end a quiet piece at once, and an ended one is kept 7 days", async () => {

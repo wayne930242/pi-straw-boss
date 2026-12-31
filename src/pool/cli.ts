@@ -64,7 +64,7 @@ export function runPool(argv: string[], io: PoolCliIo): number {
 			if (budget !== undefined && device.room()?.unattended) { const room = admitPoints(device, budget, points, { session: by, worker: `pool:${got.uid}` }); if ("refusal" in room) return (removeItem(dir, got.key, it.id), refuse(`${room.refusal}: this work needs ${points}`)); try { device.store.launched(room.id); } catch { /* it expires */ } }
 			return json({ item: it.id, claim: got.n });
 		}
-		if (sub === "list") return json(readItems(dir, poolKey(resolve(f.project ?? process.cwd())).key));
+		if (sub === "list") return json(readItems(dir, poolKey(resolve(f.project ?? process.cwd())).key).map(({ work: _w, ...it }) => it));
 		const found = findItem(dir, f.item!);
 		if (!found) return refuse(`no pool item ${f.item}`);
 		const { key, item } = found;

@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane, Session } from "../herdr.ts";
-import { CLOSING_WAIT_STATES as CLOSED, type MainStatus, type WaitWire, type WaitWireState, waitOwner, waitWhat } from "../link/kinds.ts";
+import { CLOSING_WAIT_STATES as CLOSED, type MainStatus, type WaitWire, type WaitWireState, WAIT_KEEP_MS, waitOwner, waitWhat } from "../link/kinds.ts";
 import { HOLDER_NOTE_CAP, WHOLE_CAP } from "../link/holdertypes.ts";
 import type { InboxItem } from "../link/store.ts";
 import { restrictLabel, restrictOwner } from "../link/text.ts";
@@ -16,6 +16,7 @@ import { clean } from "../board.ts";
 import { type Approval, approvalText, DELEGATE_LEVEL, DELEGATE_TAKE_MS, DELEGATE_WORDS, type Note, NOTES, NOTICE_WORDS } from "./delegate.ts";
 import { foldName } from "../namefold.ts";
 import { nameOf } from "../reach.ts";
+import { workOf } from "../pool/store.ts";
 import type { Slot } from "./record.ts";
 import { addCardWait, addWait, cut, iso, MEM, readMemory, resolveWait, updateMemory } from "./towermemory.ts";
 import { ensureDir, towerDir, writeDurable } from "./towerstore.ts";
@@ -40,7 +41,7 @@ import { cardedOf } from "./waitreach.ts";
 // Out (this computer waits): a tower run's `tower_send` with `waitsOn` records the wait it sent for its raiser; the other end's states come back and the raiser is told in a code-written line. The wait closes when its ask is answered, when
 // the other end says done or declined, when the raiser cancels it or is gone for two sweeps, or after 7 days.
 
-export const WAIT_KEEP_MS = 7 * 86_400_000, CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, /** Kept, and given when one wait is read; a list shows `TEXT_SHOWN`. */ TEXT_KEPT = 100_000, APPROVAL_SHOWN = 2000, GONE_SWEEPS = 2;
+export const CLOSED_KEEP_MS = 24 * 3600_000, CARDS_PER_DEVICE = 3, TEXT_SHOWN = 2048, /** Kept, and given when one wait is read; a list shows `TEXT_SHOWN`. */ TEXT_KEPT = 100_000, APPROVAL_SHOWN = 2000, GONE_SWEEPS = 2;
 /** The main an answer is for counts as gone after GONE_SWEEPS looks without it, the last at least this long after the answer came: the broker's list can miss a live session for seconds (field 2026-12-31). */
 const REPLY_GONE_MS = 60_000;
 /** The bounds a device holds in a workspace's ledger: open waits on this computer (one more stays in the inbox until one closes) and closed entries kept (the oldest go first). The text is kept as `board_read` shows it. */
@@ -348,7 +349,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		const team = ((t) => (typeof t === "string" ? t : m.team))((sent as { details?: { team?: unknown } }).details?.team);
 		const n = change(ws, (l) => {
 			const id = l.next++;
-			l.entries.push({ n: id, dir: "out", wait: wire.id, kind: "approval", device: conf.device, team, label: m.label, short: m.short, owner: wire.owner, what: wire.what, text: "", since: d.now(), at: d.now(), state: "open", approval: a, ...(raiser && {raiser, report:true as const}) });
+			l.entries.push({ n: id, dir: "out", wait: wire.id, kind: "approval", device: conf.device, team, label: m.label, short: m.short, owner: wire.owner, what: wire.what, text: "", since: d.now(), at: d.now(), state: "open", approval: a, ...(raiser && {raiser, report:true as const, ...workOf(d.slot.stateDir, raiser.id, d.now())}) });
 			return id;
 		});
 		d.log("link-delegate-sent", { ws, n, origin: a.origin });
@@ -966,9 +967,9 @@ export function createLinkWaits(d: WaitsDeps) {
 		 * An ally run's `ally_escalate` (§3): a wait or an incident with the run's device as sender. A message that expects no answer (no ask, no reply expected) and whose first line does not say it waits on this computer is a notice
 		 * whatever kind the run gave (D12): no card ever comes of it. The run's server says both from the messages the run took, never the model.
 		 */
-		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; fallbackReply?: boolean; expects: boolean; lead: boolean }) => serial(async () => {
+		escalate: (ws: string, e: { team: string; device: string; label: string; short: string; owner?: string; what: string; kind: "wait" | "incident"; text: string; ask?: string; fallbackReply?: boolean; expects: boolean; lead: boolean; work?: LinkWait["work"] }) => serial(async () => {
 			const kind: WaitKind = e.fallbackReply ? "reply" : !e.expects && !e.lead && !e.ask ? "notice" : e.kind;
-			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}) });
+			const admitted = await open(ws, { kind, device: e.device, team: e.team, label: e.label, short: e.short, owner: waitOwner(e.owner ?? ""), what: waitWhat(e.what) || "(no summary)", text: e.text, ...(e.ask ? { ask: e.ask } : {}), ...(e.work ? { work: e.work } : {}) });
 			if ("full" in admitted) throw new Error(`Refused: ${restrictLabel(e.label)} has ${admitted.full} open waits on this computer already; they reach their owners or the boss's list as they are`);
 			return { id: admitted.id, kind };
 		}),
@@ -1057,7 +1058,7 @@ export function createLinkWaits(d: WaitsDeps) {
 		sent(ws: string, w: { wait: string; ask?: string; envelope?: string; device: string; team: string; label: string; short: string; raiser: Who; owner: string; what: string; event?: string; plain: boolean; kind?: "question" | "notice"; report?: true }): string {
 			const n = change(ws, (l) => {
 				const id = l.next++;
-				l.entries.push({ n: id, dir: "out", wait: w.wait, ...(w.ask ? { ask: w.ask } : {}), ...(w.envelope ? { envelope: w.envelope } : {}), kind: w.kind ?? "wait", device: w.device, team: w.team, label: w.label, short: w.short, owner: w.owner, what: w.what, text: "", handle: handle(w.raiser.id), since: d.now(), at: d.now(), state: w.plain ? "sent-plain" : "open", raiser: w.raiser, ...(w.report && {report:true as const}), ...(w.event ? { event: w.event } : {}) });
+				l.entries.push({ n: id, dir: "out", wait: w.wait, ...(w.ask ? { ask: w.ask } : {}), ...(w.envelope ? { envelope: w.envelope } : {}), kind: w.kind ?? "wait", device: w.device, team: w.team, label: w.label, short: w.short, owner: w.owner, what: w.what, text: "", handle: handle(w.raiser.id), since: d.now(), at: d.now(), state: w.plain ? "sent-plain" : "open", raiser: w.raiser, ...workOf(d.slot.stateDir, w.raiser.id, d.now()), ...(w.report && {report:true as const}), ...(w.event ? { event: w.event } : {}) });
 				return id;
 			});
 			d.log("link-wait-sent", { ws, n, device: w.short, plain: w.plain });

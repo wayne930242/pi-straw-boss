@@ -6,19 +6,23 @@ import { cutLine, type OriginKind, ORIGINS, PIECE_ID, TITLE_BYTES } from "../wor
 export const WORK_CAP = "machine.v1";
 /** The most bytes of a list, of its open rows, and of what a row names. */
 export const WORK_BYTES = 48_000, WORK_ROWS = 40, WORK_ENDED = 100, ROW_PARTS = 8, ROW_SENDERS = 20, ROW_NAMES = 12;
+/** The most things a list says the fate of, and their bytes. */
+export const WORK_THINGS = 200, THINGS_BYTES = 16_000;
 export const WORK_STATES = ["working", "monitoring", "asking", "idle", "parked", "away", "queued"] as const;
 export type WireState = (typeof WORK_STATES)[number];
-/** Who a part is from, as the machine knows it: the device, and the id of what came from it (the Mac finds its tab by that) or the ticket. */
-export interface WireOrigin { kind: OriginKind; device?: string; ref?: string }
+/** Who a part is from, as the machine knows it: the device, and the id of what came from it (the Mac finds its tab by that) or the ticket. `several`: it serves more than one thing the reader sent, and the list's `things` name this piece for each. */
+export interface WireOrigin { kind: OriginKind; device?: string; ref?: string; several?: true }
 export interface WireStays { folder?: string; branch?: string; head?: string; unpushed?: number; dirty?: number }
 export interface WireRow {
 	id: string; parts: { title: string; by: WireOrigin }[]; partsMore?: number; project?: string; since: number; state: WireState; place?: number;
 	helpers: { name: string; state: "working" | "idle" }[]; helpersMore?: number; commands: { name: string; since: number }[]; commandsMore?: number; stays?: WireStays;
 }
-/** `refs`: the ids of everything it did that a device sent. */
-export interface WireEnded { id: string; title: string; by: WireOrigin; refs: string[]; project?: string; since: number; at: number; how: "done" | "lost" }
-/** `at`: the machine's clock when it wrote the list. `more`: open pieces that did not fit. `hidden`: those the reader may not see. `endedMore`: ended ones that did not fit. */
-export interface WorkList { at: number; sb: string; can: string[]; rows: WireRow[]; more: number; hidden: number; ended: WireEnded[]; endedMore?: number }
+export interface WireEnded { id: string; title: string; by: WireOrigin; project?: string; since: number; at: number; how: "done" | "lost" }
+/** What became of one thing the reader itself sent, by its id: `open` while any piece serves it, else how the piece ended that ended last. `at`: when that piece took it, or ended. `piece`: only one whose row the reader is shown. */
+export interface WireThing { id: string; is: "open" | "done" | "lost"; at: number; piece?: string }
+/** `at`: the machine's clock when it wrote the list. `more`: open pieces that did not fit. `hidden`: those the reader may not see. `endedMore`: ended ones that did not fit. `things`: of all the machine's pieces, hidden ones too, and the
+ * same in each team's list; `thingsMore` counts those left out. */
+export interface WorkList { at: number; sb: string; can: string[]; rows: WireRow[]; more: number; hidden: number; ended: WireEnded[]; endedMore?: number; things: WireThing[]; thingsMore?: number }
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const line = (v: unknown, max: number): string | undefined => (typeof v === "string" ? cutLine(v.slice(0, max * 4), max) || undefined : undefined);
@@ -33,7 +37,7 @@ const ref = (v: unknown) => (typeof v === "string" && REF.test(v) ? v : undefine
 function originOf(v: unknown): WireOrigin {
 	const kind = object(v) ? ORIGINS.find((k) => k === v.kind) : undefined;
 	if (!object(v) || !kind) return { kind: "unknown" };
-	return { kind, ...some("device", typeof v.device === "string" && DEVICE.test(v.device) ? v.device : undefined), ...some("ref", ref(v.ref)) };
+	return { kind, ...some("device", typeof v.device === "string" && DEVICE.test(v.device) ? v.device : undefined), ...some("ref", ref(v.ref)), ...(v.several === true ? { several: true as const } : {}) };
 }
 function staysOf(v: unknown): WireStays | undefined {
 	if (!object(v)) return undefined;
@@ -58,7 +62,12 @@ function endedOf(v: unknown): WireEnded | undefined {
 	if (!object(v) || typeof v.id !== "string" || !PIECE_ID.test(v.id)) return undefined;
 	const since = time(v.since), at = time(v.at);
 	if (since === undefined || at === undefined || (v.how !== "done" && v.how !== "lost")) return undefined;
-	return { id: v.id, title: line(v.title, TITLE_BYTES) ?? "", by: originOf(v.by), refs: list(v.refs).slice(0, 100).flatMap((r) => ref(r) ?? []), ...some("project", line(v.project, 100)), since, at, how: v.how };
+	return { id: v.id, title: line(v.title, TITLE_BYTES) ?? "", by: originOf(v.by), ...some("project", line(v.project, 100)), since, at, how: v.how };
+}
+function thingOf(v: unknown): WireThing | undefined {
+	const id = object(v) ? ref(v.id) : undefined, at = object(v) ? time(v.at) : undefined;
+	if (!object(v) || id === undefined || at === undefined || (v.is !== "open" && v.is !== "done" && v.is !== "lost")) return undefined;
+	return { id, is: v.is, at, ...some("piece", typeof v.piece === "string" && PIECE_ID.test(v.piece) ? v.piece : undefined) };
 }
 const once = <T extends { id: string }>(rows: T[], seen: Set<string>) => rows.filter((r) => !seen.has(r.id) && seen.add(r.id));
 
@@ -71,15 +80,24 @@ export function readWork(text: string): WorkList | undefined {
 	const at = time(v.at), sb = typeof v.sb === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(v.sb) ? v.sb : undefined;
 	if (at === undefined || !sb) return undefined;
 	const seen = new Set<string>(), all = list(v.rows), rows = once(all.slice(0, WORK_ROWS).flatMap((r) => rowOf(r) ?? []), seen), done = list(v.ended), ended = once(done.slice(0, WORK_ENDED).flatMap((r) => endedOf(r) ?? []), seen);
-	const endedMore = (count(v.endedMore) ?? 0) + done.length - ended.length;
+	const endedMore = (count(v.endedMore) ?? 0) + done.length - ended.length, told = list(v.things), things = once(told.slice(0, WORK_THINGS).flatMap((t) => thingOf(t) ?? []), new Set());
+	// A list without the field leaves out what it may be.
+	const thingsMore = Array.isArray(v.things) ? (count(v.thingsMore) ?? 0) + told.length - things.length : 1;
 	return {
 		at, sb, can: list(v.can).flatMap((c) => (typeof c === "string" && /^[a-z]{1,20}$/.test(c) ? [c] : [])).slice(0, 16),
-		rows, more: (count(v.more) ?? 0) + all.length - rows.length, hidden: count(v.hidden) ?? 0, ended, ...(endedMore > 0 ? { endedMore } : {}),
+		rows, more: (count(v.more) ?? 0) + all.length - rows.length, hidden: count(v.hidden) ?? 0, ended, ...(endedMore > 0 ? { endedMore } : {}), things, ...(thingsMore > 0 ? { thingsMore } : {}),
 	};
 }
 export const writeWork = (w: WorkList) => JSON.stringify(w);
 
-/** The list within `max` bytes: first the rows' further titles go (one stays for each sender), then rows from the end, and last what ended. What went is counted. */
+/** The things a list has room for: the open ones first, then the newest. */
+export function fitThings(all: WireThing[]): Pick<WorkList, "things" | "thingsMore"> {
+	let room = THINGS_BYTES;
+	const sorted = all.toSorted((a, b) => Number(b.is === "open") - Number(a.is === "open") || b.at - a.at), end = sorted.findIndex((t, i) => i >= WORK_THINGS || (room -= Buffer.byteLength(JSON.stringify(t)) + 1) < 0), things = end < 0 ? sorted : sorted.slice(0, end);
+	return { things, ...(things.length < all.length ? { thingsMore: all.length - things.length } : {}) };
+}
+
+/** The list within `max` bytes: first the rows' further titles go (one stays for each sender), then rows from the end, and last what ended. What went is counted. Its `things` are bounded before (`fitThings`). */
 export function fitWork(w: WorkList, max = WORK_BYTES): WorkList {
 	const size = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
 	const key = (o: WireOrigin) => `${o.kind}\0${o.device ?? ""}`;
@@ -88,7 +106,7 @@ export function fitWork(w: WorkList, max = WORK_BYTES): WorkList {
 		return { ...r, parts, ...(gone || r.partsMore ? { partsMore: (r.partsMore ?? 0) + gone } : {}) };
 	};
 	let out: WorkList = { ...w, more: w.more + Math.max(0, w.rows.length - WORK_ROWS), rows: w.rows.slice(0, WORK_ROWS), ended: [] };
-	if (size(out) > max) out = { ...out, rows: out.rows.map(thin) };
+	if (size(out) > max - 40) out = { ...out, rows: out.rows.map(thin) };
 	// 40 bytes keep the counts from pushing it over.
 	for (let bytes = size(out); out.rows.length && bytes > max - 40;) { const gone = out.rows.at(-1)!; bytes -= size(gone) + 1; out = { ...out, rows: out.rows.slice(0, -1), more: out.more + 1 }; }
 	let room = max - 40 - size(out);

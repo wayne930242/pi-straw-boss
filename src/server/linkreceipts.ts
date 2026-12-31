@@ -19,6 +19,8 @@ export interface ReceiptDeps {
 	send(workspace: string, device: string, text: string, inReplyTo: string): Promise<unknown>;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
+/** Whether a reply is such a receipt, or the one of a worker that ended without its report (workerrelay.ts), and so no answer. Read from the text, which an older box sends the same; at worst a sender that words its answer so has it counted only by its lists. */
+export const isReceipt = (text: string): boolean => /^[^\n]{1,300}? took your message in ally run \S{1,8} at \d\d:\d\d UTC and it ended (?:done|crashed|timeout|quit) without an answer\./u.test(text) || /^Worker [^\n]{1,600}? without a final report: /u.test(text);
 const cut = (text: string, max: number) => (Buffer.byteLength(text) <= max ? text : `${Buffer.from(text).subarray(0, max - 3).toString("utf8").replace(/�+$/u, "")}...`);
 
 export function allyReceipts(d: ReceiptDeps) {

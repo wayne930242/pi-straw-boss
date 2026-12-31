@@ -202,6 +202,7 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 		},
 		/** The ids of the events (an ally run's messages) a run took: a live one, or one held for a call under way (`callEnded`). */
 		takenIds: (run: string): readonly string[] => (liveById(run) ?? heldRuns.get(run))?.rec.events ?? [],
+		/** Whether the run has ended with a call of it under way. */ calling: (run: string): boolean => heldRuns.has(run),
 		/** Writes the tokens of the service's ally panes again (the tower's publish, with its own `sb_order` as the key). */
 		markAllies: (workspace: string, towerKey?: string | null) => { const s = services.get(workspace); return s ? markAllies(s, towerKey) : Promise.resolve(); },
 		/** The run behind a token, or undefined. */

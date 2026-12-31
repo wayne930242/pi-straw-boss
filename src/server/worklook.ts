@@ -14,15 +14,17 @@ import { queuedIn, readQueues } from "../queued.ts";
 import { type DeadRow, gatherDead, roleRefusal } from "../revive.ts";
 import { readRecords } from "../roles.ts";
 import { idOfFile } from "../stragglerscan.ts";
-import { type EndFacts, type GoneFacts, held, type Helper, holder, type Part, type Piece, type PieceTeam, verdictOf } from "../work/piece.ts";
+import { type EndFacts, type GoneFacts, held, type Helper, holder, type Piece, type PieceTeam, teamsOf, verdictOf } from "../work/piece.ts";
+import { type HeldBy, settle } from "../work/settled.ts";
 import { changePiece, endPiece, handOnWork, hasGate, openPieces, pruneWork, readPiece, recording, setRecording, takeWork } from "../work/store.ts";
-import { linkDevice } from "../work/ways.ts";
+import { linkDevice, waitsHere } from "../work/ways.ts";
 import { jobOwner } from "./jobrun.ts";
 import { living } from "./living.ts";
 import { ownerOf } from "./operatescope.ts";
 import { storeOwnerWorld } from "./operatewire.ts";
 import type { Slot } from "./record.ts";
-import { readRun } from "./towerrunstore.ts";
+import { readRoutes } from "./allyroute.ts";
+import { readRun, runFate } from "./towerrunstore.ts";
 import { type Git, runGit } from "./workeropen.ts";
 
 // The server's look at the pieces of work of an unattended machine, on the capacity watch's minute (docs/specs/2026-12-31-remote-machines.md, section 1): it records the sessions an older sb runs, follows a hand-over, settles what is
@@ -37,6 +39,7 @@ export interface WorkLookDeps {
 	/** Undefined while the policy cannot be read: the switch then stays as it is. */ unattended(): boolean | undefined; /** Herdr may still bring sessions back. */ recovering(): boolean;
 	monitors(): MonitorSeen[];
 	allyPanes(): { pane: string; device: string; team?: string }[];
+	/** A call of the run, which has ended, is under way: it may still settle a message, and the run's end then ends the piece (runend.ts). */ callsOf?(run: string): boolean;
 	reportDelegate?(): string | undefined; integrationOff?(): boolean;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 	git?: Git; home?: string;
@@ -57,15 +60,7 @@ export function createWorkLook(d: WorkLookDeps) {
 		try { setRecording(dir, on, d.now()); } catch (error) { d.log("work-recording-failed", { why: (error as Error).message.slice(0, 160) }); }
 		return on;
 	}
-	/** Whether what the part names is still its piece's: an item claimed by one of its owners or their successors, a ticket that is still held here. */
-	function open(p: Piece, part: Part): boolean {
-		try {
-			if (part.item === undefined) return ticketClaimed(dir, part.ticket!);
-			const it = findItem(dir, part.item)?.item, by = it?.claim?.by;
-			if (!it || it.state !== "claimed" || by === undefined || it.from?.finished) return false;
-			return p.owners.some((o) => o.id === by) || p.owners.some((o) => o.kind === "session" && lineageOf(dir, o.id).includes(by));
-		} catch { return true; } // a busy pool settles nothing
-	}
+	const pool: HeldBy = { item: (id) => findItem(dir, id)?.item, ticket: (id) => ticketClaimed(dir, id), heirs: (id) => lineageOf(dir, id) };
 	const worldOf = (r: Reading, now: number) => {
 		const refs = r.panes.flatMap((p): Ref[] => { const s = r.sessions.find((x) => x.herdrLocation?.paneId === p.pane_id), role = p.tokens?.sb_role; return s && p.workspace_id ? [{ key: s.id, base: p.workspace_id, name: "", role: role === "main" || role === "train" ? "main" : "member", pane: p.pane_id }] : []; });
 		return storeOwnerWorld({ slot: d.slot, now: () => now, refs: () => refs, panes: () => r.panes, allyPanes: d.allyPanes });
@@ -117,7 +112,7 @@ export function createWorkLook(d: WorkLookDeps) {
 			const device = linkDevice(l.pane?.tokens?.sb_opened_by), route = device && world.opened(l.pane!.workspace_id ?? "").find((x) => x.to === s.id && x.device === device);
 			takeWork(dir, { owner: { kind: "session", id: s.id }, part: { origin: route ? { kind: "message", device: route.device, team: route.team } : { kind: "unknown" } }, now, fresh: true, main: l.main, ...(s.name ? { name: s.name } : {}), ...(l.pane?.cwd ? { cwd: l.pane.cwd } : {}) });
 		}
-		const deaths = new Map<string, Promise<DeadRow[]>>(), jobs = readRuns(dir);
+		const deaths = new Map<string, Promise<DeadRow[]>>(), jobs = readRuns(dir), waits = waitsHere(dir);
 		pieces = openPieces(dir);
 		for (const first of pieces) {
 			let p = first;
@@ -127,8 +122,7 @@ export function createWorkLook(d: WorkLookDeps) {
 				if (head !== at.id) { handOnWork(dir, at.id, head, now); p = readPiece(dir, p.id) ?? p; }
 			}
 			const owner = holder(p), session = owner.kind === "session" ? r.sessions.find((s) => s.id === owner.id) : undefined;
-			const settled = held(p).filter((x) => x.done === undefined && !open(p, x));
-			if (settled.length) p = changePiece(dir, p.id, (x) => ({ ...x, parts: x.parts.map((y) => (y.done === undefined && settled.some((z) => z.at === y.at && z.item === y.item && z.ticket === y.ticket) ? { ...y, done: now } : y)) })) ?? p;
+			p = settle(dir, p, now, waits, pool);
 			if (!p.team) { const team = teamOf(p, world); if (team) p = changePiece(dir, p.id, (x) => ({ ...x, team })) ?? p; }
 
 			if (owner.kind === "job") {
@@ -144,7 +138,7 @@ export function createWorkLook(d: WorkLookDeps) {
 			}
 			if (owner.kind === "run") {
 				const [ws, id] = owner.id.slice(4).split("/") as [string, string], rec = readRun(d.slot, ws, id);
-				if (rec?.endedAt) end(p, rec.outcome === "done" || rec.outcome === "quit" ? "done" : "lost", now, `its run ended: ${rec.outcome ?? "unknown"}`);
+				if (rec?.endedAt && !d.callsOf?.(id)) { const { how, settled } = runFate(rec); end(p, how, now, `its run ended: ${rec.outcome ?? "unknown"}`, settled); }
 				else if (!rec && !d.allyPanes().length && now - p.touched > 120_000) end(p, "lost", now, "its run has no record");
 				else seen.set(p.id, { state: "working", helpers: [], commands: [] });
 				continue;
@@ -159,7 +153,9 @@ export function createWorkLook(d: WorkLookDeps) {
 				if (active || !busy.has(p.id)) busy.set(p.id, now); // the first look after a start of the server knows nothing of the time before it
 				const facts: EndFacts = { now, recovering, kids: false, live: { working: l.working, asking: l.asking, helpers: l.rows.length > 0, monitoring: l.mons.length > 0, queued: l.place !== undefined, open: holds, itemsDone: items.length > 0 && !holds, movedAt: Math.max(l.moved ?? 0, busy.get(p.id)!) } };
 				const verdict = verdictOf(p, facts);
-				if (verdict.is === "end") { end(p, verdict.how, now, verdict.why); continue; }
+				// A worker says itself when it has finished (workerrelay.ts): one that went quiet without that has not, unless an item of the pool says so for it.
+				const unsaid = verdict.is === "end" && !items.length && readRoutes(d.slot, l.pane?.workspace_id ?? "", now).some((x) => x.to === session.id && x.worker && x.final === undefined);
+				if (verdict.is === "end") { if (unsaid) end(p, "lost", now, "quiet for 10 minutes, without a final report"); else end(p, verdict.how, now, verdict.why); continue; }
 				const working = l.working || l.rows.some((x) => x.mark === "working" || x.mark === "commanding");
 				const state: Seen["state"] = l.asking ? "asking" : working ? "working" : l.place ? "queued" : l.mons.length ? "monitoring" : "idle", there = await staysOf(p, working, now);
 				seen.set(p.id, { state, ...(state === "queued" ? { place: Math.max(1, l.place!.place ?? 1) } : {}), helpers: helpersOf(l.rows), commands: l.mons.map((m) => ({ name: m.what, since: m.at ?? now })), ...(there ? { stays: there } : {}) });
@@ -187,13 +183,17 @@ export function createWorkLook(d: WorkLookDeps) {
 		pruneWork(dir, now);
 	}
 	/** Ends the piece unless its session gave a sign since this look began. */
-	function end(p: Piece, how: "done" | "lost", now: number, why: string): void {
-		if (endPiece(dir, p.id, how, now, why, now)) d.log("work-ended", { piece: p.id, how, why });
+	function end(p: Piece, how: "done" | "lost", now: number, why: string, settled?: ReadonlySet<string>): void {
+		if (endPiece(dir, p.id, how, now, why, now, settled)) d.log("work-ended", { piece: p.id, how, why });
 	}
-	/** Whose it is: the team it came by, else what the operate check says of its session, once both witnesses are there. */
+	/**
+	 * Whose it is: the team it came by, else that of the piece that handed it on, else what the operate check says of its session, once both witnesses are there. Of the giver's piece only a team counts: that it was the box's says nothing of a session
+	 * opened for a team.
+	 */
 	function teamOf(p: Piece, world: ReturnType<typeof worldOf>): PieceTeam | undefined {
-		const team = p.parts[0]!.origin.team, at = holder(p);
+		const [team] = teamsOf(p.parts[0]!.origin), at = holder(p), up = p.parts[0]!.origin.parent, giver = up === undefined ? undefined : readPiece(dir, up), theirs = giver && (giver.team ?? (holder(giver).kind === "session" ? ownerOf(world, holder(giver).id, true) : undefined));
 		if (team) return { team };
+		if (theirs && "team" in theirs) return theirs;
 		return at.kind === "session" ? ownerOf(world, at.id, true) : { box: true };
 	}
 	let going: Promise<void> | undefined;

@@ -121,13 +121,13 @@ test("an item in the place of an untitled part of its own brings its team: whose
 	assert.deepEqual(w.piece(a)!.team, { team: TEAM });
 });
 
-test("work handed on is from the sender of what is not settled yet: one is named, several are nobody, and with none left it is the newest", () => {
+test("work handed on is from the sender of what is not settled yet: one is named, several are nobody, and with none left it is the newest; every id and team of it goes along", () => {
 	const [a, b] = [w.main(sid(1)), w.main(sid(2))], other = "e".repeat(32);
 	const add = (device: string, ref: string, team = TEAM) => takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "item", device, team, ref }, item: ref, title: ref }, now: w.now() })!;
 	const settle = (...refs: string[]) => changePiece(w.stateDir, id, (p) => ({ ...p, parts: p.parts.map((x) => (refs.includes(x.item!) ? { ...x, done: w.now() } : x)) }));
 	const id = add(DESK, "p_1").id;
 	add(OTHER, "p_2");
-	assert.deepEqual(senderOf(w.stateDir, a), { kind: "unknown", team: TEAM, parent: id }, "the team stays: it says who may read of the work");
+	assert.deepEqual(senderOf(w.stateDir, a), { kind: "unknown", team: TEAM, sent: [{ device: DESK, ref: "p_1" }, { device: OTHER, ref: "p_2" }], parent: id }, "the team stays: it says who may read of the work");
 	settle("p_1");
 	assert.deepEqual(senderOf(w.stateDir, a), { kind: "item", device: OTHER, team: TEAM, ref: "p_2", parent: id });
 	passWork(w.stateDir, { from: a, to: b, now: w.now(), title: "The other half" });
@@ -136,9 +136,22 @@ test("work handed on is from the sender of what is not settled yet: one is named
 	assert.equal(senderOf(w.stateDir, a)!.device, OTHER);
 	add(DESK, "p_3");
 	add(DESK, "p_4");
-	assert.deepEqual(senderOf(w.stateDir, a), { kind: "item", device: DESK, team: TEAM, parent: id }, "one sender of two items: neither is named");
+	assert.deepEqual(senderOf(w.stateDir, a), { kind: "item", device: DESK, team: TEAM, sent: [{ device: DESK, ref: "p_3" }, { device: DESK, ref: "p_4" }], parent: id }, "one sender of two items: both are named");
 	add(DESK, "p_5", other);
-	assert.deepEqual(senderOf(w.stateDir, a), { kind: "item", device: DESK, team: "several", parent: id }, "and no reader is shown it as one team's");
+	assert.deepEqual(senderOf(w.stateDir, a), { kind: "item", device: DESK, teams: [TEAM, other], sent: ["p_3", "p_4", "p_5"].map((ref) => ({ device: DESK, ref })), parent: id }, "and a reader has to pass for each team");
+	const c = w.main(sid(3));
+	passWork(w.stateDir, { from: a, to: c, now: w.now() });
+	assert.deepEqual(senderOf(w.stateDir, c), { ...w.piece(c)!.parts[0]!.origin, parent: w.piece(c)!.id }, "handed on once more, nothing of it is lost");
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "operate", device: DESK } }, now: w.now() });
+	assert.deepEqual(senderOf(w.stateDir, a)!.sent!.at(-1), { device: DESK }, "work that no id names is known to be in it");
+});
+
+test("what one session hands to another more than once is one part, that names its giver still when the senders are several", () => {
+	const [a, b] = [w.main(sid(1)), w.main(sid(2))], from = w.take(a, { kind: "message", device: DESK, team: TEAM, ref: "m1" }), give = () => { passWork(w.stateDir, { from: a, to: b, now: w.now(), join: true }); return w.piece(b)!.parts.map((p) => p.origin); };
+	assert.deepEqual(give(), [{ kind: "message", device: DESK, team: TEAM, ref: "m1", parent: from.id }]);
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device: OTHER, team: TEAM, ref: "m2" } }, now: w.now() });
+	for (let i = 0; i < 2; i++) assert.deepEqual(give(), [{ kind: "unknown", team: TEAM, sent: [{ device: DESK, ref: "m1" }, { device: OTHER, ref: "m2" }], parent: from.id }]);
+	assert.equal(w.piece(b)!.main, undefined, "a session that is no main stays none");
 });
 
 test("a message to the tower: the ally run has a piece from its device, and so has the main it opens", async () => {
@@ -270,6 +283,34 @@ test("a message from another session here carries that session's sender; one fro
 	assert.deepEqual(g.last(), { kind: "unknown" });
 }));
 
+/** A main with two waits of a teammate, the first of which it has just answered: no look has seen that. */
+function answeredOne(stateDir: string, id: string, now: number) {
+	mkdirSync(join(stateDir, "tower", "wZ"), { recursive: true });
+	writeFileSync(join(stateDir, "tower", "wZ", "linkwaits.json"), JSON.stringify({ v: 1, next: 3, entries: ["done", "taken"].map((state, i) => ({ n: i + 1, dir: "in", kind: "wait", device: DESK, team: TEAM, wait: `m${i + 1}`, since: now, at: now, state })) }));
+	for (const n of [1, 2]) takeWork(stateDir, { owner: { kind: "session", id }, part: { origin: { kind: "message", device: DESK, team: TEAM, ref: `m${n}` }, wait: `tower/wZ#${n}` }, now });
+}
+
+test("what a main has finished a moment ago does not go along with what it hands on, by an open or a message", async () => {
+	const world = new World();
+	try {
+		setRecording(world.stateDir, true, Date.now());
+		world.autoMains();
+		const tower = world.tower("tower-wA", "wA:t7", "wA:p7");
+		await tower.start();
+		const a = world.agent({ id: "sender-1", name: "docs-main", pane: "wA:p1", tab: "wA:t1" });
+		await a.start();
+		await a.promote();
+		answeredOne(world.stateDir, "sender-1", Date.now());
+		await tower.tool("boss_open_main", { request: "Fix the export button", sender: "docs-main", label: "export" });
+		assert.equal(openPieces(world.stateDir).find((p) => p.owners[0]!.id === "opened-wA:p101")!.parts[0]!.origin.ref, "m2");
+	} finally { await world.stopAll(); }
+	await gate(async (g) => {
+		answeredOne(g.world.stateDir, "giver-1", g.now());
+		await g.turn(undefined, { role: "custom", customType: "intercom_message", details: { from: { id: "giver-1" }, message: { content: { text: "please check" } } } });
+		assert.equal(openPieces(g.world.stateDir).find((p) => p.owners[0]!.id === "main-1")!.parts[0]!.origin.ref, "m2");
+	});
+});
+
 const head = (over: Partial<Stamp> & Pick<Stamp, "from" | "kind">, text: string) => stamp({ scope: "session", to: [{ name: "docs-main", id: "main-1", role: "session" }], reply: false, ...over }, text);
 const towerA = { name: "tower", id: "sb-tower-wa", role: "tower" as const, workspace: "Alpha" }, server = { name: "straw boss", id: "sb-server-01234567", role: "session" as const };
 
@@ -300,6 +341,26 @@ test("what a teammate caused is the teammate's: its evidence request through the
 	writeFileSync(join(w.stateDir, "head", "linkwaits.json"), JSON.stringify({ v: 1, next: 4, entries: [{ n: 3, dir: "in", wait, kind: "wait", device: DESK, team: TEAM, label: "desk", short: DESK.slice(0, 6), owner: "", what: "the report", text: "", since: 1, at: 1, state: "told" }] }));
 	assert.deepEqual([of("sb-head", told("L3", DESK.slice(0, 6))).ref, of("sb-head-01234567", told("L3", DESK.slice(0, 6)))], [wait, { kind: "unknown" }], "the head's own ledger, and not that of another server's head");
 });
+
+test("a wait that an ally run escalated joins the main it is told to, with the run's sender; an answer to the main's own question starts a turn of the work it asked for", () => gate(async (g) => {
+	const work = { kind: "message" as const, device: DESK, team: TEAM, ref: "m1", parent: "0123456789abcdef" }, dir = join(g.world.stateDir, "tower", "wA");
+	mkdirSync(dir, { recursive: true });
+	const entry = { dir: "in", device: DESK, team: TEAM, label: "desk", short: DESK.slice(0, 6), owner: "", what: "merge !13", text: "", since: 1, at: 1, state: "told", work };
+	writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 3, entries: [{ n: 1, kind: "wait", ...entry }, { n: 2, kind: "notice", ...entry }] }));
+	const mail = (kind: "link_wait" | "link_wait_state", wait: string) => ({ role: "custom", customType: "intercom_message", details: { from: { id: towerA.id }, message: { content: { text: head({ from: towerA, kind, wait, peer: { label: "desk", short: DESK.slice(0, 6) } }, "look") } } } });
+	const mine = () => readPieces(g.world.stateDir).filter((p) => p.owners[0]!.id === "main-1"), origins = () => mine().at(-1)!.parts.map((p) => p.origin);
+	await g.turn("interactive");
+	await g.settle();
+	await g.turn(undefined, mail("link_wait", "L2"));
+	await g.settle();
+	assert.deepEqual(origins(), [{ kind: "hand" }], "a notice asks for no work");
+	await g.turn(undefined, mail("link_wait", "L1"));
+	await g.settle();
+	assert.deepEqual([origins(), mine().at(-1)!.parts[1]!.title], [[{ kind: "hand" }, work], "merge !13"]);
+	endPiece(g.world.stateDir, mine().at(-1)!.id, "done", g.now());
+	await g.turn(undefined, mail("link_wait_state", "L9"));
+	assert.deepEqual([mine().length, origins()[0]!.kind, origins()[0]!.parent], [2, "unknown", mine()[0]!.id], "of several senders nobody is named, and every id goes along");
+}));
 
 test("a piece that could not be written is taken up at a later tool call of the turn; when only a turn of another cause can, nobody knows whose it is", () => gate(async (g) => {
 	const dir = join(g.world.stateDir, "work"), failing = async (fn: () => Promise<void>) => { chmodSync(dir, 0o500); try { await fn(); } finally { chmodSync(dir, 0o700); } };
@@ -417,7 +478,7 @@ test("recording that fails stops nothing: the claim stands, and the look records
 
 test("a file of another shape or a later version is left alone and shown as nothing", async () => {
 	const a = w.main(sid(1)), p = w.take(a), file = join(w.stateDir, "work", `${p.id}.json`);
-	for (const text of ["{", JSON.stringify({ ...p, v: 2 }), JSON.stringify({ ...p, parts: [] }), JSON.stringify({ ...p, parts: [{ origin: { kind: "boss" }, at: 1 }] })]) {
+	for (const text of ["{", JSON.stringify({ ...p, v: 2 }), JSON.stringify({ ...p, parts: [] }), JSON.stringify({ ...p, parts: [{ origin: { kind: "boss" }, at: 1 }] }), JSON.stringify({ ...p, parts: [{ origin: { kind: "self", sent: [{ ref: "m1" }] }, at: 1 }] }), JSON.stringify({ ...p, parts: [{ origin: { kind: "self", teams: "ab" }, at: 1 }] })]) {
 		writeFileSync(file, `${text}\n`);
 		assert.deepEqual(readPieces(w.stateDir), []);
 	}

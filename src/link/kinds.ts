@@ -98,6 +98,7 @@ function ownerOnly(p: TowerMessage): void {
  */
 export const WAIT_STATES = ["open", "told", "taken", "done", "declined", "cancelled", "expired", "escalated", "carded", "held"] as const;
 export type WaitWireState = (typeof WAIT_STATES)[number];
+/** An open wait is kept so long. */ export const WAIT_KEEP_MS = 7 * 86_400_000;
 /** Terminal on both the board and the receipt queue. */
 export const CLOSING_WAIT_STATES: ReadonlySet<string> = new Set<WaitWireState>(["done", "declined", "cancelled", "expired", "escalated"]);
 /**

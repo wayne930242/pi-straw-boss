@@ -36,7 +36,7 @@ function failed(stateDir: string, what: string, error: unknown): undefined {
 	return undefined;
 }
 /** Runs `fn` where pieces are kept; what it throws is noted, never thrown on. */
-function safely<T>(stateDir: string, what: string, fn: () => T): T | undefined {
+export function safely<T>(stateDir: string, what: string, fn: () => T): T | undefined {
 	if (!recording(stateDir)) return undefined;
 	try { return fn(); } catch (error) { return failed(stateDir, what, error); }
 }
@@ -66,6 +66,8 @@ const write = (stateDir: string, p: Piece) => put(fileOf(stateDir, p.id), `${JSO
 
 /** The open piece a session, run or job works for: at most one, and none it has left. */
 export const pieceFor = (stateDir: string, id: string, among = openPieces(stateDir)): Piece | undefined => among.findLast((p) => !p.left && p.owners.some((o) => o.id === id));
+/** The piece it works for, else the last it had: what a session hands on is often taken only after its own end. */
+export const lastPiece = (stateDir: string, id: string): Piece | undefined => pieceFor(stateDir, id) ?? readPieces(stateDir).findLast((p) => p.owners.some((o) => o.id === id));
 
 export interface Take { owner: Pick<PieceOwner, "kind" | "id">; part: Omit<Part, "at">; now: number; name?: string; cwd?: string; /** Its session is reserved and starts until then. */ opening?: number; /** Only when it has no piece: a hand-on and a turn add no part to an open one. */ fresh?: true; /** When the turn that takes it began. */ began?: number; /** The session is a main or a train. */ main?: boolean }
 /** The work `owner` takes: a new piece, or a part of the one it has open. */
@@ -84,14 +86,14 @@ export const changePiece = (stateDir: string, id: string, change: (p: Piece) => 
 	if (next && JSON.stringify(next) !== JSON.stringify(was)) write(stateDir, next);
 	return next;
 }));
-/** Ends it, unless its session gave a sign after `seen`, the look that judged it. */
-export const endPiece = (stateDir: string, id: string, how: "done" | "lost", now: number, why?: string, seen = Infinity) =>
-	changePiece(stateDir, id, (p) => (p.touched > seen ? undefined : { ...p, end: { at: now, how, ...(why ? { why } : {}) } }));
+/** Ends it, unless its session gave a sign after `seen`, the look that judged it. `settled`: the messages, by their ids, that a run had finished with, whatever became of the others it took. */
+export const endPiece = (stateDir: string, id: string, how: "done" | "lost", now: number, why?: string, seen = Infinity, settled?: ReadonlySet<string>) =>
+	changePiece(stateDir, id, (p) => (p.touched > seen ? undefined : { ...p, ...(settled ? { parts: p.parts.map((x) => (x.origin.ref !== undefined && settled.has(x.origin.ref) ? { ...x, done: now } : x)) } : {}), end: { at: now, how, ...(why ? { why } : {}) } }));
 /** Ends the piece of a run, a job or a session by its id. */
-export function endWorkOf(stateDir: string, owner: string, how: "done" | "lost", now: number, why?: string): void {
+export function endWorkOf(stateDir: string, owner: string, how: "done" | "lost", now: number, why?: string, settled?: ReadonlySet<string>): void {
 	if (!recording(stateDir)) return;
 	const p = pieceFor(stateDir, owner);
-	if (p) endPiece(stateDir, p.id, how, now, why);
+	if (p) endPiece(stateDir, p.id, how, now, why, Infinity, settled);
 }
 /** Work that never began (its main could not be opened) is no piece: only what a reserved session holds, and only while it has not started. */
 export const dropWork = (stateDir: string, owner: string) => void safely(stateDir, "drop", () => locked(stateDir, () => {
@@ -120,24 +122,28 @@ export const leaveWork = (stateDir: string, session: string) => void safely(stat
 	const p = pieceFor(stateDir, session);
 	if (p && !p.main && holder(p).id === session) changePiece(stateDir, p.id, (x) => ({ ...x, left: "done" }));
 });
-/** `to` takes up the work of the closed `from` (an adopt), in a piece of its own with that one's sender. If that one is open still, the server's look joins them by the lineage (`handOnWork`). */
+/**
+ * `to` takes up the work of the closed `from` (an adopt), in a piece of its own with that one's sender. If that one is open still, the server's look joins them by the lineage (`handOnWork`). A session that sb revives after its piece has ended takes its own
+ * work up again so (`to` is `from`); one whose piece is open goes on with it.
+ */
 export function adoptWork(stateDir: string, from: string, to: string, now: number, name?: string): void {
-	const last = safely(stateDir, "adopt", () => readPieces(stateDir).findLast((p) => p.owners.some((o) => o.id === from)));
+	const last = safely(stateDir, "adopt", () => lastPiece(stateDir, from));
 	const title = last && (last.parts.findLast((x) => x.done === undefined) ?? last.parts.at(-1)!).title;
-	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(last ? { or: { ...senderNow(last), parent: last.id } } : {}), ...(title ? { title } : {}) });
+	passWork(stateDir, { from, to, now, ...(name ? { name } : {}), ...(title ? { title } : {}) });
 }
-/** The sender of what a session's open piece does now, for what it hands on. */
-export function senderOf(stateDir: string, id: string): Origin | undefined {
-	const p = recording(stateDir) ? pieceFor(stateDir, id) : undefined;
-	return p && { ...senderNow(p), parent: p.id };
-}
-/** `from` gives work to the main `to`: a piece of its own, or with `join` a part of the one it has open, with the sender of what the giver does now; without one, `or`, else nobody knows. */
+/** The sender of what a session does now, or did last, for what it hands on. */
+export const senderOf = (stateDir: string, id: string): Origin | undefined => { const p = recording(stateDir) ? lastPiece(stateDir, id) : undefined; return p && { ...senderNow(p), parent: p.id }; };
+/**
+ * `from` gives work to the main `to`: a piece of its own, or with `join` a part of the one it has open, with the sender of what the giver does now or did last; without one, `or`, else nobody knows. What joins says something new: neither what
+ * nobody knows the sender of, nor what the giver has only from the taker (a run that answers a main's own question).
+ */
 export function passWork(stateDir: string, o: { from: string; to: string; now: number; title?: string; name?: string; cwd?: string; join?: true; or?: Origin }): void {
-	if (o.from === o.to || !recording(stateDir)) return;
-	const giver = safely(stateDir, "pass on", () => pieceFor(stateDir, o.from)), taker = safely(stateDir, "pass on", () => pieceFor(stateDir, o.to));
-	if (taker && (!o.join || taker.id === giver?.id)) return;
+	if (!recording(stateDir)) return;
+	const giver = safely(stateDir, "pass on", () => lastPiece(stateDir, o.from)), taker = safely(stateDir, "pass on", () => pieceFor(stateDir, o.to));
+	if (taker && (!o.join || taker.id === giver?.id || giver?.parts.every((x) => x.origin.parent === taker.id))) return;
+	if (o.join && !giver && !o.or) return;
 	const origin: Origin = giver ? { ...senderNow(giver), parent: giver.id } : o.or ?? { kind: "unknown" };
-	takeWork(stateDir, { owner: { kind: "session", id: o.to }, part: { origin, ...(o.title ? { title: o.title } : {}) }, now: o.now, main: true, ...(o.name ? { name: o.name } : {}), ...(o.cwd ? { cwd: o.cwd } : {}) });
+	takeWork(stateDir, { owner: { kind: "session", id: o.to }, part: { origin, ...(o.title ? { title: o.title } : {}) }, now: o.now, ...(o.join ? {} : { main: true }), ...(o.name ? { name: o.name } : {}), ...(o.cwd ? { cwd: o.cwd } : {}) });
 }
 
 /** Ended pieces go after 7 days, with notes nobody took. An open piece never loses its file. */
