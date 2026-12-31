@@ -310,7 +310,7 @@ export function createGuiHost(o: GuiHostOptions) {
 		// Wi-Fi access belongs to the primary slot (one port, one CA, one name per computer): a secondary server builds the host too, to refuse its requests in words, and never writes lan.json.
 		const host = createLanHost({ dir, primary: slot.primary, log, ...(o.lan ? { seams: o.lan } : {}), notice: (waiting) => void updateRecord(slot, (r) => (r.pid === pid ? (({ lanNotice: _gone, ...rest }) => ({ ...rest, ...(waiting.length ? { lanNotice: waiting } : {}) }))(r) : undefined)) });
 		running = await startGui({
-			meter: o.meter, toolbox, rules: rulesPage,
+			meter: o.meter, slow: (part, ms) => log.line("gui-tick-slow", { part, ms }), toolbox, rules: rulesPage,
 			read: async (pages): Promise<Net> => {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one

@@ -14,6 +14,7 @@ import { ACTIONS, HERE_ONLY } from "../src/link/request.ts";
 import { canonical } from "../src/history.ts";
 import type { Editor } from "../src/probe.ts";
 import { lineMac } from "../src/runs.ts";
+import { timedParts } from "../src/watch.ts";
 import type { Found, Net, Ref } from "../src/net.ts";
 import { type Dialog, linkRequest } from "../src/owners.ts";
 import { REGISTER } from "../src/bridge.ts";
@@ -401,6 +402,15 @@ test("answer: a page whose conversation never finishes loading holds up no answe
 		await new Promise((r) => setTimeout(r, 200)); // several readings
 		assert.equal(asked, 1, "one load at a time");
 	} finally { page.destroy(); }
+});
+
+test("a part of a net reading that takes over 10 s is named with its time, also when it fails; a quick one is not", async () => {
+	const told: [string, number][] = [];
+	let at = 0;
+	const timed = timedParts((part, ms) => told.push([part, ms]), () => at);
+	assert.equal(await timed("read", async () => ((at += 10_000), "net")), "net");
+	await assert.rejects(timed("page", async () => { at += 10_001; throw new Error("lost"); }), /lost/);
+	assert.deepEqual(told, [["page", 10_001]]);
 });
 
 test("answer: the write guards, then the body, then the dialog it names must still be the one open here", async () => {
