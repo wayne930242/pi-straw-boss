@@ -5,6 +5,8 @@ export type AskKind = "boss" | "dialog" | "wait" | "link";
 export type AskRecordKind = AskKind | "need";
 /** The todo an Ask blocks: the session whose list holds it, its id there, and its uid when the binding knew it (a reader checks it: `clear` lets a new todo take the id). */
 export interface AskItem { session: string; id: number; uid?: string }
+/** A reading of the net this old no longer shows what waits or who is idle now: its rows are for the boss to see, and nobody is called stopped, closed or woken on them. */
+export const ROWS_OLD_MS = 10_000;
 export const ASK_ROWS_EVENT = "straw-boss:ask-rows:v1";
 /** One row of `straw-boss:ask-rows:v1`. */
 export interface AskRowV1 { id: string; subject: string; asker: string; where: string; kind: AskKind; since: number; mine: boolean; item?: AskItem; /** The `W<n>` of a wait card: its subject opens with it and with how he answers it. */ wait?: string }

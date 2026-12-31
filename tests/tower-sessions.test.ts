@@ -267,6 +267,36 @@ for (const surface of ["history", "entry", "image"]) test(`operate rechecks a li
 	} finally { release.resolve(); seam.stop(); }
 });
 
+test("an operate watch that is still loading holds up no net reading, and sends nothing once its scope has narrowed", { timeout: 60_000 }, async () => {
+	const { id, refs, file } = await transcript(), files = heldHub(refs()), key = `run-${id}`;
+	appendFileSync(file, lines([message("late", null, { role: "user", content: [text("box-only")] })]));
+	const failed = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), read = Promise.withResolvers<void>();
+	let pages = 0;
+	files.readers = readers(1, (...args) => {
+		const r = openReader(...args);
+		return { ...r, page: async (...a) => {
+			if (pages++ === 0) { failed.resolve(); throw new Error("not yet"); } // so that a net reading starts the load
+			entered.resolve();
+			await release.promise;
+			try { return await r.page(...a); } finally { read.resolve(); }
+		} };
+	});
+	const out: unknown[] = [], seam = readSeam(files), s = seam.api.open((...args) => out.push(args));
+	try {
+		assert.equal((await s.watch("w1", key, true, { box: true, has: () => true })).status, 200);
+		await failed.promise;
+		while (pages < 2) { await seam.refresh(); await new Promise((r) => setImmediate(r)); }
+		await entered.promise;
+		await seam.refresh(); // a later reading ends too, while the load is held
+		assert.equal(pages, 2, "one load at a time");
+		await s.rescope({ box: false, has: (k) => k === "a-main" });
+		release.resolve();
+		await read.promise;
+		await new Promise((r) => setImmediate(r));
+		assert.doesNotMatch(JSON.stringify(out), /box-only/);
+	} finally { release.resolve(); seam.stop(); }
+});
+
 test("a queued managed watch cannot send a revoked run when the relay drains", async () => {
 	const { refs, ask, token, file } = await transcript(), w = boxWorld(), c = await w.open(alice, A, "box");
 	const files = heldHub(new Map([["tower", { ...refs().get(tower)!, key: "tower" }]])), seam = readSeam(files);

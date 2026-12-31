@@ -25,6 +25,7 @@ import { rehydrator } from "./carrehydrate.ts";
 import { carStore } from "./carstore.ts";
 import { type Slot, serverId, towerId } from "./record.ts";
 import { tellVia } from "./boardpanel.ts";
+import { soon } from "./soon.ts";
 import { endedSlip, trainyardSeam } from "./trainyard.ts";
 import type { CarFact } from "../train/carfacts.ts";
 import { type CarFile, type StateEntry, endOf, receiptId } from "../train/cars.ts";
@@ -43,6 +44,10 @@ export interface Cars { handovers?(): Promise<ReadonlyMap<string, string>>; /** 
 
 /** How long one reading of the yards answers every session's `cars-rows` (each session asks every 15 s). */
 const ROWS_FRESH_MS = 5_000;
+/** How long the rows wait for the moves of the session's todos, and how long one read of the role records says who took over from whom: a question asks that of every holder of a car, and 188 records took 65 to 130 ms a read on an idle Mac. */
+const MOVES_WAIT_MS = 2_000, HEIRS_MS = 1_000;
+/** How long moves that were late wait for the session's next question; one that comes back later than four of them has the moves worked out anew. */
+const LATE_MS = 60_000;
 
 // What git gets from the server's own environment (RR3-F002): an allow-list, so no GIT_* of the server (GIT_DEFAULT_HASH, GIT_DIR, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_CONFIG_*, GIT_EXEC_PATH, GIT_TRACE...), proxy or ssl setting reaches it.
 const KEEP_ENV = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|LANG|LC_[A-Z_]+|SSH_AUTH_SOCK|SSL_CERT_FILE|SSL_CERT_DIR|SystemRoot|SYSTEMROOT|USERPROFILE|APPDATA|LOCALAPPDATA|PATHEXT|COMSPEC)$/;
@@ -93,7 +98,8 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 			}
 			if (request.slip !== undefined) return Promise.resolve({ ok: true, ended: cars.ended?.(request.session, request.slip) ?? null });
 			// A session that moves its own todos asks for the moves with the rows; an older one gets the rows alone, and its notices as before. `takes`: the sender's own slip keys this server reads (sliptodo.ts); 0.186.0 names none and refuses them.
-			if (request.todos === true && cars.todos) return cars.todos.ask(request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
+			// The rows do not wait for late moves: those go out with the session's next question.
+			if (request.todos === true && cars.todos) return movesFor(cars.todos, request.session, request.links).then((due) => ({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(String(request.session)) ?? [], ...due }), reply);
 			return Promise.resolve({ ok: true, takes: SENDER_KEYS, cars: cars.rows?.(request.session) ?? [] });
 		case "cars-moved":
 			if (typeof request.session !== "string" || !cars.todos || !isObject(request.said)) return Promise.resolve({ ok: false, error: "sb: cars-moved needs a session id, the move and what came of it" });
@@ -105,6 +111,27 @@ export function carsReply(cars: Cars | undefined, request: Request): Promise<Rep
 		default:
 			return Promise.resolve({ ok: false, error: `unknown command ${request.cmd}` });
 	}
+}
+
+interface Moves { work: ReturnType<CarTodos["ask"]>; /** When it ended. */ at?: number }
+/** The moves being worked out, or late and not sent yet, by session. */
+const moving = new WeakMap<CarTodos, Map<string, Moves>>();
+/** The moves of a session's todos, or undefined while they take too long. They are worked out once at a time: what one question did not wait for goes to the next, since a slow Mac that began again with each question would never send any. A move made twice writes nothing. */
+async function movesFor(todos: CarTodos, session: string, links: unknown) {
+	const of = moving.get(todos) ?? new Map<string, Moves>();
+	moving.set(todos, of);
+	for (const [id, m] of of) if (m.at !== undefined && Date.now() - m.at > LATE_MS) of.delete(id);
+	let mine = of.get(session);
+	if (mine) todos.heard(session);
+	else {
+		const made: Moves = (mine = { work: todos.ask(session, links) }), ended = () => void (made.at = Date.now());
+		of.set(session, made);
+		made.work.then(ended, ended);
+	}
+	const sent = () => { if (of.get(session) === mine) of.delete(session); };
+	const got = await soon(mine.work, MOVES_WAIT_MS).catch((error: unknown) => { sent(); throw error; });
+	if (got) sent();
+	return got;
 }
 
 async function handoffs(cars: Cars, session: string, sent: unknown[]) {
@@ -209,7 +236,15 @@ export function startCars(o: StartCars): Cars {
 	// A coordinator that cannot be told, whose work a live session took over (a rotation or a handover), has the notice sent there by code (docs/specs/2026-12-02-tower-direct.md §3).
 	const wrapped = (id: string) => endedByWrap(o.slot.stateDir, id), successor = async (id: string, path?: string[]) => successorOf(id, handovers(o.slot.stateDir, await roleFiles(o.slot.stateDir)), "", path);
 	const ends = linkEnds(o.slot.stateDir, () => book.waitCars(), o.now);
-	todos = new CarTodos({ book, now: o.now, successor, departures: () => book.departures(), over: ends, stray: (uid, session, copy) => strayWord(o.slot.stateDir, uid, session, o.now(), copy), log: o.log, kick: () => notices?.kick() });
+	/** `at`: when the read ended. One that runs is shared however long it takes; one that failed is made again. */
+	let heirs: { at?: number; links: Promise<ReadonlyMap<string, string>> } | undefined;
+	const heirsNow = () => {
+		if (heirs && (heirs.at === undefined || o.now() - heirs.at < HEIRS_MS)) return heirs.links;
+		const read: NonNullable<typeof heirs> = { links: roleFiles(o.slot.stateDir).then((files) => handovers(o.slot.stateDir, files)) };
+		read.links.then(() => { read.at = o.now(); }, () => { if (heirs === read) heirs = undefined; });
+		return (heirs = read).links;
+	};
+	todos = new CarTodos({ book, now: o.now, successor: async (id) => successorOf(id, await heirsNow(), ""), departures: () => book.departures(), over: ends, stray: (uid, session, copy) => strayWord(o.slot.stateDir, uid, session, o.now(), copy), log: o.log, kick: () => notices?.kick() });
 	// A sender that wrapped or died left its steps after the landing to nobody: they go to the pool of the integrator's project.
 	const post = async (file: CarFile, entry: StateEntry, steps: Steps) => {
 		const checkout = (await workspaces(o.run)).find((w) => w.workspace_id === entry.by.workspace)?.worktree?.checkout_path;

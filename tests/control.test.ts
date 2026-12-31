@@ -14,6 +14,7 @@ import { ACTIONS, HERE_ONLY } from "../src/link/request.ts";
 import { canonical } from "../src/history.ts";
 import type { Editor } from "../src/probe.ts";
 import { lineMac } from "../src/runs.ts";
+import { timedParts } from "../src/watch.ts";
 import type { Found, Net, Ref } from "../src/net.ts";
 import { type Dialog, linkRequest } from "../src/owners.ts";
 import { REGISTER } from "../src/bridge.ts";
@@ -343,7 +344,7 @@ test("the pad: a second Escape within 1 s to an idle session asks first; confirm
 });
 
 /** A server whose hub answers for sess-1 with `target`; `send` records what reached the bridge and answers with `reply`. */
-async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane> } = {}) {
+async function answering({ reply = { status: 200, body: { outcome: "accepted" } } as { status: number; body: { outcome: string } } | Promise<{ status: number; body: { outcome: string } }>, pane = {} as Partial<Pane>, host = undefined as unknown } = {}) {
 	const calls: [string, Record<string, unknown>][] = [], sent: unknown[] = [], stored = new Map<string, { status: number; body: unknown }>();
 	const state: Pane = { pane_id: "wA:p1", agent: "pi", agent_status: "blocked", agent_session: { value: FILE }, ...pane };
 	const call = async (method: string, params: Record<string, unknown>) => (calls.push([method, params]), method === "pane.get" ? { pane: state } : {});
@@ -362,7 +363,7 @@ async function answering({ reply = { status: 200, body: { outcome: "accepted" } 
 		pull: async (_key: string, step: string) => (step === "begin" ? { pending: true, ticket: "T", key: "alt+up" } : { text: "queued text" }),
 	};
 	const lookup = (key: string): Found | undefined => (key === "sess-1" ? { key, base: "wA", name: "billing", role: "main", file: FILE, pane: "wA:p1", live: true } : undefined);
-	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50 });
+	const gui = await startGui({ read: async () => ({ bases: [] }), net: { lookup, workspace: () => [] }, call, hub: { ...hub, target: () => hub.target } as unknown as Hub, dir: join(scratch, "bundle"), pollMs: 50, ...(host ? { operateHost: host as never } : {}) });
 	running.push(gui);
 	return { gui, calls, sent, hub, answer, state, typed: () => calls.filter(([m]) => m !== "pane.get") };
 }
@@ -385,6 +386,31 @@ test("answer: the bridge gets the checked answer, nothing is typed into Herdr, a
 	assert.equal(sent.length, 1, "a replay never reaches the bridge again");
 	assert.deepEqual(typed(), [], "no key and no text reach Herdr");
 	assert.deepEqual(calls.map(([m]) => m), ["pane.get"], "only the pane check");
+});
+
+test("answer: a page whose conversation never finishes loading holds up no answer, and is not asked again while it loads", { timeout: 60_000 }, async () => {
+	const loading = Promise.withResolvers<void>();
+	let asked = 0, reads = 0, next = Promise.withResolvers<void>();
+	const bridge = { watch: () => ({ refresh: () => (asked++, loading.resolve(), new Promise<void>(() => {})), stop() {} }), claim: () => undefined, mirrorOpen() {}, mirrorClose() {} };
+	const merge = (n: unknown) => (reads++, next.resolve(), (next = Promise.withResolvers()), n); // once a reading
+	const { gui, sent } = await answering({ host: { bridge, merge, page: () => () => {}, onChange: () => () => {}, stop() {} } });
+	const page = get(`${gui.url}events?watch=long`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => res.resume()).on("error", () => {});
+	try {
+		await loading.promise;
+		assert.deepEqual(await send(gui, "sessions/sess-1/answer", body()), { status: 200, body: { outcome: "accepted" } });
+		assert.equal(sent.length, 1);
+		for (const from = reads; reads < from + 3; ) await next.promise;
+		assert.equal(asked, 1, "one load at a time");
+	} finally { page.destroy(); }
+});
+
+test("a part of a net reading that takes over 10 s is named with its time, also when it fails; a quick one is not", async () => {
+	const told: [string, number][] = [];
+	let at = 0;
+	const timed = timedParts((part, ms) => told.push([part, ms]), () => at);
+	assert.equal(await timed("read", async () => ((at += 10_000), "net")), "net");
+	await assert.rejects(timed("page", async () => { at += 10_001; throw new Error("lost"); }), /lost/);
+	assert.deepEqual(told, [["page", 10_001]]);
 });
 
 test("answer: the write guards, then the body, then the dialog it names must still be the one open here", async () => {

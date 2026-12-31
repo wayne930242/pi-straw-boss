@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import type { AskView } from "../asktypes.ts";
-import type { Found, Net } from "../net.ts";
+import { type AskView, ROWS_OLD_MS } from "../asktypes.ts";
+import { type Found, type Net, tookMs } from "../net.ts";
 import { openCalls } from "../ask.ts";
 import { STOP_MS } from "../rest.ts";
 import { UID } from "../items.ts";
@@ -17,15 +17,18 @@ import type { Reply, Request } from "./socket.ts";
 //   ask-answer {id, answerId, digest, replies | cancel, by}                    one answer (`by`: terminal, gui, phone); answers {status, body} as the page's route does
 //   ask-get {id}                                                               the record, which an asker looks at while its dialog is open
 //   ask-close {id, session, why}                                               the asker ends its own question with no answer (esc, abort, auto)
-//   asks-rows {session, idle?}                                                 the rows of `straw-boss:ask-rows:v1`; idle also asks when the session stopped
+//   asks-rows {session, idle?, close?}                                         the rows of `straw-boss:ask-rows:v1`, with the age of the reading they are placed by (`ageMs`); idle also asks when the session stopped, close whether its tab may close
+//
+// `asks-rows` is the one of them that wants a reading of the net, and a busy Mac takes minutes for one: past `WAIT_MS` the rows come from the last reading and the new one goes on for the next question. While no reading ever succeeded it answers
+// `unread`. A reading is as old as its beginning, here and at the session (askrows.ts). Nobody is called stopped and no tab closes on an old one, so an idle question and a close check wait for a young one until the reading asked for ends.
 //
 // A need card (needcard.ts) is in none of them: the rows and the page's views leave it out, and neither `ask-answer` nor the page's route answers it.
 
-/** How old the last reading may be when a session asks for its rows; an older one is read again first. */
-const FRESH_MS = 10_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
+/** `FRESH_MS`: how long after its beginning a reading still shows the net as it is. `WAIT_MS`: how long the rows wait (a session asks every 15 s and gives up after 10). `SURE_MS`: the longest wait for a young reading (an idle question or a close check gives up after 30 s). */
+const FRESH_MS = ROWS_OLD_MS, WAIT_MS = 2_000, SURE_MS = 20_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
-export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
+export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; /** Runs `fn` after `ms` and returns its cancel; a test gives one on a clock it moves. */ timer?(ms: number, fn: () => void): () => void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
 /** The questions of an `ask-open`: one to four, each with up to eight options of one line. */
@@ -57,7 +60,8 @@ function stoppedMains(net: Net, at: number, previous?: ReadonlyMap<string, Stop>
 
 export function startAsks(d: AskOpsDeps) {
 	const store = createAskStore(join(d.slot.dir, "asks"), d.now);
-	let last: { net: Net; at: number; stops: ReturnType<typeof stoppedMains> } | undefined, off: (() => void) | undefined;
+	/** `began`: when the reading was begun, which is what it shows; `at`: when it came. */
+	let last: { net: Net; at: number; began: number; stops: ReturnType<typeof stoppedMains> } | undefined, off: (() => void) | undefined;
 	const seenIn = (net: Net) => asksOfNet(net, { now: d.now(), paneOf: (key) => d.watch()?.lookup(key)?.pane });
 	// A blocking Ask whose asker is on the net but whose tool call ended (the asker's close never reached the store): two readings `GONE_MS` apart that found the call no longer open in the session file end it as
 	// `asker-ended`; a file not read through says nothing (asks-r2-F002).
@@ -74,17 +78,23 @@ export function startAsks(d: AskOpsDeps) {
 			if (d.now() - first >= GONE_MS && store.get(r.id)?.state === "open") (ended.delete(r.id), store.close(r.id, "asker-ended"), d.log("ask-ended", { n: r.n, why: "call-ended" }));
 		})).catch(() => {}).finally(() => void (checking = false));
 	};
+	const timer = d.timer ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
+	const young = () => last !== undefined && d.now() - last.began < FRESH_MS;
+	/** The questions that wait: a young reading lets them all go, whoever began it, and so does the end of the one asked for here, which may have failed; else each goes when its time is over. */
+	const waits = new Set<() => void>(), letGo = () => { for (const go of [...waits]) go(); };
+	const wait = (ms: number) => new Promise<void>((resolve) => { const cancel = timer(ms, () => go()), go = () => { waits.delete(go); cancel(); resolve(); }; waits.add(go); });
 	const synced = (net: Net) => {
-		const at = d.now();
-		last = { net, at, stops: stoppedMains(net, at, last?.stops) };
+		const at = d.now(), began = at - tookMs(net);
+		last = { net, at, began, stops: stoppedMains(net, at, last?.stops) };
 		try {
 			const seen = seenIn(net);
 			let moved: Map<string, string> | undefined; // the role records are read once a reading, and only when a card's asker is not on it
-			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""));
+			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""), began);
 			orphans();
 		} catch (error) {
 			d.log("error", { code: "asks", text: oneLine((error as Error).message) });
 		}
+		if (young()) letGo();
 	};
 	/** The watch is the GUI host's, built before this: every reading it makes, the page's and the watchdog's, keeps the store in step. */
 	const attach = () => (off ??= d.watch()?.onRead(synced));
@@ -92,11 +102,29 @@ export function startAsks(d: AskOpsDeps) {
 	const sweep = setInterval(() => { try { store.sweep(); } catch { /* the next sweep tries again */ } }, SWEEP_MS);
 	sweep.unref?.();
 	store.sweep();
-	const fresh = async () => {
+	/** The reading asked for here that has not come yet, and the wait all rows share: forty sessions ask, and once it was too long for one the next do not wait again. */
+	let reading: Promise<void> | undefined, host: Promise<void> | undefined;
+	const begin = (w: NetWatch) => {
+		const before = last;
+		void w.read().then((net) => { if (last === before) synced(net); }, () => {}).finally(() => { reading = undefined; letGo(); }); // the reading, or a later one, has reached `synced` through the watch
+		return wait(WAIT_MS);
+	};
+	const fresh = async (sure: boolean) => {
 		attach();
-		if (last && d.now() - last.at < FRESH_MS) return last.net;
+		if (young()) return;
 		const w = d.watch();
-		return w ? await w.read().then((net) => (off ? net : (synced(net), net)), () => last?.net) : last?.net; // a reading the watch makes reaches `synced` through it
+		if (!w) return;
+		// The page's host reads every 10 s. Its next reading is on its way while the last one came a moment ago: one more for the rows alone would double the readings of a slow Mac.
+		if (!sure && !reading && last && d.now() - last.at < FRESH_MS) return (host ??= wait(WAIT_MS).finally(() => void (host = undefined)));
+		const rows = (reading ??= begin(w));
+		// Others' light readings stand in the same queue and never come here, so only the end of the one asked for tells whether it is young.
+		return sure ? wait(SURE_MS) : rows;
+	};
+	/** The open Asks now, listed once for the questions one reading or one timer lets go together: each wait card is a file read, and forty sessions of them in a row held up the socket. */
+	let listed: AskRecord[] | undefined;
+	const openNow = () => {
+		if (!listed) (listed = store.list({ open: true }).filter((r) => ((card) => !card || (d.cardOpen?.(card) ?? true))(cardOf(r))), queueMicrotask(() => void (listed = undefined)));
+		return listed;
 	};
 	/** An answer by one of the doors of a question that blocks; a need card has its own. */
 	const judge = (id: string, a: Parameters<typeof store.answer>[1]): Judged => ((r) => (r?.kind === "need" ? { status: 403, body: { outcome: "refused", code: "owner", reason: `Q${r.n} is a need card: the boss answers it in the list of the round.` } } : store.answer(id, a)))(store.get(id));
@@ -105,8 +133,8 @@ export function startAsks(d: AskOpsDeps) {
 	return {
 		store,
 		answer,
-		/** Who the last reading of the net shows, and when it was made; undefined before the first. */
-		seen: () => last && { at: last.at, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
+		/** Who the last reading of the net shows, and when it began; undefined before the first. */
+		seen: () => last && { at: last.began, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
 		/** The open Asks as the page draws them, from the reading just made. */
 		view: (net: Net): AskView[] => ((views) => (countOn(net, views), views))(viewsOf(store.list({ open: true }), net)),
 		stop: () => (clearInterval(sweep), off?.()),
@@ -140,11 +168,12 @@ export function startAsks(d: AskOpsDeps) {
 				case "asks-rows": {
 					const session = str(r.session, 128);
 					if (!session) return Promise.resolve({ ok: false, error: "asks-rows needs a session" });
-					return fresh().then((net) => {
-						const rows = rowsFor(store.list({ open: true }).filter((r) => ((card) => !card || (d.cardOpen?.(card) ?? true))(cardOf(r))), net, session);
-						// A failed read can give back old rows, never permission to wake. A direct Ask can post between readings.
-						const stop = r.idle === true && last && last.net === net && d.now() - last.at < FRESH_MS && !rows.some(row => row.mine) && last.stops.get(session);
-						return { ok: true, rows, ...(stop && stop.current && { stopped: stop.end }) };
+					return fresh(r.idle === true || r.close === true).then((): Reply => {
+						if (!last) return { ok: false, unread: true, error: "the sb server has not read the net yet, so it cannot say what waits; ask again in a moment" };
+						const rows = rowsFor(openNow(), last.net, session), ageMs = Math.max(0, d.now() - last.began);
+						// A failed or slow read can give back old rows, never permission to wake. A direct Ask can post between readings.
+						const stop = r.idle === true && ageMs < FRESH_MS && !rows.some(row => row.mine) && last.stops.get(session);
+						return { ok: true, rows, ageMs, ...(stop && stop.current && { stopped: stop.end }) };
 					});
 				}
 				default:

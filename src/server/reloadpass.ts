@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { writeJson } from "../capacity.ts";
 import { newer } from "../semver.ts";
 import { idle, reloadGate, starterGate, targetGate, type WaitReason } from "./reloadgate.ts";
+import { soon } from "./soon.ts";
 
 // The reload pass (docs/specs/2026-12-09-command-center.md §5): after an install the running pi sessions keep the old code until each one reloads; the pass reloads them, one look at a time, in the
 // sb server. It lives in `<state dir>/reload/<pass id>.json`, so the CLI that asked may exit and the pass goes on, and a restarted server takes up a pass that has not ended.
@@ -12,6 +13,8 @@ import { idle, reloadGate, starterGate, targetGate, type WaitReason } from "./re
 
 /** How often the pass looks while it runs. */
 export const LOOK_MS = 5_000;
+/** How long a start waits for the reading that names its targets. Whoever asks gives up after 30 s (`/boss reload`) or 60 s (the CLI) and takes it for not started: a pass that began after that would reload sessions behind his back. */
+export const START_MS = 20_000;
 /** The deadline when none is asked for. */
 export const DEADLINE_MS = 30 * 60_000;
 /** Looks after a typed `/reload` with no reload seen before it is `failed: no reload seen`. */
@@ -166,7 +169,9 @@ export function createReloadPasses(d: PassDeps) {
 	}
 
 	async function start(ask: StartAsk): Promise<{ pass: Pass; added: number; joined: boolean }> {
-		const seen = await d.look(), now = d.now(), no = (d.may ?? starterGate)(ask.starter, seen);
+		const seen = await soon(d.look(), START_MS);
+		if (!seen) throw new Error(d.zh?.() ? `sb server 在 ${START_MS / 1000} 秒內讀不完有哪些工作階段，所以沒有開始重載；請稍後再試` : `The sb server could not read which sessions run within ${START_MS / 1000} s, so no reload was started; try again in a moment`);
+		const now = d.now(), no = (d.may ?? starterGate)(ask.starter, seen);
 		if (no) throw new Error(no);
 		if (active) {
 			const settings = ask.settingsSessions;

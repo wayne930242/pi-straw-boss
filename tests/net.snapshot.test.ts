@@ -185,7 +185,9 @@ test("overlapping reads publish in order even when the second session list is re
 	const source = netSource({ run: herdr, sessions: () => lists.shift()!, sessionDir: "/s" });
 	const published: string[] = [];
 	const read = () => source.read().then((n) => published.push(n.bases[0]!.tabs[0]!.units[0]!.key));
-	const older = read(), newer = read();
+	const older = read();
+	await new Promise<void>((done) => setImmediate(done)); // it has begun: two asked for before that share one
+	const newer = read();
 	const at = { ws: "wA", tab: "wA:t1", pane: "wA:p1" };
 	second.resolve([session("new", "new", at)]);
 	await new Promise<void>((done) => setImmediate(done));

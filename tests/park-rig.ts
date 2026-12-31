@@ -10,19 +10,20 @@ import { attachLedger } from './ledger-fake.ts';
 
 export const id = 'faceb00c-0000-4000-8000-000000000000', hour = 3600000;
 /** A coordinator with one waiting todo, idle in a tab of its own, with the server's own answer on its links. `world.stateDir` is its state folder. */
-export async function parkRig(world: World, wait = 'timer', hours = 4, card = false, legacy = false, unreadable = false) {
+export async function parkRig(world: World, wait = 'timer', hours = 4, card = false, legacy = false, unreadable: boolean | 'old' = false) {
 	const dir = world.stateDir, root = mkdtempSync(join(tmpdir(), 'sb-park-')), cwd = join(root, 'checkout'), now = Date.now(), clock = { now };
 	mkdirSync(cwd); mkdirSync(join(root, 'sessions'));
 	world.herdr.workspaces[0]!.worktree = { checkout_path: cwd };
 	const file = join(root, 'sessions', `time_${id}.jsonl`), role = recordPath(dir, file), looks: (() => Promise<void>)[] = [];
 	writeFileSync(file, JSON.stringify({ type: 'session', version: 3, id, cwd }) + '\n');
 	await world.tower('tower-wA', 'wA:t9', 'wA:p9').start();
-	const links: { beforeReply?(): void } = {};
+	const links: { beforeReply?(): void; /** Holds the answer to an `asks-rows`. */ rows?(request: Record<string, unknown>): Promise<void> } = {};
 	const a = world.agent({ id, name: 'Release watch', pane: 'wA:p1', tab: 'wA:t1', ui: true, env: { PI_CODING_AGENT_DIR: root }, deps: {
 		now: () => clock.now, idleLook: f => (looks.push(f), () => {}),
 		ask: async (r: Record<string, unknown>) => {
 			if (r.cmd === 'park-links') links.beforeReply?.();
-			return r.cmd === 'asks-rows' && unreadable ? { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] };
+			if (r.cmd === 'asks-rows') await links.rows?.(r);
+			return r.cmd === 'asks-rows' && unreadable ? unreadable === 'old' ? { ok: true, rows: [], ageMs: 60_000 } : { ok: false } : r.cmd === 'park-links' ? legacy ? { ok: true } : claimsReply({ slot: slotOf(dir, { HOME: root, PI_CODING_AGENT_DIR: root }), cars: () => [{ car: { head: 'aabbccd' }, states: [] }, { car: { head: 'abcd123' }, states: [] }, { project: 'demo', car: { head: 'eeeeeee' }, states: [{ state: 'received', train: '2026-12-26-a', by: { role: 'main' } }] }] as never }, r as never)! : r.cmd === 'watch-list' ? { ok: true, watches: [] } : { ok: true, towers: card ? [{ workspace: 'wA', label: 'Alpha', waits: [{ id: 'W7', text: 'question', at: new Date().toISOString(), state: 'open', card: { type: 'action', lang: 'en', happened: 'Build', do: 'Select', from: { id, name: 'Release watch', role: 'main' } } }] }] : [], rows: [] };
 		},
 	} });
 	a.cwd = cwd; a.file = file;

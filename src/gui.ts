@@ -32,7 +32,7 @@ import type { LanHandler } from "./lan/listener.ts";
 import { APP, type Access, appCookieFor, cookieFor, createAccess, type Net as Network } from "./remote.ts";
 import type { ServerView } from "./server/guiprefs.ts";
 import { packageRoot, VERSION as PACKAGE_VERSION } from "./server/version.ts";
-import { api, type Hub as Files, image, watchSession, type Watch, watchWorkspace } from "./watch.ts";
+import { api, type Hub as Files, image, refreshPages, timedParts, watchSession, type Watch, watchWorkspace } from "./watch.ts";
 
 // The browser view's server: serves the built page and one live stream of the net, read-only, on 127.0.0.1 only.
 // Two loopback listeners share one handler. The local one is for this computer's browser; the remote one is the only target `tailscale serve`
@@ -72,11 +72,11 @@ export interface LanOptions { panel: LanPanel; overlay: Overlay; file?: string; 
 /** `net` is the registry behind the net reading (the allow list of session keys); without it no session can be watched. `call` reaches Herdr for input. */
 /** `hub` carries answers to the dialogs bridges relay (dialogs.ts); it runs exactly as long as the server. */
 /** `onRemote` and `onRemoteOff` turn remote access on and off from the page, in the session that runs the server. `onStop` takes another session's stop request (requestStop), so the owner also takes its remote entry down; without it the server stops itself. */
-export interface GuiOptions { /** His rules and preferences (server/rulespage.ts). */ rules?: { read(): Promise<Reply>; write: NonNullable<ControlDeps["rules"]> }; toolbox?: ControlDeps["toolbox"]; meter?: JobMeter; stateDir?: string; /** `pages`: whether any page listens, this computer's or a paired device's (an operate session is none). */ read(pages: boolean): Promise<Net>; /** Auto mode (server/autoops.ts). */ auto?: ControlDeps["auto"]; /** The Asks' answer route (server/askops.ts). */ asks?: ControlDeps["asks"]; /** The work board's acts (server/boardpanel.ts): the pool's Drop. */ board?: ControlDeps["board"]; /** The boss's acts on the resource lines (server/linepanel.ts). */ line?: ControlDeps["line"]; /** The record of answered blocks (answered.ts); without one it is kept in memory only. */ answered?: Answered; net?: { lookup(key: string): Found | undefined; workspace(id: string): Ref[]; dismiss?(key: string): boolean; dismissAll?(): number; plain?(id: string): PlainRef | undefined }; call?: HerdrCall; hub?: Hub; dir?: string; paired?: string; port?: number; remotePort?: number; pollMs?: number; idleMs?: number; pingMs?: number; onStop?(asked: Asked): void; /** A takeover is refused with 409 (the sb server is never taken over by a session of an older build, which then leaves its GUI alone). */ refuseTake?: boolean; onRemote?(): Promise<void>; onRemoteOff?(): Promise<void>; onSaveFailed?(reason: string): void; spawn?: ControlDeps["spawn"]; close?: ControlDeps["close"]; trust?: { answer: NonNullable<ControlDeps["trust"]>; watch(poke: () => void): () => void }; link?: ControlDeps["link"]; server?: ControlDeps["server"]; tower?: ControlDeps["tower"]; /** How long a preferred port that is still held (by the server this one replaces) is retried before another is taken. */ bindWaitMs?: number; /** The token and CSRF secret of the last listener with the two ports they belong to (server/guisecrets.ts): kept only when both ports are bound again; otherwise they are drawn anew. */ keep?: { token: string; csrf: string; port: number; remotePort: number }; /** The server runs with the desk switch (STRAW_BOSS_DESK=1): the page carries `<meta name="sb-desk">` and hides GUI remote access (gui/desk.ts). */ desk?: boolean; /** Wi-Fi access (the primary slot's server only). */ lan?: LanOptions; /** The server's default view the page starts with (guiprefs.ts); `auto` when none was set. */ view?: ServerView; /** The folder of Zen's music (music.ts): its audio files are listed and streamed at /api/music; none: no tracks. */ music?: string; /** The controller's end of operate (server/operatehost.ts): an unattended box's sessions show as bases of this net, and the page's requests for their units go to it. The GUI owns it from here: it is stopped with the server. */ operateHost?: OperateHost }
+export interface GuiOptions { /** His rules and preferences (server/rulespage.ts). */ rules?: { read(): Promise<Reply>; write: NonNullable<ControlDeps["rules"]> }; toolbox?: ControlDeps["toolbox"]; meter?: JobMeter; /** Hears of a part of a net reading that took over 10 s (watch.ts `timedParts`). */ slow?(part: string, ms: number): void; stateDir?: string; /** `pages`: whether any page listens, this computer's or a paired device's (an operate session is none). */ read(pages: boolean): Promise<Net>; /** Auto mode (server/autoops.ts). */ auto?: ControlDeps["auto"]; /** The Asks' answer route (server/askops.ts). */ asks?: ControlDeps["asks"]; /** The work board's acts (server/boardpanel.ts): the pool's Drop. */ board?: ControlDeps["board"]; /** The boss's acts on the resource lines (server/linepanel.ts). */ line?: ControlDeps["line"]; /** The record of answered blocks (answered.ts); without one it is kept in memory only. */ answered?: Answered; net?: { lookup(key: string): Found | undefined; workspace(id: string): Ref[]; dismiss?(key: string): boolean; dismissAll?(): number; plain?(id: string): PlainRef | undefined }; call?: HerdrCall; hub?: Hub; dir?: string; paired?: string; port?: number; remotePort?: number; pollMs?: number; idleMs?: number; pingMs?: number; onStop?(asked: Asked): void; /** A takeover is refused with 409 (the sb server is never taken over by a session of an older build, which then leaves its GUI alone). */ refuseTake?: boolean; onRemote?(): Promise<void>; onRemoteOff?(): Promise<void>; onSaveFailed?(reason: string): void; spawn?: ControlDeps["spawn"]; close?: ControlDeps["close"]; trust?: { answer: NonNullable<ControlDeps["trust"]>; watch(poke: () => void): () => void }; link?: ControlDeps["link"]; server?: ControlDeps["server"]; tower?: ControlDeps["tower"]; /** How long a preferred port that is still held (by the server this one replaces) is retried before another is taken. */ bindWaitMs?: number; /** The token and CSRF secret of the last listener with the two ports they belong to (server/guisecrets.ts): kept only when both ports are bound again; otherwise they are drawn anew. */ keep?: { token: string; csrf: string; port: number; remotePort: number }; /** The server runs with the desk switch (STRAW_BOSS_DESK=1): the page carries `<meta name="sb-desk">` and hides GUI remote access (gui/desk.ts). */ desk?: boolean; /** Wi-Fi access (the primary slot's server only). */ lan?: LanOptions; /** The server's default view the page starts with (guiprefs.ts); `auto` when none was set. */ view?: ServerView; /** The folder of Zen's music (music.ts): its audio files are listed and streamed at /api/music; none: no tracks. */ music?: string; /** The controller's end of operate (server/operatehost.ts): an unattended box's sessions show as bases of this net, and the page's requests for their units go to it. The GUI owns it from here: it is stopped with the server. */ operateHost?: OperateHost }
 export interface Asked { by: string; take: boolean }
 
 /** Starts the server. A preferred `port` and `remotePort` are reused when free. The token and the CSRF secret are drawn anew unless `keep` names them and both of its ports are bound again (D27): a listener that had to move to another port is a new one, and a page an open tab already has, or whatever else holds the old secrets, opens nothing here. */
-export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, board, line, read, net, call, hub, answered = createAnswered({ load: () => undefined, save: () => {} }), dir = BUNDLE, paired, port = 0, remotePort = 0, pollMs = 2000, idleMs = 10_000, pingMs = 15_000, onStop, refuseTake, onRemote, onRemoteOff, onSaveFailed, spawn, close, trust, link, server: panel, tower, bindWaitMs = 0, keep, desk = false, lan, view: firstView = "auto", music, operateHost: host }: GuiOptions): Promise<Gui> {
+export async function startGui({ meter, slow, rules, stateDir, toolbox, auto, asks, board, line, read, net, call, hub, answered = createAnswered({ load: () => undefined, save: () => {} }), dir = BUNDLE, paired, port = 0, remotePort = 0, pollMs = 2000, idleMs = 10_000, pingMs = 15_000, onStop, refuseTake, onRemote, onRemoteOff, onSaveFailed, spawn, close, trust, link, server: panel, tower, bindWaitMs = 0, keep, desk = false, lan, view: firstView = "auto", music, operateHost: host }: GuiOptions): Promise<Gui> {
 	try {
 		if (!statSync(join(dir, "index.html")).isFile()) throw new Error();
 	} catch {
@@ -175,14 +175,16 @@ export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, bo
 		clients.forEach((_, c) => remotes.has(c) || (runSeen.get(c) ?? "[]") === json || (runSeen.set(c, json), send(c, json, "run-dialogs")));
 	};
 	// One reading at a time; a caller that arrives meanwhile waits for the one in flight.
+	const timed = timedParts(slow);
 	const refresh = metered(meter, "gui-tick", async () => {
 		try {
-			const net = (local = await read(clients.size > 0));
+			const net = (local = await timed("read", () => read(clients.size > 0)));
 			const moved = readings.publish(host ? host.merge(net) : net, problem !== undefined);
 			problem = undefined;
 			if (moved) operate.notify();
 			runDialogs();
-			await Promise.all([...clients.values()].map((w) => w?.refresh().catch(() => {})).concat(operate.refresh()));
+			refreshPages(clients.values(), timed);
+			await timed("operate", () => operate.refresh());
 		} catch (error) {
 			// The stream stays up and says why the net is unreadable, once per distinct reason.
 			const message = (error as Error).message;
@@ -211,7 +213,7 @@ export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, bo
 		if (!pages && stopPages) { stopPages(); stopPages = undefined; }
 	};
 	const operate = createOperate({
-		control, files, mirrors, call, active: pulse,
+		control, files, mirrors, call, active: pulse, timed,
 		net: async (fresh) => {
 			if (fresh || readings.paired === undefined) await tick();
 			if (readings.paired === undefined) throw new Error(problem ?? "The net cannot be read yet.");
@@ -234,7 +236,8 @@ export async function startGui({ meter, rules, stateDir, toolbox, auto, asks, bo
 		pulse();
 		// The registry is filled by reading the net, so a watched page starts once a reading exists, and an attach finds its session then.
 		const first = readings.paired === undefined;
-		void (clients.size === 1 || first ? tick() : watch?.refresh())?.catch(() => {}).finally(() => first && hello());
+		if (clients.size === 1 || first) void tick().catch(() => {}).finally(() => first && hello());
+		else refreshPages([watch], timed);
 		req.on("close", () => {
 			clients.delete(res);
 			detach();

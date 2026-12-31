@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { createReturnWatch, type ReturnWatch } from "./carwait.ts";
 import { bodyOf, fieldsOf } from "./headerfields.ts";
+import type { Patience } from "./server/hellopatience.ts";
 import type { Reply } from "./server/socket.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
 import { birthsFor, startOf } from "./startof.ts";
@@ -343,9 +344,9 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 const CHECK_MS = 15_000;
 
 /** The client of this session and the early registration: the secret is asked for as soon as the session has an id and a pane, before a shell of the model can ask, and again after a server restart (a check every 15 s finds that the server forgot it). Inert without a server link. */
-export function carLink(kit: Kit, delays: readonly number[] = [500, 1000, 2000, 5000, 10_000, 30_000]) {
+export function carLink(kit: Kit, delays: readonly number[] = [500, 1000, 2000, 5000, 10_000, 30_000], patience: Patience = {}) {
 	const { cfg, pi } = kit;
-	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined;
+	const call: ServerCall = cfg.server ? callServer(cfg.env, kit.guiDir, patience) : async () => undefined; // a server that says hello late is asked again: without its answer `train_car` and the guard fail a train's step
 	const client = createCarClient({ call, session: () => kit.me() || undefined, pane: () => kit.s.at?.paneId });
 	let timer: ReturnType<typeof setTimeout> | undefined, stopped = false;
 	return {
