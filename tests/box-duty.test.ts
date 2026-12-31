@@ -270,6 +270,18 @@ test('an answer told to a duty main that left goes on after two looks: to a stan
 		assert.deepEqual([r.cards().length, notices.length, r.entries()[0]!.state, r.posts.at(-1)!.to], standing ? [0, 0, 'told', ['alpha']] : [0, 1, 'done', ['beta']]);
 	}
 });
+test('one look that misses the duty main, or shows nobody, sends an answer nowhere: the duty main has it at the next', async t => {
+	const none = { sessions: [] as never, ps: [] as never };
+	for (const look of ['blank', 'partial'] as const) for (const told of [false, true]) {
+		let odd = !told; const notices: string[] = [];
+		const all = ['alpha','beta'].map(id => ({ id, name: id, herdrLocation: { paneId: id } })), ps = ['alpha','beta'].map(id => ({ pane_id: id, workspace_id: id === 'alpha' ? 'w1' : 'w2', tokens: { sb_role: 'main', sb_duty: id === 'beta' ? 'standing' : 'coordinator' } }));
+		const r = rig(t, false, { notify: (_ws, text) => (notices.push(text), true), net: async () => !odd ? { sessions: all as never, ps: ps as never } : look === 'blank' ? none : { sessions: all.slice(0, 1) as never, ps: ps.slice(0, 1) as never } });
+		r.seat(); await answer(r);
+		if (told) { odd = true; await r.router.tick(); if (look === 'blank') await r.router.tick(); }
+		odd = false; await r.router.tick();
+		assert.deepEqual([look, told, notices.length, r.entries()[0]!.state, r.entries()[0]!.toldTo?.[0]?.id], [look, told, 0, 'told', 'beta']);
+	}
+});
 test('an empty seat: a question from a box still makes the one card, and an answer beside it is not counted', async t => {
 	const r = rig(t, false, { notify: () => false }); await r.take(); await answer(r);
 	r.step(3*hour); await r.router.tick();

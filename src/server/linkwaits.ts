@@ -303,7 +303,7 @@ export function createLinkWaits(d: WaitsDeps) {
 	};
 	const cardBody = (w: LinkWait): Omit<Card, "from"> => {
 		const t = words(), label = restrictLabel(w.label), head = t.happened(label, cut(w.what, 120), w.kind), told = t.told(w.missed ?? []);
-		const room = CARD.happened * 2 - Array.from(head + t.quoted("") + told).length, excerpt = excerptOf(unsaid(w.text, cut(w.what, 120)));
+		const room = CARD.happened * 2 - Array.from(head + t.quoted("") + told).length, excerpt = excerptOf(unsaid(w.text, cut(w.what, 120), w.what));
 		const happened = cut(excerpt && room >= 24 ? head + t.quoted(cut(excerpt, room)) + told : head + told, CARD.happened * 2);
 		return { type: "action", lang: d.locale(), happened, do: cut(t.do(w.kind), CARD.do * 2), after: cut(t.after(label), CARD.after * 2) };
 	};
@@ -440,12 +440,12 @@ export function createLinkWaits(d: WaitsDeps) {
 		const defer = () => { if (!w.unresolved) mark(ws, n, { unresolved: true }); };
 		if (strict && !addressed && !raiser) return defer();
 		let asker = raiser, here = mains;
-		if (w.kind === "reply" && original && !asker) {
-			const again = await d.net().catch(() => undefined);
-			if (!again?.sessions.length || !again.ps.length) return; // a look that shows nobody says nothing about the asker
+		if (w.kind === "reply" && !asker) {
+			const again = net ?? await d.net().catch(() => undefined);
+			if (!again?.sessions.length || !again.ps.length) return; // a look that shows nobody says nothing about the asker, the duty main or a standing one
 			here = waitMains(ws, again, d.deviceId());
-			asker = targets?.resolve(ws, w, original, here);
-			if (!asker && missed(ws, w)) return;
+			asker = original ? targets?.resolve(ws, w, original, here) : undefined;
+			if (!asker && (original || box) && missed(ws, w)) return;
 		}
 		const one = asker || addressed?.main || (w.kind === "reply" || key ? undefined : ownerOf(w.owner, here)), to = one ? [one] : here.filter((m) => m.standing);
 		if (w.owner && (w.kind === 'notice' || w.kind === 'question') && d.unattended?.()) {
@@ -714,6 +714,7 @@ export function createLinkWaits(d: WaitsDeps) {
 						if (w.kind === 'notice' && now - w.since >= CLOSED_KEEP_MS) { close(ws,w,'expired','a notice lapses after a day'); continue; }
 						if (!net || dutyReserved(d)) continue;
 						if (dutyOf(d, net)) { boxes.push({ws,w}); continue; }
+						if (w.kind === 'reply' && !(net.sessions.length && net.ps.length)) continue;
 						if (w.dutyId) {
 							const gone = (w.gone ?? 0) + 1;
 							if (gone < GONE_SWEEPS) { mark(ws,n,{gone}); continue; }
