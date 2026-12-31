@@ -30,6 +30,8 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/; // tab,
 export const docCsp = (origin: string) => `sandbox allow-forms allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src ${origin} data:; style-src ${origin} 'unsafe-inline'; font-src ${origin} data:; form-action ${origin}; base-uri 'none'; frame-ancestors ${origin}`;
 /** The owner's frame hook, a script this server's policy does not run. */
 const HOOK = /<script\b[^>]*\bsrc="[^"]*\/assets\/frame\.js"[^>]*><\/script>/gi;
+/** The owner is there and did not answer within `PULL_MS`: the document is still open, so it can be asked for again. */
+const SLOW = Symbol("slow");
 /** The hash a page sends back with an answer: the first 16 hex digits of the text's SHA-256. */
 const revOf = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -57,8 +59,8 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 	// `lan` marks what a Wi-Fi load handed out; `device` is the allowed device (the hash of its cookie) whose load it was, when the caller named it (an entry without one goes with any revocation).
 	type Held = { cap: string; until: number; lan?: true; device?: string };
 	const nonces = new Map<string, Held>(), tickets = new Map<string, Held>(), answers = new Map<string, { until: number; reply: Promise<{ status: number; body: unknown }> }>();
-	/** What the owner's page server answers for a capability or assets URL of a v2 document: a 200 within `max` bytes, with no redirect followed, or nothing. */
-	const pull = async (url: string | undefined, max: number): Promise<Buffer | undefined> => {
+	/** What the owner's page server answers for a capability or assets URL of a v2 document: a 200 within `max` bytes, with no redirect followed, or nothing; `SLOW` when it did not answer in time. */
+	const pull = async (url: string | undefined, max: number): Promise<Buffer | typeof SLOW | undefined> => {
 		if (!url) return;
 		try {
 			const r = await reach(url, { redirect: "error", signal: AbortSignal.timeout(PULL_MS) });
@@ -67,13 +69,13 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 			let size = 0;
 			for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) if ((size += chunk.length) > max) return; else parts.push(Buffer.from(chunk)); // a return closes the stream
 			return Buffer.concat(parts);
-		} catch {
-			return; // not there, not 200, a redirect, or too slow
+		} catch (error) {
+			return (error as Error)?.name === "TimeoutError" ? SLOW : undefined; // else not there, or a redirect
 		}
 	};
 	/** The document's page (HTML) or text, whichever its owner is: a v1 document's file, a v2 document's capability. */
-	const body = async (doc: Doc): Promise<string | undefined> => {
-		if (doc.v === 2) return (await pull(doc.capability, MAX_DOC))?.toString("utf8");
+	const body = async (doc: Doc): Promise<string | typeof SLOW | undefined> => {
+		if (doc.v === 2) return ((got) => (got === SLOW ? SLOW : got?.toString("utf8")))(await pull(doc.capability, MAX_DOC));
 		const real = file(doc.path!, MAX_DOC);
 		return real ? readFileSync(real, "utf8") : undefined;
 	};
@@ -119,6 +121,7 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 			if (rest.length === 1 && rest[0] === "") {
 				// The document itself: a navigation of the page's frame or tab (Sec-Fetch-*, when the browser sends them), never another site's.
 				const real = doc.kind === "html" ? await body(doc) : undefined;
+				if (real === SLOW) return void page(503, "Not loaded yet", "This computer is busy and did not hand over the document in time. It is still open: use Reload.");
 				if (real === undefined || (dest && dest !== "iframe" && dest !== "document")) return void page(404, "Not found", "This document cannot be shown here.");
 				// From the document's own frame (WebKit's Back after an answer, a link to itself), never with a fresh nonce: a form is never sent twice.
 				if (site && site !== "same-origin" && site !== "none") return void page(409, "Reload the document", "Use Reload on its tile, or open it again, to see it and send its form again.");
@@ -158,7 +161,7 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 			if (doc.v === 2) {
 				// The owner's server decides what is under its assets (its allow list); this server asks for a plain relative path only, and sends it with the type of its extension.
 				const bytes = allowed && doc.assets && rel.split("/").every((part) => part && part !== "." && part !== ".." && !part.includes("\\")) ? await pull(doc.assets + rel.split("/").map(encodeURIComponent).join("/"), MAX_FILE) : undefined;
-				if (!bytes) return void page(404, "Not found", "No such file beside the document.");
+				if (!bytes || bytes === SLOW) return void page(404, "Not found", "No such file beside the document.");
 				return void res.writeHead(200, heads).end(bytes);
 			}
 			const real = allowed ? file(resolve(dirname(doc.path!), rel), MAX_FILE, dirname(doc.path!)) : undefined;
@@ -183,6 +186,7 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 			const unspent = (status: number, error: string, reason: string) => (answers.delete(k), no(status, error, reason)); // refused before anything was recorded or sent: the id is not spent, so the page may answer again with a fresh text
 			const reply = (async () => {
 				const text = await body(doc);
+				if (text === SLOW) return unspent(503, "slow", "The computer was too busy to check the document, so nothing was sent. Try again.");
 				if (text === undefined) return unspent(404, "closed", "The document could not be read from its owner: it is no longer open in its session.");
 				if (revOf(text) !== rev) return unspent(409, "stale", "The document changed since this page drew it. Reload it to see the text, then answer.");
 				if (block >= blockCount(text)) return unspent(409, "no_block", "The document has no such block. Reload it to see the text, then answer.");
@@ -209,6 +213,8 @@ export function createDocs(hub: Pick<Hub, "doc" | "form">, name: (key: string) =
 		async text(cap: string, lan?: { cookie: boolean }): Promise<{ status: number; body: unknown }> {
 			if (lan && !lan.cookie) return { status: 401, body: { error: "not_paired", reason: "A document opens only from a paired device on this network." } };
 			const found = CAP.test(cap) ? hub.doc(cap) : undefined, text = found && found.doc.kind !== "html" ? await body(found.doc) : undefined;
+			if (text === SLOW) return { status: 503, body: { error: "slow", reason: "The computer is busy and did not hand over the document in time. It is still open: load it again." } };
+			if (found?.doc.v === 2 && !found.doc.capability) return { status: 404, body: { error: "no_page", reason: "The page of this document is closed on the computer, so there is nothing to read. Ask the agent to show it again." } };
 			if (!found || text === undefined) return { status: 404, body: { error: "not_found", reason: "This document is not open in the net any more." } };
 			const rev = revOf(text), name = found.doc.path ?? found.doc.display, mine = answered.list("doc", found.key).filter(([key]) => (JSON.parse(key) as unknown[])[2] === name && (JSON.parse(key) as unknown[])[3] === rev);
 			const index = ([key]: [string, unknown]) => (JSON.parse(key) as number[])[4]!;

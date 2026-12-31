@@ -6,7 +6,7 @@ import type { Net, Queued, RunDialog, TowerService } from "../src/contracts/snap
 import type { Monitor } from "../src/monitors.ts";
 import { h, replay } from "./dom.ts";
 import { createFollow, reach } from "./follow.ts";
-import { readAnswered } from "./answered.ts";
+import { readAnswered } from "./answered.ts"; import { docCards } from "./doccard.ts";
 import { deliverToUnit } from "./blockanswer.ts";
 import type { Away } from "./blocks.ts";
 import { copyButton } from "./copy.ts";
@@ -113,9 +113,9 @@ export interface HistoryEvent { key: string; state?: string; successor?: string;
 /** `pic` is the URL of an entry's n-th image. */
 export interface Data { older(before: string): Promise<Page>; latest(): Promise<Page>; entry(id: string): Promise<Item | undefined>; pic?(id: string, n: number): string; post?: Post }
 export interface Who extends Shelf { key: string; name: string; role: string; mark: Mark; /** The head tower (its words are named for it). */ head?: boolean; note?: string; control?: boolean; ended?: boolean; pending?: Pending; queued?: Queued[]; monitors?: Monitor[]; service?: TowerService; /** A main's kind and the plan's graph (src/net.ts `Unit.duty`, `todo.graph`). */ duty?: string; /** It holds its project's lead seat (`Unit.lead`). */ lead?: true; command?: true; todo?: { graph?: string; done?: number; total?: number; now?: string } }
-/** `docFor` opens the document a show_doc path names while its session lists it (doc.ts), or is undefined. */
-export interface ChatDeps { /** `quiet` (Zen, docs/specs/2026-11-24-zen-f.md §3): the message under way is still ash text, with no "Writing now" tag, no caret, no motion, and no live region (a region that grows every 2 s would be read again and again). */ live?: "quiet"; who(): Who; link(name: string): HTMLAnchorElement | undefined; docFor?(path: string): (() => void) | undefined; /** The session route's log: for the head it shows the words only (docs/specs/2026-11-06-head-page-minimal.md). Zen's companion log leaves it out and shows the head's cards as before. */ page?: boolean; /** Whether the unit is a remote base's and its box takes no input now (unreachable or ended): its blocks cannot be submitted, with box_answer_blocked shown. Read at every answer and at `box()`. Without it the unit is local. */ away?(): boolean; /** The net, where a notice's sender (`name (id)`, towerturns.ts `senderOf`) is looked up (senders.ts): its role and kind give the notice its icon where the view draws senders. */ net?(): Net | undefined }
-/** `reveal` opens the log at an entry (scrolled into view and lit), or with none at the newest entry. `log` is the scrolling log, a focus target. `docs` shows Open beside on the show_doc cards whose document is listed now. */
+/** `docFor` opens the document a show_doc path names while its session lists it (doc.ts; `reason` is the call's), `false` when only its own computer can show it, or is undefined. */
+export interface ChatDeps { /** `quiet` (Zen, docs/specs/2026-11-24-zen-f.md §3): the message under way is still ash text, with no "Writing now" tag, no caret, no motion, and no live region (a region that grows every 2 s would be read again and again). */ live?: "quiet"; who(): Who; link(name: string): HTMLAnchorElement | undefined; docFor?(path: string, reason?: string): (() => void) | false | undefined; /** The session route's log: for the head it shows the words only (docs/specs/2026-11-06-head-page-minimal.md). Zen's companion log leaves it out and shows the head's cards as before. */ page?: boolean; /** Whether the unit is a remote base's and its box takes no input now (unreachable or ended): its blocks cannot be submitted, with box_answer_blocked shown. Read at every answer and at `box()`. Without it the unit is local. */ away?(): boolean; /** The net, where a notice's sender (`name (id)`, towerturns.ts `senderOf`) is looked up (senders.ts): its role and kind give the notice its icon where the view draws senders. */ net?(): Net | undefined }
+/** `reveal` opens the log at an entry (scrolled into view and lit), or with none at the newest entry. `log` is the scrolling log, a focus target. `docs` lets the show_doc cards see which of their documents are listed now. */
 export interface Chat { files?(): ChangedFile[]; apply(event: HistoryEvent): void; reveal(at?: string): void; docs(): void; /** The unit's box may have come or gone (`ChatDeps.away`): the blocks drawn read it again. */ box(): void; /** The boss conversation's runs (src/server/runs.ts `LocalRunRow`): a divider opens each in the log, with how it ended once it has. */ runs(rows: ConversationRun[]): void; /** Draws the log again when the page went into ADE or left it. */ look(): void; /** Puts `el` after the last entry, inside what scrolls. */ tail(el: HTMLElement): void; /** The newest assistant entry, and whether the context was compacted after it or a message of his came; nothing while the log's end is not mounted. */ last(): { answer?: Item; compacted?: boolean; followed?: boolean }; log: HTMLElement }
 export type ConversationRun = NonNullable<TowerService["localRuns"]>[number];
 
@@ -151,8 +151,8 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 	let pendingQuiet = false; // the live text may clear before its assistant entry arrives
 	const ade = () => page === true && inAde();
 	let drawnAde = ade(), newest: HTMLElement | undefined;
-	const model = createChat(), els = new Map<string, HTMLElement>(), opens = new Set<{ paths: string[]; button: HTMLButtonElement; shown?: boolean }>(); // a card the log dropped leaves it
-	const docs = () => opens.forEach((o) => (o.button.isConnected ? ((o.shown = true), (o.button.hidden = !o.paths.some((p) => docFor?.(p)))) : o.shown && opens.delete(o)));
+	const model = createChat(), els = new Map<string, HTMLElement>(), opens = new Set<{ el: HTMLElement; draw(): void; shown?: boolean }>(); // a card the log dropped leaves it
+	const docs = () => opens.forEach((o) => (o.el.isConnected ? ((o.shown = true), o.draw()) : o.shown && opens.delete(o)));
 	const list = h("div", { class: "chat-list" }), top = h("div", { class: "chat-top" }), foot = h("div", { class: "chat-end" }), pill = h("button", { class: "chat-pill", type: "button", hidden: "" }), empty = h("p", { class: "chat-empty" }, m.no_transmissions());
 	const scroller = h("div", { class: "chat-scroll", tabindex: "-1", "aria-label": m.comms_log() }, top, list, foot);
 	root.replaceChildren(h("i", { class: "deco", "data-slot": "chat-edge", "aria-hidden": "true" }), scroller, h("i", { class: "deco", "data-slot": "chat-corner", "aria-hidden": "true" }), pill);
@@ -237,14 +237,16 @@ export function mountChat(root: HTMLElement, data: Data, { who, link, docFor, pa
 		whole?.addEventListener("click", () => fetchBody(whole, args, of, (it) => ((x) => x && `${x.args ?? ""}${x.cut ? `\n${m.cut_at()}` : ""}`)(it.tools?.find((x) => x.id === t.id))));
 		const more = r?.more ? h("button", { class: "more", type: "button" }, m.show_all({ size: size(r.bytes ?? 0) })) : null;
 		more?.addEventListener("click", () => fetchBody(more, body, r!.id, (it) => it.text));
-		// Open beside while the document is listed: the session shows it now, so the server serves it (a card whose document closed stays text).
-		const open = t.name === "show_doc" && docFor ? h("button", { class: "more open", type: "button", hidden: "" }, m.open_beside()) : null;
-		open?.addEventListener("click", (event) => (event.preventDefault(), t.summary.split(", ").forEach((p) => docFor?.(p)?.())));
-		if (open) opens.add({ paths: t.summary.split(", "), button: open });
-		if (open) queueMicrotask(docs);
+		// Open beside while the document is listed: the session shows it now, so the server serves it (a card whose document closed stays text). In ADE each document has a card of its own (doccard.ts).
+		const show = t.name === "show_doc" ? docFor : undefined, shown = show && ade() ? docCards(t, r, { find: show, known: () => Boolean(net?.()), again: docs }) : undefined;
+		const open = show && !ade() ? h("button", { class: "more open", type: "button", hidden: "" }, m.open_beside()) : null;
+		open?.addEventListener("click", (event) => (event.preventDefault(), t.summary.split(", ").forEach((p) => (docFor?.(p) || undefined)?.())));
+		if (open) opens.add({ el: open, draw: () => (open.hidden = !t.summary.split(", ").some((p) => docFor?.(p))) });
+		if (shown) opens.add(shown);
+		if (show) queueMicrotask(docs);
 		const result = r && h("div", { class: "result" }, r.images ? h("em", null, m.images({ count: r.images })) : null, body, more);
 		const card = ade() ? toolRow(t, r, { seconds: r && ran(from, r), aside: open, args: [args, whole], result, whole: () => data.entry(r!.id) }) : h("details", { class: "act" }, h("summary", { "data-mark": r ? (r.isError ? "error" : "done") : "working" }, h("b", { class: "badge" }), h("code", null, t.name), h("span", { class: "sum" }, t.summary), open), args, whole, result);
-		const pics = (r && thumbs(r.id, r.images)) ?? null; // shown under the card, closed or open
+		const pics = shown?.el ?? (r && thumbs(r.id, r.images)) ?? null; // shown under the card, closed or open
 		card.dataset.call = t.id;
 		calls.set(card, { r, pics, open: card.hasAttribute("open") });
 		return pics ? [card, pics] : [card];

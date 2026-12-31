@@ -10,6 +10,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAnswered } from "../src/answered.ts";
 import { type FormMessage, type FormReply, REGISTER } from "../src/bridge.ts";
 import { createHub } from "../src/dialogs.ts";
+import { createDocs } from "../src/docs.ts";
+import type { Doc } from "../src/documents.ts";
 import { type Gui, startGui } from "../src/gui.ts";
 import { canonical } from "../src/history.ts";
 import type { Found, Ref } from "../src/net.ts";
@@ -94,7 +96,8 @@ test("the page's cards name what to draw and hold no capability URL or path; a d
 	assert.deepEqual(cards.map((c) => [c.display, c.kind]), [["docs/plan.md", "blocks"], ["docs/review.html", "html"], ["docs/notes.txt", "text"], ["docs/big.md", "blocks"], ["docs/r.md", "blocks"], ["docs/down.md", "blocks"], ["docs/off.md", "blocks"]]);
 	assert.ok(!JSON.stringify(cards).includes("127.0.0.1"), "no capability URL reaches the page");
 	const off = await ask(gui, `api/doc/${caps["off.md"]}`);
-	assert.equal(off.status, 404);
+	assert.deepEqual([off.status, json(off).error], [404, "no_page"], "its page is shut on the computer, and the page can say so");
+	assert.equal(json(await ask(gui, `api/doc/${"0".repeat(32)}`)).error, "not_found");
 });
 
 test("a blocks document is read from the owner's page server by its capability: the text, its hash, and what was answered; a text document is read too", async () => {
@@ -247,4 +250,48 @@ test("a v2 text document takes no block answers, and nothing reaches the owner",
 	assert.equal(r.status, 409);
 	assert.equal(json(r).error, "refused");
 	assert.deepEqual(forms, []);
+});
+
+test("a document whose owner takes too long is still open: the page is told to load it again, an answer is not sent and its id is not spent, and an HTML page says so in its frame", async () => {
+	let busy = true;
+	const slow = (async () => {
+		if (busy) throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); // what AbortSignal.timeout ends a fetch with
+		return new Response(MD);
+	}) as typeof fetch;
+	const calls: string[] = [], listed = Object.fromEntries((DOCS as Doc[]).map((d, i) => [String(i).repeat(32), d])), plan = "0".repeat(32);
+	const docs = createDocs({ doc: (cap: string) => (listed[cap] ? { key: "S", doc: listed[cap] } : undefined), form: async (_key: string, _id: string, answerId: string) => (calls.push(answerId), { accepted: true }) } as unknown as Parameters<typeof createDocs>[0], () => "billing", { fetch: slow });
+	const answer = () => docs.answer(plan, { answerId: ID, rev: HASH, answer: { kind: "suggest", fields: [["text", "Go"]], ref: { block: 0 } } });
+	const said = (r: { status: number; body: unknown }) => [r.status, (r.body as { error?: string }).error];
+	assert.deepEqual(said(await docs.text(plan)), [503, "slow"]);
+	assert.deepEqual(said(await answer()), [503, "slow"]);
+	assert.equal(calls.length, 0, "nothing reached the agent");
+	const frame = { status: 0, body: "" }, res = { setHeader: () => res, writeHead: (status: number) => ((frame.status = status), res), end: (body: string) => ((frame.body = String(body)), res) };
+	await docs.serve({ method: "GET", headers: FRAME, url: "/" } as never, res as never, ["1".repeat(32), ""], "http://127.0.0.1:1");
+	assert.equal(frame.status, 503);
+	assert.match(frame.body, /still open: use Reload/);
+	busy = false;
+	assert.equal((await docs.text(plan)).status, 200);
+	assert.equal((await answer()).status, 200, "the same id, sent now");
+	assert.equal(calls.length, 1);
+});
+
+const HOST = "box.tail1.ts.net:8443", LOGIN = "me@example.com";
+test("from the phone: a paired device over Tailscale reads a document whose tab is closed on the computer, sees its picture, and its answer reaches the agent; without the pairing, nothing of it", async () => {
+	const { gui, caps, forms } = await serve({ documents: DOCS.map((d) => ({ ...d, onScreen: false })) });
+	gui.access.enable({ host: HOST, login: LOGIN });
+	const tailnet = { host: HOST, "tailscale-user-login": LOGIN, "x-forwarded-for": "100.87.7.97" }, far = { token: gui.token, csrf: gui.csrf, port: gui.remotePort } as Gui;
+	const cookie = String((await ask(far, `pair/${gui.access.pair()}`, { headers: tailnet })).headers["set-cookie"]).split(";")[0]!, phone = { ...tailnet, cookie };
+	const doc = `api/doc/${caps["plan.md"]}`, text = await ask(far, doc, { headers: phone });
+	assert.deepEqual([text.status, json(text).text], [200, MD]);
+	assert.equal((await ask(far, `doc/${caps["plan.md"]}/a.png`, { headers: { ...phone, "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" } })).status, 200);
+	const body = { answerId: ID, answer: { kind: "suggest", fields: [["text", "Go"]], ref: { block: 0 } }, rev: HASH };
+	const send = (headers: Record<string, string>) => ask(far, `${doc}/answer`, { method: "POST", body, headers: { ...headers, origin: `https://${HOST}` } });
+	for (const [who, headers] of [["not paired", tailnet], ["another user", { ...phone, "tailscale-user-login": "you@example.com" }], ["no Tailscale identity", { host: HOST, cookie }]] as const) {
+		const [read, sent] = [(await ask(far, doc, { headers })).status, (await send(headers)).status];
+		assert.ok(read >= 400 && read < 500 && sent >= 400 && sent < 500, `${who}: ${read}, ${sent}`);
+	}
+	assert.deepEqual(forms, [], "nothing reached the agent");
+	const sent = await send(phone);
+	assert.deepEqual([sent.status, json(sent)], [200, { accepted: true }]);
+	assert.equal(forms.length, 1);
 });
