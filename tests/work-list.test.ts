@@ -789,8 +789,9 @@ test("a machine that says another thing in each list: work that broke off goes o
 });
 
 test("a list written before the answer came does not take it back; a list that is some milliseconds later than the last is not new; a `done` of an earlier build may still change", () => {
-	const x = mac(), old = now([doing(1, "m1")]);
+	const x = mac(), old = { ...now([doing(1, "m1")]), at: w.now() + 1000 };
 	sendAs(x, "m1");
+	x.tell(now([]));
 	w.pass(5000);
 	x.remote.sink.answered("m1", "done");
 	x.tell(old);

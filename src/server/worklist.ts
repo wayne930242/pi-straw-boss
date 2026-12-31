@@ -36,13 +36,13 @@ export function createWorkList(d: WorkListDeps): (team: string, device: string) 
 	});
 	/**
 	 * What became of each thing `device` sent, by all the pieces of the last 24 hours: an open one before any that ended, and of several open ones the newest that is `shown`. A run may have settled one of its messages and not another. What it took of a
-	 * session here (`parent`) was that session's work: once the run has ended, that session's piece says how it went. Work that waits here with nobody at it is open too.
+	 * session here (`parent`) was that session's work: while that session goes on, and once the run has ended, that session's piece says how it goes. Work that waits here with nobody at it is open too.
 	 */
 	function thingsOf(pieces: readonly Piece[], device: string, now: number, shown: (p: Piece) => boolean): WireThing[] {
-		const out = new Map<string, WireThing>();
+		const out = new Map<string, WireThing>(), going = new Set(pieces.flatMap((p) => (p.end ? [] : [p.id])));
 		for (const p of pieces) if (!p.end || now - p.end.at <= DAY) for (const x of p.parts) for (const { device: from, ref } of sentOf(x.origin)) if (from === device && ref !== undefined) {
-			const ran = p.end !== undefined && holder(p).kind === "run";
-			if (ran && x.origin.parent !== undefined) continue;
+			const run = holder(p).kind === "run", ran = run && p.end !== undefined, of = x.origin.parent;
+			if (run && of !== undefined && (ran || going.has(of))) continue;
 			const next: WireThing = { id: ref, is: ran && x.done !== undefined ? "done" : (p.end?.how ?? "open"), at: p.end?.at ?? x.at, ...(shown(p) ? { piece: p.id } : {}) }, was = out.get(ref);
 			if (!was || (next.is === "open" ? was.is !== "open" || next.piece !== undefined || was.piece === undefined : was.is !== "open" && next.at >= was.at)) out.set(ref, next);
 		}

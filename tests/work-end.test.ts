@@ -268,7 +268,7 @@ test("a session that sb revives after its piece has ended takes its own work up 
 });
 
 test("what a team's main hands on before any look saw its own piece is that team's; what the machine's own main hands on says nothing of who takes it", async () => {
-	const [team, own, x, y] = [w.main(A), w.main(B), w.main(sid(3)), w.main(sid(4))];
+	const opened = { tokens: { sb_opened_by: `link:${DESK}` } }, [team, own, x, y] = [w.main(A, opened), w.main(B), w.main(sid(3)), w.main(sid(4), opened)];
 	w.openedFor(team, DESK, TEAM);
 	w.openedFor(y, DESK, TEAM);
 	w.take(team, { kind: "hand" });
