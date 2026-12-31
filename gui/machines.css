@@ -29,6 +29,7 @@ html[data-mode="ade"] .mx-page .mx-head > h3 { min-width: 140px; font: 700 16px/
 .mx-reach { display: inline-flex; align-items: center; gap: 5px; }
 .mx-bad { color: var(--err); font-weight: 600; }
 .mx-note { padding: 8px 10px 0; color: var(--dim); }
+.mx-list, .mx-read { scroll-padding-bottom: 56px; }
 .mx-float { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; }
 .mx-page .mx-held { display: block; width: 100%; padding: 6px 12px; background: var(--ade-open); text-align: center; }
 .mx-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 0 32px; }

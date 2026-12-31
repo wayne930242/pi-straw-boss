@@ -92,6 +92,7 @@ test("on a phone it is in 更多 with how many run, and the page has a tile for 
 	has(w.all(".mx-tile")[0]!.textContent, "harbor-01");
 	has(w.all(".mx-tile")[1]!.textContent, m.mx_running({ n: 2 }));
 	has(w.part(".ade-machines").textContent, m.mx_count({ n: w.net.machines!.running }));
+	lacks(w.part(".ade-machines").textContent, m.mx_running({ n: w.net.machines!.running }));
 });
 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {
@@ -218,8 +219,20 @@ test("a new rev reads the list again and moves no row: what came in waits for hi
 	assert.equal(w.calls.length, 2);
 	assert.deepEqual(w.names(), before);
 	has(w.machine(0).textContent, m.mx_off_list());
+	const seen: string[] = [], El = w.machine(0).constructor as { prototype: { scrollIntoView(): void } }, was = El.prototype.scrollIntoView;
+	El.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.dataset.device!); };
+	t.after(() => void (El.prototype.scrollIntoView = was));
 	await w.press("held");
 	has(w.machine(0).textContent, "新來的一件");
+	assert.deepEqual(seen, [DEV], "he is taken to the machine it is on");
+});
+
+test("when the last piece ends, its row stays where it is: that nothing runs is said at the machine, not above the rows", async (t) => {
+	const w = await world(t), before = w.names();
+	await w.change((v) => { for (const x of v.machines) Object.assign(x, { rows: [], running: 0 }); });
+	assert.deepEqual(w.names(), before);
+	has(w.pageText(), m.mx_no_work());
+	lacks(w.pageText(), m.mx_empty());
 });
 
 test("a read that fails keeps what was read and says from when it is; the next rev or a press reads again", async (t) => {

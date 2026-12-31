@@ -13,7 +13,7 @@ const en = {
 	sent: "Sent from this Mac", sentMore: (n: number) => `${n} older ones not listed`, events: "Lately", named: "/boss remote <machine> also shows helpers, commands, what ended and what happened.",
 	by: { tab: (t: string) => `sent by “${t}”`, mac: "sent by this Mac", view: "opened by you from the terminal view", theirView: (n: string) => `opened by ${n} from the terminal view`, device: (n: string) => `sent by ${n}`, ticket: "a ticket the machine picked up", self: "the machine itself", hand: "opened right on that machine", unknown: "source not known" },
 	work: { working: "working", monitoring: "watching", asking: "waiting for an answer", idle: "idle", parked: "put away", away: "its session is gone, for no known reason; the programs it started may still be running", unknown: "state not known" }, queued: (n: number) => `number ${n} in line`,
-	since: (t: string) => `since ${t}`, asOf: (t: string) => `from the list of ${t}`, parts: (n: number) => `and ${n} more joined to it`, mixed: "from different senders", helpers: "helpers", commands: "running", busy: "working", quiet: "idle", minutes: (n: number) => `${n} min`,
+	since: (t: string) => `since ${t}`, asOf: (t: string) => `from the list of ${t}`, parts: (n: number) => `and ${n} more joined to it`, mixed: "from different senders", helpers: "helpers", commands: "running", busy: "working", quiet: "idle",
 	folder: "folder", branch: "branch", head: "at", unpushed: (n: number) => `${n} not on origin`, dirty: (n: number) => `${n} files not committed`, lostRow: "broke off, and will not go on by itself", done: "done",
 	state: { waiting: "waiting to be received", received: "received, not started", running: "under way", done: "done", stopped: "stopped", back: "taken back", lost: "broke off", ended: "ended" } satisfies Record<SentState, string>,
 	refused: "the machine sent it back", before: "sent before the update; this is all there is", sentAt: (t: string) => `sent ${t}`,
@@ -29,7 +29,7 @@ const zh: typeof en = {
 	sent: "從這台 Mac 送過去的", sentMore: (n) => `還有 ${n} 件較早的沒列出來`, events: "最近發生的事", named: "/boss remote <機器> 另外列出幫手、指令、結束的工作和最近發生的事。",
 	by: { tab: (t) => `「${t}」送的`, mac: "這台 Mac 送的", view: "你從終端機畫面開的", theirView: (n) => `${apart(n)}從終端機畫面開的`, device: (n) => `${apart(n)}送的`, ticket: "機器自己接的票", self: "機器自己", hand: "直接在那台機器上開的", unknown: "來源不明" },
 	work: { working: "工作中", monitoring: "監看中", asking: "等回答", idle: "閒著", parked: "掛起", away: "它的分頁已經不在了，原因不明；它開的程式可能還在跑", unknown: "狀態不明" }, queued: (n) => `排隊第 ${n}`,
-	since: (t) => `${t} 起`, asOf: (t) => `${t} 的清單`, parts: (n) => `另外 ${n} 項工作併在一起`, mixed: "不只一個人送的", helpers: "幫手", commands: "在跑", busy: "工作中", quiet: "閒著", minutes: (n) => `${n} 分鐘`,
+	since: (t) => `${t} 起`, asOf: (t) => `${t} 的清單`, parts: (n) => `另外 ${n} 項工作併在一起`, mixed: "不只一個人送的", helpers: "幫手", commands: "在跑", busy: "工作中", quiet: "閒著",
 	folder: "資料夾", branch: "分支", head: "版本", unpushed: (n) => `${n} 個版本還沒推上 origin`, dirty: (n) => `${n} 個檔案還沒提交`, lostRow: "中斷了，不會自己接著做", done: "做完",
 	state: { waiting: "等對方收下", received: "對方收下了，還沒開始", running: "進行中", done: "做完", stopped: "已停下", back: "已收回", lost: "中斷了", ended: "已結束" },
 	refused: "機器退回來了", before: "更新前送的，只查得到這些", sentAt: (t) => `${t} 送出`,
@@ -57,7 +57,7 @@ function rowLines(t: typeof en, r: WorkRow, full: boolean, now: number): string[
 	if (!full) return out;
 	const rest = (n: number | undefined) => (n ? ` +${n}` : "");
 	if (r.helpers.length) out.push(`      ${t.helpers}: ${r.helpers.map((h) => `${line(h.name)} (${h.state === "working" ? t.busy : t.quiet})`).join(", ")}${rest(r.helpersMore)}`);
-	if (r.commands.length) out.push(`      ${t.commands}: ${r.commands.map((c) => `${line(c.name)} (${t.minutes(Math.max(0, Math.floor((now - c.since) / 60_000)))})`).join(", ")}${rest(r.commandsMore)}`);
+	if (r.commands.length) out.push(`      ${t.commands}: ${r.commands.map((c) => `${line(c.name)} (${t.since(when(c.since, now))})`).join(", ")}${rest(r.commandsMore)}`);
 	const s = r.stays;
 	if (s) out.push(`      ${dot(s.folder !== undefined && `${t.folder} ${line(s.folder)}`, s.branch !== undefined && `${t.branch} ${line(s.branch)}`, s.head !== undefined && `${t.head} ${line(s.head)}`, s.unpushed !== undefined && t.unpushed(s.unpushed), s.dirty !== undefined && t.dirty(s.dirty))}`);
 	return out;

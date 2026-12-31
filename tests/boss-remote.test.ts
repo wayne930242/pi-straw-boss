@@ -21,7 +21,7 @@ test("every machine with its rows, who sent each, and what was sent there", () =
 
 test("one machine named: also its helpers, commands, what is on it, what ended and what happened", () => {
 	const text = said("work", "harbor-01").text;
-	has(text, "check-lengths (working)", "npm test -- handoff (4 min)", "branch feat/handoff", "1 not on origin", "2 files not committed", "Ended in the last 24 hours", "broke off, and will not go on by itself", "Lately", "Could not reach this machine");
+	has(text, "check-lengths (working)", "npm test -- handoff (since ", "branch feat/handoff", "1 not on origin", "2 files not committed", "Ended in the last 24 hours", "broke off, and will not go on by itself", "Lately", "Could not reach this machine");
 	assert.ok(!text.includes("harbor-02 · connected"));
 });
 

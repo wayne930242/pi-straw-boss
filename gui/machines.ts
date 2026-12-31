@@ -261,13 +261,14 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		return h("section", { class: "mx-machine", "aria-labelledby": id, "data-device": x.device }, hc("div", "mx-head", title, hc("div", "mx-status", ...status(x))), ...nodes(...notes), hc("div", "mx-cols", ...nodes(work || hc("div", "mx-col"), side)));
 	}
 	const machines = () => [...places.keys()].flatMap((d) => view!.machines.find((x) => x.device === d) ?? []);
+	const reveal = (x: MachineView) => list.querySelector<HTMLElement>(`[data-device="${x.device}"]`)?.scrollIntoView?.({ block: "start" });
 	function tiles(all: MachineView[]) {
 		if (!narrow() || all.length < 2) return false;
 		return hc("div", "mx-tiles", ...all.map((x, i) => {
 			const b = tap("mx-tile", h("b", null, x.label), hc("span", "mx-status", ...status(x)));
 			put(b, "data-focus", `tile:${x.device}`);
 			if (i === at) put(b, "aria-current", "true");
-			b.onclick = () => ((at = i), draw(), list.querySelector<HTMLElement>(`[data-device="${x.device}"]`)?.scrollIntoView?.({ block: "start" }));
+			b.onclick = () => ((at = i), draw(), reveal(x));
 			return b;
 		}));
 	}
@@ -280,14 +281,14 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		// The first row in sight stays where it is: what comes in above it moves the scroll with it. At the top, what comes in is seen.
 		const top = list.scrollTop, anchor = top ? marks().find((x) => x.offsetTop >= top) : undefined, was = anchor?.offsetTop ?? 0;
 		if (!view) return list.replaceChildren(...nodes(failed ? card(m.mx_unread(), button(m.ade_retry(), "again", () => void refresh())) : h("p", { class: "mx-dim", role: "status" }, m.loading())));
-		const all = machines(), idle = all.length > 0 && all.every((x) => x.list === "full" && x.reach === "online" && !x.running);
+		const all = machines(), idle = all.length > 0 && all.every((x) => x.list === "full" && x.reach === "online" && !x.running && !places.get(x.device)!.rows.length); // not over rows that ended in their places
 		const behind = all.filter((x) => held(x) > 0), news = behind.reduce((n, x) => n + held(x), 0);
 		list.replaceChildren(...nodes(
 			tiles(all),
 			idle && hc("div", "mx-none", hc("span", "mx-circle"), hc("div", "", h("h3", null, m.mx_empty()), h("p", null, m.mx_empty_more(), all.every((x) => !x.sent.length) ? m.mx_empty_unsent() : null))),
 			!all.length && note(m.mx_no_machines()),
 			...all.map(machine),
-			float(stale("again"), news > 0 && button(m.mx_new({ n: news }), "held", () => (behind.forEach(place), draw(`machine:${behind[0]!.device}`)), "mx-held"))));
+			float(stale("again"), news > 0 && button(m.mx_new({ n: news }), "held", () => (behind.forEach(place), draw(`machine:${behind[0]!.device}`), reveal(behind[0]!)), "mx-held"))));
 		const still = anchor && marks().find((x) => x.dataset.focus === anchor.dataset.focus);
 		list.scrollTop = still ? top + still.offsetTop - was : top;
 	}
