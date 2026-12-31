@@ -39,7 +39,9 @@ export async function readInput(stream: AsyncIterable<unknown> & { isTTY?: boole
 /** A stored card as an agent reads it. Who decided is said first and in full: the boss, the night rule, or nobody. */
 export function cardText(r: AskRecord, standing?: Standing): string {
 	const q = r.questions![0]!, n = r.need!, at = (ms: number) => clock(new Date(ms).toISOString()), reply = r.answer?.replies?.[0], picked = reply?.choices?.map((i) => q.options[i]).join(", ");
+	const elsewhere = r.answer?.said;
 	const said = r.state === "open" ? "OPEN: nobody has decided it."
+		: elsewhere ? `ANSWERED SOMEWHERE ELSE, not on the card: ${elsewhere.name} wrote down at ${at(r.answer!.at)} that he said 「${elsewhere.quote}」 (${elsewhere.where}).`
 		: r.state === "answered" ? `ANSWERED BY THE BOSS at ${at(r.answer!.at)}: ${picked !== undefined ? `「${picked}」` : `in his own words 「${reply?.text ?? ""}」`}${reply?.note ? ` His words: 「${reply.note}」` : ""}`
 		: r.state === "cancelled" ? `DECLINED BY THE BOSS at ${at(r.answer!.at)}: the act is not to be done.`
 		: r.ruled ? `NOT ANSWERED BY THE BOSS. The night rule let it go as recommended at ${at(r.ruled.at)}: 「${q.options[r.ruled.option]}」${r.ruled.undone ? ` He had it undone at ${at(r.ruled.undone)}.` : ""}`

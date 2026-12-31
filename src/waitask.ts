@@ -23,7 +23,7 @@ import { type Listed, pending, pressedWord } from "./waitview.ts";
 // The need cards of the round (`Q<n>`, server/askstore.ts) are questions to the same person: a main is shown those it raised after its wait cards, in the sheet of `/boss auto ask` (autocollect.ts), whose keys and answer path they keep.
 
 export const WAIT_ASK = "boss_wait_ask";
-export const WAIT_ASK_DESCRIPTION = "Show wait cards and open need cards (Q) here, never ask_user_question. ids: W<n> or Q<n>, 1–4; omit for all in scope, W first (main: own; tower: its own; head/command: all). No ids in the auto alert collector opens the whole sheet. Only the boss presses; first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your card and where he answered; command needs verbatim input this turn for another main's.";
+export const WAIT_ASK_DESCRIPTION = "Show wait cards and need cards (Q) here, never ask_user_question. ids: W<n> or Q<n>, 1–4; omit for all in scope, W first (main, tower: own; head/command: all). No ids in the auto alert collector opens the sheet. Only the boss presses (Q: his phone too); first answer wins. Needs a screen, attended, auto off; tower runs need his last words here. Unanswered (60 s quiet or 5 min): wait 10 min. quote + where: his words about your W or Q and where he said them; command needs verbatim input this turn for another main's.";
 export const waitAskParameters = () => Type.Object({
 	ids: Type.Optional(Type.Array(Type.String({ pattern: "^[WQ][0-9]+$" }), { minItems: 1, maxItems: 4 })),
 	quote: Type.Optional(Type.String()), where: Type.Optional(Type.String()),
@@ -80,7 +80,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 
 	/**
 	 * The boss answered these cards somewhere else (docs/specs/2026-11-07-wait-cards.md, Amendment 2026-12-25): each is ended with his words, and nothing is drawn, so neither auto mode nor a missing screen is in the way. The server
-	 * judges whether the session may (waitsettle.ts); here a card is only found by its id.
+	 * judges whether the session may (waitsettle.ts, needsettle.ts); here a card is only found by its id.
 	 */
 	const settleCards = async (ids: string[] | undefined, quote: unknown, where: unknown): Promise<{ text: string; details: unknown }> => {
 		const scope = d.scope();
@@ -88,11 +88,16 @@ export function createWaitAsk(d: WaitAskDeps) {
 		if (scope.kind !== "raised" && !command) throw new Error("A tower ends a card of its memory with tower_memory op resolve; quote and where are for the main that raised it");
 		if (!ids) throw new Error("ids names the cards his words answer");
 		if (typeof quote !== "string" || !quote.trim() || typeof where !== "string" || !where.trim()) throw new Error("quote (the boss's own words) and where (a form, this pane, a message of which main) go together");
-		const mine = (await read({ ask: d.ask, own: undefined }, undefined, { ask: true })).rows.filter((r) => scope.kind !== "raised" || raisedBy(scope, r));
+		const mine = ids.some((id) => id.startsWith("W")) ? (await read({ ask: d.ask, own: undefined }, undefined, { ask: true })).rows.filter((r) => scope.kind !== "raised" || raisedBy(scope, r)) : [];
 		let settled = 0;
 		const lines: string[] = [];
 		for (const id of ids) {
-			if (id.startsWith("Q")) { lines.push(`${id}: his words end no need card. Show it to him with ids alone, or take it back with \`cli.mjs auto withdraw ${id}\`.`); continue; }
+			if (id.startsWith("Q")) {
+				const done = await settleNeed(id, { quote, where }, command);
+				settled += Number(done.settled);
+				lines.push(`${id}: ${done.line}`);
+				continue;
+			}
 			const found = mine.filter((r) => r.wait.id === id);
 			if (found.length !== 1) { lines.push(found.length ? `${id}: two towers keep a card of yours under this id; show them to him with ids alone.` : `${id}: ${NOT_OPEN.raised}`); continue; }
 			const row = found[0]!;
@@ -112,6 +117,24 @@ export function createWaitAsk(d: WaitAskDeps) {
 		}
 		if (settled) await d.settled?.().catch(() => {});
 		return { text: lines.join("\n"), details: { settled } };
+	};
+
+	/** One need card he answered somewhere else (server/needsettle.ts): the server says whose it is. Another main's needs the command center, which first proves that he typed the words there this turn. */
+	const settleNeed = async (id: string, said: { quote: string; where: string }, command: ReturnType<NonNullable<WaitAskDeps["command"]>>): Promise<{ settled: boolean; line: string }> => {
+		if (!d.collect) return { settled: false, line: "a need card is settled by the main that asked it, not here." };
+		let r: Reply, foreign = false;
+		try {
+			r = await d.collect.settle(id, said);
+			if (!r.ok && r.foreign === true && command) {
+				foreign = true;
+				command.verify(said.quote);
+				r = await d.collect.settle(id, said, true);
+			}
+		} catch (error) { return { settled: false, line: `not settled: ${(error as Error).message}` }; }
+		if (r.ok) return { settled: true, line: foreign ? `settled with his words; the server sends them to ${String(r.name)}.` : `settled with his words; it is off every list and stands as his answer: ${String(r.say)}` };
+		if (r.answered === true) return { settled: false, line: `answered already: ${String(r.error)}` };
+		if (/^unknown command/.test(String(r.error))) return { settled: false, line: `not settled, still open: the sb server runs a version from before this. It takes the new one when it restarts; until then he answers it in the sheet (${WAIT_ASK} with ids alone, or /boss auto ask) or on the page.` };
+		return { settled: false, line: `not settled: ${String(r.error ?? "the sb server did not answer")}` };
 	};
 
 	/** The open need cards a call is about, in the order they were asked; `lines` hears of the others. `named`: the `Q<n>` of the call, none for all in scope. */
@@ -267,7 +290,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 		};
 		// The boss's mark outside, the here mark inside it, as `/boss wait`: a pane that cannot be marked draws nothing.
 		let ended: string | undefined;
-		if (queue.length) await asBoss(() => d.here(async () => {
+		if (queue.length) await asBoss(() => d.here(async () => { // the mark of a wait card's dialog, which one key answers
 			const remaining = [...queue]; let at = 0;
 			while (remaining.length) {
 				const out = await show(remaining[at]!, remaining, at);
@@ -280,7 +303,7 @@ export function createWaitAsk(d: WaitAskDeps) {
 				for (const r of remaining) (auto || left.set(keyOf(r), d.now()), lines.push(`${name(r)}: ${firstShown.has(keyOf(r)) ? "left unanswered" : "not shown"} (${out.stop}); ${auto ? "it stays parked for the boss." : STAYS}`));
 				break;
 			}
-		})).finally(drafts.close);
+		}, "wait")).finally(drafts.close);
 		const answered = needs.length ? await showNeeds(needs, ctx.needs!, ended, signal, lines, scope.kind === "raised") : 0;
 		// The raiser that asked is told by this result alone: the server sends it no `wait_card` for its own ask. A turn stopped after the press never gets the result: sb sends the notice then, and drops what it held once the result does come.
 		if (asker) {

@@ -235,7 +235,7 @@ test("a round is the boss's own: no subagent, tower, teammate's turn or teammate
 });
 
 test("no run token asks for any of it, and a secondary server holds no round", () => {
-	const all = ["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-answer"];
+	const all = ["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-settle", "auto-answer"];
 	for (const kind of ["local", "ally", "head"] as const) for (const cmd of all) assert.equal(gateRun({ cmd }, { id: "r", workspace: "wA", kind }).ok, false, `${kind} ${cmd}`);
 	for (const cmd of all.slice(0, -1)) assert.match(((x) => (x as Reply).error!)(roundReply(undefined, { cmd } as Request, false)), /primary server/);
 	assert.match(((x) => (x as Reply).error!)(roundReply(undefined, { cmd: "auto-round" } as Request, true)), /still starting/);

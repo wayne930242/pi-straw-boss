@@ -395,10 +395,14 @@ export function createLanHost(o: LanHostOptions) {
 		switch (request.cmd) {
 			case "gui-lan-face": {
 				if (request.open === true) {
-					const face = faces.open("pane" in request ? request.pane : undefined);
+					const face = faces.open("pane" in request ? request.pane : undefined, request.kind);
 					return face ? { ok: true, face } : { ok: false, error: "bad_request" };
 				}
 				if (request.open === false) return { ok: true, closed: faces.close(request.face) };
+				if (request.typed === true) {
+					const verdict = faces.accepts(request.face);
+					return !verdict.ok && verdict.error === "unknown_face" ? { ok: false, error: "unknown_face" } : { ok: true, typed: !verdict.ok };
+				}
 				return { ok: false, error: "bad_request" };
 			}
 			case "gui-lan-pending": {

@@ -14,6 +14,7 @@ import type { AutoMode } from "./automode.ts";
 import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
+import { settleNeed } from "./needsettle.ts";
 import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines, sansUndo } from "./needcard.ts";
 import { type NightList, nightList, type SettledRow } from "./nightlist.ts";
 import { akin, goText, nightRule, sameQuestion, UNDO_WAITS, waitText } from "./nightrule.ts";
@@ -36,8 +37,9 @@ import { secretShaped } from "./waitcard.ts";
 //   auto-show {q}                                           one card as stored, and how long its answer holds
 //   auto-until {session, until}                             the target, from the collector alone
 //   auto-answer {session, answers}                          his answers to the cards he marked, from his own pane (autoanswer.ts)
+//   auto-settle {session, q, quote, where}                  its asker ends an open card with words he said somewhere else (needsettle.ts)
 //
-// No run token asks any of them (rungate.ts), and only `auto-answer` answers a card: the sheet he fills in sends it, and neither the CLI nor a tool does. His page and his paired phone have a door of their own (`need` below, control.ts
+// No run token asks any of them (rungate.ts), and only `auto-answer` answers a card in his name: the sheet he fills in sends it, and neither the CLI nor a tool does. `auto-settle` is `boss_wait_ask` with his words, and the record names who wrote them down. His page and his paired phone have a door of their own (`need` below, control.ts
 // `need`): how many cards wait, the cards, and his answers. An operate session never comes this far, and an unattended computer has no boss at it.
 
 export const ROUND_FILE = "auto-round.json";
@@ -54,7 +56,7 @@ const READ_MS = 60_000;
 /** How long the answer to a session's check waits to learn whom the session was opened for. */
 const FOREIGN_MS = 1500;
 const WORDS = 1000, LINES = 20, LINE = 160, NEEDS = 12, OPEN = 20, WAKE = "wake", TARGET = "target";
-const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-answer"]);
+const COMMANDS = new Set(["auto-alert", "auto-round", "auto-report", "auto-ask", "auto-withdraw", "auto-show", "auto-until", "auto-answer", "auto-settle"]);
 export const ROUND_ELSEWHERE = "the round is held by the primary server of this computer; a session of another Herdr server takes no part in it: park what needs the boss with call_tower (why: blocked)";
 
 /** `waiting`: not told yet (a send may be in the air); `failed`: given up; `gone`: closed with no rotation. */
@@ -536,6 +538,17 @@ export function createRound(d: RoundDeps) {
 		d.log("auto-withdraw", { n: r.n, by: String(request.session).slice(0, 8) });
 		return { ok: true, q: `Q${r.n}` };
 	}
+	/** Its asker, or the command center for another main, ends an open card with words he said somewhere else. An unattended computer has no boss to have said them. */
+	async function settleWith(request: Record<string, unknown>): Promise<Reply> {
+		if (d.unattended()) return no(UNATTENDED);
+		if (request.remote || request.subagent) return no("only the main that asked a card settles it: no teammate's turn and no subagent does");
+		const by = await main(request.session);
+		if (typeof by === "string") return no(by);
+		const asks = d.asks(), card = cardOf(request.q);
+		if (!asks) return no("the questions are not kept yet; try again in a moment");
+		if (!card) return no(`there is no card ${text(request.q, 20)}`);
+		return { ...settleNeed({ stateDir: d.dir, now: d.now, store: asks.store, card, by, own: speaks(request, card.asker.session), away: d.auto.view(), log: d.log }, request), [AFTER]: answers.tick };
+	}
 	function until(request: Record<string, unknown>): Reply {
 		settle();
 		const r = live(), at = typeof request.until === "string" ? targetAt(request.until, d.now()) : undefined;
@@ -626,6 +639,7 @@ export function createRound(d: RoundDeps) {
 				case "auto-report": return report(r).catch(failed);
 				case "auto-ask": return ask(r).catch(failed);
 				case "auto-withdraw": return withdraw(r);
+				case "auto-settle": return settleWith(r).then(safely).catch(failed);
 				case "auto-until": return until(r);
 				case "auto-answer": return bossDoor(r).then((by) => safely(answers.answer(r, typeof by === "string" ? by : { by: "terminal", session: by.session }))).catch(failed);
 				case "auto-show": {

@@ -13,7 +13,7 @@ import { lookAway, wakeAway } from './away.ts';
 import { ReviveRefused } from './revive.ts';
 import { BOSS } from './waitparking.ts';
 import type { Asked } from "./gui.ts";
-import type { Overlay } from "./lan/faces.ts";
+import { keysPass, type Overlay, screenOpen } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
 import type { createMirrors } from "./mirror.ts";
 import { no, runRoute, type Reply, type TowerPanel } from "./towerroute.ts";
@@ -92,7 +92,7 @@ const REMOTE_LINK = ["state", "confirm-answer", "dialog-answer", "unit-stop"];
 const LINK_NAMES = ["enable", "state", "create", "invite", "invite-text", "invite-cancel", "decide", "join-start", "join-project", "join-cancel", "prefill-clear", "remove", "role", "rotate", "trust", "leave", "confirm-answer", "dialog-answer", "unit-stop", "operate", "operate-off", "operate-on", "hold", "release", "holds", "held", "held-end"];
 /** `tower`: the sb server's tower service, when it runs one (TowerPanel). */
 /** `answers.target` reads the net afresh, so the binding and the dialog are checked again; for an answer (`quick`) it waits for that a moment only, and the dialog's id and digest decide. */
-export interface ControlDeps { /** His answers to the need cards (server/autoround.ts `need`): this computer's page and its paired phones. */ need?(json: Record<string, unknown>, remote: boolean): Promise<Reply>; /** His acts on his rules (server/rulespage.ts): this computer's page and its paired phones. */ rules?(key: string, action: string, json: Record<string, unknown>, remote: boolean): Promise<Reply>; loaded?: Hub["loaded"]; toolbox?(op: string, json: Record<string, unknown>, remote: boolean): Promise<Reply>; stateDir?: string; /** Auto mode (server/autoops.ts): `auto {on}` and `auto/confirm {id}`. */ auto?: AutoPanel; /** The Asks' answer route (server/askops.ts): `asks/<id>/answer`, judged by the store; a paired device answers as the phone. */ asks?: { answer(id: string, json: Record<string, unknown>, remote: boolean): Reply | Promise<Reply> }; /** The head page's work board acts (server/boardpanel.ts): `pool/drop {item}`. */ board?: { drop?(json: Record<string, unknown>): Promise<Reply> }; /** The boss's acts on the resource lines (server/linepanel.ts): `line/move|pause|resume|stop|drop {line, …}`. */ line?(op: string, json: Record<string, unknown>): Promise<Reply>; /** The units of the boxes this computer operates (server/operatehost.ts): a request that names one goes to its session, after the guards a paired device's write meets, and never to a local route. */ bridge?: Pick<RemoteBridge, "claim">; lan?: LanPanel; /** The marks of the `/boss gui lan` overlay: a paired device's write into a marked pane is Escape only (lan/faces.ts). */ overlay?: Overlay; lookup(key: string): Found | undefined; call?: HerdrCall; csrf: string; canonical(file?: string): string | undefined; pair?(): { url: string; rows: string[] } | undefined; remoteOn?(): Promise<void>; remoteOff?(): Promise<void>; tower?: TowerPanel; paired?: { on(): boolean; list(): unknown; unpair(id: string): boolean; unpairAll(): number; unsaved(): string | undefined }; saveFailed?(reason: string): void; spawn?(parts: string[], json: Record<string, unknown>): Promise<Reply>; close?(kind: string, json: Record<string, unknown>, refresh?: () => Promise<unknown>): Promise<Reply>; dismiss?(key: unknown): Promise<boolean>; dismissAll?(): Promise<number>; stop?(asked: Asked): boolean | void; link?: LinkPort; /** The panes accepted answers opened (answerpane.ts). */ grants?: Pick<Grants, "before" | "claim" | "get" | "live" | "drop">; server?: ServerPanel; mirrors?: Pick<ReturnType<typeof createMirrors>, "toggle" | "fresh">; secret?(file: string): Promise<boolean>; linkRequest?(file: string): Promise<boolean>; answers?: Pick<Hub, "has" | "replay" | "ended" | "send" | "probe" | "commands" | "pull"> & { /** `quick`: for an answer, which names its dialog and is refused when another stands there; a key waits for the whole reading, since a question it does not know of must hold it back. */ target(key: string, quick?: boolean): Promise<Target | undefined> }; trust?(json: Record<string, unknown>): Promise<Reply>; /** The documents the page shows (docs.ts): the answer of a Markdown block. */ docs?: { answer(cap: string, json: Record<string, unknown>): Promise<Reply> }; /** The record of answered blocks (answered.ts): a chat block's `input` carries `block {entry, index, fields}` and is recorded in the same request. */ answered?: Answered }
+export interface ControlDeps { /** His answers to the need cards (server/autoround.ts `need`): this computer's page and its paired phones. */ need?(json: Record<string, unknown>, remote: boolean): Promise<Reply>; /** His acts on his rules (server/rulespage.ts): this computer's page and its paired phones. */ rules?(key: string, action: string, json: Record<string, unknown>, remote: boolean): Promise<Reply>; loaded?: Hub["loaded"]; toolbox?(op: string, json: Record<string, unknown>, remote: boolean): Promise<Reply>; stateDir?: string; /** Auto mode (server/autoops.ts): `auto {on}` and `auto/confirm {id}`. */ auto?: AutoPanel; /** The Asks' answer route (server/askops.ts): `asks/<id>/answer`, judged by the store; a paired device answers as the phone. */ asks?: { answer(id: string, json: Record<string, unknown>, remote: boolean): Reply | Promise<Reply> }; /** The head page's work board acts (server/boardpanel.ts): `pool/drop {item}`. */ board?: { drop?(json: Record<string, unknown>): Promise<Reply> }; /** The boss's acts on the resource lines (server/linepanel.ts): `line/move|pause|resume|stop|drop {line, …}`. */ line?(op: string, json: Record<string, unknown>): Promise<Reply>; /** The units of the boxes this computer operates (server/operatehost.ts): a request that names one goes to its session, after the guards a paired device's write meets, and never to a local route. */ bridge?: Pick<RemoteBridge, "claim">; lan?: LanPanel; /** The marks of the screens only this computer answers: a paired device's write into a marked pane is Escape only, but the sheet of open questions takes its keys (lan/faces.ts). */ overlay?: Overlay; lookup(key: string): Found | undefined; call?: HerdrCall; csrf: string; canonical(file?: string): string | undefined; pair?(): { url: string; rows: string[] } | undefined; remoteOn?(): Promise<void>; remoteOff?(): Promise<void>; tower?: TowerPanel; paired?: { on(): boolean; list(): unknown; unpair(id: string): boolean; unpairAll(): number; unsaved(): string | undefined }; saveFailed?(reason: string): void; spawn?(parts: string[], json: Record<string, unknown>): Promise<Reply>; close?(kind: string, json: Record<string, unknown>, refresh?: () => Promise<unknown>): Promise<Reply>; dismiss?(key: unknown): Promise<boolean>; dismissAll?(): Promise<number>; stop?(asked: Asked): boolean | void; link?: LinkPort; /** The panes accepted answers opened (answerpane.ts). */ grants?: Pick<Grants, "before" | "claim" | "get" | "live" | "drop">; server?: ServerPanel; mirrors?: Pick<ReturnType<typeof createMirrors>, "toggle" | "fresh">; secret?(file: string): Promise<boolean>; linkRequest?(file: string): Promise<boolean>; answers?: Pick<Hub, "has" | "replay" | "ended" | "send" | "probe" | "commands" | "pull"> & { /** `quick`: for an answer, which names its dialog and is refused when another stands there; a key waits for the whole reading, since a question it does not know of must hold it back. */ target(key: string, quick?: boolean): Promise<Target | undefined> }; trust?(json: Record<string, unknown>): Promise<Reply>; /** The documents the page shows (docs.ts): the answer of a Markdown block. */ docs?: { answer(cap: string, json: Record<string, unknown>): Promise<Reply> }; /** The record of answered blocks (answered.ts): a chat block's `input` carries `block {entry, index, fields}` and is recorded in the same request. */ answered?: Answered }
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -157,7 +157,6 @@ export function checkText(text: unknown): string | Reply {
 	return typed;
 }
 
-const OVERLAY_OPEN = "A /boss gui lan screen is open in this session; only Escape can be sent to it from a paired device.";
 /** Boss commands that manage pairing, remote access, Wi-Fi, or the server: a paired device's composer and a new session's first message never run them, nor `gui view <mode>` (the local page and the terminal do). A slip guard, not a boundary: the key pad's terminal keys are not filtered. */
 const BOSS_LOCAL = /^\s*\/boss\s+(gui\s+(stop|rotate|remote|lan|devices|unpair|view\s+\S+)|server|lan|answer|link\s+decide)(?=\s|$)/;
 /** The Straw Link subcommands that change who may command this computer or answer for it, a team's roster or its key (bosslink.ts), and the ones that show a credential or a teammate's call: the same slip guard as `link decide`. `link` and `link status` stay readable. */
@@ -421,7 +420,7 @@ export function createControl({ stateDir, rules, need, loaded, toolbox, auto, as
 				}
 				if (guarded && (await requested(key, found))) throw no(403, "local_only", remote ? LINK_LOCAL : GUARDED); // a prompt's Enter would be taken by its terminal dialog as Yes
 				if (pane.agent_status === "blocked") throw no(409, "blocked", "It is waiting on a dialog; answer it in the terminal.");
-				if (guarded) guardOverlay(found, remote); // right before the write: the composer's text and Enter would answer the overlay
+				if (guarded) guardOverlay(found, { remote, operate }); // right before the write: the composer's text and Enter would answer the overlay
 				if (operate) await foremost(foreground, pane.pane_id, key, alive);
 				return writeDraft(stateDir, found.file!, () => json.as === "followUp" && pane.agent_status === "working"
 					? call("pane.send_input", { pane_id: pane.pane_id, text, keys: ["alt+enter"] }, 15_000)
@@ -438,7 +437,7 @@ export function createControl({ stateDir, rules, need, loaded, toolbox, auto, as
 				for (const [i, [method, params]] of plan.calls.entries()) {
 					if (i) await new Promise((r) => setTimeout(r, 60));
 					if (remote && asked.key !== "esc" && (await requested(key, found))) throw no(403, "local_only", LINK_LOCAL);
-					if (remote && asked.key !== "esc") guardOverlay(found); // and the overlay's mark, looked at last with nothing awaited before the write
+					if (remote && asked.key !== "esc") guardOverlay(found, { remote, operate, pad: true }); // and the overlay's mark, looked at last with nothing awaited before the write
 					if (operate) await foremost(foreground, found.pane!, key, alive); // and, for an operate session, pi's hold of the terminal
 					await writeDraft(stateDir, found.file!, () => call(method, params, 15_000)); // navigation, completion and history keys can change the draft too
 				}
@@ -461,11 +460,11 @@ export function createControl({ stateDir, rules, need, loaded, toolbox, auto, as
 					const barred = operateRawRefusal(await answers.probe(key, undefined, true));
 					if (barred) throw no(403, OPERATE_REFUSED, barred.reason, { why: barred.why });
 				}
-				const plan = await pad.dequeue(key, found, pane, sent, remote);
+				const plan = await pad.dequeue(key, found, pane, sent, remote, operate === true);
 				await live(found); // the guard took a moment: still pi, on this file
 				for (const [method, params] of plan.calls) {
 					if (remote && (await requested(key, found))) throw no(403, "local_only", LINK_LOCAL); // as in keys: a link_request may have opened since the guard looked
-					if (remote) guardOverlay(found);
+					if (remote) guardOverlay(found, { remote, operate });
 					if (operate) await foremost(foreground, found.pane!, key, alive);
 					await writeDraft(stateDir, found.file!, () => call(method, params, 15_000));
 				}
@@ -514,10 +513,14 @@ export function createControl({ stateDir, rules, need, loaded, toolbox, auto, as
 	}
 	return Object.assign(handle, { run });
 
-	/** A paired device's write is about to go to `found`'s pane: refused while a `/boss gui lan` face holds a mark on it, else noted (a face that opens within 1.5 s refuses its own answers after it). Nothing is awaited between this and the Herdr call. */
-	function guardOverlay(found: Found, remote = true) {
+	/** A paired device's write is about to go to `found`'s pane: refused while a screen that only this computer answers holds a mark on it (`pad`: a key of the terminal view, which the sheet of open questions takes), else noted (a face that opens within 1.5 s refuses its own answers after it). Nothing is awaited between this and the Herdr call. */
+	function guardOverlay(found: Found, by: { remote: boolean; operate?: true; pad?: true }) {
 		if (!overlay) return;
-		if (overlay.marked(found.pane)) throw no(409, "lan_overlay_open", remote ? OVERLAY_OPEN : GUARDED);
+		const mark = overlay.mark(found.pane);
+		if (mark && !(by.pad && keysPass(mark, by.operate))) {
+			const { reason, ...screen } = by.remote ? screenOpen(mark, by.operate) : { reason: GUARDED };
+			throw no(409, "lan_overlay_open", reason, screen);
+		}
 		overlay.wrote(found.pane);
 	}
 	/** The pane as Herdr has it now: it must still run pi, on this session's file. */

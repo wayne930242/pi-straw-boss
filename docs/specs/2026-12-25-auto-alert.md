@@ -159,8 +159,7 @@ MP Center（6）
 Skald（5）
  …
 原有等待卡（3）
-↑↓ 移動 · 空白 勾選 · 曾顯示的建議：a 本組 · A 全部
-Enter 看內容或改答案 · s 送出 · Esc 離開
+Enter 選擇 · ↑/↓ 移動 · 按 n 新增備註 · Tab 切換問題 · Esc 取消
 ```
 
 - **Enter** opens the card: question, why, options with the recommended one first, undo, what stops without it. He may pick another option, add a condition to it, write his own answer, or decline.
@@ -169,7 +168,7 @@ Enter 看內容或改答案 · s 送出 · Esc 離開
 - **Tab** and Shift+Tab, or → and ←, change cards. Behind the last card stands **Submit**, the confirmation: the marked answers, their number and their kinds.
   In a sheet he opened himself, Enter sends after a fresh check. ↑ and ↓ move between its rows, Esc leaves without sending and most other keys return to the card without marking.
   In a sheet the agent opened, the cursor starts on **Back to edit**: ↓ moves to the send row, and Enter sends only from there.
-  In both, an Enter within one second of the counts appearing sends nothing. The confirmation stays, says so and starts the second again.
+  In both, an Enter on **Submit answers** within one second of the counts appearing sends nothing; **Back to edit** works at once. The confirmation stays, says so and starts the second again.
   The second is counted in ticks of the running process, not by the clock: while it stands still he sees nothing new, and his keys wait.
 - **Esc** from the list leaves with nothing sent. Marks survive a reload of the same session in the same process, by card key and digest.
 - New cards join their group while the sheet is open and never move the row he is on.
@@ -195,7 +194,7 @@ What remains needs a tick, the Submit tab, a stray ↓ over a second later and a
 A paste is recognised by pi's bracketed paste, which arrives as one event, and marks nothing.
 The time between keys is not evidence on the list: a stalled process handles separate presses together.
 A terminal that does not bracket a paste delivers it key by key, like typing.
-In an editor an Enter therefore waits 10 ms: words that follow at once are the next line of such a paste and stay in the editor. Any other key lets the Enter through first.
+In an editor an Enter therefore waits 10 ms: words that follow at once are the next line of such a paste and stay in the editor. A Tab that begins that line stays in the text like a pasted one. Any other key lets the Enter through first.
 On the confirmation, where a wrong key can send, keys handled less than 30 ms apart still count as a burst and send nothing.
 
 If a look finishes in the 30 ms after an Enter on the confirmation, the key still works unless a card it acts on changed. In that case the sheet asks for the key again.
@@ -204,7 +203,7 @@ Outside the editor, a paste or another multi-character event cannot mark or send
 If the card closes during an edit, the text stays available to copy. Enter sends nothing.
 
 The editor counts remaining characters against 2,048 bytes for a condition or 8,192 for an answer, preserving excess text for editing.
-A paste keeps tabs and newlines and reports the number of other control characters removed.
+The Tab key does nothing in the editor. A paste keeps its tabs and newlines and reports the number of other control characters removed.
 A failed look pauses sending until the server answers and the sheet checks the card versions again.
 After 60 seconds of failures the sheet closes and reports what it kept. It restores a draft only for the same session, card and digest.
 When a card changes or closes, the terminal prints the draft and the words inside its mark for copying. It does the same when his own key removes such a mark, or puts a condition in place of his own answer or the other way round.
@@ -221,16 +220,16 @@ The collector's status line follows a rotation and returns after a teammate's tu
 要打開、勾選或送出，必須先看到對應的畫面。
 游標所在的卡片在別處回答、撤回或換掉時，畫面會停在原卡，沒有選項可按；按 Tab、Shift+Tab、← 或 → 才換到別張。
 卡片內容改過時，游標留在同一個選項；那個選項不在了，就不會停在任何選項上。
-在清單或確認畫面貼上文字，不會勾選或送出。在確認畫面，接連按鍵相隔不到 30 毫秒也不會送出。
+在清單或確認畫面貼上文字，不會勾選或送出。終端機沒有標示為貼上的文字，會當成你在打字。在確認畫面，接連按鍵相隔不到 30 毫秒也不會送出。
 
 箭頭旁的數字表示畫面上方和下方各還有幾張卡或幾行字。
 確認畫面的「採用看過且未答的建議」會勾選所有完整顯示過、還沒回答也沒有草稿的建議。
 卡片裡還有選項沒顯示過，按 Enter 會先捲到那裡。
 按 Tab 走到最後的「Submit」，核對答案、張數和種類，再按 Enter 送出。
 如果清單是智慧體打開的，要先按 ↓ 移到「送出答案」，再按 Enter。你可能還在打別的字，而一句話裡可以有數字和 Enter，不會有箭頭。
-核對畫面出現不到一秒就按 Enter，不會送出。畫面會告訴你，並重新計算一秒。
+核對畫面出現不到一秒就在「送出答案」按 Enter，不會送出。畫面會告訴你，並重新計算一秒。
 看到「檢查中」不用再按一次。確認畫面還在、勾選的卡片也都沒變，檢查通過就會送出。
-選「返回修改」回到卡片，按 Esc 離開不送。
+選「返回修改」會立刻回到卡片，按 Esc 離開不送。
 同一個工作階段執行 `/reload` 會保留勾選，內容改過的卡片除外。
 
 條件最多 2,048 位元組，自己寫的答案最多 8,192 位元組。畫面會估算剩餘字數，超過仍可修改。
@@ -400,6 +399,24 @@ He decided on 2026-12-31 that his paired phone shows the cards' texts, that he a
 - Shown before marked is the page's rule. The digest proves only that the page had this version of the card.
 - The page offers no "all as recommended" and cannot decline: it has no cancel in this version.
 - The [behaviour and the table of doors](../how-it-works.md#kept-for-the-morning-in-ade) are in how-it-works.
+
+The same day at 17:48 an agent opened the sheet while he was at his phone. Every key but Esc was refused, and the refusal named another screen. So his paired phone works the sheet in the terminal view too:
+
+- The pane keeps its here mark, now with a kind (`src/lan/faces.ts`). For the kind `sheet` the keys of his paired device pass; the composer and the take-back do not. A key marks, and only the confirmed review sends, which is what the mark protects elsewhere: a wait card's own dialog acts on one key, so it stays local.
+- An operate session is a teammate's device and passes no mark. A teammate's turn, a run and a subagent open no sheet and answer no card, as before.
+- `by` stays `terminal`: phone and keyboard keys reach the sheet through the same pane, so nothing tells which one sent.
+- A secret card's first step says that he is at the computer. The server knows whether a paired device typed into the marked pane, and such a sheet does not send that card.
+- Every other marked screen stays Escape only, and its refusal says what is open and where it is answered.
+
+### Answered somewhere else
+
+He told another main his answer that evening, and it could not be written on the card, which closed with no answer. A wait card has had a way for this since 2026-12-25 ([amendment](2026-11-07-wait-cards.md#amendment-a-card-he-answered-elsewhere-ends-2026-12-25)); a need card now has the same one (`src/server/needsettle.ts`).
+
+- `boss_wait_ask {ids, quote, where}` takes `Q<n>`. Only the main that asked the card, or the session it rotated into, ends it; the command center may end another main's with words that he typed in its pane this turn.
+- The answer is stored with `by: "owner"` and `said: { quote, where, session, name }`. `auto show`, the message to an asker and the return list say that he did not give it on the card.
+- The quote answers the card as a whole. It chooses an option only when it is that option's text and nothing else; otherwise it stands as free text.
+- It is the asker's word. It is no witness for one of his rules, and it must not become a `basis` when towers take Q ids (V2, item 3).
+- The first answer stands: a card he answered is reported as answered, and a settled one takes no later answer. A wait card lets a later press replace the note; a need card cannot, since its asker has acted on the answer by then. He tells that main, which asks him again.
 
 ## Tasks
 

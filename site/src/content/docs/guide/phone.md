@@ -58,5 +58,6 @@ Rotate after a gap you do not trust.
 ## What a phone may not do
 
 A paired phone answers questions, writes to sessions, and opens and quits units.
+In the terminal view it also works the [sheet of open questions](/pi-straw-boss/docs/guide/auto-mode/#answer-tonights-questions-first) that `/boss auto ask` or an agent opens.
 Some choices belong to this computer's own page only: allowing a new phone, deciding a Straw Link join request, `/boss gui rotate`, and every secret.
 See [Remote access](/pi-straw-boss/docs/reference/how-it-works/browser-view/) for the rules.

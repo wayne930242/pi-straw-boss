@@ -105,7 +105,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 		if (!c) return;
 		const d = draftOf(c), end = (text: string, more?: string) => (told.set(id, { text, over: true, ...(more ? { more } : {}) }), change(c, { pick: undefined }));
 		if (outcome === "accepted") (said.set(id, [saidOf(c, d), d.pick === "own" ? "" : d.note.trim()].filter(Boolean).join(m.nd_comma())), told.set(id, { text: m.nd_sent(), over: true, done: true }), drop(id));
-		else if (outcome === "closed") end(by ? { terminal: m.nd_by_terminal, gui: m.nd_by_page, phone: m.nd_by_phone, owner: m.nd_gone }[by]() : m.nd_gone(), by ? undefined : m.nd_gone_more());
+		else if (outcome === "closed") end(by ? { terminal: m.nd_by_terminal, gui: m.nd_by_page, phone: m.nd_by_phone, owner: m.nd_by_elsewhere }[by]() : m.nd_gone(), by ? undefined : m.nd_gone_more());
 		else if (status === 404) end(m.nd_gone(), m.nd_gone_more());
 		else if (outcome === "changed") (change(c, { pick: undefined }), told.set(id, { text: m.nd_changed() }));
 		else change(c, {}), told.set(id, code === "secret" ? { text: m.nd_secret(), held: true } : { text: m.nd_refused(), ...raw(reason) });

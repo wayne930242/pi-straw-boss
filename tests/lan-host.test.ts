@@ -548,6 +548,20 @@ test("RVL5-F001: Wi-Fi access off works while the GUI is stopped, status and lan
 	assert.equal((await lanOf(h)).on, false, "nothing binds");
 });
 
+test("a face is opened with what its screen is, and its session can ask whether a paired device typed into the pane", async () => {
+	const { createLanHost } = await import("../src/server/lanhost.ts");
+	const lan = createLanHost({ dir: join(world.stateDir, "unit"), primary: true, log: { line() {}, hide() {} } });
+	const { face } = await lan.handle({ cmd: "gui-lan-face", pane: PANE, open: true, kind: "sheet" });
+	assert.deepEqual(lan.faces.mark(PANE), { kind: "sheet" });
+	assert.deepEqual(await lan.handle({ cmd: "gui-lan-face", face, typed: true }), { ok: true, typed: false });
+	lan.faces.wrote(PANE);
+	assert.deepEqual(await lan.handle({ cmd: "gui-lan-face", face, typed: true }), { ok: true, typed: true });
+	await lan.handle({ cmd: "gui-lan-face", face, open: false });
+	assert.deepEqual(await lan.handle({ cmd: "gui-lan-face", face, typed: true }), { ok: false, error: "unknown_face" });
+	await lan.handle({ cmd: "gui-lan-face", pane: PANE, open: true });
+	assert.deepEqual(lan.faces.mark(PANE), {}, "an older session names no kind");
+});
+
 test("RVL5-F002: a face open without a pane field is bad_request; only an explicit null is pane-less", async () => {
 	const h = await host();
 	assert.equal((await h.ask("gui-lan-face", { open: true })).error, "bad_request");

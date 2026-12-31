@@ -306,7 +306,7 @@ test("each card says its own end: sent, answered in the terminal, reworded, refu
 	assert.equal(w.all('.nd-page input[type="radio"]').length, 0, "nothing more can be said to it");
 	assert.equal(w.text(".ru-said [role]"), m.nd_by_terminal());
 });
-for (const [by, words] of [["terminal", m.nd_by_terminal], ["gui", m.nd_by_page], ["phone", m.nd_by_phone]] as const) test(`one answered elsewhere (${by}) says where, and what he typed stays, also after he shut the page`, async (t) => {
+for (const [by, words] of [["terminal", m.nd_by_terminal], ["gui", m.nd_by_page], ["phone", m.nd_by_phone], ["owner", m.nd_by_elsewhere]] as const) test(`one answered elsewhere (${by}) says where, and what he typed stays, also after he shut the page`, async (t) => {
 	const w = await world(t);
 	await w.read(PROD);
 	w.pick("pick:own");

@@ -2,7 +2,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { asBoss } from "./autoscope.ts";
 import { drawSheet, type Marks, type SheetMemory, sheetTitle, type Snapshot, wordsOf } from "./autosheet.ts";
 import { clock } from "./autostate.ts";
-import type { Here } from "./heremark.ts";
+import type { Held, Here } from "./heremark.ts";
 import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
@@ -124,7 +124,8 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 		].join("\n") }, { triggerTurn: true, deliverAs: "steer" });
 	}
 
-	async function send(batch: Marks, signal: AbortSignal, zh: boolean) {
+	/** `held`: the pane's mark, which knows whether a paired device typed into this sheet. */
+	async function send(batch: Marks, signal: AbortSignal, zh: boolean, held?: Held) {
 		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys()), done = new Set<string>(), failed = new Map<string, string>();
 		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
 		const accepted = (id: string) => {
@@ -151,6 +152,11 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			for (const [key, m] of entries) {
 				if (!("press" in m.answer)) continue;
 				check();
+				// The first step of a secret card says he is at the computer, so a sheet his phone typed into does not take it, as the page does not from a paired device (control.ts).
+				if (m.answer.press.act === "secret" && await held?.typed()) {
+					refused(key, zh ? "這張要在電腦前輸入機密，但手機操作過這份清單。請在電腦重新打開清單再送出。" : "This secret is entered at the computer, and a paired device typed into this sheet. Open the sheet again at the computer and send it there.");
+					continue;
+				}
 				// No `asker`: even if the collector raised this wait, its owner needs the actual notice, not the sheet's counts.
 				const r = await ask({ cmd: "tower-memory", via: "ask", workspace: m.answer.workspace, json: { ...m.answer.press, sheetDigest: m.digest } });
 				if (r.ok && r.status === 200) { accepted(key); sent++; }
@@ -187,13 +193,13 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			const first = view({ ...current, waits: await waits() });
 			if (first.waits.auto || first.round?.state === "night" || stopped() || ac.signal.aborted) throw new Error(stopped() ?? "Sheet stopped");
 			if (collecting(first.round)) watch();
-			message = await asBoss(() => d.here(async () => {
+			message = await asBoss(() => d.here(async (held) => {
 				const out = await drawSheet({ showDraft, blocked: (active, label) => questionStatus(pi, active, label), tool: tool || cfg.now() - asked > 1000, ui: ctx.ui, lang: lang(), memory, first, signal: ac.signal, stopped, now: cfg.now, every: timer, refresh: async () => view(await snapshot()), only });
 				if (out.batch) { batch = true; sending = { cards: out.batch.size, done: over.promise }; }
-				const done = out.batch && await send(out.batch, ac.signal, zh), result = done ? done.text : out.reason;
+				const done = out.batch && await send(out.batch, ac.signal, zh, held), result = done ? done.text : out.reason;
 				if (done) ({ sent, failed } = done);
 				return [...out.changed, result, ...(!shutdown && (!out.batch || marks.size || drafts.size) ? [kept()] : [])].join("\n");
-			}));
+			}, "sheet")); // his paired phone's keys work it too: a key marks, and only the confirmation sends
 		} catch (e) { message = `${String(e)}\n${kept()}`; } finally { signal?.removeEventListener("abort", abort); active = undefined; void status(); }
 		if (!shutdown) tell(message); else if (batch) say(message);
 		sending = undefined; over.resolve();
@@ -207,6 +213,8 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			const no = stopped(); if (no) throw new Error(no);
 			return (await get()).cards.filter(c => c.state === "open" && c.kind === "need");
 		},
+		/** Ends an open need card with words he said somewhere else (`boss_wait_ask` with quote and where). Nothing is drawn, so neither auto mode nor a missing screen is in the way; the server judges whose card and whose words (server/needsettle.ts). */
+		settle: (q: string, said: { quote: string; where: string }, command = false) => ask({ cmd: "auto-settle", ...identity(), q, ...said, ...(command ? { command } : {}) }),
 		/** The sheet with these cards alone. */
 		needs: async (ctx: ExtensionContext, ids: readonly string[], signal?: AbortSignal) => (await run(ctx, true, signal, new Set(ids)))!,
 	};

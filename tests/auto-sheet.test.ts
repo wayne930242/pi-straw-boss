@@ -25,9 +25,11 @@ afterEach(async () => { for (const world of worlds.splice(0)) await world.stopAl
 async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(), id = "boss") {
 	if (!worlds.includes(world)) worlds.push(world);
 	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), due = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
-	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
+	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, typed: false, settle: undefined as { ok: boolean; [key: string]: unknown } | undefined, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
 	const ask = async (r: Record<string, unknown>) => {
 		requests.push(r);
+		if (r.cmd === "gui-lan-face" && r.typed) return { ok: true, typed: state.typed };
+		if (r.cmd === "auto-settle") return state.settle ?? { ok: true, q: r.q, name: "main-1", say: `${String(r.q)} said` };
 		if (r.cmd === "gui-lan-face") { state.face = r.open === true; return { ok: true, face: "F" }; }
 		if (r.cmd === "auto-alert") { state.round.words.push({ text: String(r.words) }); return { ok: true, amended: true, telling: ["Alice", "Bob"], round: state.round, cli: "node cli.mjs" }; }
 		if (r.cmd === "auto-round") return state.lost ? { ok: false, error: "no server" } : { ok: true, round: structuredClone(state.round), cards: structuredClone(cards), asked: 36, reported: 23, open: cards.length };
@@ -281,6 +283,18 @@ test("an Enter within a second sends nothing, says so and starts the second agai
 	}
 });
 
+test("at every terminal height that shows the confirmation with \"too soon\", the next Enter still sends", async () => {
+	let tight = 0;
+	for (let rows = 8; rows <= 24; rows++) {
+		const t = await terminal(2), { done } = await t.open(); t.key("1", "1"); t.state.rows = rows; t.draw();
+		t.key(enter); await settle();
+		if (!/太快，沒有送出/.test(t.draw())) { t.key(esc); await done; continue; } // too low for the counts and the words
+		tight ||= rows; t.pause(1100); t.key(enter); await settle();
+		assert.equal(t.sends().length, 1, `${rows} rows`); await done;
+	}
+	assert.ok(tight > 8 && tight < 24, `the lowest height is among those tried: ${tight}`);
+});
+
 test("after the tool opened the sheet a ↓ in the first second of the confirmation moves nothing: a completion typed elsewhere sends nothing", async () => {
 	for (const words of [[down, "@", "a", "/", "1", prev, prev, down], [up, "1", prev, prev, down]]) {
 		const t = await terminal(4), { done } = await t.open(true);
@@ -412,6 +426,16 @@ test("a revised question keeps the cursor on the option he was on, or on none wh
 	t.key(esc); await done;
 });
 
+test("Esc from the editor of a card revised meanwhile keeps the cursor on the option with the same words, or on none", async () => {
+	for (const [words, cursor] of [["原樣", /❯ 1\. 原樣（建議）/], ["照舊", undefined]] as const) {
+		const t = await terminal(2), { done } = await t.open(); t.key(down, "n", ..."only"); assert.match(t.draw(), /❯ 2\. 原樣/);
+		Object.assign(t.cards[0]!, { digest: "new" }); t.cards[0]!.need!.recommend = 0; t.cards[0]!.questions![0]!.options[0] = words; await t.tick();
+		t.key(esc); assert.ok(t.component);
+		if (cursor) assert.match(t.draw(), cursor); else assert.doesNotMatch(t.draw(), /❯/);
+		t.key(esc); await done; assert.equal(t.sends().length, 0);
+	}
+});
+
 for (const tool of [true, undefined] as const) for (const [when, stall] of [[0, 1000], [40, 1000], [300, 5000]] as const) test(`an Enter pressed while the process stood still for ${stall} ms, ${when} ms into the confirmation, sends nothing (${tool ? "tool" : "he"} opened it)`, async () => {
 	const t = await terminal(2), { done } = await t.open(tool); t.key("1"); t.component!.handleInput!("1"); t.draw(); t.pause(when);
 	t.state.now += stall; t.pause(0); // timers first, then the keys that waited
@@ -436,6 +460,8 @@ test("lines pasted into an editor by a terminal that marks no paste all stay in 
 		const words = `第一行${"\n".repeat(end === "\r\r" ? 2 : 1)}no, 2 lines${"\n".repeat(end === "\r\r" ? 2 : 1)}1`;
 		assert.deepEqual(t.answers()[0]!.replies, [open === "n" ? { choices: [1], note: words } : { text: words }]);
 	}
+	const indented = await terminal(1), sheet = await indented.open(); indented.key("3"); for (const ch of "一：\r\t二") indented.component!.handleInput!(ch);
+	indented.pause(50); indented.key(tab, enter, send); await sheet.done; assert.deepEqual(indented.answers()[0]!.replies, [{ text: "一：\n\t二" }], "a Tab that begins the next line stays; one he types does nothing");
 	const t = await terminal(3), { done } = await t.open(); t.key("3"); for (const ch of "好\r") t.component!.handleInput!(ch);
 	t.component!.handleInput!(down); t.pause(50); assert.match(t.draw(), /■ Q1 [\s\S]*❯ 2\. 原樣/); t.key(esc); await done; // another key lets the Enter through first
 });
@@ -961,10 +987,40 @@ test("boss_wait_ask takes Q ids, says which are not its own or were answered els
 	assert.equal(await late.text(), "Q2: answered elsewhere first, or taken back.");
 });
 
-test("a wait card he left ends the round before the need cards; his words end no need card, and a tower's run names where one is answered", async () => {
+test("a wait card he left ends the round before the need cards; the wait card's dialog and the sheet each mark the pane as what they are", async () => {
 	const t = await raiser([2], 1); t.press.push(() => undefined);
 	assert.deepEqual((await t.ask().text()).split("\n").map((x) => x.slice(0, 40)), ["W1: no answer (Esc); it stays open for t", "Q2: not shown (the boss left the dialog)"]);
 	assert.ok(!t.component);
-	assert.match(await t.ask({ ids: ["Q2"], quote: "yes", where: "this pane" }).text(), /^Q2: his words end no need card\. Show it to him with ids alone/);
+	const kinds = () => t.requests.filter((r) => r.cmd === "gui-lan-face" && r.open === true).map((r) => r.kind);
+	assert.deepEqual(kinds(), ["wait"]);
+	const sheet = await t.open(); t.key(esc); await sheet.done;
+	assert.deepEqual(kinds(), ["wait", "sheet"]);
 	assert.equal(t.sends().length, 0);
+});
+
+test("boss_wait_ask with his words ends a need card and draws nothing, also under auto mode; what the server says of one that it did not end is told", async () => {
+	const t = await raiser([2]), said = { quote: "照舊", where: "this pane" }, of = async () => (await t.ask({ ids: ["Q2"], ...said }).text());
+	t.state.auto = true;
+	assert.match(await of(), /^Q2: settled with his words; it is off every list and stands as his answer: Q2 said$/);
+	const sent = t.requests.filter((r) => r.cmd === "auto-settle");
+	assert.deepEqual(sent.map((r) => [r.session, r.q, r.quote, r.where, r.remote, r.subagent, r.command]), [["boss", "Q2", said.quote, said.where, false, false, undefined]]);
+	for (const [reply, line] of [
+		[{ ok: false, answered: true, error: "Q2 「x」 → 「y」" }, /^Q2: answered already: Q2 「x」 → 「y」$/],
+		[{ ok: false, foreign: true, error: "Q2 is main-2's" }, /^Q2: not settled: Q2 is main-2's$/],
+		[{ ok: false, error: "unknown command: auto-settle" }, /^Q2: not settled, still open: the sb server runs a version from before this\./],
+	] as const) { t.state.settle = reply; assert.match(await of(), line); }
+	assert.ok(!t.component); assert.equal(t.shown.length, 0); assert.equal(t.sends().length, 0);
+	assert.ok(!t.requests.some((r) => r.cmd === "gui-lan-face" || r.cmd === "auto-settle" && r.command), "no screen, and no main that is not the command center speaks as it");
+});
+
+test("a sheet that his phone typed into sends the answers and keeps back the card that asks for a secret at the computer", async () => {
+	for (const typed of [true, false]) {
+		const t = await terminal(1); t.state.typed = typed;
+		t.state.waits.push({ id: "W1", state: "open", text: "token", at: "2026-12-25", card: { type: "secret", lang: "zh-TW", do: "輸入部署權杖", secret: { name: "DEPLOY" }, from: { id: "m1", name: "main-1", role: "main" } } });
+		const { done } = await t.open();
+		for (let i = 0; i < 9 && !/檢查你的答案/.test(t.draw()); i++) t.key("1");
+		t.key(send); await done;
+		assert.deepEqual(t.sends().map((r) => r.cmd), typed ? ["auto-answer"] : ["auto-answer", "tower-memory"]);
+		if (typed) assert.match(t.a.notices.at(-1)!.text, /電腦前輸入機密.*手機操作過/); else assert.equal((t.sends()[1]!.json as { act: string }).act, "secret");
+	}
 });

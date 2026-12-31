@@ -308,7 +308,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 					hint = zh ? "太快，沒有送出。請看過張數再送" : "Too soon, nothing sent. Read the counts first";
 					read = undefined; drawn = false; return;
 				}
-				if (failedSince === undefined && confirm?.size) void refresh(confirm);
+				// The hint goes first: with "Checking…" under it the confirmation may no longer fit, and one that does not fit sends nothing.
+				if (failedSince === undefined && confirm?.size) { hint = ""; void refresh(confirm); }
 			};
 			const confirmKey = (data: string) => !keys.matches?.(data, "tui.input.newLine") && (keys.matches?.(data, "tui.select.confirm") || keys.matches?.(data, "tui.input.submit") || matchesKey(data, "enter"));
 			const canPress = (target: number) => {
@@ -321,7 +322,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (edit) {
 					const { field, editor, closed } = edit;
 					if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) return;
-					if (closed && back) { saveDraft(false); if (!gone) visit(clamp(at)); else drawn = false; return; }
+					if (closed && back) {
+						const chosen = nameOf(r, optionsOf(r)[index]);
+						saveDraft(false);
+						if (gone) drawn = false;
+						else { visit(clamp(at)); index = optionsOf(list[at]).findIndex(o => nameOf(list[at], o) === chosen); } // as `update` leaves it when no editor is open
+						return;
+					}
 					// A note which cannot be applied must not trap Esc or become part of an answer.
 					if (back && (field === "text" || failedSince !== undefined || !drawn || (editor.words().trim() && !editor.valid()))) return finish(left);
 					if (enter || back) {
@@ -388,7 +395,10 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (data === "\n") return; // the rest of a pasted line end
 						if (confirmKey(data)) { held.lines++; return; }
 						// Words right behind an Enter in an editor are the next line of a paste no terminal marked. Any other key lets the Enter through first.
-						if (edit && /^[^\x00-\x08\x0a-\x1f\x7f]/.test(data)) { stopHeld(); edit.editor.input("\n".repeat(held.lines)); held = undefined; }
+						if (edit && /^[^\x00-\x08\x0a-\x1f\x7f]/.test(data)) {
+							stopHeld(); edit.editor.input("\n".repeat(held.lines)); held = undefined;
+							if (matchesKey(data, "tab")) { edit.editor.input("\t"); lastKey = active; return tui.requestRender(); } // that line is indented
+						}
 						else release();
 						if (settled) return;
 					}

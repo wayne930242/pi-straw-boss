@@ -74,6 +74,8 @@ test("a child, a chatter, a teammate's turn and a card the night rule decided re
 	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/);
 	card({ state: "answered", ruled: { option: 0, at: w.now, undone: w.now }, answer: { by: "phone", at: w.now, answerId: "x", replies: [{ choices: [0] }] } });
 	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/);
+	card({ state: "answered", answer: { by: "owner", at: w.now, answerId: "x", replies: [{ text: "先停開" }], said: { quote: "先停開", where: "chat", session: "main-1", name: "x" } } });
+	await nothing(m.rule({ ...BAN, quote: "先停開" }), /these words/); // words the main itself wrote down for him
 	card({ state: "answered", answer: { by: "phone", at: w.now, answerId: "x", replies: [{ choices: [0] }] } });
 	assert.match(await m.rule({ ...BAN, quote: "先停開" }), /Recorded R1/, "his own answer on that card counts");
 });

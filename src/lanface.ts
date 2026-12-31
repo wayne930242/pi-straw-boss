@@ -117,7 +117,7 @@ export async function showLan(ui: ExtensionContext["ui"], d: LanDeps, start: Lan
 	/** Opens a mark at the server and takes its acknowledgement as the start of the 1.5 s the face is deaf. */
 	async function open() {
 		const sent = d.now();
-		const r = await d.ask({ cmd: "gui-lan-face", pane: d.pane, open: true }).catch((error: Error) => ({ ok: false, error: error.message }) as LanReply);
+		const r = await d.ask({ cmd: "gui-lan-face", pane: d.pane, open: true, kind: "lan" }).catch((error: Error) => ({ ok: false, error: error.message }) as LanReply);
 		if (!r.ok || typeof r.face !== "string") throw new Error(`${STEP_ANSWER}${r.error ? ` (${r.error})` : ""}`);
 		// `dead` stays: a face a paired device typed into ends only with Escape, and digits typed meanwhile are dropped.
 		[face, okSent, settleUntil, entered] = [r.face, sent, d.now() + SETTLE_MS, ""];

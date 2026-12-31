@@ -14,9 +14,13 @@ export function hereWorld(pane = "wA:p1", over: { reply?: (request: Record<strin
 		if (forced) return forced;
 		if (request.cmd === "gui-lan-face") {
 			if (request.open === true) {
-				const face = faces.open(request.pane);
+				const face = faces.open(request.pane, request.kind);
 				if (face) opened.push(face);
 				return face ? { ok: true, face } : { ok: false, error: "bad_request" };
+			}
+			if (request.typed === true) { // as lanhost.ts answers it
+				const verdict = faces.accepts(request.face);
+				return !verdict.ok && verdict.error === "unknown_face" ? { ok: false, error: "unknown_face" } : { ok: true, typed: !verdict.ok };
 			}
 			return { ok: true, closed: faces.close(request.face) };
 		}

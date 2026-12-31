@@ -27,11 +27,11 @@ If that card was answered or withdrawn elsewhere, it stays there with nothing to
 - Tab to **Submit**, after the last card, to review your answers, then press Enter to send your answers directly to the askers.
   If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Submit answers** first, then Enter.
   This way, a sentence you were typing for the prompt can’t send anything.
-  An Enter in the first second sends nothing, and the second starts again.
+  An Enter on **Submit answers** in the first second sends nothing, and the second starts again.
   **Use seen recommendations** marks the recommendation of each open card you have seen in full and not answered.
   If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
-  Choose **Back to edit** to change an answer, or press Esc to leave without sending.
-  Pasting or holding a key cannot confirm a batch.
+  Choose **Back to edit** to change an answer; it works at once. Or press Esc to leave without sending.
+  Pasting or holding a key cannot confirm a batch. A paste that your terminal does not mark as one counts as typing.
 - Esc from the list and ten minutes of inactivity both close the sheet without sending.
   Marks survive `/reload` in the same session, but a changed card comes back unmarked.
 
@@ -50,7 +50,13 @@ Neither drafts nor marks carry over to another session.
 
 Check the target time and outstanding cards when you start `/boss auto on`.
 Unanswered cards wait for you, even for reversible changes. After `/boss auto off`, use `/boss auto ask` to answer them.
-The sheet is available only in the terminal.
+
+The sheet is a terminal screen. On your paired phone, open the session's terminal view and use its keys: they work the sheet as your keyboard does.
+A card that asks for a secret is still answered at the computer.
+You can also answer the questions under **Kept for the morning** on the page.
+
+If you answered a question somewhere else, in a chat or another session, tell the agent that asked it.
+It ends the card with your words and where you said them (`boss_wait_ask` with `quote` and `where`), and your list for the morning names every card that ended this way.
 
 ## Turning it on and off
 
