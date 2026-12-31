@@ -135,6 +135,12 @@ test("a successor whose first tool call came before the hand-over was written ha
 	assert.deepEqual([B, D].map((id) => [w.piece(id)!.id, w.piece(id)!.parts.map((p) => p.origin)]), [[pieces[0], [item]], [pieces[1], [item, other]]]);
 	await w.minutes(12);
 	assert.deepEqual([end(B), end(D), w.open().length], [undefined, undefined, 2]);
+	const [E, F] = [sid(5), sid(6)], several = { kind: "unknown", teams: [TEAM, "e".repeat(32)], sent: [{ device: DESK, ref: "m1" }, { device: DEVICES.bob.id, ref: "m2" }], parent: "w_aaaaaaaaaa" } as const;
+	for (const id of [E, F]) w.main(id, { status: "working" });
+	const its = w.take(E, item).id;
+	w.take(F, { ...several, teams: [...several.teams], sent: [...several.sent] }); // a turn that a main with several senders began
+	markHandedOver(w.stateDir, w.fileOf(E), { at: w.now(), to: F });
+	assert.deepEqual([w.piece(F)!.id, w.piece(F)!.parts.map((p) => p.origin)], [its, [item, several]], "nobody's by its sender, and still those things' work");
 });
 
 test("an item of its predecessor that a successor claims before the hand-over is written stays in the piece, and says when that is finished", async () => {

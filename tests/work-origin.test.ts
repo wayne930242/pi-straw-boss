@@ -146,6 +146,14 @@ test("work handed on is from the sender of what is not settled yet: one is named
 	assert.deepEqual(senderOf(w.stateDir, a)!.sent!.at(-1), { device: DESK }, "work that no id names is known to be in it");
 });
 
+test("what one session hands to another more than once is one part, that names its giver still when the senders are several", () => {
+	const [a, b] = [w.main(sid(1)), w.main(sid(2))], from = w.take(a, { kind: "message", device: DESK, team: TEAM, ref: "m1" }), give = () => { passWork(w.stateDir, { from: a, to: b, now: w.now(), join: true }); return w.piece(b)!.parts.map((p) => p.origin); };
+	assert.deepEqual(give(), [{ kind: "message", device: DESK, team: TEAM, ref: "m1", parent: from.id }]);
+	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device: OTHER, team: TEAM, ref: "m2" } }, now: w.now() });
+	for (let i = 0; i < 2; i++) assert.deepEqual(give(), [{ kind: "unknown", team: TEAM, sent: [{ device: DESK, ref: "m1" }, { device: OTHER, ref: "m2" }], parent: from.id }]);
+	assert.equal(w.piece(b)!.main, undefined, "a session that is no main stays none");
+});
+
 test("a message to the tower: the ally run has a piece from its device, and so has the main it opens", async () => {
 	const world = new TowerWorld();
 	try {

@@ -15,6 +15,8 @@ export interface Sent { device: string; ref?: string }
 export interface Origin { kind: OriginKind; team?: string; teams?: string[]; device?: string; ref?: string; sent?: Sent[]; parent?: string }
 /** Every team it came by. */
 export const teamsOf = (o: Origin): string[] => o.teams ?? (o.team === undefined ? [] : [o.team]);
+/** The team it belongs to: the first part's, whatever the look found before that part had one, else what the look found. */
+export const teamOf = (p: Pick<Piece, "parts" | "team">): string | undefined => teamsOf(p.parts[0]!.origin)[0] ?? (p.team && "team" in p.team ? p.team.team : undefined);
 /** Every thing that a device sent and that this work serves. */
 export const sentOf = (o: Origin): Sent[] => o.sent ?? (o.device === undefined ? [] : [{ device: o.device, ...(o.ref === undefined ? {} : { ref: o.ref }) }]);
 /** `item`, `ticket`: the pool item and the ticket its session holds for it (an item bound to a ticket has both, so its pickup is no second part). `done`: when that was settled. */
@@ -80,12 +82,13 @@ export const holder = (p: Piece): PieceOwner => p.owners.at(-1)!;
 export const senderKey = (o: Origin) => (o.kind === "ticket" || o.kind === "self" ? "self" : o.kind === "hand" || o.kind === "unknown" ? o.kind : `device:${o.device ?? ""}`);
 /**
  * Who the work a piece does now is from, for what it hands on: the sender of its unsettled parts; `unknown` when they have several; the newest part's when none is left. Nobody can say which of several ids the handed work belongs to, so all of them go
- * with it: none of these things is done while that work goes on. The teams stay with an unknown sender too, since they say who may read of the work.
+ * with it: none of these things is done while that work goes on. The teams stay with an unknown sender too, since they say who may read of the work;
+ * a part that names none is its piece's team's.
  */
 export function senderNow(p: Pick<Piece, "parts" | "team">): Origin {
 	const undone = p.parts.filter((x) => x.done === undefined), from = (undone.length ? undone : p.parts.slice(-1)).map((x) => x.origin), last = from.at(-1)!;
 	const all = <K extends keyof Origin>(key: K) => { const vs = new Set(from.map((o) => o[key])); return vs.size === 1 ? last[key] : undefined; };
-	const teams = [...new Set(from.flatMap(teamsOf))], team = teams[0] ?? (p.team && "team" in p.team ? p.team.team : undefined), teamed = teams.length > 1 ? { teams } : team === undefined ? {} : { team };
+	const its = p.team && "team" in p.team ? [p.team.team] : [], teams = [...new Set(from.flatMap((o) => { const own = teamsOf(o); return own.length ? own : its; }))], teamed = teams.length > 1 ? { teams } : teams.length ? { team: teams[0]! } : {};
 	const things = [...new Map(from.flatMap(sentOf).map((x) => [`${x.device}\0${x.ref ?? ""}`, x])).values()], sent = things.some((x) => x.ref !== undefined) ? { sent: things } : {};
 	if (from.some((o) => senderKey(o) !== senderKey(last))) return { kind: "unknown", ...teamed, ...sent };
 	const kind = all("kind") ?? from.findLast((o) => o.kind !== "operate" && o.kind !== "ticket")!.kind, ref = all("ref"), parent = all("parent");
@@ -101,7 +104,7 @@ export function joined(p: Piece, part: Part): Piece {
 	const o = part.origin, open = p.parts.filter((x) => x.done === undefined);
 	if (part.item !== undefined ? open.some((x) => x.item === part.item) : o.ref !== undefined && o.kind !== "ticket" && open.some((x) => x.origin.ref === o.ref && x.origin.kind === o.kind)) return p;
 	const given = part.item === undefined && o.parent !== undefined ? open.find((x) => x.item === undefined && x.origin.parent === o.parent) : undefined;
-	if (given) return { ...p, parts: p.parts.map((x) => (x === given ? { ...x, origin: senderNow({ parts: [x, part] }) } : x)) };
+	if (given) return { ...p, parts: p.parts.map((x) => (x === given ? { ...x, origin: { ...senderNow({ parts: [x, part], team: p.team }), parent: o.parent! } } : x)) };
 	if (part.item === undefined && part.ticket !== undefined && open.some((x) => x.ticket?.toLowerCase() === part.ticket!.toLowerCase())) return p;
 	if (p.parts.length === 1 && p.parts[0]!.origin.kind === "self" && bare(p.parts[0]!) && (o.ref !== undefined || o.sent !== undefined || part.item !== undefined)) { const { team: _team, ...rest } = p; return { ...rest, parts: [part] }; }
 	return { ...p, parts: [...p.parts, part] };
@@ -113,9 +116,9 @@ export function caused(p: Piece, part: Part, began: number): Piece {
 	const { team: _team, ...rest } = p;
 	return { ...rest, parts: [part] };
 }
-/** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out; an item or a ticket never is, since it says when the work is finished. */
+/** `mine`, which a successor took up before the work was handed to it, goes into that work's piece: one session has one open piece. What it holds that says nothing new (the turn that read the hand-over) is left out; an item or a ticket never is, since it says when the work is finished, nor what names a team or a thing that was sent. */
 export const merged = (p: Piece, mine: Piece): Piece =>
-	mine.parts.filter((x) => (x.origin.parent !== p.id || x.item !== undefined || x.ticket !== undefined) && !(bare(x) && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
+	mine.parts.filter((x) => (x.origin.parent !== p.id || x.item !== undefined || x.ticket !== undefined) && !(bare(x) && !x.origin.sent && !teamsOf(x.origin).length && (x.origin.kind === "self" || x.origin.kind === "unknown"))).reduce(joined, p);
 
 /** The parts that name something its session holds: they say when its last item is finished. */
 export const held = (p: Pick<Piece, "parts">) => p.parts.filter((x) => x.item !== undefined || x.ticket !== undefined);

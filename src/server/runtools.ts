@@ -128,6 +128,8 @@ export interface ToolHost {
 	slipEvents?(): SlipEvent[];
 	/** The tower's opener for an integrator (opener.ts, `role: "integrator"`): the same one for a local and an ally run, and it leaves no ally route, since the integrator is the tower's own main. */
 	openIntegrator?(request: OpenRequest): Promise<Opened>;
+	/** The session took a message of this run: an ally run's work goes on there. */
+	gave?(session: string): void;
 	/** What the server keeps of a forward it stamped, for the car book to check a slip's coordinator against. */
 	noteForward?(f: { fwd: string; from: string; to: string[]; text: string }): void;
 	/** Auto mode (§6): a reply to a session whose blocked `call_tower` this run took is noted with its gist and the `basis` the run named; the server checks the basis and records `none` for a missing or wrong one. */
@@ -696,6 +698,7 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			// A forward, and a reply that settles a slip, count only when the target itself took them (confirmsend.ts).
 			const result = await reach.post(target.id, sent, "tower_reply", "session", reply, ally && host.who.device ? `remote:${host.who.device}` : undefined, undefined, { ...(stamped ? { fwd: stamped.fwd, fwdFrom: stamped.fwdFrom } : {}), ...(dlv ? { dlv } : {}) }, stamped !== undefined || answered !== undefined);
 			if (result.status !== "sent") throw new Error(`${shown} did not take the message: ${result.status} ${result.code ?? ""} ${result.detail ?? ""}`.trim());
+			host.gave?.(target.id);
 			if (answered) markHandled(host.who.id, answered.id);
 			if (stamped && !stamped.route) forwarded(host, { fwd: stamped.fwd, from: stamped.fwdFrom, to: [target.id], text: stamped.came });
 			host.decided?.(target.id, message, args.basis);

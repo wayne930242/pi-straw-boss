@@ -137,7 +137,7 @@ export function passWork(stateDir: string, o: { from: string; to: string; now: n
 	const giver = safely(stateDir, "pass on", () => pieceFor(stateDir, o.from)), taker = safely(stateDir, "pass on", () => pieceFor(stateDir, o.to));
 	if (taker && (!o.join || taker.id === giver?.id)) return;
 	const origin: Origin = giver ? { ...senderNow(giver), parent: giver.id } : o.or ?? { kind: "unknown" };
-	takeWork(stateDir, { owner: { kind: "session", id: o.to }, part: { origin, ...(o.title ? { title: o.title } : {}) }, now: o.now, main: true, ...(o.name ? { name: o.name } : {}), ...(o.cwd ? { cwd: o.cwd } : {}) });
+	takeWork(stateDir, { owner: { kind: "session", id: o.to }, part: { origin, ...(o.title ? { title: o.title } : {}) }, now: o.now, ...(o.join ? {} : { main: true }), ...(o.name ? { name: o.name } : {}), ...(o.cwd ? { cwd: o.cwd } : {}) });
 }
 
 /** Ended pieces go after 7 days, with notes nobody took. An open piece never loses its file. */
