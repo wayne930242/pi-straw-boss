@@ -133,10 +133,10 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 		},
 		/**
 		 * One reading of the net: the mirrors it saw are opened or refreshed (their subject and place; never their number, since or item), an open mirror it did not see is closed (`owner`, or `asker-ended` when its
-		 * asker's session is not on the net), and a blocking Ask whose asker is missing from two readings `GONE_MS` apart ends as `asker-ended`. `place` fills a blocking Ask's place from the net once it is known.
+		 * asker's session is not on the net), and a blocking Ask whose asker is missing from two readings `GONE_MS` apart ends as `asker-ended`. `place` fills a blocking Ask's place from the net once it is known. `at`: when the reading began.
 		 * A need card is held as a blocking Ask is, and first goes to the session its asker rotated to (`rotated`, asked only for an asker that is not on the net).
 		 */
-		sync(seen: MirrorEntry[], live: Set<string>, place?: (session: string) => Partial<Asker> | undefined, rotated: (session: string) => string = (id) => id): void {
+		sync(seen: MirrorEntry[], live: Set<string>, place?: (session: string) => Partial<Asker> | undefined, rotated: (session: string) => string = (id) => id, at = now()): void {
 			const by = new Map(seen.map((e) => [e.mirror, e]));
 			for (let r of [...asks.values()].filter((x) => x.state === "open")) {
 				if (r.kind === "need" && !live.has(r.asker.session)) {
@@ -158,8 +158,8 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 					continue;
 				}
 				const first = missed.get(r.id);
-				if (first === undefined) missed.set(r.id, now());
-				else if (now() - first >= GONE_MS) end(r, "asker-ended");
+				if (first === undefined) missed.set(r.id, at);
+				else if (at - first >= GONE_MS) end(r, "asker-ended");
 			}
 			for (const e of by.values()) create({ kind: e.kind, blocking: false, mirror: e.mirror, asker: e.asker, subject: oneLine(e.subject) || "?", ...(e.item ? { item: e.item } : {}), since: e.since });
 		},

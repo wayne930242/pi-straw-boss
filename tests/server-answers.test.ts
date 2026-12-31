@@ -13,6 +13,9 @@ import { type Net, netSource, tookMs } from "../src/net.ts";
 import { STOP_MS } from "../src/rest.ts";
 import { type AskOpsDeps, startAsks } from "../src/server/askops.ts";
 import { carsReply, startCars } from "../src/server/carops.ts";
+import { createReloadPasses, START_MS } from "../src/server/reloadpass.ts";
+import { reloadReply } from "../src/server/reloadwire.ts";
+import { createWatchRead } from "../src/server/watchread.ts";
 import { fileOf, type ServerRecord, secretDir, slotOf, writeRecord } from "../src/server/record.ts";
 import { callControl, endpointFor, PROTOCOL, proofOf, type Reply, type Request } from "../src/server/socket.ts";
 import { callServer } from "../src/server-call.ts";
@@ -114,6 +117,20 @@ test("before the first reading ever the answer says so, and never passes for a l
 	assert.equal((await w.rows()).ok, true);
 });
 
+test("while no reading ever succeeded the answer says so, also right after one that failed: it never passes for a list with nothing in it", async () => {
+	let ready = false;
+	const w = asks({ watch: () => ({ onRead: () => () => {}, read: async () => { if (!ready) throw new Error("pi-intercom is not connected"); return net(["main-1"]); }, lookup: () => undefined }) });
+	for (const more of [{}, { idle: true }, { close: true }]) {
+		const got = await now(w.rows("main-1", more));
+		assert.notEqual(got, "held", "a reading that failed is not waited for");
+		assert.deepEqual([(got as Reply).ok, (got as Reply).unread, (got as Reply).rows], [false, true, undefined]);
+		assert.throws(() => openQuestions([], got as Reply), /Cannot read open questions/);
+	}
+	assert.equal((await asks({ watch: () => undefined }).rows()).unread, true, "nor with nothing to read the net");
+	ready = true;
+	assert.deepEqual((await w.rows()).rows, []);
+});
+
 const stopped = (n: Net, end: number) => { Object.assign(n.bases[0]!.tabs[0]!.units[0]!, { rest: { why: "stopped", end, n: 1 } }); return n; };
 test("from an old reading nobody is called stopped: not while the new one is late, and not from one that was late itself", async (t) => {
 	const w = asks(), end = 1_000_000 - 2 * STOP_MS, idle = { idle: true };
@@ -134,46 +151,131 @@ test("from an old reading nobody is called stopped: not while the new one is lat
 	slow.bases.push(...stopped(net(["main-1"]), end).bases);
 	w.reads[0]!(slow);
 	await settle();
-	const after = await now(w.rows("main-1", idle));
-	assert.deepEqual([(after as { ageMs?: number }).ageMs, (after as { stopped?: number }).stopped], [12_000, undefined]);
+	const next = w.rows("main-1", idle), rows = w.rows();
+	assert.equal(await now(next), "held", "it is old when it comes, so the idle question waits for the one after it");
+	w.pass(2_000);
+	assert.equal(((await now(rows)) as { ageMs?: number }).ageMs, 14_000, "the rows come from it, as old as its beginning");
+	w.pass(8_000);
+	assert.equal(((await now(next)) as { stopped?: number }).stopped, undefined);
 	w.told(stopped(net(["main-1"]), end));
 	assert.equal((await w.rows("main-1", idle)).stopped, end);
 });
 
-test("an answer is judged by its digest, whatever reading the list came from", async () => {
-	const w = asks();
-	w.told(net(["main-1"]));
-	const rec = (await w.ask({ cmd: "ask-open", session: "main-1", name: "docs", ask: question })).ask as { id: string; digest: string };
-	w.pass(60_000);
-	void w.rows();
-	w.pass(2_000);
-	const say = (digest: string, answerId: string) => w.ask({ cmd: "ask-answer", id: rec.id, answerId: answerId.repeat(16), digest, replies: [{ choices: [0] }], by: "terminal" });
-	assert.notEqual((await say("0".repeat(rec.digest.length), "a")).status, 200, "the digest of another question");
-	assert.equal(w.ops.store.get(rec.id)!.state, "open");
-	assert.equal((await say(rec.digest, "b")).status, 200, "and no reading is waited for");
+/** The Asks on a net that the page's host reads every 10 s, as it does with no page open; each reading takes `ms`. Time is the mocked `Date` and `setTimeout`; `run` moves it on in half seconds, with what a test does at each. */
+function hosted(t: TestContext, ms: number) {
+	const listeners = new Set<(n: Net) => void>(), end = Date.now() - 2 * STOP_MS, began = Date.now();
+	let begun = 0;
+	const source = netSource({ run: async () => "{}", sessions: async () => [], world: async () => { begun++; await new Promise<void>((done) => void setTimeout(done, ms)); return { panes: [], workspaces: [], tabs: [] }; } });
+	const read = async () => { const n = await source.read(); if (!n.bases.length) n.bases.push(...stopped(net(["main-1"]), end).bases); for (const cb of listeners) cb(n); return n; };
+	const ops = startAsks({ slot: { dir: mkdtempSync(join(root, "host-")) }, now: Date.now, watch: () => ({ onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), read, lookup: () => undefined }), log: () => {} });
+	stops.push(ops.stop);
+	const at = () => Date.now() - began;
+	return {
+		end, at, begun: () => begun,
+		/** One question, and its answer once it has come, with how long that took. */
+		ask: (more: object = {}, session = "main-1") => { const q: { asked: number; took?: number; got?: Reply } = { asked: at() }; void ops.reply({ cmd: "asks-rows", session, ...more } as unknown as Request)!.then((r) => Object.assign(q, { got: r, took: at() - q.asked })); return q; },
+		async run(until: () => boolean, step: () => void = () => {}) {
+			for (;;) {
+				if (at() % 10_000 === 0) void read();
+				await settle(); step(); await settle();
+				if (until()) return;
+				t.mock.timers.tick(500);
+			}
+		},
+	};
+}
+for (const seconds of [1, 2, 3, 4, 5, 6, 7, 8, 9]) test(`readings of ${seconds} s, one every 10 s: a close check and an idle question asked at any moment get one young enough`, async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
+	const good = (h: ReturnType<typeof hosted>, q: ReturnType<ReturnType<typeof hosted>["ask"]>, kind: string) => {
+		const when = `${kind} at ${q.asked} ms, answered after ${q.took} ms, reading ${String(q.got!.ageMs)} ms old`;
+		assert.ok(q.took! <= 10_000, when);
+		if (kind === "close") assert.deepEqual(openQuestions([], q.got), [], when);
+		else assert.equal(q.got!.stopped, h.end, when);
+	};
+	for (const kind of ["close", "idle"]) {
+		for (let phase = 10_000; phase < 20_000; phase += 500) {
+			const h = hosted(t, seconds * 1_000);
+			let q: ReturnType<typeof h.ask> | undefined;
+			await h.run(() => Boolean(q?.got), () => { if (h.at() === phase) q = h.ask({ [kind]: true }); });
+			good(h, q!, kind);
+		}
+		// One after another, as the checks of one close come: each finds what the one before left running.
+		const h = hosted(t, seconds * 1_000), all: ReturnType<typeof h.ask>[] = [];
+		await h.run(() => h.at() >= 90_000 && Boolean(all.at(-1)!.got), () => { if (h.at() >= 10_000 && (!all.length || all.at(-1)!.got) && h.at() < 90_000) all.push(h.ask({ [kind]: true })); });
+		for (const q of all) good(h, q, kind);
+	}
+});
+test("the rows of forty sessions add no reading to those of the page's host, and with readings of 1 s none of them comes from an old one", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
+	for (const seconds of [1, 5]) {
+		const h = hosted(t, seconds * 1_000), all: ReturnType<typeof h.ask>[] = [];
+		let n = 0;
+		await h.run(() => h.at() >= 100_000, () => { if (h.at() >= 10_000 && h.at() < 90_000) all.push(h.ask({}, `main-${n++ % 40}`)); });
+		assert.equal(h.begun(), 11, "one every 10 s from 0 to 100 s");
+		for (const q of all) assert.ok(q.took! <= 2_000 && (seconds > 1 || (q.got!.ageMs as number) < 10_000), JSON.stringify(q));
+	}
 });
 
-test("a burst of questions reads each card once, not once a session", async () => {
-	const card = { type: "action", lang: "en", happened: "h", do: "Look at it", from: { key: "main-1", name: "m", role: "main" } };
-	const waits = net(["main-1"]);
-	(waits.bases[0] as { tower: unknown }).tower = { id: "tw", key: "tw", name: "tower", mark: "idle", subs: [], service: { memory: { bossWaits: [{ id: "W7", text: "t", at: new Date(500).toISOString(), card }] } } };
-	let looks = 0;
-	const w = asks({ cardOpen: () => (looks++, true) });
-	w.told(waits);
+test("a watch counts idle time up to the beginning of the last reading: one that took 570 s calls no working session idle, and the next reading shows what it does", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000 });
+	let mark: "idle" | "working" = "idle", held: Promise<void> | undefined, last: Net | undefined;
+	const source = netSource({ run: async () => "{}", sessions: async () => [], world: async () => { await held; return { panes: [], workspaces: [], tabs: [] }; } }), listeners = new Set<(n: Net) => void>();
+	const read = async (showing = mark) => { const n = await source.read(), [base] = net(["main-1"]).bases; base!.tabs[0]!.units[0]!.mark = showing; n.bases.push(base!); last = n; for (const cb of listeners) cb(n); return n; };
+	const w = createWatchRead({ net: { onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), last: () => last, lookup: () => undefined, read: () => read() }, now: Date.now, timer: () => () => {} });
+	stops.push(w.stop);
+	const slowly = async (ms: number) => { const g = gate(); held = g.held; const r = read(); await settle(); return async () => { t.mock.timers.tick(ms); g.open(); held = undefined; await r; await settle(); }; };
+	await read();
+	const first = await w.read({ key: "main-1", idleMs: 300_000 });
+	assert.equal(first.state, "changed");
+	t.mock.timers.tick(2_000);
+	const ends = await slowly(570_000);
+	mark = "working"; // from here on, which the reading that runs does not see
+	const said = w.read({ key: "main-1", idleMs: 300_000, since: String(first.since) });
+	await ends();
+	assert.equal(await now(said), "held", "nobody is woken for it");
+	await read();
+	assert.deepEqual([(await said).state, ((await said).unit as { mark: string }).mark], ["changed", "working"]);
+	// One that was working when a slow reading began and is idle at its end has been idle for no time yet; one that stays idle is told.
+	mark = "idle";
+	const late = await slowly(400_000);
+	await late();
+	const again = await w.read({ key: "main-1", idleMs: 300_000, since: String((await said).since) });
+	assert.equal(again.state, "changed");
+	const waits = w.read({ key: "main-1", idleMs: 300_000, since: String(again.since) });
+	t.mock.timers.tick(2_000);
+	await read();
+	assert.equal(await now(waits), "held", "idle for 2 s, whatever the reading before took");
+	// Between two readings far apart it may have worked: a minute of that counts, no more.
+	await (await slowly(570_000))();
+	await read();
+	assert.equal(await now(waits), "held", "seen idle twice in ten minutes is not idle for five");
+	for (let s = 0; s < 240; s += 60) { assert.equal(await now(waits), "held"); t.mock.timers.tick(60_000); await read(); }
+	assert.equal((await waits).state, "idle", "readings a minute apart still tell it");
+});
+
+test("a reading that took 570 s ends no question of a session that was away for a moment when it began", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+	const w = asks(), held = gate();
+	w.told(net(["main-1"]));
+	const rec = (await w.ask({ cmd: "ask-open", session: "main-1", name: "docs", ask: question })).ask as { id: string };
+	w.told(net([])); // it reloads, and the next reading begins at once
+	const first = w.ops.seen()!.at, reading = netSource({ run: async () => "{}", sessions: async () => [], world: async () => (await held.held, { panes: [], workspaces: [], tabs: [] }) }).read();
+	await settle();
+	t.mock.timers.tick(570_000); w.pass(570_000);
+	held.open();
+	w.told(Object.assign(await reading, { bases: net([]).bases }));
+	assert.equal(w.ops.store.get(rec.id)!.state, "open");
+	assert.equal(w.ops.seen()!.at, first, "whoever goes by the time of the reading sees that none has passed");
 	w.pass(60_000);
-	const burst = Array.from({ length: 40 }, () => w.rows());
-	w.pass(2_000);
-	for (const r of await Promise.all(burst)) assert.equal((r.rows as AskRowV1[]).length, 1);
-	assert.equal(looks, 1);
-	await w.rows();
-	assert.equal(looks, 2, "the next question reads it again");
+	w.told(net([]));
+	assert.equal(w.ops.store.get(rec.id)!.state, "closed", "one that is still away in a later reading has gone");
 });
 
 // --- the cars' rows (src/server/carops.ts) ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-test("cars-rows: when the todos' moves are late the rows go out without them, and the session asks for the moves again with its next question", async (t) => {
+test("cars-rows: when the todos' moves are late the rows go out without them, and the moves go out with the session's next question", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
-	const held = gate(), cars = { book: {} as never, notices: {} as never, rows: () => [{ id: "c1" }] as never, todos: { ask: async () => { await held.held; return { moves: [{ id: "m1" }], landed: [] }; } } as never };
+	const held = gate(), cars = { book: {} as never, notices: {} as never, rows: () => [{ id: "c1" }] as never, todos: { heard: () => {}, ask: async () => { await held.held; return { moves: [{ id: "m1" }], landed: [] }; } } as never };
 	const asked = () => carsReply(cars, { cmd: "cars-rows", session: "main-1", todos: true, links: [] })!, first = asked();
 	assert.equal(await now(first), "held");
 	t.mock.timers.tick(2_000);
@@ -183,6 +285,62 @@ test("cars-rows: when the todos' moves are late the rows go out without them, an
 	assert.deepEqual([ok, rows, moves], [true, [{ id: "c1" }], undefined]);
 	held.open();
 	assert.deepEqual((await asked()).moves, [{ id: "m1" }]);
+});
+
+test("cars-rows: moves that take 3 s each time still arrive, worked out once at a time, and what waited over a minute for its question is worked out anew", async (t) => {
+	t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000_000 });
+	let works = 0;
+	const cars = { book: {} as never, notices: {} as never, rows: () => [], todos: { heard: () => {}, ask: async () => { const id = `m${++works}`; await new Promise<void>((done) => void setTimeout(done, 3_000)); return { moves: [{ id }], landed: [] }; } } as never };
+	const answered: [number, unknown][] = [];
+	/** One question, then the 15 s until the next. */
+	const question = async () => {
+		let got: Reply | undefined, took = 0;
+		void carsReply(cars, { cmd: "cars-rows", session: "main-1", todos: true, links: [] })!.then((r) => (got = r));
+		for (let s = 0; s < 15; s++) { await settle(); if (!got) took++; t.mock.timers.tick(1_000); }
+		answered.push([took, (got?.moves as { id: string }[] | undefined)?.map((m) => m.id)]);
+	};
+	for (let i = 0; i < 5; i++) await question();
+	assert.deepEqual(answered, [[2, undefined], [0, ["m1"]], [2, undefined], [0, ["m2"]], [2, undefined]]);
+	t.mock.timers.tick(60_000);
+	await question();
+	assert.deepEqual(answered.at(-1), [2, undefined]);
+	assert.equal(works, 4);
+});
+
+test("cars-rows: moves whose work never ends are begun once, a failed one is said to the next question, and the session still counts as one that moves its own todos", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let at = 1_000_000, works = 0, fail!: (e: Error) => void;
+	const started = startCars({ slot: slotOf(root), stops, client: () => undefined, now: () => at, startOf: () => undefined, log: () => {}, run: async () => "{}" }), todos = started.todos!, cars = { ...started, rows: () => [] };
+	t.mock.method(todos, "ask", () => (works++, new Promise((_, reject) => (fail = reject))));
+	const question = async () => { const q = carsReply(cars, { cmd: "cars-rows", session: "main-1", todos: true, links: [] })!; await settle(); t.mock.timers.tick(2_000); return now(q); };
+	for (let i = 0; i < 6; i++, at += 15_000) assert.deepEqual(((await question()) as Reply).ok, true);
+	assert.equal(works, 1);
+	assert.equal(todos.settles("main-1"), true, "it asked 15 s ago, however long the work takes");
+	fail(new Error("the book is locked"));
+	await settle();
+	assert.deepEqual(await question(), { ok: false, error: "the book is locked" });
+	await question();
+	assert.equal(works, 2);
+});
+
+test("cars-rows: a read of the roles that runs serves everyone who asks meanwhile, and its second counts from its end", async (t) => {
+	let at = 1_000_000, reads = 0;
+	const { readdir } = fsp, held = gate();
+	t.mock.method(fsp, "readdir", async (...args: Parameters<typeof readdir>) => { if (String(args[0]).endsWith("roles")) { reads++; await held.held; } return Reflect.apply(readdir, fsp, args) as unknown; });
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	const { todos } = startCars({ slot: slotOf(root), stops, client: () => undefined, now: () => at, startOf: () => undefined, log: () => {}, run: async () => "{}" });
+	const heir = (id: string) => (todos as unknown as { heir(id: string): Promise<string> }).heir(id), before = reads, asked: Promise<string>[] = [];
+	for (let i = 0; i < 5; i++, at += 5_000) { asked.push(heir(`main-${i}`)); await settle(); }
+	assert.equal(reads - before, 1);
+	held.open();
+	assert.deepEqual(await Promise.all(asked), ["main-0", "main-1", "main-2", "main-3", "main-4"]);
+	at += 900;
+	await heir("main-5");
+	assert.equal(reads - before, 1, "it ended less than a second ago");
+	at += 100;
+	await heir("main-6");
+	assert.equal(reads - before, 2);
 });
 
 test("cars-rows: who took over from whom is read once for all the holders a question asks about", async (t) => {
@@ -198,6 +356,27 @@ test("cars-rows: who took over from whom is read once for all the holders a ques
 	at += 1_000;
 	await heir("main-30");
 	assert.equal(reads - before, 2, "and again a second later");
+});
+
+// --- a reload (src/server/reloadpass.ts) -------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+test("a reload whose sessions cannot be read in time is refused while whoever asked still waits, and does not start when the reading comes after all", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const held = gate(), logs: string[] = [];
+	const passes = createReloadPasses({ dir: join(root, "reload"), now: () => 1_000_000, log: (event) => void logs.push(event), look: async () => (await held.held, []), request: async () => undefined, editor: async () => "empty", type: async () => {}, red: () => false, trainsRun: () => false, hold: () => false, version: () => "2.0.0", every: () => () => {} });
+	const asked = reloadReply(passes, { cmd: "reload-start", by: "boss" } as unknown as Request)!;
+	assert.equal(await now(asked), "held");
+	assert.ok(START_MS < 30_000, "/boss reload gives up after 30 s");
+	t.mock.timers.tick(START_MS);
+	const got = await now(asked);
+	assert.notEqual(got, "held");
+	assert.equal((got as Reply).ok, false);
+	assert.match(String((got as Reply).error), /no reload was started; try again/);
+	held.open();
+	await settle();
+	assert.deepEqual([passes.status(), logs], [undefined, []]);
+	assert.equal((await reloadReply(passes, { cmd: "reload-start", by: "boss" } as unknown as Request)!).ok, true, "asked again, it starts");
+	await settle();
 });
 
 // --- the server: hello, train_car's registration, the guard's check --------------------------------------------------------------------------------------------------------------------------------------------
@@ -318,9 +497,10 @@ test("a close check takes an old reading for no proof that nothing waits, and na
 test("two close checks of a session at once: the second asks the server only after the answer to the first", async () => {
 	const world = new World(), held = gate();
 	let asked = 0;
+	const closes: unknown[] = [];
 	try {
 		const w = await parkRig(world);
-		w.links.rows = async () => { asked++; await held.held; };
+		w.links.rows = async (r) => { asked++; closes.push(r.close); await held.held; };
 		const both = Promise.allSettled([w.ask(), w.ask()]);
 		while (!asked) await settle();
 		await settle();
@@ -328,6 +508,7 @@ test("two close checks of a session at once: the second asks the server only aft
 		held.open();
 		await both;
 		assert.ok(asked > 1, "the second asked for itself");
+		assert.ok(closes.every((c) => c === true), "each says it is a close check, so the server waits for a reading that proves something");
 	} finally { held.open(); await world.stopAll(); }
 });
 

@@ -84,12 +84,12 @@ export function startAsks(d: AskOpsDeps) {
 	const waits = new Set<() => void>(), letGo = () => { for (const go of [...waits]) go(); };
 	const wait = (ms: number) => new Promise<void>((resolve) => { const cancel = timer(ms, () => go()), go = () => { waits.delete(go); cancel(); resolve(); }; waits.add(go); });
 	const synced = (net: Net) => {
-		const at = d.now();
-		last = { net, at, began: at - tookMs(net), stops: stoppedMains(net, at, last?.stops) };
+		const at = d.now(), began = at - tookMs(net);
+		last = { net, at, began, stops: stoppedMains(net, at, last?.stops) };
 		try {
 			const seen = seenIn(net);
 			let moved: Map<string, string> | undefined; // the role records are read once a reading, and only when a card's asker is not on it
-			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""));
+			store.sync(seen.entries, seen.live, seen.place, (id) => successorOf(id, (moved ??= d.rotations?.() ?? new Map()), ""), began);
 			orphans();
 		} catch (error) {
 			d.log("error", { code: "asks", text: oneLine((error as Error).message) });
@@ -135,8 +135,8 @@ export function startAsks(d: AskOpsDeps) {
 	return {
 		store,
 		answer,
-		/** Who the last reading of the net shows, and when it was made; undefined before the first. */
-		seen: () => last && { at: last.at, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
+		/** Who the last reading of the net shows, and when it began; undefined before the first. */
+		seen: () => last && { at: last.began, ...(({ live, place }) => ({ live, place }))(seenIn(last.net)) },
 		/** The open Asks as the page draws them, from the reading just made. */
 		view: (net: Net): AskView[] => ((views) => (countOn(net, views), views))(viewsOf(store.list({ open: true }), net)),
 		stop: () => (clearInterval(sweep), off?.()),

@@ -20,8 +20,8 @@ import type { Reply } from "./socket.ts";
 // 3 minutes. For every key, `waiting` tells that a link wait on it opened or changed state, and `idleMs` gives `idle` once per spell of a unit or main this server has read idle for that long. Order: gone, expired, offline, waiting, changed,
 // load, idle, stalled.
 //
-// A reading shows the net as it was when it began, however late it comes (569 s on 2026-12-31): quiet and idle time count up to the beginning of the last reading and no further. They start when the reading that first shows them has come, since what
-// it saw may have ended only then.
+// A reading shows the net as it was when it began, however late it comes (569 s on 2026-12-31): quiet and idle time count up to the beginning of the last reading and no further, and start when the reading that first shows them has come. What a session did
+// between two readings far apart nobody saw: of that time an idle spell counts `GAP_MS` at most, and the quiet clock starts again.
 //
 // The readings are the GUI host's (guihost.ts `watchNet`): it reads the net every 2 s or 10 s while it runs. While it gives none (a GUI stopped on purpose, or one that never started), the route reads the net itself every 10 s, only while a hold is open.
 
@@ -51,6 +51,8 @@ interface Seen { unit: Holder; train?: YardTrainRow }
 interface Told { hash: string; stalled: number; load: string[]; waits: string; idle: number; offline: number }
 /** The quiet clock of one unit: `from` is where the quiet began (the last move, or the reading after a gap), `move` the last move itself, `at` the beginning of the last reading that had the unit. */
 interface Quiet { at: number; from: number; move: number; mark: string; note?: string; tick?: number; lines: Map<string, number>; asked: number }
+/** An idle spell: `since` is when it was first shown and tells it from the next one, `seen` how far it has been followed, `idle` the time of it that counts. */
+interface Spell { since: number; seen: number; idle: number; asked: number }
 interface Hold { q: WatchQuery; told: Told; done(reply: Reply): void; cancel(): void }
 
 const short = (text: string, n = 8) => createHash("sha256").update(text).digest("hex").slice(0, n);
@@ -91,19 +93,21 @@ export function createWatchRead(d: WatchReadDeps) {
 	const instance = randomBytes(4).toString("hex"), holdMs = d.holdMs ?? HOLD_MS, readMs = d.readMs ?? READ_MS;
 	const timer = d.timer ?? ((ms: number, fn: () => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
 	const holds = new Set<Hold>(), quiets = new Map<string, Quiet>();
-	/** Where each idle spell began, by key, and when the key was last asked about. */
-	const idles = new Map<string, { since: number; asked: number }>();
+	/** The idle spell each key is in, and when the key was last asked about. */
+	const idles = new Map<string, Spell>();
 	let ledger: { at: number; list: ReturnType<LinkWatchDeps["waits"]> } | undefined;
 	const allWaits = (at: number) => (d.link ? (ledger?.at === at ? ledger : (ledger = { at, list: d.link.waits() })).list : []);
-	/** The start of the idle spell `key` is in now (none while it is not idle); one opens at `shown`, when what found it idle came. */
-	const spellOf = (key: string, idle: boolean, at: number, shown: number) => {
+	/** The idle spell `key` is in (none while it is not idle), by what showed it idle at `seen` and came at `came`. */
+	const spellOf = (key: string, idle: boolean, asked: number, seen: number, came: number) => {
 		if (!idle) return void idles.delete(key);
-		const since = idles.get(key)?.since ?? shown;
-		idles.set(key, { since, asked: at });
-		return since;
+		const spell = idles.get(key) ?? { since: came, seen: came, idle: 0, asked };
+		if (seen > spell.seen) (spell.idle += Math.min(seen - spell.seen, GAP_MS), spell.seen = seen);
+		spell.asked = asked;
+		idles.set(key, spell);
+		return spell;
 	};
 	/** The last reading taken in, by unit key, when it was taken in, and when it began. */
-	let net: Net | undefined, units = new Map<string, Seen>(), fed = -Infinity, began = -Infinity, reading: Promise<void> | undefined, poll: (() => void) | undefined;
+	let net: Net | undefined, units = new Map<string, Seen>(), fed = -Infinity, began = -Infinity, taken = 0, reading: Promise<void> | undefined, poll: (() => void) | undefined;
 
 	const stampOf = (t: Told) => Buffer.from(JSON.stringify([instance, t.hash, t.stalled, t.load, t.waits, t.idle, t.offline])).toString("base64url");
 	/** What a stamp of this instance told; none for any other text. */
@@ -132,6 +136,7 @@ export function createWatchRead(d: WatchReadDeps) {
 	const take = (next: Net) => {
 		const at = d.now();
 		[net, fed, began, units] = [next, at, at - tookMs(next), new Map()];
+		taken++;
 		if (!holds.size && !quiets.size && !idles.size) return;
 		for (const b of next.bases) for (const unit of holdersOf(b)) if (!units.has(unit.key)) units.set(unit.key, { unit, ...((train) => (train ? { train } : {}))(trainOf(next, unit.key)) });
 		for (const [key, i] of idles) if (at - i.asked > FORGET_MS) idles.delete(key);
@@ -173,11 +178,11 @@ export function createWatchRead(d: WatchReadDeps) {
 		// A load that fell back under its limit is forgotten, so its next crossing is told.
 		told.load = told.load.filter((id) => over.includes(id));
 		const waits = seen.unit.id && d.link ? waitsOf(seen.unit.id, allWaits(at)) : undefined, more = waits?.view.length ? { waits: waits.view } : {};
-		const since = spellOf(q.key, seen.unit.mark === "idle" || seen.unit.mark === "done", at, fed);
+		const spell = spellOf(q.key, seen.unit.mark === "idle" || seen.unit.mark === "done", at, began, fed);
 		if ((waits?.facts ?? "") !== told.waits) return (told.waits = waits?.facts ?? ""), answer("waiting", hold, at, seen, more);
 		if (hash !== told.hash) return (told.hash = hash), answer("changed", hold, at, seen, more);
 		if (fresh.length) return (told.load = over), answer("load", hold, at, seen, more);
-		if (q.idleMs !== undefined && since !== undefined && began - since >= q.idleMs && told.idle !== since) return (told.idle = since), answer("idle", hold, at, seen, more);
+		if (q.idleMs !== undefined && spell && spell.idle >= q.idleMs && told.idle !== spell.since) return (told.idle = spell.since), answer("idle", hold, at, seen, more);
 		const quiet = quiets.get(q.key);
 		if (!(seen.unit.mark === "commanding" && (seen.unit.background || seen.unit.monitors?.some(m => m.status === "running"))) && q.quietMs !== undefined && quiet && quiet.at - quiet.from >= q.quietMs && told.stalled !== quiet.move) return (told.stalled = quiet.move), answer("stalled", hold, at, seen, more);
 		return undefined;
@@ -191,20 +196,20 @@ export function createWatchRead(d: WatchReadDeps) {
 		// A key this server told of before (its stamp has facts) has left; one it never read is unknown.
 		if (!r) return arrival && !told.hash ? { ok: false, error: `unknown key ${q.key}: no teammate device, unit, or main of that name in the latest status` } : answer("gone", hold, at);
 		const reply = (state: State) => ({ ok: true, state, since: stampOf(told), now: at, unit: r.view });
-		const since = spellOf(q.key, r.idle && r.offlineAt === undefined, at, at);
+		const spell = spellOf(q.key, r.idle && r.offlineAt === undefined, at, at, at);
 		if (q.deadline !== undefined && at >= q.deadline) return reply("expired");
 		if (r.offlineAt !== undefined && told.offline !== r.offlineAt) return (told.offline = r.offlineAt), reply("offline");
 		if (r.waits !== told.waits) return (told.waits = r.waits), reply("waiting");
 		if (r.facts !== told.hash) return (told.hash = r.facts), reply("changed");
-		if (q.idleMs !== undefined && since !== undefined && at - since >= q.idleMs && told.idle !== since) return (told.idle = since), reply("idle");
+		if (q.idleMs !== undefined && spell && spell.idle >= q.idleMs && told.idle !== spell.since) return (told.idle = spell.since), reply("idle");
 		return undefined;
 	};
 
 	/** The route's own reading, while the GUI host gives none. */
 	const readNow = () => {
-		const before = net;
+		const before = taken;
 		// onRead may already have delivered this result, or a later GUI reading, while the poll was in flight.
-		return reading ??= d.net.read().then((next) => void (net === before && next !== net && take(next)), () => {}).finally(() => (reading = undefined));
+		return reading ??= d.net.read().then((next) => void (taken === before && take(next)), () => {}).finally(() => (reading = undefined));
 	};
 	const beat = () => {
 		poll = undefined;
