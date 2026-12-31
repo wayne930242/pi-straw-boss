@@ -16,7 +16,7 @@ const has = (text: string, ...words: string[]) => words.forEach((w) => assert.ok
 test("every machine with its rows, who sent each, and what was sent there", () => {
 	const text = said("work").text;
 	has(text, "harbor-01 · connected · 16 running", "harbor-02 · connected · 2 running", "Sent by this Mac", "Not sent by this Mac", "Handed work arrives whole", "sent by “handoff-main”", "a ticket the machine picked up", "number 2 in line",
-		"3 more not listed", "2 this Mac may not see", "Sent from this Mac", "waiting to be received", "the machine sent it back", "sent before the update");
+		"3 more not listed", "2 this Mac may not see", "Sent from this Mac", "waiting to be received", "the machine sent it back", "sent before the update", "Did last week’s backups finish · ended");
 });
 
 test("one machine named: also its helpers, commands, what is on it, what ended and what happened", () => {

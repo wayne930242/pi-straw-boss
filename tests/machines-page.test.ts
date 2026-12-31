@@ -95,7 +95,7 @@ test("on a phone it is in 更多 with how many run, and the page has a tile for 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {
 	const w = await world(t), one = w.machine(0).textContent;
 	for (const words of ["harbor-01", m.mx_online(), m.mx_running({ n: 16 }), m.mx_group_mac(), m.mx_group_other(), m.mx_by_tab({ name: "交辦流程" }), m.mx_by_ticket(), m.mx_by_self(), m.mx_by_hand(), m.mx_by_unknown(), m.mx_by_view(),
-		m.mx_queued({ n: 2 }), m.mx_away_more(), m.mx_asking(), m.mx_parts({ n: 6 }), m.mx_more({ n: 3 }), m.mx_hidden({ n: 2 }), m.mx_lost_more(), m.mx_sent_more({ n: 12 }), m.mx_before(), m.mx_refused(), m.mx_sent_waiting(), m.mx_sent_received(), m.mx_ev_gone(), m.mx_ev_visit()]) has(one, words);
+		m.mx_queued({ n: 2 }), m.mx_away_more(), m.mx_asking(), m.mx_parts({ n: 6 }), m.mx_more({ n: 3 }), m.mx_hidden({ n: 2 }), m.mx_lost_more(), m.mx_sent_more({ n: 12 }), m.mx_before(), m.mx_refused(), m.mx_sent_waiting(), m.mx_sent_received(), m.mx_sent_ended(), m.mx_ev_gone(), m.mx_ev_visit()]) has(one, words);
 	lacks(one, m.mx_may_run());
 	has(w.machine(1).textContent, m.mx_running({ n: 2 }));
 });

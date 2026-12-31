@@ -6,6 +6,7 @@ import { sheet } from "./backstack.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { type Answer, get } from "./post.ts";
 import { psheet } from "./psheet.ts";
+import { getLocale } from "./paraglide/runtime.js";
 import { m } from "./sentences.ts";
 
 // 遠端機器 in ADE (docs/specs/2026-12-31-remote-machines.md, sections 1, 7 and 8; the reply: src/contracts/machines.ts): what runs on each unattended machine, who sent it, and what this Mac sent there. A chunk of its own with machines.css,
@@ -16,9 +17,7 @@ import { m } from "./sentences.ts";
 export type Ask = (path: string) => Promise<Answer>;
 export interface PageDeps { /** Puts it where it belongs. */ stand(page: HTMLElement): void; /** The page is off: `back` is whether the focus is to go back to the button. */ gone(seen?: number, back?: boolean): void; now?(): number; ask?: Ask }
 
-/** `ended`: the end is known and how it ended is not (part A's repair adds it to the contract). */
-type Sent = SentState | "ended";
-const SENT: Record<Sent, [State, () => string]> = {
+const SENT: Record<SentState, [State, () => string]> = {
 	waiting: ["wait", m.mx_sent_waiting], received: ["line", m.mx_sent_received], running: ["busy", m.mx_sent_running], done: ["done", m.mx_sent_done],
 	stopped: ["stopped", m.mx_sent_stopped], back: ["idle", m.mx_sent_back], lost: ["stopped", m.mx_sent_lost], ended: ["idle", m.mx_sent_ended],
 };
@@ -37,13 +36,15 @@ function when(at: number, now: number) {
 	y.setDate(y.getDate() - 1);
 	return day(at) === y.toDateString() ? m.mx_yesterday({ time }) : `${d.getMonth() + 1}/${d.getDate()} ${time}`;
 }
+/** A name as it stands before Chinese words: one that ends in a Latin letter or a figure is parted from them. */
+const apart = (name: string) => (getLocale() === "zh-TW" && /[A-Za-z0-9]$/.test(name) ? `${name} ` : name);
 /** Who it is from. `short`: the name alone, where the words around it already say that it sent it. */
 export function senderWords(by: Sender, short = false): string {
 	switch (by.is) {
 		case "tab": return short ? by.tab : m.mx_by_tab({ name: by.tab });
 		case "mac": return short ? m.mx_this_mac() : m.mx_by_mac();
-		case "view": return by.label === undefined ? m.mx_by_view() : m.mx_by_their_view({ name: by.label });
-		case "device": return short ? by.label : m.mx_by_device({ name: by.label });
+		case "view": return by.label === undefined ? m.mx_by_view() : m.mx_by_their_view({ name: apart(by.label) });
+		case "device": return short ? by.label : m.mx_by_device({ name: apart(by.label) });
 		case "ticket": return m.mx_by_ticket();
 		case "self": return m.mx_by_self();
 		case "hand": return m.mx_by_hand();
@@ -190,7 +191,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		return item(line(`ended:${x.device}:${id}`, lost ? "stopped" : "done", r.title, [under(dot(senderWords(r.by), r.project))], [h("span", null, lost ? m.mx_lost_more() : m.mx_sent_done()), h("small", null, when(r.at, now()))], undefined));
 	}
 	function sentRow(x: MachineView, id: string) {
-		const r = x.sent.find((y) => y.id === id) ?? sentSeen.get(key(x.device, id))!, [state, word] = SENT[r.state as Sent] ?? ["unknown", m.ade_word_unknown], low = narrow(), sent = m.mx_sent_at({ time: when(r.at, now()) });
+		const r = x.sent.find((y) => y.id === id) ?? sentSeen.get(key(x.device, id))!, [state, word] = SENT[r.state] ?? ["unknown", m.ade_word_unknown], low = narrow(), sent = m.mx_sent_at({ time: when(r.at, now()) });
 		const b = line(`sent:${x.device}:${id}`, state, r.title, [under(dot(low && word(), r.tab, sent)), under(r.refused && m.mx_refused()), under(r.before && m.mx_before())], low ? [] : [icon(state), h("span", null, word())], r.before ? undefined : () => show(x.device, "sent", id));
 		if (!low) b.firstElementChild!.replaceWith(hc("span", r.before ? "mx-chevron mx-off" : "mx-chevron"));
 		if (open?.device === x.device && open.kind === "sent" && open.id === id) put(b, "aria-current", "true");
@@ -313,12 +314,12 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	function thing(x: MachineView, id: string): Kid[] {
 		const r = x.sent.find((y) => y.id === id) ?? sentSeen.get(key(x.device, id));
 		if (!r) return [note(m.mx_no_record())];
-		const [icons, word] = SENT[r.state as Sent] ?? ["unknown", m.ade_word_unknown], state = hc("p", "mx-state");
+		const [icons, word] = SENT[r.state] ?? ["unknown", m.ade_word_unknown], state = hc("p", "mx-state");
 		state.append(icon(icons, state), h("span", null, word()), h("small", null, r.tab ? m.mx_tab_sent_to({ tab: r.tab, time: when(r.at, now()), name: x.label }) : m.mx_sent_to({ time: when(r.at, now()), name: x.label })));
 		return [
 			h("h3", { tabindex: "-1", "data-focus": "title" }, r.title), state,
 			r.refused && note(m.mx_refused()),
-			record === undefined ? h("p", { class: "mx-dim", role: "status" }, m.loading()) : record === "none" ? note(m.mx_no_record()) : hc("div", "mx-card", h("h4", null, m.mx_history()), ul(m.mx_history(), ...record.states.map((s) => h("li", { class: "mx-event" }, h("time", null, when(s.at, now())), h("span", null, (SENT[s.state as Sent]?.[1] ?? m.ade_word_unknown)()))))),
+			record === undefined ? h("p", { class: "mx-dim", role: "status" }, m.loading()) : record === "none" ? note(m.mx_no_record()) : hc("div", "mx-card", h("h4", null, m.mx_history()), ul(m.mx_history(), ...record.states.map((s) => h("li", { class: "mx-event" }, h("time", null, when(s.at, now())), h("span", null, (SENT[s.state]?.[1] ?? m.ade_word_unknown)()))))),
 			r.piece !== undefined && x.rows.some((y) => y.id === r.piece) && button(m.mx_see_work(), "to-piece", () => show(x.device, "piece", r.piece!), "mx-link"),
 		];
 	}
