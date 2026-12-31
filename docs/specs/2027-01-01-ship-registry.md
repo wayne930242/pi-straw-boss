@@ -54,7 +54,7 @@ An app is a repository. A repository with several apps has one lane, since one p
 | D2 | sb starts reader, joiner and deployer as short tabs of their own, not through the `subagent` tool. | That tool lives in a pi process; the server cannot load it (`src/hostpick.ts`: "Importing them here would pull pi into the standalone server"). Trains open this way today. They look and end like subagents. |
 | D3 | `ready` needs no push. sb pins the commit in its own repository. | No network in the call, one refusal fewer. |
 | D4 | `gate` may be a list. sb runs all but the last step on each entry alone, before it can join. | The repository's guards then run before the join, with no new setting and no agent's word. |
-| D5 | An entry sb rates strict is refused until another session has reviewed that head and said so with `ship`. | The tier predicts reds, so it belongs before the join. |
+| D5 | An entry sb rates strict is refused until another session has reviewed it and said so with `ship`. A small repair after that review needs no second one. | The tier predicts reds, so it belongs before the join. |
 | D6 | `live` is worked out from git: the version's commit is an ancestor of the commit the target reports. | It covers skipped versions, deploys by other pipelines and deploys by hand with one rule. |
 | D7 | The todo's link stays `car:<sha>`. | The ledger knows it, with hand-over, reopen and settle. No other package has to change first. |
 | D8 | Two repositories never move as one step. `needs` orders them; a circle is refused. | Two deploys are never one instant. One side has to accept both forms in between. |
@@ -126,7 +126,8 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `hold`, `go` | `on: lane \| <target>, why, until?` | sb, the deployer or the boss |
 | `plan` | `plan, rev, steps[] {repo, target, from, to, versions[]}, card` | a customer plan is written or changes |
 | `answer` | `plan, rev, yes` | the boss pressed |
-| `on`, `off` | `why` | the switch |
+| `asked` | `base, gate, targets` | the first call in a repository: it told what will happen, and registered nothing |
+| `on`, `off` | `why` | the switch; also the second call, within a day of `asked` |
 
 A plan covers all repositories of its home. Its events are in `<state>/ship/_plans/events.jsonl`, in the same form.
 
@@ -181,11 +182,11 @@ Each is a test. A random run of calls, crashes and results checks them all.
 
 ## The tool
 
-One tool, `ship`. A main, a worker and a lead see three verbs. The three short tabs see their own, and no other.
+One tool, `ship`. A main and a lead see three verbs. The three short tabs see their own, and no other. A worker child does not ship: it reports its branch, and its main ships it with `branch`, since merging is the main's to answer for.
 
 | Who | `do` | Arguments |
 |---|---|---|
-| any main or worker | `ready` | all optional: `branch`, `undo`, `alone`, `needs`, `note`, `urgent` |
+| a main, a lead | `ready` | all optional: `branch`, `undo`, `alone`, `needs`, `note`, `urgent` |
 | | `list` | `repo?` |
 | | `withdraw` | `entry?` |
 | reader, and any reviewer child of a main | `verdict` | `ok`, `findings?: [{entry?, level: P0..P3, text}]`, `branch?` |
@@ -230,13 +231,14 @@ sb then pins the commit as `refs/sb/ship/<entry>` in the main checkout's reposit
 
 | Tier | The diff | Before `ready` is accepted |
 |---|---|---|
-| strict | a migration or `.sql`; a dependency manifest or lock file; CI, container or deploy files; `ship.json`; a path that names auth, permission, policy, tenant, billing, payment, invoice or security; or over 1,000 changed lines | a review of this head by another session |
+| strict | a migration or `.sql`; a dependency manifest or lock file; CI, container or deploy files; `ship.json`; a path that names auth, permission, policy, tenant, billing, payment, invoice or security; or over 1,000 changed lines | a review by another session, of this head or of one that this head only repairs |
 | light | only tests or documents; or at most 200 lines in at most 8 code files | nothing |
 | normal | the rest | nothing |
 
 On 981 real cars these rules put 444 in strict, 287 in normal and 250 in light; a red was the car's own fault in 16 %, 11 % and 2 %. The ratings agents wrote themselves gave 22 %, 10 % and 3 %.
 
 - A review of this head is a `ship` verdict from a reviewer child, tied to its launch by `src/server/childtie.ts`. sb reads the head from git in that child's checkout. A closed review thread is not enough: it records no commit (`src/server/threads.ts`), only the worker's words. A verdict an agent recorded about its own work does not count either.
+- **A repair after the review.** The review still counts when the reviewed head is an ancestor of this one and the diff between the two would be rated light or normal by itself, with at most 200 changed lines. The entry then says 審查後又改了 61 行, and the reader of the joined head gets that diff by name. So the case without a read never applies to it.
 - A todo with a check has to show it on this head, in every tier: its commands witnessed and its verdicts recorded. Acceptance evidence is a verdict of that check, so it needs no field here. A verdict that can only be given once the change is live belongs to a todo of its own that waits for this one.
 
 **`alone`** is proposed when a migration in the diff drops, renames or empties something: `DROP`, `RENAME`, `TRUNCATE`, `DELETE FROM`, or the calls that do so in the common migration tools.
@@ -264,6 +266,7 @@ Refusals. Each names one thing to do:
 | tracked files changed | `Not committed: a.ts, b.ts (+3). Commit or stash them, then call ship again.` |
 | nothing new | `fix/rounding holds nothing that main does not have (v40 carries it).` |
 | check not shown | `Todo #7's check is not shown on 3f2a91c: npm test has not run there. Run it, then call ship again.` For a verdict: `Record it. If only the live version can show it, move it to a todo that waits for #7.` |
+| first call in a repository | `First ship in web. From now on sb joins into main of git.example/web, gate: npm test, no target. Nothing was registered. Call ship again if that is meant.` |
 | strict, no review | `Strict: it changes migrations/0042.sql. It needs a review of 3f2a91c by another session. Start a reviewer on it, then call ship again.` |
 | several checkouts fit | `Two branches fit: fix/a, fix/b. Call ship with branch.` |
 | circle in `needs` | `#12 needs web, and web #4 needs this. Let one side accept both forms, ship it first, and drop its needs.` |
@@ -501,7 +504,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 
 ## Switching a project, and back
 
-- A repository whose project has no `integration` in `apps.json` is on from its first `ship`.
+- A repository whose project has no `integration` in `apps.json` is on from its second `ship`: the first one only says which base, gate and targets it found. Nothing is guarded or merged before that.
 - A project with `integration` stays on trains until `/boss ship on`, or until its main runs it on his word. The command first shows a `ship.json` made from `apps.json`: base, gate from the full check, targets from `targets`, `ask` for those that needed approval. The main commits it, then runs it again.
 - **On:** new slips are refused with the way to `ship`. Trains that have departed end as they are, with their cars. A car that has not departed goes back to its owner with "call ship". The lane starts when the last train has ended, so both never push at once.
 - **Off:** `ready` is refused. A join that runs ends; entries that wait go back to their owners with "send a slip". Versions still go to their targets, until these are held. Then trains may depart again.
