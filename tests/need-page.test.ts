@@ -442,6 +442,21 @@ test("ade-need-F006: on a wide window, too, a card has no choices and no box whi
 	assert.ok(w.all(".nd-page textarea").length > 0);
 	assert.equal(draftOf(demoCards(START)[0]!).text, "Tomorrow at nine");
 });
+test("ade-need-F007: a reply this page cannot read leaves the answer unknown and nothing locked, also on a page that waited for it", async (t) => {
+	const w = await world(t, { width: "phone" });
+	let come: (r: Reply | null) => void = () => {};
+	w.it.hold = (c) => (c.body ? new Promise((r) => (come = r)) : undefined);
+	await w.mark(PROD, "pick:0");
+	await w.press(see(1));
+	at.now += 1100;
+	w.button(send(1)).click();
+	w.button(m.close()).click();
+	await w.opened();
+	come({ status: 200, body: { results: [null] } });
+	await tick();
+	assert.match(w.row(PROD).textContent, new RegExp(m.nd_unsure()));
+	assert.equal(w.button(see(1)).getAttribute("aria-disabled"), null);
+});
 test("a refusal of it all is told in words, with sb's reason small beneath, and the marks stay", async (t) => {
 	const w = await world(t, { state: "refused" });
 	await w.mark(PROD, "pick:0");

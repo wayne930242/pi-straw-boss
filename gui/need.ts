@@ -132,7 +132,7 @@ export function mountNeed({ stand, gone, round, now = Date.now, ask = fromServer
 			if (!a || a.status >= 500) { mine({ text: m.nd_unsure(), more: m.nd_unsure_more() }); break; }
 			if (!a.ok || !Array.isArray(a.body.results)) { mine({ text: m.nd_refused(), ...raw(a.body.reason) }); for (const x of answers) change(rec(x.id)!, {}); break; } // it did not arrive: no `sent` stays
 			const { results, telling = [] } = a.body as unknown as NeedDone;
-			for (const r of results) settle(r);
+			try { for (const r of results) settle(r); } catch { mine({ text: m.nd_unsure(), more: m.nd_unsure_more() }); break; } // a reply this page cannot read says nothing for sure
 			for (const name of telling) names.add(name);
 			gone += results.filter((r) => r.outcome === "accepted").length;
 		}
