@@ -61,6 +61,8 @@ export interface OperateHostDeps {
 	boxes(): BoxOffer[];
 	/** The holder's `sendLive`: one operate message to one device of a team. It rejects when the peer, the relay or the direction does not take it. */
 	send(team: string, device: string, message: OperateMessage): Promise<unknown>;
+	/** A page is about to show a terminal of a box. */
+	visited?(device: string): void;
 	/** link.log: names and counts only. */
 	log(entry: Record<string, unknown>): void;
 	/** The tick of the clock (default 1 s); `false` leaves it to the caller (`tick()`), as a test with a fake clock does. */
@@ -552,6 +554,7 @@ export function createOperateHost(deps: OperateHostDeps) {
 		const first = !g;
 		if (!g) (g = { device: sess.offer.device, x, raw, viewers: new Map(), sess }, mirrorGroups.set(key, g));
 		g.viewers.set(stream as string, send);
+		try { deps.visited?.(g.device); } catch { /* a record that fails stops no view */ }
 		const done = await mirrorOn(g); // again for a page that joins a running one: the box then sends every row at once
 		if (done.status !== 200) {
 			g.viewers.delete(stream as string);

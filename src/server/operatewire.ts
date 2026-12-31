@@ -19,6 +19,8 @@ import type { Slot } from "./record.ts";
 export interface OperateWireDeps {
 	/** Told after a session of the bridge has ended. */
 	ended?(): void;
+	/** operatebox.ts `typing`. */
+	typing?(pane: string, device: string): () => void;
 	slot: Slot;
 	now(): number;
 	run: HerdrRun;
@@ -132,7 +134,7 @@ export function operateWire(o: OperateWireDeps) {
 		log: (entry) => o.link()?.store.log(entry),
 		now: o.now,
 		every,
-		...(o.ended ? { ended: o.ended } : {}),
+		...(o.ended ? { ended: o.ended } : {}), ...(o.typing ? { typing: o.typing } : {}),
 		watch: (onChange) => watchPolicy(onChange, { ...(o.link()?.policyPath ? { path: o.link()!.policyPath! } : {}) }),
 	});
 	return { ...box, stop: () => { net.stop(); box.stop(); }, net };

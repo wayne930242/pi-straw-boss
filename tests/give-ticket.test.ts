@@ -22,7 +22,7 @@ function rig(options:{hit?:boolean;missing?:boolean;fail?:boolean;race?:boolean;
  const root=mkdtempSync(join(tmpdir(),'give-')),dir=join(root,'state'),key=poolKey(root).key,events:string[]=[];
  const bus=new Map<string,(data:unknown)=>void>();let call!:(id:string,p:object)=>Promise<{content:{text:string}[]}>;
  const pi={events:{on:(e:string,f:(data:unknown)=>void)=>bus.set(e,f),emit:(e:string,data:unknown)=>bus.get(e)?.(data)},registerTool:(t:{execute:typeof call})=>{call=t.execute;},on(){},getSessionName:()=> 'seat'};
- let session='seat';const kit={pi,guiDir:dir,me:()=>session,role:()=> 'main',s:{saved:{},branch:()=>[]},cfg:{cwd:()=>root,now:()=>1000}} as unknown as Kit;
+ let session='seat';const kit={pi,guiDir:dir,me:()=>session,role:()=> 'main',s:{saved:{},branch:()=>[]},cfg:{cwd:()=>root,now:()=>1000,env:{}}} as unknown as Kit;
  registerTicketClaims(kit);
  if(!options.missing)bus.set('teamwork:start',q=>{
   events.push('start');const r=q as {out:Promise<unknown>},out:{refuse?:string}={};pi.events.emit('teamwork:claiming',{...r,out});

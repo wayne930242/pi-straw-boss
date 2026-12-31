@@ -29,7 +29,7 @@ export async function sendStanding(d: StandingDeps, target: { id: string; short:
 	// The state itself carries a report's answer. Unlike an ask it still has a recipient after 24 h.
 	const ask = kind === "question" && !report ? randomBytes(16).toString("hex") : undefined;
 	const wait = { id: d.waits.newId(), state: "open" as const, owner, what: summary, handle: asker ? d.waits.handleOf(asker.id) : "", kind };
-	const sent = (await d.link({ op: "send", device: target.id, text: message, reply: kind === "question", ...(ask ? { awaitsReply: ask } : {}), wait }).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
+	const sent = (await d.link({ op: "send", device: target.id, text: message, reply: kind === "question", ...(asker ? { tab: asker.name } : {}), ...(ask ? { awaitsReply: ask } : {}), wait }).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
 	if (!sent.ok) throw Object.assign(new Error(`Not sent to ${label}: ${String(sent.error ?? "no reason").slice(0, 300)}`),{code:sent.code});
 	const x = sent.details ?? {}, routed = x.waited === true, asked = !!ask && x.asked === true && !!x.team && !!x.device && !!x.id;
 	d.log("standing-sent", { workspace: d.ws, kind, device: target.short, routed: String(routed) });

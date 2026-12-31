@@ -403,9 +403,9 @@ test("probe: a session whose pane moved (Herdr gives it a new pane id; its bridg
 test("monitors: a moved session's running monitor is reported on the pane intercom places it on now, and on its bridge's pane before any reading", async () => {
 	const x = hub(), path = file([]), monitors = [{ id: "1", what: "vite", status: "running" as const, lines: 1, at: 1 }];
 	x.h.receive("S", x.list([], { file: path, monitors }));
-	assert.deepEqual(x.h.monitors(), [{ pane: "wA:p1", what: "vite" }]);
+	assert.deepEqual(x.h.monitors(), [{ pane: "wA:p1", what: "vite", at: 1 }]);
 	await read(x, path, { pane: "wB:p4", unitPane: "wB:p4" });
-	assert.deepEqual(x.h.monitors(), [{ pane: "wB:p4", what: "vite" }]);
+	assert.deepEqual(x.h.monitors(), [{ pane: "wB:p4", what: "vite", at: 1 }]);
 });
 
 test("commands: the hub asks the bound bridge for a prefix and takes only its matching, well-formed list", async () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Dispatched, isDispatched, withOpenFailed } from "./dispatch.ts";
 import { claimedText, type Item, withHistory } from "./rule.ts";
+import { dropWork } from "../work/store.ts";
 import { type ClaimInput, claimItem, findItem, returnItem, updateItem } from "./store.ts";
 
 // Opening a main for a pool item (docs/specs/2026-12-02-todo-pool.md §4, "When nobody claims"): the opener reserves the new main's session id, claims the item for that id under the item's lock, and the main's
@@ -21,6 +22,7 @@ export function poolOpenPlan(stateDir: string | undefined, itemId: string, now: 
 }
 /** The opener's claim given up without a give-back (a dispatched item's failed open or its hand-over, §3): open again in the same round, its claim gone. `then` changes the dispatch after. */
 export function releaseOpening(stateDir: string, p: PoolOpen, now: number, why: string, then: (it: Dispatched) => Dispatched): Item | undefined {
+	dropWork(stateDir, p.id);
 	return updateItem(stateDir, p.key, p.item.id, p.n, (x) => {
 		if (!isDispatched(x)) return undefined;
 		const { claim: _c, ...rest } = x;
@@ -30,4 +32,4 @@ export function releaseOpening(stateDir: string, p: PoolOpen, now: number, why: 
 /** The request with the claim's import as its first step, and what the work left on its branch (`claimNote`). */
 export const poolRequest = (request: string, p: PoolOpen, note?: string) => `${request}\n\nsb opened you for pool item ${p.item.id}. ${claimedText(p.item, p.n, p.file)}${note ? `\n${note}` : ""}`;
 /** The open failed: the item goes back to the pool. */
-export const poolOpenFailed = (stateDir: string, p: PoolOpen, now: number) => void (isDispatched(p.item) ? releaseOpening(stateDir, p, now, "open failed", (x) => withOpenFailed(x, now)) : returnItem(stateDir, p.key, p.item.id, { n: p.n, now, why: "open failed" })); // a dispatched item's failed open is no new round (§3)
+export const poolOpenFailed = (stateDir: string, p: PoolOpen, now: number) => void (dropWork(stateDir, p.id), isDispatched(p.item) ? releaseOpening(stateDir, p, now, "open failed", (x) => withOpenFailed(x, now)) : returnItem(stateDir, p.key, p.item.id, { n: p.n, now, why: "open failed" })); // a dispatched item's failed open is no new round (§3)

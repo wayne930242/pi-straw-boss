@@ -46,7 +46,7 @@ type Target = { device: string; team: string; label: string; short: string };
 async function sendWait(d: OpenedWaitDeps, target: Target, from: { id: string; name: string }, event: string, text: string): Promise<{ n: string } | { error: string }> {
 	const raised = raisedWait(text)!, ask = randomBytes(16).toString("hex"), owner = waitOwner(raised.owner), what = waitWhat(raised.what) || "(no summary)", named = `${restrictLabel(target.label)} (${target.short})`;
 	const wait = { id: wireIdOf(d.identity, event), state: "open" as const, owner, what, handle: d.waits!.handleOf(from.id) };
-	const sent = (await d.link!({ op: "send", device: target.device, text: bodyOf(text), reply: true, awaitsReply: ask, wait }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
+	const sent = (await d.link!({ op: "send", device: target.device, text: bodyOf(text), reply: true, awaitsReply: ask, wait, tab: from.name }, d.identity, true).catch((e: Error) => ({ ok: false, error: e.message }))) as Sent;
 	if (!sent.ok) return { error: String(sent.error ?? "no reason").slice(0, 300) };
 	d.waits!.took(d.ws, event);
 	const x = sent.details ?? {}, lost = (what: string, cause: unknown) => (d.log("wait-unrecorded", { workspace: d.ws, from: from.id, what, error: (cause as Error).message.slice(0, 160) }), undefined);

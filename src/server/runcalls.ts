@@ -9,6 +9,7 @@ import { BOOK_KEY } from "./logbook.ts";
 import { type RunCore } from "./runcore.ts";
 import { sameBegan } from "../procs/proc.ts";
 import { sameNow } from "../startof.ts";
+import { takeRun } from "../work/ways.ts";
 
 export function createRunCalls(c: RunCore) {
 	const { itemsOf, threadOf, waitingOf, now, slot, byToken, releaseRecovery, log, headRun, byRun, services, restored, error, of, unknown, allyEvents, ledger, standingOf, liveById, heldRuns, t } = c;
@@ -195,6 +196,7 @@ export function createRunCalls(c: RunCore) {
 		if (a.rec.kind === "local") (updateEvent(slot, a.rec.workspace, { ...event, taken: { run: a.rec.id, at: iso(now()) } }), noteEvent(slot, now(), a.rec.workspace, event, "read"));
 		a.offered.delete(event.id);
 		a.rec.events.push(event.id);
+		if (a.rec.kind === "ally") takeRun(slot.stateDir, a.rec.workspace, a.rec.id, [{ id: event.id, device: a.rec.device!, team: a.rec.team, text: event.text, local: event.id.startsWith("local-") || undefined }], now());
 		// An ally run's message: its ledger row says which run has it and the team and level it was handed over under, before the run is told (the trust gate reads them for every later delivery).
 		if (a.rec.kind === "ally") ledger.offered(a.rec.workspace, event.id, { run: a.rec.id, ...(a.rec.device ? { device: a.rec.device } : {}), team: a.rec.team ?? "", level: standingOf(a)?.level ?? "reply" });
 		writeRun(slot, a.rec);

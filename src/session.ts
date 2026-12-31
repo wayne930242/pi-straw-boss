@@ -1,3 +1,4 @@
+import { handOnWork } from "./work/store.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { where } from "./where.ts";
@@ -492,6 +493,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 		started = undefined; // invalidate the old start before the first await, even on a same-file reload
 		// This session's board entry goes with the session on quit, new, resume, and fork (its id is done in this process); a reload keeps it.
 		const self = (ctx as { sessionManager?: { getSessionId?(): string } } | undefined)?.sessionManager?.getSessionId?.() || me(); // pi-intercom has taken its id back by now
+		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) handOnWork(guiDir, self, s.saved.successor.main, cfg.now());
 		if (s.closing && !s.closing.keepRole && s.saved.successor?.main) try { handOnClaims(guiDir, self, s.saved.successor.main, cfg.now()); } catch { /* the lineage head still names the successor until the record goes */ } // pool claims follow a handover (pool/lineage.ts)
 		if (s.closing?.wrapSession && event.reason === "quit" && !signalSeen()) await setWrapEnd(guiDir, s.closing.wrapSession, true).catch(e => tell(`Could not record wrap: ${e.message}`, "warning"));
 		if (s.closing && !s.closing.keepRole) try { keepCars(guiDir, self, s.branch()); } catch (e) { tell(`Could not note which cars this session's pool items ride in: ${(e as Error).message}`, "warning"); }

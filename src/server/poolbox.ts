@@ -5,6 +5,7 @@ import { type PoolOpen, poolOpenPlan } from "../pool/open.ts";
 import { type Item, withHistory } from "../pool/rule.ts";
 import { findItem, returnItem, updateItem } from "../pool/store.ts";
 import { poolRound } from "../pool/round.ts";
+import { dropWork } from "../work/store.ts";
 import { type WorkerSpec, workerSpec } from "../workerslip.ts";
 
 // The box's side of the work pool across devices (docs/specs/2026-12-02-todo-pool.md §8, Phase C; the boss's decision 2, 「核准，三項都照建議」): a confirmed item with `worker` fields is claimed for a reserved
@@ -82,6 +83,7 @@ export function createPoolBox(d: PoolBoxDeps) {
 			const opened = await d.open({ project: found.item.project, team: f.team, device: f.device, label: f.label, spec, brief: poolBrief(found.item), ...(f.ask ? { ask: f.ask } : {}), claim: plan });
 			d.log("pool-worker-opened", { item: it.id, main: opened.main.slice(0, 8), branch: spec.branch });
 		} catch (error) {
+			dropWork(d.stateDir, plan.id);
 			try { returnItem(d.stateDir, plan.key, it.id, { n: plan.n, now: d.now(), why: "open failed", uncounted: true }); } catch { /* its opening deadline returns it */ }
 			if (error instanceof NoTowerYet && d.now() - f.confirmed < TOWER_WAIT_MS) return void d.log("pool-worker-waits", { item: it.id, why: error.message.slice(0, 160) });
 			await sendHome(found.item, error instanceof NoTowerYet ? `no tower of its project could be opened there in ${TOWER_WAIT_MS / 60_000} min` : (error as Error).message);

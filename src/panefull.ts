@@ -74,6 +74,7 @@ import { registerSameWork } from "./samework.ts";
 import { registerPoolFence } from "./pool/fence.ts";
 import { poolEnabled } from "./pool/store.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
+import { registerWorkGate } from "./workgate.ts";
 import { registerRules } from "./rules/hook.ts";
 import { createRuleTool } from "./rules/tool.ts";
 import { parkedQuestions } from './parkdialog.ts';
@@ -131,6 +132,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		registerForkGuard(kit);
 		registerForkImport(kit, { callTower: (...a) => reach.callTower(...a) });
 		registerPoolFence(kit, () => (poolEnabled(guiDir) ? pool.refusal() : "the work pool is off on this computer (config.json pool.enabled: false)")); // the guard sb-pool: a pool claim's copy counts only where its claim is held, and its end reaches the pool (pool/fence.ts)
+		registerWorkGate(kit, () => runMode.active(), where(env).paneId); // the piece of work a turn takes up, on an unattended machine (workgate.ts)
 		registerTicketClaims(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active()));
 		registerSameWork(kit, () => Boolean(s.remoteOrigin || link.remoteScope() || runMode.active())); // another main has the work of the todo that starts here (samework.ts)
 		registerCarry(kit); // the guard sb-carry: a rotation's or a handover's successor imports its predecessor's todos before it creates any (carry.ts)

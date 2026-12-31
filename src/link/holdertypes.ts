@@ -17,6 +17,7 @@ import type { NetView } from "./routing.ts";
 import type { Backoff, Sleep } from "./retry.ts";
 import type { InboxItem, LinkStore, TeamFile, ThreadRow } from "./store.ts";
 import type { DialogAnswerInput } from "./dialogs-out.ts";
+import { WORK_CAP, type WorkList } from "./workwire.ts";
 
 /** The part of the relay client the holder uses; tests swap in the same client over a fake `fetch`, and the live test uses the real one. */
 export type RelayPort = Pick<RelayClient, "stream" | "postEnvelope" | "postLive" | "getRoster" | "createTeam" | "appendRoster" | "createInvite" | "join">;
@@ -65,7 +66,7 @@ export interface HolderOptions {
 	inboxPerSender?: number;
 	inboxMax?: number;
 	/** The asks local towers made for their mains and have not had answered (src/server/asks.ts): a `tower-reply` is taken as a reply only against one, once, from the device asked. */
-	asks?: { take(q: { team: string; device: string; ask: string }): { main: string; mainName: string; tower: string; workspace: string; wait?: string } | undefined };
+	asks?: { take(q: { team: string; device: string; ask: string }): { main: string; mainName: string; tower: string; workspace: string; wait?: string; /** The envelope that carried the ask. */ envelope?: string } | undefined };
 	/** Told, at each pass of the inbox, that messages wait for a tower identity the sb server runs (src/server/towers.ts): an ally run is woken for them. */
 	served?: (identity: string) => void;
 	/**
@@ -116,6 +117,19 @@ export interface HolderOptions {
 	jobs?: JobSink;
 	/** The local-only, project-scoped answer to a single owner query. */
 	owner?: OwnerSink;
+	/** What an attended device keeps of its unattended teammates (src/server/remote.ts): their lists of work, and a record of what was sent to them. */
+	remote?: RemoteSink;
+}
+/** Only `sending` may throw: a message whose record cannot be written is not sent. */
+export interface RemoteSink {
+	/** A message to `device` got the id `id` and is about to be kept and posted; `first` is the id it had before, when it goes again as a plain `tower`. */
+	sending(m: { id: string; first?: string; team: string; device: string; text: string; tab?: string; at: number; /** An answer, a notice or an approval: it asks for no work there. */ quiet?: true }): void;
+	/** The relay refused envelope `id` for good. */
+	unsent(id: string): void;
+	/** The answer to the ask in envelope `id` came. */
+	answered(id: string): void;
+	/** A machine's `unit-status` came, with its list of work or without one. */
+	told(m: { team: string; device: string; at: number; work?: WorkList }): void;
 }
 /** A pool message the holder took: its team, its sender with the roster's attended flag and the level this device gives it, and the message. */
 export interface PoolIn { team: string; from: string; fromLabel: string; fromAttended: boolean; level: string; message: PoolWire }
@@ -151,7 +165,7 @@ export const CONFIRM_MAX = 20;
 /** `awaitsReply`: an ask id (32 hex) a local tower made for a main; `inReplyTo`: the ask id of the message this one answers (an ally run's reply). Each is written to the wire only against the peer's `caps` (Replies for a main). */
 /** `wait`: a link wait or its state (docs/specs/2026-11-21-box-mac-waits.md §2.3), written as the sixth field to a peer whose `caps` list `tower.wait`; to any other an open wait goes as text whose first line is `[waits on you: <what>]`, and a state is not sent. */
 /** `served`: as in `ConfirmRequestInput`. */
-export interface SendRequest { report?: true; fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
+export interface SendRequest { /** The tab of this computer that sends it: the name in the sent record. */ tab?: string; report?: true; fromSession: string; served?: boolean; team?: string; device: string; workspace?: string; text: string; reply: boolean; awaitsReply?: string; inReplyTo?: string; wait?: WaitWire }
 export type SendResult = { ok: true; text: string; details: Record<string, unknown> } | { ok: false; error: string; code?: "no_tower" | "no_holder" | "not_sent" };
 /** What the GUI shows as a notice. `data` is plain text and numbers: the page puts them in text nodes. */
 export type AlertKind = "join-request" | "confirm" | "dialog" | "fork" | "mismatch" | "unreachable" | "inbox" | "held" | "served" | "notice";
@@ -251,7 +265,7 @@ export const WHOLE_CAP = "approval.whole";
 /** What this build takes (docs/specs/2026-10-26-sb-backend.md, Replies for a main). A `caps` older than 2 hours counts as none. */
 export const REPORT_CAP = 'report.v1';
 export const HOLDER_NOTE_CAP = 'tower.note-holder';
-export const CAPS_FEATURES = [REPORT_CAP, "tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held", "pool.list", OWNER_CAP, OWNER_LIST_CAP, WHOLE_CAP, HOLDER_NOTE_CAP] as const;
+export const CAPS_FEATURES = [REPORT_CAP, "tower.awaitsReply", "tower-reply", "unit-stop", "unit-status.mains", "unit-status.kind", "operate/1", "tower.wait", "notice.ref", "tower.standing", "tower.approval", "board.capacity", "tower.note", "board.holds", "board.ticket", "pool.v1", "tower.carded", "unit-status.active", "cap.adjust", "job.v1", "serves:evidence", "tower.held", "pool.list", OWNER_CAP, OWNER_LIST_CAP, WHOLE_CAP, HOLDER_NOTE_CAP, WORK_CAP] as const;
 export const CAPS_STALE_MS = 2 * 3600_000;
 /** A live frame is worth nothing late: its post gives up after this, so a stalled relay does not hold the serial chain of sends (spec §11.1, task 5). */
 export const LIVE_POST_MS = 5000;

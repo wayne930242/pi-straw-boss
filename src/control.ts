@@ -51,6 +51,7 @@ import { type Answered, recordBlock } from "./answered.ts";
 //   POST /<token>/api/trust/answer {id, digest, choice, answerId}                       answers a project trust question (trust/serve.ts); a paired device may, as it may answer a relayed confirm
 //   POST /<token>/api/tower/<workspace>/memory {op, …}                                   the tower's memory panel (towermemory.ts `memoryRequest`, the very function `/boss memory` reaches over the control socket's `tower-memory`): read, add, edit, delete, resolve, confirm or reject a run's proposal, press a card, reopen one its raiser settled (waitsettle.ts); a write carries the rev it read (409 `rev` when the file moved on); a paired device may, as it may use the composer
 //   GET  /<token>/api/rules; POST /<token>/api/rules, /rules/seen, /rules/<id>/<act>        the boss's rules and preferences (server/rulespage.ts, src/contracts/rules.ts): the list, and his acts; this computer's page and its paired phones.
+//   GET  /<token>/api/machines, /machines/<device>/sent/<id>                             「遠端機器」 (server/remote.ts, src/contracts/machines.ts): what runs on the unattended machines and what was sent there; this computer's page and its paired phones, never an operate session.
 //   POST /<token>/api/tower/<workspace>/leave, /new                                    leaves the boss conversation, or starts over (the next one is a new session): runs.ts `leave` and `fresh`, the functions `/boss tower leave|new` and the tower prompt's `/new` reach over the control socket; exactly `/quit` and `/new` typed in the tower's composer do the same; a paired device may, as it may use the composer
 //   POST /<token>/api/link/<name> {…}                                                    Straw Link's team settings, through the link holder (link.ts of the page): state, create, invite, decide, join-start, trust, …
 //                                                                                        This computer's page only, except `state` (without a pending invite's text), `confirm-answer`, and `dialog-answer`, which a paired device may do like it answers any confirm
@@ -63,7 +64,7 @@ import { type Answered, recordBlock } from "./answered.ts";
 
 export const MAX_TEXT = 16_384, MAX_BODY = 65_536, MAX_REMOTE_UPLOAD = 2 * 1024 * 1024;
 /** The first parts of every path this control answers (gui.ts routes them here); operateroutes.ts has a row for each. */
-export const SCOPES = ["sessions", "panes", "remote", "server", "dirs", "open", "close", "dismiss", "trust", "link", "tower", "head", "lan", "doc", "board", "pool", "line", "auto", "asks", "toolbox", "loaded", "rules"];
+export const SCOPES = ["sessions", "panes", "remote", "server", "dirs", "open", "close", "dismiss", "trust", "link", "tower", "head", "lan", "doc", "board", "pool", "line", "auto", "asks", "toolbox", "loaded", "rules", "machines"];
 /** Who is asking, as the guards need it: `remote` a paired device (or an operate session), `secure` a page served over https (which says where a secret is answered), `operate` an operate session's request, which also meets the box's own refusals (docs/specs/2026-11-07-link-operate.md §7). */
 export interface Flags { remote: boolean; secure: boolean; operate?: true; /** An operate session's look at the pane's foreground (foreground.ts), made inside the job right before each write: whether pi, and nothing a pi key opened in its place, holds the pane's terminal. Without it an operate write is refused. */ foreground?(pane: string): Promise<boolean>; /** Whether the operate session that asked is still there: looked at last, after every await before a write, so a request admitted before a revoke does not write after the session ended (docs/specs/2026-11-07-link-operate.md §11.8, BR-F008). */ alive?(): boolean }
 export { ENDING };
@@ -228,6 +229,7 @@ export function createControl({ stateDir, rules, loaded, toolbox, auto, asks, bo
 			} catch { /* A bridge error may quote private text. */ }
 			return no(503, "unavailable", "The session did not answer.");
 		}
+		if (scope === "machines") return operate ? no(403, OPERATE_REFUSED, "What this computer knows of its machines stays here.") : no(404, "not_found", "No such action."); // its reads are gui.ts's; nothing is done to a machine from here
 		if (scope === "rules") {
 			if (operate) return no(403, OPERATE_REFUSED, "The rules belong to this computer.");
 			return rules ? rules(key, action, json, remote) : no(404, "not_found", "No such action.");

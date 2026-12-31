@@ -641,6 +641,49 @@ You can still answer a forwarded confirm or dialog on a paired browser.
 
 </details>
 
+#### What runs on a machine and who sent it
+
+An unattended machine (a device whose policy says `unattended`) records each piece of work with who sent it, and reports the list to the devices its own policy grants `operate: "box"`. An attended computer joins those lists with its own record of what it sent, for the page 「遠端機器」 ([design](specs/2026-12-31-remote-machines.md)). It shows; nothing here switches, stops or takes back anything.
+
+| Where | File | What it holds |
+| --- | --- | --- |
+| The machine | `work/<id>.json` | One piece of work: its titles, who sent each part, the sessions that hold it, its folder, and when and how it ended |
+| The machine | `work/on`, `work/gates/`, `work/keys/`, `work/failed.log` | Whether it records, which sessions open their own pieces, whose keys a terminal view typed last (the device, never the text), and records that failed |
+| The attended computer | `remote/<device>/sent/<id>.json` | One thing sent to that machine: id, sending tab, title, team, time and its states; no text of what was sent beyond the title (a message's title is its beginning, at most 300 bytes) |
+| The attended computer | `remote/<device>/list-<team>.json`, `events.jsonl` | The machine's last list of each team, and what happened there lately |
+
+All of these are in the state directory.
+
+<details>
+<summary>Details</summary>
+
+**A piece of work** (`src/work/piece.ts`, `store.ts`) is one session's open work, an ally run or a link job. Each part of it names its sender:
+
+| Recorded as | When |
+| --- | --- |
+| `item`, `give`, `job`, `message` | A device sent it: a pool item, an item given to a main, a link job, a message to a tower. The device, the team and the id go with it |
+| `ticket` | The machine picked up a ticket itself |
+| `self` | A turn began by itself: a timer, a monitor, a duty |
+| `operate` | Typed in a terminal view: the device whose keys reached the pane within the last 20 seconds, once |
+| `hand` | Typed at the machine |
+| `unknown` | No record says, or the records disagree |
+
+Work that one session here gives to another (an opened main, a posted item, an intercom message) keeps the first sender. A further item, ticket or give joins the open piece as a part. A session with nothing open takes up a piece at the first tool call of a turn or at a `!` command (`src/workgate.ts`), so a turn that only talks is none. A session that ran before the update is recorded by the server's look as `unknown`, or by the device that opened it when the route and the pane agree.
+
+Recording never stops or slows what it records: a write waits at most 250 ms for its lock, a failure goes to `work/failed.log`, and the work goes on, listed as `unknown` once the look finds it. Only an unattended machine records (`work/on`, written by its server); an attended computer writes none of `work/`.
+
+**When a piece ends** (`src/server/worklook.ts`, once a minute). It stays open while its session works, has an open todo or item, asks, runs a helper, a monitor or a command, waits in a queue, or is put away. It ends as done after 10 quiet minutes, when its last item is finished, or when its session is closed on purpose. A session that is gone but may come back is *away*. The piece ends as lost only after two looks a minute apart both find a session sb would not revive (nothing for 24 hours, an unusable file, a route that lapsed), and never while Herdr brings its panes back. Ended pieces are kept 7 days.
+
+**Who can see it.** A list goes only to a device that is on the roster, attended, at `dispatch` in the machine's `trust` and granted `operate: "box"` there, and only when that device's `caps` name `machine.v1`; it is the fourth field of [`unit-status`](#what-the-box-reports), at most 48,000 bytes. Every piece then passes the operate check ([Who may](#who-may-the-box-side)) with its own owner: a piece of a team is shown only to an admin of that team, and one with parts of several teams only to an admin of each. A piece that fails, or whose owner is not known yet, is one number and nothing else. A `team` grant gets no list. On the attended computer the page's reads (`GET api/machines`, `GET api/machines/<device>/sent/<id>`) answer its own page and its paired phones, never an operate session, and no agent tool offers them.
+
+**What a row says**: titles with their senders, the project, since when, the state, the helpers and running commands by name, and what stays in the folder: the folder, the branch, the commit, how many commits are not on origin and how many files have uncommitted changes. What does not fit is counted.
+
+**What a machine sends is untrusted** (`src/link/workwire.ts`). The attended computer takes only what fits the schema, cuts every text to one line without control characters, counts what it leaves out, opens no path from a list, and dates it by its own clock. A machine that has sent no list for 3 minutes is out of reach, and its last list stays with its time. A machine on an older sb shows the mains it reports, and one that sends status without a list has not granted this computer `operate: "box"`.
+
+**What was sent** (`src/server/sentrecord.ts`). A pool item, a link job or a tower message to an unattended machine is on record before it leaves; when the record cannot be written, nothing is sent and the sender is told. The machine names the same id as the origin of its piece, so the row can name the tab. The record follows the lists: waiting, received, running, done, or lost. It is kept 90 days, and one that is not finished always. `events.jsonl` keeps 30 days or 1 MB: sent, started, ended, lost, out of reach and back, and a visit through a terminal view, without the keys.
+
+</details>
+
 #### Link jobs and evidence
 
 A device can ask a teammate to run a command the teammate itself declared, with no model on either side (`docs/specs/2026-12-06-straw-link-later.md`): a named gate on an unattended box (a job, A4) or a named query on the device that holds database access (evidence, A3). A job message rides the queued `tower` kind in its ninth field, a tagged extension `[tag, body]` with tag `job` (`src/link/jobwire.ts`), so the relay needs no new kind and the next add-on takes a tag of its own rather than a tenth field; it goes only to a device whose fresh `caps` list `job.v1`, and a device that serves evidence lists `serves:evidence` too (its config.json `evidence.targets` has an entry; a change goes out with the next hourly `caps`). The messages are `run`, `queued`, `refused`, `result`, `cancel`, `list` and `listed`, each with a 32-hex `id`; a redelivered `run` gets the last answer again from the runner's ledger and is never run twice, and one that reaches the device over 24 hours after it was sent is refused as stale. A result's file travels gzipped as raw bytes, 128 KiB at most, which with its envelope stays under straw-relay's 256 KiB `MaxEnvelope`. A requester's `why` is shown to whoever approves or reads the request and grants nothing: a refusal is disputed through `call_tower why=blocked` (the workspace tower, and across devices the head tower), never by sending the request again with the boss's words in it.
@@ -5798,6 +5841,7 @@ Straw Boss keeps its state in files in the state directory, starting with the sb
 - On a tower's standing pane, Herdr's `pane.report_agent` and `pane.release_agent` (source `straw-boss`, agent `tower`, idle, the state as the message, no resume command or session) while the tower prompt runs there, and that prompt's command typed into the pane's idle shell ([The standing pane](#the-standing-pane)).
 - Pane tokens `sb_order` (a sort key), `sb_mark` (a role label) and, on subagents, `sb_indent` (a tree branch) and `sb_name` (the subagent's name), and on a train `sb_step` (its current step) next to `sb_role`, and the subagent ones on the panes of the subagents the session launched, with the same refresh, TTL and takeover rewrite; they feed the sidebar net view and the optional rows below (see [Sidebar net view](#sidebar-net-view)). The sb server writes `sb_line`, a session's place in the resource lines, on the panes of the sessions that are in one.
 - `rules.json` in the state directory (mode 600): the boss's rules and preferences, written by the sb server alone. `said/<session>.jsonl` holds what he typed and answered there, kept 90 days, and `rule-uses/` the exceptions spent in the last day ([The boss's rules](#the-bosss-rules)).
+- `work/` (an unattended machine) and `remote/<device>/` (an attended computer) in the state directory: the pieces of work with their senders, and what was sent to each machine and what it last said (files of mode 600, [What runs on a machine and who sent it](#what-runs-on-a-machine-and-who-sent-it)).
 - `roles/<hash>.json` in the state directory, one record per tower, main, or train by pi session file: its role, pane, tab, and workspace, so a Herdr restore gives the role back; the record claims, and for a tower and a train the tab Herdr lists proves (see [A Herdr restore](#sidebar-net-view)).
 - A pi session entry `straw-boss` (`tower`) so a tower resumed in its tower tab keeps its role, and `{ duty, dutyFrom, dutyWhy, dutyAt }` for each change of a main's kind (the last one wins at restore). Chatters write no entry for their role: every session joins at start, so entries saved by 0.4.0 (`asked`, `joined`) are ignored. The other entries carry `nudged`, a subagent run that was asked to report, or `closing`, `unclosed`, `resumed`, `continued` and `gaveUp` (a restored subagent run that was closed, found still open after all, handed to the launcher for resuming, told that its turn was cut, or given up on), and `seen` with `terminal` (the terminal a running child's pane was in) (see [Subagents a Herdr restore brought back plain](#subagents-a-herdr-restore-brought-back-plain)), and `workerRevive` (a subagent's death and each step of its revive: `reviving`, `revived`, `delivered`, `failed`, `skipped`; see [A subagent that dies is revived](#a-subagent-that-dies-is-revived)).
 - `straw-boss-revive/` in a launcher's pi-herdr-agents artifacts folder (`artifacts/<session id>/`, beside the session file): the revive notice and the script of each subagent it revived ([A subagent that dies is revived](#a-subagent-that-dies-is-revived)).
