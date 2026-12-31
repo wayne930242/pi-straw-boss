@@ -218,27 +218,42 @@ test("the rows of forty sessions add no reading to those of the page's host, and
 	}
 });
 
-test("a watch counts idle time up to the beginning of the last reading: one that took 570 s calls no working session idle, and the next reading shows what it does", async (t) => {
+/** A watch on `main-1`, whose readings the test makes: `read` one that takes no time, `slowly` one that begins now and ends `ms` later when its function is called. Both show the mark the session had when they began. */
+function watched(t: TestContext, mark: "idle" | "working") {
 	t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000 });
-	let mark: "idle" | "working" = "idle", held: Promise<void> | undefined, last: Net | undefined;
+	let held: Promise<void> | undefined, last: Net | undefined;
 	const source = netSource({ run: async () => "{}", sessions: async () => [], world: async () => { await held; return { panes: [], workspaces: [], tabs: [] }; } }), listeners = new Set<(n: Net) => void>();
 	const read = async (showing = mark) => { const n = await source.read(), [base] = net(["main-1"]).bases; base!.tabs[0]!.units[0]!.mark = showing; n.bases.push(base!); last = n; for (const cb of listeners) cb(n); return n; };
 	const w = createWatchRead({ net: { onRead: (cb) => (listeners.add(cb), () => void listeners.delete(cb)), last: () => last, lookup: () => undefined, read: () => read() }, now: Date.now, timer: () => () => {} });
 	stops.push(w.stop);
 	const slowly = async (ms: number) => { const g = gate(); held = g.held; const r = read(); await settle(); return async () => { t.mock.timers.tick(ms); g.open(); held = undefined; await r; await settle(); }; };
+	return { w, read: () => read(), slowly, now: (next: typeof mark) => void (mark = next) };
+}
+for (const [mark, asks, told] of [["idle", { idleMs: 60_000 }, "idle"], ["working", { quietMs: 60_000 }, "stalled"]] as const) test(`a watch counts to the beginning of a reading, not to its end: one of 59 s that began a second after the last is no minute ${told}, and the next one is`, async (t) => {
+	const { w, read, slowly } = watched(t, mark);
+	await read();
+	const first = await w.read({ key: "main-1", ...asks }), waits = w.read({ key: "main-1", ...asks, since: String(first.since) });
+	t.mock.timers.tick(1_000);
+	await (await slowly(59_000))();
+	assert.equal(await now(waits), "held", "nobody saw it after the first second");
+	await read();
+	assert.equal((await waits).state, told);
+});
+test("a watch counts idle time up to the beginning of the last reading: one that took 570 s calls no working session idle, and the next reading shows what it does", async (t) => {
+	const { w, read, slowly, now: becomes } = watched(t, "idle");
 	await read();
 	const first = await w.read({ key: "main-1", idleMs: 300_000 });
 	assert.equal(first.state, "changed");
 	t.mock.timers.tick(2_000);
 	const ends = await slowly(570_000);
-	mark = "working"; // from here on, which the reading that runs does not see
+	becomes("working"); // from here on, which the reading that runs does not see
 	const said = w.read({ key: "main-1", idleMs: 300_000, since: String(first.since) });
 	await ends();
 	assert.equal(await now(said), "held", "nobody is woken for it");
 	await read();
 	assert.deepEqual([(await said).state, ((await said).unit as { mark: string }).mark], ["changed", "working"]);
 	// One that was working when a slow reading began and is idle at its end has been idle for no time yet; one that stays idle is told.
-	mark = "idle";
+	becomes("idle");
 	const late = await slowly(400_000);
 	await late();
 	const again = await w.read({ key: "main-1", idleMs: 300_000, since: String((await said).since) });
