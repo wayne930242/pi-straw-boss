@@ -23,7 +23,7 @@ const PLACES: Record<Place, () => string> = { own: m.nd_own_files, test: m.nd_te
 export const touchWord = (t: Touch) => TOUCHES[t]?.[0]() ?? t;
 const touchIcon = (t: Touch): Kid => TOUCHES[t] && html(`<span class="ade-ico" aria-hidden="true"><svg viewBox="-8 -8 16 16" focusable="false"><path d="${TOUCHES[t][1]}"></path></svg></span>`);
 export const touchPart = (t: Touch) => hc("span", "nd-touch", touchIcon(t), touchWord(t));
-const noWay = () => ((ico) => (drawState(ico, ico, "error"), hc("span", "nd-touch", ico, m.nd_undo_no())))(iconSlot());
+export const noWay = () => ((ico) => (drawState(ico, ico, "error"), hc("span", "nd-touch", ico, m.nd_undo_no())))(iconSlot());
 /** What a row of the list says of a card nobody has touched. */
 export const riskParts = (c: NeedCardView): Kid[] => [...c.touches.map(touchPart), c.undo === false && noWay(), hc("span", "ru-where", c.asker)];
 
