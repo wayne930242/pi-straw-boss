@@ -15,24 +15,22 @@ The alert grants nothing and leaves auto mode off. Send another alert to change 
 
 Open `/boss auto ask` whenever you like, even before everyone replies.
 
-If the agent opens the sheet, **press ↑ or ↓ to begin, or Esc to close it**.
-The first arrow moves the cursor. Waiting, typing or pasting won’t unlock the sheet, nor will an arrow you were already holding if your terminal reports held keys.
-The same rule applies when a draft reopens, a refresh returns you to the list, the card under the cursor changes or closes, or cards arrive in an empty list.
-Otherwise, you can use the sheet immediately when you open it yourself.
+The sheet opens ready: your first key works, whether you or the agent opened it.
+When the list refreshes, the cursor stays on the same question.
+If that card was answered or withdrawn elsewhere, it stays there with nothing to choose; press Tab, ← or → to move on.
 
-- Move with ↑↓. The arrows and counts show how many cards are above or below the screen.
-  Press Space to toggle a card, `a` to mark recommendations in this project or `A` for all projects.
-  Both shortcuts apply only to cards that have appeared on screen and leave your choices intact.
-- Press Enter for details. Use PgUp and PgDn to scroll.
+- Press Tab or → for the next card, Shift+Tab or ← for the one before.
+- Move between options with ↑↓ and press Enter, or press the option's number. The next open card follows. Use PgUp and PgDn to scroll.
   If you haven’t seen all the options, Enter shows the missing ones before you can choose.
   Pick an option, press `n` to add a condition, write your own answer or decline.
   Choose separately for each wait card.
-- Press `s` to review the counts, then Enter to send your answers directly to the askers.
-  If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Send** first, then Enter.
+- Tab to **Submit**, after the last card, to review your answers, then press Enter to send your answers directly to the askers.
+  If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Submit answers** first, then Enter.
   This way, a sentence you were typing for the prompt can’t send anything.
-  An Enter in the first second sends nothing and takes you back to the list. Press ↑ or ↓ to go on.
+  An Enter in the first second sends nothing, and the second starts again.
+  **Use seen recommendations** marks the recommendation of each open card you have seen in full and not answered.
   If you see **Checking…**, one Enter is enough. If a marked card changes or closes, nothing is sent.
-  Press ← to edit or Esc to leave without sending. Other keys return to the list; in a sheet the agent opened, ↑ and ↓ move between the two rows.
+  Choose **Back to edit** to change an answer, or press Esc to leave without sending.
   Pasting or holding a key cannot confirm a batch.
 - Esc from the list and ten minutes of inactivity both close the sheet without sending.
   Marks survive `/reload` in the same session, but a changed card comes back unmarked.

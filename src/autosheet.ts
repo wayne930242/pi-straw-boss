@@ -119,11 +119,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 	const aside = memory.draft;
 	if (aside && !mine(aside.key)) (drafts.set(aside.field === "text" ? `text:${aside.key}` : `note:${aside.index}:${aside.key}`, aside), memory.draft = undefined);
 	let snapshot = d.first, list = rows(snapshot, zh), at = 0, hint = "", index = 0;
-	let locked = d.tool || !!memory.draft, unlocking = false, collapsed = false, drawn = false;
-	let confirm: Marks | undefined, confirmAt: number | undefined, pendingSend: Marks | undefined, previous = 0;
+	let collapsed = false, drawn = false;
+	let confirm: Marks | undefined, read: number | undefined, pendingSend: Marks | undefined;
+	// The question under the cursor after it was answered or withdrawn elsewhere: no other card may take its place.
+	let gone: Row | undefined, previous: { row: Row | undefined; at: number } = { row: undefined, at: 0 };
 	let page = new AskPage(), widthSeen = 0, shown = new Set<number>(), unseen: number | undefined;
 	let edit: { field: Draft["field"]; row: Row; editor: ReturnType<typeof sheetField>; closed?: boolean; reading?: boolean } | undefined;
-	const current = () => edit?.row ?? list[at];
+	const current = () => edit?.row ?? gone ?? list[at];
 	const optionsOf = (r: Row) => [...choices(r, lang), ...(marks.has(r.key) ? [{ label: zh ? "清除答案，保留問題" : "Clear answer and leave open", clear: true } as Option] : [])];
 	const selected = (r: Row, o: Option) => {
 		const m = marks.get(r.key);
@@ -132,14 +134,23 @@ export async function drawSheet(d: Screen): Promise<End> {
 		if (!o.answer) return reply(m)?.text !== undefined;
 		return JSON.stringify(o.answer) === JSON.stringify(m.answer);
 	};
+	/** An option by its own words: a new recommendation changes its label and its row. */
+	const nameOf = (r: Row, o?: Option) => o?.index === undefined ? o?.label : r.card!.questions![0].options[o.index];
 	const visit = (to: number) => {
-		if (!confirm) previous = at;
-		at = to; pendingSend = undefined; confirmAt = undefined; drawn = false;
+		if (!confirm) previous = { row: gone ?? list[at], at };
+		at = to; gone = undefined; pendingSend = undefined; read = undefined; drawn = false;
 		confirm = list.length && at === list.length ? new Map([...marks].filter(([key]) => mine(key))) : undefined;
 		const r = list[at]; index = r ? Math.max(0, optionsOf(r).findIndex(o => selected(r, o))) : 0;
 		page = new AskPage(); shown = new Set(); unseen = 0; // Arrows can reach the editor before the first card paint.
 	};
-	const backToCard = () => visit(Math.max(0, Math.min(previous, list.length - 1)));
+	const clamp = (i: number) => Math.max(0, Math.min(i, list.length - 1));
+	/** To this question wherever it is now; if it is no longer open, to what it was, never to the card now in its place. */
+	const goTo = (row: Row | undefined, position: number) => {
+		const i = list.findIndex(r => r.key === row?.key);
+		visit(i >= 0 ? i : clamp(position));
+		if (i < 0 && row) (gone = row, at = Math.min(position, list.length));
+	};
+	const backToCard = () => goTo(previous.row, previous.at);
 	const lose = (key: string) => { const m = marks.get(key), words = m && wordsOf(m); if (words) d.showDraft(m.name, words); };
 	const removeDraft = (id: string, keepWords: boolean) => {
 		const draft = drafts.get(id); if (draft && keepWords) d.showDraft(draft.name, draft.text);
@@ -171,35 +182,42 @@ export async function drawSheet(d: Screen): Promise<End> {
 		const held = new Set(unfinished().map(d => d.key));
 		return list.filter(r => r.card && seen.get(r.key) === r.digest && !marks.has(r.key) && !held.has(r.key));
 	};
-	const actsOn = () => confirm ? index === 2 ? versions(eligible()) : versions(list.filter(r => confirm!.has(r.key))) : current() ? versions([current()]) : "";
-	const lock = () => { locked = true; unlocking = false; };
+	const actsOn = () => confirm && versions(index === 2 ? eligible() : list.filter(r => confirm!.has(r.key)));
 	const update = (s: Snapshot) => {
-		const before = current(), next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid: string[] = [];
+		const before = current(), chosen = !confirm && !gone && before ? nameOf(before, optionsOf(before)[index]) : undefined;
+		const next = rows(s, zh), same = next.findIndex(r => r.key === before?.key), invalid: string[] = [];
 		for (const [key, m] of marks) if (mine(key) && !next.some(r => r.key === key && r.digest === m.digest)) { lose(key); marks.delete(key); invalid.push(m.name); }
 		for (const [id, draft] of drafts) if (mine(draft.key) && !next.some(r => r.key === draft.key && r.digest === draft.digest)) removeDraft(id, true);
-		const displaced = !confirm && (before ? before.digest !== next[same]?.digest : next.length > 0);
-		if (displaced && before && !edit?.closed && !invalid.includes(before.name)) invalid.push(before.name);
 		const wasReview = !!confirm;
+		const moved = !confirm && !edit?.closed && (before ? before !== gone && before.digest !== next[same]?.digest : next.length > 0);
+		if (moved && before && !invalid.includes(before.name)) invalid.push(before.name);
 		list = next; snapshot = s;
-		if (displaced && edit) edit.closed = true;
-		else if (displaced || (wasReview && invalid.length)) {
-			lock(); visit(Math.max(0, Math.min(same >= 0 ? same : wasReview ? previous : at, list.length - 1)));
-		} else if (wasReview) at = list.length;
-		else if (same >= 0) at = same;
+		if (wasReview) {
+			if (invalid.length) goTo(previous.row, previous.at);
+			else at = list.length;
+		} else if (same >= 0) {
+			at = same;
+			// On a changed card the cursor keeps his option, or stands on none: never on one he did not go to.
+			if (!edit) { if (moved || gone) { visit(same); index = chosen === undefined ? -1 : optionsOf(next[same]).findIndex(o => nameOf(next[same], o) === chosen); } }
+			else { gone = undefined; if (moved) edit.closed = true; }
+		} else if (before) {
+			gone = before; at = Math.min(at, list.length);
+			if (edit) edit.closed = true;
+		} else if (next.length) visit(0);
 		if (invalid.length) {
 			hint = `${invalid.join(", ")}: ${zh ? "已變更或關閉，未勾選" : "changed or closed; unmarked"}`;
 			changed.push(hint);
 		}
 	};
 	update(snapshot); visit(at);
-	let stop = () => {}, stopKey = () => {}, close = () => {}, result: End = { changed, reason: left };
+	let stop = () => {}, stopKey = () => {}, stopRead = () => {}, stopHeld = () => {}, close = () => {}, result: End = { changed, reason: left };
 	const abort = () => close();
 	const mount = { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%", maxHeight: "100%" }, blocked: { kind: "question", message: zh ? "今晚的決策清單" : "Tonight’s decisions" } } as const;
 	d.blocked(true, mount.blocked.message);
 	try {
 		await d.ui.custom<void>((tui, theme, keys, done) => {
 			let settled = false, checking = false, active = d.now(), focused = true;
-			let failedSince: number | undefined, waiting: { on: string } | undefined;
+			let failedSince: number | undefined, waiting: { on: string | undefined } | undefined;
 			const renewed = zh ? "清單剛更新，請再按一次" : "The list just changed. Press the key again";
 			const offline = zh ? "伺服器沒有回應，暫停送出" : "Server not responding. Sending paused";
 			const saveDraft = (leaving: boolean) => {
@@ -218,7 +236,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 			};
 			close = () => finish(zh ? "已中止" : "Stopped");
 			signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) queueMicrotask(close);
-			let lastKey = -Infinity;
+			let lastKey = -Infinity, held: { data: string; lines: number } | undefined;
 			const refresh = async (batch?: Marks) => {
 				if (settled) return;
 				const no = d.stopped(); if (no) return finish(no);
@@ -234,9 +252,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (snapshot.round?.id !== next.round?.id || snapshot.round?.state !== next.round?.state) return finish(zh ? "本輪已結束或換輪" : "The round ended or changed");
 					// An Enter can join this look. Validate the marks before accepting it, even for a dedicated final look.
 					const old = versions(list); update(next);
-					if (waiting && (locked || waiting.on !== actsOn())) {
+					if (waiting && waiting.on !== actsOn()) {
 						stopKey(); waiting = undefined;
-						if (!locked && !hint) hint = renewed;
+						if (!hint) hint = renewed;
 					}
 					if (pendingSend && confirm === pendingSend && drawn && !d.stopped() && !signal.aborted) return finish(undefined, pendingSend);
 					if (!confirm && versions(list) !== old) drawn = false;
@@ -245,6 +263,9 @@ export async function drawSheet(d: Screen): Promise<End> {
 				} finally { checking = false; pendingSend = undefined; if (!settled) tui.requestRender(); }
 			};
 			stop = d.every(() => void refresh(), 2000);
+			// How long he could read the counts, in ticks and not by the clock: while the process stands still he sees nothing new, but his keys wait.
+			stopRead = d.every(() => { if (read !== undefined) read++; }, 100);
+			const tooSoon = () => read === undefined || read < 10;
 			const begin = (field: Draft["field"], value?: string) => {
 				const row = current(), editor = sheetField(askEditor(tui, theme), field, zh), id = draftId(row, field);
 				editor.view.focused = focused;
@@ -275,17 +296,17 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (!drawn) return;
 					const next = d.tool && index === 2 && step < 0 ? backRow : (index + step + 3) % 3;
 					// Only a fresh ↓ from Back after the counts were visible can select Send in a tool-opened sheet.
-					if (d.tool && ((next === sendRow && (confirmAt === undefined || lastKey - confirmAt < 1000)) || (pendingSend && index === sendRow && step > 0))) return;
-					index = next; pendingSend = undefined; drawn = false; return;
+					if (d.tool && ((next === sendRow && tooSoon()) || (pendingSend && index === sendRow && step > 0))) return;
+					index = next; hint = ""; pendingSend = undefined; drawn = false; return;
 				}
 				if (!enter || index === backRow) return backToCard();
 				if (index === 2) {
 					for (const r of eligible()) { const o = choices(r, lang)[0]; mark(r, o.label, o.answer!); }
 					visit(list.length); return;
 				}
-				if (confirmAt === undefined || lastKey - confirmAt < 1000) {
-					lock(); hint = zh ? "太快，沒有送出。請看過張數再送" : "Too soon, nothing sent. Read the counts first";
-					return backToCard();
+				if (tooSoon()) {
+					hint = zh ? "太快，沒有送出。請看過張數再送" : "Too soon, nothing sent. Read the counts first";
+					read = undefined; drawn = false; return;
 				}
 				if (failedSince === undefined && confirm?.size) void refresh(confirm);
 			};
@@ -300,11 +321,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (edit) {
 					const { field, editor, closed } = edit;
 					if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) return;
-					if (closed && back) { saveDraft(false); visit(Math.max(0, Math.min(at, list.length - 1))); return; }
+					if (closed && back) { saveDraft(false); if (!gone) visit(clamp(at)); else drawn = false; return; }
 					// A note which cannot be applied must not trap Esc or become part of an answer.
 					if (back && (field === "text" || failedSince !== undefined || !drawn || (editor.words().trim() && !editor.valid()))) return finish(left);
 					if (enter || back) {
-						if (closed || failedSince !== undefined || (!drawn && !waited)) return;
+						if (closed || failedSince !== undefined || !drawn) return;
 						const text = editor.words();
 						if (!editor.valid() && !(field === "note" && !text.trim())) return;
 						if (enter && !canPress(index)) return;
@@ -329,6 +350,11 @@ export async function drawSheet(d: Screen): Promise<End> {
 					saveDraft(false);
 				}
 				if (back) return finish(left);
+				if (gone) {
+					// Nothing here can be chosen, and ↑ or ↓ may have been meant for its options: only a key that changes cards leaves it.
+					if (tab) { hint = ""; visit(tab > 0 ? at : (at + list.length) % (list.length + 1)); }
+					return;
+				}
 				if (!list.length) return;
 				if (tab) { hint = ""; return visit((at + tab + list.length + 1) % (list.length + 1)); }
 				if (!drawn && !step && !waited) return;
@@ -336,12 +362,12 @@ export async function drawSheet(d: Screen): Promise<End> {
 				hint = "";
 				const options = optionsOf(r), digit = digitOf(data);
 				if (step) {
-					index = (index + step + options.length) % options.length; page.scroll = undefined; drawn = false;
+					index = (Math.max(index, step < 0 ? 0 : -1) + step + options.length) % options.length; page.scroll = undefined; drawn = false;
 					if (!options[index].answer && !options[index].clear) begin("text");
 					return;
 				}
 				const note = matchesKey(data, "n");
-				if (!enter && !note && !options[digit]) return;
+				if (!enter && !note && !options[digit] || (digit < 0 && index < 0)) return;
 				if (!canPress(digit >= 0 ? digit : index)) return;
 				if (digit >= 0) index = digit;
 				const o = options[index];
@@ -350,6 +376,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 				if (!o.answer) return begin("text");
 				pick(r, o); advance();
 			};
+			const release = () => { const enter = held; stopHeld(); held = undefined; if (enter && !settled) key(enter.data); };
 			return {
 				get focused() { return focused; }, set focused(v: boolean) { focused = v; if (edit) edit.editor.view.focused = v; },
 				invalidate: () => edit?.editor.view.invalidate(),
@@ -357,32 +384,35 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (settled || signal.aborted || isKeyRelease(data)) return;
 					const no = d.stopped(); if (no) return finish(no);
 					active = d.now(); stopKey(); waiting = undefined;
+					if (held) {
+						if (data === "\n") return; // the rest of a pasted line end
+						if (confirmKey(data)) { held.lines++; return; }
+						// Words right behind an Enter in an editor are the next line of a paste no terminal marked. Any other key lets the Enter through first.
+						if (edit && /^[^\x00-\x08\x0a-\x1f\x7f]/.test(data)) { stopHeld(); edit.editor.input("\n".repeat(held.lines)); held = undefined; }
+						else release();
+						if (settled) return;
+					}
 					const repeat = isKeyRepeat(data), arrow = !!stepOf(data), enter = confirmKey(data);
-					const adjacent = active - lastKey < 30, burst = adjacent || (data.length > 1 && !parseKey(data));
+					// pi hands a bracketed paste over as one event. Time between keys says nothing: a stalled process handles separate presses together.
+					// Only where a wrong key could send, on the confirmation, do keys under 30 ms apart count as a burst too.
+					const paste = data.length > 1 && !parseKey(data), burst = paste || (!!confirm && active - lastKey < 30);
 					lastKey = active;
 					if (matchesKey(data, "ctrl+]")) {
-						collapsed = !collapsed; drawn = false; pendingSend = undefined; confirmAt = undefined;
+						collapsed = !collapsed; drawn = false; pendingSend = undefined; read = undefined;
 						tui.requestRender(); return;
 					}
 					if (collapsed) { if (matchesKey(data, "escape")) finish(left); return; }
 					if (confirm && (digitOf(data) >= 0 || matchesKey(data, "0"))) return;
-					if (!locked && !edit && page.page(data)) { tui.requestRender(); return; }
-					// Only a run of arrows can unlock, and none that began before the lock. Text on either edge of the same burst keeps the gate shut.
-					if (!adjacent) unlocking = false;
-					if (locked || unlocking) {
-						if (matchesKey(data, "escape")) return finish(left);
-						if (!arrow || (locked && (adjacent || repeat))) { lock(); tui.requestRender(); return; }
-						const resuming = locked && edit;
-						locked = false; unlocking = true;
-						if (resuming) { resuming.editor.view.handleInput(data); tui.requestRender(); return; }
-					}
+					if (!edit && page.page(data)) { tui.requestRender(); return; }
 					if (edit && !enter) {
 						if (!repeat || matchesKey(data, "backspace") || matchesKey(data, "left") || matchesKey(data, "right")) key(data);
 					} else if ((repeat || burst) && (!arrow || confirm)) {
 						if (confirm && !(d.tool && arrow)) backToCard();
-					} else if (drawn && (enter || (!confirm && !edit && digitOf(data) >= 0))) {
+					} else if (edit) {
+						held = { data, lines: 1 }; stopHeld = d.every(() => { release(); if (!settled) tui.requestRender(); }, 10);
+					} else if (drawn && confirm && enter) {
 						// The target must be visible both at the key and after the burst guard, even across a resize.
-						if (!canPress(enter ? index : digitOf(data))) return tui.requestRender();
+						if (!canPress(index)) return tui.requestRender();
 						// Wait for the trailing edge too: the first key of a burst must not act on its own.
 						waiting = { on: actsOn() };
 						stopKey = d.every(() => {
@@ -396,7 +426,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (!settled) tui.requestRender();
 				},
 				render(width) {
-					const warnings = [hint, failedSince !== undefined ? offline : "", locked ? zh ? "按 ↑ 或 ↓ 開始作答，Esc 先關閉" : "Press ↑ or ↓ to begin; Esc closes" : ""].filter(Boolean);
+					const warnings = [hint, failedSince !== undefined ? offline : ""].filter(Boolean);
 					const tabs = list.map(r => ({ label: plain(r.name), answered: marks.has(r.key) }));
 					const common = { lang, tabs: tabs.length ? tabs : undefined, at, index, submit: true, status: sheetTitle(snapshot, zh), warnings, collapsed };
 					const height = Math.max(1, tui.terminal.rows - 1);
@@ -407,10 +437,15 @@ export async function drawSheet(d: Screen): Promise<End> {
 						const hint = d.tool ? zh ? "↓ 移到「送出答案」，再按 Enter · Esc 取消" : "↓ to Submit answers, then Enter · Esc to cancel" : undefined;
 						const lines = drawAsk(theme, width, height, page, { ...common, ...reviewOf(list, confirm, zh, unfinished()), actions, hint });
 						drawn = page.fits;
-						if (drawn) confirmAt ??= d.now(); else confirmAt = undefined;
+						if (drawn) read ??= 0; else read = undefined;
 						return lines;
 					}
 					const r = current();
+					if (gone && !edit) {
+						drawn = false; tabs.splice(at, 0, { label: plain(gone.name), answered: false });
+						warnings.push(zh ? "這張卡已回答、撤回或更換 · Tab 看下一張" : "This card was answered or withdrawn · Tab for the next");
+						return drawAsk(theme, width, height, page, { ...common, tabs, question: plain(`${gone.label} · ${gone.name}　${gone.question}`), options: [] });
+					}
 					if (!r) { drawn = false; return drawAsk(theme, width, height, page, { ...common, question: zh ? "目前沒有待決卡片" : "No open cards", options: [] }); }
 					const prior = reply(marks.get(r.key)), draft = drafts.get(`text:${r.key}`)?.text;
 					const options = optionsOf(r).map(o => ({ label: plain(!o.answer && !o.clear ? draft ?? prior?.text ?? o.label : o.label),
@@ -435,6 +470,6 @@ export async function drawSheet(d: Screen): Promise<End> {
 				},
 			};
 		}, mount);
-	} finally { d.blocked(false, mount.blocked.message); stopKey(); stop(); signal.removeEventListener("abort", abort); }
+	} finally { d.blocked(false, mount.blocked.message); stopKey(); stopRead(); stopHeld(); stop(); signal.removeEventListener("abort", abort); }
 	return result;
 }
