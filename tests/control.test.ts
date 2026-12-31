@@ -388,18 +388,18 @@ test("answer: the bridge gets the checked answer, nothing is typed into Herdr, a
 	assert.deepEqual(calls.map(([m]) => m), ["pane.get"], "only the pane check");
 });
 
-test("answer: a page whose conversation never finishes loading holds up no answer, and is not asked again while it loads", async () => {
-	let asked = 0;
-	const bridge = { watch: () => ({ refresh: () => (asked++, new Promise<void>(() => {})), stop() {} }), claim: () => undefined, mirrorOpen() {}, mirrorClose() {} };
-	const { gui, sent } = await answering({ host: { bridge, merge: (n: unknown) => n, page: () => () => {}, onChange: () => () => {}, stop() {} } });
+test("answer: a page whose conversation never finishes loading holds up no answer, and is not asked again while it loads", { timeout: 60_000 }, async () => {
+	const loading = Promise.withResolvers<void>();
+	let asked = 0, reads = 0, next = Promise.withResolvers<void>();
+	const bridge = { watch: () => ({ refresh: () => (asked++, loading.resolve(), new Promise<void>(() => {})), stop() {} }), claim: () => undefined, mirrorOpen() {}, mirrorClose() {} };
+	const merge = (n: unknown) => (reads++, next.resolve(), (next = Promise.withResolvers()), n); // once a reading
+	const { gui, sent } = await answering({ host: { bridge, merge, page: () => () => {}, onChange: () => () => {}, stop() {} } });
 	const page = get(`${gui.url}events?watch=long`, { headers: { host: `127.0.0.1:${gui.port}` } }, (res) => res.resume()).on("error", () => {});
 	try {
-		for (const end = Date.now() + 5000; !asked && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
-		assert.equal(asked, 1, "the page's conversation is loading");
-		const late = new Promise((r) => setTimeout(r, 5000, "held").unref());
-		assert.deepEqual(await Promise.race([send(gui, "sessions/sess-1/answer", body()), late]), { status: 200, body: { outcome: "accepted" } });
+		await loading.promise;
+		assert.deepEqual(await send(gui, "sessions/sess-1/answer", body()), { status: 200, body: { outcome: "accepted" } });
 		assert.equal(sent.length, 1);
-		await new Promise((r) => setTimeout(r, 200)); // several readings
+		for (const from = reads; reads < from + 3; ) await next.promise;
 		assert.equal(asked, 1, "one load at a time");
 	} finally { page.destroy(); }
 });

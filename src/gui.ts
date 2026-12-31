@@ -213,7 +213,7 @@ export async function startGui({ meter, slow, rules, stateDir, toolbox, auto, as
 		if (!pages && stopPages) { stopPages(); stopPages = undefined; }
 	};
 	const operate = createOperate({
-		control, files, mirrors, call, active: pulse,
+		control, files, mirrors, call, active: pulse, timed,
 		net: async (fresh) => {
 			if (fresh || readings.paired === undefined) await tick();
 			if (readings.paired === undefined) throw new Error(problem ?? "The net cannot be read yet.");
@@ -236,7 +236,8 @@ export async function startGui({ meter, slow, rules, stateDir, toolbox, auto, as
 		pulse();
 		// The registry is filled by reading the net, so a watched page starts once a reading exists, and an attach finds its session then.
 		const first = readings.paired === undefined;
-		void (clients.size === 1 || first ? tick() : watch?.refresh())?.catch(() => {}).finally(() => first && hello());
+		if (clients.size === 1 || first) void tick().catch(() => {}).finally(() => first && hello());
+		else refreshPages([watch], timed);
 		req.on("close", () => {
 			clients.delete(res);
 			detach();
