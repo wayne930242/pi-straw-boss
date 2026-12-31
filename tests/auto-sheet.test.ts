@@ -308,7 +308,7 @@ test("his own answer replaced by a condition, or the other way round, is printed
 });
 
 test("the first key works, whoever opened the sheet: a number, Enter or an arrow", async () => {
-	for (const tool of [true, undefined]) for (const [key, shown] of [["1", /■ Q1 /], [enter, /■ Q1 /], [down, /❯ 2\. 原樣/], [tab, /要改第2頁嗎/], ["n", /備註：/]] as const) {
+	for (const tool of [true, undefined] as const) for (const [key, shown] of [["1", /■ Q1 /], [enter, /■ Q1 /], [down, /❯ 2\. 原樣/], [tab, /要改第2頁嗎/], ["n", /備註：/]] as const) {
 		const t = await terminal(2), { done } = await t.open(tool); assert.doesNotMatch(t.draw(), /開始作答/);
 		t.key(key); assert.match(t.draw(), shown); t.key(esc); if (t.component) t.key(esc); await done;
 	}
