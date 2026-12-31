@@ -3,7 +3,8 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { type RunRecord as JobRecord, writeRun as writeJob } from "../src/jobs/ledger.ts";
-import { claimItem, finishItem, poolKey, postItem } from "../src/pool/store.ts";
+import { receivedItem } from "../src/link/pool.ts";
+import { claimItem, finishItem, poolKey, postItem, putItem } from "../src/pool/store.ts";
 import { markHandedOver } from "../src/roles.ts";
 import { addRoute } from "../src/server/allyroute.ts";
 import { jobOwner } from "../src/server/jobrun.ts";
@@ -353,6 +354,25 @@ test("what a helper main was handed goes on when its giver's record is gone", as
 	ledger("done");
 	rmSync(join(w.stateDir, "work", `${w.piece(id)!.id}.json`));
 	await w.minutes(1);
+	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
+});
+
+test("what a helper main was handed of a given item goes on when the sender accepts the report of its giver, which had ended with it", async () => {
+	const [id, helper] = [w.main(A), w.main(B)], item = "p_kkkkkkkkkk", file = (over: object, from: object = {}) => putItem(w.stateDir, w.checkout, item, (was) => ({ ...(was ?? it), ...over, from: { ...(was ?? it).from!, confirmed: w.now(), ...from } }));
+	const it = receivedItem({ repo: "harbor-api", task: { subject: "checks" }, posted: { at: 1 } } as never, { item, pushId: "6".repeat(32), team: TEAM, device: DESK, project: w.checkout, label: "x", now: w.now() });
+	file({});
+	assert.ok("item" in claimItem(w.stateDir, poolKey(w.checkout).key, item, { by: id, now: w.now(), checkReceived: () => undefined }));
+	passWork(w.stateDir, { from: id, to: helper, now: w.now() });
+	w.todos(helper, 1);
+	w.pass(1000);
+	const claim = { by: id, at: w.now() };
+	file({ state: "claimed", claim }, { finished: { at: w.now() } });
+	await w.look();
+	endWorkOf(w.stateDir, id, "done", w.now());
+	w.pass(1000);
+	file({ state: "done", claim: undefined, last: { at: w.now(), outcome: "done" } });
+	await w.minutes(1);
+	assert.equal(lastPiece(w.stateDir, id)!.parts[0]!.done !== undefined, true, "the giver's own part ended with its report");
 	assert.equal(w.piece(helper)!.parts[0]!.done, undefined);
 });
 

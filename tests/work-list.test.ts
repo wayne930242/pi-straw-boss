@@ -34,7 +34,7 @@ import { createWorkLook } from "../src/server/worklook.ts";
 import { verdictOf } from "../src/operateroutes.ts";
 import { markHandedOver } from "../src/roles.ts";
 import { runOwner } from "../src/work/piece.ts";
-import { changePiece, endWorkOf, openPieces, passWork, readPieces, recording, setRecording, takeWork } from "../src/work/store.ts";
+import { adoptWork, changePiece, endWorkOf, openPieces, passWork, readPieces, recording, setRecording, takeWork } from "../src/work/store.ts";
 import { takeForward, takeRun } from "../src/work/ways.ts";
 import { bundle } from "./gui-fakes.ts";
 import { FakeRelay } from "./link/fake-relay.ts";
@@ -740,6 +740,37 @@ test("an item that carried the whole request is lost when it is dropped, though 
 	w.pass(1000);
 	updateItem(w.stateDir, itemKey(), it, undefined, (x) => ({ ...x, state: "dropped", last: { at: w.now(), outcome: "dropped" } }));
 	assert.deepEqual(is(), { m1: "lost" });
+});
+
+test("a thing that ended, of work of two teams taken up again, is a number in the other team's envelope, without its sender and its title", async () => {
+	const a = w.main(sid(1), { status: "working" }), dir = join(w.stateDir, "tower", "wA"), at = w.now();
+	mkdirSync(dir, { recursive: true });
+	const ledger = (state: string) => writeFileSync(join(dir, "linkwaits.json"), JSON.stringify({ v: 1, next: 3, entries: [[DESK, A, "taken"], [LIN, B, state]].map(([device, team, state], i) => ({ n: i + 1, dir: "in", kind: "wait", device, team, wait: `m${i + 1}`, since: at, at: w.now(), state })) }));
+	ledger("taken");
+	const take = (n: number, device: string, team: string, title: string) => takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device, team, ref: `m${n}` }, wait: `tower/wA#${n}`, title }, now: w.now() });
+	take(1, DESK, A, "alpha's");
+	take(2, LIN, B, "secret of beta");
+	endWorkOf(w.stateDir, a, "done", w.now());
+	w.pass(1000);
+	adoptWork(w.stateDir, a, a, w.now());
+	w.todos(a, 1);
+	w.pass(1000);
+	ledger("done");
+	await w.minutes(1);
+	const p = w.piece(a)!, l = machine().list(A)!;
+	assert.deepEqual(p.parts.map((x) => [x.origin.ref, x.origin.team, x.title, x.done !== undefined]), [[undefined, undefined, "secret of beta", false], ["m2", B, undefined, true]]);
+	const now = l.rows.find((r) => r.id === p.id)!;
+	assert.deepEqual([now.parts.length, now.partsMore], [1, 1]);
+	assert.doesNotMatch(JSON.stringify(now), new RegExp(`secret|${LIN}|m2`));
+});
+
+test("a job that ended well did the thing, also when an item it had posted is dropped later", () => {
+	takeWork(w.stateDir, { owner: { kind: "job", id: "wr-1" }, part: { origin: { kind: "job", device: DESK, team: A, ref: "m1" } }, now: w.now() });
+	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "What it left" }, by: "session:wr-1", now: w.now() }).id;
+	endWorkOf(w.stateDir, "wr-1", "done", w.now());
+	w.pass(1000);
+	updateItem(w.stateDir, itemKey(), it, undefined, (x) => ({ ...x, state: "dropped", last: { at: w.now(), outcome: "dropped" } }));
+	assert.deepEqual(is(), { m1: "done" });
 });
 
 test("a standing item serves what its poster served in its first round only; the later ones keep the team", async () => {
