@@ -38,7 +38,9 @@ export function carWorld(o: { store?: boolean; checkEvidence?: boolean } = {}) {
 	const rewrites: [string, string][] = [];
 	const aliases = new Map<string, string>();
 	const deps = {
-		stateDir, dir, now: () => clock, look: async (id: string) => looks.get(id), paneOf: async (pane: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return panes.get(pane); }, git: (cwd: string, args: string[], env?: Record<string, string>) => runGit(cwd, [...rewrites.flatMap(([from, to]) => ["-c", `url.${to}.insteadOf=${from}`]), ...args.map((arg, i) => args[i - 1] === "--is-ancestor" ? aliases.get(arg) ?? arg : arg)], { ...env, GIT_ALLOW_PROTOCOL: "https:ssh:file" }), knownHosts: "git.example.test ssh-ed25519 not-a-real-key\n", exists: (p: string) => existing.has(p),
+		stateDir, dir, now: () => clock, look: async (id: string) => looks.get(id), paneOf: async (pane: string) => { if (herdr.down) throw new Error("herdr: connection closed"); return panes.get(pane); }, git: (cwd: string, args: string[], env?: Record<string, string>) => runGit(cwd, [...rewrites.flatMap(([from, to]) => ["-c", `url.${to}.insteadOf=${from}`]), ...args.map((arg, i) => args[i - 1] === "--is-ancestor" ? aliases.get(arg) ?? arg : arg)], { ...env, GIT_ALLOW_PROTOCOL: "https:ssh:file" }), knownHosts: "git.example.test ssh-ed25519 not-a-real-key\n",
+		// `ssh -G`, which a test of an ssh remote gives its own configuration; without one nothing is known of a host.
+		ssh: async (_args: string[]): Promise<string> => { throw new Error("no ssh configuration in this world"); }, exists: (p: string) => existing.has(p),
 		startOf, secret: () => `secret-${++counter}`, log: (event: string, facts: Record<string, unknown>) => void logs.push(`${event} ${JSON.stringify(facts)}`),
 		// The integrator's workspace is the tower's: its checkout is where the check at `received` reads the remote and the app's base (nothing is read while `repo()` and `appBase()` have not made them).
 		checkoutOf: async () => checkout,
