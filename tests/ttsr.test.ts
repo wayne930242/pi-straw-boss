@@ -63,6 +63,11 @@ function world(t: TestContext) {
 			pi, ctx, events, notices, messages, entries, commands, fire, aborted: () => aborted,
 			start: () => fire("session_start"),
 			resolved: (data: object) => events.emit("pi-layers:resolved", { cwd, ...data }),
+			samples(text: string) {
+				const replies: (string[] | Promise<string[]>)[] = [];
+				events.emit("pi-layers:check-stream-rule", { path: join(checkout, "proposal.md"), text, reply: (answer: string[] | Promise<string[]>) => replies.push(answer) });
+				return replies;
+			},
 			async list() { await commands.find(c => c.name === "ttsr")!.handler!("", ctx); return notices.at(-1)!; },
 			async tool(command = "hit", toolName = "bash", input: object = { command }) {
 				return await fire("tool_call", { toolName, input, toolCallId: "call" }) as { block: boolean; reason: string } | undefined;
@@ -191,6 +196,66 @@ test("pi-layers before or after sb: take only published folders, nearest first, 
 	}
 });
 
+const stream = (fields: string, body = "Guard.") => `---\n${fields}\n---\n${body}`;
+const published = (dir: string, name: string, body = name, fields = "condition: hit") => ({ path: join(dir, `${name}.md`), text: stream(fields, body) });
+
+test("the query's effective Markdown replaces disk, including missing files and omissions; only published folders count", async t => {
+	const w = world(t), s = w.session();
+	w.rule(w.checkout, "changed", "", "stale"); w.rule(w.checkout, "removed");
+	writeFileSync(join(w.checkout, "extra.mdc"), stream("condition: hit", "disk mdc"));
+	const rules = [
+		published(w.checkout, "changed", "effective"), published(join(w.checkout, "sub"), "added"),
+		published(`${w.checkout}-other`, "sibling"), published("relative", "relative"),
+		{ path: `${w.checkout}/../outside.md`, text: stream("condition: hit") },
+		{ path: join(w.checkout, "extra.mdc"), text: stream("condition: hit", "event mdc") },
+	];
+	s.events.on("pi-layers:query", data => {
+		const view = { cwd: w.cwd, ruleDirs: [w.checkout], rules };
+		if (data && typeof data === "object" && "reply" in data && typeof data.reply === "function") data.reply(view);
+		else s.resolved(view);
+	});
+	await s.start();
+	assert.deepEqual(Array.from((await s.tool())!.reason.matchAll(/blocking>\n(.+)\n/g), m => m[1]), ["effective", "disk mdc", "added"]);
+	s.resolved({ ruleDirs: [w.checkout], rules: [] });
+	assert.equal((await s.tool())!.reason, '<rule name="extra" blocking>\ndisk mdc\n</rule>');
+});
+
+test("effective files keep source precedence and name order with disk mdc files; overlapping folders visit each file once", async t => {
+	const w = world(t), s = w.session(), outer = join(w.root, "outer"), inner = join(outer, "nested");
+	w.rule(w.local, "legacy"); w.rule(w.user, "common", "", "user copy"); w.rule(w.user, "user");
+	mkdirSync(inner, { recursive: true });
+	writeFileSync(join(inner, "middle.mdc"), stream("condition: hit", "middle"));
+	const bad = published(inner, "bad", "", "condition: hit\ninterruptMode: bad");
+	s.resolved({ ruleDirs: [outer, inner], rules: [
+		published(outer, "common", "outer copy"), published(outer, "first"), published(outer, "legacy", "layer copy"),
+		bad, published(inner, "common", "inner copy"), published(inner, "last"), published(inner, "next"), bad,
+	] });
+	await s.start();
+	assert.deepEqual(Array.from((await s.tool())!.reason.matchAll(/blocking>\n(.+)\n/g), m => m[1]), ["legacy", "inner copy", "last", "middle", "next", "first", "user"]);
+	assert.equal((await s.list()).match(/bad: invalid interruptMode/g)?.length, 1);
+});
+
+test("later snapshots replace the watch list but keep once and after-gap history", async t => {
+	const w = world(t), s = w.session();
+	const publish = (body: string) => s.resolved({ ruleDirs: [w.checkout], rules: [
+		published(w.checkout, "once", body, "condition: hit\ninterruptMode: never"),
+		published(w.checkout, "again", body, "condition: hit\ninterruptMode: never\nrepeatMode: after-gap\nrepeatGap: 2"),
+		published(w.checkout, body, body, `condition: ${body}`),
+	] });
+	publish("old"); await s.start();
+	const remind = async () => {
+		await s.tool();
+		return s.fire("tool_result", { toolCallId: "call", content: [] });
+	};
+	assert.ok(await remind());
+	await s.fire("turn_end"); publish("new");
+	assert.equal(await s.tool("old"), undefined);
+	assert.ok((await s.tool("new"))?.block);
+	assert.equal(await remind(), undefined);
+	await s.fire("turn_end");
+	assert.deepEqual(await remind(), { content: [{ type: "text", text: '<rule name="again">\nnew\n</rule>' }] });
+});
+
 test("older pi-layers contributes only explicitly listed files from trusted layers; another cwd and a missing publisher add nothing", async t => {
 	const w = world(t), dir = join(w.root, "layer"), file = w.rule(dir, "published"), untrusted = w.rule(dir, "untrusted");
 	w.rule(dir, "not-listed"); w.rule(w.checkout, "not-trusted"); w.rule(w.local, "legacy"); w.rule(w.user, "user");
@@ -218,11 +283,67 @@ test("a second TTSR owns /ttsr alone in either load order; sb doctor names it an
 		assert.equal(s.aborted(), 0);
 		assert.deepEqual(s.entries, []);
 		assert.equal(s.commands.length, 1);
+		assert.deepEqual(s.samples("invalid"), []);
 		const doctor = registerDoctor(s.pi, { env: { PI_CODING_AGENT_DIR: w.agent }, role: () => "main" });
 		const report = renderDoctor(doctor.report(undefined));
 		assert.match(report, /TTSR.*stood down/i);
 		assert.ok(report.includes(rival));
 	}
+});
+
+test("only the watcher answers layers_edit synchronously, using the proposed rule without changing the watch list", async t => {
+	const w = world(t), s = w.session();
+	await s.start();
+	const rule = stream("condition: ['^stop$', '^halt$']\nscope: tool:MonitorCreate\nagents: [reviewer]\nblocks:\n  - stop\n  - halt\nallows: go");
+	const replies = s.samples(rule);
+	assert.equal(replies.length, 1);
+	assert.deepEqual(await replies[0], []);
+	assert.equal(await s.tool("stop", "MonitorCreate"), undefined);
+	assert.deepEqual(s.entries, []);
+	await s.fire("session_shutdown");
+	assert.deepEqual(s.samples(rule), []);
+});
+
+test("sample failures name every mistaken command in each shell scope; no path or interrupt is invented", async t => {
+	const s = world(t).session(); await s.start();
+	const check = async (fields: string) => {
+		const [reply] = s.samples(stream(`condition: hit\nblocks: [hit, miss]\nallows: [hit twice, safe]\n${fields}`));
+		assert.ok(reply);
+		return await reply;
+	};
+	const failures = await check("scope: tool:bash, tool:MonitorCreate");
+	assert.equal(failures.length, 4);
+	for (const tool of ["bash", "MonitorCreate"]) for (const sample of ["miss", "hit twice"]) {
+		assert.ok(failures.some(line => line.includes(tool) && line.includes(sample)));
+	}
+	for (const fields of ["scope: tool:bash(*.ts)", "globs: '*.ts'", "interruptMode: never"]) {
+		assert.ok((await check(fields)).some(line => line.includes("hit") && !line.includes("twice")), fields);
+	}
+	assert.match((await check("scope: tool:write")).join(" "), /scope/i);
+});
+
+test("layers_edit refuses unbuilt rules, partial builds, and missing or empty sample sets", async t => {
+	const s = world(t).session(); await s.start();
+	const good = "blocks: hit\nallows: safe";
+	for (const [fields, problem] of [
+		[good, /rule/i], [`condition: hit\nenabled: false\n${good}`, /rule/i],
+		[`condition: [hit, '(']\n${good}`, /invalid condition/], [`condition: hit\nscope: 'tool:bash, bad!'\n${good}`, /invalid scope/],
+		[`condition: hit\nscope: tool:bash, "bad\\d"\n${good}`, /escape|JSON/i],
+		["condition: hit\nallows: safe", /blocks/], ["condition: hit\nblocks: []\nallows: safe", /blocks/],
+		["condition: hit\nblocks: hit", /allows/], ["condition: hit\nblocks: hit\nallows: []", /allows/],
+	] as const) {
+		const [answer] = s.samples(stream(fields));
+		assert.ok(answer, fields);
+		assert.match((await answer).join(" "), problem, fields);
+	}
+});
+
+test("runaway sample matching fails closed and leaves the watcher able to check another edit", async t => {
+	const s = world(t).session(); await s.start();
+	const [answer] = s.samples(stream(`condition: '^(a+)+$'\nblocks: a\nallows: ${"a".repeat(32)}!`));
+	assert.ok(answer);
+	assert.match((await answer).join(" "), /timed out/i);
+	assert.deepEqual(await s.samples(stream("condition: hit\nblocks: hit\nallows: safe"))[0], []);
 });
 
 test("the user rules link works for repeated shell mistakes, but not a pane monitor's instructions or a safe command", async t => {
