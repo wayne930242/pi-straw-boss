@@ -184,7 +184,6 @@ export function mountTerminals({ tiles, post, stream, pad }: { tiles: { open(til
 			const tile = t?.tile ?? make(key, name), at = open.get(key)!;
 			[at.end, at.taken] = [end, taken];
 			host.replaceChildren(tile.body());
-			if (host.classList?.contains("ade-shell")) host.querySelector(".term-bar")?.append(at.fit); // a plain terminal's pad is hidden (ade.css): 符合寬度 stays in its bar
 			if (keys && globalThis.matchMedia?.("(pointer: fine)").matches) requestAnimationFrame(() => at.sink.focus({ preventScroll: true }));
 			return () => ((at.end = at.taken = undefined), tile.closed?.(), host.replaceChildren());
 		},

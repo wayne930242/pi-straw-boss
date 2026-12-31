@@ -176,8 +176,8 @@ html[data-mode="ade"] .ade-shell { flex: 1; min-height: 0; }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-tile { gap: 0; height: 100%; }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-bar { min-height: 36px; padding: 0 24px; color: var(--dim); }
 html[data-mode="ade"] :is(.term-root, .ade-shell) .term-scroll { border: 0; border-radius: 0; padding: 0 24px 8px; }
-/* What is not shown here either; `.ade-shell`: nothing is typed into a plain terminal from a page. */
-html[data-mode="ade"] .ade-list .link-ade > .link-long, html[data-mode="ade"] .ade-shell :is(.pad, .term-kb), html[data-mode="ade"] .dossier:not(.full), html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line), html[data-mode="ade"] .d-rest[hidden] { display: none; }
+/* What is not shown here either. */
+html[data-mode="ade"] .ade-list .link-ade > .link-long, html[data-mode="ade"] .dossier:not(.full), html[data-mode="ade"] .dossier-in > :is(.portrait, h3, .d-line), html[data-mode="ade"] .d-rest[hidden] { display: none; }
 
 /* The facts about an agent: a sheet, today's dossier in plain rows. */
 html[data-mode="ade"] .side { display: block; position: static; }
@@ -246,7 +246,7 @@ html[data-mode="ade"] .connect[data-state="offline"] .connect-retry { min-height
 
 @media (min-width: 641px) {
 	/* No pad over the terminal: a keyboard types into it. */
-	html[data-mode="ade"] .ade-menu, html[data-mode="ade"] .term-root .pad { display: none; }
+	html[data-mode="ade"] .ade-menu, html[data-mode="ade"] :is(.term-root, .ade-shell) .pad { display: none; }
 	html[data-mode="ade"] .comms-in { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); height: auto; min-height: 0; }
 	html[data-mode="ade"] .connect[open] { padding-left: calc(var(--ade-w) + 24px); }
 }
@@ -375,13 +375,13 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	/* The terminal: fitted to the width (mirror.ts), two rows of keys, the rest under 更多按鍵 (keypad.ts). */
 	html[data-mode="ade"] .term-root:not([hidden]) { flex: 1 1 0; height: auto; outline: 0; }
 	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.term-bar, .term-scroll, .pad) { padding-inline: 12px; }
-	html[data-mode="ade"] .term-root .pad { gap: 5px; padding-bottom: 8px; }
-	html[data-mode="ade"] .term-root .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-	html[data-mode="ade"] .term-root :is(.pad-key, .pad-kb > button, .pad-fit > button) { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
-	html[data-mode="ade"] .term-root .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
-	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk, html[data-mode="ade"] .term-root .pad-kb { display: grid; }
-	html[data-mode="ade"] .term-root .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
-	html[data-mode="ade"] .term-root .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad { gap: 5px; padding-bottom: 8px; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) :is(.pad-key, .pad-kb > button, .pad-fit > button) { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); color: var(--text); font: 15px var(--sans); }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-kb > button[aria-pressed="true"] { border-color: var(--text); }
+	html[data-mode="ade"] body:has(.comms-in > .term-root:not([hidden])) .ade-to-talk, html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-kb { display: grid; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-more > summary { display: grid; place-items: center; min-height: 44px; color: var(--dim); font: 13px var(--sans); list-style: none; cursor: pointer; }
+	html[data-mode="ade"] :is(.term-root, .ade-shell) .pad-more[open] { display: grid; gap: 4px; max-height: calc(var(--vvh, 100dvh) * 0.4); overflow-y: auto; }
 
 	html[data-mode="ade"] .dossier.full { display: flex; flex-direction: column; padding: 0 16px 16px; }
 	html[data-mode="ade"] .dossier.full > :is(.dossier-in, .loaded) { flex: 1 0 auto; min-height: 0; }

@@ -1122,11 +1122,14 @@ test("clean: /compact during a compaction, which Herdr may show as rest, asks fi
 	assert.equal((await input(gui, "/compact", "send", { clean: true, confirmed: true })).status, 200);
 });
 
-test("F004: a plain terminal is shown to read: the server takes no key for one, from this computer or a phone", async () => {
-	const { gui, typed } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+test("a plain terminal takes keys only while the page shows it live, from this computer or a phone, and an id it never listed is no terminal", async () => {
+	const { gui, typed, state } = await setup({ plain: (id) => (id === "plain1" ? { pane: "p1", terminal: "term-p1" } : undefined) }), { post } = await paired(gui);
+	Object.assign(state, { agent: undefined, tokens: undefined, terminal_id: "term-p1" });
 	const key = { stream: "s", key: "enter" };
-	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [403, "view_only"]);
+	for (const r of [await send(gui, "panes/plain1/keys", key), await post("panes/plain1/keys", key)]) assert.deepEqual([r.status, r.body.error], [409, "no_mirror"]);
 	assert.equal((await send(gui, "panes/plain2/keys", key)).status, 404);
+	state.agent = "pi";
+	assert.deepEqual((await post("panes/plain1/keys", key)).body.error, "pane_closed", "an agent runs there by now: its own guards stand in front of it");
 	assert.deepEqual(typed(), []);
 });
 
