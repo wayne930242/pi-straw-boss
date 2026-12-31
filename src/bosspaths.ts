@@ -1,9 +1,11 @@
-import { type GuiRecord, postServer } from "./handover.ts";
+import { type GuiRecord, getServer, postServer } from "./handover.ts";
 import { workspaces } from "./herdr.ts";
 import { createBossAnswer } from "./bossanswer.ts";
 import { createBossLink } from "./bosslink.ts";
 import { createBossHold } from "./bosshold.ts";
 import { createBossOpen } from "./bossopen.ts";
+import { remoteText } from "./bossremote.ts";
+import type { MachinesView } from "./contracts/machines.ts";
 import type { Here } from "./heremark.ts";
 import { hereOnlyOpts } from "./intercept.ts";
 import type { createHost } from "./host.ts";
@@ -126,7 +128,7 @@ const flat = (units: Unit[]): Unit[] => units.flatMap((u) => [u, ...flat(u.subs)
 
 /** The first pi-straw-boss whose server reads `guarded` on a session's input. */
 const GUARDED_SINCE = "0.61.0";
-export function createBossPaths(kit: Kit, { host, server, closeSelf, post = postServer, read, pollMs, here, stream }: { host: Pick<ReturnType<typeof createHost>, "ensure" | "sessions">; /** Holds the pane's local-only mark while a screen that only this computer may answer waits (heremark.ts). */ here: Here; server?: Pick<ServerLook, "logs">; closeSelf(keepPane: boolean): string | undefined; post?: Post; /** The net as the boss sees it; tests hand one over. */ read?: () => Promise<Net>; /** How often an opening is asked for a trust question (bossopen.ts). */ pollMs?: number; /** The net as the page's stream sends it, with each waiting unit's answerable dialog (`/boss answer`); tests hand one over. */ stream?: (r: GuiRecord) => Promise<Net> }) {
+export function createBossPaths(kit: Kit, { host, server, closeSelf, post = postServer, get = getServer, read, pollMs, here, stream }: { host: Pick<ReturnType<typeof createHost>, "ensure" | "sessions">; /** Holds the pane's local-only mark while a screen that only this computer may answer waits (heremark.ts). */ here: Here; server?: Pick<ServerLook, "logs">; closeSelf(keepPane: boolean): string | undefined; post?: Post; /** The page's reads (`/boss remote`); tests hand one over. */ get?: typeof getServer; /** The net as the boss sees it; tests hand one over. */ read?: () => Promise<Net>; /** How often an opening is asked for a trust question (bossopen.ts). */ pollMs?: number; /** The net as the page's stream sends it, with each waiting unit's answerable dialog (`/boss answer`); tests hand one over. */ stream?: (r: GuiRecord) => Promise<Net> }) {
 	const { cfg, s, guiDir, tell, me } = kit, lang = (): Lang => localeOf(cfg.env, guiDir), t = () => WORDS[lang()];
 	const net = (): Promise<Net> => read ? read() : collectNet({ run: cfg.run, world: cfg.world, sessions: () => host.sessions() });
 	/** The server's recorded GUI; a refusal says why in the boss's words. */
@@ -196,6 +198,13 @@ export function createBossPaths(kit: Kit, { host, server, closeSelf, post = post
 
 	return {
 		...open,
+		/** `/boss remote [<machine>]`: what the page 「遠端機器」 shows, as text (bossremote.ts). View only. */
+		async remote(query: string) {
+			const reply = await get(await record(), "machines", 10_000);
+			if (reply.status !== 200 || !Array.isArray(reply.body.machines)) return tell(why(reply), "error");
+			const said = remoteText(reply.body as unknown as MachinesView, query, lang(), cfg.now());
+			tell(said.text, said.ok ? "info" : "error");
+		},
 		/** `/boss link …`: confirms, questions, invites, join, create, and leave are bosslink.ts's; status and decide are bossopen.ts's. */
 		link: (rest: string | undefined, cwd = process.cwd()) => (hold.handles(rest) ? hold.run(rest!) : more.handles(rest) ? more.run(rest!, cwd) : open.link(rest)),
 		/** `/boss answer [<name|key> [--cancel | <choice number | text>]]`: lists the dialogs other sessions wait on, or answers one as the page does (bossanswer.ts). */

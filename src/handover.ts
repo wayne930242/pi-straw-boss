@@ -71,6 +71,22 @@ export function postServer(r: GuiRecord, path: string, json: Record<string, unkn
 	});
 }
 
+/** One GET from a recorded server's API from this machine, as `postServer` asks: a read has no body and no CSRF secret. */
+export function getServer(r: GuiRecord, path: string, timeoutMs: number) {
+	return new Promise<{ status: number; body: Record<string, unknown> }>((done) => {
+		const req = request({ host: "127.0.0.1", port: r.port, path: `/${r.token}/api/${path}`, headers: { host: `127.0.0.1:${r.port}` }, agent: false, timeout: timeoutMs }, (res) => {
+			let text = "";
+			res.setEncoding("utf8").on("data", (c: string) => (text += c)).on("end", () => {
+				let parsed: Record<string, unknown> = {};
+				try { parsed = JSON.parse(text) as Record<string, unknown>; } catch { /* a body that is not JSON says nothing more than its status */ }
+				done({ status: res.statusCode ?? 0, body: parsed });
+			});
+		});
+		req.on("error", () => done({ status: 0, body: {} })).on("timeout", () => (req.destroy(), done({ status: 0, body: {} })));
+		req.end();
+	});
+}
+
 /** Whether a recorded server answers its own page. */
 export const answers = (r: GuiRecord) =>
 	new Promise<boolean>((done) => {
