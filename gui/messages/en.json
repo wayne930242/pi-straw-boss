@@ -2679,6 +2679,7 @@
 	"mx_sent_to": "Sent to {name} at {time}",
 	"mx_history": "What happened to it",
 	"mx_no_record": "There is no record of this",
+	"mx_record_unread": "The record could not be read",
 	"mx_see_work": "The work on the machine",
 	"mx_who_tab": "Tab “{name}” on this Mac",
 	"mx_pair": "{a}, {b}"

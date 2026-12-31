@@ -113,6 +113,17 @@ test("a sent thing from before the records cannot be opened; one with a record o
 	assert.equal(page.focused!.getAttribute("data-focus"), `sent:${DEV}:p_handoff222`);
 });
 
+test("a record that cannot be read is said so, not left loading; a press reads it again", async (t) => {
+	const w = await world(t);
+	w.server.down = true;
+	await w.press(`sent:${DEV}:p_handoff222`);
+	has(w.part(".mx-read").textContent, m.mx_record_unread());
+	lacks(w.part(".mx-read").textContent, m.loading());
+	w.server.down = false;
+	await w.press("again-record");
+	has(w.part(".mx-read").textContent, m.mx_history());
+});
+
 test("a piece opened says where it is, who sent it, its helpers, commands and what is on the machine", async (t) => {
 	const w = await world(t, { width: "phone" });
 	await w.press(`piece:${DEV}:w_handoff222`);

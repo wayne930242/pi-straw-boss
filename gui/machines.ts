@@ -80,7 +80,7 @@ interface Open { device: string; kind: "piece" | "sent"; id: string }
 
 export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDeps) {
 	let view: MachinesView | undefined, closed = false, asking = 0, failed = false, readAt = 0, wanted: number | undefined;
-	let open: Open | undefined, record: SentRecordView | "none" | undefined, at = 0, from: string | undefined, listTop = 0;
+	let open: Open | undefined, record: SentRecordView | "none" | "unread" | undefined, at = 0, from: string | undefined, listTop = 0;
 	const places = new Map<string, Places>(), last = new Map<string, MachineView>(), rowsSeen = new Map<string, WorkRow>(), endedSeen = new Map<string, EndedRow>(), sentSeen = new Map<string, SentRow>(), eventsSeen = new Map<string, MachineEvent>();
 	const unfolded = new Set<string>();
 	const head = h("header", null), list = hc("div", "mx-list"), pane = hc("div", "mx-read");
@@ -128,7 +128,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 	async function fetchRecord(of: Open) {
 		const answer = await ask(`machines/${encodeURIComponent(of.device)}/sent/${encodeURIComponent(of.id)}`).catch(() => undefined);
 		if (closed || open !== of) return;
-		record = answer?.ok && Array.isArray(answer.body.states) ? (answer.body as unknown as SentRecordView) : answer?.status === 404 ? "none" : record;
+		record = answer?.ok && Array.isArray(answer.body.states) ? (answer.body as unknown as SentRecordView) : answer?.status === 404 ? "none" : typeof record === "object" ? record : "unread"; // one already read stays
 		draw();
 	}
 
@@ -320,7 +320,7 @@ export function mountMachines({ stand, gone, now = Date.now, ask = get }: PageDe
 		return [
 			h("h3", { tabindex: "-1", "data-focus": "title" }, r.title), state,
 			r.refused && note(m.mx_refused()),
-			record === undefined ? h("p", { class: "mx-dim", role: "status" }, m.loading()) : record === "none" ? note(m.mx_no_record()) : hc("div", "mx-card", h("h4", null, m.mx_history()), ul(m.mx_history(), ...record.states.map((s) => h("li", { class: "mx-event" }, h("time", null, when(s.at, now())), h("span", null, (SENT[s.state]?.[1] ?? m.ade_word_unknown)()))))),
+			record === undefined ? h("p", { class: "mx-dim", role: "status" }, m.loading()) : record === "none" ? note(m.mx_no_record()) : record === "unread" ? card(m.mx_record_unread(), button(m.ade_retry(), "again-record", () => ((record = undefined), draw("title"), void fetchRecord(open!)))) : hc("div", "mx-card", h("h4", null, m.mx_history()), ul(m.mx_history(), ...record.states.map((s) => h("li", { class: "mx-event" }, h("time", null, when(s.at, now())), h("span", null, (SENT[s.state]?.[1] ?? m.ade_word_unknown)()))))),
 			r.piece !== undefined && x.rows.some((y) => y.id === r.piece) && button(m.mx_see_work(), "to-piece", () => show(x.device, "piece", r.piece!), "mx-link"),
 		];
 	}

@@ -2434,6 +2434,7 @@
 	"mx_sent_to": "{time} 送到 {name}",
 	"mx_history": "它的經過",
 	"mx_no_record": "沒有這件的紀錄",
+	"mx_record_unread": "讀不到這件的紀錄",
 	"mx_see_work": "看機器上的這件工作",
 	"mx_who_tab": "這台 Mac 的分頁「{name}」",
 	"mx_pair": "{a}，{b}"
