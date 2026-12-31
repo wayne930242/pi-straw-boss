@@ -56,7 +56,7 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === "objec
 const text = (v: unknown, max = 400): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const time = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const maybe = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || ok(v);
-const listOk = (v: unknown, ok: (x: unknown) => boolean) => Array.isArray(v) && v.length > 0 && v.every(ok);
+const listOk = (v: unknown, ok: (x: unknown) => boolean) => Array.isArray(v) && v.length > 0 && v.every((x) => ok(x));
 const originOk = (o: unknown): o is Origin => object(o) && (ORIGINS as readonly unknown[]).includes(o.kind) && [o.team, o.device, o.ref, o.parent].every((x) => maybe(x, text))
 	&& maybe(o.teams, (v) => listOk(v, text)) && maybe(o.sent, (v) => listOk(v, (x) => object(x) && text(x.device) && maybe(x.ref, text)));
 const partOk = (p: unknown): p is Part => object(p) && originOk(p.origin) && time(p.at) && maybe(p.title, text) && maybe(p.item, text) && maybe(p.ticket, text) && maybe(p.done, time);

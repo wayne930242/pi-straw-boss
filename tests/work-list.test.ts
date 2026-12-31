@@ -132,7 +132,7 @@ test("a part that came by another team than the envelope's is a number in it, wi
 });
 
 test("a main with work of two teams that posts an item for itself, and the main it hands work to, are listed for an admin of both, and are a number for an admin of one", async () => {
-	const [a, b] = [w.main(sid(1), { status: "working" }), w.main(sid(2), { status: "working" })];
+	const [a, b] = [w.main(sid(1), { status: "working" }), w.main(sid(2))];
 	w.take(a, { kind: "message", device: DESK, team: A, ref: "m1" }, "alpha's");
 	takeWork(w.stateDir, { owner: { kind: "session", id: a }, part: { origin: { kind: "message", device: DESK, team: B, ref: "m2" }, title: "secret of beta" }, now: w.now() });
 	const it = postItem(w.stateDir, { project: w.checkout, task: { subject: "secret of both" }, by: `session:${a}`, now: w.now() });
@@ -358,6 +358,11 @@ test("the count of the snapshot: none without a machine, and a `rev` that moves 
 	assert.ok(x.remote.count()!.rev > second.rev, "連不上");
 	x.m.machines = [];
 	assert.equal(x.remote.count(), undefined);
+	const y = mac(), main = (handle: string, over = {}) => ({ handle, unit: "u", name: "docs", state: "idle", by: LIN, stopping: false, ...over }) as const, revs: number[] = [];
+	y.m.machines[0]!.teams = [{ team: A, caps: ["unit-status.mains"], up: 0 }];
+	const said = (...mains: ReturnType<typeof main>[]) => { w.pass(5000); y.m.mains.splice(0, 1, { at: w.now(), mains }); y.tell(undefined); revs.push(y.remote.count()!.rev); };
+	for (const mains of [[main("0")], [main("0")], [main("0"), main("1")], [main("1"), main("0")], [main("1"), main("2")], [main("1"), main("2", { state: "working" })], [main("1"), main("2", { state: "working", name: "api" })]]) said(...mains);
+	assert.deepEqual(revs.slice(1).map((r, i) => r > revs[i]!), [false, true, false, true, true, true], "an older machine's mains: what the page shows of them is new, and not that they were told again");
 	assert.equal(mac({ attended: () => false }).remote.count(), undefined);
 });
 
