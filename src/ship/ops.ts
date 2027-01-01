@@ -100,9 +100,13 @@ export function createShip(d: ShipDeps) {
 	// ---- the switch
 	/** What sb would work with in a repository: its base, gate and targets. */
 	async function found(a: Asked, repo: Repo): Promise<Extract<Body, { ev: "on" }> & { named: boolean }> {
-		const usual = await defaultBase(repo.root, repo.remote), tipOf = async (b: string) => (await shaOf(repo.root, baseRef(b, repo.remote))) ?? readBase(repo.root, b, repo.remote);
-		let read = usual ? await settingsAt(repo.root, await tipOf(usual)) : undefined;
-		if (read?.base && read.base !== usual) read = { ...await settingsAt(repo.root, await tipOf(read.base)), base: read.base };
+		const usual = await defaultBase(repo.root, repo.remote);
+		const look = async (fresh: boolean) => {
+			const tipOf = async (b: string) => (fresh ? undefined : await shaOf(repo.root, baseRef(b, repo.remote))) ?? readBase(repo.root, b, repo.remote), first = usual ? await settingsAt(repo.root, await tipOf(usual)) : undefined;
+			return first?.base && first.base !== usual ? { ...await settingsAt(repo.root, await tipOf(first.base)), base: first.base } : first;
+		};
+		let read = await look(false);
+		if (read && !read.ok && repo.remote) read = await look(true).catch(() => read); // repaired on the remote since the last fetch; what reads well needs no network
 		if (read && !read.ok) return no(!read.asks ? read.why : a.say(`sb 不猜測試指令（${read.why}）。把 "gate" 寫進主線上的這個檔，或主要資料夾裡還沒提交的同一個檔。指令在一個空的工作資料夾裡跑，要用的東西由它自己安裝；沒有測試就寫 []。然後再呼叫 ship。`,
 			`sb does not guess the test command: ${read.why}. Write it there, on the base or untracked in the main checkout. It runs in a worktree that starts empty, so it installs what it needs itself; [] means no tests. Then call ship again.`));
 		const base = (read?.ok && read.base) || usual || no(a.say(`找不到主線。在 ${SHIP_JSON} 寫 "base"。`, `No base was found. Put "base" in ${SHIP_JSON}.`));
