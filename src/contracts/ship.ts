@@ -51,7 +51,7 @@ export type WhyCode =
 	// a target is held, or its deploy failed
 	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "last-good"
 	// either
-	| "lost" | "hold" | "unknown-event" | "no-agent";
+	| "lost" | "hold" | "unknown-event" | "no-agent" | "not-now" | "offline";
 export const WHY_WORDS: Record<WhyCode, Words> = {
 	guard: ["先檢查沒過", "The first check failed"],
 	conflict: ["跟別的改動衝突", "It conflicts with another change"],
@@ -79,6 +79,8 @@ export const WHY_WORDS: Record<WhyCode, Words> = {
 	hold: ["有人按了暫停", "Somebody paused it"],
 	"unknown-event": ["紀錄裡有這版 sb 看不懂的內容", "The record holds something this sb does not know"],
 	"no-agent": ["沒有 agent 能處理", "No agent could take it"],
+	"not-now": ["指令一直說現在不行", "Its command keeps saying not now"],
+	offline: ["git 一直沒有回應", "Git keeps failing"],
 };
 
 /** A conversation a press can open: a live or saved session, with the name it had. `is`: what it does here. */
