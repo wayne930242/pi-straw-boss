@@ -464,7 +464,7 @@ test("繼續 on a row neither sends nor deletes the words he typed for it, and a
 	assert.equal(draft(), "start with the old files, then the index");
 });
 
-test("words he types while 繼續 is on its way stay, in the pane and in the conversation's foot", async (t) => {
+test("of the words he types while 繼續 is on its way the new ones stay, in the pane and in the conversation's foot", async (t) => {
 	const w = await world(t);
 	let answer!: (r: Reply) => void;
 	w.it.reply = (c) => (c.path === "board/wake" ? new Promise<Reply>((done) => (answer = done)) : undefined);
@@ -475,7 +475,7 @@ test("words he types while 繼續 is on its way stay, in the pane and in the con
 	box.type("the old files and the index");
 	answer({ status: 200, body: { accepted: true, status: "asked" } });
 	await tick();
-	assert.equal(kept.get("sb-draft:sample-link"), "the old files and the index");
+	assert.deepEqual([kept.get("sb-draft:sample-link"), box.value], [" and the index", " and the index"], "what went is not sent again");
 	const row = pauseSamples(at.now).his;
 	let done!: () => void;
 	const el = wakeFoot(row, { live: true, at: at.now, post: () => new Promise((ok) => (done = () => ok({ ok: true, status: 200, body: {} }))) }) as unknown as El, words = el.querySelector("textarea")!;
@@ -484,7 +484,54 @@ test("words he types while 繼續 is on its way stay, in the pane and in the con
 	words.type("one and two");
 	done();
 	await tick();
-	assert.equal(kept.get("sb-draft:sample-his"), "one and two");
+	assert.deepEqual([kept.get("sb-draft:sample-his"), words.value], [" and two", " and two"]);
+});
+
+test("the pane and the conversation's foot on one session: a press in the foot takes what went, and nothing he writes in the pane meanwhile", async (t) => {
+	const s = pauseSamples(at.now), w = await world(t, { away: { needs: [], rows: [{ ...s.link, session: "both" }, { ...s.link, session: "alone" }], closed: [], room: 0 } });
+	await w.opened("both");
+	const pane = w.part(".pz-foot").querySelector("textarea")!;
+	let done!: () => void;
+	const draw = (session: string) => wakeFoot(w.rowOf(session), { live: true, at: at.now, post: () => new Promise((ok) => (done = () => ok({ ok: true, status: 200, body: {} }))) }) as unknown as El;
+	const foot = draw("both"), box = foot.querySelector("textarea")!;
+	box.type("one");
+	foot.querySelector("button")!.click();
+	pane.focus();
+	pane.type("one and two");
+	done();
+	await tick();
+	await w.snap();
+	assert.deepEqual([kept.get("sb-draft:both"), pane.value, box.value], [" and two", " and two", " and two"]);
+	const other = draw("alone"), words = other.querySelector("textarea")!;
+	words.type("three");
+	other.querySelector("button")!.click();
+	words.focus();
+	done();
+	await tick();
+	assert.deepEqual([kept.get("sb-draft:alone") || "", words.value], ["", ""], "also while the focus is in the box");
+});
+
+test("the foot's note goes once its row shows what became of the press, and its buttons follow the row and the link as they are now", async () => {
+	const s = pauseSamples(at.now), long = { ...s.long, session: "eight" }, went = { ...long, state: "waits" } as AwayRow;
+	let row: AwayRow = { ...long, session: "nine", hold: { at: long.since, due: at.now + DAY, stopping: true } } as AwayRow, live = true;
+	const foot = (r: AwayRow, post: () => Promise<never> = async () => { throw new TypeError("no answer"); }) => { const el = wakeFoot(r, { live, at: at.now, post }) as unknown as El, [go, keep] = el.querySelectorAll("button"); return { say: () => el.querySelector("span")!.textContent, go: go!, keep: keep! }; };
+	for (const which of ["keep", "go"] as const) {
+		const f = foot(long);
+		f[which].click();
+		await tick();
+		assert.equal(foot(long).say(), m.pu_unsure());
+		assert.equal(foot(went).say(), m.pu_wait(), `${which}: it arrived`);
+	}
+	foot(row);
+	row = { ...row, hold: undefined };
+	const f = foot(row);
+	f.go.click();
+	await tick();
+	assert.deepEqual([f.say(), f.go.hidden], [m.pu_unsure(), false], "the press redraws the row as it is now");
+	live = false;
+	assert.deepEqual([foot(row).go.disabled, foot(row).keep.disabled], [true, true], "sb is gone");
+	live = true;
+	assert.equal(foot(row).keep.disabled, false);
 });
 
 test("one that waits for room says so, and that its time came only when it has", async (t) => {

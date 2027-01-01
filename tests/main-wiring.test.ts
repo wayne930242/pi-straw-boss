@@ -45,6 +45,7 @@ test("main.ts hands the keymap the core's face reader, so Zen reads its own rows
 test("report() opens or closes the connect overlay before the core tells Zen the state (the overlay notes and restores the focus Zen's card moves)", async () => {
 	const report = body("report");
 	assert.match(report, /^function report\(next: Status\) \{\s*linkHome\.status\(next, connect\);[^\n]*\s*settings\.live\(next.state === "live"\);\s*core\.status\(next\);/);
+	assert.match(report, /const turned = [^\n]*String\(stale\);\n\tdocument\.body\.dataset\.stale = [^\n]*\n\tif \(turned\) showAde\(\);/, "ADE's page is drawn again when the link turns, once the page says so");
 	// The first call must actually run the guard before returning to report, before moving the focused entry.
 	const { page, El } = await import("./fake-dom.ts");
 	const { mountLinkHome } = await import("../gui/linkhome.ts");
