@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CAR_ROWS_EVENT, type CarRowV1 } from "../src/carline.ts";
@@ -11,6 +11,7 @@ import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { slotOf } from "../src/server/record.ts";
 import { startShip } from "../src/server/shiphost.ts";
 import { parkResolver } from "../src/server/waitresolve.ts";
+import { registries, shipDir } from "../src/ship/store.ts";
 import { registerShipRows } from "../src/shiprows.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { attachLedger, type Task } from "./ledger-fake.ts";
@@ -286,6 +287,10 @@ test("car: waits read the registry as well as the car book", async () => {
 	assert.deepEqual(await fate(`car:${a.head}`), { state: "open", owners: ["main-1"] });
 	assert.match((await fate(`car:${SHA}`)).detail!, /landed in 1\.2\.0/, "a car of the book as before");
 	assert.match((await fate("car:abcdef1")).unmet!.why, /no car with this head/);
+	const kept = join(shipDir(w.stateDir), registries(w.stateDir)[0]!, "base.json"), was = existsSync(kept) ? readFileSync(kept) : undefined;
+	writeFileSync(kept, "{");
+	for (const link of ["car:abcdef1", `car:${a.head}`]) assert.equal((await fate(link)).unmet, undefined, "a registry that does not read may hold it");
+	if (was) writeFileSync(kept, was); else rmSync(kept);
 	w.now += MIN;
 	await w.call({ do: "withdraw" });
 	assert.deepEqual(await fate(short), { state: "returned", detail: `: returned: withdrawn (branch fix/a, head ${a.head.slice(0, 12)})` });
