@@ -101,6 +101,19 @@ test("a small repair of a reviewed head rides on that review, and the reader is 
 	assert.equal(states(), "#1 merged v1");
 });
 
+test("a reader that was cut off proved nothing: the next one gets the whole difference again", async () => {
+	let cut = false;
+	await open({ agent: () => (cut ? OK : "held") });
+	await together(A, B, C);
+	await w.settle();
+	assert.ok((await w.call({ do: "withdraw", entry: "#2" })).ok);
+	cut = true;
+	await w.settle();
+	assert.deepEqual([w.tabbed.length, Object.values(w.state.runs).filter((r) => r.kind === "read").map((r) => r.end?.result)], [2, ["stopped", "ok"]]);
+	assert.match(w.tabbed[1]!.brief, /Its changes: git diff/);
+	assert.doesNotMatch(w.tabbed[1]!.brief, /An earlier head/);
+});
+
 // ---- a conflict
 const BOTH = { "a.txt": "two and three\n" }, A2: Of = ["fix/a2", { "a.txt": "three\n" }];
 test("a joiner resolves a conflict: sb takes the files, makes the commit itself and has it read", async () => {
@@ -163,6 +176,15 @@ test("a red gate of several: the base is asked first, then a joiner finds whose 
 	assert.deepEqual([entry(2).left, entry(2).why], [{ join: w.state.versions[0]!.join, others: 2, version: "v1" }, { is: "red", text: "its words no longer fit" }]);
 	assert.match(w.told.find((t) => /came back/.test(t.text))!.text, /FAIL b\.txt/);
 	assert.match(w.tabbed.find((t) => t.kind === "joiner")!.brief, /You are here for: a red gate: test[^]*What failed: test \(exit 1\)/);
+});
+
+test("without a joiner a red gate of several stops the lane, and nobody is blamed by guess", async () => {
+	await open({ agent: ({ kind }) => (kind === "read" ? OK : "gone") });
+	w.play = redWhere("b.txt", "two\n");
+	const from = w.tip();
+	await together(A, B);
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, states(), w.tip(), w.tabbed.filter((t) => t.kind === "joiner").length], ["no-agent", "#1 ready, #2 ready", from, 2]);
 });
 
 test("a base that is red too: no joiner, nobody gets off", async () => {
