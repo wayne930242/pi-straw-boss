@@ -11,12 +11,14 @@ import { mountAde } from "../gui/ade.ts";
 import { popped } from "../gui/backstack.ts";
 import { demoShip, newerPlan, type Reply, shipBases, shipServer, SHIP_STATES, type ShipState } from "../gui/demo-ship.ts";
 import { m } from "../gui/paraglide/messages.js";
-import { baseEl } from "../gui/render.ts";
+import { overwriteGetLocale } from "../gui/paraglide/runtime.js";
+import { baseEl, mountPage } from "../gui/render.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { forget, mountShip, shipDialog } from "../gui/ship.ts";
 import { changed } from "../gui/shippiece.ts";
 import { prose, when } from "../gui/shipread.ts";
 import * as lines from "../gui/shiplines.ts";
+import * as way from "../gui/shipway.ts";
 import { shipModel, useShip, wantShip } from "../gui/shipway.ts";
 
 // 上線清單 (docs/specs/2027-01-01-ship-registry.md, "What he sees"): the page (gui/ship.ts, shipread.ts, shippiece.ts), its row and words in ADE's list, and the Dashboard's chips (gui/shiplines.ts), over the demo's server (gui/demo-ship.ts).
@@ -62,7 +64,8 @@ async function world(t: TestContext, { state = "page", width = "wide", open = tr
 		...NO_PAGES, shell: shell as never, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) }, go: (r) => ((it.route = r), draw()),
 		embed: async () => () => {}, info: { open: () => false, close() {} }, now: () => at.now, loadShip: async () => (deps) => mountShip({ ...deps, now: () => at.now, ask, again: () => void it.again++ }),
 	});
-	const draw = (on = true) => ade.draw(on, net, it.route, { view: "session", ws: "wshop", key: "ship/points" });
+	/** As main.ts does with each snapshot, whether the page is open or not. */
+	const draw = (on = true) => { wantShip(net, async () => lines, () => {}); ade.draw(on, net, it.route, { view: "session", ws: "wshop", key: "ship/points" }); };
 	draw();
 	await tick();
 	t.after(() => draw(false));
@@ -178,7 +181,6 @@ test("a project without a base here gets a heading of its own, and an unattended
 test("the train agents of a repository with a list leave the list; on trains, or off, they stay as they are", () => {
 	const keys = ["ship/login", "train/1", "train/boss"], yards = (project: string) => ({ yards: { projects: [{ project, trains: [{ key: "train/1" }], integrator: { key: "train/boss" } }] } }) as unknown as Partial<Net>;
 	assert.equal(model(demoShip("page", START)).hides("wshop", "train/1", true, keys), true);
-	assert.equal(model(demoShip("page", START), yards("web")).hides("wshop", "train/1", true, keys), true, "its yard is not shown either");
 	assert.equal(model(demoShip("page", START), yards("other")).hides("wshop", "train/1", true, keys), false, "another repository of the project runs trains");
 	assert.equal(model(demoShip("trains", START)).hides("wshop", "train/1", true, keys), false);
 	assert.equal(model(demoShip("page", START)).hides("wstore", "train/1", true, keys), false);
@@ -205,7 +207,7 @@ test("without a ship list, and before its chunk is here, ADE's list is as it was
 	assert.equal(before.some((r) => r.includes("ship:")), false);
 	useShip(undefined);
 	plain.net.ship = structuredClone(plain.server.ship);
-	plain.draw();
+	plain.ade.draw(true, plain.net, plain.it.route, { view: "session", ws: "wshop", key: "ship/points" });
 	assert.deepEqual(rows(), before);
 });
 test("what shows a little of it is fetched once, with the first snapshot that has one, and again after a failed load", async () => {
@@ -226,18 +228,14 @@ test("what shows a little of it is fetched once, with the first snapshot that ha
 });
 
 // ---------- the Dashboard ----------
-test("the Dashboard's chips say the counts, or that something waits for him, and a yard whose repository has a list is hidden", () => {
-	const ship = demoShip("plan", START), bases = shipBases(START), net = { bases, ship, yards: { projects: [{ project: "web", trains: [] }, { project: "old", trains: [] }] } } as unknown as Net;
+test("the Dashboard's chips say the counts, or that something waits for him", () => {
+	const ship = demoShip("plan", START), bases = shipBases(START), net: Net = { bases, ship };
 	const [chip] = lines.chipsOf(net, START, bases[0]);
 	assert.equal(chip!.id, "web");
 	assert.equal(chip!.tone, "need");
 	assert.ok(chip!.text.startsWith(m.sh_count({ word: word(SHIP_WORDS.asks.words), n: 1 })));
 	assert.equal(lines.chipsOf({ bases, ship: demoShip("stopped", START) }, START, bases[0])[0]!.tone, "stopped");
 	assert.deepEqual(lines.chipsOf(net, START), [], "every project has its base");
-	assert.deepEqual(lines.withoutShip(net).yards!.projects.map((p) => p.project), ["old"]);
-	assert.equal(lines.withoutShip({ ...net, yards: { projects: [net.yards!.projects[0]!] } } as Net).yards, undefined);
-	const off = { ...net, ship: demoShip("trains", START) };
-	assert.equal(lines.withoutShip(off), off, "a repository on trains keeps its yard");
 	const box = new El("div");
 	lines.fillChips(box as never, lines.chipsOf(net, START, bases[0]));
 	assert.deepEqual(box.children.map((b) => [b.tagName, b.dataset.ship, b.dataset.tone]), [["button", "web", "need"]]);
@@ -755,4 +753,396 @@ test("the page's sheets reach nothing else, draw no new colour, and keep a phone
 	for (const part of [".sh-page .sh-row", ".sh-page .sh-btn", ".sh-page .sh-up", ".sh-page button.sh-head", ".sh-page .sh-more"]) assert.match(of(part), /min-height: 44px/, part);
 	assert.match(of(".sh-yes > .sh-apart"), /margin-top: 40px/, "the no stands a hand's width under the yes");
 	assert.match(css("ship.css"), /^@layer standard, theme;/);
+});
+
+// ---------- what he reads after a press ----------
+type World = Awaited<ReturnType<typeof world>>;
+const notes = (w: World, where = ".sh-page") => w.texts(`${where} .sh-note`);
+/** For each focus on the answer, whether the page may scroll to it. */
+function looks(t: TestContext) {
+	const was = El.prototype.focus, seen: boolean[] = [];
+	El.prototype.focus = function (this: El, how?: { preventScroll?: boolean }) { if (this.dataset.focus === "note") seen.push(!how?.preventScroll); was.call(this); };
+	t.after(() => void (El.prototype.focus = was));
+	return seen;
+}
+test("the answer to 現在就排計畫 stands at its button and is brought into view, beside the list and on a phone", async (t) => {
+	const seen = looks(t);
+	for (const width of ["wide", "phone"] as const) {
+		const w = await world(t, { width });
+		seen.length = 0;
+		w.it.reply = () => ({ status: 422, body: { error: "refused", reason: "No plan today" } });
+		await w.press(m.sh_plan_now());
+		assert.deepEqual(notes(w), ["No plan today"], width);
+		assert.equal(w.part(".sh-note").parent, w.focused("act:plan")[0]!.closest(".sh-group"), `${width}: beside its button`);
+		assert.deepEqual(seen, [true], `${width}: scrolled to`);
+		w.it.reply = undefined;
+		await w.press(m.sh_plan_now());
+		await w.snap();
+		assert.equal(notes(w).length, 1, `${width}: the button is gone by now, its answer is not`);
+		assert.notEqual(notes(w)[0], m.sh_wait_net());
+	}
+});
+test("可以上線: a refusal and a success stay told apart once the card is gone", async (t) => {
+	const no = await world(t, { state: "allow" }), other = structuredClone(no.server.ship);
+	for (const x of other.repos[0]!.targets) if (x.yes?.id === "y1") x.yes.id = "y9";
+	await no.go("yes:y1");
+	no.it.reply = () => ({ status: 409, body: { error: "changed", reason: "x", ship: other } });
+	await no.press(m.sh_yes_go());
+	assert.ok(no.text(".sh-piece").includes(m.sh_gone_piece()));
+	assert.deepEqual(notes(no, ".sh-piece"), [m.sh_moved()]);
+	const yes = await world(t, { state: "allow" });
+	let said = "";
+	yes.it.reply = (c) => { const got = yes.server.answer(c.path, c.body)!; said = String(got.body.text); return got; };
+	await yes.go("yes:y1");
+	await yes.press(m.sh_yes_go());
+	await yes.snap();
+	assert.ok(yes.text(".sh-piece").includes(m.sh_gone_piece()));
+	assert.deepEqual(notes(yes, ".sh-piece"), [said]);
+	await yes.press(m.sh_side());
+	assert.deepEqual(notes(yes), [], "it goes with the piece it stood in");
+});
+test("暫停 on what is being joined keeps its answer when the join ends", async (t) => {
+	const w = await world(t);
+	await w.go("head:joining");
+	await w.press(m.sh_hold());
+	delete w.web().lane.join;
+	await w.snap();
+	assert.ok(w.text(".sh-piece").includes(m.sh_gone_piece()));
+	assert.equal(notes(w, ".sh-piece").length, 1);
+});
+/** Presses 暫停 on a place; sb does it, and its answer never comes. */
+async function lostHold(t: TestContext) {
+	const w = await world(t);
+	w.it.reply = (c) => { if (!c.body) return undefined; w.server.answer(c.path, c.body); return null; };
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	assert.deepEqual(notes(w), [m.sh_unsure()]);
+	w.it.reply = undefined;
+	return w;
+}
+const shut = (w: World) => { w.ade.escape(); w.ade.escape(); assert.equal(w.all(".sh-page").length, 0); };
+test("a new 暫停 is never an old one sent again: the place went on while the page was shut, and the next press holds it", async (t) => {
+	const w = await lostHold(t), place = () => w.web().targets[0]!;
+	assert.ok(place().hold);
+	shut(w);
+	await w.snap();
+	delete place().hold;
+	await w.snap();
+	await w.opened();
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	const [a, b] = w.acts();
+	assert.notEqual(a!.body!.press, b!.body!.press);
+	assert.ok(place().hold, "sb holds it");
+});
+test("the same when no snapshot of the hold was seen: sb has read the repository anew since", async (t) => {
+	const w = await lostHold(t), web = w.web();
+	shut(w);
+	delete web.targets[0]!.hold;
+	web.readAt += 60_000;
+	await w.snap();
+	await w.opened();
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	assert.notEqual(w.acts()[0]!.body!.press, w.acts()[1]!.body!.press);
+	assert.ok(web.targets[0]!.hold);
+});
+test("the page says that something is held only once sb's net shows it", async (t) => {
+	const words = "It takes no new version", w = await world(t);
+	w.it.reply = (c) => (c.body ? { status: 200, body: { text: words } } : undefined); // sb's first answer again, and nothing done
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	assert.deepEqual(notes(w), [m.sh_wait_net()]);
+	await w.later(10_000);
+	await w.later(10_000);
+	assert.deepEqual(notes(w), [m.sh_not_seen()]);
+	assert.equal(w.text(".sh-page").includes(words), false);
+	await w.press(m.sh_hold());
+	assert.notEqual(w.acts()[0]!.body!.press, w.acts()[1]!.body!.press, "what had no effect is pressed anew");
+	w.web().targets[0]!.hold = { why: { is: "hold" }, since: at.now, his: true, next: { is: "press" } };
+	await w.snap();
+	assert.deepEqual(notes(w), [words]);
+});
+test("an answer without a sentence of sb's is none: a proxy's page is no yes", async (t) => {
+	const w = await world(t);
+	w.it.reply = (c) => (c.body ? { status: 200, body: {} } : undefined);
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	assert.deepEqual(notes(w), [m.sh_unsure()]);
+});
+test("hold, go on, hold: each press has an id of its own, also right after one another", async (t) => {
+	const w = await world(t);
+	await w.go("target:test");
+	for (const words of [m.sh_hold(), m.sh_go(), m.sh_hold()]) { await w.press(words); await w.snap(); }
+	assert.equal(new Set(w.acts().map((c) => c.body!.press)).size, 3);
+	assert.ok(w.web().targets[0]!.hold);
+});
+test("a look at another repository leaves a lost press what it was", async (t) => {
+	const w = await world(t);
+	w.it.reply = (c) => (c.body ? null : undefined);
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	await w.opened("api");
+	w.draw();
+	await w.opened("web");
+	await w.go("target:test");
+	await w.press(m.sh_hold());
+	assert.equal(w.acts()[0]!.body!.press, w.acts()[1]!.body!.press);
+});
+test("sb's refusals are read by what they are: one that did not work just now has its reason and may be tried again as the same press; a reply that is not sb's is none", async (t) => {
+	for (const [reply, words] of [[{ status: 503, body: { error: "unavailable", reason: "git does not answer" } }, "git does not answer"], [{ status: 500, body: {} }, m.sh_unsure()], [{ status: 503, body: {} }, m.sh_unsure()]] as const) {
+		const w = await world(t, { state: "plan" });
+		w.it.reply = () => reply as Reply;
+		await w.go("plan");
+		await w.press(m.sh_plan_yes());
+		assert.deepEqual(notes(w), [words]);
+		await w.press(m.sh_plan_yes());
+		assert.equal(w.acts()[0]!.body!.press, w.acts()[1]!.body!.press, words);
+	}
+	const no = await world(t, { state: "plan" });
+	no.it.reply = () => ({ status: 422, body: { error: "refused", reason: "No" } });
+	await no.go("plan");
+	await no.press(m.sh_plan_yes());
+	await no.press(m.sh_plan_yes());
+	assert.notEqual(no.acts()[0]!.body!.press, no.acts()[1]!.body!.press);
+});
+test("a plan that took the place of the open one says so, also when nothing in it is marked new; after his press that is told at its top", async (t) => {
+	const w = await world(t, { state: "plan" }), next = (id: string) => { const plan = w.server.ship.plan!; w.server.ship.plan = { ...plan, id, steps: plan.steps.map((s, i) => (i ? s : { ...s, command: { now: `scripts/deploy ${id}` } })) }; };
+	await w.go("plan");
+	next("p8");
+	await w.snap();
+	assert.ok(w.text(".sh-piece").includes(m.sh_plan_new()) && w.text(".sh-piece").includes(m.sh_plan_new_check()));
+	assert.equal(w.text(".sh-piece").includes(m.sh_plan_new_more()), false, "nothing is marked");
+	next("p9");
+	await w.press(m.sh_plan_yes());
+	assert.deepEqual(notes(w), [m.sh_moved()]);
+	assert.equal(w.part(".sh-note").closest(".sh-yes"), null, "not under the button at the end");
+});
+test("a note goes when what it speaks of has changed, never by time alone", async (t) => {
+	const w = await world(t, { state: "stopped" });
+	await w.press(m.sh_go());
+	await w.snap();
+	assert.equal(notes(w).length, 1);
+	await w.later(3_600_000);
+	assert.equal(notes(w).length, 1);
+	w.web().lane = { ...w.web().lane, state: "stopped", stop: { why: { is: "red" }, since: at.now, next: { is: "press" } } };
+	await w.snap();
+	assert.deepEqual(notes(w), []);
+});
+test("while a press is on its way nothing else is pressed", async (t) => {
+	const w = await world(t, { state: "plan" });
+	w.it.reply = () => new Promise(() => {}) as never;
+	await w.go("plan");
+	await w.press(m.sh_plan_yes());
+	await w.press(m.sh_plan_no());
+	assert.equal(w.acts().length, 1);
+});
+test("sb is gone between a press going down and its click: nothing is sent", async (t) => {
+	const w = await world(t, { state: "stopped" }), go = w.all(".sh-card button")[0]!;
+	at.now += 600;
+	w.part(".sh-page").dispatchEvent({ type: "pointerdown" });
+	w.stale(true);
+	assert.equal(go.isConnected, true);
+	go.click();
+	await tick();
+	assert.equal(w.acts().length, 0);
+});
+
+// ---------- the focus, and a reader that hears the page ----------
+test("the minutes going on take neither the focus nor his place out of a log", async (t) => {
+	const w = await world(t), pre = () => w.part(".sh-log pre");
+	await w.go("entry:e9");
+	const same = pre();
+	same.focus();
+	same.scrollTop = 40;
+	await w.later(10_000);
+	assert.equal(pre(), same, "nothing changed, nothing is drawn");
+	w.web().entries.find((e) => e.id === "e9")!.title = "Another";
+	await w.snap();
+	assert.notEqual(pre(), same);
+	assert.deepEqual([page.focused === pre(), pre().scrollTop], [true, 40]);
+});
+test("an answer is called out once: its words stay the same element while nothing changes, and are no alert when drawn again", async (t) => {
+	const w = await world(t, { state: "refused" });
+	await w.go("plan");
+	await w.press(m.sh_plan_yes());
+	const note = w.part(".sh-note");
+	assert.equal(note.getAttribute("role"), "alert");
+	await w.later(10_000);
+	assert.equal(w.part(".sh-note"), note);
+	w.server.ship.plan!.at -= 3_600_000;
+	await w.snap();
+	assert.equal(w.part(".sh-note").getAttribute("role"), null);
+});
+test("no row moves while the keyboard is on one; where a mouse left the focus they do", async (t) => {
+	const w = await world(t), under = () => w.all(".sh-list .sh-row").map((r) => r.dataset.focus), anew = () => { w.web().readAt++; return w.snap(); };
+	w.one("row:entry:e9").focus();
+	const before = under();
+	for (const e of w.web().entries) if (e.state === "joining") e.state = "merged";
+	await anew();
+	assert.deepEqual(under(), before);
+	assert.ok(heads(w)[0]!.startsWith(word(ENTRY_WORDS.joining.words)));
+	page.focused!.focusVisible = false;
+	await anew();
+	assert.ok(heads(w)[0]!.startsWith(word(ENTRY_WORDS.merged.words)));
+});
+test("a step and a place say in words how they stand, and a fold that it is shut", async (t) => {
+	const w = await world(t), heard = (x = w) => x.texts(".sh-piece .sh-sr");
+	await w.go("head:joining");
+	assert.deepEqual(heard(), [m.sh_is_done(), m.sh_is_doing(), m.sh_is_doing(), m.sh_plan_todo(), m.sh_plan_todo()]);
+	await w.press(m.sh_side());
+	await w.go("version:v41");
+	assert.deepEqual(heard(), [word(ENTRY_WORDS.live.words)]);
+	const run = await world(t, { state: "plan-running" });
+	await run.go("plan");
+	assert.equal(heard(run).filter((x) => x === m.sh_is_done()).length, 5);
+	const long = await world(t, { state: "long", width: "phone" });
+	assert.ok(long.all(".sh-more").length > 0 && long.all(".sh-more").every((b) => b.getAttribute("aria-expanded") === "false"));
+});
+
+// ---------- what it shows ----------
+test("a mark that turns or hides letters stands as an escape in every command, reason, name and log", async (t) => {
+	const evil = "deploy \u202etset\u202c\u200b\u00a0now", w = await world(t, { state: "allow" }), e = w.web().entries.find((x) => x.id === "e9")!;
+	w.web().targets[0]!.yes!.command = evil;
+	w.web().targets[0]!.name = "Show\u2066 site";
+	Object.assign(e, { title: "T\u202e", why: { is: "red", raw: evil } });
+	w.it.reply = (c) => (c.body ? undefined : { status: 200, body: { run: "filter", lines: [evil] } });
+	await w.snap();
+	const clean = () => assert.doesNotMatch(w.part(".sh-page").dump(), /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\u00a0]/);
+	clean();
+	await w.go("yes:y1");
+	clean();
+	assert.ok(w.texts(".sh-raw").includes("deploy \\u202etset\\u202c\\u200b\\u00a0now"));
+	await w.press(m.sh_side());
+	await w.go("entry:e9");
+	clean();
+	assert.ok(w.text(".sh-log").includes("\\u202e"));
+	assert.equal(lines.cut("\u{1f469}\u200d\u{1f4bb}"), "\u{1f469}\u200d\u{1f4bb}", "one that joins two signs is no trick");
+	assert.ok(lines.cut("rm\u200d x").includes("\\u200d"));
+});
+test("a step whose contents the plan does not say is shown, since 上線 covers it", async (t) => {
+	const w = await world(t, { state: "plan" });
+	w.server.ship.plan!.steps.push({ repo: "web", target: "tea", from: "v1", to: "v77", brings: "nowhere", state: "todo", command: { now: "scripts/deploy hidden" } });
+	await w.snap();
+	await w.go("plan");
+	for (const words of [m.sh_plan_from({ from: "v1", to: "v77" }), m.sh_plan_unsaid(), "scripts/deploy hidden"]) assert.ok(w.text(".sh-piece").includes(words), words);
+});
+test("a sentence that holds for one stop alone stands there alone", async (t) => {
+	const w = await world(t, { state: "stopped" });
+	assert.ok(w.text(".sh-card").includes(m.sh_stop_text()));
+	w.web().lane.stop!.why = { is: "refused" };
+	await w.snap();
+	assert.equal(w.text(".sh-card").includes(m.sh_stop_text()), false);
+	assert.ok(w.text(".sh-card").includes(m.sh_stop_any()));
+	assert.doesNotMatch(m.sh_no_place(), /projects that/);
+});
+test("one of something is not said as several", async (t) => {
+	const several = /\b1 (places|steps|versions|changes)\b|\b1 earlier versions\b|[Tt]he (other )?1\b/, said: string[] = [], w = await world(t, { state: "failed" }), web = w.web(), back = web.entries.find((e) => e.id === "e9")!;
+	web.older = 1;
+	web.versions[0]!.entries.length = 2;
+	back.left = { others: 1 };
+	await w.snap();
+	await everywhere(w, () => void said.push(w.text(".sh-page")));
+	back.left.version = "v41";
+	await w.snap();
+	await w.go("entry:e9");
+	said.push(w.text(".sh-page"));
+	const w2 = await world(t, { state: "plan" }), plan = w2.server.ship.plan!, [step] = plan.steps.slice(-1);
+	plan.steps = [step!];
+	await w2.snap();
+	await w2.go("plan");
+	said.push(w2.text(".sh-page"));
+	Object.assign(plan, { state: "half", steps: [{ ...step!, state: "failed" }, { ...step!, target: "books", state: "todo" }] });
+	await w2.snap();
+	said.push(w2.text(".sh-page"));
+	for (const text of said) assert.equal(several.exec(text)?.[0], undefined);
+});
+test("a plan that stopped halfway has one row a place, with what it has now", async (t) => {
+	const w = await world(t, { state: "plan-half" }), name = (key: string) => w.web().targets.find((x) => x.target === key)!.name;
+	await w.go("plan");
+	assert.deepEqual(w.texts(".sh-step .sh-name"), [`${name("tea")}　api v17${m.sh_comma()}web v41`, `${name("books")}　web v41`, `${name("bikes")}　api v17`, `${name("bikes")}　web v38`, `${name("bread")}　web v38`, `${name("flowers")}　web v38`]);
+	assert.deepEqual(w.texts(".sh-step .sh-at"), [word(SHIP_WORDS.failed.words), m.sh_plan_not_begun(), m.sh_plan_not_begun()]);
+});
+test("what waits for another entry or place has the hourglass, what waits for a time the clock", async (t) => {
+	const icon = (el: El) => el.querySelector(".ade-ico")?.dataset.icon, w = await world(t, { state: "places-wait" });
+	assert.equal(icon(w.one("row:entry:e12").querySelector(".sh-under")!), "wait");
+	assert.deepEqual(["trial", "show"].map((key) => icon(w.one(`row:target:${key}`))), ["wait", "wait"]);
+	await w.go("version:v41");
+	assert.ok(w.all(".sh-piece .sh-place").some((r) => icon(r) === "wake"));
+	const plan = await world(t, { state: "plan-waiting" });
+	await plan.go("plan");
+	assert.equal(plan.all(".sh-step").filter((r) => icon(r) === "wait").length, 1);
+});
+test("a version's tag and a number over a thousand make room for themselves", async (t) => {
+	const w = await world(t, { state: "tags" });
+	for (const group of w.all(".sh-page .sh-group")) {
+		const longest = Math.max(0, ...group.querySelectorAll(".sh-num").map((x) => x.textContent.length));
+		if (longest > 3) assert.equal(Number(group.style["--sh-w"]), longest);
+	}
+	assert.ok(w.all(".sh-num").some((x) => x.textContent === "web@1.4.0") && w.all(".sh-num").some((x) => x.textContent === "#1002"));
+	assert.match(css("ship.css"), /var\(--sh-w/);
+});
+test("in Chinese a name has a space beside it only against Latin letters and digits", async (t) => {
+	overwriteGetLocale(() => "zh-TW");
+	t.after(() => overwriteGetLocale(() => "en"));
+	const leaves = (el: El): string[] => el.kids.flatMap((kid) => (typeof kid === "string" ? [kid] : leaves(kid)));
+	for (const state of ["page", "plan", "plan-half", "plan-waiting", "allow", "allow-free", "held", "failed", "nobody", "places-wait"] as const) {
+		const w = await world(t, { state });
+		await everywhere(w, (where) => { for (const text of leaves(w.part(".sh-page"))) assert.doesNotMatch(text, /\p{Script=Han} \p{Script=Han}/u, `${state} ${where}`); });
+	}
+	const w = await world(t, { state: "allow" });
+	w.web().targets = w.web().targets.filter((x) => x.yes?.id !== "y1" || x.target === "test");
+	w.web().targets.find((x) => x.target === "test")!.name = "Kiosk 2";
+	await w.snap();
+	await w.go("yes:y1");
+	assert.equal(w.text(".sh-piece h2"), "可以部署到 Kiosk 2 嗎？");
+});
+test("on a phone the bar's 清單 is lit while it is open, not 更多", async (t) => {
+	const w = await world(t, { width: "phone" }), lit = css("ade.css").split("\n").find((l) => l.includes('.ade-bar > [data-act="more"]') && l.includes(".roster-sheet[open]"))!;
+	assert.match(lit, /body:has\(\.ade-sheet:not\(/);
+	assert.equal(w.part(".sh-page").classList.contains("ade-sheet"), false, "what lights 更多 is not on it");
+	assert.ok(rulesOf(css("ship.css")).some((r) => r.parts.some((p) => /body:has\(\.sh-page\) \.ade-bar > \[data-act="list"\]/.test(p)) && /background: var\(--ade-open\)/.test(r.body)));
+});
+
+// ---------- the trains beside it ----------
+test("a project's own name does not hide the trains of another app in it", () => {
+	const keys = ["ship/login", "train/1", "train/boss"], yards = { yards: { projects: [{ project: "web", trains: [{ key: "train/1" }], integrator: { key: "train/boss" } }] } } as unknown as Partial<Net>;
+	assert.equal(model(demoShip("page", START), yards).hides("wshop", "train/1", true, keys), false);
+});
+test("the Dashboard draws a chip for a project with a list and the yards as the snapshot has them", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	root.dataset.mode = "base";
+	t.after(() => void (root.dataset.mode = "ade"));
+	Object.assign(globalThis, { SVGSVGElement: El, requestAnimationFrame: () => 0, addEventListener() {}, innerHeight: 800, matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
+	page.body.replaceChildren();
+	const hud = new El("header");
+	hud.className = "hud";
+	page.body.append(hud);
+	for (const id of ["map", "bases", "links", "packets", "map-counts", "yard-loose", "ship-loose", "head-node", "s-bases", "s-agents", "s-working", "s-commanding", "s-waiting"]) { const box = new El("div"), el = new El("div"); el.id = id; box.append(el); page.body.append(box); }
+	const ship = demoShip("page", START), yard = { project: "old", forming: [], trains: [], waiting: [], integrator: { live: true } };
+	const net = { bases: shipBases(START).slice(0, 2).map((b) => ({ ...b, tower: null, tabs: [] })), ship, yards: { projects: [yard] } } as unknown as Net, view = mountPage(), loose = page.getElementById("yard-loose")!;
+	view.show(net);
+	view.stats(net);
+	for (let i = 0; i < 1000 && loose.hidden; i++) await new Promise<void>((done) => setImmediate(done)); // the yards' model is a chunk of its own
+	const chips = (at: El) => at.querySelectorAll(".ship-chip").map((b) => b.dataset.ship);
+	assert.deepEqual(page.getElementById("bases")!.children.map(chips), [["web"], ["api"]]);
+	assert.deepEqual([loose.hidden, loose.dataset.yard], [false, "old"]);
+	assert.deepEqual(chips(page.getElementById("ship-loose")!), []);
+	ship.repos[0]!.project = "Elsewhere";
+	const mixed = { ...net, yards: { projects: [yard, { ...yard, project: "web" }] } } as unknown as Net; // another app of this project is still on trains
+	view.show(mixed);
+	view.stats(mixed);
+	assert.deepEqual(chips(page.getElementById("ship-loose")!), ["web"]);
+	assert.equal(loose.dataset.yard, "old web");
+});
+test("a chip whose page did not load says so, and is a way to try again", async () => {
+	const box = new El("div"), net = { bases: shipBases(START), ship: demoShip("page", START) } as Net, chips = () => lines.chipsOf(net, START, net.bases[0]);
+	lines.fillChips(box as never, chips());
+	const words = box.textContent, opened: string[] = [];
+	await way.openChip(box.children[0] as never, async () => { throw new Error("offline"); }, () => {});
+	assert.equal(box.textContent, m.ade_retry());
+	await way.openChip(box.children[0] as never, async () => 1, (_, id) => void opened.push(id));
+	assert.deepEqual(opened, ["web"]);
+	lines.fillChips(box as never, chips());
+	assert.equal(box.textContent, words);
 });
