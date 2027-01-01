@@ -3,11 +3,12 @@ import { type HerdrRun, panes, type Session } from "../herdr.ts";
 import { leadOf, projectOf } from "../lead.ts";
 import { localeOf } from "../locale.ts";
 import { lineageHead } from "../pool/lineage.ts";
-import { sessionsDir } from "../revive.ts";
+import { noteMissed, sessionsDir } from "../revive.ts";
 import { changePark, parkedRoles, readRecords } from "../roles.ts";
 import { createShip, type Ship, type ShipRequest } from "../ship/ops.ts";
 import { langOf } from "../ship/words.ts";
 import { idOfFile } from "../stragglerscan.ts";
+import { standing } from "../waitparking.ts";
 import type { IntercomLike } from "./kit.ts";
 import { serverId, type Slot, towerId, towerName } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
@@ -33,9 +34,10 @@ export function startShip({ slot, env, now, run, log, client, towers, unattended
 		tell: {
 			lang: () => langOf(localeOf(env, slot.stateDir)),
 			heir: async (session) => { const id = lineageHead(slot.stateDir, session); return hearer((await live()).find((s) => s.id === id)); },
-			absent: async (session, wake, advice) => {
+			absent: async (session, wake, advice, key) => {
 				const id = lineageHead(slot.stateDir, session), away = parkedRoles(slot.stateDir).find((r) => r.park.session === id && !r.park.failed);
 				if (!away) return !client()?.isConnected() || readRecords(slot.stateDir).some(({ record: r }) => idOfFile(r.file) === id && !r.ended) ? "joining" : undefined; // without the intercom nobody is seen
+				if (standing(away.park)) { noteMissed(slot.stateDir, away.file, now(), serverId(slot), [wake, advice].filter(Boolean).join("\n"), undefined, false, { id: key, back: true }); return { session: id, name: away.park.name }; }
 				// The sweep opens the tab and its welcome says it (parkwatch.ts). One that is being woken already hears it once it is open, as any main.
 				const park = changePark(slot.stateDir, away.file, away.ended.at, (p) => (p.wake || p.failed ? p : { ...p, wake, advice, wakeAt: now() }));
 				return park?.wake === wake ? { session: id, name: park.name } : "opening";

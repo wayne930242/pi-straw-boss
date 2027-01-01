@@ -17,8 +17,8 @@ export interface TellDeps {
 	lang(): Lang;
 	/** The live session that stands for this one now: itself, or who it handed over to. */
 	heir(session: string): Promise<Hearer | undefined>;
-	/** What is known of one that is not live: woken with these words where it was put away, `opening` where another wake does that already, `joining` while its tab is there; else it closed. */
-	absent(session: string, wake: string, advice: string): Promise<Hearer | "opening" | "joining" | undefined>;
+	/** What is known of one that is not live: woken with these words where it was put away, `opening` where another wake does that already, `joining` while its tab is there; else it closed. One the boss has paused stays closed: the words are kept for it under `id`, and it counts as told. */
+	absent(session: string, wake: string, advice: string, id: string): Promise<Hearer | "opening" | "joining" | undefined>;
 	/** `joining`: without the intercom nobody is seen. */
 	lead(root: string): Promise<Hearer | "joining" | undefined>;
 	send(to: string, text: string, id: string): Promise<Took>;
@@ -66,7 +66,7 @@ export function createTell(d: PartDeps): Part {
 		if (owner) {
 			/** Only who has its todo hears of it. */
 			const add = (words: string | undefined, session: string) => [words, o.is === "merged" ? "" : todoOpens(d.lang(), entry!, session)].filter(Boolean).join(d.lang() === "zh" ? "" : " ");
-			const took = heir ? await ask(heir, add(body, heir.session), o) : await d.absent(owner.session, what, add(way, owner.session));
+			const took = heir ? await ask(heir, add(body, heir.session), o) : await d.absent(owner.session, what, add(way, owner.session), messageId("ship", d.id, o.n, o.entry ?? "", owner.session));
 			if (heir && took === "delivered") return told(heir, "owner");
 			if (typeof took === "object") return told(took, "owner");
 			if (took === "opening" || (took !== undefined && took !== "failed" && d.now() - Math.max(o.at, born) < WAIT_MS)) return;

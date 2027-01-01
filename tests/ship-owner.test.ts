@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CAR_ROWS_EVENT, type CarRowV1 } from "../src/carline.ts";
 import { lookupOwners } from "../src/ownersources.ts";
+import { readLedger } from "../src/revive.ts";
 import { loadRecord, recordPath } from "../src/roles.ts";
 import { claimsReply } from "../src/server/claimops.ts";
 import { linkEnds } from "../src/server/linkends.ts";
@@ -373,6 +374,17 @@ test("an owner that is put away is woken with the reason, once", async () => {
 	await s.look();
 	assert.deepEqual([s.sent, s.tower], [[], []], "the welcome of its tab says it");
 	s.close();
+});
+
+test("an owner the boss has paused stays closed: sb keeps the words for him, once, and asks nobody else", async () => {
+	await lost();
+	const file = record("main-1", { ended: { at: w.now, reason: "parked" }, park: { session: "main-1", name: "dates", why: "waits", until: w.now + 90 * HOUR, links: [], tickets: [], byBoss: { at: w.now, since: w.now, due: w.now + 90 * HOUR } } });
+	const log = join(shipDir(w.stateDir), registries(w.stateDir)[0]!, "events.jsonl"), before = readFileSync(log);
+	for (let i = 0; i < 2; i++) { const s = host([]); await s.look(); assert.deepEqual([s.sent, s.tower], [[], []]); s.close(); if (!i) writeFileSync(log, before); } // as if the server died before it noted that the words are kept
+	const kept = readLedger(w.stateDir, file).missed.map((m) => m.text);
+	assert.equal(kept.length, 1);
+	assert.match(kept[0]!, /^#1 fix\/a \([0-9a-f]{7}\) came back: The tests failed[\s\S]*Repair it on fix\/a.* Todo #7 opens again\.$/);
+	assert.deepEqual([loadRecord(recordPath(w.stateDir, file))!.park!.wake, w.state.owed, w.events.at(-1)!.ev], [undefined, [], "told"]);
 });
 
 test("an owner that another wake is opening already hears it once it is there", async () => {
