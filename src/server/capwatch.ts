@@ -282,9 +282,8 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				...mine.ended.filter((e) => e.reason === "ended-there" && now - e.at < THROTTLE_MS).map((e): CapEvent => ((a) => ({ kind: "hold-ended", key: `${e.team}:${e.device}@${e.since}`, text: holdEndedThereText(a?.label ?? shortOf(e.device), a?.short ?? shortOf(e.device)), main: e.session, mainOnly: true }))(allies.find((x) => x.device === e.device))),
 			];
 			const next = new Set<string>();
-			// While a red lasts no main is woken for the first time: its end wakes those with ready work itself (caprecovery.ts), from the look that still holds the mark until none is left to tell.
+			// A red holds no wake back: on a computer that is red most of the night it would hold them all (AN2-F001). A main whose `recovered` is pending hears that one first (caprecovery.ts).
 			let wakes = 0;
-			const red = pressure === "red" || (pressure !== undefined && sent[RED_SEEN] !== undefined);
 			/** The notices a main had while the todos it could do now were just these. */
 			const toldOf = (r: MainRow) => (sent[NOTICE + r.session] !== undefined && sent[NOTICE_TODOS + r.session] === (r.todosKey ?? 0) ? (sent[NOTICE_N + r.session] ?? 1) : 0);
 			/** A main told: when, its move then, and of which todos. `all`: the others heard of it too. */
@@ -312,7 +311,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				const n = toldOf(r), rested = n > 0 && sent[NOTICE_MOVED + s] === (r.basis ?? 0), gap = Math.min(IDLE_WAKE_MS * 2 ** n, every), heard = n > 0 && sent[NOTICE_ALL + s] !== undefined, all = e.main === undefined || (n > 0 && !wake && !heard);
 				next.add(mark);
 				if (!wake && ((last !== undefined && now - last < gap) || (rested && (r.line !== undefined || (e.main === undefined && heard))))) continue; // one that waits in a queue hears once per move
-				if (e.main !== undefined && (wakes >= WAKES_A_LOOK || (!n && !wake && (red || (pressure !== undefined && recovering(sent, s)))))) continue;
+				if (e.main !== undefined && (wakes >= WAKES_A_LOOK || (!n && !wake && pressure !== undefined && recovering(sent, s)))) continue;
 				// The delegate hears once of these todos; what it never got, because the main moved first, is news again at the next wake.
 				if (e.main === undefined || (n > 0 && !wake)) own?.raise("stale", r, `${r.todosKey}${e.main === undefined ? `:${r.basis}` : ""}`, e.text, bySession.get(s)?.openedFor);
 				if (await send({ ...e, every: gap, ...(wake ? { tag: wake } : {}), ...(all ? {} : { mainOnly: true as const }) }, now)) (noted(r, all), e.main !== undefined && wakes++, wake && (sent[wake] = now));

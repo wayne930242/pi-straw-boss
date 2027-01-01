@@ -84,7 +84,7 @@ test("a list of ready todos that changes starts the wakes anew; what waits, a sn
 });
 
 // AN-F005: 30 idle mains at red gave 30 wakes in one minute.
-test("at most three mains are woken in one look, the longest idle first; at red none is woken for the first time, and one that was goes on", async () => {
+test("at most three mains are woken in one look, the longest idle first, at red as at any level; the end of a red wakes each once more", async () => {
 	const { w } = world(), level = { now: "green" as "red" | "green" }, t0 = w.clock.now();
 	const watch = createCapWatch({ dir: w.dir, now: w.clock.now, log: () => {}, budget: () => undefined, load: () => ({ load1: 0.2, cores: 8, pressure: level.now }), unattended: () => false, mains: async () => w.mains, allies: () => [], tell: async (e, onMain) => (e.main && onMain?.(), w.told.push({ ...e, at: w.clock.now() }), true) });
 	for (const [i, ago] of [30, 70, 50, 20, 60, 40, 80].entries()) w.main(`m${i}`, [READY], { worked: t0 - ago * MIN, entryUpdated: t0 - ago * MIN });
@@ -93,7 +93,7 @@ test("at most three mains are woken in one look, the longest idle first; at red 
 	level.now = "red";
 	for (let i = 7; i < 12; i++) w.main(`m${i}`, [READY], { worked: w.clock.now(), entryUpdated: w.clock.now() });
 	await run(watch, w.clock, 50);
-	assert.deepEqual(w.minutes().slice(7).map(([at, s, who]) => [at, s, who]), [[30, "m6", "all"], [30, "m1", "all"], [30, "m4", "all"], [31, "m2", "all"], [31, "m5", "all"], [31, "m0", "all"], [32, "m3", "all"]], "the second wakes alone");
+	assert.deepEqual(w.minutes().slice(7).map(([at, s, who]) => [at, s, who]), [[30, "m6", "all"], [30, "m1", "all"], [30, "m4", "all"], [31, "m2", "all"], [31, "m5", "all"], [31, "m0", "all"], [32, "m3", "all"]].concat([[20, "m7", "main"], [20, "m8", "main"], [20, "m9", "main"], [21, "m10", "main"], [21, "m11", "main"], [50, "m7", "all"], [50, "m8", "all"], [50, "m9", "all"], [51, "m10", "all"], [51, "m11", "all"]]).sort((a, b) => Number(a[0]) - Number(b[0])), "a red holds none back");
 	level.now = "green";
 	const before = w.told.length;
 	await run(watch, w.clock, 10);
