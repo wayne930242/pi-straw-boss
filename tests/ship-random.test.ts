@@ -124,13 +124,15 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	else assert.deepEqual(Object.values(s.entries).filter((e) => e.state === "ready" && !unmet(e.needs, "", () => s, new Set()).some((n) => ["back", "gone"].includes(entryOf(n, () => s)!.e.state))).map((e) => e.id), [], `seed ${seed}: ${world.kinds()}`);
 });
 
+/** The merges of a world that were looked at: what is written does not change, and git takes its time. */
+const checked = new WeakMap<ShipWorld, Set<number>>();
 async function check(world: ShipWorld, tips: string[], where: string): Promise<void> {
 	const events = world.events;
 	let open: string | undefined;
 	for (const e of events) {
 		if (e.ev === "join") { assert.equal(open, undefined, `1: two joins at once, ${where}`); assert.equal(new Set(e.entries).size, e.entries.length); open = e.join; }
 		if ((e.ev === "left" || e.ev === "merged") && e.join === open) open = undefined;
-		if (e.ev === "merged") { await read(world, e, events, where); await plain(world, e, events, where); order(e, events, where); assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
+		if (e.ev === "merged" && !checked.get(world)?.has(e.n)) { checked.set(world, (checked.get(world) ?? new Set()).add(e.n)); await read(world, e, events, where); await plain(world, e, events, where); order(e, events, where); assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
 	}
 	const s = world.state, ready = Object.values(s.entries).filter((e) => e.state === "ready" && !s.join?.entries.includes(e.id)).map((e) => e.branch);
 	assert.equal(new Set(ready).size, ready.length, `3: a branch waits once, ${where}`);
