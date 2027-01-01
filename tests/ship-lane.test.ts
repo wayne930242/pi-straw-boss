@@ -430,6 +430,7 @@ test("once the checkout is clean the lane's stop is the 'not now' it waits for",
 	await w.settle();
 	w.play = plays({ check: { code: 75 } });
 	await w.entry("fix/b", { "c.txt": "two\n" });
+	await w.settle();
 	for (const ms of [HOUR, HOUR + MIN]) await w.later(ms);
 	assert.equal(w.state.holds.lane?.why.is, "dirty");
 	git(w.root, "checkout", "-q", "b.txt");
