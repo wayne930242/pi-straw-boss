@@ -2,7 +2,7 @@ import { forEachChild, parse, type CommandArgument, type Function as ShellFuncti
 import { pathAt } from "./local.ts";
 import { consume, type Pipe, shellStreams } from "./streams.ts";
 
-/** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. `own`: the words call a function of that script, not a program. */
+/** hitOnly marks a guess in malformed text: or a call of a function that passes its words to the program of its name: it may find a runner but cannot establish a long-lived server. `own`: the words call a function of that script, not a program. */
 export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean; own?: boolean; /** The script, there before the command, that it stands in. */ disk?: string }
 /** Reads an existing script `name` that the segment `text` runs in the folder `cwd`. */
 export interface Local { cwd: string; read(name: string, cwd: string | undefined, text: string): string | undefined }
@@ -87,7 +87,10 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			if (n.type !== "Command") return;
 			const words = (n.name ? [n.name, ...n.args] : []).flatMap((w): CommandArgument[] => {
 				const all = given && w.type === "Word" ? GIVEN.exec(w.value) : null, which = all?.[1] ?? all?.[2];
-				return !which ? [w] : which === "@" || which === "*" ? given! : given!.slice(+which - 1, +which);
+				if (!which) return [w];
+				const put = which === "@" || which === "*" ? given! : given!.slice(+which - 1, +which);
+				if ((remaining -= put.reduce((sum, x) => sum + value(x).length + 1, 0)) < 0) throw new Error("shell expansion limit");
+				return put;
 			});
 			const raw = words.map(value), argv = core(raw), start = raw.length - argv.length;
 			const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
@@ -100,10 +103,12 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			if (argv[0] === "popd") cwd = local?.cwd;
 			const input = streams.input(n, pipe), stdin = input?.text;
 			if (fn && !active.has(fn)) {
-				const was = given, gives = words.slice(start + 1);
-				charge(fn.body.end - fn.body.pos + visible.slice(1).join(" ").length + gives.length); // words passed on twice at each step would double
-				active.add(fn); given = gives;
+				const was = given, from = calls.length, name = argv[0]!;
+				charge(fn.body.end - fn.body.pos);
+				active.add(fn); given = words.slice(start + 1);
 				try { visit(fn.body, level + 1, input); } finally { given = was; active.delete(fn); }
+				// `pnpm() { corepack pnpm "$@"; }`, `docker() { command docker --context ci "$@"; }`: its body runs the program of that name by words the table does not know, so the call says what it does.
+				if (known.sure && calls.slice(from).some((c) => !c.own && !/^(?:echo|printf)$/.test(c.argv[0] ?? "") && c.argv.some((w) => w.replace(/@.*$/, "") === name))) calls.push({ argv, text: visible.join(" "), assignments: [], hitOnly: true, ...(fromDisk !== undefined ? { disk: fromDisk } : {}) });
 			}
 			if (!known?.sure) {
 				let disk = fromDisk;

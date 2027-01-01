@@ -127,7 +127,7 @@ const namesCli = (word: string, command: string) => {
 	const name = /^\$\{?(\w+)\}?$/.exec(word)?.[1];
 	return CLI.test(word) || (name !== undefined && [...command.matchAll(new RegExp(`(?:^|[\\s;&|(])${name}=("[^"]*"|'[^']*'|[^\\s;&|)]*)`, "g"))].some((m) => CLI.test(m[1]!.replace(/["']/g, ""))));
 };
-const inLine = (argv: readonly string[], command: string) => { const at = argv.findIndex((w) => namesCli(w, command)); return at >= 0 && at <= 3 && argv[at + 1] === "turn" && argv[at + 2] === "run"; };
+const inLine = (argv: readonly string[], command: string) => { const at = argv.slice(0, 4).findIndex((w) => namesCli(w, command)); return at >= 0 && argv[at + 1] === "turn" && argv[at + 2] === "run"; };
 
 const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 50).flatMap((source) => {
 	try { return typeof source === "string" && source.length <= 500 ? [new RegExp(source)] : []; } catch { return []; } // a regex that does not compile is left out
