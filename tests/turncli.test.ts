@@ -80,14 +80,16 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 test("a waiter on a paused line, or far back in one, reads the whole line every 15 s; near the front every 2 s", { skip: SKIP }, async (t) => {
 	const w = world(t);
 	/** The whole looks that `what` makes in a minute of its own sleeps, while everybody else in the line stands still. */
+	let there = 0; // the reads of box3, another line, in the same minute
 	async function looks(what: string, args: string[] = []) {
+		there = 0;
 		let slept = 0, count = 0, over = false;
 		const real = fs.readdirSync, wait = join("lines", "box2", "wait");
 		const a = w.turn(what, "true", { args, io: { sleep: async (ms: number) => { if (slept < 60_000) slept += ms; else over = true; await sleep(over ? 20 : 1); } } });
 		w.ends.push(() => a.stop());
 		await until(() => a.progress().length > 0, `the place of ${what}`);
 		slept = 0;
-		fs.readdirSync = ((...args: Parameters<typeof real>) => { if (!over && String(args[0]).endsWith(wait)) count++; return real(...args); }) as typeof real;
+		fs.readdirSync = ((...args: Parameters<typeof real>) => { if (!over && String(args[0]).endsWith(wait)) count++; if (!over && String(args[0]).endsWith(join("lines", "box3", "wait"))) there++; return real(...args); }) as typeof real;
 		syncBuiltinESMExports();
 		try { await until(() => over, `a minute of ${what}`); } finally { fs.readdirSync = real; syncBuiltinESMExports(); }
 		a.stop();
@@ -114,7 +116,8 @@ test("a waiter on a paused line, or far back in one, reads the whole line every 
 	const there = w.line("box3").look(), other = ["--after", [...there.holders, ...there.waiters][0]!.entry!.id]; // a free line offers it at once
 	for (let i = 0; i < 3; i++) { const o = w.turn(`far${i}`, "true", { args: other, io: still }); others.push(o); await until(() => o.progress().length > 0, `far${i}`); }
 	const across = await looks("across", other);
-	assert.ok(across >= 3 && across <= 12, `a look reads the other lines once, however many wait for an entry there: ${across}`);
+	assert.ok(across >= 3 && across <= 6, `however many wait for an entry of another line, a look reads this one once: ${across}`);
+	assert.ok(there >= 1 && there <= across, `and that one once: ${there} reads in ${across} looks`);
 	await leave();
 	assert.ok(w.line().change((l) => pauseLine(l, "box2", { why: "a repair", at: Date.now() })));
 	const paused = await looks("paused");

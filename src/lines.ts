@@ -294,8 +294,8 @@ export function openLine(d: LineDeps) {
 	}
 	/** Whether an entry whose process is gone had its 15 minutes: it stays only for a word to its session, and nobody waits for it. */
 	const parted = (e: Entry) => e.with === undefined && e.left !== undefined && now() - e.left > KEEP_MS;
-	/** The entries of every line of this computer that still wait, keep their place, or run. It reads all the lines, so one look asks once (`based`). */
-	const allStanding = () => new Set(list(d.root).filter((name) => LOCK_NAME.test(name)).flatMap((name) => ((s) => [...s.waiters.filter((w) => !parted(w.entry)).map((w) => w.entry.id), ...s.holders.flatMap((h) => (h.entry ? [h.entry.id] : []))])(scan(join(d.root, name)))));
+	/** The entries of every line of this computer, or of every one but this, that still wait, keep their place, or run. It reads all those lines, so one look asks once, and not for its own, which it has read (`based`). */
+	const allStanding = (but?: "this") => new Set(list(d.root).filter((name) => LOCK_NAME.test(name) && !(but && join(d.root, name) === dir)).flatMap((name) => ((s) => [...s.waiters.filter((w) => !parted(w.entry)).map((w) => w.entry.id), ...s.holders.flatMap((h) => (h.entry ? [h.entry.id] : []))])(scan(join(d.root, name)))));
 	const stands = (id: string) => allStanding().has(id);
 
 	/** The order the last step kept (`Order`). */
@@ -339,8 +339,8 @@ export function openLine(d: LineDeps) {
 	function based({ waiters, holders }: Pick<ReturnType<typeof scan>, "waiters" | "holders">, whole = false) {
 		const by = new Map(waiters.map((w) => [w.entry.id, w])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined ? [] : [[e.id, other]])));
 		const items = waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), { ranks } = orderKey(items, edges, LINE_STEP_MIN), firm = firmOf(items, edges);
-		let everywhere: Set<string> | undefined;
-		const standsNow = (id: string) => holders.some((h) => h.entry?.id === id) || (everywhere ??= allStanding()).has(id);
+		let elsewhere: Set<string> | undefined;
+		const standsNow = (id: string) => holders.some((h) => h.entry?.id === id) || (elsewhere ??= allStanding("this")).has(id);
 		const unmet = (e: Entry) => {
 			const booked = bookedAt(e), other = prerequisite(e), { at } = condition(e) ?? {};
 			if (booked !== undefined) return booked > now();
