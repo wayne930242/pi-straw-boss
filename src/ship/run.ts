@@ -51,7 +51,7 @@ export function createRunner(o: { dir: string; id: string; cli: string; ended():
 	};
 }
 
-const LOOK_MS = 5000, GRACE_MS = 6000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
+const SH = "/bin/sh", LOOK_MS = 5000, GRACE_MS = 6000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
 export interface ExecIo { stateDir: string; env: NodeJS.ProcessEnv; err(text: string): void; cli?: string; lookMs?: number; signals?(leave: () => void): void; /** Whether the command waits in a line of sb now (`inLine`). */ waits?(): Promise<boolean> }
 /** `cli.mjs ship exec --id <registry>/<run>`: runs the command the server wrote down, and says how it ended. */
 export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
@@ -60,8 +60,8 @@ export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
 	if (!c) return (io.err("usage: cli.mjs ship exec --id REGISTRY/RUN   (the sb server starts it; nobody else does)\n"), 2);
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((s) => process.on(s, leave))))(() => stop({ stopped: true })); // heard before anything is started
 	const log = openSync(join(dir, "out.log"), "a", 0o600), slot = join(dir, "slot.json"), args = ["-c", c.command];
-	const child = c.heavy === undefined ? spawn("/bin/sh", args, { cwd: c.cwd, env: io.env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
-		: spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", "test", "--tier", "urgent", "--session", `ship:${run}`, "--name", c.heavy, "--label", c.heavy, "--", "/bin/sh", ...args], { cwd: c.cwd, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+	const child = c.heavy === undefined ? spawn(SH, args, { cwd: c.cwd, env: io.env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+		: spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", "test", "--tier", "urgent", "--session", `ship:${run}`, "--name", c.heavy, "--label", c.heavy, "--", SH, ...args], { cwd: c.cwd, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	noteOwned(child.pid);
 	if (child.pid !== undefined) writeJson(dir, "child.json", { pid: child.pid, ...beganOf(child.pid) });
 	let size = 0, carry = "";
