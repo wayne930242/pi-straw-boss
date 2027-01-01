@@ -42,7 +42,8 @@ export function patience(ctx: Ctx, request: Record<string, unknown>, o: { timeou
 		} catch (error) {
 			if (request.cmd === "core-move" && error instanceof ControlError && error.sent) return { answer: { ok: false, error: "unconfirmed" } };
 			const late = error instanceof ControlError && error.failure === "timeout" && !error.sent;
-			return { answer: { ok: false, error: (error as Error).message, ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };
+			// `unconfirmed`: the request was written and no answer came, so it may have been carried out.
+			return { answer: { ok: false, error: (error as Error).message, ...(error instanceof ControlError && error.sent ? { unconfirmed: true } : {}), ...(late ? retryHello : {}) }, ...(late ? { late: true as const } : {}) };
 		}
 	}, (got) => got.late === true);
 	return {

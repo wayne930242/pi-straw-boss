@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { clean } from "../board.ts";
+import { answerLine } from "../eventmarks.ts";
 import type { MemorySummary } from "../net.ts";
 import { cut } from "./phrase.ts";
 import type { Locale } from "../locale.ts";
@@ -294,6 +295,11 @@ export const findWait = (m: Memory, id: unknown): Entry => {
 	if (!found) throw new Refused(`No such wait ${String(id)}`);
 	return found;
 };
+/** sb's line before the boss's words that answer the wait `id`: several answers can reach one tower together, and his words alone do not say which card each is for. */
+export function answerNote(slot: Slot, workspace: string, id: string, now: number): string {
+	const e = readMemory(slot, workspace, now).memory.entries.find((x) => x.id === id && x.kind === "wait"), what = (e?.card?.do ?? e?.text ?? "").replace(/\s+/g, " ").trim();
+	return answerLine(id, Array.from(what).slice(0, 300).join(""));
+}
 /** The wait ends well: it stays 24 h with a one-line outcome, struck through in the GUI. */
 export function resolveWait(m: Memory, id: unknown, outcome: unknown, now: number): Entry {
 	const e = findWait(m, id);

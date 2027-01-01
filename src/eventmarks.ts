@@ -7,12 +7,15 @@ export const eventMarker = (line = "") => line.replace(/ \[event id: [0-9a-f]{16
 
 /** The flag line after the marker, when the line is one: a reader shows it as a flag of its own, never as the first line of the body (a header there would not be read, MIDRUN-F007). */
 export const flagOf = (line: string | undefined): "crash" | "returned" | undefined => (line === CRASH_FLAG ? "crash" : line === RETURNED_FLAG ? "returned" : undefined);
-/** Strip the code-written boss header and crash or return flag, not words the boss wrote. */
+/** sb's line before the boss's words that answer a wait (`note` of the event), and the body without it: a reader shows his words alone. */
+export const answerLine = (id: string, what: string) => `The boss's answer to wait ${id}${what ? ` (${what})` : ""}:`;
+export const ownWords = (lines: string[]) => (/^The boss's answer to wait W\d+(?: \(.*\))?:$/.test(lines[0] ?? "") && lines[1] === "" ? lines.slice(2) : lines);
+/** Strip the code-written boss header, crash or return flag and answer line, not words the boss wrote. */
 export function bossTurn(text: string | undefined): { body: string; crashed: boolean; returned?: true } | undefined {
 	const lines = (text ?? "").split("\n");
 	if (eventMarker(lines[0]) !== BOSS_MARK) return undefined;
 	const flag = flagOf(lines[1]);
-	return { body: lines.slice(flag ? 2 : 1).join("\n"), crashed: flag === "crash", ...(flag === "returned" ? { returned: true as const } : {}) };
+	return { body: ownWords(lines.slice(flag ? 2 : 1)).join("\n"), crashed: flag === "crash", ...(flag === "returned" ? { returned: true as const } : {}) };
 }
 
 /**

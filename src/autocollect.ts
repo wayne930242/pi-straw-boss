@@ -1,16 +1,18 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { asBoss } from "./autoscope.ts";
-import { drawSheet, type Marks, type SheetMemory, sheetTitle, type Snapshot, wordsOf } from "./autosheet.ts";
+import { drawSheet, type Mark, type Marks, type SheetMemory, sheetTitle, type Snapshot, wordsOf } from "./autosheet.ts";
 import { clock } from "./autostate.ts";
 import type { Held, Here } from "./heremark.ts";
 import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
 import { ANSWERS_MAX } from "./server/autoanswer.ts";
+import { secretShaped } from "./server/waitcard.ts";
 import { readRound, type Round } from "./server/autoround.ts";
 import { listen, say } from "./sheetwords.ts";
 import type { Kit } from "./state.ts";
 import { read } from "./waitcmd.ts";
+import { where } from "./where.ts";
 import { questionStatus } from "./waitquestion.ts";
 
 // Both doors share one session's marks. The tool can open the sheet only in the collecting main; other mains and explicit W ids keep their ordinary wait-card flow.
@@ -43,7 +45,8 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	// While this session is on screen `say` shows at once; after its shutdown the next session does (sheetwords.ts).
 	let shutdown = false, deafen = () => {}, sending: { cards: number; done: Promise<void> } | undefined;
 	const show = (text: string) => tell(text, "warning"); // pi overwrites an info notice with the next one
-	const showDraft = (name: string, text: string) => (shutdown ? say : show)(`${lang() === "zh-TW" ? `${name}：你寫的內容沒有保留，請複製：` : `${name}: your words were not kept. Copy them here:`}\n${text}`);
+	const showWords = (line: string, text: string) => (shutdown ? say : show)(`${line}\n${text}`);
+	const showDraft = (name: string, text: string) => showWords(lang() === "zh-TW" ? `${name}：你寫的內容沒有保留，請複製：` : `${name}: your words were not kept. Copy them here:`, text);
 	const kept = () => {
 		const zh = lang() === "zh-TW";
 		return [memory.draft || drafts.size ? zh ? "草稿已保留，重開同一張卡可繼續。" : "Draft kept. Reopen the same card to continue." : "",
@@ -101,9 +104,9 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft, drafts: new Map(drafts) } };
 			say(kept());
 		} else {
-			const words = new Map([...marks.values()].map(m => [m.name, wordsOf(m)]));
-			for (const draft of [memory.draft, ...drafts.values()]) if (draft && words.get(draft.name) !== draft.text) showDraft(draft.name, draft.text);
-			for (const [name, text] of words) if (text) showDraft(name, text);
+			const words = new Map([...marks].map(([key, m]) => [key, { name: m.name, text: wordsOf(m) }])); // by key: two workspaces of one name may each have a W1
+			for (const draft of [memory.draft, ...drafts.values()]) if (draft && words.get(draft.key)?.text !== draft.text) showDraft(draft.name, draft.text);
+			for (const { name, text } of words.values()) if (text) showDraft(name, text);
 			if (marks.size) say(zh ? `${marks.size} 張勾選未保留。` : `${marks.size} marks not kept.`);
 		}
 		marks.clear(); drafts.clear(); memory.draft = undefined;
@@ -127,7 +130,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 	/** `held`: the pane's mark, which knows whether a paired device typed into this sheet. */
 	async function send(batch: Marks, signal: AbortSignal, zh: boolean, held?: Held) {
 		const entries = [...batch], failures: string[] = [], left = new Set(batch.keys()), done = new Set<string>(), failed = new Map<string, string>();
-		const needs = entries.flatMap(([id, m]) => "press" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
+		const needs = entries.flatMap(([id, m]) => "press" in m.answer || "wait" in m.answer ? [] : [{ id, digest: m.digest, answerId: m.answerId, ...m.answer }]);
 		const accepted = (id: string) => {
 			marks.delete(id); left.delete(id); done.add(id);
 			// Only a receipt closes the card. Its unused words can no longer be resumed.
@@ -135,7 +138,13 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 				showDraft(draft.name, draft.text); drafts.delete(key);
 			}
 		};
-		const refused = (id: string, why: string) => { failures.push(`${batch.get(id)!.name}: ${why}`); left.delete(id); failed.set(id, why); };
+		/** A wait card's own words did not answer it: he has them to copy, whatever becomes of the mark. */
+		const giveBack = (m: Mark) => { if ("wait" in m.answer) showWords(zh ? `${m.name}：沒有標為回覆，你寫的內容請複製：` : `${m.name}: not marked answered. Copy your words here:`, wordsOf(m)); };
+		const refused = (id: string, why: string) => {
+			const m = batch.get(id)!;
+			failures.push(`${m.name}: ${why}`); left.delete(id); failed.set(id, why);
+			giveBack(m);
+		};
 		const check = () => { const no = stopped(); if (signal.aborted || no) throw new Error(no ?? (zh ? "已中止，沒有送出" : "Stopped, not sent")); };
 		let sent = 0;
 		try {
@@ -150,6 +159,27 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 				}
 			}
 			for (const [key, m] of entries) {
+				if ("wait" in m.answer && m.answer.wait) {
+					check();
+					// `/boss wait`'s reply (waitcmd.ts), bound to the card he saw; no `asker`, as for a press below.
+					const { workspace, id, head } = m.answer.wait;
+					// The server refuses this too, but one older than this sheet would queue it.
+					if (secretShaped(wordsOf(m))) { refused(key, zh ? "內容看起來像密鑰，沒有送出。請拿掉後重寫。" : "Your words look like a secret or a key, so they were not sent. Write them again without it."); continue; }
+					const r = await ask({ ...(head ? { cmd: "head-event" } : { cmd: "tower-event", workspace, present: true }), text: wordsOf(m), answers: id, sheetDigest: m.digest, session: me(), pane: where(cfg.env).sbPane, pid: process.pid });
+					if (r.ok && r.answered === id) { accepted(key); sent++; }
+					else if (r.unconfirmed === true) {
+						// It may have arrived: sending the mark again could post his words twice.
+						failures.push(`${m.name}: ${zh ? "沒有收到回條，不確定有沒有送到" : "No receipt, so it may or may not have arrived"} (${String(r.error)})`); left.delete(key); failed.set(key, String(r.error));
+						showWords(zh ? `${m.name}：不確定有沒有送到，先用 /boss wait 核對。你寫的內容：` : `${m.name}: it may have arrived. Check with /boss wait first. Your words:`, wordsOf(m)); marks.delete(key);
+					}
+					else if (!r.ok) refused(key, String(r.error ?? "No receipt"));
+					else {
+						// The tower has the words already: sending the mark again would post them twice.
+						refused(key, zh ? "話已交給塔台，但沒有標為回覆，卡片仍開著" : "The tower has your words, but the wait was not marked answered; the card stays open");
+						marks.delete(key);
+					}
+					continue;
+				}
 				if (!("press" in m.answer)) continue;
 				check();
 				// The first step of a secret card says he is at the computer, so a sheet his phone typed into does not take it, as the page does not from a paired device (control.ts).
@@ -166,7 +196,7 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			// What went before still counts: name the rest in one line.
 			const why = e instanceof Error ? e.message : String(e);
 			if (left.size) failures.push(`${[...left].map(id => batch.get(id)!.name).join(", ")}: ${why}`);
-			for (const id of left) failed.set(id, why);
+			for (const id of left) { failed.set(id, why); giveBack(batch.get(id)!); }
 		}
 		return { text: [zh ? `已送出 ${sent} 張。` : `Sent ${sent}.`, ...failures].join("\n"), sent: done, failed };
 	}

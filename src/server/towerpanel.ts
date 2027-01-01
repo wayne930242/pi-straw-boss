@@ -68,7 +68,7 @@ export function towerPanel(towers: () => Towers | undefined, run?: HerdrRun): { 
 				const { command } = await t.head.event(text, undefined, at, answers);
 				return command ? { sentTo: command } : {};
 			}
-			t.runs.boss(workspace, text, "the boss (GUI)", { present: true, ...(at ? { door: at } : {}) });
+			t.runs.boss(workspace, text, "the boss (GUI)", { present: true, ...(at ? { door: at } : {}), ...(answers ? { answers: { key: workspace, id: answers } } : {}) });
 			return {};
 		}),
 		// Headless runs (docs/specs/2026-11-23-f-entry.md §2.8): what a run writes now, its dialogs and their answer from this page, a viewer tab, and the head composer's `@<workspace>`. Each is refused or empty with the switch off.

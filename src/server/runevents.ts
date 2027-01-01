@@ -65,7 +65,7 @@ export function returnFlags(events: readonly Pick<QueuedEvent, "flag">[]): strin
 export interface WorkEvent { id: string; kind: "route" | "boss" | "relay" | "tower" | "waits" | "handed" | "returned"; from: { id: string; name?: string }; body: string; route?: string; dlv?: string; item?: string; ask?: string }
 const NOTICE = /^(pool_waits|dispatch_handed|dispatch_returned): (p_[a-z2-7]{10}) /;
 export function workEventOf(e: QueuedEvent, head: string): WorkEvent | undefined {
-	if (e.kind === "boss") return { id: e.id, kind: "boss", from: { id: "boss", name: "the boss" }, body: e.text };
+	if (e.kind === "boss") return { id: e.id, kind: "boss", from: { id: "boss", name: "the boss" }, body: e.note ? `${e.note}\n\n${e.text}` : e.text };
 	if (e.kind === "notice") {
 		const m = NOTICE.exec(e.text);
 		return m ? { id: e.id, kind: m[1] === "pool_waits" ? "waits" : m[1] === "dispatch_handed" ? "handed" : "returned", from: { id: "sb", name: "sb" }, body: e.text, item: m[2]! } : undefined;

@@ -23,7 +23,8 @@ If that card was answered or withdrawn elsewhere, it stays there with nothing to
 - Move between options with ↑↓ and press Enter, or press the option's number. The next open card follows. Use PgUp and PgDn to scroll.
   If you haven’t seen all the options, Enter shows the missing ones before you can choose.
   Pick an option, press `n` to add a condition, write your own answer or decline.
-  Choose separately for each wait card.
+  Choose separately for each wait card; you can write your own words on those too.
+  `n` always opens a text field: a condition on an option, else your own words for the card. The bottom line says which.
 - Tab to **Submit**, after the last card, to review your answers, then press Enter to send your answers directly to the askers.
   If the agent opened the sheet, or it took more than a second to appear, press ↓ to move to **Submit answers** first, then Enter.
   If you used your phone in the sheet, the first Enter on **Submit answers** sends nothing and moves the cursor to **Back to edit**. Press ↓, then Enter to send.

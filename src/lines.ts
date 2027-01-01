@@ -294,8 +294,9 @@ export function openLine(d: LineDeps) {
 	}
 	/** Whether an entry whose process is gone had its 15 minutes: it stays only for a word to its session, and nobody waits for it. */
 	const parted = (e: Entry) => e.with === undefined && e.left !== undefined && now() - e.left > KEEP_MS;
-	/** Whether an entry of any line of this computer still waits, keeps its place, or runs. */
-	const stands = (id: string) => list(d.root).some((name) => LOCK_NAME.test(name) && ((s) => s.waiters.some((w) => w.entry.id === id && !parted(w.entry)) || s.holders.some((h) => h.entry?.id === id))(scan(join(d.root, name))));
+	/** The entries of every line of this computer, or of every one but this, that still wait, keep their place, or run. It reads all those lines, so one look asks once, and not for its own, which it has read (`based`). */
+	const allStanding = (but?: "this") => new Set(list(d.root).filter((name) => LOCK_NAME.test(name) && !(but && join(d.root, name) === dir)).flatMap((name) => ((s) => [...s.waiters.filter((w) => !parted(w.entry)).map((w) => w.entry.id), ...s.holders.flatMap((h) => (h.entry ? [h.entry.id] : []))])(scan(join(d.root, name)))));
+	const stands = (id: string) => allStanding().has(id);
 
 	/** The order the last step kept (`Order`). */
 	const kept = (): Order | undefined => ((c) => (object(c) && object(c.order) && num(c.order.at) && Array.isArray(c.order.ids) ? { at: c.order.at, ids: c.order.ids.filter((id) => typeof id === "string"), ...(object(c.order.stand) ? { stand: c.order.stand as Record<string, string> } : {}) } : undefined))(parse(read(join(dir, "line.json"))));
@@ -338,10 +339,12 @@ export function openLine(d: LineDeps) {
 	function based({ waiters, holders }: Pick<ReturnType<typeof scan>, "waiters" | "holders">, whole = false) {
 		const by = new Map(waiters.map((w) => [w.entry.id, w])), edges = waiters.flatMap(({ entry: e }): Edge[] => [prerequisite(e), e.with].flatMap((other): Edge[] => (other === undefined ? [] : [[e.id, other]])));
 		const items = waiters.map(({ entry: e }) => ({ id: e.id, queuedAt: e.queuedAt, tier: lineTier(e) })), { ranks } = orderKey(items, edges, LINE_STEP_MIN), firm = firmOf(items, edges);
+		let elsewhere: Set<string> | undefined;
+		const standsNow = (id: string) => holders.some((h) => h.entry?.id === id) || (elsewhere ??= allStanding("this")).has(id);
 		const unmet = (e: Entry) => {
 			const booked = bookedAt(e), other = prerequisite(e), { at } = condition(e) ?? {};
 			if (booked !== undefined) return booked > now();
-			return other !== undefined ? (by.has(other) ? !parted(by.get(other)!.entry) && ranks.get(e.id)!.blocked : stands(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
+			return other !== undefined ? (by.has(other) ? !parted(by.get(other)!.entry) && ranks.get(e.id)!.blocked : standsNow(other)) : Boolean(e.after) && !(num(at) && at <= now()); // a condition this version does not know holds the entry back
 		};
 		const stopping = waiters.some((w) => w.entry.hold !== undefined) ? new Set(d.holds?.standing().map((h) => h.id)) : undefined;
 		const ranked = [...ranks.values()].sort(compareRank).map(({ id }): Waiter => ((w) => ({ ...w, ...(unmet(w.entry) ? { unmet: true as const } : {}), ...(w.entry.hold !== undefined && stopping?.has(w.entry.hold) ? { held: w.entry.hold } : {}), ...(w.entry.with !== undefined ? { carried: true as const } : {}) }))(by.get(id)!));

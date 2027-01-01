@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BOSS_MARK, CRASH_FLAG } from "../src/eventmarks.ts";
+import { answerLine, BOSS_MARK, CRASH_FLAG } from "../src/eventmarks.ts";
 import type { TowerService } from "../src/net.ts";
 import { El } from "./fake-dom.ts";
 
@@ -34,6 +34,16 @@ test("a crash flag after the marker shows as a .boss-flag note with the page's w
 	assert.equal(bubble.textContent, `${m.boss_crash_flag()}ship the release`);
 	assert.equal(bubble.attrs.get("title"), raw);
 	assert.ok(!bubble.textContent.includes(BOSS_MARK) && !bubble.textContent.includes(CRASH_FLAG));
+});
+
+test("the line that says which card his words answer is sb's: the bubble shows his words alone, the title all of it", () => {
+	for (const flag of ["", `${CRASH_FLAG}\n`]) {
+		const raw = `${BOSS_MARK}\n${flag}${answerLine("W1", "Deploy (now)?")}\n\nyes\n\ngo`, bubble = bubbleOf(raw, SERVICE);
+		assert.equal(bubble.textContent, `${flag ? m.boss_crash_flag() : ""}yes\n\ngo`);
+		assert.equal(bubble.attrs.get("title"), raw);
+	}
+	const his = "The boss's answer to wait W1 was no.\n\nAsk again.";
+	assert.equal(bubbleOf(`${BOSS_MARK}\n${his}`, SERVICE).textContent, his, "words of his that only begin alike stay");
 });
 
 test("a tower without a service, and a turn that does not open with the marker, are drawn as they were: raw text, no title, no note", () => {

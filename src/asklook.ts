@@ -7,7 +7,7 @@ export interface Tab { label: string; answered?: boolean }
 export interface Choice { label: string; description?: string; confirmed?: boolean }
 export interface Review { label: string; answer: string; note?: string; group?: string }
 interface Common {
-	lang: Locale; tabs?: Tab[]; at?: number; submit?: boolean; index: number; notes?: boolean;
+	lang: Locale; tabs?: Tab[]; at?: number; submit?: boolean; index: number; /** What `n` does on the row under the cursor: adds a note, or opens the card's own words. */ notes?: boolean | "own";
 	status?: string; warnings?: string[]; hint?: string; collapsed?: boolean;
 }
 interface Card extends Common {
@@ -135,7 +135,7 @@ export function drawAsk(theme: Paint, width: number, height: number, page: AskPa
 	} else if (!review && v.note) body.push(cut(` ${dim(`${saved} ${v.note.split("\n")[0]}${v.note.includes("\n") ? " …" : ""}`)}`));
 	if (!review && v.noteDraft) body.push(cut(` ${dim(`${zh ? "備註草稿，尚未附上" : "Note draft, not attached"}: ${v.noteDraft}`)}`));
 	const editing = !review && (v.input || v.noteEditor);
-	if (v.notes && !editing) hints.push(zh ? "按 n 新增備註" : review ? "n to add a note" : "n to add notes");
+	if (v.notes && !editing) hints.push(v.notes === "own" ? zh ? "按 n 自行輸入" : "n to type your own" : zh ? "按 n 新增備註" : review ? "n to add a note" : "n to add notes");
 	if (v.tabs && !review && !editing) hints.push(zh ? "Tab 切換問題" : "Tab to switch questions");
 	hints.push(zh ? "Esc 取消" : "Esc to cancel");
 	if (!review) hints.push(zh ? "Ctrl+] 收合" : "Ctrl+] to collapse");
