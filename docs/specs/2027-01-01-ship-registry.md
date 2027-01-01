@@ -311,7 +311,7 @@ A need in the same repository is met when that entry is merged. One in another r
 
 ### One join
 
-1. **Join.** Fetch the base. Join each entry with a merge commit of its own, in its order, in git's object store (`git merge-tree --write-tree`, `git commit-tree`). One that conflicts is left out for the moment. The repository's ship worktree then checks out the finished commit, keeping ignored files so that installs and builds stay warm. So no crash leaves a half-merged folder.
+1. **Join.** Fetch the base. Join each entry with a merge commit of its own, in its order, in git's object store (`git merge-tree --write-tree`, which needs git 2.38, and `git commit-tree`). One that conflicts is left out for the moment. The repository's ship worktree then checks out the finished commit, keeping ignored files so that installs and builds stay warm. So no crash leaves a half-merged folder.
 2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
 3. **Fix the round.** From here the head does not change. sb pushes it to `ship/<version>`, for CI and `merge`, and as a copy.
 4. **Gate and read** start together, both on that head. The gate is the whole `gate` list, in a heavy slot at tier `urgent`. A read that finds a P0 or P1 stops the gate.

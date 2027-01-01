@@ -17,6 +17,7 @@ In any other repository the first `ship` only says what will happen: the base, t
 If sb cannot tell the test command, it asks for [`gate`](#settings) instead.
 The second one turns it on and registers the branch.
 You can also type `/boss ship on`, and `/boss ship off` to stop.
+The computer that runs the sb server needs git 2.38 or newer.
 
 ## What the agent does
 
