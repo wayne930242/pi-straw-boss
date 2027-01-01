@@ -21,23 +21,33 @@ The computer that runs the sb server needs git 2.38 or newer.
 
 ## What the agent does
 
-1. It commits its work and has a reviewer read that very commit. The reviewer reports with `ship` too.
+1. It commits its work. A change that is large, or that touches migrations, dependencies, deployment or permissions, needs a reviewer's reading of that commit first. The reviewer reports with `ship` too.
 2. It calls `ship`. sb finds the branch from the todo in progress, or from the folder, and answers with the entry's number.
 
-A later commit is a new head: it needs a review of its own, and takes the place of the one that waits.
-The first version joins one reviewed branch at a time.
+A later commit takes the place of the one that waits.
+A small repair after a review needs no second one, unless it touches such a part itself: sb tells its own reader which lines are new.
+
+Everything that is ready leaves together.
+Two things change that:
+
+- `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A circle is refused. `needs: []` takes it back.
 
 ## What sb does
 
 1. It runs every test command but the last on the branch alone, before it can join.
-2. It merges the branch with the newest base in a worktree of its own and runs all test commands on the result.
-3. It pushes the result to the base, never by force, and reads the base back.
+2. It merges all ready branches with the newest base in a worktree of its own and runs all test commands on the result.
+3. An agent reads the result: what the branches do to each other, and what no review has seen. This is left out only for a single branch that was reviewed as it is and already holds the base.
+4. It pushes the result to the base, never by force, and reads the base back.
 
 | What happens | What sb does |
 | --- | --- |
-| A test fails | It runs the test on the base first. If the base passes, it runs the branch once more, and after a second failure the branch comes back to its owner. |
+| A test fails | It runs the test on the base first. If the base passes and only one branch is in it, it runs the test once more, and after a second failure the branch comes back to its owner. With several branches an agent finds the one at fault. That one comes back, and the others go on. |
+| The reader finds a fault | The branch it names comes back and the others go on. Smaller remarks go to the owner and hold up nothing. |
+| Two branches conflict | An agent resolves it, in the files that conflict and nowhere else. If it cannot tell what both sides want, the later branch comes back. |
 | The base's own tests fail | Nobody is blamed. Merging stops, and the project's lead or tower is told, or the owners of what waits if there is neither. A branch shipped with `urgent` may still try, so the repair can get in. |
-| Somebody else pushed to the base | The branch comes back: merge the base into it and have that reviewed. A push that changes only the changelog and version numbers does not count. |
+| Somebody else pushed to the base | sb merges the branches with the new base and tests and reads the result again. A push that changes only the changelog and version numbers does not count. |
+| Somebody merged a branch by hand, or `merge` changed more than sb tested | sb tests and reads the base by itself before anything else. If a branch on it is at fault, its owner hears of it, and only the repair or something `urgent` may be merged until that is in. |
 | The base refuses the push | Merging stops, and the message names the setting to add. |
 | `ship.json` on the base is wrong | The last valid settings stay in force. If there were none yet, nothing is merged until the file is repaired. |
 | The sb server restarts | Tests go on running, and the new server carries on from where the old one was. |
@@ -48,14 +58,14 @@ Some steps need an agent: reading what several branches do together, a merge con
 sb opens it in a tab of its own in the project's workspace, named for example `reader v41`, and closes the tab when the agent has given its one answer.
 At most three are open at a time. If one breaks off, sb starts one more; after that the step goes on without an agent, or stops and somebody is told.
 The model comes from your settings for subagents.
-
-This version can open them, and the steps that ask for one come next.
+Without a reader nothing is merged. Without an agent for a conflict, the later branch comes back.
 
 ## What the owner hears
 
 The todo of a shipped branch closes, and its line shows where the branch is.
 Once the branch is merged, whatever waited for that todo goes on.
-If the branch comes back, the todo opens again with the reason, and its main gets one message with the end of the log.
+If the branch comes back, the todo opens again with the reason, and its main gets one message with the end of the log or what the reader found.
+The owner of a branch that waits for it hears of it too.
 
 Other messages are rare.
 A merged branch whose title, name or commits mention a ticket gets one line with the ticket and the version, so that the main can close it.

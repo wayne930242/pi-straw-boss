@@ -118,8 +118,9 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 
 | `ev` | Fields | Written when |
 |---|---|---|
-| `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
+| `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, of?, lines?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
+| `lacks` | `entry, need, name, why?` | what this entry needs got off; its owner is told, once for each |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
@@ -131,7 +132,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
 | `running` | `target, commit, version?, foreign?` | a read-back that differs from the last one. `version`: what sb's own deploy put there |
 | `failed` | `target, version, why, run, undone?` | a deploy or its read-back failed |
-| `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
+| `blame` | `entry, target?, why, run?` | the deployer named the entry at fault, or the reader after another tree |
 | `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
 | `told` | `of, entry?, session, name, as` | somebody took the message about the event `of`, for that entry where the event has several; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
@@ -312,7 +313,7 @@ A need in the same repository is met when that entry is merged. One in another r
 ### One join
 
 1. **Join.** Fetch the base. Join each entry with a merge commit of its own, in its order, in git's object store (`git merge-tree --write-tree`, which needs git 2.38, and `git commit-tree`). One that conflicts is left out for the moment. The repository's ship worktree then checks out the finished commit, keeping ignored files so that installs and builds stay warm. So no crash leaves a half-merged folder.
-2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
+2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb takes only the files from it and makes the merge commit itself, so no commit of a joiner reaches the base. It refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
 3. **Fix the round.** From here the head does not change. sb pushes it to `ship/<version>`, for CI and `merge`, and as a copy.
 4. **Gate and read** start together, both on that head. The gate is the whole `gate` list, in a heavy slot at tier `urgent`. A read that finds a P0 or P1 stops the gate.
 5. **Red:** see below. **Green:** sb pushes the head to the base, forward only, or runs `merge`; it reads the base back and writes `merged`.
@@ -606,7 +607,10 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **3. The bus.** About 420 lines. After 2.
 
-- Files: `src/ship/{read,red}.ts`, `roles/joiner.md`.
+- Files: `src/ship/{bus,needs,read,red}.ts`, `roles/joiner.md`. The parts `bus` and `reviewed` of slice 1 move out of `parts.ts` into `bus.ts` and `read.ts`.
+- **The lane** changes where it took one entry for granted: a joined head is made from the base the join knows, so that a joiner's answer fits each later pass; an entry that gets off ends the gate that runs; and another tree starts a join of the tip by itself instead of a stop.
+- **Until slice 4** a need in another repository counts once that is merged and tested there. One on a repository with a first target of its own is refused, since sb cannot yet tell when that is live.
+- **Another tree with a P0 or P1** stops the lane until the repair is merged: only the repair and an urgent entry may try.
 - Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane).
 
 **4. Deploys.** About 750 lines. After 2.
