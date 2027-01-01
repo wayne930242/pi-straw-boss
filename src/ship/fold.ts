@@ -42,12 +42,14 @@ export interface State {
 	verdicts: Verdict[]; holds: Record<string, Hold>;
 	versions: Version[]; /** How many there were, those included that are no longer kept. */ merged: number;
 	owed: Owed[]; told: Record<string, { session: string; name: string; as: Bodies["told"]["as"]; at: number }>;
-	/** His presses that wrote an event, with the time: one that comes again after a crash, its answer never kept, is done already. */
-	pressed?: Record<string, number>;
+	/** His presses that wrote an event, with the time and what each was for (`pressedOn`): one that comes again after a crash, its answer never kept, is done already, and its id on anything else is no press. */
+	pressed?: Record<string, { at: number; on: string }>;
 	/** An event this version does not know: nothing moves. */
 	unknown?: { what: string; at: number };
 }
 export const EMPTY: State = { n: 0, entries: {}, places: 0, runs: {}, verdicts: [], holds: {}, versions: [], merged: 0, owed: [], told: {} };
+/** What a press did, as far as it named it: the time a pause ends, or the stop that a `go` was for. */
+export const pressedOn = (act: "hold" | "go", on: string, named: number | undefined): string => `${act} ${on} ${named ?? ""}`.trimEnd();
 /** How many verdicts are kept: one counts for its own head only. */
 const VERDICTS = 200;
 
@@ -74,7 +76,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), ...(state.unknown ? {} : { unknown: { what: e.unknown, at: e.at ?? 0 }, owed: [...state.owed, { n: e.n ?? -1, at: e.at ?? 0, is: "unknown" as const }] }) };
 	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
 	const s: State = { ...state, n: e.n };
-	if ((e.ev === "hold" || e.ev === "go") && e.press) s.pressed = { ...s.pressed, [e.press]: e.at };
+	if ((e.ev === "hold" || e.ev === "go") && e.press) s.pressed = { ...s.pressed, [e.press]: { at: e.at, on: pressedOn(e.ev, e.on, e.ev === "go" ? s.holds[e.on]?.since : e.until) } };
 	const put = (id: string, over: Partial<Entry>) => { const was = s.entries[id]; if (was) s.entries = { ...s.entries, [id]: { ...was, ...over } }; };
 	const owe = (o: Omit<Owed, "n" | "at">) => { s.owed = [...s.owed, { n: e.n, at: e.at, ...o }]; };
 	/** An entry gets off and waits again, unless a newer head of its branch waits already: that one takes its place. */
@@ -178,6 +180,6 @@ export function trim(s: State, now: number): State {
 	const entries = Object.fromEntries(Object.entries(s.entries).filter(([, e]) => e.state === "ready" || now - e.since < ENDED_DAYS * DAY));
 	const runs = Object.fromEntries(Object.entries(s.runs).filter(([, r]) => !r.end || r.of === s.join?.id || (r.kind === "guard" && entries[r.of]?.state === "ready") || now - r.at < RUN_DAYS * DAY));
 	const told = Object.fromEntries(Object.entries(s.told).filter(([, t]) => now - t.at < ENDED_DAYS * DAY));
-	const pressed = s.pressed && { pressed: Object.fromEntries(Object.entries(s.pressed).filter(([, at]) => now - at < PRESS_DAYS * DAY)) };
+	const pressed = s.pressed && { pressed: Object.fromEntries(Object.entries(s.pressed).filter(([, p]) => now - p.at < PRESS_DAYS * DAY)) };
 	return { ...s, ...pressed, entries, runs, told, versions: s.versions.slice(-VERSIONS) };
 }

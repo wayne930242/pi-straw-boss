@@ -10,6 +10,7 @@ import { type Gui, startGui } from "../src/gui.ts";
 import type { Net } from "../src/net.ts";
 import { sliceNet } from "../src/operateslice.ts";
 import { UNATTENDED } from "../src/server/autoops.ts";
+import type { ListedApps } from "../src/ship/ops.ts";
 import { slotOf } from "../src/server/record.ts";
 import { startShip } from "../src/server/shiphost.ts";
 import { createShipPage, withoutShip } from "../src/server/shippage.ts";
@@ -33,7 +34,7 @@ async function rig(o: { off?: true } = {}) {
 	const w = new ShipWorld({ ship: { gate: ["true"] } });
 	worlds.push(w);
 	if (!o.off) { await w.on(); await w.entry("fix/a", { "a.txt": "two\n" }); await w.settle(); }
-	const at = { unattended: false }, page = createShipPage({ net: () => w.ship.net(), apps: () => w.ship.apps(), log: (r, x) => w.ship.log(r, x), press: (p, d) => w.ship.press(p, d) }, { unattended: () => at.unattended, now: () => w.now });
+	const at = { unattended: false }, page = createShipPage({ net: () => w.ship.net(), apps: () => w.ship.apps(), log: (r, x) => w.ship.log(r, x), press: (p, d) => w.ship.press(p, d) }, { unattended: () => at.unattended });
 	const gui = await startGui({ read: async () => page.beside({ bases: [] }), dir: bundle, pollMs: 20, ship: page });
 	guis.push(gui);
 	gui.access.enable({ host: HOST, login: LOGIN });
@@ -159,23 +160,28 @@ const train = (code: string, app?: string) => ({ code, ...(app ? { app } : {}), 
 const forming = (code: string, app: string) => ({ code, app, status: "forming" as const, cars: [] });
 const YARDS: Yards = { projects: [{ project: "acme", forming: [forming("a", "web"), forming("b", "api")], trains: [train("c", "web"), train("d", "api"), train("e")], waiting: ["c", "d"] }, { project: "harbor", forming: [forming("f", "web")], trains: [], waiting: [] }] };
 
-test("an app that is on ship leaves the yards, and every other app and project stays as it was", () => {
-	const left = withoutShip(YARDS, [{ project: "acme", app: "web" }])!;
+/** A repository in the list, as its server tells it: one app of a project that has others. */
+const listed = (project: string, app: string, over: Partial<ListedApps> = {}): ListedApps => ({ project, mine: [app], trains: false, others: [], whole: false, ...over });
+
+test("the apps of a repository in the list leave the yards, and every other app and project stays as it was", () => {
+	const left = withoutShip(YARDS, [listed("acme", "web")])!;
 	assert.deepEqual(left.projects[0], { project: "acme", forming: [forming("b", "api")], trains: [train("d", "api"), train("e")], waiting: ["d"] });
 	assert.equal(left.projects[1], YARDS.projects[1], "the same name in another project is another app");
 	assert.deepEqual(withoutShip(YARDS, []), YARDS);
 	const one: Yards = { projects: [YARDS.projects[1]!] };
-	assert.equal(withoutShip(one, [{ project: "harbor", app: "web" }]), undefined);
-	assert.deepEqual(withoutShip({ ...one, problems: ["x"] }, [{ project: "harbor", app: "web" }]), { projects: [], problems: ["x"] }, "a problem is still told");
+	assert.equal(withoutShip(one, [listed("harbor", "web")]), undefined);
+	assert.deepEqual(withoutShip(one, [listed("harbor", "web", { others: ["api"] })]), { projects: [{ project: "harbor", forming: [], trains: [], waiting: [] }] }, "idle, with an app on trains");
+	assert.equal(withoutShip(one, [listed("harbor", "web", { others: ["api"] }), listed("harbor", "api", { others: ["web"] })]), undefined, "both are in the list");
+	assert.deepEqual(withoutShip({ ...one, problems: ["x"] }, [listed("harbor", "web")]), { projects: [], problems: ["x"] }, "a problem is still told");
 });
 
 test("both are sent while a project is on trains; without ship the net stays as it was; with the last yard its load goes too", () => {
-	const repos: ShipNet = { repos: [] }, page = (ship: ShipNet | undefined, apps: { project: string; app: string }[]) => createShipPage({ net: () => ship, apps: () => apps, log: () => undefined, press: async () => ({ text: "" }) }, { unattended: () => false, now: () => 0 });
+	const repos: ShipNet = { repos: [] }, page = (ship: ShipNet | undefined, apps: ListedApps[]) => createShipPage({ net: () => ship, apps: () => apps, log: () => undefined, press: async () => ({ text: "" }) }, { unattended: () => false });
 	const net: Net = { bases: [], yards: YARDS, load: { now: 1, cores: 8 } };
 	assert.equal(page(undefined, []).beside(net), net);
-	const both = page(repos, [{ project: "acme", app: "web" }]).beside(net);
+	const both = page(repos, [listed("acme", "web")]).beside(net);
 	assert.ok(both.ship && both.yards?.projects.length === 2 && both.load);
-	assert.deepEqual(page(repos, [{ project: "harbor", app: "web" }]).beside({ ...net, yards: { projects: [YARDS.projects[1]!] } }), { bases: [], ship: repos });
+	assert.deepEqual(page(repos, [listed("harbor", "web")]).beside({ ...net, yards: { projects: [YARDS.projects[1]!] } }), { bases: [], ship: repos });
 });
 
 // ---- where a repository stands: the list or the yards, one of them always and never both
@@ -185,7 +191,7 @@ const RAIL = { integration: { base: "main" } }, OWN: App = { name: "web", dir: "
 const yardOf = (trains: [code: string, app?: string][], over: object = {}): Yards => ({ projects: [{ project: "acme", forming: [], trains: trains.map(([code, app]) => train(code, app)), waiting: [], ...over }] });
 /** A world whose page is asked as the server asks it; `apps/api` in it is a repository of its own. */
 async function yardRig(play?: () => "held") {
-	const w = new ShipWorld({ ship: { gate: ["true"] }, ...(play ? { play } : {}) }), deps = { unattended: () => false, now: () => w.now }, api = join(w.root, "apps/api");
+	const w = new ShipWorld({ ship: { gate: ["true"] }, ...(play ? { play } : {}) }), deps = { unattended: () => false }, api = join(w.root, "apps/api");
 	worlds.push(w);
 	mkdirSync(api, { recursive: true });
 	git(api, "init", "-q", "-b", "main");
@@ -265,7 +271,7 @@ test("the server's own registry knows a repository as the trains do: its project
 	await ship.request({ do: "on", role: "boss", session: "main-1", cwd: w.root, lang: "en" });
 	write(w.root, { ".straw-boss/apps.json": JSON.stringify({ version: 1, integration: { project: "acme" }, apps: [{ name: "shop", dir: ".", integration: { base: "main" } }] }) });
 	await ship.look();
-	assert.deepEqual(ship.apps().map((a) => a.app), ["shop"]);
+	assert.deepEqual(ship.apps().map((a) => a.mine), [["shop"]]);
 	ship.seen([{ id: "main-1", name: "dates" }] as never);
 	assert.equal(ship.page.beside({ bases: [] }).ship!.repos[0]!.project, ship.apps()[0]!.project);
 	rmSync(join(w.root, ".straw-boss/apps.json"));

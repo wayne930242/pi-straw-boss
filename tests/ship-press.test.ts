@@ -135,13 +135,13 @@ test("an agent's request over the socket is no press: it names no press and carr
 
 test("a press reads only in its own form", () => {
 	w = new ShipWorld();
-	const now = w.now, press = id(), read = (key: string, action: string, json: object) => readPress(key, action, { press, ...json }, now);
+	const now = w.now, press = id(), read = (key: string, action: string, json: object) => readPress(key, action, { press, ...json });
 	assert.deepEqual(read("web-1", "hold", { on: "lane", until: now + 1, by: "x" }), { act: "hold", repo: "web-1", press, on: "lane", until: now + 1 });
 	assert.deepEqual(read("plan", "", {}), { act: "plan", repo: "", press });
 	assert.deepEqual(read("answer", "", { id: "p1", yes: false }), { act: "answer", repo: "", press, id: "p1", yes: false });
 	for (const [key, action] of [["web-1", ""], ["web-1", "merge"], ["web-1", "plan"], ["hold", ""], ["", ""], ["web-1", "constructor"]] as const) assert.equal(read(key, action, { on: "lane" }), undefined, `${key}/${action}`);
 	const bad: [string, string, object][] = [
-		["web-1", "hold", {}], ["web-1", "hold", { on: "" }], ["web-1", "hold", { on: "x".repeat(201) }], ["web-1", "hold", { on: ["lane"] }], ["web-1", "hold", { on: "lane", until: now }], ["web-1", "hold", { on: "lane", until: "14:00" }], ["web-1", "hold", { on: "lane", until: null }], ["web-1", "hold", { on: "lane", until: now + 400 * 24 * HOUR }],
+		["web-1", "hold", {}], ["web-1", "hold", { on: "" }], ["web-1", "hold", { on: "x".repeat(201) }], ["web-1", "hold", { on: ["lane"] }], ["web-1", "hold", { on: "lane", until: "14:00" }], ["web-1", "hold", { on: "lane", until: null }], ["web-1", "hold", { on: "lane", until: 1.5 }],
 		["web-1", "go", { on: "lane" }], ["web-1", "go", { on: "lane", since: "1" }], ["web-1", "go", { since: 1 }], ["web-1", "allow", {}], ["answer", "", { id: "p1" }], ["answer", "", { yes: true }], ["answer", "", { id: "p1", yes: "true" }],
 		...[undefined, "short", "x".repeat(65), `${press}\n`, 7, {}].map((p): [string, string, object] => ["plan", "", { press: p }]),
 	];
@@ -197,7 +197,7 @@ test("the ids in the record go after a day", () => {
 
 test("a pause up to a time, sent again once that time is over, gets its first answer; a new one with such a time does not read", async () => {
 	await open();
-	const deps = { unattended: () => false, now: () => w.now }, page = createShipPage(w.ship, deps), body = { press: id(), on: "lane", until: w.now + 10 * MIN }, press = (json: object) => page.press(repo(), "hold", { ...json }, false);
+	const page = createShipPage(w.ship, { unattended: () => false }), body = { press: id(), on: "lane", until: w.now + 10 * MIN }, press = (json: object) => page.press(repo(), "hold", { ...json }, false);
 	assert.deepEqual(await press(body), { status: 200, body: PAUSED });
 	await w.later(11 * MIN);
 	assert.equal(lane().state, "idle");
@@ -382,7 +382,7 @@ test("the end of a log is there whatever its lines are: a line longer than what 
 
 test("a credential in a log reaches neither the page nor the reason of a stop; commits and paths stay", async () => {
 	const { run, file, log } = await ran(), token = `ghp_${"a1B2".repeat(8)}`, body = Array.from({ length: 3 }, (_, i) => `${i}Ab${"cD3e".repeat(15)}`).join("\n"), sha = "0123456789abcdef".repeat(3).slice(0, 40);
-	writeFileSync(file, `commit ${sha} in /srv/web/src/a.ts\nGITHUB_TOKEN=${token}\nlogin\u001b[1m pass\u001b[0mword=hunter2\n-----BEGIN PRIVATE KEY-----\n${body}\nshort==\n-----END PRIVATE KEY-----\n${"-".repeat(290)} ${token}\nError: 401 for token=${token}\n`);
+	writeFileSync(file, `commit ${sha} in /srv/web/src/a.ts\nGITHUB_TOKEN=${token}\nlogin\u001b[1m pass\u001b[0mword=hunter2\n-----BEGIN PRIVATE KEY-----\n${body}\nshort==\n-----END PRIVATE KEY-----\n${"-".repeat(290)} ${token}\n${"-".repeat(32)} ${`${token},`.repeat(40)}\nError: 401 for token=${token}\n`);
 	const shown = JSON.stringify(log()), word = wordOf(w.home, run, true)!;
 	for (const secret of [token, token.slice(0, 9), "hunter2", "cD3ecD3e", "short=="]) assert.ok(!shown.includes(secret), secret);
 	assert.deepEqual(log()!.lines.slice(0, 1), [`commit ${sha} in /srv/web/src/a.ts`]);

@@ -9,14 +9,14 @@ import { printShip } from "../shipprint.ts";
 import { type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contracts/ship.ts";
 import { derive, subjects, ticketsIn } from "./derive.ts";
 import type { Body, Finding, Pressed, Said, ShipEvent } from "./events.ts";
-import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, type State, waiting } from "./fold.ts";
+import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, pressedOn, type State, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, onlyRelease, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
 import { createParts } from "./parts.ts";
-import { type Act, createPresses, type Outcome, type Press } from "./press.ts";
+import { type Act, createPresses, endReads, NO_END, type Outcome, type Press, TAKEN } from "./press.ts";
 import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
-import { appAt, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
+import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import type { TellDeps } from "./tell.ts";
 import { type NameOf, viewOf } from "./view.ts";
 import { langOf, line, type Say, sayIn, short, since, whyLine, word } from "./words.ts";
@@ -29,6 +29,8 @@ const DAY = 24 * 3600_000, FIELD = 200, FINDINGS = 40;
 export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
 export interface ShipRequest extends Record<string, unknown> { do?: unknown }
 export type ShipReply = { ok: true; text: string; [key: string]: unknown } | { ok: false; error: string };
+/** The apps of one repository in the list, and the project they are in. */
+export type ListedApps = Apps & { project: string };
 export interface ShipDeps {
 	stateDir: string; sessionsDir: string; worktrees: string; cli: string; env: NodeJS.ProcessEnv;
 	now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -39,8 +41,8 @@ class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
 /** What he named in a press is no longer so. */
 class Changed extends Error {}
-/** `project`, `app` and `trains`: what the project's files say of it, read once a minute and after each request, never as the page is drawn. `shown`: the view the page has. */
-interface Home { id: string; store: Store; lane: Lane; project?: string; app?: string; trains?: boolean; shown?: ShipView }
+/** `project` and `apps`: what the project's files say of it, read once a minute and after each request, never as the page is drawn; `apps` is missing until its apps.json reads. `shown`: the view the page has. */
+interface Home { id: string; store: Store; lane: Lane; project?: string; apps?: Apps; shown?: ShipView }
 const untilOf = (words: string, now: number): number | undefined => { const at = parseAt(words, now), ms = parseSpan(words); return typeof at === "object" ? at.at : ms === undefined ? undefined : now + ms; };
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? line(v, FIELD) : undefined);
 
@@ -60,7 +62,7 @@ export function createShip(d: ShipDeps) {
 	}
 	function learn(h: Home): void {
 		const root = h.store.state.root;
-		if (root) try { Object.assign(h, { project: d.project?.(root), app: undefined, ...appAt(root) }); } catch (error) { d.log("ship-project-unread", { repo: h.id, error: (error as Error).message.slice(0, 300) }); } // what was known stays
+		if (root) try { const apps = appsOf(root); if (apps) Object.assign(h, { project: d.project?.(root), apps }); } catch (error) { d.log("ship-project-unread", { repo: h.id, error: (error as Error).message.slice(0, 300) }); } // what was known stays
 	}
 	for (const id of registries(d.stateDir)) try { home(id); } catch (error) { d.log("ship-unread", { repo: id, error: (error as Error).message.slice(0, 300) }); }
 	/** One change of a registry at a time, so the same call twice finds what the first one wrote. */
@@ -212,7 +214,7 @@ export function createShip(d: ShipDeps) {
 		if (!a.lead) no(a.say("只有負責人或塔台能讓停住的清單繼續。", "Only the lead or the tower starts a stopped lane again."));
 		if (s.unknown) no(a.say("紀錄裡有這版 sb 看不懂的內容。更新 sb 才能繼續。", "The record holds something this sb does not know. Update sb to go on."));
 		if (!hold) return { ok: true, text: s.holds.settings ? a.say(`修好 ${s.base} 上的 ${SHIP_JSON}，清單就會自己繼續。`, `Repair ${SHIP_JSON} on ${s.base}: the lane goes on by itself.`) : a.say("清單沒有停住。", "The lane is not stopped.") };
-		if (hold.by === "boss" && !a.boss) no(a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on."));
+		if (hold.by === "boss" && !a.boss) no(his(a));
 		const tipNow = async () => readBase(s.root!, s.base!, (await remoteOf(s.root!)) !== undefined), round = s.join?.rounds.at(-1);
 		if (hold.why.is === "another-tree") {
 			const tip = await tipNow();
@@ -221,11 +223,17 @@ export function createShip(d: ShipDeps) {
 		// What sb stopped goes on as a new join. His own pause stopped none; a join whose commit is on the base, or whose `merge` runs, is ended by the lane alone.
 		const landed = hold.by !== "boss" && round && s.join!.entries.length && gateGreen(s, s.join!, round) && await contains(s.root!, await tipNow(), round.head), { join: j, holds } = h.store.state;
 		const ends = j && hold.by !== "boss" && !landed && lastOf(mergeRuns(h.store.state, j.id, j.rounds.at(-1)?.head ?? "")) !== "open", under = holds.lane?.under;
-		if (a.mark && holds.lane?.n !== hold.n) throw new Changed(); // it stopped for something else while git was asked
+		if (holds.lane?.n !== hold.n) { // somebody or something else came while git was asked
+			if (a.mark) throw new Changed();
+			if (!holds.lane) return { ok: true, text: a.say("清單沒有停住。", "The lane is not stopped.") };
+			if (holds.lane.by === "boss" && !a.boss) no(his(a));
+			no(a.say(`清單剛剛因為別的原因停住了：${whyLine(a.lang, holds.lane.why)}。再用一次 go 讓它繼續。`, `The lane has stopped for another reason since: ${whyLine(a.lang, holds.lane.why)}. Another go starts it again.`));
+		}
 		h.store.append(a.by, { ev: "go", on: "lane", ...a.mark }, ...(ends ? [{ ev: "left" as const, join: j.id, why: "go" }] : []));
 		if (under) return { ok: true, text: a.say(`你的暫停結束了，但清單停著：${whyLine(a.lang, under.why)}。再用一次 go 讓它繼續。`, `Your pause is over, but the lane is stopped: ${whyLine(a.lang, under.why)}. Another go starts it again.`) };
 		return { ok: true, text: j && !ends ? a.say("清單繼續了。", "The lane goes on.") : a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
 	}
+	const his = (a: Asked): string => a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on.");
 	const later = (a: Asked): never => no(a.say("這一版的 sb 還不會部署到目標。", "This version of sb does not deploy to targets yet."));
 	const onLane = (a: Asked): void => { const on = text(a.r.on); if (on && on !== "lane") later(a); };
 	/** A reviewer child's word on one commit. Its launch proves whose child it is and what it was started as. */
@@ -294,11 +302,12 @@ export function createShip(d: ShipDeps) {
 	const presses = createPresses({ file: join(shipDir(d.stateDir), "presses.json"), now: d.now, log: d.log });
 	const wrote = (h: Home, press: string) => Object.hasOwn(h.store.state.pressed ?? {}, press);
 	async function pressed(p: Press, door: "gui" | "phone"): Promise<Outcome> {
-		const lang = d.tell.lang(), say = sayIn(lang), h = homes.get(p.repo), did = () => [...homes.values()].some((x) => wrote(x, p.press));
+		const lang = d.tell.lang(), say = sayIn(lang), h = homes.get(p.repo), was = [...homes.values()].find((x) => wrote(x, p.press)), on = p.act === "hold" ? pressedOn("hold", p.on, p.until) : p.act === "go" ? pressedOn("go", p.on, p.since) : undefined;
 		if (p.repo && !h?.store.state.on) return { error: "not_found", reason: say("沒有這份上線清單。", "There is no such ship list.") };
 		const a: Asked = { say, lang, session: "", by: "boss", boss: true, lead: true, cwd: h?.store.state.root ?? "", r: {}, mark: { press: p.press, door }, ...(h ? { home: h } : {}) };
+		if (was) return was === h && was.store.state.pressed![p.press]!.on === on ? { text: say("已經照做了。", "It was done already.") } : TAKEN; // its answer is no longer kept, or the server went before it could answer
+		if (p.act === "hold" && !endReads(p.until, d.now())) return NO_END;
 		try {
-			if (did()) return { text: say("已經照做了。", "It was done already.") }; // the server went before it could answer
 			return { text: textOf(await (acts[p.act] as (p: Press, a: Asked) => Promise<ShipReply>)(p, a)) };
 		} catch (error) {
 			if (error instanceof Changed) return { error: "changed", reason: say("這裡剛剛變了，所以什麼都沒有做。", "It changed meanwhile, so nothing was done.") };
@@ -307,8 +316,9 @@ export function createShip(d: ShipDeps) {
 			return { error: "unavailable", reason: say("現在做不到，請再試一次。", "It did not work just now. Try again.") };
 		}
 	}
-	/** Whether the page shows it: a repository whose project is on trains is with the trains, unless it is on here. */
-	const onPage = ({ store: { state }, trains }: Home) => state.on === "on" || (state.on !== undefined && !trains);
+	/** Where the page shows a repository that ever used ship, the one rule for it: in the list while it is on, and while a join or a stop of it is still open; else among the yards if an app of its own goes by the merge train; else in the list. What is in
+	 * the list leaves the yards (`apps`, shippage.ts), so it is in one of them always and never in both. */
+	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.holds.lane ?? s.unknown)));
 	/** A view that says what the page has already stays the one the page has: time alone makes no new snapshot. */
 	const drawn = (h: Home): ShipView => { const now = view(h), was = h.shown; return (h.shown = was && JSON.stringify({ ...now, readAt: was.readAt }) === JSON.stringify(was) ? was : now); };
 	/** A run that the events name: also one whose own record is gone, and its log with it. */
@@ -323,9 +333,9 @@ export function createShip(d: ShipDeps) {
 			return out;
 		},
 		/** What the page shows, from memory. */
-		net(): ShipNet | undefined { const repos = [...homes.values()].filter(onPage).map(drawn); return repos.length ? { repos } : undefined; },
-		/** The apps that are on, as the trainboard names them. */
-		apps: (): { project: string; app: string }[] => [...homes.values()].flatMap((h) => (h.store.state.on === "on" && h.project && h.app ? [{ project: h.project, app: h.app }] : [])),
+		net(): ShipNet | undefined { const repos = [...homes.values()].filter(listed).map(drawn); return repos.length ? { repos } : undefined; },
+		/** The apps of the repositories in the list, as the trainboard names them: their trains are in no yard. */
+		apps: (): ListedApps[] => [...homes.values()].flatMap((h) => (listed(h) && h.project && h.apps ? [{ project: h.project, ...h.apps }] : [])),
 		/** The end of a run's log. `repo` and `run` are looked up among the ids sb gave; a path is made of those alone. */
 		log(repo: string, run: string): ShipLog | undefined {
 			const h = homes.get(repo), s = h?.store.state, r = s && Object.hasOwn(s.runs, run) ? s.runs[run] : undefined;

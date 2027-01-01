@@ -18,16 +18,25 @@ You do not have to watch it: an agent hears of what comes back, and sb goes on b
 | Joining | sb puts it together with the newest base and tests the result. | sb |
 | Merged | It is on the base. | nobody, or sb if it still has to be deployed |
 | Deploying | A place is being changed to it. | sb |
-| Live | The first place answers with it. | nobody |
+| Live | Every first place you said yes to answers with it. A first place is one that takes each version as soon as it is merged. | nobody |
 | Came back | It could not be merged. The reason stands beside it. | the agent that handed it over |
 | Withdrawn | Its agent took it back. | nobody |
+
+Some words stand beside these:
+
+| Word | What it says |
+| --- | --- |
+| First check | The quick checks run on this piece alone, before it is joined. |
+| Being tested again | What was merged is not exactly what was tested, so sb tests it again and deploys it nowhere until then. |
+| No tests | The project has no test command, so only the review stands behind this version. |
+| Green on the second run | The tests failed once and passed when sb ran them again on the same version. |
 
 Two more words describe the list itself.
 **Stopped** means that nothing new is merged, with the reason, since when, and which agent was told.
 **Waits for you** is the only one that asks you for something.
 
 Open a row that came back, or a stop, to read the last lines of the command that failed.
-sb keeps these logs for 14 days.
+sb keeps these logs for 14 days, and replaces passwords and tokens it recognizes with `…`.
 
 ## Pause and Go on
 
@@ -65,3 +74,5 @@ Your own page on this computer and the devices you paired get the list, the logs
 A teammate, an operate session and an unattended computer's page get none of them.
 
 A project on [merge trains](/pi-straw-boss/docs/guide/merge-train/) keeps its train view until it is switched, and both can stand side by side.
+Each repository is in one of the two.
+After `/boss ship off` in such a project, the list stays until what is being joined has ended and a stop has been let go on.

@@ -5,16 +5,20 @@ import { type Lang, line, sayIn, since, whyLine, word } from "./ship/words.ts";
 
 export function printShip(v: ShipView, lang: Lang): string {
 	const say = sayIn(lang), ago = (at: number) => since(lang, v.readAt - at), w = (k: keyof typeof SHIP_WORDS) => word(lang, SHIP_WORDS[k].words), state = (s: ShipEntryView["state"]) => word(lang, ENTRY_WORDS[s].words);
-	const row = (e: ShipEntryView) => [`#${e.place} ${line(e.title, 80)}`, ago(e.since), e.guarding ? w("guarding") : "", e.urgent ? say(`急件：${line(e.urgent)}`, `urgent: ${line(e.urgent)}`) : "", e.why ? whyLine(lang, e.why) : "", e.version ?? ""].filter(Boolean).join(" · ");
+	/** A version is known by its id, and called by its name: the tag, once it has one. */
+	const called = (id: string) => v.versions.find((x) => x.id === id)?.name ?? id, alone = say("單獨上線", "ships alone"), waits = (xs: string[]) => say(`等 ${xs.join("、")}`, `waits for ${xs.join(", ")}`);
+	const row = (e: ShipEntryView) => [`#${e.place} ${line(e.title, 80)}`, ago(e.since), e.guarding ? w("guarding") : "", e.alone ? alone : "", e.waits?.length ? waits(e.waits.map((x) => line(x, 80))) : "", e.urgent ? say(`急件：${line(e.urgent)}`, `urgent: ${line(e.urgent)}`) : "", e.why ? whyLine(lang, e.why) : ""].filter(Boolean).join(" · ");
 	/** Where a version is, by the furthest of its targets, and what the page says beside it. */
 	const version = (x: ShipVersionView) => [
-		`${x.name} ${x.entries.map((e) => `#${e.place}`).join(" ") || say("（主線本身）", "(the base itself)")}`, state(v.targets.some((t) => t.running?.version === x.name) ? "shipping" : x.live.length ? "live" : "merged"),
+		`${x.name} ${x.entries.map((e) => `#${e.place}`).join(" ") || say("（主線本身）", "(the base itself)")}`, state(v.targets.some((t) => t.running?.version === x.id) ? "shipping" : x.live.length ? "live" : "merged"),
+		x.inside ? say(`跟 ${called(x.inside)} 一起上線`, `with ${called(x.inside)}`) : "", x.alone ? alone : "", x.customersWithout ? say(`還有 ${x.customersWithout} 個地方沒有`, `${x.customersWithout} more without it`) : "",
 		x.unchecked ? w("unchecked") : "", x.noTests ? w("noTests") : "", x.greenAfterRerun ? w("greenAfterRerun") : "", ...(x.failed ?? []).map((f) => `${w("failed")} ${nameOf(f.target)}`),
 	].filter(Boolean).join(", ");
 	const nameOf = (key: string) => line(v.targets.find((t) => t.target === key)?.name ?? key, 80);
 	const target = (t: ShipTargetView) => [
-		nameOf(t.target), t.now ? `${t.now.version ?? t.now.commit.slice(0, 7)} ${state("live")} ${ago(t.now.at)}` : "", t.unread ? w("unread") : "", t.running ? `${state("shipping")} ${t.running.version} ${ago(t.running.since)}` : "",
-		t.hold ? `${w("held")} ${whyLine(lang, t.hold.why)}` : "", t.yes ? `${w("asks")} ${whyLine(lang, t.yes.why)}` : "", t.notNow ? `${w("notNow")} ${line(t.notNow.line)}` : "", t.next ? say(`下一版 ${t.next}`, `next ${t.next}`) : "",
+		nameOf(t.target), t.now ? `${t.now.version ? called(t.now.version) : t.now.commit.slice(0, 7)}${t.now.foreign ? say("（不是從這裡上線的）", " (not shipped from here)") : ""} ${state("live")} ${ago(t.now.at)}` : "", t.unread ? w("unread") : "", t.running ? `${t.running.undo ? say("換回", "back to") : state("shipping")} ${called(t.running.version)} ${ago(t.running.since)}` : "",
+		t.hold ? `${w("held")} ${whyLine(lang, t.hold.why)}` : "", t.yes ? `${w("asks")} ${whyLine(lang, t.yes.why)}` : "", t.notNow ? `${w("notNow")} ${line(t.notNow.line)}` : "", t.next ? say(`下一版 ${called(t.next)}`, `next ${called(t.next)}`) : "", t.waits && t.after ? waits([nameOf(t.after)]) : "",
+		t.planAt === undefined ? "" : say(`${since(lang, t.planAt - v.readAt)}後問你`, `asks you in ${since(lang, t.planAt - v.readAt)}`),
 	].filter(Boolean).join(" · ");
 	const out = [`${w("list")} · ${v.repo} · ${v.base}${v.on === "on" ? "" : say(v.on === "off" ? "（關著）" : "（還沒開始）", v.on === "off" ? " (off)" : " (not started)")}`], { join, stop } = v.lane;
 	if (stop) out.push(`${w("stopped")} · ${whyLine(lang, stop.why)} · ${ago(stop.since)}${stop.told ? say(`，已告訴 ${stop.told.name}`, `, told ${stop.told.name}`) : ""}${stop.next.is === "until" ? say(`，${since(lang, stop.next.at - v.readAt)}後${stop.his ? "繼續" : "再試"}`, `, ${stop.his ? "goes on" : "tries again"} in ${since(lang, stop.next.at - v.readAt)}`) : ""}`);

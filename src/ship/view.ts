@@ -15,6 +15,7 @@ export interface ViewDeps { id: string; name: string; project?: string | undefin
 const nextTry = (until: number, now: number): number => (until > now ? until : until + (Math.floor((now - until) / AGAIN_MS) + 1) * AGAIN_MS);
 
 export function viewOf(s: State, d: ViewDeps): ShipView {
+	const guarding = new Set(openRuns(s).flatMap((r) => (r.kind === "guard" ? [r.of] : [])));
 	const agent = (session: string, is: ShipAgent["is"], known?: string): ShipAgent => { const at = d.nameOf(session); return { session, name: line(at?.name ?? known ?? session.slice(0, 8), 80), ...(is ? { is } : {}), ...(at?.live ? {} : { closed: true as const }) }; };
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
@@ -23,7 +24,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	const entry = (e: Entry): ShipEntryView => ({
 		id: e.id, place: e.place, title: line(e.title, TITLE), state: joining(s, e.id) ? "joining" : e.state, since: e.since, owner: agent(e.owner.session, "owner"),
 		...(e.alone ? { alone: true as const } : {}), ...(e.undo ? { undo: line(e.undo) } : {}), ...(e.note ? { note: line(e.note) } : {}), ...(e.urgent ? { urgent: line(e.urgent) } : {}),
-		...(openRuns(s).some((r) => r.kind === "guard" && r.of === e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
+		...(guarding.has(e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
 		...(e.left ? { left: { others: e.left.others, ...(e.left.version ? { version: e.left.version } : {}) } } : {}), ...(e.version ? { version: e.version } : {}),
 	});
 	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));

@@ -38,7 +38,7 @@ export function startShip({ slot, env, now, run, log, client, towers, unattended
 			},
 		},
 	});
-	return { ...ship, page: createShipPage(ship, { unattended, now }), seen: (sessions) => void (known = sessions), request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
+	return { ...ship, page: createShipPage(ship, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
 }
 /** The control socket's `ship`. */
 export function shipReply(ship: Ship | undefined, primary: boolean, request: Request): Promise<Reply> | undefined {

@@ -52,7 +52,7 @@ const ENTRY: Says<ShipEntryView> = {
 };
 const VERSION: Says<ShipVersionView> = {
 	id: "an id", name: [{ name: "v1.24.0" }, "v1.24.0", "v1.24.0"], at: "on the page", entries: [{ entries: [{ id: "e9", place: 99, title: "x" }] }, "#99", "#99"], live: [{ live: [{ target: "test", at: AT }] }, "已上線", "Live"],
-	customersWithout: [{ customersWithout: 3 }, "還有 3 個地方沒有", "3 more without it"], inside: [{ inside: "v9" }, "跟 v9 一起上線", "went live with v9"], alone: [{ alone: true }, "單獨上線", "ships alone"], unchecked: [{ unchecked: true }, "重測中", "Being tested again"],
+	customersWithout: [{ customersWithout: 3 }, "還有 3 個地方沒有", "3 more without it"], inside: [{ inside: "v9" }, "跟 v9 一起上線", "with v9"], alone: [{ alone: true }, "單獨上線", "ships alone"], unchecked: [{ unchecked: true }, "重測中", "Being tested again"],
 	noTests: [{ noTests: true }, "沒有測試", "No tests"], greenAfterRerun: [{ greenAfterRerun: true }, "重跑後才過", "Green on the second run"], failed: [{ failed: [{ target: "test", at: AT, why: { is: "deploy" } }] }, "部署失敗 test", "Deploy failed test"],
 };
 const TARGET: Says<ShipTargetView> = {
@@ -65,13 +65,13 @@ for (const [lang, n] of LANGS) for (const [name, says, row] of [
 	["ShipEntryView", ENTRY, (o: object) => view({ entries: [entry(1, "ready", o)] })], ["ShipVersionView", VERSION, (o: object) => view({ versions: [version(1, o)] })], ["ShipTargetView", TARGET, (o: object) => view({ targets: [target("test", o)] })],
 ] as const) test(`each field of ${name} is said, or it is written here why not (${lang})`, () => {
 	assert.deepEqual(Object.keys(says), fieldsOf(name), "a field of the contract that nobody has thought of here");
-	const plain = printShip(row({}), lang), missing = Object.entries(says as Record<string, string | [object, string, string]>).flatMap(([field, x]) => (typeof x === "string" || (!plain.includes(x[n + 1]!) && printShip(row(x[0]), lang).includes(x[n + 1]!)) ? [] : [`${field}: ${x[n + 1]}`]));
+	const plain = printShip(row({}), lang), isSaid = ([over, ...words]: [object, string, string]) => !plain.includes(words[n]!) && printShip(row(over), lang).includes(words[n]!), missing = Object.entries(says as Record<string, string | [object, string, string]>).flatMap(([field, x]) => (typeof x === "string" || isSaid(x) ? [] : [`${field}: ${x[n + 1]}`]));
 	assert.deepEqual(missing, []);
 });
 
 test("a version with a tag is known by its id: it deploys under its name, and every row calls it so", () => {
 	const lines = printShip(view({ versions: [version(4, { name: "v1.4.0" }), version(3, { name: "v1.3.0", inside: "v4" })], targets: [target("test", { now: { version: "v3", commit: "a", at: AT - MIN }, running: { version: "v4", since: AT - MIN, run: "r1" }, next: "v4" })] }), "en").split("\n");
-	assert.deepEqual(lines.slice(1), ["Latest v1.4.0 #4, Deploying · v1.3.0 #3, Merged, went live with v1.4.0", "  test · v1.3.0 Live 1 min · Deploying v1.4.0 1 min · next v1.4.0"]);
+	assert.deepEqual(lines.slice(1), ["Latest v1.4.0 #4, Deploying · v1.3.0 #3, Merged, with v1.4.0", "  test · v1.3.0 Live 1 min · Deploying v1.4.0 1 min · next v1.4.0"]);
 });
 
 test("each version says where it is, and each target what answers there", () => {

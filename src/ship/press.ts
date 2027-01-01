@@ -14,10 +14,15 @@ export type Act = keyof ShipPresses;
 /** One press, its form checked and nothing else. `repo`: of `hold`, `go` and `allow`. */
 export type Press<K extends Act = Act> = { [A in K]: { act: A; repo: string } & ShipPresses[A] }[K];
 export type Outcome = { text: string } | Pick<ShipRefused, "error" | "reason">;
+/** An id that another press had: nothing was done, by this one. */
+export const TAKEN = { error: "bad_request", reason: "Another press had this id." } as const satisfies Outcome;
+/** Whether a pause can end then. Asked only once the press is known to be new: its time may be over when it is sent again. */
+export const endReads = (until: number | undefined, now: number): boolean => until === undefined || (until > now && until <= now + 366 * DAY);
+export const NO_END = { error: "bad_request", reason: "`until` is a time to come, at most a year away." } as const satisfies Outcome;
 
 const REPO_ACTS = ["hold", "go", "allow"], HOME_ACTS = ["plan", "answer"];
 /** A press as it came in: `<repo>/hold|go|allow`, `plan` or `answer`. Undefined: there is no such act; a text: why it does not read. */
-export function readPress(key: string, action: string, json: Record<string, unknown>, now: number): Press | string | undefined {
+export function readPress(key: string, action: string, json: Record<string, unknown>): Press | string | undefined {
 	const act = action || key, repo = action ? key : "", name = (v: unknown): v is string => typeof v === "string" && v !== "" && v.length <= NAME, at = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
 	if (!(action ? REPO_ACTS : HOME_ACTS).includes(act)) return undefined;
 	const { press, on, until, since, id, yes } = json;
@@ -25,7 +30,7 @@ export function readPress(key: string, action: string, json: Record<string, unkn
 	switch (act as Act) {
 		case "hold":
 			if (!name(on)) return "`on` is lane or a target.";
-			if (until !== undefined && !(at(until) && until > now && until <= now + 366 * DAY)) return "`until` is a time to come, at most a year away.";
+			if (until !== undefined && !at(until)) return NO_END.reason;
 			return { act: "hold", repo, press, on, ...(until === undefined ? {} : { until: until as number }) };
 		case "go": return !name(on) ? "`on` is lane or a target." : at(since) ? { act: "go", repo, press, on, since } : "`since` is the time of the stop he saw.";
 		case "allow": return name(id) ? { act: "allow", repo, press, id } : "`id` names what he is asked.";
@@ -45,15 +50,15 @@ export function createPresses(d: PressDeps) {
 		try { mkdirSync(dirname(d.file), { recursive: true, mode: 0o700 }); writeDurable(d.file, { v: 1, presses: [...kept] }); } catch (error) { d.log("ship-presses-unsaved", { error: (error as Error).message.slice(0, 300) }); } // this server still knows it, and the event has its id
 	};
 	return {
-		/** Does the press, unless it was done or is being done: then its first answer. One that did not work at all may be tried again. */
+		/** Does the press, unless it was done or is being done: then its first answer. One that did not work at all may be tried again, and one that does not read leaves the id to the press that had it. */
 		async once(p: Press, job: () => Promise<Outcome>): Promise<Outcome> {
 			const { press, ...rest } = p, what = JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1))), had = fresh(kept.get(press)) ?? going.get(press);
-			if (had) return had.what === what ? had.out : { error: "bad_request", reason: "Another press had this id." };
+			if (had) return had.what === what ? had.out : TAKEN;
 			const mine = { what, out: job() };
 			going.set(press, mine);
 			try {
 				const out = await mine.out;
-				if (!("error" in out && out.error === "unavailable")) keep(press, { at: d.now(), what, out });
+				if (!("error" in out && (out.error === "unavailable" || out.error === "bad_request"))) keep(press, { at: d.now(), what, out });
 				return out;
 			} finally { going.delete(press); }
 		},

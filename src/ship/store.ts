@@ -33,11 +33,29 @@ export async function repoOf(stateDir: string, folder: string): Promise<Repo | u
 	const { app, trains } = appAt(root), name = known?.slice(0, -9) ?? (String(app ?? basename(root)).replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(0, 60) || "repo");
 	return { id: `${name}-${hex}`, name, root, remote: url !== undefined, address, trains };
 }
-/** What the apps.json that speaks for a main checkout says of it: which of the project's apps it is, and whether the project has apps that go by the merge train. */
-export function appAt(root: string): { app?: string; trains: boolean } {
-	const speaker = projectAppsDir(root) ?? enclosingAppsDir(root), apps = speaker === undefined ? undefined : readApps(speaker);
-	const app = apps?.ok ? apps.apps.find((a) => typeof a.name === "string" && typeof a.dir === "string" && physical(resolve(speaker!, a.dir)) === physical(root)) : undefined;
-	return { ...(app ? { app: String(app.name) } : {}), trains: apps !== undefined && (!apps.ok || apps.apps.some((a) => typeof a.integration === "object" && a.integration !== null)) };
+const byTrain = (a: Record<string, unknown>): boolean => typeof a.integration === "object" && a.integration !== null;
+/** The apps.json that speaks for a main checkout, and the folder its apps are named from. */
+const spoken = (root: string) => ((speaker) => speaker === undefined ? undefined : { speaker, read: readApps(speaker) })(projectAppsDir(root) ?? enclosingAppsDir(root));
+/** The app that lies at the root of a main checkout, and whether its project has apps that go by the merge train; one whose file does not read may have some. */
+function appAt(root: string): { app?: string; trains: boolean } {
+	const at = spoken(root), apps = at?.read.ok ? at.read.apps : [], app = apps.find((a) => typeof a.name === "string" && typeof a.dir === "string" && physical(resolve(at!.speaker, a.dir)) === physical(root));
+	return { ...(app ? { app: String(app.name) } : {}), trains: at !== undefined && (!at.read.ok || apps.some(byTrain)) };
+}
+/** A project's apps as one of its repositories sees them. */
+export interface Apps {
+	/** The apps in this repository: several folders of it may be apps, and one without `dir` is the whole project's folder. */ mine: string[];
+	/** One of them goes by the merge train. */ trains: boolean;
+	/** The apps of other repositories that do. */ others: string[];
+	/** The project has no other repository, so every train of it is this one's, whatever app it names. */ whole: boolean;
+}
+/** Undefined while apps.json does not read: what was known of it stays. */
+export function appsOf(root: string): Apps | undefined {
+	const at = spoken(root);
+	if (!at) return { mine: [], trains: false, others: [], whole: true };
+	if (!at.read.ok) return undefined;
+	const home = physical(root), here = (a: Record<string, unknown>) => { const c = checkoutOf(resolve(at.speaker, typeof a.dir === "string" ? a.dir : ".")); return c.kind !== "none" && physical(repositoryOf(c, realDisk)) === home; };
+	const mine = at.read.apps.filter(here), others = at.read.apps.filter((a) => !mine.includes(a)), names = (xs: Record<string, unknown>[]) => xs.flatMap((a) => (typeof a.name === "string" ? [a.name] : []));
+	return { mine: names(mine), trains: mine.some(byTrain), others: names(others.filter(byTrain)), whole: !others.length };
 }
 const list = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 /** The registries there are. */

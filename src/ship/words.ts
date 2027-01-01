@@ -10,8 +10,10 @@ export type Say = (zh: string, en: string) => string;
 export const sayIn = (lang: Lang): Say => (zh, en) => (lang === "zh" ? zh : en);
 export const word = (lang: Lang, words: Words): string => words[lang === "zh" ? 0 : 1];
 export const short = (sha: string): string => sha.slice(0, 7);
+/** The marks that change the direction of text: with one in it a line can read as another than it is. */
+export const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 /** What an agent, a commit or a command wrote, as one line of data. */
-export const line = (text: string, max = 200): string => { const one = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
+export const line = (text: string, max = 200): string => { const one = text.replace(TURNS, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 export const whyLine = (lang: Lang, why: Why): string => `${word(lang, WHY_WORDS[why.is])}${why.text ?? why.raw ? `${lang === "zh" ? "：" : ": "}${line((why.text ?? why.raw)!)}` : ""}`;
 export const since = (lang: Lang, ms: number): string => { const min = Math.max(0, Math.round(ms / 60_000)), h = Math.round(min / 60); return min < 60 ? (lang === "zh" ? `${min} 分鐘` : `${min} min`) : h < 48 ? (lang === "zh" ? `${h} 小時` : `${h} h`) : lang === "zh" ? `${Math.round(h / 24)} 天` : `${Math.round(h / 24)} days`; };
 

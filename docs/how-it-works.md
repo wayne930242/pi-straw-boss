@@ -3395,7 +3395,10 @@ The routes of a blocking question, `asks/<id>/answer` and the socket's `ask-answ
 The snapshot carries the [ship list](https://wayne930242.github.io/pi-straw-boss/docs/guide/ship-list/) as `ship: { repos }`, one `ShipView` per repository that ever used `ship` (`src/contracts/ship.ts`).
 The server makes it from the registry in memory, so a reading of the net opens no file for it.
 Without such a repository the field is missing.
-It stands beside `yards`: a repository that is on is in `ship` alone, one that is off while its project is on trains is in `yards` alone, and both fields are sent while any project is on trains.
+It stands beside `yards`, and a repository is always in one of them and never in both.
+It is in `ship` while it is on, and after `/boss ship off` until its join has ended and its lane is no longer stopped.
+Otherwise it is in `yards` if one of its own apps has `integration` in `apps.json`, and in `ship` if none has.
+The trains of a repository in `ship` are left out of `yards`, the old ones too.
 
 `readAt` is the time at which the server first saw the view as it is.
 A view that says the same keeps it, so time alone makes no new snapshot, and a page counts ages by its own clock.
@@ -3403,7 +3406,7 @@ For a stop that sb tries again by itself, the time of the next try moves every 1
 
 | Request | What it does |
 |---|---|
-| `GET /<token>/api/ship/<repo>/run/<run>` | The end of a command's log: at most 200 lines and 64 KB of plain text. `gone` says that it is no longer kept. |
+| `GET /<token>/api/ship/<repo>/run/<run>` | The end of a command's log: at most 200 lines and 64 KB of plain text, without credentials. `gone` says that it is no longer kept. |
 | `POST /<token>/api/ship/<repo>/hold` | Pauses the lane, with `until` up to that time. |
 | `POST /<token>/api/ship/<repo>/go` | Lets it go on. `since` names the stop he saw. |
 | `POST /<token>/api/ship/<repo>/allow`, `ship/plan`, `ship/answer` | 422 `refused` until sb deploys to targets, as `hold` and `go` are for a target. |
@@ -3413,7 +3416,8 @@ A press goes through the operation that `/boss ship` uses and is written down as
 
 Each press has an id, `press`.
 The same id again gets the first answer and does nothing more: when two arrive at once, and for an hour afterwards, also after a restart of the server (`ship/presses.json` in the state folder).
-The event that a press writes carries the id too, so a press whose answer was lost in a crash is known to be done.
+The event that a press writes carries the id too, for a day or longer, so a press whose answer was lost in a crash is known to be done.
+An id that another press had, for another act, another stop or another repository, is 400 `bad_request`, and nothing was done.
 If what a press named is no longer so, the answer is 409 `changed` with the list as it is now, and nothing was done.
 A 503 `unavailable` is not kept: the same press may try again.
 
