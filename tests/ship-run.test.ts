@@ -49,6 +49,7 @@ for (const heavy of [undefined, "ship web: gate"]) test(`a command ends with its
 	const left = Number(logLines(home, RUN).find((l) => /^\d+$/.test(l)));
 	assert.ok(left > 1);
 	assert.deepEqual([runner.exit(RUN)!.code, runner.exit(RUN)!.late, existsSync(join(dir, "slept")), lives(left)], [0, undefined, false, false]);
+	await until(async () => (await runner.look(RUN)) === "gone", "the wrapper's own end", 20_000);
 });
 test("a server that went into a group of its own is not ended, but the run does not wait for it", async () => {
 	const server = `const c = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "inherit" }); console.log(c.pid); c.unref();`, { exit, log } = await exec(`'${process.execPath}' -e '${server}'`), pid = Number(log[0]);
