@@ -79,8 +79,8 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 
 test("a waiter on a paused line, or far back in one, reads the whole line every 15 s; near the front every 2 s", { skip: SKIP }, async (t) => {
 	const w = world(t);
+	let there = 0; // the reads of box3, another line, in the minute of `looks`
 	/** The whole looks that `what` makes in a minute of its own sleeps, while everybody else in the line stands still. */
-	let there = 0; // the reads of box3, another line, in the same minute
 	async function looks(what: string, args: string[] = []) {
 		there = 0;
 		let slept = 0, count = 0, over = false;
@@ -113,7 +113,7 @@ test("a waiter on a paused line, or far back in one, reads the whole line every 
 	assert.ok(passed >= 3 && passed <= 6, `behind three that wait as it does for another entry, all 1st by their place: ${passed} looks`);
 	await leave();
 	w.line("box3").change((l) => l.place({ what: "elsewhere", key: "elsewhere", session: "duty", est: { low: 1, high: 60_000 }, cap: 60_000, tier: "normal", head: "" }, "join", { pid: process.pid }));
-	const there = w.line("box3").look(), other = ["--after", [...there.holders, ...there.waiters][0]!.entry!.id]; // a free line offers it at once
+	const box3 = w.line("box3").look(), other = ["--after", [...box3.holders, ...box3.waiters][0]!.entry!.id]; // a free line offers it at once
 	for (let i = 0; i < 3; i++) { const o = w.turn(`far${i}`, "true", { args: other, io: still }); others.push(o); await until(() => o.progress().length > 0, `far${i}`); }
 	const across = await looks("across", other);
 	assert.ok(across >= 3 && across <= 6, `however many wait for an entry of another line, a look reads this one once: ${across}`);
