@@ -700,17 +700,17 @@ test("F009: the store outlives a reload: the next load has the notices not yet c
 
 type LoopT = { mock: { timers: { enable(o: unknown): void; tick(ms: number): void } }; after(f: () => void): void };
 
-function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string; advisory?: string } = {}) {
+function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string; advisory?: string; kinds?: Record<string, string>; branch?: unknown[] } = {}) {
 	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 100 * MIN });
 	const d = dir();
 	const make = (id: string) => ({ id, name: `w-${id}`, sessionFile: join(d, `${id}.jsonl`), interactive: false, startTime: 0, lifecycle: { process: { kind: "running", startedAt: 0, confirmedAt: 0 }, turn: { kind: "waiting", startedAt: 0 }, activityHealth: { kind: "unseen" }, activityDetail: null, pane: { kind: "unknown" }, hasWorked: true, lastActivitySequence: null, delivery: "pending" } });
 	const parent = { idle: false };
-	const runtime = { runningSubagents: new Map((opts.runs ?? ["r1", "r2"]).map((id) => [id, make(id)])), latestCtx: { isIdle: () => parent.idle } };
+	const runtime = { runningSubagents: new Map((opts.runs ?? ["r1", "r2"]).map((id) => [id, make(id)])), latestCtx: { isIdle: () => parent.idle, sessionManager: { getBranch: () => opts.branch ?? [] } } };
 	const messages: { message: { customType: string; content: string; display: boolean; details: { nudgeNotices?: string[] } }; options: unknown }[] = [];
-	const started: ((event: unknown) => void)[] = [];
+	const started: ((event: unknown) => void)[] = [], runs: (() => void)[] = [];
 	let fail = opts.failFirst ?? false;
 	const pi = {
-		on: (event: string, handler: (event: unknown) => void) => void (event === "message_start" && started.push(handler)),
+		on: (event: string, handler: (event: unknown) => void) => void (event === "message_start" ? started.push(handler) : event === "agent_start" && runs.push(handler as () => void)),
 		sendMessage: (message: (typeof messages)[number]["message"], options: unknown) => {
 			if (fail) {
 				fail = false;
@@ -721,15 +721,17 @@ function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: 
 	};
 	/** Pi starts the message in the parent's session, the way sendCustomMessage builds it. */
 	const hear = (message: unknown) => { for (const h of started) h({ type: "message_start", message }); };
-	const start = (i: number) => hear({ role: "custom", ...messages[i].message, timestamp: 0 });
+	/** A turn starts with this message. */
+	const turn = (message: unknown) => { for (const h of runs) h(); hear(message); };
+	const start = (i: number) => turn({ role: "custom", ...messages[i].message, timestamp: 0 });
 	const controller = createWidgetController(
-		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : () => ({ notify: true, kind: opts.advisory ?? "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
+		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : (run: { id: string }) => ({ notify: !opts.kinds || run.id in opts.kinds, kind: opts.kinds?.[run.id] ?? opts.advisory ?? "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
 		undefined,
 		nudger as never,
 		opts.stateDir,
 	);
 	t.after(() => controller.stopRefresh());
-	return { runtime, messages, start, hear, reply: () => hear({ role: "assistant" }), parent, pi, controller, content: (i: number) => messages[i].message.content };
+	return { runtime, messages, start, hear, turn, reply: () => hear({ role: "assistant" }), parent, pi, controller, content: (i: number) => messages[i].message.content };
 }
 
 /** A real nudger on its own store whose looks and prunes are recorded; `onLook` may queue a notice. */
@@ -870,7 +872,7 @@ test("a heavy waiter wakes its resting parent 50 minutes after the last reply; h
 		t.mock.timers.tick(1000);
 	};
 	ahead.try(); ticket.try(); l.controller.startStatusRefresh(l.pi as never);
-	l.parent.idle = true;
+	l.reply(); l.parent.idle = true;
 	tick(15, true); Object.assign(child.lifecycle, { pane: { kind: "unknown" } }); tick(49, true);
 	assert.deepEqual([l.messages.length, s.looked.length], [0, 0], "no stalled transition or nudge while actually queued");
 	tick(50, true); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
@@ -901,9 +903,41 @@ test("queued children wake their parent once together, only when it rests and it
 	l.parent.idle = false; assert.equal(tick(91), 0, "a parent at work keeps its own cache");
 	l.parent.idle = true; assert.equal(tick(92), 1);
 	assert.match(l.content(0), /w-r1 still queued.*\n.*w-r2 still queued/, "one wake names them all");
-	l.start(0); l.reply();
-	assert.deepEqual([tick(141), tick(142), tick(192), tick(242), tick(400)], [1, 2, 3, 3, 3]);
-	l.hear({ role: "user" }); l.reply(); assert.deepEqual([tick(449), tick(450)], [3, 4], "the boss's word starts a new row");
+	const look = () => { l.hear({ role: "custom", customType: "sb-rules" }); l.reply(); l.hear({ role: "toolResult" }); l.reply(); };
+	l.start(0); look();
+	assert.equal(tick(141), 1); assert.equal(tick(142), 2); l.start(1); look();
+	assert.equal(tick(192), 3); l.start(2); look(); l.hear({ role: "custom", customType: "stored without a turn" });
+	assert.equal(tick(242), 3, "what the turn of a wake itself brings, and a line nobody answers, start no new row");
+	l.turn({ role: "custom", customType: "subagent_result" }); l.reply(); assert.deepEqual([tick(291), tick(292)], [3, 4], "news does");
+	l.start(3); l.reply(); l.hear({ role: "user" }); assert.deepEqual([tick(342), tick(392), tick(442), tick(492)], [5, 6, 7, 7], "and so does the boss's word, also in the turn of a wake");
+});
+
+test("a parent whose cache has run out is not woken for it; the clock starts at the session's last reply that read it", (t) => {
+	const stateDir = dir(), at = 100 * MIN, reply = (min: number, over = {}) => ({ type: "message", message: { role: "assistant", stopReason: "stop", timestamp: at + min * MIN, ...over } });
+	const l = loop(t, 10, spied().nudger, { runs: ["r1"], stateDir, branch: [reply(-90), reply(-20), reply(-5, { stopReason: "error" }), { type: "message", message: { role: "user", timestamp: at } }] });
+	let now = at; t.mock.method(Date, "now", () => now);
+	const table = openTable({ dir: heavyDirOf(lockDirOf(stateDir)), slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "other", name: "worker", label: "test", class: "test", tier: "normal", head: "npm test" } as const;
+	const holder = table.ticket(req).try().held!, ticket = table.ticket({ ...req, session: "r1" });
+	t.after(() => { holder.release(); ticket.leave(); rmSync(stateDir, { recursive: true, force: true }); });
+	const tick = (min: number) => { now = at + min * MIN; holder.beat(); ticket.try(); t.mock.timers.tick(1000); return l.messages.length; };
+	l.parent.idle = true; l.controller.startStatusRefresh(l.pi as never);
+	assert.deepEqual([tick(1), tick(29), tick(30)], [0, 0, 1], "50 minutes after the reply before the reload");
+	l.start(0); l.reply(); now = at + 60 * MIN; l.hear({ role: "assistant", stopReason: "error" });
+	assert.equal(tick(80), 2, "a turn that failed read no cache");
+	l.start(1); l.reply(); l.parent.idle = false; tick(139); l.parent.idle = true;
+	assert.equal(tick(140), 2, "an hour after the last reply there is nothing left to keep");
+});
+
+test("a warning and a stall start a turn, alone and beside a child that goes on by itself", (t) => {
+	const kinds: Record<string, string> = { r1: "advisory" }, s = spied();
+	const l = loop(t, 10, s.nudger, { runs: ["r1", "r2"], kinds });
+	l.controller.startStatusRefresh(l.pi as never); t.mock.timers.tick(1000);
+	kinds.r2 = "recovered"; t.mock.timers.tick(1000);
+	delete kinds.r1; t.mock.timers.tick(1000);
+	const r2 = l.runtime.runningSubagents.get("r2")!; delete kinds.r2;
+	for (const pane of [{ kind: "read-error", firstFailedAt: 0 }, { kind: "unknown" }]) { Object.assign(r2.lifecycle, { pane }); t.mock.timers.tick(1000); }
+	assert.deepEqual(l.messages.map((m, i) => [/(warning|advisory|stalled|recovered)(?!.*(warning|advisory|stalled|recovered))/s.exec(l.content(i))?.[1], (m.options as { triggerTurn: boolean }).triggerTurn]), [["advisory", true], ["recovered", true], ["recovered", false], ["stalled", true], ["recovered", false]]);
 });
 
 test("a child that goes on by itself is told without a turn", (t) => {

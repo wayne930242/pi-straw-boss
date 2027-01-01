@@ -5,7 +5,7 @@ import { rollupOf, rollupText } from "./rollup.ts";
 import { cachedWaits, waitDetail } from "../heavy/waits.ts";
 import { queueWaits } from "../queued.ts";
 import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
-import { warmClock } from "./warm.ts";
+import { lastReply, warmClock } from "./warm.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { SupervisionConfig } from "@weihung1017/maestro/core/config/supervision-config";
@@ -288,7 +288,7 @@ export function createWidgetController(
 		);
 	}
 
-	const warmth = warmClock(Date.now());
+	const warmth = warmClock(() => lastReply(runtime.latestCtx?.sessionManager.getBranch() ?? []));
 	/** The APIs whose `message_start` confirms the done nudge's notices (F009) and tells when this session last replied. */
 	const watched = new WeakSet<object>();
 
@@ -309,6 +309,7 @@ export function createWidgetController(
 		// when the message that carries it starts in this session (docs/specs/2026-11-28-done-nudge.md).
 		if (!watched.has(pi)) {
 			try {
+				pi.on("agent_start", () => warmth.turn());
 				pi.on("message_start", (event) => {
 					const message = (event as { message?: unknown }).message;
 					warmth.heard(message, Date.now());

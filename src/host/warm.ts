@@ -2,18 +2,35 @@ import { QUEUE_WARM_MS } from "../heavy/waits.ts";
 
 /** Wakes in a row with nothing else between: a fourth costs more than reading the conversation cold once (36 h of 2027-01-01: 0.32 a wake at 50 minutes, 0.93 a cold read). */
 export const WARM_MAX = 3;
+/** How long the cache lasts. Once it is gone, a wake would pay the cold read it is there to avoid. */
+const CACHE_MS = 60 * 60_000;
 
-/** The one clock of a session whose children only queue: its one-hour prompt cache is kept by its own last reply, so it is woken 50 minutes after that, not by each child's wait. */
-export function warmClock(start: number) {
-	let last = start, row = 0;
+interface Heard { role?: string; stopReason?: string; timestamp?: number; details?: { warm?: boolean } }
+/** A reply that read the cache; a turn that failed read none. */
+const isReply = (m: Heard | undefined) => m?.role === "assistant" && m.stopReason !== "error";
+
+/** When the session last replied before this load of sb. */
+export function lastReply(branch: readonly { type: string; message?: unknown }[]): number | undefined {
+	return (branch.findLast((e) => e.type === "message" && isReply(e.message as Heard))?.message as Heard | undefined)?.timestamp;
+}
+
+/** The one clock of a session whose children only queue: its one-hour prompt cache is kept by its own last reply (`before`: that of an earlier load), so it is woken 50 minutes after that, not by each child's wait. */
+export function warmClock(before: () => number | undefined) {
+	let last: number | undefined, row = 0, opens = false;
 	return {
-		/** A message pi starts in this session: a reply read the cache, and anything but the wake itself ends the row. */
+		/** A turn starts: its first message says what for. */
+		turn() { opens = true; },
+		/** A message pi starts in this session. The row ends with the boss's word and with a turn for anything but the wake; what comes up inside the wake's own turn is no news. */
 		heard(message: unknown, now: number) {
-			const m = message as { role?: string; details?: { warm?: boolean } } | undefined;
-			if (m?.role === "assistant") last = now;
-			else if (!m?.details?.warm) row = 0;
+			const m = message as Heard | undefined;
+			if (isReply(m)) last = now;
+			else if (m?.role === "user" || (opens && m?.role !== "assistant" && !m?.details?.warm)) row = 0;
+			opens = false;
 		},
-		due: (idle: boolean, now: number) => idle && row < WARM_MAX && now - last >= QUEUE_WARM_MS,
+		due(idle: boolean, now: number) {
+			const age = now - (last ??= before() ?? Number.NEGATIVE_INFINITY);
+			return idle && row < WARM_MAX && age >= QUEUE_WARM_MS && age < CACHE_MS;
+		},
 		sent(now: number) { last = now; row++; },
 	};
 }
