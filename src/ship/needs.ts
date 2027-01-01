@@ -1,4 +1,4 @@
-import { contains, git, remoteOf, shaOf, baseRef } from "./git.ts";
+import { contains, git, remoteOf, shaOf } from "./git.ts";
 import { current, off, tested } from "./fate.ts";
 import type { Entry, State } from "./fold.ts";
 
@@ -45,11 +45,12 @@ export function circle(start: readonly string[], needs: readonly string[], of: S
 export async function inBase(need: string, of: StateOf): Promise<boolean> {
 	const { repo, rev = "" } = split(need), { root, base } = of(repo) ?? {};
 	if (!root || !base) return false;
-	const tags = [`refs/tags/${rev}`, `refs/tags/v${rev}`], far = (await remoteOf(root)) !== undefined;
-	if (!far) { const tip = await shaOf(root, baseRef(base, false)), at = /^[0-9a-f]{40}$/.test(rev) ? rev : await shaOf(root, tags[0]!) ?? await shaOf(root, tags[1]!); return tip !== undefined && at !== undefined && contains(root, tip, at); }
-	const head = `refs/heads/${base}`, refs = new Map((await git(root, ["ls-remote", "origin", head, ...tags, ...tags.map((t) => `${t}^{}`)])).split("\n").map((l) => l.split("\t").reverse() as [string, string]));
-	const tip = refs.get(head), at = /^[0-9a-f]{40}$/.test(rev) ? rev : tags.flatMap((t) => refs.get(`${t}^{}`) ?? refs.get(t) ?? [])[0];
+	const tags = [`refs/tags/${rev}`, `refs/tags/v${rev}`], commit = /^[0-9a-f]{7,40}$/.test(rev) ? rev : undefined, head = `refs/heads/${base}`;
+	if ((await remoteOf(root)) === undefined) { const at = await shaOf(root, tags[0]!) ?? await shaOf(root, tags[1]!) ?? (commit && await shaOf(root, commit)); return at !== undefined && contains(root, head, at); }
+	const refs = new Map((await git(root, ["ls-remote", "origin", head, ...tags, ...tags.map((t) => `${t}^{}`)])).split("\n").map((l) => l.split("\t").reverse() as [string, string]));
+	const tip = refs.get(head), at = tags.flatMap((t) => refs.get(`${t}^{}`) ?? refs.get(t) ?? [])[0] ?? commit;
 	if (!tip || !at) return false;
 	if (!(await shaOf(root, tip))) await git(root, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", head], { ms: 10 * 60_000 });
-	return (await shaOf(root, at)) !== undefined && contains(root, tip, at); // a base that holds it came with it
+	const sha = await shaOf(root, at); // a base that holds it came with it
+	return sha !== undefined && contains(root, tip, sha);
 }

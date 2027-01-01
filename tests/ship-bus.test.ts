@@ -235,6 +235,17 @@ test("one that is withdrawn while the others are tested: a new round without it"
 	assert.equal(show("b.txt"), "one");
 });
 
+test("the gate of a round that lost an entry ends at once, also where the others need a joiner first", async () => {
+	let joiners = 0;
+	await open({ play: () => "held", agent: (tab) => (tab.kind === "read" ? "held" : ++joiners > 2 ? "held" : (merge(tab, BOTH), { do: "gate" })) });
+	await together(A, A2, ["fix/a3", { "a.txt": "four\n" }]);
+	await w.settle();
+	assert.deepEqual([w.running, joiners], [["test"], 2]);
+	assert.ok((await w.call({ do: "withdraw", entry: "#1" })).ok);
+	await w.settle();
+	assert.deepEqual([w.running, w.tabbed.at(-1)!.kind, w.tabbed.length], [[], "joiner", 4]);
+});
+
 // ---- needs
 test("an entry waits for what it needs, and follows it to its repair", async () => {
 	await open({ agent: ({ brief }) => (/fix\/a .*note: "wrong"/.test(brief) ? P1(1, "wrong") : OK) });
@@ -310,7 +321,7 @@ test("a need in another repository: the owner's newest entry there, or a commit 
 	assert.ok(there.ok, said(there));
 	const b = await w.entry(B[0], B[1], { needs: ["api"] });
 	assert.match(said(b.reply), /it waits for api #1/);
-	const c = await w.entry(C[0], C[1], { needs: [`api@${head}`] }), d = await w.entry("fix/d", { "d.txt": "1\n" }, { needs: ["api@1.1.0"] });
+	const c = await w.entry(C[0], C[1], { needs: [`api@${head.slice(0, 9)}`] }), d = await w.entry("fix/d", { "d.txt": "1\n" }, { needs: ["api@1.1.0"] });
 	assert.ok(c.reply.ok && d.reply.ok);
 	await settle();
 	assert.equal(states(), "#1 ready, #2 ready, #3 ready");

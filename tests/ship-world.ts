@@ -169,7 +169,7 @@ export class ShipWorld {
 	get running(): string[] { return [...this.#held.values()].map((x) => x.command); }
 
 	/** The registry's folder, once there is one. */
-	get home(): string { const at = join(this.stateDir, "ship"), names = execFileSync("ls", [at], { encoding: "utf8" }).split("\n").filter((n) => /-[0-9a-f]{8}$/.test(n)); return join(at, names.find((n) => n.startsWith("web-")) ?? names[0]!); }
+	get home(): string { const at = join(this.stateDir, "ship"), names = execFileSync("ls", [at], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((n) => /-[0-9a-f]{8}$/.test(n)); return join(at, names.find((n) => n.startsWith("web-")) ?? names[0]!); }
 	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
 	get state(): State { return foldAll(this.events); }
 	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }
