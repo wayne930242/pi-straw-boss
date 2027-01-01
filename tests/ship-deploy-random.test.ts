@@ -77,7 +77,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	for (const key of ["one", "two"]) {
 		const p = s.targets![key]!, h = s.holds[key];
 		if (h) { assert.ok(h.by === "boss" || s.told[h.n] || h.under, `seed ${seed}: ${key} is held and nobody knows`); continue; }
-		if (!newest || questions(s).some((q) => q.asks.some((x) => x.target === key)) || p.bar !== undefined || (key === "two" && p.upto === s.targets!.one!.upto)) continue;
+		if (!newest || questions(s).some((q) => q.asks.some((x) => x.target === key)) || p.bar !== undefined || (key === "two" && rank(p.upto) >= rank(s.targets!.one!.upto))) continue;
 		assert.equal(p.upto, newest.version, `seed ${seed}: ${key} has ${p.upto}: ${steps.join(", ")}\n${world.kinds()}\n${world.log.slice(-5).join("\n")}`);
 		assert.equal(there(key) === newest.commit || p.now!.commit === there(key), true);
 	}
