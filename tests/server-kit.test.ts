@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
+import { holdRole, loadRecord, parkRole, recordPath, rolesDir } from '../src/roles.ts';
 import { createHeadlessKit } from "../src/server/kit.ts";
 import { readLedger } from '../src/revive.ts';
 import { type Channel, type Config, REGISTER } from "../src/state.ts";
@@ -109,6 +109,18 @@ test('a broker that has pruned a parked id leaves exact Link mail with sb and st
 	await until(() => results.length === 1, 'notice');
 	assert.deepEqual(readLedger(dir, file).missed.map(m => m.text), ['Link state after 25 hours']);
 	assert.ok(loadRecord(path)?.park?.wake); assert.equal(results[0]?.status, 'sent');
+});
+
+test('mail the broker queued for a put-away main stays with sb too: under his pause sb takes it back from the broker', async () => {
+	for (const held of [false, true]) for (const withdrawn of [true, false]) {
+		const dir = mkdtempSync(join(tmpdir(), 'sb-queued-')), file = join(dir, 'old.jsonl'), at = Date.now() - 1000;
+		mkdirSync(rolesDir(dir)); writeFileSync(recordPath(dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at }));
+		parkRole(dir, file, 'p', at, { session: 'main-2', name: 'Build', why: 'CI', until: at + 7200000, links: [], tickets: [] }); if (held) holdRole(dir, file, at, at, {});
+		const { client, results, request } = setup(dir); client.deliver = { delivered: true, delivery: 'queued' }; client.cancelMessage = async id => { client.cancelled.push(id); return { id, delivered: withdrawn }; };
+		request({ requestId: 'notice', to: 'main-2', exact: true, message: 'Link state', noWake: true }); await until(() => results.length === 1, 'notice');
+		assert.equal(results[0]?.status, 'sent'); assert.deepEqual(client.cancelled, held ? ['notice'] : []);
+		assert.deepEqual(readLedger(dir, file).missed.map(m => [m.text, m.broker]), [['Link state', held && withdrawn ? undefined : { id: 'notice' }]]); assert.equal(loadRecord(recordPath(dir, file))?.park?.wake, undefined);
+	}
 });
 
 test("an outbox request resolves the target by id, name, or id prefix, sends it with the request id, and answers sent", async () => {

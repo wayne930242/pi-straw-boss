@@ -1,10 +1,10 @@
 import type { ToolResultEvent } from '@earendil-works/pi-coding-agent';
-import { idOfName, noteMissed, sessionNotes } from './revive.ts';
+import { idOfName, noteMissed, noteQueued, sessionNotes } from './revive.ts';
 import { parkedRoles, readRecords, type Sleeping, wakeParked } from './roles.ts';
 import { line } from './safetext.ts';
 import { closedTabs } from './selfwrap.ts';
 import type { Kit } from './state.ts';
-import { KEPT_FOR_HIM, standing } from './waitparking.ts';
+import { HIS_PAUSE, IN_BROKER, KEPT_FOR_HIM, standing } from './waitparking.ts';
 
 // What pi-intercom's own tool does with a message to a parked main (docs/specs/2026-12-26-wait-parking.md, "From the last turn to the next"). The broker knows only that the session is not connected, so sb wakes the main for
 // mail that waits for it, and tells the sender whom it wrote to and whether that wakes it. pi-intercom is a foreign package: this reads its result and changes nothing there.
@@ -40,14 +40,19 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 	if (!queued && !refused) return;
 	const roles = parkedRoles(guiDir), owner = input.noWake ? undefined : wakes(roles, raw);
 	const say = (text: string) => ({ content: [...e.content, { type: 'text' as const, text }] });
-	// Under his pause nothing wakes it. The broker forgets after a day, so sb keeps the text itself, whether or not the broker took it.
-	const his = wakes(roles, raw);
-	if (his && standing(his.park) && (queued || details.reason === 'Session not found') && typeof input.message === 'string') {
-		noteMissed(guiDir, his.file, cfg.now(), me(), input.message);
-		return say(`sb: ${remote() ? his.park.session : label(rowOf(his))} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${input.attachments?.length ? ' sb keeps no attachments: send those once it is open.' : ''}`);
-	}
+	// Under his pause nothing wakes it. The broker forgets after a day, so sb keeps the text itself, whether or not the broker took it, and whatever the refusal says.
+	const mine = wakes(roles, raw), his = mine && standing(mine.park) ? mine : undefined;
+	const keep = (r: Sleeping) => {
+		const name = remote() ? r.park.session : label(rowOf(r));
+		if (typeof input.message !== 'string') return say(`sb: ${name}: ${HIS_PAUSE}. ${queued ? 'The broker keeps this for at most 24 hours, and sb has no text of it' : 'This did not reach it'}. Send it as a message: sb keeps that until he continues.`);
+		noteMissed(guiDir, r.file, cfg.now(), me(), input.message, undefined, false, queued ? { ...(details.messageId && { id: details.messageId }) } : undefined);
+		return say(`sb: ${name} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${input.attachments?.length ? ' sb keeps no attachments: send those once it is open.' : ''}`);
+	};
+	// A name that several sessions have may have meant another one: below it is his only when sb knows no other.
+	if (his && (queued || !/^Multiple /.test(details.reason ?? ''))) return keep(his);
+	if (mine && !his && queued && typeof input.message === 'string') noteQueued(guiDir, mine.file, cfg.now(), me(), input.message, details.messageId); // his pause may come before the look that opens it
 	let woke = false;
-	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in the broker mailbox.');
+	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, IN_BROKER);
 	else if (owner && details.reason === 'Session not found' && input.action === 'send' && typeof input.message === 'string') {
 		noteMissed(guiDir, owner.file, cfg.now(), me(), input.message);
 		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
@@ -59,7 +64,9 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 	const asleep = roles.filter(r => (open ? !live.has(r.park.session) : !r.park.joined)).map(rowOf);
 	const all = known(guiDir, to, open ?? [], asleep, cfg.now()), one = all[0];
 	if (!one || !all.some(r => r.parked !== undefined)) return;
-	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}`);
+	if (his && all.length === 1) return keep(his);
+	const paused = matches(roles.filter(r => standing(r.park)).map(rowOf), to);
+	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}${paused.length ? ` Not so ${paused.map(label).join('; ')}: ${HIS_PAUSE}, and sb keeps what is sent to its full id.` : ''}`);
 	const head = `sb: ${label(one)} is a parked main: its tab is closed until its wait ends.`;
 	return say(woke ? `${head} sb has asked for its wake, and it reads this message once its tab is open; on a red device that can take a while.`
 		: queued ? `${head} This message does not wake it, and the broker keeps it for at most 24 hours. ${HOW}` : `${head} The message did not reach it and does not wake it. ${HOW}`);

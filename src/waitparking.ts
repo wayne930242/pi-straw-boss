@@ -32,6 +32,8 @@ export interface BossPause {
 export interface Parked {
 	byBoss?: BossPause;
 	/** Noted under his pause, each `what` once, at most 20. */ met?: Met[];
+	/** Links whose end the last look under his pause could not see: the welcome does not call them open. */ unread?: string[];
+	/** An older sb noted a message under his pause that intercom alone has, for a day. */ unkept?: true;
 	/** When a look last found that no pi runs it. Until then his pause is on its way, and nothing opens it. */ away?: number;
 	/** Queue identities at publication, before the session's capacity file goes. */ places?: ParkPlace[];
 	boss?: BossWait;
@@ -244,6 +246,10 @@ export const mayWake = (p: Parked, now: number): 'waits' | 'his' | 'held' => !p.
 export const standing = (p: Parked) => !!p.byBoss && (!!p.failed || mayWake(p, 0) === 'held');
 /** For whoever asked for a wake under it: the refusal, and what becomes of a message. */
 export const HIS_PAUSE = 'the boss paused it; only he continues it', KEPT_FOR_HIM = 'The boss paused it: it reads this when he continues.';
+/** The wake an older sb writes, too, for a message whose text only the broker has. */
+export const IN_BROKER = 'A local intercom message is waiting in the broker mailbox.';
+/** What 「Wake now」 in `/boss wait` writes. An older sb lists a main he has paused there as well: then this text is his press. */
+export const ASKED_IN_WAIT = 'The boss requested a wake in /boss wait.';
 const MET_MAX = 20;
 /** A wake as the pause notes it. The words differ by who wrote them, also in an older sb. */
 const metWord = (wake: string) => /\bmessages?\b.*\b(?:arrived|waiting)\b/i.test(wake) ? 'message' : /^(?:The boss replied\.|A wait card was answered\.|W\d+ )/.test(wake) ? 'answer' : wake.slice(0, 300);

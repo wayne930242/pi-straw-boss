@@ -28,7 +28,7 @@ import type { OpenerEnv, Revived, ReviveRequest } from "./opener.ts";
 import { herdrOperations } from "./terminal/herdr.ts";
 import type { TerminalOperations } from "./terminal/operations.ts";
 import { adoptWork } from "./work/store.ts";
-import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveBusy, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
+import { type DeadRow, deathKey, failedIn, gatherDead, keyOf, MAX_REVIVES, ownMail, pick, readLedger, REVIVABLE, REVIVE_TOKEN, ReviveBusy, ReviveRefused, reviveHandoff, revivedIn, roleRefusal, sessionHeader, sessionNotes, sessionsDir, takeLock, updateLedger } from "./revive.ts";
 
 // The two openings a tower's and a main's own: the revive of a dead main or train (docs/specs/2026-11-23-tower-revive.md §4), which the opener runs on its queue (opener.ts `revive`), and a main's
 // successor (§8, tools.ts `boss_handover`). Both make a tab the way an open does (createTab, the one-time claim, startPi, the wait for the pi's role) and close it when they fail.
@@ -184,7 +184,7 @@ async function revive(env: OpenerEnv, { session, reason, origin, parkAt, report:
 			adoptWork(env.stateDir, row.session, main.id, Date.now()); // before a word reaches it: work that had ended without it goes on
 			if (parking) await deliverPark(env.stateDir, row, env.send, Date.now);
 			else {
-				const missed = readLedger(env.stateDir, row.file, row.session).missed;
+				const missed = ownMail(readLedger(env.stateDir, row.file, row.session).missed);
 				const sent = await env.send(main.id, reviveHandoff({ row, tower: env.tower(), tab: tabId, workspace: workspace.label, reason: why, waits: env.waitsOf?.(row.session) ?? [], missed, now: Date.now(), ...(origin ? { origin } : {}), ...(result ? { result: result.text } : {}), ...((h) => (h ? { held: heldLine(holderName(h)) } : {}))(heldHere(env.stateDir!, Date.now())) }));
 				if (sent.status !== "sent") throw new Error(`The revived ${wanted} ${main.name ?? main.id} did not take the handoff: ${sent.status} ${sent.code ?? ""} ${sent.detail ?? ""}`.trim());
 				receipt?.(launch);
