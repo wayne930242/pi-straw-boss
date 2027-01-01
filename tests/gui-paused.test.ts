@@ -5,6 +5,7 @@ import type { Away, AwayLook, AwayRow } from "../src/contracts/pause.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { wakeFoot } from "../gui/adeaway.ts";
+import { STATES } from "../gui/adestate.ts";
 import { popped } from "../gui/backstack.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { shutSheets } from "../gui/psheet.ts";
@@ -110,6 +111,16 @@ async function world(t: TestContext, { away = pauseAway(at.now), width = "wide",
 }
 
 // ---------- the door ----------
+test("on a phone the first press holds when a snapshot lands while the pane still loads; one left open before a reload stays shut", async (t) => {
+	const w = await world(t, { width: "phone" });
+	w.door().click();
+	w.draw();
+	await tick();
+	assert.equal(w.shown(), true);
+	const again = await world(t, { width: "phone", stored: Object.fromEntries(w.store) });
+	assert.equal(again.shown(), false);
+});
+
 test("the door says how much is paused, waiting and with a condition alike; none: 掛起 alone", async (t) => {
 	const w = await world(t);
 	assert.equal(w.door().textContent, `${m.pu_door()} 10`);
@@ -188,7 +199,7 @@ test("each row says its own: its condition or none, its age and project, and 繼
 	assert.equal(line("sample-waking"), m.board_waking());
 	assert.equal(go("sample-waking"), undefined);
 	assert.equal(line("sample-timed"), m.pu_at({ time: m.ade_time_tomorrow({ time: tomorrow }) }));
-	assert.equal(line("sample-clock"), m.pu_at({ time: new Date(s.clock.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }));
+	assert.equal(line("sample-clock"), m.pu_at({ time: m.pu_today({ time: new Date(s.clock.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }) }));
 	assert.equal(line("sample-room"), m.pu_due({ time: "14:16" }));
 	assert.equal(line("sample-link"), m.pu_waits({ what: "Save format 2" }));
 	assert.equal(line("sample-answer"), s.answer.need);
@@ -207,6 +218,15 @@ test("the mark: a solid seal for 等你繼續, hollow while it is on its way; th
 	assert.deepEqual(mark("sample-stopping"), ["held", true]);
 	for (const session of ["sample-timed", "sample-clock", "sample-room"]) assert.deepEqual(mark(session), ["wake", false], session);
 	for (const session of ["sample-link", "sample-answer"]) assert.deepEqual(mark(session), ["wait", false], session);
+});
+
+test("the theme that draws its own icons has one for every state, and a hollow seal", () => {
+	const css = readFileSync(new URL("../gui/themes/quiet/ade.css", import.meta.url), "utf8"), tiles = Number(/--strip: url\("[^"]*?viewBox='-80 -80 (\d+) 160'/.exec(css)![1]) / 160;
+	for (const state of Object.keys(STATES)) {
+		const tile = new RegExp(`\\[data-icon=${state}\\][^{}]*\\{ --i: (\\d+);`).exec(css)?.[1];
+		assert.ok(tile && Number(tile) < tiles, `${state}: tile ${tile} of ${tiles}`);
+	}
+	assert.match(css, /\[data-hollow\] [^{}]*\{ --i: 15; \}/);
 });
 
 test("with nothing paused the pane says so in one sentence", async (t) => {
@@ -239,6 +259,24 @@ test("a row opened in the pane leaves the conversation as it is; 看對話 switc
 	const talk = w.part(".pz-talk");
 	assert.equal(talk.textContent, m.pu_talk());
 	assert.equal(talk.getAttribute("data-route"), "w/wA/s/sample-long");
+});
+
+test("one on its way has no foot until there is something to say, and a fresh one is not 「掛起 剛剛」", async (t) => {
+	const w = await world(t);
+	await w.opened("sample-stopping");
+	assert.equal(hiddenIn(w.part(".pz-foot")), true, "no empty strip under it");
+	assert.equal(w.part(".pz-state").querySelector("b")!.textContent, m.pu_fresh());
+	await w.press(`‹ ${m.pu_door()}`);
+	await w.opened("sample-his");
+	assert.equal(hiddenIn(w.part(".pz-foot")), false);
+	assert.equal(w.part(".pz-state").querySelector("b")!.textContent, m.pu_for({ span: m.ade_short_days({ n: 2 }) }));
+});
+
+test("what he must answer is said once in the opened one, as the way to it", async (t) => {
+	const w = await world(t), need = pauseSamples(at.now).answer.need!;
+	await w.opened("sample-answer");
+	assert.equal(w.part(".pz-read").textContent.split(need).length - 1, 1);
+	assert.equal(w.part(".pz-state").querySelector("a")!.getAttribute("href"), "w/wA/s/sample-answer");
 });
 
 test("back to the list, with the focus on the row he opened", async (t) => {
@@ -483,5 +521,7 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	};
 	of("ade.css")(/\.pz-doors$/, /position: fixed/);
 	of("ade.css")(/\.head-info/, /display: none/);
+	of("ade.css")(/\.ade-row > \[data-icon="long"\]/, /color: var\(--text\)/); // its words alone are orange
+	of("paused.css")(/\.pz-talk ~ h4/, /margin-top: 18px/);
 	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
 });
