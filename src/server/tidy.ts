@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { BESIDE, isBuildName } from "../buildnames.ts";
+import { BESIDE, CACHE_TAG, isBuildName } from "../buildnames.ts";
 import { execFileExe } from "../exe.mjs";
 import { idsOf, sizeText } from "../heavyhold.ts";
 import type { Session } from "../intercom/session.ts";
@@ -12,7 +12,7 @@ import { stateDirOf } from "./paths.ts";
 import { pruneGit, worktreeRoot } from "./worktreeprune.ts";
 
 // `cli.mjs tidy` deletes a folder a build makes again without asking the boss (docs/how-it-works.md#build-folders-an-agent-deletes-itself), so each of five points is proven first and what cannot be read counts
-// against the delete: its name is a build's; Git ignores it and tracks nothing in it; it lies in a worktree or scratch folder this session or a child of it was given; no process uses it; no link leads to it or
+// against the delete: its name is a build's, or the cache tag is in it; Git ignores it and tracks nothing in it; it lies in a worktree or scratch folder this session or a child of it was given; no process uses it; no link leads to it or
 // out of the worktree. The folder is then renamed beside itself, so nothing new reaches it by its path, and the last two points are looked at again before it is removed.
 
 /** The name a folder has between the two looks; what a call that was cut off left is known by it. */
@@ -33,6 +33,9 @@ interface Folder { path: string; /** The worktree or scratch folder of the calle
 export interface Told { done: boolean; line: string }
 class Kept extends Error {}
 const reasonOf = (error: unknown) => (error instanceof Kept ? error.message : `it could not be checked: ${(error as Error).message}`).replace(/\s+/g, " ").trim();
+
+/** The folder says itself that it is a cache. */
+const tagged = (path: string) => { try { return readFileSync(join(path, "CACHEDIR.TAG"), "latin1").startsWith(CACHE_TAG); } catch { return false; } };
 
 /** The folders the caller and its children were given: each session's own, as the first line of its file says. */
 function givenTo(file: string): string[] {
@@ -169,7 +172,7 @@ export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps)
 
 	async function judge(path: string): Promise<Folder> {
 		const dir = dirname(path), name = nameOf(path), beside = BESIDE.get(name), stat = lstatSync(path, { throwIfNoEntry: false });
-		if (!isBuildName(name) || (beside && stat && !readdirSync(dir).some((n) => beside.test(n)))) throw new Kept(`no build makes a folder of this name${beside ? " here" : ""}`);
+		if (!tagged(path) && (!isBuildName(name) || (beside && stat && !readdirSync(dir).some((n) => beside.test(n))))) throw new Kept(`no build makes a folder of this name${beside ? " here" : ""}`);
 		if (!stat) {
 			const left = lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(dir).find((n) => ASIDE.exec(n)?.[1] === name) : undefined;
 			throw new Kept(`it is not there${left ? `; a call that was cut off left it as ${join(dir, left)}` : ""}`);

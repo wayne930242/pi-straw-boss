@@ -100,6 +100,15 @@ test("a folder no build makes, or only beside its project file, stays", async (t
 	assert.equal((await w.tidy([bin, venv])).code, 0);
 });
 
+test("a folder of another name goes when it holds the cache tag that Cargo writes", async (t) => {
+	const w = world(t), target = build(join(w.mine, "notes")), tag = join(target, "CACHEDIR.TAG");
+	writeFileSync(tag, "a note of that name");
+	await w.kept(target, /no build/);
+	writeFileSync(tag, "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n");
+	assert.equal((await w.tidy([target])).code, 0);
+	assert.ok(!existsSync(target));
+});
+
 test("a tracked file in it, a folder Git does not ignore, and a repository in it keep it", async (t) => {
 	const w = world(t), target = build(join(w.mine, "target"));
 	git(w.mine, "add", "-f", "target/made.js");
@@ -207,6 +216,7 @@ test("the guard's refusal of a recursive delete names the command, for a build f
 	assert.equal(kept, refused("rm -rf /w/a/target ../b/node_modules/ /w/notes"));
 	assert.match(line!, /node '\/sb\/cli\.mjs' tidy \/w\/a\/target \.\.\/b\/node_modules\/$/);
 	assert.ok(!line!.includes("\n") && rest.length === 0);
+	assert.match((await after(refused("rm -rf run/target-web")))![1]!, /tidy run\/target-web$/);
 	assert.equal(await after(refused("rm -rf /w/notes")), undefined);
 	assert.equal(await after(refused("git clean -fdx target", "git.clean-force")), undefined);
 	assert.equal(await after(refused("rm -rf /w/target"), { isError: false }), undefined);
