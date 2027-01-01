@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -171,13 +173,17 @@ test("a folder that comes into use between the two looks is put back", async (t)
 	await w.kept(target, /childs\/target links to it/, { users: async () => void symlinkSync(target, join(w.childs, "target")) });
 });
 
-test("links are searched once, right before the folder is moved", async (t) => {
-	const w = world(t), target = build(join(w.mine, "target"));
-	let looks = 0;
-	// The search is the minute of a call, and a second one, with the folder in its box, is where a time limit cut it off. In there, a new link to its old path leads to nothing.
-	const { out } = await w.tidy([target], { users: async () => void (++looks === 2 && symlinkSync(target, join(w.childs, "target"))) });
-	assert.match(out, /^deleted /);
-	assert.equal(looks, 2);
+test("links are searched once, right before the folder is moved, and not at all for a folder in use", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target")), real = fs.readdir;
+	// The search is the minute of a call, and a second one, with the folder in its box, is where a time limit cut it off.
+	let searches = 0;
+	t.after(() => { fs.readdir = real; syncBuiltinESMExports(); });
+	fs.readdir = ((path: string, ...rest: unknown[]) => { if (path === w.childs) searches++; return (real as (...a: unknown[]) => unknown)(path, ...rest); }) as typeof real;
+	syncBuiltinESMExports();
+	await w.kept(target, /process 1 /, { users: async () => "process 1 (x) works in it" });
+	assert.equal(searches, 0);
+	assert.match((await w.tidy([target])).out, /^deleted /);
+	assert.equal(searches, 1);
 });
 
 test("a path through a symlink, and a folder another worktree links to, stay", async (t) => {
@@ -368,15 +374,17 @@ test("a worktree the session made itself is its own, proven by the call and by w
 	const w = world(t), at = (name: string) => join(w.trees, name), target = (name: string) => build(join(at(name), "target")), make = (name: string) => () => void w.add(name);
 	await w.called(`cd /w && git fetch -q; git -C ${w.main} worktree add -q -b made "${at("made")}" main 2>&1 | tail -1`, make("made"));
 	await w.called("git worktree add -q -b short \\\n  ~/.herdr/worktrees/app/short", make("short"));
-	for (const name of ["made", "short"]) assert.match((await w.tidy([target(name)])).out, /^deleted /, name);
+	await w.called(`W=${at("named")}\ncd /w && git worktree add -q --detach "$W" main; cd $W`, make("named"));
+	for (const name of ["made", "short", "named"]) assert.match((await w.tidy([target(name)])).out, /^deleted /, name);
 
-	await w.called(`T=${w.trees}; git worktree add $T/variable`, make("variable")); // the path is not plain
+	await w.called(`T=${w.trees}; git worktree add $T/variable`, make("variable")); // the whole path is nowhere in it
+	await w.called(`W=${at("twice")}; W=/w/other; git worktree add $W`, make("twice"));
 	await w.called(`git worktree add ${at("failed")}`, make("failed"), { isError: true });
 	await w.called(`echo git worktree add ${at("told")}`, make("told"));
 	w.add("before");
 	await new Promise((next) => setTimeout(next, 20));
 	await w.called(`git worktree add ${at("before")}; true`, () => {}); // it was there, and the call ended well all the same
-	for (const name of ["variable", "failed", "told", "before"]) await w.kept(target(name), /was given/);
+	for (const name of ["variable", "twice", "failed", "told", "before"]) await w.kept(target(name), /was given/);
 
 	const other = w.record("23473db6-0000-4000-8000-000000000006", join(at("made"), "packages"));
 	await w.kept(target("made"), /session 23473db6-0000-4000-8000-000000000006 was started in it/);

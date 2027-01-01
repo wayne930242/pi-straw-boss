@@ -9,3 +9,5 @@ export const isPersonsName = (name: string) => MADE.get(name) === true;
 export const likeBuildName = (name: string) => isBuildName(name) || /^target[-_.]/.test(name);
 /** `CACHEDIR.TAG` (bford.info/cachedir) as Cargo writes it into its target folder, whatever its name. Another program's tag can stand in a download of hours. */
 export const CARGO_TAG = /^Signature: 8a477f597d28d172789f06886806bc55\n.*created by cargo\b/;
+/** The folder `cli.mjs tidy` moves a build folder into before it deletes it, beside its old place. */
+export const TIDY_BOX = /^\.sb-tidy-.+-\d+$/;

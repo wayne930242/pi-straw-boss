@@ -1,26 +1,28 @@
-import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { readdir, rm } from "node:fs/promises";
+import { appendFileSync, closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdir, readlink, realpath, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { BESIDE, CARGO_TAG, isBuildName, isPersonsName } from "../buildnames.ts";
+import { createInterface } from "node:readline";
+import { BESIDE, CARGO_TAG, isBuildName, isPersonsName, TIDY_BOX as BOX } from "../buildnames.ts";
 import { execFileExe } from "../exe.mjs";
 import { idsOf, sizeText } from "../heavyhold.ts";
 import type { Session } from "../intercom/session.ts";
 import { artifacts } from "../netdata.ts";
 import { checkoutOf, physical, under } from "../procs/worktree.ts";
-import { sessionHeader } from "../revive.ts";
+import { sessionHeader, sessionsDir } from "../revive.ts";
 import { stateDirOf } from "./paths.ts";
 import { pruneGit, worktreeRoot } from "./worktreeprune.ts";
 
 // `cli.mjs tidy` deletes a folder a build makes again without asking the boss (docs/how-it-works.md#build-folders-an-agent-deletes-itself), so each of five points is proven first and what cannot be read counts
-// against the delete: its name is a build's, or Cargo's tag is in it; Git ignores it and tracks nothing in it; it lies in a worktree or scratch folder this session or a child of it was given; no process uses it; no link leads to it or
-// out of the worktree. The folder is then moved into a box beside it, so nothing new reaches it by its path, and who uses it is looked at again before it is removed.
+// against the delete: its name is a build's, or Cargo's tag is in it; Git ignores it and tracks nothing in it; it lies in a worktree or scratch folder this session or a child of it was given, or a worktree it made; no process uses it; no link leads to it or
+// out of the worktree. The folder is then moved into a box beside it, so nothing new reaches it by its path, and who uses it is looked at again before it is removed. Links are searched once, right before the move: that takes most of a minute, and a call cut off after the move leaves the box.
 
-/** The box: a folder of its own that Git ignores whole, so what a call that was cut off leaves in it is never committed. */
-const BOX = /^\.sb-tidy-.+-\d+$/, IGNORE = ".gitignore";
+/** What makes Git ignore the whole box, so what a call that was cut off leaves in it is never committed. */
+const IGNORE = ".gitignore";
 /** Where a folder lies, or lay before it came into a box. */
 const homeOf = (path: string) => (BOX.test(basename(dirname(path))) ? dirname(dirname(path)) : dirname(path));
-function intoBox(path: string): string {
-	const box = join(homeOf(path), `.sb-tidy-${basename(path)}-${process.pid}`), now = join(box, basename(path));
+function intoBox(path: string, nth: number): string {
+	const box = join(homeOf(path), `.sb-tidy-${basename(path)}-${process.pid}-${nth}`), now = join(box, basename(path));
 	mkdirSync(box);
 	try { writeFileSync(join(box, IGNORE), "*\n"); renameSync(path, now); } catch (error) { dropBox(box); throw error; }
 	return now;
@@ -28,10 +30,11 @@ function intoBox(path: string): string {
 function dropBox(box: string): void {
 	try { if (BOX.test(basename(box)) && readdirSync(box).every((n) => n === IGNORE)) { rmSync(join(box, IGNORE), { force: true }); rmdirSync(box); } } catch { /* an empty box harms nobody */ }
 }
+/** The boxes beside a folder. */
+const boxesOf = (path: string) => { try { return readdirSync(homeOf(path)).filter((n) => BOX.test(n)).map((n) => join(homeOf(path), n)); } catch { return []; } };
 /** What an earlier call left of this folder. */
 function leftOf(path: string): string | undefined {
-	const home = homeOf(path);
-	try { return readdirSync(home).filter((n) => BOX.test(n)).map((n) => join(home, n, basename(path))).find((p) => p !== path && lstatSync(p, { throwIfNoEntry: false })); } catch { return undefined; }
+	try { return boxesOf(path).map((box) => join(box, basename(path))).find((p) => p !== path && lstatSync(p, { throwIfNoEntry: false })); } catch { return undefined; }
 }
 
 export interface TidyDeps {
@@ -64,15 +67,54 @@ function givenTo(file: string): string[] {
 	return [file, ...children].flatMap((f) => sessionHeader(f)?.cwd ?? []);
 }
 
+/** Whether the command makes a worktree at `root`. The whole path must stand in it: after `git worktree add`, or as the one value of a variable that stands there alone (`W=/x; git worktree add $W`). */
+function adds(command: unknown, root: string, home: string): boolean {
+	if (typeof command !== "string") return false;
+	const parts = command.replaceAll("\\\n", " ").split(/[;&|\n]+/), values = new Map<string, string>();
+	const plain = (word: string) => word.replace(/^(["'])(.*)\1$/, "$2").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
+	for (const part of parts) for (const [, name, value] of part.matchAll(/(?:^|\s)([A-Za-z_]\w*)=(\S+)/g)) values.set(name!, values.has(name!) ? "" : plain(value!));
+	return parts.some((part) => /^\s*git\s+(?:-C\s+\S+\s+)?worktree\s+add\s+(.+)$/.exec(part)?.[1]!.split(/\s+/).map(plain)
+		.map((w) => values.get(/^\$\{?(\w+)\}?$/.exec(w)?.[1] ?? "") ?? w).some((w) => w.startsWith("/") && physical(w) === root));
+}
+/** Whether the session of `file` made the worktree: its `.git` was born while a call ran that names it after `git worktree add` and ended well. A `-q` says nothing, and after a `;` a failed `add` ends well too. */
+async function made(file: string, root: string, home: string): Promise<boolean> {
+	const calls = new Map<string, number>(), born = lstatSync(join(root, ".git")).birthtimeMs;
+	for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
+		if (!line.includes("worktree add") && ![...calls.keys()].some((id) => line.includes(id))) continue;
+		let row: { timestamp?: string; message?: { role?: string; toolCallId?: string; isError?: boolean; content?: unknown } };
+		try { row = JSON.parse(line); } catch { continue; }
+		const m = row.message, at = Date.parse(row.timestamp ?? "");
+		if (m?.role === "assistant" && Array.isArray(m.content)) for (const c of m.content as { type?: string; id?: string; name?: string; arguments?: { command?: unknown } }[]) { if (c.type === "toolCall" && c.name === "bash" && c.id && adds(c.arguments?.command, root, home)) calls.set(c.id, at); }
+		if (m?.role === "toolResult" && m.isError === false && calls.get(m.toolCallId ?? "")! <= born && born <= at) return true;
+	}
+	return false;
+}
+/** The session that was started in `root`; throws when one does not say where it was. */
+function startedIn(root: string, sessions: string): string | undefined {
+	const known = new Map<string, boolean>();
+	for (const folder of readdirSync(sessions, { withFileTypes: true })) if (folder.isDirectory()) for (const name of readdirSync(join(sessions, folder.name))) if (name.endsWith(".jsonl")) {
+		const head = sessionHeader(join(sessions, folder.name, name));
+		if (!head?.cwd) throw new Kept(`where the session of ${join(sessions, folder.name, name)} worked cannot be read`);
+		if (!known.has(head.cwd)) known.set(head.cwd, under(physical(head.cwd), root));
+		if (known.get(head.cwd)) return head.id;
+	}
+	return undefined;
+}
+
 /** The caller's folder that holds `dir`: a linked worktree, or a folder below the agent folder's `scratch`, where a repository of its own is the caller's too. */
-function ownRoot(dir: string, scratch: string, env: NodeJS.ProcessEnv): string {
+async function ownRoot(dir: string, scratch: string, env: NodeJS.ProcessEnv): Promise<string> {
 	if (!env.PI_SESSION_FILE) throw new Kept("this shell belongs to no pi session, so nothing is its own");
 	// A given folder that is gone says nothing of the one it lay in.
 	const given = givenTo(env.PI_SESSION_FILE).filter((g) => existsSync(g)), tree = checkoutOf(dir);
 	const own = given.map(physical).find((g) => g !== scratch && under(g, scratch) && under(dir, g));
 	if (own) return own;
 	if (tree.kind === "linked" && given.some((g) => { const c = checkoutOf(g); return c.kind === "linked" && c.root === tree.root; })) return tree.root;
-	throw new Kept(tree.kind === "main" ? `it lies in the main checkout ${tree.root}, which is no session's own` : "it lies in no worktree or scratch folder that this session or a child of it was given");
+	if (tree.kind === "linked" && await made(env.PI_SESSION_FILE, tree.root, env.HOME || homedir())) {
+		const other = startedIn(tree.root, sessionsDir(env));
+		if (other) throw new Kept(`this session made ${tree.root}, but session ${other} was started in it`);
+		return tree.root;
+	}
+	throw new Kept(tree.kind === "main" ? `it lies in the main checkout ${tree.root}, which is no session's own` : "it lies in no worktree or scratch folder that this session or a child of it was given, nor in a worktree that a command of this session made by its whole path");
 }
 
 /** Git ignores the folder and tracks nothing in it. Where its rules do not speak of the folder itself, outside a repository or in a folder that is ignored whole, a name a person uses too is no proof. */
@@ -87,10 +129,14 @@ async function ignored(dir: string, name: string): Promise<void> {
 		return;
 	}
 	// The whole list, compared here: after a rename that changed only the case, Git lists a path as it was, and its own `icase` knows ASCII only.
-	const at = fold(prefix + name), tracked = (await pruneGit(dir, ["ls-files", "-z", "--full-name", "--", ":/"])).split("\0").find((p) => { const f = fold(p); return f === at || f.startsWith(`${at}/`); });
+	const list = await pruneGit(dir, ["ls-files", "-z", "--full-name", "--", ":/"]), at = fold(prefix + name), tracked = list.split("\0").find((p) => { const f = fold(p); return f === at || f.startsWith(`${at}/`); });
 	if (tracked) throw new Kept(`Git tracks files in it, as ${tracked}`);
+	if (!list && await pruneGit(dir, ["rev-list", "-n", "1", "--all"])) throw new Kept("Git's index is empty or gone, so what it tracks is not known");
 	const rules = await pruneGit(dir, ["check-ignore", "--", `./${name}/`, ...(prefix ? ["./"] : [])]).catch(() => { throw new Kept("Git does not ignore it"); });
 	if (!proven && rules.trimEnd().includes("\n")) throw new Kept(`Git ignores all of ${dir}, so nothing proves that a folder named ${name} is a build's`);
+	// A whitelist (`*`, then `!src/`) ignores what nobody spoke of. `-v` names a rule that takes a folder out too, so it does not answer whether Git ignores it.
+	const rule = proven ? "" : (await pruneGit(dir, ["check-ignore", "-v", "--", `./${name}/`])).split("\t")[0]!.replace(/^.*:\d+:/, "");
+	if (/^[*/]+$/.test(rule)) throw new Kept(`Git ignores it only by the rule ${rule}, so nothing proves that a folder named ${name} is a build's`);
 }
 
 /** The size on disk, once nothing in the folder is more than a build's: no repository, no other disk, no link out of `root` (a hand-made `npm link`; a virtual environment always links to its Python). */
@@ -115,9 +161,17 @@ export function measure(path: string, root: string): number {
 
 /** How many folders below a checkout are looked through for links; one more below a place, where a worktree's name may hold a slash. */
 const DEEP = 3;
-/** The first link outside a folder's own root that leads to it, into it, or to a folder of that root it lies in. */
-async function linksTo(folders: readonly Folder[], places: readonly string[]): Promise<Map<string, string>> {
+/** The first link outside a folder's own root that leads to it, into it, or to a folder of that root it lies in. `boxes` gets each box below such a root. */
+async function linksTo(folders: readonly Folder[], places: readonly string[], boxes: Set<string>): Promise<Map<string, string>> {
 	const found = new Map<string, string>(), seen = new Map<string, number>(), rest = places.map((p) => ({ dir: physical(p), deep: DEEP + 1 }));
+	const near = (to: string) => folders.some((f) => under(fold(to), fold(f.path)) || under(fold(f.path), fold(to)));
+	const follow = async (at: string) => {
+		const text = await readlink(at).catch(() => undefined), to = text === undefined ? undefined : resolve(dirname(at), text);
+		// What lies in a folder that is looked through is no link, or is followed itself.
+		if (to === undefined || (seen.has(dirname(to)) && !near(to))) return;
+		const end = await realpath(to).catch(() => physical(to));
+		for (const f of folders) if (!under(at, f.root) && (under(end, f.path) || (under(f.path, end) && under(end, f.root)))) found.set(f.path, at);
+	};
 	const look = async (dir: string, deep: number) => {
 		if ((seen.get(dir) ?? -1) >= deep) return;
 		seen.set(dir, deep);
@@ -126,17 +180,22 @@ async function linksTo(folders: readonly Folder[], places: readonly string[]): P
 		const packages = basename(dir) === "node_modules" || basename(dir).startsWith("@");
 		for (const e of entries) {
 			const at = join(dir, e.name);
-			if (e.isSymbolicLink()) {
-				let to: string;
-				try { to = physical(resolve(dir, readlinkSync(at))); } catch { continue; }
-				for (const f of folders) if (!under(at, f.root) && (under(to, f.path) || (under(f.path, to) && under(to, f.root)))) found.set(f.path, at);
-			} else if (!e.isDirectory() || e.name === ".git") continue;
-			else if (e.name === "node_modules" || (packages && e.name.startsWith("@"))) rest.push({ dir: at, deep: 0 });
+			if (!e.isDirectory() || e.name === ".git") continue;
+			if (BOX.test(e.name) && folders.some((f) => under(at, f.root))) boxes.add(at);
+			if (e.name === "node_modules" || (packages && e.name.startsWith("@"))) rest.push({ dir: at, deep: 0 });
 			else if (deep > 0 && !packages && !isBuildName(e.name)) rest.push({ dir: at, deep: deep - 1 });
 		}
+		await Promise.all(entries.filter((e) => e.isSymbolicLink()).map((e) => follow(join(dir, e.name))));
 	};
-	// Some hundred worktrees hold 100,000 folders: read side by side, which takes a third of the time.
-	while (rest.length) await Promise.all(rest.splice(0, 256).map((r) => look(r.dir, r.deep)));
+	// Some hundred worktrees and /tmp hold 300,000 folders. 64 are under way at any time, and every place has its turn, so that worktrees on a slow disk do not hold up the others.
+	await new Promise<void>((done, failed) => {
+		let going = 0, at = 0;
+		const next = () => {
+			if (at === rest.length && !going) done();
+			while (at < rest.length && going < 64) { const r = rest[at++]!; going++; look(r.dir, r.deep).then(() => { going--; next(); }, (error) => { going = Infinity; failed(error); }); }
+		};
+		next();
+	});
 	return found;
 }
 
@@ -198,13 +257,13 @@ export async function usersOf(folders: string[], platform: NodeJS.Platform = pro
 }
 
 /** Where links are looked for, whatever the folder. */
-export const linkPlaces = (env: NodeJS.ProcessEnv) => [worktreeRoot(env), physical(join(dirname(stateDirOf(env)), "scratch")), "/tmp"];
+export const linkPlaces = (env: NodeJS.ProcessEnv) => [worktreeRoot(env), physical(join(dirname(stateDirOf(env)), "scratch")), join(env.HOME || homedir(), ".local", "share"), "/tmp"];
 
 /** Deletes each of `paths` that passes all five points; `look`: says only what would happen. */
 export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps): Promise<Told[]> {
 	const scratch = physical(join(dirname(stateDirOf(d.env)), "scratch")), users = d.users ?? ((folders) => usersOf(folders));
 	const told = new Map<string, Told>(), keep = (path: string, error: unknown) => void told.set(path, { done: false, line: `kept ${path || '""'}: ${reasonOf(error)}` });
-	const places = new Set(d.places ?? linkPlaces(d.env)), folders: Folder[] = [];
+	const places = new Set(d.places ?? linkPlaces(d.env)), boxes = new Set<string>();
 	const ids = idsOf(d.env), others = async () => (await d.sessions()).filter((s) => !ids.includes(s.id) && s.pid !== process.pid);
 	let live: Promise<Session[]> | undefined, late: Promise<Session[]> | undefined;
 	function alone(root: string, sessions: readonly Session[]): void {
@@ -213,12 +272,13 @@ export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps)
 	}
 
 	async function judge(path: string): Promise<Folder> {
-		const dir = dirname(path), name = basename(path), beside = BESIDE.get(name), stat = lstatSync(path, { throwIfNoEntry: false });
-		if (!tagged(path) && (!isBuildName(name) || (beside && stat && !readdirSync(homeOf(path)).some((n) => beside.test(n))))) throw new Kept(`no build makes a folder of this name${beside ? " here" : ""}`);
-		if (!stat) throw new Kept("it is not there");
-		if (!stat.isDirectory()) throw new Kept(stat.isSymbolicLink() ? "it is a link" : "it is no folder");
+		const dir = dirname(path), name = basename(path), boxed = BOX.test(basename(dir)), beside = BESIDE.get(name), stat = lstatSync(path, { throwIfNoEntry: false });
+		if (!boxed && !tagged(path) && (!isBuildName(name) || (beside && stat && !readdirSync(dir).some((n) => beside.test(n))))) throw new Kept(`no build makes a folder of this name${beside ? " here" : ""}`);
+		if (stat && !stat.isDirectory()) throw new Kept(stat.isSymbolicLink() ? "it is a link" : "it is no folder");
 		if (physical(path) !== path) throw new Kept(`the path goes through a link or has another spelling; the folder is ${physical(path)}`);
-		const root = ownRoot(dir, scratch, d.env);
+		const root = await ownRoot(dir, scratch, d.env);
+		for (const box of boxesOf(path)) boxes.add(box);
+		if (!stat) throw new Kept("it is not there");
 		await ignored(dir, name);
 		const sessions = await (live ??= others());
 		alone(root, sessions);
@@ -231,30 +291,35 @@ export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps)
 	const asked = new Map(paths.map((p) => [p.trim() && resolve(d.cwd, p), p]));
 	// A folder that lies in another one of the call goes or stays with it.
 	const outer = (path: string) => [...asked.keys()].filter((p) => p && path && p !== path && under(path, p)).sort((a, b) => a.length - b.length)[0];
+	const free: Folder[] = [], aside: (Folder & { now: string })[] = [];
 	for (const [path, word] of asked) if (!outer(path)) try {
 		if (word.split(/[\\/]/).includes("..")) throw new Kept('the path has ".." in it: name the folder itself');
-		folders.push(await judge(path));
+		const folder = await judge(path), user = await users([path]);
+		if (user) throw new Kept(user);
+		free.push(folder);
 	} catch (error) { keep(path, error); }
 
-	const aside: (Folder & { now: string })[] = [];
-	let links: Map<string, string> | undefined, again: Map<string, string> | undefined;
-	for (const f of folders) try {
-		const link = (links ??= await linksTo(folders, [...places])).get(f.path), user = link ? undefined : await users([f.path]);
-		if (link || user) throw new Kept(link ? `${link} links to it` : user!);
-		if (look) { told.set(f.path, { done: true, line: `would delete ${f.path} (${sizeText(f.bytes)})` }); continue; }
-		aside.push({ ...f, now: intoBox(f.path) });
+	let links: Promise<Map<string, string>> | undefined;
+	for (const f of free) try {
+		const link = (await (links ??= linksTo(free, [...places], boxes))).get(f.path);
+		if (link) throw new Kept(`${link} links to it`);
+		if (look) told.set(f.path, { done: true, line: `would delete ${f.path} (${sizeText(f.bytes)})` });
+		else aside.push({ ...f, now: intoBox(f.path, aside.length) });
 	} catch (error) { keep(f.path, error); }
 
 	for (const f of aside) {
 		try {
-			const link = (again ??= await linksTo(aside, [...places])).get(f.path), user = link ? undefined : await users([f.now, f.path]);
-			if (link || user) throw new Kept(link ? `${link} links to it` : user!);
+			const user = await users([f.now, f.path]);
+			if (user) throw new Kept(user);
 			alone(f.root, await (late ??= others()));
 			if (lstatSync(f.now).ino !== f.inode) throw new Kept("another folder took its place");
 			mkdirSync(d.stateDir, { recursive: true });
 			appendFileSync(join(d.stateDir, "tidy.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), session: idsOf(d.env)[0], path: f.path, bytes: f.bytes })}\n`, { mode: 0o600 });
 		} catch (error) {
-			try { renameSync(f.now, f.path); dropBox(dirname(f.now)); keep(f.path, error); } catch { keep(f.path, new Kept(`${reasonOf(error)}; a new folder has its name, so it stays as ${f.now}`)); }
+			try { renameSync(f.now, f.path); dropBox(dirname(f.now)); keep(f.path, error); } catch (back) {
+				const why = /^(ENOTEMPTY|EEXIST|ENOTDIR)$/.test((back as NodeJS.ErrnoException).code ?? "") ? "a new folder has its name" : `it could not go back (${(back as Error).message})`;
+				keep(f.path, new Kept(`${reasonOf(error)}; ${why}, so it stays as ${f.now}`));
+			}
 			continue;
 		}
 		try {
@@ -263,6 +328,7 @@ export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps)
 			told.set(f.path, { done: true, line: `deleted ${f.path} (${sizeText(f.bytes)})` });
 		} catch (error) { keep(f.path, new Kept(`it was deleted in part, and the rest is ${f.now}: ${(error as Error).message}`)); }
 	}
+	if (!look) for (const box of boxes) dropBox(box); // what a call left that was cut off at its very end
 	return [...asked.keys()].map((path) => {
 		const over = outer(path), { done, line } = told.get(over ?? path)!, left = path && leftOf(path);
 		const own = over === undefined ? line : done ? `${look ? "would delete" : "deleted"} ${path} with ${over}` : `kept ${path}: it lies in ${line.slice("kept ".length)}`;

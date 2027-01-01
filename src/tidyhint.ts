@@ -14,7 +14,7 @@ const named = (path: string) => (/^\/[^$`*?[\]{}\\]*$/.test(path) ? quote(path) 
 export function tidyHint(text: string, cli: () => string): string | undefined {
 	if (!/^BLOCKED by CC Safety Net\n/.test(text) || !/^Rule: rm\.recursive-force-/m.test(text)) return undefined;
 	const [program, ...words] = (/^Segment: (.+)$/m.exec(text) ?? /^Command: (.+)$/m.exec(text))?.[1]?.split(/\s+/) ?? [], paths = words.filter((w) => !w.startsWith("-") && likeBuildName(basename(w)));
-	return program === "rm" && paths.length ? `sb: a build folder of your own needs nobody's yes; this checks it first, and --look only tells: ${cli()} tidy ${paths.map(named).join(" ")}` : undefined;
+	return program === "rm" && paths.length ? `sb: a build folder of your own needs nobody's yes; this checks it first, which takes a minute or more, so give the call no short time limit; --look only tells: ${cli()} tidy ${paths.map(named).join(" ")}` : undefined;
 }
 
 export function registerTidyHint(pi: Pick<ExtensionAPI, "on">, cli: () => string): void {
