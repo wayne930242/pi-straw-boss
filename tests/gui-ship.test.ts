@@ -12,6 +12,7 @@ import { popped } from "../gui/backstack.ts";
 import { demoShip, newerPlan, type Reply, shipBases, shipServer, SHIP_STATES, type ShipState } from "../gui/demo-ship.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { overwriteGetLocale } from "../gui/paraglide/runtime.js";
+import { shutSheets } from "../gui/psheet.ts";
 import { baseEl, mountPage } from "../gui/render.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { forget, mountShip, shipDialog } from "../gui/ship.ts";
@@ -798,6 +799,8 @@ test("可以上線: a refusal and a success stay told apart once the card is gon
 	await yes.snap();
 	assert.ok(yes.text(".sh-piece").includes(m.sh_gone_piece()));
 	assert.deepEqual(notes(yes, ".sh-piece"), [said]);
+	assert.equal(yes.all(".sh-piece h2").length, 0, "what he reads first is the answer, not that the card is gone");
+	assert.ok(yes.text(".sh-piece").startsWith(said));
 	await yes.press(m.sh_side());
 	assert.deepEqual(notes(yes), [], "it goes with the piece it stood in");
 });
@@ -917,6 +920,8 @@ test("a plan that took the place of the open one says so, also when nothing in i
 	await w.press(m.sh_plan_yes());
 	assert.deepEqual(notes(w), [m.sh_moved()]);
 	assert.equal(w.part(".sh-note").closest(".sh-yes"), null, "not under the button at the end");
+	assert.ok(w.part(".sh-note").closest(".sh-card") && w.text(".sh-piece").includes(m.sh_plan_new()), "in the one card that says it is new");
+	assert.equal(w.text(".sh-piece").includes(m.sh_plan_new_check()), false, "to read it first is said once");
 });
 test("a note goes when what it speaks of has changed, never by time alone", async (t) => {
 	const w = await world(t, { state: "stopped" });
@@ -1080,7 +1085,9 @@ test("a version's tag and a number over a thousand make room for themselves", as
 		if (longest > 3) assert.equal(Number(group.style["--sh-w"]), longest);
 	}
 	assert.ok(w.all(".sh-num").some((x) => x.textContent === "web@1.4.0") && w.all(".sh-num").some((x) => x.textContent === "#1002"));
-	assert.match(css("ship.css"), /var\(--sh-w/);
+	// A custom property is worked out where it is declared: on the page it would never see the width a group sets.
+	const reads = rulesOf(css("ship.css")).filter((r) => r.body.includes("var(--sh-w"));
+	assert.ok(reads.length && reads.every((r) => r.parts.every((p) => /\.sh-row$/.test(p))), reads.map((r) => r.selector).join());
 });
 test("in Chinese a name has a space beside it only against Latin letters and digits", async (t) => {
 	overwriteGetLocale(() => "zh-TW");
@@ -1102,6 +1109,11 @@ test("on a phone the bar's 清單 is lit while it is open, not 更多", async (t
 	assert.match(lit, /body:has\(\.ade-sheet:not\(/);
 	assert.equal(w.part(".sh-page").classList.contains("ade-sheet"), false, "what lights 更多 is not on it");
 	assert.ok(rulesOf(css("ship.css")).some((r) => r.parts.some((p) => /body:has\(\.sh-page\) \.ade-bar > \[data-act="list"\]/.test(p)) && /background: var\(--ade-open\)/.test(r.body)));
+});
+test("on a phone the bar's 清單 leads from it to the list, where he came from", async (t) => {
+	const w = await world(t, { width: "phone" });
+	assert.equal(shutSheets().has("list"), false, "the button of what was open only shuts it: this is no list");
+	assert.equal(w.all(".sh-page").length, 0);
 });
 
 // ---------- the trains beside it ----------
