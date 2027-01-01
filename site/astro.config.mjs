@@ -67,6 +67,7 @@ export default defineConfig({
 						"guide/auto-mode",
 						"guide/work-pool",
 						"guide/past",
+						"guide/ship",
 						"guide/merge-train",
 						"guide/straw-link",
 						"guide/skylink",
