@@ -30,10 +30,14 @@ export async function repoOf(stateDir: string, folder: string): Promise<Repo | u
 	if (at.kind === "none") return undefined;
 	const root = repositoryOf(at, realDisk), url = await remoteOf(at.root), address = url ? addressOf(url, root) : commonDir(at, realDisk) ?? root;
 	const hex = createHash("sha256").update(address).digest("hex").slice(0, 8), known = list(shipDir(stateDir)).find((n) => n.endsWith(`-${hex}`));
+	const { app, trains } = appAt(root), name = known?.slice(0, -9) ?? (String(app ?? basename(root)).replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(0, 60) || "repo");
+	return { id: `${name}-${hex}`, name, root, remote: url !== undefined, address, trains };
+}
+/** What the apps.json that speaks for a main checkout says of it: which of the project's apps it is, and whether the project has apps that go by the merge train. */
+export function appAt(root: string): { app?: string; trains: boolean } {
 	const speaker = projectAppsDir(root) ?? enclosingAppsDir(root), apps = speaker === undefined ? undefined : readApps(speaker);
-	const app = apps?.ok ? apps.apps.find((a) => typeof a.name === "string" && typeof a.dir === "string" && physical(resolve(speaker!, a.dir)) === root) : undefined;
-	const name = known?.slice(0, -9) ?? (String(app?.name ?? basename(root)).replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(0, 60) || "repo");
-	return { id: `${name}-${hex}`, name, root, remote: url !== undefined, address, trains: apps !== undefined && (!apps.ok || apps.apps.some((a) => typeof a.integration === "object" && a.integration !== null)) };
+	const app = apps?.ok ? apps.apps.find((a) => typeof a.name === "string" && typeof a.dir === "string" && physical(resolve(speaker!, a.dir)) === physical(root)) : undefined;
+	return { ...(app ? { app: String(app.name) } : {}), trains: apps !== undefined && (!apps.ok || apps.apps.some((a) => typeof a.integration === "object" && a.integration !== null)) };
 }
 const list = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
 /** The registries there are. */

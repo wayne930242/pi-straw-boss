@@ -11,11 +11,14 @@ const DAY = 24 * 3600_000, VERSIONS = 10, TITLE = 200;
 export type NameOf = (session: string) => { name: string; live: boolean } | undefined;
 export interface ViewDeps { id: string; name: string; project?: string | undefined; now: number; nameOf: NameOf }
 
+/** When sb tries again by itself: every quarter of an hour from the stop's own time, so that the view stands still in between. */
+const nextTry = (until: number, now: number): number => (until > now ? until : until + (Math.floor((now - until) / AGAIN_MS) + 1) * AGAIN_MS);
+
 export function viewOf(s: State, d: ViewDeps): ShipView {
 	const agent = (session: string, is: ShipAgent["is"], known?: string): ShipAgent => { const at = d.nameOf(session); return { session, name: line(at?.name ?? known ?? session.slice(0, 8), 80), ...(is ? { is } : {}), ...(at?.live ? {} : { closed: true as const }) }; };
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
-		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? Math.max(h.until, d.now + AGAIN_MS) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
+		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
 	};
 	const entry = (e: Entry): ShipEntryView => ({
 		id: e.id, place: e.place, title: line(e.title, TITLE), state: joining(s, e.id) ? "joining" : e.state, since: e.since, owner: agent(e.owner.session, "owner"),

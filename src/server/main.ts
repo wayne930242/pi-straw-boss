@@ -55,8 +55,7 @@ import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
 import { answerForPeer, ownerAnswer, type OwnerOps, ownerReply } from "./ownerops.ts";
 import { reviewOpenRules, ruleReply } from "./ruleops.ts";
-import { shipReply, startShip } from "./shiphost.ts";
-import type { Ship } from "../ship/ops.ts";
+import { type ShipHost, shipReply, startShip } from "./shiphost.ts";
 import { localeOf } from "../locale.ts";
 import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
@@ -346,7 +345,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		...(prior?.gui ? { gui: prior.gui } : {}), ...(prior?.lastError ? { lastError: prior.lastError } : {}), ...(prior?.lastRestart ? { lastRestart: prior.lastRestart } : {}),
 		...(aclStarted ? { started: aclStarted } : {}), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
 	};
-	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined, ship: Ship | undefined;
+	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined, ship: ShipHost | undefined;
 	const at = () => new Date(now()).toISOString();
 	/** The server's own broker connection is up (S4); assigned with the connect loop below. */
 	let online: () => Promise<void> = async () => {};
@@ -720,7 +719,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		...(machines ? { machines: machines.remote } : {}),
 		listen: o.gui !== false, onAllow: (note) => allows.note(note),
 		slot, kit, log, pid, version, started: () => own.started, birthOf, runs: (record) => runsAs({ alive, startOf, birthOf }, record), startedLater: gui.startedLater ?? (o.startOf ? async (other) => o.startOf!(other) : (other) => startedLater(other, { hold: false })), startWaitMs: gui.startWaitMs, waiting: gui.waiting,
-		sessions: async () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),
+		sessions: async () => { if (!client?.isConnected()) throw new Error("pi-intercom is not connected"); const there = await client.listSessions(); ship?.seen(there); return there; },
 		// The board panel's tell (boardpanel.ts): one intercom message from the server; its Clear, the one user, went in todo pool B3, and the header kind stays for an older reader.
 		tell: tellVia(() => client, serverId(slot)),
 		// The primary server holds the link itself (B3), so the GUI asks the holder in this process as the server, which the holder takes GUI requests from; before it runs, the channel reaches the holder's session. A secondary server holds none and its GUI says so (`no_link`, as its `link` request does): the channel would ask the primary's holder as a session that is not the GUI's host.
@@ -729,7 +728,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		restart: gui.restart ?? ((reason) => spawnRestart(cliBeside(), reason, "the GUI", serverEnv(env), slot.dir, undefined, true)),
 		failed: (code, text) => recordError(code, text), tailscale: gui.tailscale, bundle: gui.bundle, bindWaitMs: gui.bindWaitMs, ...(gui.lan ? { lan: gui.lan } : {}), ...(gui.trainyard ? { trainyard: gui.trainyard } : {}),
 		// The page's tower units: the service's state and queue in the net, the composer as a boss event, and the notices' buttons (towers is built below, after the GUI host, and may be absent).
-		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, ...(slot.primary ? { need: () => round?.need } : {}), watches: () => dog?.watches,
+		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, ...(slot.primary ? { need: () => round?.need, ship: () => ship?.page } : {}), watches: () => dog?.watches,
 		waking: () => new Set([...asks.waking(), ...(waitsHub?.router.waking() ?? []), ...(waitsHub?.jobs.waking() ?? [])]), ...(slot.primary ? { lines: () => lines } : {}),
 		...(slot.primary ? { operateHost: makeOperateHost } : {}),
 	});
@@ -793,7 +792,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		kidsPort: { pages: () => guiHost?.pages() ?? 0, ...o.towers?.kidsPort },
 		runs: { ...o.towers?.runs, signal: (sig) => { const r = runNotice(sig), sent = reporter?.notify(r.key, r.notice, r.scope); o.towers?.runs?.signal?.(sig); return sent; } },
 	});
-	if ((ship = startShip({ slot, env, now, run: cfg.run, log: (event, facts) => log.line(event, facts), client: () => client, towers: () => towers }))) {
+	if ((ship = startShip({ slot, env, now, run: cfg.run, log: (event, facts) => log.line(event, facts), client: () => client, towers: () => towers, unattended }))) {
 		stops.push(ship.close);
 		timers.push(setInterval(() => void meter.run("ship", () => ship!.look()), 60_000));
 		void ship.look(); // what the server before left in the middle

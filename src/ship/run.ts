@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { writeJson } from "../capacity.ts";
@@ -108,7 +108,9 @@ async function inLine(io: Pick<ExecIo, "stateDir" | "env">, pid: number): Promis
 	} catch { return false; }
 }
 
-const TAIL = 256 << 10, LINE = 300, FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|✖|✗|✘|×/i;
+/** How much of a log the page gets. */
+export const LOG_LINES = 200, LOG_BYTES = 64 << 10;
+const TAIL = 256 << 10, LINE = 300, /** What would act on a screen or turn a line around: control characters, line separators, and the marks that change the direction of text. */ CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|✖|✗|✘|×/i;
 /** The end of a run's log, as lines of plain text. */
 export function logLines(dir: string, run: string, max = 200): string[] {
 	const file = join(runDir(dir, run), "out.log");
@@ -117,8 +119,17 @@ export function logLines(dir: string, run: string, max = 200): string[] {
 		const size = statSync(file).size, buf = Buffer.alloc(Math.min(size, TAIL));
 		fd = openSync(file, "r");
 		readSync(fd, buf, 0, buf.length, size - buf.length);
-		return stripVTControlCharacters(buf.toString("utf8")).split(/\r?\n|\r/).map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trimEnd()).filter(Boolean).map((l) => l.slice(0, LINE)).slice(-max);
+		const text = buf.toString("utf8"), from = size > buf.length ? text.indexOf("\n") + 1 : 0; // the first line of a tail is a piece of one
+		return stripVTControlCharacters(text.slice(from)).split(/\r?\n|\r/).map((l) => l.replace(CONTROLS, "").trimEnd()).filter(Boolean).map((l) => l.slice(0, LINE)).slice(-max);
 	} catch { return []; } finally { if (fd !== undefined) closeSync(fd); }
+}
+/** The end of a run's log for the page, within its lines and its bytes; undefined when there is no log. */
+export function logTail(dir: string, run: string): string[] | undefined {
+	if (!existsSync(join(runDir(dir, run), "out.log"))) return undefined;
+	const lines = logLines(dir, run, LOG_LINES);
+	let bytes = 0;
+	const from = lines.findLastIndex((l) => (bytes += Buffer.byteLength(l) + 1) > LOG_BYTES);
+	return lines.slice(from + 1);
 }
 /** The line of a log that says what failed, else its last one. A command that passed or said "not now" is known by its last. */
 export function wordOf(dir: string, run: string, failed: boolean): string | undefined {

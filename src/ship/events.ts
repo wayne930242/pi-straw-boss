@@ -17,6 +17,9 @@ export type Result = "ok" | "red" | "notnow" | "stopped" | "lost";
 export type Level = "P0" | "P1" | "P2" | "P3";
 export interface Finding { entry?: string; level: Level; text: string }
 
+/** His press on the page that wrote the event (press.ts): its id, and the door he came by, this computer's page or a paired device. Missing for what he typed and for sb's own. */
+export interface Pressed { press?: string; door?: "gui" | "phone" }
+
 export interface Bodies {
 	/** The first call: it told what will happen, and registered nothing. `root`: the main checkout sb works from. */
 	asked: { root: string; name: string; base: string; gate: string[]; targets: string[] };
@@ -37,8 +40,8 @@ export interface Bodies {
 	back: { entry: string; why: Why; run?: string };
 	/** `unchecked`: the base's tree is not the one that passed. */
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
-	hold: { on: string; why: Why; until?: number; run?: string };
-	go: { on: string };
+	hold: { on: string; why: Why; until?: number; run?: string } & Pressed;
+	go: { on: string } & Pressed;
 	/** Somebody was told of the event `of`: until then sb sends it again. */
 	told: { of: number; session: string; name: string; as: "owner" | "lead" | "tower" };
 }

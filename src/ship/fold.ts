@@ -1,5 +1,5 @@
 import type { Why } from "../contracts/ship.ts";
-import type { Bodies, Finding, Result, Settings, ShipEvent, Unknown } from "./events.ts";
+import type { Bodies, Finding, Pressed, Result, Settings, ShipEvent, Unknown } from "./events.ts";
 
 // The state of a ship registry, folded from its events (docs/specs/2027-01-01-ship-registry.md, "States"). Pure: no clock, no disk, no git. Plain objects all through, so `base.json` is the state as it is.
 
@@ -23,7 +23,7 @@ export interface Entry extends Omit<Bodies["ready"], "entry"> {
 export interface Round extends Omit<Bodies["round"], "join"> { at: number }
 export interface Join extends Omit<Bodies["join"], "join"> { id: string; at: number; rounds: Round[] }
 export interface Run extends Of<"run"> { n: number; at: number; end?: Omit<Bodies["end"], "run"> & { n: number; at: number } }
-export interface Hold extends Of<"hold"> { n: number; since: number; by: string; /** What stopped the lane beneath his pause: it stands when he lifts that. */ under?: Hold }
+export interface Hold extends Omit<Of<"hold">, keyof Pressed> { n: number; since: number; by: string; /** What stopped the lane beneath his pause: it stands when he lifts that. */ under?: Hold }
 export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
@@ -42,6 +42,8 @@ export interface State {
 	verdicts: Verdict[]; holds: Record<string, Hold>;
 	versions: Version[]; /** How many there were, those included that are no longer kept. */ merged: number;
 	owed: Owed[]; told: Record<string, { session: string; name: string; as: Bodies["told"]["as"]; at: number }>;
+	/** His presses that wrote an event, with the time: one that comes again after a crash, its answer never kept, is done already. */
+	pressed?: Record<string, number>;
 	/** An event this version does not know: nothing moves. */
 	unknown?: { what: string; at: number };
 }
@@ -72,6 +74,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), ...(state.unknown ? {} : { unknown: { what: e.unknown, at: e.at ?? 0 }, owed: [...state.owed, { n: e.n ?? -1, at: e.at ?? 0, is: "unknown" as const }] }) };
 	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
 	const s: State = { ...state, n: e.n };
+	if ((e.ev === "hold" || e.ev === "go") && e.press) s.pressed = { ...s.pressed, [e.press]: e.at };
 	const put = (id: string, over: Partial<Entry>) => { const was = s.entries[id]; if (was) s.entries = { ...s.entries, [id]: { ...was, ...over } }; };
 	const owe = (o: Omit<Owed, "n" | "at">) => { s.owed = [...s.owed, { n: e.n, at: e.at, ...o }]; };
 	/** An entry gets off and waits again, unless a newer head of its branch waits already: that one takes its place. */
@@ -149,7 +152,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			return s;
 		}
 		case "hold": {
-			const { v: _v, at: _at, ev: _ev, ...hold } = e, was = s.holds[e.on], stop = { ...hold, since: e.at }, his = was?.by === "boss" ? was : undefined, under = e.by === "boss" ? his?.under : stop;
+			const { v: _v, at: _at, ev: _ev, press: _press, door: _door, ...hold } = e, was = s.holds[e.on], stop = { ...hold, since: e.at }, his = was?.by === "boss" ? was : undefined, under = e.by === "boss" ? his?.under : stop;
 			s.holds = { ...s.holds, [e.on]: his && under ? { ...(e.by === "boss" ? stop : his), under } : stop };
 			if (e.by !== "boss") owe({ is: "hold", on: e.on });
 			return s;
@@ -167,11 +170,12 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key));
 export const foldAll = (events: Iterable<ShipEvent | Unknown>, from: State = EMPTY): State => { let s = from; for (const e of events) s = fold(s, e); return s; };
 
-const DAY = 24 * 3600_000, ENDED_DAYS = 30, RUN_DAYS = 14, VERSIONS = 200;
+const DAY = 24 * 3600_000, PRESS_DAYS = 1, ENDED_DAYS = 30, RUN_DAYS = 14, VERSIONS = 200;
 /** What `base.json` keeps: entries that ended a month ago, the runs whose logs are gone, and all but the newest versions go. */
 export function trim(s: State, now: number): State {
 	const entries = Object.fromEntries(Object.entries(s.entries).filter(([, e]) => e.state === "ready" || now - e.since < ENDED_DAYS * DAY));
 	const runs = Object.fromEntries(Object.entries(s.runs).filter(([, r]) => !r.end || r.of === s.join?.id || (r.kind === "guard" && entries[r.of]?.state === "ready") || now - r.at < RUN_DAYS * DAY));
 	const told = Object.fromEntries(Object.entries(s.told).filter(([, t]) => now - t.at < ENDED_DAYS * DAY));
-	return { ...s, entries, runs, told, versions: s.versions.slice(-VERSIONS) };
+	const pressed = s.pressed && { pressed: Object.fromEntries(Object.entries(s.pressed).filter(([, at]) => now - at < PRESS_DAYS * DAY)) };
+	return { ...s, ...pressed, entries, runs, told, versions: s.versions.slice(-VERSIONS) };
 }
