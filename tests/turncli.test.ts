@@ -8,13 +8,13 @@ import { test, type TestContext } from "node:test";
 import { birthOf } from "../src/procs/birth.ts";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
-import { type Line, lineOf } from "../src/lines.ts";
+import { type Entry, type Line, lineOf } from "../src/lines.ts";
 import { pause as pauseLine, stop as stopTurn } from "../src/lineops.ts";
 import { ownTodo, SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
 import { parseTurn } from "../src/server/turnargs.ts";
-import { runTurn, type TurnIo } from "../src/server/turncli.ts";
+import { farBack, runTurn, type TurnIo } from "../src/server/turncli.ts";
 import { sleep, until } from "./server-world.ts";
 
 // `cli.mjs turn run` with real programs (small `sh` scripts) on the real clock; the table's rules are in tests/lines.test.ts.
@@ -80,10 +80,10 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 test("a waiter on a paused line, or far back in one, reads the whole line every 15 s; near the front every 2 s", { skip: SKIP }, async (t) => {
 	const w = world(t);
 	/** The whole looks that `what` makes in a minute of its own sleeps, while everybody else in the line stands still. */
-	async function looks(what: string) {
+	async function looks(what: string, args: string[] = []) {
 		let slept = 0, count = 0, over = false;
 		const real = fs.readdirSync, wait = join("lines", "box2", "wait");
-		const a = w.turn(what, "true", { io: { sleep: async (ms: number) => { if (slept < 60_000) slept += ms; else over = true; await sleep(over ? 20 : 1); } } });
+		const a = w.turn(what, "true", { args, io: { sleep: async (ms: number) => { if (slept < 60_000) slept += ms; else over = true; await sleep(over ? 20 : 1); } } });
 		w.ends.push(() => a.stop());
 		await until(() => a.progress().length > 0, `the place of ${what}`);
 		slept = 0;
@@ -103,13 +103,57 @@ test("a waiter on a paused line, or far back in one, reads the whole line every 
 	for (let i = 0; i < 3; i++) { const o = w.turn(`other${i}`, "true", { io: still }); others.push(o); await until(() => o.progress().length > 0, `other${i}`); }
 	const far = await looks("far");
 	assert.ok(far >= 3 && far <= 6, `fourth in line: ${far} looks`);
-	for (const o of others) o.stop();
-	await Promise.all(others.map((o) => o.code));
+	const leave = async () => { for (const o of others) o.stop(); await Promise.all(others.splice(0).map((o) => o.code)); };
+	await leave();
+	const after = ["--after", w.line().look().holders[0]!.entry!.id];
+	for (let i = 0; i < 3; i++) { const o = w.turn(`held${i}`, "true", { args: after, io: still }); others.push(o); await until(() => o.progress().length > 0, `held${i}`); }
+	const passed = await looks("passed", after);
+	assert.ok(passed >= 3 && passed <= 6, `behind three that wait as it does for another entry, all 1st by their place: ${passed} looks`);
+	await leave();
+	w.line("box3").change((l) => l.place({ what: "elsewhere", key: "elsewhere", session: "duty", est: { low: 1, high: 60_000 }, cap: 60_000, tier: "normal", head: "" }, "join", { pid: process.pid }));
+	const other = ["--after", w.line("box3").look().waiters[0]!.entry.id];
+	for (let i = 0; i < 3; i++) { const o = w.turn(`far${i}`, "true", { args: other, io: still }); others.push(o); await until(() => o.progress().length > 0, `far${i}`); }
+	const across = await looks("across", other);
+	assert.ok(across >= 3 && across <= 12, `a look reads the other lines once, however many wait for an entry there: ${across}`);
+	await leave();
 	assert.ok(w.line().change((l) => pauseLine(l, "box2", { why: "a repair", at: Date.now() })));
 	const paused = await looks("paused");
 	assert.ok(paused >= 3 && paused <= 6, `on a paused line: ${paused} looks`);
 	writeFileSync(join(w.base, "go"), "");
 	assert.equal(await hold.code, 0);
+});
+
+test("far back counts who can take a turn before one that can, and everybody before one that others pass", () => {
+	const row = (id: string, more: object = {}) => ({ entry: { id } as Entry, ...more }), far = (...waiters: ReturnType<typeof row>[]) => farBack({ waiters }, "me");
+	const three = (more: object) => ["a", "b", "c"].map((id) => row(id, more));
+	assert.equal(far(...three({}), row("me")), true);
+	assert.equal(far(row("a"), row("b"), row("me"), row("c")), false);
+	for (const more of [{ parked: true }, { held: "h" }, { unmet: true }, { kept: true }]) assert.equal(far(...three(more), row("me")), false, `next that can run, behind three that cannot: ${Object.keys(more)[0]}`);
+	for (const more of [{ held: "h" }, { unmet: true }, { barred: "b" }]) assert.equal(far(...three(more), row("me", more)), true, Object.keys(more)[0]);
+	assert.equal(far(...three({ kept: true }), row("me", { held: "h" })), false, "a kept place waits for nobody");
+	assert.equal(far(...three({})), false, "not in the line");
+});
+
+test("a waiter that looks rarely still notices a sleep of the computer within seconds", { skip: SKIP }, async (t) => {
+	const w = world(t), hold = w.turn("hold", "while [ ! -e go ]; do sleep 0.05; done");
+	w.ends.push(() => hold.stop());
+	await until(() => hold.progress().some((m) => m.includes("runs")), "the turn of hold");
+	assert.ok(w.line().change((l) => pauseLine(l, "box2", { why: "a repair", at: Date.now() })));
+	let shift = 0, slept = 0, noticed: number | undefined;
+	const wake = join(w.state, "locks", "lines", "box2", "wake");
+	const a = w.turn("far", "true", { io: { now: () => Date.now() + shift, sleep: async (ms: number) => {
+		if (shift === 0) shift = 20 * 60_000; // it slept after its first look
+		else if (noticed === undefined && existsSync(wake)) noticed = slept;
+		slept += ms;
+		await sleep(5);
+	} } });
+	w.ends.push(() => a.stop());
+	await until(() => slept > 30_000, "two whole looks");
+	assert.ok(noticed !== undefined && noticed <= 5000, `noticed after ${noticed} ms`);
+	a.stop();
+	await a.code;
+	writeFileSync(join(w.base, "go"), "");
+	await hold.code;
 });
 
 test("the next program starts within 5 s of the end of the one before, on the real 2 s looks, and says its place and forecast while it waits", { skip: SKIP }, async (t) => {
