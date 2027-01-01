@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createRunner, logLines, runShipExec, wordOf } from "../src/ship/run.ts";
+import { commandEnv, createRunner, logLines, runShipExec, wordOf } from "../src/ship/run.ts";
 import { until } from "./fakes.ts";
 import { ShipWorld } from "./ship-world.ts";
 
@@ -97,6 +97,22 @@ for (const heavy of [undefined, "ship web: gate"]) test(`a command whose wrapper
 	assert.ok(runs());
 	await until(async () => (await runner.look(RUN)) === "gone", "it is gone", 30_000);
 	assert.deepEqual([runs(), runner.exit(RUN)], [false, undefined]);
+});
+
+test("a gate whose heavy run was killed is ended before its run is over, and no exit code is made up for it", async () => {
+	const { dir } = place(), env = { ...process.env, PI_CODING_AGENT_DIR: join(dir, "agent") }, home = join(dir, "agent", "straw-boss", "ship", ID), runner = createRunner({ dir: home, id: ID, cli: CLI, ended() {} });
+	runner.start(RUN, { command: "echo $$; sleep 60; true", cwd: dir, limitMs: 60_000, heavy: "ship web: gate" }, env);
+	const file = (name: string) => { try { return JSON.parse(readFileSync(join(home, "runs", RUN, name), "utf8")) as { pid?: number }; } catch { return {}; } };
+	await until(() => logLines(home, RUN).some((l) => /^\d+$/.test(l)) && file("slot.json").pid !== undefined, "the gate", 30_000);
+	const gate = Number(logLines(home, RUN).find((l) => /^\d+$/.test(l)));
+	process.kill(file("child.json").pid!, "SIGKILL");
+	await until(() => runner.exit(RUN) !== undefined, "its end", 30_000);
+	assert.deepEqual([runner.exit(RUN)!.code, lives(gate)], [null, false]);
+	await until(async () => (await runner.look(RUN)) === "gone", "the wrapper's own end", 20_000);
+});
+
+test("a command leaves no MSBuild nodes for others to build on, unless the environment says otherwise", () => {
+	assert.deepEqual([commandEnv({}).MSBUILDDISABLENODEREUSE, commandEnv({ MSBUILDDISABLENODEREUSE: "0" }).MSBUILDDISABLENODEREUSE], ["1", "0"]);
 });
 
 test("a reviewed branch is merged through the real wrapper and a heavy slot, while the server is killed in the middle of the gate", async () => {
