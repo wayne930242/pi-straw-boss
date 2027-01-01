@@ -11,9 +11,11 @@ import { mountAde } from "../gui/ade.ts";
 import { popped } from "../gui/backstack.ts";
 import { demoShip, newerPlan, type Reply, shipBases, shipServer, SHIP_STATES, type ShipState } from "../gui/demo-ship.ts";
 import { m } from "../gui/paraglide/messages.js";
+import { baseEl } from "../gui/render.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { forget, mountShip, shipDialog } from "../gui/ship.ts";
 import { changed } from "../gui/shippiece.ts";
+import { prose, when } from "../gui/shipread.ts";
 import * as lines from "../gui/shiplines.ts";
 import { shipModel, useShip, wantShip } from "../gui/shipway.ts";
 
@@ -25,7 +27,7 @@ Object.assign(globalThis, {
 	getSelection: () => null,
 });
 const root = new El("html");
-Object.assign(page, { documentElement: root });
+Object.assign(page, { documentElement: root, createComment: () => new El("#comment") });
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r)); };
 type Width = "wide" | "compact" | "phone";
 type Call = { path: string; body?: Record<string, unknown> };
@@ -36,6 +38,7 @@ test.beforeEach(() => { at.now = START; forget(); useShip(lines); });
 
 /** ADE with the page's own loader. `reply` stands before the demo's server: what it answers goes out in its place, `null` never comes. */
 async function world(t: TestContext, { state = "page", width = "wide", open = true }: { state?: ShipState; width?: Width; open?: boolean } = {}) {
+	t.mock.timers.reset(); // a test may open several, one after another
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	kept.clear();
 	root.dataset.mode = "ade";
@@ -86,7 +89,7 @@ async function world(t: TestContext, { state = "page", width = "wide", open = tr
 		texts: (s: string) => all(s).map((x) => x.textContent), text: (s: string) => part(s).textContent,
 		acts: () => calls.filter((c) => c.body), web: () => server.ship.repos.find((r) => r.id === "web")!,
 		/** The next snapshot, as the server now has it. */
-		snap: async (ship: ShipNet | undefined = server.ship) => { if (ship) net.ship = structuredClone(ship); else delete net.ship; draw(); await tick(); },
+		snap: async (ship: ShipNet | null = server.ship) => { if (ship) net.ship = structuredClone(ship); else delete net.ship; draw(); await tick(); },
 		later: async (ms: number) => { at.now += ms; t.mock.timers.tick(ms); await tick(); },
 		turn: (to: Width) => { w.width = to; for (const f of [...turned]) f(); },
 		/** sb is gone or back, as the page is told. */
@@ -180,12 +183,24 @@ test("the train agents of a repository with a list leave the list; on trains, or
 	assert.equal(model(demoShip("trains", START)).hides("wshop", "train/1", true, keys), false);
 	assert.equal(model(demoShip("page", START)).hides("wstore", "train/1", true, keys), false);
 });
+test("one page with both: the project with a list shows no train of its own, the one on trains all of them as before", async (t) => {
+	const w = await world(t, { open: false }), unit = (key: string, over: object) => ({ id: key, key, control: true, name: key, mark: "idle", subs: [], ...over }) as never, rows = () => w.all(".ade-rows .ade-row:not(.leaving)").map((r) => r.dataset.key!);
+	for (const [i, name] of ["web", "store"].entries()) w.net.bases[i * 2]!.tabs[0]!.units.push(unit(`${name}/train`, { role: "train" }), unit(`${name}/boss`, { role: "main", duty: "integrator" }));
+	w.net.yards = { projects: [{ project: "store", integrator: { key: "store/boss", name: "store/boss" }, trains: [{ key: "store/train", code: "1" }] }] } as never;
+	delete w.net.ship;
+	w.draw();
+	const before = rows().filter((k) => k.includes("store/"));
+	assert.equal(before.length, 2);
+	assert.equal(rows().filter((k) => k.includes("web/")).length, 2);
+	await w.snap();
+	assert.deepEqual(rows().filter((k) => k.includes("store/")), before);
+	assert.deepEqual(rows().filter((k) => k.includes("web/")), []);
+	assert.ok(rows().includes("ship:web"));
+});
 test("without a ship list, and before its chunk is here, ADE's list is as it was", async (t) => {
 	const plain = await world(t, { open: false });
-	const rows = () => plain.all(".ade-row").map((r) => `${r.dataset.key} ${r.textContent}`);
-	await plain.snap(undefined as never);
-	delete plain.net.ship;
-	plain.draw();
+	const rows = () => plain.all(".ade-row:not(.leaving)").map((r) => `${r.dataset.key} ${r.textContent}`);
+	await plain.snap(null);
 	const before = rows();
 	assert.equal(before.some((r) => r.includes("ship:")), false);
 	useShip(undefined);
@@ -231,6 +246,13 @@ test("the Dashboard's chips say the counts, or that something waits for him, and
 	assert.equal(box.children[0], kid, "the same words leave it as it stands");
 	lines.fillChips(box as never, []);
 	assert.equal(box.hidden, true);
+});
+
+test("a base's card and the header have a place for the chips beside the yard's, shut until there is one", () => {
+	const el = baseEl() as unknown as El, box = el.querySelector(".ship-chips")!;
+	assert.equal(box.hasAttribute("hidden"), true);
+	assert.equal(box.parent, el.querySelector(".yard-chip-btn")!.parent);
+	assert.match(readFileSync(new URL("../gui/index.html", import.meta.url), "utf8"), /id="yard-loose"[^]*?<div class="ship-chips" id="ship-loose" hidden>/);
 });
 
 // ---------- the page ----------
@@ -289,7 +311,6 @@ test("a log that is gone, empty or not to be read each says so", async (t) => {
 		w.it.reply = () => reply as Reply | null;
 		await w.go("entry:e9");
 		assert.equal(w.text(".sh-log p"), words);
-		t.mock.timers.reset();
 	}
 });
 test("a deploy that failed is grey, stays 已合併, names who repairs it and what runs there again", async (t) => {
@@ -347,6 +368,32 @@ test("how each place stands: running, waiting for another, not now with its own 
 	for (const words of [word(SHIP_WORDS.held.words), m.sh_go_place(), m.sh_go()]) assert.ok(held.text(".sh-piece").includes(words), words);
 	await held.press(m.sh_go());
 	assert.deepEqual(held.acts().map((c) => [c.path, c.body!.on, c.body!.since]), [["ship/web/go", "test", held.net.ship!.repos[0]!.targets[0]!.hold!.since]]);
+});
+test("a line of a log never stands inside a sentence of sb's: it has a place of its own, and is there once", async (t) => {
+	const raw = "FAIL no answer after 10 min", held = await world(t, { state: "held" }), target = held.web().targets[0]!;
+	target.hold!.why = { is: "twice", raw };
+	await held.snap();
+	assert.equal(held.one("row:target:test").textContent.includes(raw), false);
+	await held.go("target:test");
+	assert.ok(held.all(".sh-text").length > 0 && held.texts(".sh-text").every((x) => !x.includes(raw)));
+	assert.deepEqual(held.texts(".sh-log b"), [raw]);
+	const lane = await world(t, { state: "stopped" });
+	lane.web().lane.stop!.why.raw = raw;
+	await lane.snap();
+	assert.equal(lane.text(".sh-card h3"), word(WHY_WORDS["base-red"]));
+	assert.deepEqual(lane.texts(".sh-card .sh-mono"), [raw]);
+});
+test("his own pause with a time goes on then, and does not try again", async (t) => {
+	const w = await world(t, { state: "held" }), time = when((w.web().targets[1]!.hold!.next as { at: number }).at, at.now), goes = m.sh_goes_at({ time });
+	assert.ok(w.one("row:target:tea").textContent.includes(`${m.sh_his()}${m.sh_dot()}${goes}`));
+	await w.go("target:tea");
+	assert.equal(w.text(".sh-piece").toLowerCase().includes(goes.toLowerCase()), true);
+	assert.equal(w.text(".sh-piece").includes(m.sh_next_until({ time })), false);
+});
+test("sentences that follow one another end each, in Chinese without a gap", () => {
+	assert.equal(prose("測試沒過。", "少了 3 件"), "測試沒過。少了 3 件。");
+	assert.equal(prose("It failed", false, "Three are missing."), "It failed. Three are missing.");
+	assert.equal(prose(undefined, ""), "");
 });
 test("nothing yet: what sb found and what happens next; nothing on the way, and a project that deploys nowhere", async (t) => {
 	const first = await world(t, { state: "first" });
@@ -557,6 +604,25 @@ test("no row moves under the pointer: what went on says so where it stands, and 
 	w.part(".sh-list").dispatchEvent({ type: "pointerleave" });
 	assert.ok(heads(w)[0]!.startsWith(word(ENTRY_WORDS.merged.words)));
 });
+test("a snapshot between a press going down and its click leaves the button under his finger; the page is drawn after it", async (t) => {
+	const w = await world(t, { state: "stopped" }), go = w.all(".sh-card button")[0]!;
+	at.now += 600;
+	w.part(".sh-page").dispatchEvent({ type: "pointerdown" });
+	w.web().entries.pop();
+	await w.snap();
+	assert.equal(go.isConnected, true);
+	for (const on of page.on.pointerup ?? []) on({ target: go });
+	go.click();
+	await tick();
+	assert.equal(w.acts().length, 1);
+	w.web().entries.pop();
+	await w.later(60);
+	await w.snap();
+	assert.equal(go.isConnected, false);
+	const same = w.one("row:entry:e10");
+	w.part(".sh-list").dispatchEvent({ type: "pointerleave" });
+	assert.equal(w.one("row:entry:e10"), same, "nothing moved, nothing is drawn");
+});
 test("a snapshot that says the same of it leaves the page as it stands; the times go on by themselves", async (t) => {
 	const w = await world(t), row = w.one("row:entry:e12"), said = row.textContent;
 	w.draw();
@@ -647,7 +713,6 @@ for (const state of SHIP_STATES) if (state !== "trains") test(`${state}: every p
 			const names = w.all(".sh-page [data-act]").map((b) => `${b.dataset.focus} ${b.closest(".sh-list") ? "list" : "piece"}`);
 			assert.equal(new Set(names).size, names.length, `${at}: two buttons of one name`);
 		});
-		t.mock.timers.reset();
 	}
 });
 test("no field is guessed: a view with nothing but what the contract requires shows no empty label", async (t) => {
@@ -670,6 +735,15 @@ test("what an agent or a command wrote goes in as text", async (t) => {
 	await w.go("entry:e9");
 	assert.equal(w.all("img").length, 0);
 	assert.ok(w.text(".sh-piece").includes(evil));
+});
+
+// ---------- the words ----------
+test("no fixed sentence speaks of customers or a test site: a project may have a live site, a registry or one server", () => {
+	const words = (file: string) => Object.entries(JSON.parse(readFileSync(new URL(`../gui/messages/${file}.json`, import.meta.url), "utf8")) as Record<string, string>).filter(([key]) => key.startsWith("sh_"));
+	const [zh, en] = [words("zh-TW"), words("en")];
+	assert.deepEqual(zh.map(([key]) => key), en.map(([key]) => key));
+	for (const [key, text] of zh) assert.doesNotMatch(text, /客戶|家|測試站/, key);
+	for (const [key, text] of en) assert.doesNotMatch(text, /customer|test site/i, key);
 });
 
 // ---------- the sheets ----------

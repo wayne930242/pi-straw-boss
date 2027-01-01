@@ -5,6 +5,7 @@ import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
+import type { mountShip, ShipPage } from "./ship.ts";
 import type { NeedDoor, needDoor } from "./need.ts";
 import { type LoadMachines, type LoadRules, machineDoor, ruleDoor } from "./pagedoor.ts";
 import { followKeyboard } from "./composer.ts";
@@ -27,6 +28,7 @@ export interface AdeDeps {
 	loadRules: LoadRules;
 	loadMachines: LoadMachines;
 	loadNeed(): Promise<typeof needDoor>;
+	loadShip?(): Promise<typeof mountShip>;
 	shell: HTMLElement;
 	store: Pick<Storage, "getItem" | "setItem">;
 	/** Goes to a route in place of the history entry shown. */
@@ -45,7 +47,7 @@ export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadMachines, loadNeed, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadMachines, loadNeed, loadShip, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -54,7 +56,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	};
 	const phone = mountPhone(shell);
 	followKeyboard(); // a plain terminal has a keyboard too, also with no conversation mounted yet
-	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
+	const list = mountList({ flips: { get: () => flips, flip }, plain: open, ship: openShip, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
 	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
 	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
 	start.hidden = plain.hidden = true;
@@ -117,7 +119,16 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	/** The questions kept for him (need.ts): their line comes with the first of them. */
 	let late: NeedDoor | undefined, coming: Promise<unknown> | undefined;
 	const kept = (need: Net["need"]) => (late ? late.draw(need) : need && (coming ??= loadNeed().then((door) => (late = door({ list: list.el, stand })).draw(net?.need)).catch(() => (coming = undefined)))); // the next snapshot tries again
-	const pages = () => [remote.page(), rules.page(), late?.page()], shut = (how: "away" | "leave") => pages().forEach((p) => p?.[how]());
+	/** 上線清單 of a repository (ship.ts): a row of the list opens it, or turns the open one to another piece. */
+	let ship: ShipPage | undefined, opening = 0;
+	async function openShip(repo: string, piece?: string) {
+		if (ship) return ship.show(repo, piece);
+		const mine = ++opening, mount = await loadShip!();
+		if (mine !== opening || !net?.ship || list.el.hidden) return;
+		ship = mount({ stand, repo, piece, net, gone: (back, id) => ((ship = undefined), show(), back && (narrow() ? shell.querySelector<HTMLElement>('.ade-bar [data-act="list"]') : list.el.querySelector<HTMLElement>(`[data-key="ship:${id}"] .ade-go`))?.focus()), turned: () => show() });
+		show();
+	}
+	const pages = () => [ship, remote.page(), rules.page(), late?.page()], shut = (how: "away" | "leave") => pages().forEach((p) => p?.[how]());
 	list.el.addEventListener("click", (e) => (e.target as Element).closest?.("a[data-route]") && shut("away")); // the agent under the page too, whose address is there already
 	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
@@ -170,7 +181,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		}
 		shell.toggleAttribute("data-ade-over", none || Boolean(term));
 		phone.draw(true, none || Boolean(term));
-		if (net) list.draw(net, term ? term.id : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
+		if (net) list.draw(net, term ? term.id : ship ? `ship:${ship.repo()}` : "key" in at ? at.key : at.view === "head" ? net.head?.key : undefined);
 	}
 	return {
 		mountRest, openTools,
@@ -185,6 +196,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			if (!net) return;
+			ship?.net(net);
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
 			lost = to.view === "map" || to.view === "workspace" || ("ws" in shown && !shown.ws); // no session of that agent was ever told of
 			const next = lost ? startAt(net, { kept: prefs.get("adeAgent") ?? undefined, ws: to.view === "workspace" ? to.ws : undefined, at: now() }) : undefined;
