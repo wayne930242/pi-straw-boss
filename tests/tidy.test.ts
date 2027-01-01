@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createHygiene } from "../src/hygiene.ts";
 import type { Session } from "../src/intercom/session.ts";
 import { type CliDeps, run } from "../src/server/cli.ts";
-import { usersOf } from "../src/server/tidy.ts";
+import { measure, usersOf } from "../src/server/tidy.ts";
 
 // `cli.mjs tidy` (src/server/tidy.ts) deletes, so every folder here is one the test made below the temp root of its process (tests/setup.ts).
 
@@ -36,6 +36,8 @@ function world(t: TestContext) {
 	given(CHILD, childs);
 	const live: Session[] = [{ id: ID, cwd: mine }];
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: agent, PI_SESSION_FILE: file, PI_SESSION_ID: ID };
+	/** The same call as a process of its own, for what its callers or its end bring about; `ends`: it stops for good at the second look. */
+	const script = (path: string, ends = false) => `import(${JSON.stringify(TIDY)}).then(async ({ tidy, usersOf }) => { let n = 0; const told = await tidy([${JSON.stringify(path)}], false, { env: ${JSON.stringify({ PI_CODING_AGENT_DIR: agent, PI_SESSION_FILE: file, PI_SESSION_ID: ID })}, cwd: "/", stateDir: ${JSON.stringify(stateDir)}, sessions: async () => [], places: [], users: async (f) => ${ends} && n++ ? process.kill(process.pid, "SIGKILL") : usersOf(f) }); console.log(told[0].line); })`;
 	const tidy = async (args: string[], over: NonNullable<CliDeps["tidy"]> = {}, cwd = home) => {
 		let out = "", err = "";
 		const code = await run(["tidy", ...args], { env, cwd, stateDir, pruneSessions: async () => live, out: (text) => void (out += text), err: (text) => void (err += text), tidy: { places: [join(home, ".herdr"), join(agent, "scratch")], ...over } });
@@ -58,8 +60,11 @@ function world(t: TestContext) {
 		assert.deepEqual(readdirSync(path), before);
 		assert.deepEqual(readdirSync(dirname(path)), beside);
 	};
-	return { home, main, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given };
+	return { home, main, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given, add, script };
 }
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const TIDY = new URL("../src/server/tidy.ts", import.meta.url).href;
+const signed = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by";
 const WAITS = "console.log('up'); setInterval(() => {}, 1000)";
 
 test("the caller's own target goes, with a line in the log; --look only says so", async (t) => {
@@ -82,7 +87,7 @@ test("the caller's own target goes, with a line in the log; --look only says so"
 });
 
 test("a child's worktree and a scratch folder a child was given count, its own repository too; each path has its line", async (t) => {
-	const w = world(t), own = join(w.agent, "scratch", "window"), loose = build(join(w.scratch, "dist")), childs = build(join(w.childs, "target")), named = build(join(w.childs, "notes"));
+	const w = world(t), own = join(w.agent, "scratch", "window"), loose = build(join(w.scratch, "node_modules")), childs = build(join(w.childs, "target")), named = build(join(w.childs, "notes"));
 	w.given("23473db6-0000-4000-8000-000000000003", w.scratch);
 	mkdirSync(own); git(own, "init", "-q"); writeFileSync(join(own, ".gitignore"), "target/\n"); w.given("23473db6-0000-4000-8000-000000000004", own);
 	const target = build(join(own, "target")), { out, code } = await w.tidy([childs, named, loose, target]);
@@ -102,7 +107,6 @@ test("a folder no build makes, or only beside its project file, stays", async (t
 
 test("a folder of another name goes when it holds the cache tag that Cargo writes", async (t) => {
 	const w = world(t), target = build(join(w.mine, "notes")), tag = join(target, "CACHEDIR.TAG");
-	const signed = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by";
 	for (const text of ["created by cargo", `${signed} huggingface_hub.\n`]) { writeFileSync(tag, text); await w.kept(target, /no build/); } // a download of hours is no build
 	writeFileSync(tag, `${signed} cargo.\n`);
 	assert.equal((await w.tidy([target])).code, 0);
@@ -193,14 +197,111 @@ test("an empty, a root-like and a climbing path are refused, and no path is a us
 	for (const args of [[], ["--look"], ["--force", target]]) assert.equal((await w.tidy(args)).code, 2);
 });
 
-test("where processes cannot be read, and where an earlier call was cut off, it says so", async (t) => {
+test("where processes cannot be read, it says so", async (t) => {
+	const w = world(t);
+	await w.kept(build(join(w.mine, "target")), /win32/, { users: (folders) => usersOf(folders, "win32") });
+});
+
+test("what a call left that was cut off is no change for Git, and the next call on the old path names it", async (t) => {
 	const w = world(t), target = build(join(w.mine, "target"));
-	await w.kept(target, /win32/, { users: (folders) => usersOf(folders, "win32") });
-	const aside = join(w.mine, ".sb-tidy-target-77");
-	build(aside); rmSync(target, { recursive: true });
-	assert.match((await w.tidy([target])).out, /not there.*\.sb-tidy-target-77/);
-	assert.equal((await w.tidy([aside])).code, 0);
-	assert.ok(!existsSync(aside));
+	assert.equal(spawnSync(process.execPath, ["-e", w.script(target, true)]).signal, "SIGKILL");
+	assert.equal(existsSync(target), false);
+	assert.equal(git(w.mine, "status", "--porcelain"), "");
+	const left = (out: string) => join(w.mine, /left .*\/(\.sb-tidy-[^/\s]+\/target)\b/.exec(out)?.[1] ?? "-");
+	const gone = await w.tidy([target]);
+	assert.match(gone.out, /^kept .*not there/);
+	build(target);
+	const again = await w.tidy([target]); // a new build has the old name
+	assert.match(again.out, /^deleted /);
+	assert.equal(left(again.out), left(gone.out));
+	assert.equal((await w.tidy([left(gone.out)])).code, 0);
+	assert.deepEqual(readdirSync(w.mine).sort(), [".git", ".gitignore"]);
+});
+
+test("a tracked file keeps the folder when Git's list spells the path in another case", async (t) => {
+	const w = world(t);
+	writeFileSync(join(w.mine, ".gitignore"), "build/\n");
+	for (const [listed, now] of [["Tools", "tools"], ["ÉTÉ", "été"], ["same/Build", "same/build"]] as const) { // the last one is the folder's own name
+		const old = join(w.mine, listed, ...(listed.endsWith("Build") ? [] : ["build"]));
+		build(old); git(w.mine, "add", "-f", old); git(w.mine, "commit", "-qm", listed);
+		renameSync(join(w.mine, listed), join(w.mine, "between")); renameSync(join(w.mine, "between"), join(w.mine, now));
+		const path = now.endsWith("build") ? join(w.mine, now) : join(w.mine, now, "build");
+		writeFileSync(join(path, "made.js"), "a day's work");
+		await w.kept(path, /Git tracks/);
+	}
+});
+
+test("where Git's rules do not speak of the folder, a name a person uses too proves nothing", async (t) => {
+	const w = world(t), copy = join(w.scratch, "copy", "src");
+	w.given("23473db6-0000-4000-8000-000000000003", w.scratch);
+	writeFileSync(join(w.mine, ".gitignore"), "notes/\nobj/\n");
+	mkdirSync(copy, { recursive: true }); mkdirSync(join(w.mine, "notes"));
+	for (const dir of [copy, join(w.mine, "notes")]) { // in no repository; in a folder that is ignored whole
+		writeFileSync(join(dir, "App.csproj"), ""); writeFileSync(join(dir, "uv.lock"), "");
+		for (const name of ["build", "dist", "target", "coverage", "bin", "obj"]) await w.kept(build(join(dir, name)), /nothing proves/);
+		writeFileSync(join(dir, "target", "CACHEDIR.TAG"), `${signed} cargo.\n`);
+		assert.equal((await w.tidy(["target", "node_modules", "__pycache__", ".next", ".venv"].map((name) => build(join(dir, name))), { users: async () => undefined })).code, 0);
+	}
+});
+
+test("a process that names a file of the folder in another spelling keeps it", async (t) => {
+	const w = world(t), way = join(w.home, "way"), modules = build(join(w.mine, "node_modules"));
+	symlinkSync(w.mine, way); writeFileSync(join(modules, "serve.cjs"), WAITS);
+	const spellings = [join(way, "node_modules", "serve.cjs")], upper = join(dirname(w.mine), "MINE", "node_modules", "serve.cjs");
+	if (existsSync(upper)) spellings.push(upper); // only where the disk takes both for one
+	for (const path of spellings) {
+		const pid = await w.start(w.home, path);
+		await w.kept(modules, new RegExp(`process ${pid} `));
+		process.kill(pid, "SIGKILL");
+		while (alive(pid)) await new Promise((next) => setTimeout(next, 10));
+	}
+	assert.equal((await w.tidy([modules])).code, 0);
+});
+
+test("a caller that runs from the folder or works in it keeps it, one that only names it does not", async (t) => {
+	const w = world(t), dist = build(join(w.mine, "dist")), agent = join(dist, "agent.cjs"), code = `console.log(require("child_process").spawnSync(process.execPath, ["-e", ${JSON.stringify(w.script(dist))}], { cwd: "/", encoding: "utf8" }).stdout)`;
+	writeFileSync(agent, code);
+	const call = (cwd: string, ...args: string[]) => execFileSync(process.execPath, args, { cwd, encoding: "utf8" }).trim();
+	assert.match(call(w.home, agent), /^kept .*process \d+ /);
+	assert.match(call(w.mine, "dist/agent.cjs"), /^kept .*process \d+ /);
+	assert.match(call(dist, "-e", code), /^kept .*process \d+ .*works in it/);
+	assert.ok(existsSync(agent));
+	assert.match(call(w.home, "-e", code, dist), /^deleted /);
+});
+
+test("a worktree that is gone gives nobody the one it lay in", async (t) => {
+	const w = world(t), inner = join(w.theirs, ".worktrees", "tmp"), target = build(join(w.theirs, "target"));
+	git(w.main, "worktree", "add", "-q", "-b", "tmp", inner); w.given("23473db6-0000-4000-8000-000000000005", inner);
+	await w.kept(target, /was given/);
+	git(w.main, "worktree", "remove", inner);
+	await w.kept(target, /was given/);
+});
+
+test("of nested paths in one call the outer one is judged, and the inner one shares its answer", async (t) => {
+	const w = world(t), modules = build(join(w.mine, "node_modules")), inner = build(join(modules, "foo", "dist"));
+	for (const paths of [[inner, modules], [modules, inner]]) {
+		let looks = 0;
+		const { out } = await w.tidy(paths, { users: async () => (++looks === 2 ? "process 1 (x) works in it" : undefined) });
+		assert.deepEqual(out.trim().split("\n").map((l) => /^kept (.+?): .*process 1 /.exec(l)?.[1]), paths);
+		assert.ok(existsSync(join(inner, "made.js")));
+	}
+	const { out, code } = await w.tidy([inner, modules]);
+	assert.deepEqual([out.trim().split("\n").map((l) => l.split(" ").slice(0, 2).join(" ")), code, existsSync(modules)], [[`deleted ${inner}`, `deleted ${modules}`], 0, false]);
+});
+
+test("a session that comes between the looks, a bare repository inside and a disk of its own keep the folder", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target"));
+	await w.kept(target, /late/, { users: async () => void (w.live[1] = { id: "late", cwd: w.mine }) });
+	w.live.pop();
+	git(target, "init", "-q", "--bare", "remote.git");
+	await w.kept(target, /repository/);
+	assert.throws(() => measure("/dev", "/"), /disk of its own/);
+});
+
+test("a folder whose name the list of open files cannot show stays", { skip: process.platform !== "darwin" }, async (t) => {
+	const w = world(t), odd = build(join(w.mine, "tar\\get"));
+	writeFileSync(join(w.mine, ".gitignore"), "*\n"); writeFileSync(join(odd, "CACHEDIR.TAG"), `${signed} cargo.\n`);
+	await w.kept(odd, /does not show/);
 });
 
 test("the guard's refusal of a recursive delete names the command, for a build folder only", async () => {
@@ -212,11 +313,16 @@ test("the guard's refusal of a recursive delete names the command, for a build f
 		for (const fn of handlers) { const answer = await fn({ type: "message_end", message }, {}) as { message: { content: { text: string }[] } } | undefined; if (answer) return answer.message.content.map((c) => c.text); }
 		return undefined;
 	};
-	const [kept, line, ...rest] = (await after(refused("rm -rf /w/a/target ../b/node_modules/ /w/notes")))!;
-	assert.equal(kept, refused("rm -rf /w/a/target ../b/node_modules/ /w/notes"));
-	assert.match(line!, /node '\/sb\/cli\.mjs' tidy \/w\/a\/target \.\.\/b\/node_modules\/$/);
+	const text = refused("rm -rf /w/a/target /w/b/node_modules/ /w/notes"), [kept, line, ...rest] = (await after(text))!;
+	assert.equal(kept, text);
+	assert.match(line!, /node '\/sb\/cli\.mjs' tidy \/w\/a\/target \/w\/b\/node_modules\/$/);
 	assert.ok(!line!.includes("\n") && rest.length === 0);
-	assert.match((await after(refused("rm -rf run/target-web")))![1]!, /tidy run\/target-web$/);
+	// After a `cd` or with a variable the words of the refusal can mean another folder than they do here.
+	for (const path of ["target", "./target", "../b/node_modules/", "run/target-web"]) assert.ok((await after(refused(`rm -rf ${path}`)))![1]!.endsWith(` tidy <absolute path of ${path}>`), path);
+	for (const path of ["$T/target", "/w/$d/target", "~/x/target", "/w/*/target"]) assert.ok((await after(refused(`rm -rf ${path}`)))![1]!.endsWith(` tidy <absolute path of '${path}'>`), path);
+	assert.match((await after(text.replaceAll(/^Segment: .*\n\n/gm, "").replace(/^Command: .*$/m, "Command: rm -rf /w/a/target")))![1]!, /tidy \/w\/a\/target$/);
+	assert.equal(await after(`$ cat notes.md\n${text}`), undefined, "a command that only prints a refusal");
+	assert.equal(await after(refused("rm -rf /w/dist-old")), undefined, "tidy refuses it too");
 	assert.equal(await after(refused("rm -rf /w/notes")), undefined);
 	assert.equal(await after(refused("git clean -fdx target", "git.clean-force")), undefined);
 	assert.equal(await after(refused("rm -rf /w/target"), { isError: false }), undefined);

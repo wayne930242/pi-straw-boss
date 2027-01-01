@@ -2417,12 +2417,15 @@ Every 15 minutes the primary server checks local time; from 06:30 onward it writ
 ##### Build folders an agent deletes itself
 
 `cli.mjs tidy [--look] PATH…` lets an agent delete folders a build makes again without asking the boss, and prints one line for each path: `deleted`, or `kept` with the reason.
-A folder goes only when its name is one of a build or a package manager (`src/buildnames.ts`) or it holds the cache tag that Cargo writes (`CACHEDIR.TAG`), Git ignores it and tracks nothing in it, it lies in a linked worktree that the session or one of its subagents was started in, or in such a folder below `scratch` in pi's agent folder, no other live session works in that worktree or scratch folder, no process works in the folder, has a file of it open or names it in its command line, and no link leads to it from another worktree, another scratch folder, `/tmp` or the checkout of a live session.
-A Git repository inside it, and a link in it that leads out of the worktree, keep it too; a main checkout is never anybody's own, and what cannot be read, as the processes on Windows, counts as a no.
-The folder is first renamed to `.sb-tidy-<name>-<pid>` beside itself, its processes and links are looked at again, and only then is it removed; if the second look fails, it gets its name back.
+A folder goes only when its name is one of a build or a package manager (`src/buildnames.ts`) or it holds the cache tag that Cargo writes (`CACHEDIR.TAG`), Git ignores it and tracks nothing in it, it lies in a linked worktree that the session or one of its subagents was started in, or in such a folder below `scratch` in pi's agent folder, no other live session works in that worktree or scratch folder, no process works in the folder, has a file of it open or names it in its command line (a caller of the command that only names it does not count), and no link leads to it from another worktree, another scratch folder, `/tmp` or the checkout of a live session.
+`build`, `dist`, `target`, `coverage`, `bin` and `obj` are also names people give to sources and scripts. Outside a repository, or in a folder that Git ignores as a whole, such a folder stays unless it holds Cargo's tag.
+A Git repository or another disk inside it, and a link in it that leads out of the worktree, keep it too; a main checkout is never anybody's own, and what cannot be read, as the processes on Windows, counts as a no.
+The folder is first moved into `.sb-tidy-<name>-<pid>` beside it, a folder that Git ignores; its sessions, processes and links are looked at again, and only then is it removed. If the second look fails, it goes back to its place.
+When a call was cut off in between, the next call on the old path names what it left.
+Of two paths where one lies in the other, only the outer folder is judged, and the inner one goes or stays with it.
 Each look reads every worktree for links, which took 25 seconds with about 800 of them on a busy computer.
 Every deletion is a line in `<state>/tidy.jsonl` with the time, the session, the path and the size; `--look` changes nothing.
-When the command guard (cc-safety-net) refuses an agent's `rm -rf` of such a folder, sb adds the command with the same paths to that refusal (`src/tidyhint.ts`); the guard itself stays as it is.
+When the command guard (cc-safety-net) refuses an agent's `rm -rf` of such a folder, sb adds this command to that refusal (`src/tidyhint.ts`). It repeats only absolute paths and asks for the absolute path of any other, since the refusal does not show a `cd` before the `rm`. The guard itself stays as it is.
 
 ##### Where it shows
 
