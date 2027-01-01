@@ -511,6 +511,24 @@ test("the pane and the conversation's foot on one session: a press in the foot t
 	assert.deepEqual([kept.get("sb-draft:alone") || "", words.value], ["", ""], "also while the focus is in the box");
 });
 
+test("an answer that comes after he looked at another one and came back is in the foot he sees", async () => {
+	const s = pauseSamples(at.now);
+	for (const ok of [false, true]) {
+		const row = { ...s.link, session: `back-${ok}` }, other = { ...s.link, session: `other-${ok}` };
+		let done!: () => void;
+		const draw = (r: AwayRow) => wakeFoot(r, { live: true, at: at.now, post: () => new Promise((put) => (done = () => put(ok ? { ok, status: 200, body: {} } : { ok, status: 409, body: { reason: "is open again" } }))) }) as unknown as El;
+		const first = draw(row);
+		first.querySelector("textarea")!.type("one");
+		first.querySelector("button")!.click();
+		draw(other);
+		const foot = draw(row), go = foot.querySelector("button")!, box = foot.querySelector("textarea")!;
+		done();
+		await tick();
+		assert.deepEqual([go.disabled, box.value, kept.get(`sb-draft:${row.session}`) || ""], ok ? [true, "", ""] : [false, "one", "one"]);
+		if (!ok) assert.equal(foot.querySelector("span")!.textContent, "is open again");
+	}
+});
+
 test("the foot's note goes once its row shows what became of the press, and its buttons follow the row and the link as they are now", async () => {
 	const s = pauseSamples(at.now), long = { ...s.long, session: "eight" }, went = { ...long, state: "waits" } as AwayRow;
 	let row: AwayRow = { ...long, session: "nine", hold: { at: long.since, due: at.now + DAY, stopping: true } } as AwayRow, live = true;

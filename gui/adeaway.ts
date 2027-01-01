@@ -44,7 +44,7 @@ export function wakeFoot(p: Put, d: Foot): HTMLElement {
 	const id = idOf(p);
 	if (shown?.id !== id) {
 		const box = h("textarea", { rows: "1", maxlength: "2000", placeholder: m.board_away_words(), "aria-label": m.board_away_words() }), go = h("button", { type: "button", class: "ask-send" }), say = h("span", null), stay = h("button", { type: "button", class: "ade-act" });
-		const mine = (shown = { id, p, d, say, box, go, stay, take: draftBox(p.session, box), el: h("span", { class: "ade-wake" }, say, box, go, stay) } as NonNullable<typeof shown>), draw = () => shown === mine && wakeFoot(mine.p, mine.d);
+		const mine = (shown = { id, p, d, say, box, go, stay, take: draftBox(p.session, box), el: h("span", { class: "ade-wake" }, say, box, go, stay) } as NonNullable<typeof shown>), draw = () => shown?.id === id && wakeFoot(shown.p, shown.d); // he may have come back to it: then another foot stands here
 		go.onclick = () => {
 			const text = box.value.trim(), sent = wake(mine.p, text, mine.d.post);
 			draw();
