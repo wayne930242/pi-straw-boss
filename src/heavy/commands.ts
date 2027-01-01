@@ -82,7 +82,7 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			}
 			const children = () => forEachChild(n, child => visit(child, level + 1));
 			if (n.type === "CommandExpansion" || n.type === "ProcessSubstitution") return void inner(children);
-			if (BRANCHES.has(n.type)) return maybe(children);
+			if (BRANCHES.has(n.type)) return void maybe(children);
 			children();
 			if (n.type !== "Command") return;
 			const words = (n.name ? [n.name, ...n.args] : []).flatMap((w): CommandArgument[] => {
@@ -100,9 +100,9 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			if (argv[0] === "popd") cwd = local?.cwd;
 			const input = streams.input(n, pipe), stdin = input?.text;
 			if (fn && !active.has(fn)) {
-				const was = given;
-				charge(fn.body.end - fn.body.pos + visible.join(" ").length + words.length);
-				active.add(fn); given = words.slice(start + 1);
+				const was = given, gives = words.slice(start + 1);
+				charge(fn.body.end - fn.body.pos + visible.slice(1).join(" ").length + gives.length); // words passed on twice at each step would double
+				active.add(fn); given = gives;
 				try { visit(fn.body, level + 1, input); } finally { given = was; active.delete(fn); }
 			}
 			if (!known?.sure) {
