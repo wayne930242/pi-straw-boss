@@ -6,5 +6,5 @@ export const BESIDE = new Map([["bin", PROJECT], ["obj", PROJECT], [".venv", LOC
 export const isBuildName = (name: string) => MADE.has(name) || BESIDE.has(name);
 /** A name somebody gave a build folder (`target-web`): worth a look, but only the cache tag inside proves it. */
 export const likeBuildName = (name: string) => isBuildName(name) || /^(target|build|dist)[-_.]/.test(name);
-/** The start of `CACHEDIR.TAG` (bford.info/cachedir), which Cargo writes into its target folder whatever its name. */
-export const CACHE_TAG = "Signature: 8a477f597d28d172789f06886806bc55";
+/** `CACHEDIR.TAG` (bford.info/cachedir) as Cargo writes it into its target folder, whatever its name. Another program's tag can stand in a download of hours. */
+export const CARGO_TAG = /^Signature: 8a477f597d28d172789f06886806bc55\n.*created by cargo\b/;

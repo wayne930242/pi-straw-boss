@@ -102,9 +102,9 @@ test("a folder no build makes, or only beside its project file, stays", async (t
 
 test("a folder of another name goes when it holds the cache tag that Cargo writes", async (t) => {
 	const w = world(t), target = build(join(w.mine, "notes")), tag = join(target, "CACHEDIR.TAG");
-	writeFileSync(tag, "a note of that name");
-	await w.kept(target, /no build/);
-	writeFileSync(tag, "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n");
+	const signed = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by";
+	for (const text of ["created by cargo", `${signed} huggingface_hub.\n`]) { writeFileSync(tag, text); await w.kept(target, /no build/); } // a download of hours is no build
+	writeFileSync(tag, `${signed} cargo.\n`);
 	assert.equal((await w.tidy([target])).code, 0);
 	assert.ok(!existsSync(target));
 });
