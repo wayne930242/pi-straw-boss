@@ -557,6 +557,16 @@ test("a reading that failed says so, and is asked for again when sb is back; one
 	assert.equal(looks(), 3);
 });
 
+test("one that waited 7 days says that it goes on, once sb says so", async (t) => {
+	const w = await world(t);
+	await w.opened("sample-long");
+	w.rowOf("sample-long").status = "wake";
+	await w.snap();
+	assert.ok(w.part(".pz-state").textContent.includes(m.board_waking()));
+	const left = w.part(".ade-top").querySelectorAll(".ade-row").find((r) => r.getAttribute("data-word") === "long")!;
+	assert.equal(left.querySelector(".ade-word")!.textContent, m.board_waking());
+});
+
 test("a time that passed while the menu stood is not sent; Escape in the date field shuts the menu alone", async (t) => {
 	t.after(() => void (at.now = START));
 	at.now = new Date(2027, 0, 14, 17, 59, 50).getTime();
@@ -691,6 +701,7 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	of("ade.css")(/\.pz-doors$/, /position: fixed/);
 	of("ade.css")(/\.head-info/, /display: none/);
 	of("ade.css")(/\.ade-row > \[data-icon="long"\]/, /color: var\(--text\)/); // its words alone are orange
+	of("paused.css")(/\.pz-set$/, /white-space: nowrap/);
 	of("paused.css")(/\.pz-talk ~ h4/, /margin-top: 18px/);
 	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
 });
