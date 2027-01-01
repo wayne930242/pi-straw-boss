@@ -207,6 +207,28 @@ test("where ADE opens: the agent he was on, else the one that waits, else the fi
 	assert.equal(startAt({ bases: [] }, { at: 0 }), undefined);
 });
 
+test("a fold that stands open for the one he is on shuts when he presses it, and opens for the next one he goes to", () => {
+	const kid = (key: string) => unit(key, "working", { role: "subagent" }), net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [kid("tests"), kid("docs")] })])] });
+	for (const flips of [[], ["a:billing"]]) {
+		const w = drawn(net, { here: "tests", flips }), turn = () => w.rows()[1]!.querySelector(".ade-turn")!.click();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
+		turn();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing"], `it shuts, whatever he turned before: ${flips.join()}`);
+		turn();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
+		turn();
+		w.list.draw(net, "docs");
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"], "another one in it");
+		w.list.draw(net, "billing");
+		assert.deepEqual(w.texts(), ["HARBOR", "billing"], "none of them: as he left it");
+	}
+	const gone = { session: "gone", name: "Old check", workspace: "harbor", project: "harbor", kind: "closed", at: 0 }, away = { needs: [], rows: [], closed: [gone], room: 0 } as unknown as Net["away"];
+	const w = drawn(known({ bases: [base("harbor", [unit("billing")])], away }), { here: "gone" });
+	assert.equal(w.texts().at(-1), "Old check");
+	w.rows().at(-2)!.querySelector(".ade-go")!.click();
+	assert.equal(w.texts().at(-1), m.board_away_closed({ count: 1 }));
+});
+
 test("the drawer and ADE's list group the net with one function", () => assert.equal(shared, drawers));
 
 const drawn = (net: Net, o: { here?: string; flips?: string[]; at?: number } = {}) => {
