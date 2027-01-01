@@ -760,6 +760,7 @@ test("the door 「掛起」 and its pane have their room on this page too, and a
 	const has = (name: string, selector: RegExp, body: RegExp) => assert.ok(scopedRulesOf(css(name)).some((r) => selector.test(r.selector) && body.test(r.body)), `${name}: ${selector}`);
 	has("ade.css", /\.sh-page > header/, /padding-right: 148px/);
 	has("paused.css", /data-pane.*\.sh-page/, /padding-right: 400px/);
+	has("paused.css", /\.sh-page.* > \.pz/, /left: var\(--ade-w\)/); // under 1500 px it stands over the page
 	has("ship.css", /h2 \+ .*\.sh-card/, /margin-top: 12px/);
 });
 test("the page's sheets reach nothing else, draw no new colour, and keep a phone's targets", () => {

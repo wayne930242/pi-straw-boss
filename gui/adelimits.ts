@@ -25,8 +25,8 @@ export const inAde = () => globalThis.document?.documentElement?.dataset.mode ==
 const NARROW = "(max-width: 640px)";
 /** The window is a phone's: ADE's one-column layout (ade.css). */
 export const narrow = () => globalThis.matchMedia?.(NARROW).matches ?? false;
-/** The pane of paused work stands over the conversation instead of beside it (paused.css). */
-export const covered = () => globalThis.matchMedia?.("(max-width: 1179px)").matches ?? false;
+/** The pane of paused work stands over what is in the middle instead of beside it (paused.css): a page of two columns, and the toolbox, need more room than a conversation. */
+export const covered = () => ((under: (px: number) => boolean) => under(1179) || (under(1499) && Boolean(document.querySelector(".mx-page, .ru-page, .sh-page, [data-tools]"))))((px) => globalThis.matchMedia?.(`(max-width: ${px}px)`).matches ?? false);
 /** The settings page has no line to put a sheet aside on, so what cannot simply be shut takes no step of Back there: Back would be taken again and again. */
 export const onSettings = () => globalThis.document?.body?.dataset?.route === "settings";
 /** Runs `turned` each time the window becomes a phone's or stops being one, until the function it gives is called. */

@@ -82,11 +82,15 @@ html[data-mode="ade"] .pz .pz-talk ~ h4 { margin-top: 18px; }
 .pz .pz-set { flex: none; white-space: nowrap; }
 .pz-other { display: flex; gap: 8px; padding: 4px; }
 
-/* It takes its room where the conversation keeps 480 px beside it; else it takes the conversation's place. A document beside the conversation covers it. */
+/* It takes its room where the conversation keeps 480 px beside it, and a page of two columns, or the toolbox, a second one to read in; else it takes their place (covered(), adelimits.ts). A document beside the conversation covers it. */
 @media (min-width: 1180px) {
-	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain, .mx-page, .ru-page, .sh-page, .toolbox) { padding-right: 400px; }
-	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain, .mx-page, .ru-page, .sh-page) > header { margin-right: -400px; }
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain) { padding-right: 400px; }
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain) > header { margin-right: -400px; }
 	html[data-mode="ade"] .shell[data-pane] .ade-start { right: 400px; }
+}
+@media (min-width: 1500px) {
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.mx-page, .ru-page, .sh-page, .toolbox) { padding-right: 400px; }
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.mx-page, .ru-page, .sh-page) > header { margin-right: -400px; }
 }
 @media (min-width: 641px) {
 	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { position: fixed; z-index: 1; inset: var(--ade-h) 0 0 auto; display: flex; flex-direction: column; width: 400px; padding: 0; border-left: 1px solid var(--line); background: var(--bg); }
@@ -100,6 +104,13 @@ html[data-mode="ade"] .pz .pz-talk ~ h4 { margin-top: 18px; }
 @media (min-width: 641px) and (max-width: 1179px) {
 	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { left: var(--ade-w); width: auto; }
 }
+@media (min-width: 1180px) and (max-width: 1499px) {
+	html[data-mode="ade"] .shell:has(> .mx-page, > .ru-page, > .sh-page) > .pz.ade-sheet:not([hidden]) { left: var(--ade-w); width: auto; }
+}
+/* The toolbox has a head and a list of groups of its own (toolbox.css): they stay in sight. */
+@media (min-width: 641px) and (max-width: 1499px) { html[data-mode="ade"] .shell[data-tools] > .pz.ade-sheet:not([hidden]) { top: 84px; left: 240px; width: auto; } }
+@media (min-width: 840px) and (max-width: 1100px) { html[data-mode="ade"] .shell[data-tools] > .pz.ade-sheet:not([hidden]) { left: 190px; } }
+@media (min-width: 641px) and (max-width: 839px) { html[data-mode="ade"] .shell[data-tools] > .pz.ade-sheet:not([hidden]) { left: 0; } }
 @media (max-width: 640px) {
 	html[data-mode="ade"] body:has(.pz:not([hidden])) .ade-bar > [data-act="paused"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	.pz { font-size: 16px; line-height: 24px; }
