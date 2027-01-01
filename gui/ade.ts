@@ -146,7 +146,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	}
 	list.tools.onclick = () => openTools();
 	/** A page of the list's takes the conversation's place, and that of another. */
-	const stand = (page: HTMLElement) => (shut("away"), shutList(), phone.close(), close(), info.close(), show(), menu.after(page));
+	const stand = (page: HTMLElement) => (shut("away"), shutList(), phone.close(), close(), info.close(), show(), menu.after(page), uncover(), page.addEventListener("click", uncover));
 	const rules = ruleDoor(loadRules, stand, () => (narrow() ? phone.more : rules.el).focus());
 	const remote = machineDoor(loadMachines, stand, () => (narrow() ? phone.more : remote.el).focus());
 	/** 遠端機器 first in the foot, then 規定. */
@@ -167,7 +167,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		toolsStep(true);
 		list.tools.textContent = m.tb_title(); menu.setAttribute("aria-label", m.tb_back());
 		list.el.hidden = true; stage?.setAttribute("inert", ""); shell.setAttribute("data-tools", "");
-		menu.onclick = () => leave(); menu.after(el);
+		menu.onclick = () => leave(); menu.after(el); uncover(); el.addEventListener("click", uncover);
 		try {
 			const mount = await loadTools();
 			if (tools === current) current.box = mount({ el, prefs, target, leave: () => leave() });
