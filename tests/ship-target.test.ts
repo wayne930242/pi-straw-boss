@@ -446,6 +446,20 @@ test("an entry with tickets is told when it is live, and one line says where", a
 	assert.match(w.told[0]!.text, /is live on test of web as v1, .*APP-12/);
 });
 
+test("after `off` what is merged still goes to its target, and he can pause that", async () => {
+	await open({ test: T });
+	w.play = (c) => (c === deployOf("test") ? { code: 75 } : "real");
+	await ship();
+	await w.call({ do: "off", role: "boss" });
+	assert.match(((await w.call({ do: "hold", role: "boss", on: "test" })) as { text: string }).text, /test is paused/);
+	w.play = () => "real";
+	await w.later(16 * MIN);
+	assert.deepEqual([at(), deploys().length], [undefined, 1]);
+	await w.call({ do: "go", role: "boss", on: "test" });
+	await w.settle();
+	assert.equal(at(), commitOf("v1"));
+});
+
 test("with the real runner: one version gets there, and one that fails is undone", async () => {
 	await open({ test: T }, { real: true });
 	const until = async (is: () => boolean) => { for (let i = 0; i < 200 && !is(); i++) { await w.ship.look(); await new Promise((r) => setTimeout(r, 100)); } assert.ok(is(), w.kinds()); };

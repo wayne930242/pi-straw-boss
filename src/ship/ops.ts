@@ -340,8 +340,9 @@ export function createShip(d: ShipDeps) {
 	async function hold(a: Asked): Promise<ShipReply> {
 		if (!a.boss) no("Only the boss pauses ship: /boss ship hold lane");
 		const repo = a.home ? undefined : await here(a), h = a.home ?? homes.get(repo!.id), s = h?.store.state;
-		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo?.name ?? s?.name} 沒有打開 ship。`, `ship is not on in ${repo?.name ?? s?.name}.`) };
-		const on = onOf(a), words = text(a.r.until), until = typeof a.r.until === "number" ? a.r.until : words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
+		const on = onOf(a); // versions still go to their targets after `off`, so those can be paused then too
+		if (!h || !s?.on || (s.on === "off" && on === "lane")) return { ok: true, text: a.say(`${repo?.name ?? s?.name} 沒有打開 ship。`, `ship is not on in ${repo?.name ?? s?.name}.`) };
+		const words = text(a.r.until), until = typeof a.r.until === "number" ? a.r.until : words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
 		if (on !== "lane") targetIn(a, s, on);
 		if (s.holds[on]?.by !== "boss" || s.holds[on].until !== until) h.store.append("boss", { ev: "hold", on, why: { is: "hold" }, ...(until === undefined ? {} : { until }), ...a.mark });
 		if (on !== "lane") return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，不再開始新的。`, `${on} is paused: a running deploy ends, and no new one starts.`) };
@@ -353,7 +354,7 @@ export function createShip(d: ShipDeps) {
 	const acts: { [K in Act]: (p: Press<K>, a: Asked) => Promise<ShipReply> } = {
 		async hold(p, a) {
 			const { on, name } = a.home!.store.state;
-			if (on === "off") no(a.say(`${name} 沒有打開 ship。`, `ship is not on in ${name}.`));
+			if (on === "off" && p.on === "lane") no(a.say(`${name} 沒有打開 ship。`, `ship is not on in ${name}.`));
 			return hold({ ...a, r: { on: p.on, until: p.until } });
 		},
 		async go(p, a) {
@@ -392,7 +393,7 @@ export function createShip(d: ShipDeps) {
 	}
 	/** Where the page shows a repository that ever used ship, the one rule for it: in the list while it is on, and while a join or a stop of it is still open; else among the yards if an app of its own goes by the merge train; else in the list. What is in
 	 * the list leaves the yards (`apps`, shippage.ts), so it is in one of them always and never in both. */
-	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.holds.lane ?? s.unknown)));
+	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.unknown) || Object.keys(s.holds).some((on) => on !== "settings") || Object.values(s.targets ?? {}).some((p) => p.tries)));
 	/** A view that says what the page has already stays the one the page has: time alone makes no new snapshot. */
 	const drawn = (h: Home): ShipView => { const now = view(h), was = h.shown; return (h.shown = was && JSON.stringify({ ...now, readAt: was.readAt }) === JSON.stringify(was) ? was : now); };
 	/** A run that the events name: also one whose own record is gone, and its log with it. */
