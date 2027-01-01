@@ -1,0 +1,221 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* 上線清單 (ship.ts; docs/specs/2027-01-01-ship-registry.md): a chunk of its own. In ADE it stands beside the list, the opened piece on the right, or is a phone's sheet (psheet.ts, ade.css); over the Dashboard it is a dialog.
+   It looks as the page of his rules does (rules.css); its brush strokes are Quiet's, taken by their names, and a theme without them has plain grounds and borders. */
+.sh-page {
+	--sh-s: 12px; --sh-n: 14px; --sh-min: 34px; --sh-open: var(--ade-open, var(--surface-1)); --sh-hover: var(--ade-hover, var(--raised)); --sh-ink: color-mix(in srgb, var(--dim) 80%, var(--sunken)); --sh-clear: linear-gradient(#0000 0 0);
+	color: var(--text); font: 15px/25px var(--sans); text-align: left; overflow-wrap: anywhere;
+	& *, & *::before, & *::after { box-sizing: border-box; min-width: 0; margin: 0; }
+	& [hidden] { display: none; }
+	& button { padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+	& a { color: inherit; text-decoration: none; }
+	& :is(a, button, pre):focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
+	& button[aria-disabled="true"] { color: var(--ade-off, var(--dim)); cursor: default; }
+	& :is(h2, h3, .sh-note):focus { outline: 0; }
+	& small { color: var(--dim); font-size: var(--sh-s); font-variant-numeric: tabular-nums; }
+	& .ade-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--ade-state, var(--idle)); }
+	& .ade-ico svg { width: 16px; height: 16px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+	& .ade-fill { fill: currentColor; stroke: none; }
+	& .ade-solid { fill: currentColor; }
+	& .ade-cut { stroke: var(--bg); } & .ade-cut-dot { fill: var(--bg); stroke: none; }
+	& .sh-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+html[data-mode] .sh-page .ade-ico { grid-area: 1 / 1; } /* ade.css has the second column for the icons of its list */
+.sh-page :is(h2, h3, h4) { margin: 0; padding: 0; color: var(--text); font: 600 15px/24px var(--sans); letter-spacing: 0; text-transform: none; text-shadow: none; }
+
+/* A group: its head says the state once, a dab parts it from the one before. */
+.sh-group { position: relative; padding-bottom: 10px; }
+.sh-group + .sh-group::before { content: ""; position: absolute; top: -5px; left: 12px; width: 48px; height: 5px; background: var(--sh-ink); mask: var(--dab, var(--sh-clear)) 0 0 / 48px 5px no-repeat; }
+.sh-page .sh-head { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 34px; padding: 0 12px; }
+.sh-head > small { font-family: var(--sans); font-weight: 400; }
+.sh-page .sh-head > .sh-note-end { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-head > span:not(.ade-ico) { flex: none; }
+button.sh-head::after, .sh-more::before, .sh-up::before, .sh-agent > .sh-see::after { content: ""; flex: none; display: inline-block; width: 6px; height: 10px; background: var(--dim); clip-path: polygon(18% 0, 100% 50%, 18% 100%, 0 88%, 66% 50%, 0 12%); }
+button.sh-head:not(:has(.sh-note-end))::after { margin-left: auto; }
+button.sh-head[aria-expanded]::after, .sh-more::before { transform: rotate(90deg); }
+.sh-page button.sh-head:hover, .sh-page .sh-more:hover, .sh-page :is(a, button).sh-row:hover { background: var(--sh-hover); }
+
+/* A row: its number or icon, its title, how long; under it the rest. */
+.sh-page .sh-row { --sh-num: clamp(var(--sh-min), calc(var(--sh-w, 1) * var(--sh-s) * 0.6 + 8px), 40%); position: relative; display: grid; grid-template-columns: var(--sh-num) minmax(0, 1fr) auto; align-items: center; width: 100%; min-height: 32px; padding: 5px 12px; border-radius: 9px; font: var(--sh-n)/22px var(--sans); }
+.sh-page .sh-row.sh-bare { grid-template-columns: 0 minmax(0, 1fr) auto; }
+.sh-page :is(.sh-place, .sh-step, .sh-wait) { --sh-num: 22px; }
+.sh-row > .sh-num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-row > .sh-name { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-row > .sh-name.sh-whole { white-space: normal; }
+.sh-row > .sh-next { grid-column: 2 / -1; }
+.sh-row > .sh-at { grid-column: 3; grid-row: 1; padding-left: 10px; text-align: right; }
+.sh-row > .sh-under { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--dim); font-size: var(--sh-s); line-height: 20px; }
+.sh-part { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.sh-row .sh-part > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-strong { color: var(--text); font-weight: 600; }
+.sh-part[data-tone="need"] > .sh-strong { color: var(--amber); }
+.sh-part[data-tone="stopped"] > .sh-strong { color: var(--gold); }
+.sh-mono { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+.sh-page .sh-row[aria-current] { background: var(--sh-open); }
+.sh-row[aria-current] > .sh-name { font-weight: 600; }
+.sh-row[aria-current]::after { content: ""; position: absolute; inset: -4px; background: color-mix(in srgb, var(--dim) 78%, var(--sh-open)); mask: var(--outline, var(--sh-clear)); pointer-events: none; }
+.sh-page .sh-wait { margin-bottom: 10px; padding-block: 8px; background: var(--surface-0); }
+.sh-wait > .sh-name { font-weight: 600; }
+.sh-page .sh-more { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; padding: 0 12px 0 16px; color: var(--dim); font-size: 13px; }
+.sh-quiet > .sh-name { color: var(--dim); }
+.sh-does > .sh-name { font-weight: 600; }
+.sh-page .sh-sub { display: flex; align-items: center; justify-content: space-between; min-height: 34px; padding: 0 12px 0 34px; color: var(--dim); font: 600 var(--sh-s)/20px var(--sans); }
+.sh-sub > small { font-weight: 400; }
+.sh-page .sh-dim { color: var(--dim); font-size: 13px; line-height: 22px; }
+.sh-page .sh-in { padding-left: 34px; }
+.sh-group > .sh-dim { padding-inline: 12px; }
+
+/* What stopped, what is so, and what he can press. */
+.sh-card { margin-bottom: 12px; padding: 12px 14px; border-radius: 11px; background: var(--surface-0); line-height: 23px; }
+.sh-card[data-tone="need"] { position: relative; border: 1px solid var(--amber); }
+.sh-card[data-tone="need"]::after { content: ""; position: absolute; inset: -4px; background: color-mix(in srgb, var(--amber) 72%, var(--bg)); mask: var(--outline, var(--sh-clear)); pointer-events: none; }
+.sh-page .sh-card > header { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px; }
+.sh-card > p { color: var(--dim); font-size: 14px; }
+.sh-card > dl { margin-top: 6px; }
+.sh-pill { --ade-state: currentColor; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px 0 7px; border: 1px solid transparent; border-radius: 12px; background: var(--amber); color: var(--ink, var(--bg)); font: 600 var(--sh-s)/20px var(--sans); }
+.sh-page .sh-pill > .ade-ico { color: inherit; }
+.sh-pill .ade-cut { stroke: var(--amber); } .sh-pill .ade-cut-dot { fill: var(--amber); }
+.sh-pill[data-tone="stopped"] { border-color: color-mix(in srgb, var(--gold) 50%, transparent); background: color-mix(in srgb, var(--gold) 14%, transparent); color: var(--gold); }
+.sh-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sh-card > .sh-acts { margin-top: 10px; }
+.sh-group > .sh-acts { padding-block: 6px; }
+.sh-page .sh-btn { min-height: 32px; padding: 0 16px; border: 1px solid var(--line); font-size: 13px; line-height: 20px; text-align: center; }
+.sh-page .sh-btn:not([aria-disabled="true"]):hover { border-color: var(--dim); }
+.sh-page .sh-solid { border-color: transparent; background: var(--sh-open); font-weight: 600; }
+.sh-page .sh-go { display: block; min-width: 132px; min-height: 38px; border-color: transparent; font-size: 15px; font-weight: 600; }
+.sh-page .sh-go:not([aria-disabled="true"]) { background: var(--amber); color: var(--ink, var(--bg)); }
+.sh-page .sh-go[aria-disabled="true"] { border-color: var(--line); }
+.sh-note { padding: 10px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-0); font-size: 14px; line-height: 22px; }
+.sh-list > .sh-note { margin-bottom: 10px; }
+.sh-card > .sh-note { padding: 0; border: 0; }
+
+/* An opened piece, in the order he reads it. */
+.sh-page .sh-piece > * + * { margin-top: 12px; }
+.sh-page .sh-piece > .sh-row + .sh-row { margin-top: 0; }
+.sh-page :is(.sh-piece, .sh-none) > h2 { font: 700 18px/28px var(--serif, var(--sans)); }
+.sh-page .sh-state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; }
+.sh-state > small { margin-left: 6px; }
+.sh-ends > small { margin-left: auto; }
+.sh-page .sh-piece > h2 + * { margin-top: 4px; }
+.sh-page .sh-piece > h2 + .sh-note { margin-top: 12px; }
+.sh-page .sh-piece > .sh-label { margin-top: 16px; font-size: var(--sh-l, 13px); }
+.sh-page .sh-piece > .sh-label + * { margin-top: 2px; }
+.sh-piece > :is(.sh-row, .sh-group, .sh-rows), .sh-steps { margin-inline: -12px; }
+.sh-page dl > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); padding: 2px 0; font-size: 14px; line-height: 23px; }
+.sh-page dt { color: var(--dim); font-size: var(--sh-s); }
+.sh-page .sh-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 44px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 8px; }
+a.sh-agent:hover { border-color: var(--dim); }
+.sh-agent > .sh-see { margin-left: auto; font-size: 13px; }
+.sh-agent > .sh-see::after { margin-left: 8px; }
+div.sh-agent > .sh-see { color: var(--dim); }
+div.sh-agent > .sh-see::after { content: none; }
+.sh-page .sh-raw { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: 12px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sh-log > .sh-raw { max-height: 268px; overflow-y: auto; color: var(--dim); }
+.sh-raw > b { color: var(--text); font-weight: 700; }
+.sh-page .sh-diff { color: var(--dim); }
+.sh-log > * + *, .sh-asked > * + *, .sh-brings > * + * { margin-top: 6px; }
+.sh-page :is(.sh-asked, .sh-brings) > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 0; }
+.sh-asked > header > b { margin-left: auto; font-size: 13px; }
+.sh-brings > header > span { color: var(--dim); font-size: 13px; }
+.sh-brings > header > small { margin-left: auto; }
+.sh-page :is(.sh-asked, .sh-brings) > h4 { margin-top: 16px; font-size: 13px; }
+.sh-page :is(.sh-asked + .sh-asked, .sh-brings + .sh-brings) { margin-top: 20px; }
+.sh-brings > ul { padding: 0; list-style: none; }
+.sh-brings li { position: relative; display: flex; align-items: center; gap: 8px; padding-left: 14px; font-size: var(--sh-n); }
+.sh-brings li::before { content: ""; position: absolute; left: 1px; top: 11px; width: 4px; height: 4px; border-radius: 2px; background: var(--dim); }
+.sh-brings li > span { flex: 1; }
+.sh-fresh > span { font-weight: 600; }
+.sh-new { position: relative; flex: none; min-width: 24px; font-size: 12px; line-height: 24px; text-align: center; }
+.sh-new::before { content: ""; position: absolute; inset: 0 calc(50% - 12px); background: currentColor; mask: var(--ring, var(--sh-clear)); }
+.sh-lasting { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 6px; align-items: center; padding: 7px 12px; border-radius: 8px; background: var(--surface-0); font-size: 13px; line-height: 21px; }
+.sh-lasting > span:last-child { grid-column: 2; color: var(--dim); }
+/* His yes stands alone at the end of what it does; the no is set well apart from it. */
+.sh-yes { padding-top: 4px; }
+.sh-yes > * + * { margin-top: 12px; }
+.sh-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 80px; }
+.sh-apart > .sh-btn { min-width: 96px; }
+
+/* Nothing yet. */
+.sh-page .sh-none > * + * { margin-top: 12px; }
+.sh-page .sh-none > h2 + * { margin-top: 4px; }
+.sh-page .sh-none > h3 { margin-top: 16px; }
+.sh-page .sh-none > h3 + * { margin-top: 6px; }
+.sh-page .sh-none > .sh-dim { font-size: 15px; line-height: 26px; }
+.sh-circle { display: block; width: 100px; height: 100px; background: var(--sh-ink); mask: var(--ring, var(--sh-clear)); mask-size: 100px; }
+
+/* A wide window: the list, and beside it what he opens. */
+.sh-page > header { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px 0 20px; }
+.sh-page > header > h2 { overflow: hidden; font: 700 17px/24px var(--serif, var(--sans)); text-overflow: ellipsis; white-space: nowrap; }
+.sh-page .sh-fine { position: relative; flex: none; padding-left: 22px; color: var(--dim); font-size: 13px; }
+.sh-fine::before { content: ""; position: absolute; left: 0; top: calc(50% - 8px); width: 16px; height: 16px; background: var(--sh-ink); mask: var(--ring, radial-gradient(#0000 5px, #000 5.5px 6.5px, #0000 7px)); mask-size: 16px; }
+.sh-page > header > :is(.sh-leave, .x) { flex: none; margin-left: auto; }
+.sh-page .sh-up { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 10px 0 4px; border: 0; color: var(--dim); font-size: 13px; }
+.sh-up::before { transform: rotate(180deg); }
+.sh-page :is(.sh-list, .sh-read) { overflow-y: auto; overscroll-behavior: contain; }
+.sh-over { width: min(1140px, 100vw - 32px); max-width: none; height: min(860px, 100dvh - 32px); max-height: none; padding: 0; overflow: hidden; }
+.sh-over > .sh-page { height: 100%; }
+@media (min-width: 641px) {
+	html[data-mode="ade"] .sh-page .sh-head { font-family: var(--serif, var(--sans)); font-weight: 700; }
+	.sh-page { display: grid; grid-template: var(--ade-h, 48px) minmax(0, 1fr) / 460px minmax(0, 1fr); background: var(--bg); }
+	html[data-mode="ade"] .sh-page { position: fixed; z-index: 1; inset: 0 0 0 var(--ade-w); }
+	html[data-mode="ade"] .shell:has(> .sh-page) #session-view { visibility: hidden; }
+	.sh-page > header { grid-column: 1 / -1; }
+	.sh-list { margin-top: 8px; padding: 4px 8px 24px; }
+	.sh-read { margin-top: 8px; padding: 4px 8px 32px; border-left: 1px solid var(--line); }
+	.sh-read > :not(.sh-piece) { max-width: 644px; }
+	.sh-page .sh-read > .sh-up { margin-left: 8px; }
+	.sh-read > .sh-piece { max-width: 584px; padding: 8px 12px 0; }
+	.sh-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+	.sh-page[data-solo] > .sh-list { grid-column: 1 / -1; }
+	.sh-page[data-solo] > .sh-read { display: none; }
+	.sh-none { width: min(560px, 100% - 48px); margin: 12vh auto 0; }
+}
+@media (min-width: 641px) and (max-width: 839px) {
+	.sh-page { grid-template-columns: minmax(0, 1fr); }
+	.sh-read { border-left: 0; }
+}
+@media (max-width: 839px) {
+	.sh-page[data-level="list"] > .sh-read, .sh-page[data-level="read"] > .sh-list { display: none; }
+}
+@media (max-width: 640px) {
+	.sh-page { --sh-s: 13px; --sh-n: 16px; --sh-min: 38px; --sh-l: 14px; display: flex; flex-direction: column; }
+	.sh-page > * { flex: none; }
+	/* Its row of the list opened it: that button of the bar is lit. */
+	html[data-mode="ade"] body:has(.sh-page) .ade-bar > [data-act="list"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .sh-page + .psheet-veil { display: block !important; }
+	html[data-mode="ade"] body:not([data-route="settings"]) .sh-page.psheet.psheet { height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); padding: 0; overflow: hidden; }
+	.sh-over { width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+	.sh-page > header { flex: none; padding: 0 8px 0 16px; }
+	.sh-page > header > h2 { font: 600 17px/24px var(--sans); }
+	.sh-page > :is(.sh-list, .sh-read) { flex: 1 1 0; min-height: 0; padding: 4px 16px 24px; }
+	.sh-page .sh-head { min-height: 40px; padding: 0; font: 600 16px/24px var(--sans); }
+	.sh-page button.sh-head, .sh-page .sh-more { min-height: 44px; }
+	.sh-group + .sh-group::before { left: 0; }
+	.sh-page .sh-row { width: calc(100% + 24px); min-height: 44px; margin-inline: -12px; line-height: 24px; }
+	.sh-page .sh-wait { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; }
+	.sh-page .sh-step { min-height: 38px; font-size: 15px; }
+	.sh-row > .sh-name { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+	.sh-row > .sh-name.sh-whole { display: block; }
+	.sh-big > .sh-name { line-height: 25px; }
+	.sh-page .sh-more { padding-inline: 4px; font-size: 14px; }
+	.sh-page .sh-sub { min-height: 38px; padding: 0 0 0 22px; }
+	.sh-group > .sh-dim { padding-inline: 0; }
+	.sh-page .sh-in { padding-left: 22px; }
+	.sh-piece > :is(.sh-group, .sh-rows), .sh-steps { margin-inline: 0; }
+	.sh-page :is(.sh-piece, .sh-none) > h2 { font: 700 18px/28px var(--sans); }
+	.sh-page .sh-btn { min-height: 44px; font-size: 15px; }
+	.sh-page .sh-up { min-height: 44px; margin-left: -4px; padding-right: 12px; font-size: 15px; }
+	.sh-page > header > .x { width: 44px; height: 44px; font-size: 22px; text-align: center; }
+	.sh-page .sh-go { width: 100%; min-height: 52px; font-size: 17px; }
+	.sh-choice { flex-direction: column; align-items: stretch; gap: 40px; }
+	.sh-apart > .sh-btn { width: 100%; min-height: 48px; }
+	.sh-page .sh-agent { min-height: 52px; }
+	.sh-page .sh-raw { font-size: 13px; line-height: 21px; }
+	.sh-page .sh-log > .sh-raw { font-size: 12px; line-height: 20px; }
+	.sh-mono { font-size: 12px; }
+}
+@media (forced-colors: active) { .sh-page .sh-row[aria-current] { outline: 2px solid Highlight; } .sh-page .sh-go { border: 1px solid ButtonText; } }
+}
+}

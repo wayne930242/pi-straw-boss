@@ -3,78 +3,84 @@
     "ceiling": 16000,
     "raw": 15396,
     "gz": 2887,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "raven": {
     "ceiling": 512000,
     "raw": 482378,
-    "gz": 44507,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "gz": 44510,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "storybook": {
     "ceiling": 512000,
     "raw": 340391,
-    "gz": 24701,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "gz": 24702,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "quiet": {
     "ceiling": 19500,
     "raw": 18908,
     "gz": 6343,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "zen": {
     "ceiling": 180000,
-    "raw": 150369,
-    "gz": 46373,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 150366,
+    "gz": 46349,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "eager": {
     "ceiling": 180000,
-    "raw": 162487,
-    "gz": 61116,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 163844,
+    "gz": 61601,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "chat": {
     "ceiling": 710000,
-    "raw": 667678,
-    "gz": 268109,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 667611,
+    "gz": 268051,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "stylesheet": {
     "ceiling": 200000,
     "raw": 199696,
     "gz": 40844,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "loaded": {
     "ceiling": 13000,
     "raw": 11025,
-    "gz": 5420,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "gz": 5418,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "rules": {
     "ceiling": 47500,
-    "raw": 47483,
-    "gz": 18133,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 47447,
+    "gz": 18119,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "ade": {
     "ceiling": 102000,
-    "raw": 98458,
-    "gz": 33200,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 99320,
+    "gz": 33608,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "need": {
     "ceiling": 22000,
-    "raw": 21689,
-    "gz": 10010,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 21653,
+    "gz": 10006,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "machines": {
     "ceiling": 48000,
-    "raw": 29996,
-    "gz": 11182,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 29960,
+    "gz": 11172,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
+  },
+  "ship": {
+    "ceiling": 80000,
+    "raw": 78509,
+    "gz": 29653,
+    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   }
 }

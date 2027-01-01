@@ -19,6 +19,7 @@ import { bandModel, gutter, routePackets } from "./headband.ts";
 import { aimBase, aimSquad, aimTower, aimUnit } from "./quit.ts";
 import { formatRoute, type Route } from "./router.ts";
 import { arrange, can, canIn } from "./boxmodel.ts";
+import { shipModel } from "./shipway.ts";
 import { placesIn, sayPlace } from "./turnplace.ts";
 
 // The map and focus views share the unit plate and keyed sync so changes animate in place.
@@ -214,7 +215,9 @@ export function aimOpening(button: HTMLElement, b: Base, tab?: string) {
 	if (button.textContent !== (kind === "main" ? m.open_main() : m.open_member())) button.textContent = kind === "main" ? m.open_main() : m.open_member();
 }
 
-const baseMarkup = () => html(`<section class="base"><header><div class="tower"><i class="sweep"></i><i class="pulse"></i><svg><use data-icon="tower"/></svg><b class="badge"></b><b class="asks" hidden></b></div><div class="title"><h2><a class="enter-base"></a></h2><p><span class="tstate"></span><span class="tqueue"></span><span class="age"></span></p><div class="allies" hidden></div><button type="button" class="pair-btn yard-chip-btn" hidden></button><p class="box-line" hidden><b class="box-dev"></b><span class="box-team"></span><span class="box-seen" hidden><span class="bs-state"></span><span class="bs-when"> · <span class="bs-pre"></span><span class="age"></span><span class="bs-post"></span></span></span></p><button type="button" class="quit-btn tower-quit" data-close="unit" hidden></button></div><button type="button" class="quit-btn" data-close="base"></button></header><div class="subs tower-subs"></div><div class="tower-notices"></div><div class="spawn-btns"><button type="button" class="pair-btn"></button></div><div class="tabs"></div><div class="outposts" data-label="${noun("outposts")}"></div><p class="box-ended" role="status" hidden></p><details class="box-runs" hidden><summary></summary><ul class="box-run-list"></ul></details><details class="box-truns" hidden><summary></summary><ul class="box-run-list box-trun-list"></ul></details><button type="button" class="pair-btn box-more" hidden></button><details class="box-ally" hidden><summary></summary><div class="box-ally-in"></div></details></section>`);
+/** The ship lists of a base, or of no base here, where its yard is (shiplines.ts). */
+const shipChips = (box: HTMLElement, S: ReturnType<typeof shipModel>, net: Net, base?: Base) => (S ? S.fillChips(box, S.chipsOf(net, Date.now(), base)) : void (box.hidden = true));
+const baseMarkup = () => html(`<section class="base"><header><div class="tower"><i class="sweep"></i><i class="pulse"></i><svg><use data-icon="tower"/></svg><b class="badge"></b><b class="asks" hidden></b></div><div class="title"><h2><a class="enter-base"></a></h2><p><span class="tstate"></span><span class="tqueue"></span><span class="age"></span></p><div class="allies" hidden></div><button type="button" class="pair-btn yard-chip-btn" hidden></button><div class="ship-chips" hidden></div><p class="box-line" hidden><b class="box-dev"></b><span class="box-team"></span><span class="box-seen" hidden><span class="bs-state"></span><span class="bs-when"> · <span class="bs-pre"></span><span class="age"></span><span class="bs-post"></span></span></span></p><button type="button" class="quit-btn tower-quit" data-close="unit" hidden></button></div><button type="button" class="quit-btn" data-close="base"></button></header><div class="subs tower-subs"></div><div class="tower-notices"></div><div class="spawn-btns"><button type="button" class="pair-btn"></button></div><div class="tabs"></div><div class="outposts" data-label="${noun("outposts")}"></div><p class="box-ended" role="status" hidden></p><details class="box-runs" hidden><summary></summary><ul class="box-run-list"></ul></details><details class="box-truns" hidden><summary></summary><ul class="box-run-list box-trun-list"></ul></details><button type="button" class="pair-btn box-more" hidden></button><details class="box-ally" hidden><summary></summary><div class="box-ally-in"></div></details></section>`);
 /** A phone keeps a base's Quit behind a `⋯` in its header (style.css, "A phone's menus"); above 640 px the menu is `display: contents`, so the button stays where it was. */
 export const baseEl = () => {
 	const el = baseMarkup();
@@ -419,6 +422,8 @@ export function mountPage(): Page {
 		layout,
 		/** The totals in the header: drawn for every route, since the header is always in view. */
 		stats(net) {
+			const S = shipModel(net);
+			shipChips(byId("ship-loose", HTMLElement), S, net);
 			const units = net.bases.flatMap((b) => [...(b.tower?.subs ?? []), ...b.tabs.flatMap((t) => t.units.flatMap((u) => [u, ...u.subs]))]);
 			byId("map-counts", HTMLElement).textContent = mapTotals(net.bases.length, units.length);
 			const count = (m?: Mark) => String(units.filter((u) => !m || u.mark === m).length);
@@ -429,6 +434,7 @@ export function mountPage(): Page {
 			for (const [id, value] of [["s-bases", String(net.bases.length)], ["s-agents", count()], ["s-working", count("working")], ["s-commanding", count("commanding")], ["s-waiting", count("waiting")]] as const) byId(id, HTMLElement).textContent = value;
 		},
 		show(net) {
+			const S = shipModel(net);
 			const T = net.yards ? yardsModel : undefined, ctx = { now: Date.now(), ...(net.load ? { load: net.load } : {}) };
 			if (net.yards && !yardsModel) loadingYards ??= import("./trains.ts").then((x) => ((yardsModel = x), shown && (api.show(shown), api.stats(shown))), () => void (loadingYards = undefined));
 			shown = net;
@@ -439,7 +445,7 @@ export function mountPage(): Page {
 			const { bases: ordered, loose, under } = arrange(net, mergeAllies(net.link?.allies ?? [])), allies = loose.map((a) => ({ ...a, id: `ally/${a.id}`, ally: true as const })); // local bases, remote bases, then the ally cards no live remote base holds
 			byId("map", HTMLElement).toggleAttribute("data-empty", !ordered.length && !loose.length);
 			fillHeadNode(byId("head-node", HTMLElement), net.head);
-			sync(bases, [...ordered, ...allies], (item) => ("ally" in item ? allyEl() : baseEl()), (el, item) => ("ally" in item ? fillAlly(el, item, net.link) : fillBase(el, item, { under: under.get(item.id), link: net.link, yard: yardOf(item.id) })));
+			sync(bases, [...ordered, ...allies], (item) => ("ally" in item ? allyEl() : baseEl()), (el, item) => ("ally" in item ? fillAlly(el, item, net.link) : (fillBase(el, item, { under: under.get(item.id), link: net.link, yard: yardOf(item.id) }), shipChips(el.querySelector(".ship-chips")!, S, net, item))));
 			for (const el of bases.children) if (!packed.has(el)) (packed.add(el), pack.observe(el));
 			for (const el of packed) if (!el.isConnected) (packed.delete(el), pack.unobserve(el));
 			requestAnimationFrame(layout);
