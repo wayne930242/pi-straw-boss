@@ -15,7 +15,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	const agent = (session: string, is: ShipAgent["is"], known?: string): ShipAgent => { const at = d.nameOf(session); return { session, name: line(at?.name ?? known ?? session.slice(0, 8), 80), ...(is ? { is } : {}), ...(at?.live ? {} : { closed: true as const }) }; };
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
-		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: h.why.is === "base-red" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? Math.max(h.until, d.now + AGAIN_MS) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
+		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? Math.max(h.until, d.now + AGAIN_MS) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
 	};
 	const entry = (e: Entry): ShipEntryView => ({
 		id: e.id, place: e.place, title: line(e.title, TITLE), state: joining(s, e.id) ? "joining" : e.state, since: e.since, owner: agent(e.owner.session, "owner"),
@@ -24,7 +24,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 		...(e.left ? { left: { others: e.left.others, ...(e.left.version ? { version: e.left.version } : {}) } } : {}), ...(e.version ? { version: e.version } : {}),
 	});
 	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));
-	const targets = Object.entries(s.settings?.targets ?? {}), hold = s.holds.lane, j = s.join, round = j?.rounds.at(-1);
+	const targets = Object.entries(s.settings?.targets ?? {}), hold = s.holds.lane ?? (s.settings ? undefined : s.holds.settings), j = s.join, round = j?.rounds.at(-1);
 	const found = s.settings ? { gate: s.settings.gate, targets: targets.map(([key]) => key) } : s.found ?? { gate: [], targets: [] };
 	const shown = [...aboard(s), ...waiting(s), ...Object.values(s.entries).filter((e) => e.state !== "ready" && !e.replaced && d.now - e.since < DAY).sort((a, b) => b.since - a.since)];
 	const stopped: ShipStop | undefined = s.unknown ? { why: { is: "unknown-event", raw: s.unknown.what }, since: s.unknown.at, next: { is: "press" } } : hold && stop(hold);

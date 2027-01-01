@@ -16,6 +16,8 @@ export interface Part {
 	event?(e: ShipEvent, state: State): void | Promise<void>;
 	/** At each look of the lane: every minute, and whenever something ended. */
 	tick?(state: State, now: number): void | Promise<void>;
+	/** It only tells, so its `tick` runs also while an event this sb does not know stops everything else. */
+	tells?: true;
 	/** Why this entry does not get on beside those already aboard. Urgent ones are asked for first, then by place. */
 	mayBoard?(entry: Entry, aboard: readonly Entry[], state: State): string | undefined;
 	/** Why no join may start. */

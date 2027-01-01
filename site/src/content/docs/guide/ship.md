@@ -35,12 +35,12 @@ The first version joins one reviewed branch at a time.
 | What happens | What sb does |
 | --- | --- |
 | A test fails | It runs the test on the base first. If the base passes, it runs the branch once more, and after a second failure the branch comes back to its owner. |
-| The base's own tests fail | Nobody is blamed. Merging stops, and the project's lead or tower is told. A branch shipped with `urgent` may still try, so the repair can get in. |
+| The base's own tests fail | Nobody is blamed. Merging stops, and the project's lead or tower is told, or the owners of what waits if there is neither. A branch shipped with `urgent` may still try, so the repair can get in. |
 | Somebody else pushed to the base | The branch comes back: merge the base into it and have that reviewed. A push that changes only the changelog and version numbers does not count. |
 | The base refuses the push | Merging stops, and the message names the setting to add. |
+| `ship.json` on the base is wrong | The last valid settings stay in force. If there were none yet, nothing is merged until the file is repaired. |
 | The sb server restarts | Tests go on running, and the new server carries on from where the old one was. |
 
-## Settings
 ## Tests start in an empty folder
 
 The test commands run in a worktree of sb's own, not in yours.
@@ -52,6 +52,7 @@ A command is over when its shell ends.
 sb then ends what the command left running, such as a server it started in the background, and goes by the command's exit code.
 A server that detaches itself into a process group of its own is not ended, so stop it in the command.
 
+## Settings
 
 Everything in `.straw-boss/ship.json` is optional. sb reads it on the base, so a branch cannot change the test it is judged by.
 

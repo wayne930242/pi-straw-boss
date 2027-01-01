@@ -32,6 +32,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		["ship", async () => { const name = `fix/${branches.size}`, r = await world.entry(name, { [`f${files++}.txt`]: "x\n" }); branches.set(name, r.dir); }],
 		["newer head", async () => { const dir = one([...branches.values()]); if (!dir) return; if (world.remote) git(dir, "fetch", "-q", "origin"); try { git(dir, "merge", "-q", world.remote ? "origin/main" : "main"); } catch { return; } commit(dir, { [`f${files++}.txt`]: "y\n" }); await world.review(dir, one([{}, {}, {}, { ok: false }, { findings: [{ level: "P1", text: "wrong" }] }])); await world.call({ cwd: dir }); }],
 		["the same call", async () => { const dir = one([...branches.values()]); if (!dir) return; await world.call({ cwd: dir }); const n = world.events.filter((e) => e.ev === "ready").length; await world.call({ cwd: dir }); assert.ok(world.events.filter((e) => e.ev === "ready").length <= n + 1); }],
+		["second thoughts", async () => { const e = one(Object.values(world.state.entries).filter((x) => x.state === "ready")); if (!e) return; await world.review(branches.get(e.branch)!, { head: e.head, ok: false, child: "rev2" }); met("a review that turned bad"); }],
 		["withdraw", () => world.call({ do: "withdraw" })],
 		["push", async () => void world.push({ [`f${files++}.txt`]: "direct\n" })],
 		["release", async () => void world.push({ "CHANGELOG.md": `# Changes\n\n${files++}\n` })],
@@ -79,7 +80,7 @@ async function check(world: ShipWorld, tips: string[], where: string): Promise<v
 	for (const e of events) {
 		if (e.ev === "join") { assert.equal(open, undefined, `1: two joins at once, ${where}`); assert.equal(new Set(e.entries).size, e.entries.length); open = e.join; }
 		if ((e.ev === "left" || e.ev === "merged") && e.join === open) open = undefined;
-		if (e.ev === "merged") { assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
+		if (e.ev === "merged") { await read(world, e, events, where); assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
 	}
 	const s = world.state, ready = Object.values(s.entries).filter((e) => e.state === "ready" && !s.join?.entries.includes(e.id)).map((e) => e.branch);
 	assert.equal(new Set(ready).size, ready.length, `3: a branch waits once, ${where}`);
@@ -109,7 +110,15 @@ function passed(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEv
 	}
 }
 
+/** 4, its other half: what was joined was read as it stands on its base, so the head of a lone entry holds that base, release files aside. */
+async function read(world: ShipWorld, m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[], where: string): Promise<void> {
+	const round = events.findLast((e) => e.ev === "round" && e.join === m.join) as Extract<ShipEvent, { ev: "round" }>, heads = m.entries.map((id) => (events.find((e) => e.ev === "ready" && e.entry === id) as Extract<ShipEvent, { ev: "ready" }>).head);
+	assert.equal(heads.length, 1, `one entry at a time, ${where}`);
+	const from = git(world.root, "merge-base", heads[0]!, round.base);
+	assert.ok(from === round.base || await onlyRelease(world.root, from, round.base), `4: ${m.version} joined a head with a base nobody read it on, ${where}`);
+}
+
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:behind": 2, "back:read": 1 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });

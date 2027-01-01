@@ -23,11 +23,11 @@ export interface Entry extends Omit<Bodies["ready"], "entry"> {
 export interface Round extends Omit<Bodies["round"], "join"> { at: number }
 export interface Join extends Omit<Bodies["join"], "join"> { id: string; at: number; rounds: Round[] }
 export interface Run extends Of<"run"> { n: number; at: number; end?: Omit<Bodies["end"], "run"> & { n: number; at: number } }
-export interface Hold extends Of<"hold"> { n: number; since: number; by: string }
+export interface Hold extends Of<"hold"> { n: number; since: number; by: string; /** What stopped the lane beneath his pause: it stands when he lifts that. */ under?: Hold }
 export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
-export interface Owed { n: number; at: number; is: "back" | "off" | "hold"; entry?: string; on?: string }
+export interface Owed { n: number; at: number; is: "back" | "off" | "hold" | "unknown"; entry?: string; on?: string }
 export interface State {
 	n: number;
 	/** Missing before the first call. */
@@ -69,7 +69,7 @@ export const secondRun = (s: State, j: Join): Run | undefined => Object.values(s
 
 /** One event more. The state given is not changed. */
 export function fold(state: State, e: ShipEvent | Unknown): State {
-	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), unknown: state.unknown ?? { what: e.unknown, at: e.at ?? 0 } };
+	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), ...(state.unknown ? {} : { unknown: { what: e.unknown, at: e.at ?? 0 }, owed: [...state.owed, { n: e.n ?? -1, at: e.at ?? 0, is: "unknown" as const }] }) };
 	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
 	const s: State = { ...state, n: e.n };
 	const put = (id: string, over: Partial<Entry>) => { const was = s.entries[id]; if (was) s.entries = { ...s.entries, [id]: { ...was, ...over } }; };
@@ -140,6 +140,8 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			const places = e.entries.flatMap((id) => (s.entries[id] ? [{ id, place: s.entries[id].place, title: s.entries[id].title }] : []));
 			for (const id of e.entries) put(id, { state: "merged", since: e.at, version: e.version });
 			for (const x of Object.values(s.entries)) if (x.left?.join === e.join) put(x.id, { left: { ...x.left, version: e.version } });
+			const has = s.versions.find((x) => x.version === e.version); // the version that carried them already, tested
+			if (has) return { ...s, versions: s.versions.map((x) => (x === has ? { ...x, entries: [...x.entries, ...e.entries], places: [...x.places, ...places] } : x)) };
 			s.versions = [...s.versions, { ...version, places }];
 			s.merged++;
 			if (s.join?.id === e.join) (delete s.join, (s.last = { join: e.join, version: e.version }));
@@ -147,15 +149,16 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			return s;
 		}
 		case "hold": {
-			const { v: _v, at: _at, ev: _ev, ...hold } = e;
-			s.holds = { ...s.holds, [e.on]: { ...hold, since: e.at } };
+			const { v: _v, at: _at, ev: _ev, ...hold } = e, was = s.holds[e.on], stop = { ...hold, since: e.at }, his = was?.by === "boss" ? was : undefined, under = e.by === "boss" ? his?.under : stop;
+			s.holds = { ...s.holds, [e.on]: his && under ? { ...(e.by === "boss" ? stop : his), under } : stop };
 			if (e.by !== "boss") owe({ is: "hold", on: e.on });
 			return s;
 		}
 		case "go": {
-			s.holds = without(s.holds, e.on);
+			const under = s.holds[e.on]?.under;
+			s.holds = { ...without(s.holds, e.on), ...(under ? { [e.on]: under } : {}) };
 			if (e.on === "lane") s.went = e.n;
-			s.owed = s.owed.filter((o) => o.on !== e.on); // nobody need hear of a stop that is over
+			s.owed = s.owed.filter((o) => o.on !== e.on || o.n === under?.n); // nobody need hear of a stop that is over
 			return s;
 		}
 		case "told": return { ...s, owed: s.owed.filter((o) => o.n !== e.of), told: { ...s.told, [e.of]: { session: e.session, name: e.name, as: e.as, at: e.at } } };

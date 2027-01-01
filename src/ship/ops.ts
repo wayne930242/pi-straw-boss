@@ -9,7 +9,7 @@ import { printShip } from "../shipprint.ts";
 import { type ShipView, STEP_WORDS } from "../contracts/ship.ts";
 import { derive, subjects, ticketsIn } from "./derive.ts";
 import type { Body, Finding, Said, ShipEvent } from "./events.ts";
-import { type Entry, gateGreen, goodVerdict, joining, waiting } from "./fold.ts";
+import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, onlyRelease, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
 import { createParts } from "./parts.ts";
@@ -202,14 +202,19 @@ export function createShip(d: ShipDeps) {
 		onLane(a);
 		if (!a.lead) no(a.say("只有負責人或塔台能讓停住的清單繼續。", "Only the lead or the tower starts a stopped lane again."));
 		if (s.unknown) no(a.say("紀錄裡有這版 sb 看不懂的內容。更新 sb 才能繼續。", "The record holds something this sb does not know. Update sb to go on."));
-		if (!hold) return { ok: true, text: a.say("清單沒有停住。", "The lane is not stopped.") };
+		if (!hold) return { ok: true, text: s.holds.settings ? a.say(`修好 ${s.base} 上的 ${SHIP_JSON}，清單就會自己繼續。`, `Repair ${SHIP_JSON} on ${s.base}: the lane goes on by itself.`) : a.say("清單沒有停住。", "The lane is not stopped.") };
 		if (hold.by === "boss" && !a.boss) no(a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on."));
+		const tipNow = async () => readBase(s.root!, s.base!, (await remoteOf(s.root!)) !== undefined), round = s.join?.rounds.at(-1);
 		if (hold.why.is === "another-tree") {
-			const tip = await readBase(s.root!, s.base!, (await remoteOf(s.root!)) !== undefined);
+			const tip = await tipNow();
 			if (!goodVerdict(h.store.state, tip)) no(a.say(`${s.base} 的 ${short(tip)} 還沒有通過審查。請一個 reviewer 看過並用 ship verdict 回報，再用 go。`, `${short(tip)} on ${s.base} has no good review yet. Have a reviewer read it and report with ship verdict, then go.`));
 		}
-		h.store.append(a.by, { ev: "go", on: "lane" });
-		return { ok: true, text: a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
+		// What sb stopped goes on as a new join. His own pause stopped none; a join whose commit is on the base, or whose `merge` runs, is ended by the lane alone.
+		const landed = hold.by !== "boss" && round && s.join!.entries.length && gateGreen(s, s.join!, round) && await contains(s.root!, await tipNow(), round.head), { join: j, holds } = h.store.state;
+		const ends = j && hold.by !== "boss" && !landed && lastOf(mergeRuns(h.store.state, j.id, j.rounds.at(-1)?.head ?? "")) !== "open", under = holds.lane?.under;
+		h.store.append(a.by, { ev: "go", on: "lane" }, ...(ends ? [{ ev: "left" as const, join: j.id, why: "go" }] : []));
+		if (under) return { ok: true, text: a.say(`你的暫停結束了，但清單停著：${whyLine(a.lang, under.why)}。再用一次 go 讓它繼續。`, `Your pause is over, but the lane is stopped: ${whyLine(a.lang, under.why)}. Another go starts it again.`) };
+		return { ok: true, text: j && !ends ? a.say("清單繼續了。", "The lane goes on.") : a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
 	}
 	const onLane = (a: Asked) => { const on = text(a.r.on); if (on && on !== "lane") no(a.say(`目標還不歸 sb 部署，現在只有 lane。`, `sb does not deploy to targets yet: only the lane can be named.`)); };
 	/** A reviewer child's word on one commit. Its launch proves whose child it is and what it was started as. */

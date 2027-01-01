@@ -105,14 +105,14 @@ export function createLane(d: LaneDeps) {
 	};
 	/** The lane stops, and the join with it: what goes on afterwards is a new one. His own hold stays his. */
 	const halt = (why: Why, run?: string) => { const j = st().join; add(...stop(why, run), ...(j ? [{ ev: "left" as const, join: j.id, why: why.is }] : [])); };
-	const stop = (why: Why, run?: string): Body[] => ([why.is, "hold"].includes(st().holds.lane?.why.is ?? "") ? [] : [{ ev: "hold", on: "lane", why, ...(run ? { run } : {}) }]);
+	const stop = (why: Why, run?: string): Body[] => ([st().holds.lane, st().holds.lane?.under].some((h) => h?.why.is === why.is) ? [] : [{ ev: "hold", on: "lane", why, ...(run ? { run } : {}) }]);
 
 	// ---- before the join
-	/** The settings on the base as it was last fetched; a wrong file leaves the last good ones in force. */
+	/** The settings on the base as it was last fetched. A wrong file leaves the last good ones in force; with none yet nothing is joined until it reads well. */
 	async function settings(tip?: string): Promise<Settings | undefined> {
 		const at = tip ?? await shaOf(root(), baseRef(st().base!, await remote())), read = at ? await settingsAt(root(), at) : undefined, held = st().holds.settings;
 		if (read?.ok) return (held && tip ? add({ ev: "go", on: "settings" }) : undefined, read.settings);
-		if (tip && read) { if (!st().settings) halt({ is: "settings", raw: read.why }); else if (!held) add({ ev: "hold", on: "settings", why: { is: "settings", raw: read.why } }); }
+		if (tip && read && !held) add({ ev: "hold", on: "settings", why: { is: "settings", raw: read.why } });
 		return st().settings;
 	}
 	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. */
@@ -164,15 +164,16 @@ export function createLane(d: LaneDeps) {
 		if (moved && before.slice(-MOVES).length === MOVES && before.slice(1 - MOVES).every((r) => r.moved)) return halt({ is: "moved", raw: await git(root(), ["log", "-1", "--format=%an: %s", tip]) });
 		const fix = (head: string, tree: string) => add({ ev: "round", join: j.id, round: before.length + 1, base: tip, head, tree, entries: on.map((e) => e.id), resolved: [], ...(moved ? { moved: true as const } : {}) });
 		if (!j.entries.length) return fix(tip, await treeOf(root(), tip));
-		// Somebody merged it by hand: it is on the base, and nobody tested it there.
-		for (const e of on) if (await contains(root(), tip, e.head)) return landed(j, { head: e.head, base: e.base, entries: [e.id] }, tip);
+		for (const e of on) if (await contains(root(), tip, e.head)) {
+			for (const { version, join, commit, tree, unchecked } of st().versions) if (!unchecked && await contains(root(), commit, e.head)) return add({ ev: "merged", version, join, commit, tree, entries: [e.id] }); // sb's own version carried it
+			return landed(j, { head: e.head, base: e.base, entries: [e.id] }, tip); // somebody merged it by hand: nobody tested it there
+		}
 		let head = tip, tree = "";
 		for (const e of on) {
-			const wrong = await brokeSettings(root(), tip, e.head);
-			if (wrong) return add({ ev: "back", entry: e.id, why: { is: "settings", raw: wrong } });
 			const both = await mergeTrees(root(), head, e.head);
 			if ("conflicts" in both) return await repair({ is: "conflict", join: j, entry: e, files: both.conflicts }) ? undefined : add({ ev: "back", entry: e.id, why: { is: "conflict", raw: both.conflicts.slice(0, 5).join(", ") } });
-			tree = both.tree;
+			const wrong = await brokeSettings(root(), head, tree = both.tree); // as it is joined: a fault its branch only inherited is gone by then
+			if (wrong) return add({ ev: "back", entry: e.id, why: { is: "settings", raw: wrong } });
 			head = await commitMerge(root(), tree, [head, e.head], `Merge ${e.branch} (${j.version})\n\n${e.title}`);
 		}
 		fix(head, tree);
@@ -181,13 +182,17 @@ export function createLane(d: LaneDeps) {
 	const read = async (j: Join, r: Round) => { for (const p of d.parts) if (p.read) return p.read(j, r, st()); return { stop: { is: "no-agent" as const } }; };
 	async function advance(j: Join, known: Settings | undefined): Promise<void> {
 		const s = st(), on = aboard(s), r = j.rounds.at(-1);
+		if (r && lastOf(mergeRuns(s, j.id, r.head)) === "open") return; // whatever is said or moves meanwhile: a `merge` that runs is neither ended nor doubled
 		if (j.entries.length && !on.length) return add({ ev: "left", join: j.id, why: "empty" });
 		if (!r || r.entries.join() !== on.map((e) => e.id).join()) return newRound(j);
 		// An urgent one takes the lane before the gate is green, never after, and not while he has it paused: nothing would start in its place.
 		if (known && (!s.holds.lane || soft(s.holds.lane)) && !gateGreen(s, j, r) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
 		if (copied !== r.head && await remote()) { await pushCopy(root(), j.version, r.head); copied = r.head; }
 		const seen = await read(j, r);
-		if (typeof seen === "object") return "stop" in seen ? halt(seen.stop) : add(...seen.off.map((x) => ({ ev: "back" as const, ...x })));
+		if (typeof seen === "object") {
+			if (r.head !== r.base && gateGreen(st(), j, r)) { const tip = await tipNow(); if (await contains(root(), tip, r.head)) return landed(j, r, tip); } // it reached the base before that was said
+			return "stop" in seen ? halt(seen.stop) : add(...seen.off.map((x) => ({ ev: "back" as const, ...x })));
+		}
 		for (const step of j.settings.gate) {
 			const runs = stepRuns(st(), j.id, r.head, step), is = due(runs);
 			if (is === "ok") continue;
@@ -213,7 +218,6 @@ export function createLane(d: LaneDeps) {
 	// ---- the base
 	/** The round is green and read: the base is moved, never by force, and read back. Whatever a push or `merge` said, the base decides. */
 	async function land(j: Join, r: Round): Promise<void> {
-		if (lastOf(mergeRuns(st(), j.id, r.head)) === "open") return; // whatever moved meanwhile: a `merge` that runs is neither ended nor doubled
 		const far = await remote(), tip = await tipNow();
 		if (await contains(root(), tip, r.head)) return landed(j, r, tip);
 		if (tip !== r.base && !(r.entries.length && await contains(root(), tip, r.base) && await onlyRelease(root(), r.base, tip))) return newRound(j, true);
@@ -256,11 +260,10 @@ export function createLane(d: LaneDeps) {
 			if (await remote()) await pushCopy(root(), s.last.version, undefined);
 			[cleared, copied] = [s.last.join, undefined];
 		}
-		for (const id of await pins(root())) if (s.entries[id]?.state !== "ready") await unpin(root(), id);
+		for (const id of await pins(root())) if ((st().entries[id]?.state ?? "ready") !== "ready") await unpin(root(), id); // one it does not know yet is being registered
 		tidied = s.n;
 	}
-	async function pass() {
-		if (st().unknown || !st().root || (st().on !== "on" && st().on !== "off")) return;
+	async function work() {
 		waits = false;
 		try {
 			for (let n = -1, turns = 0; n !== st().n && turns < 200; turns++) {
@@ -269,17 +272,23 @@ export function createLane(d: LaneDeps) {
 				const known = await settings();
 				if (known) await guards(known.gate);
 				const j = st().join;
+				if (!j) await tidy().catch(() => undefined); // what the last join left goes before the next one begins; where it cannot, the pass says so at its end
 				await (j ? advance(j, known) : start(known));
 			}
 			failing = undefined;
-			if (!waits && soft(st().holds.lane)) add({ ev: "go", on: "lane" });
+			const h = st().holds.lane;
+			if (!waits && soft(h) && !(h!.why.is === "not-now" && openRuns(st()).length)) add({ ev: "go", on: "lane" }); // one that runs may say it again
 			await tidy();
 		} catch (error) {
 			const said = refusal((error as Error).message);
 			d.log("ship-failed", { repo: d.id, error: said });
 			waitOn({ is: "offline", raw: said }, (failing ??= now()), undefined, FAILING_MS);
 		}
-		for (const p of d.parts) try { await p.tick?.(st(), now()); } catch (error) { d.log("ship-part-failed", { repo: d.id, error: (error as Error).message.slice(0, 300) }); }
+	}
+	async function pass() {
+		if (!st().root || (st().on !== "on" && st().on !== "off")) return;
+		if (!st().unknown) await work();
+		for (const p of d.parts) if (!st().unknown || p.tells) try { await p.tick?.(st(), now()); } catch (error) { d.log("ship-part-failed", { repo: d.id, error: (error as Error).message.slice(0, 300) }); }
 	}
 	return { look: serial(pass, (error) => d.log("ship-failed", { repo: d.id, error: error.message.slice(0, 300) })) };
 }

@@ -24,15 +24,17 @@ export function repairOf(lang: Lang, e: Entry, base: string): string {
 		default: return say(`在 ${e.branch} 上修好，請人審過新的版本，再呼叫 ship。`, `Repair it on ${e.branch}, have the new head reviewed, then call ship again.`);
 	}
 }
-/** How a stopped lane goes on. */
-export function wayOn(lang: Lang, why: Why, base: string, tip?: string): string {
+/** How a stopped lane goes on. `known`: settings that were good are in force. */
+export function wayOn(lang: Lang, why: Why, base: string, known: boolean): string {
 	const say = sayIn(lang), go = say('修好後用 ship {"do":"go","on":"lane"} 繼續。', 'Then start it again with ship {"do":"go","on":"lane"}.');
 	switch (why.is) {
 		case "refused": return say(`在 .straw-boss/ship.json 設定 merge（能把 $SHIP_BRANCH 合進 ${base} 的指令），再用 ship go。`, `Set merge in .straw-boss/ship.json (a command that merges $SHIP_BRANCH into ${base}), then go.`);
-		case "base-red": return say(`在分支上修好 ${base} 的測試，用 ship 的 urgent 登記；修好的版本合併後，或 ${base} 自己通過後，這裡會自己繼續。`, `Repair ${base}'s tests on a branch and ship it with urgent. The lane goes on by itself once that is merged or ${base} passes.`);
-		case "another-tree": return say(`請審查者看 ${base} 上的 ${tip ? short(tip) : "最新版本"} 並用 ship verdict 回報，再用 ship go。`, `Have a reviewer read ${tip ? short(tip) : "the tip"} of ${base} and report it with a ship verdict, then go.`);
+		case "base-red": return say(`在分支上修好 ${base} 的測試，用 ship 的 urgent 登記。修好的版本合併後，或 ${base} 有新的版本而且通過後，這裡會自己繼續。如果不是 ${base} 的錯，用 ship {"do":"go","on":"lane"} 再試。`, `Repair ${base}'s tests on a branch and ship it with urgent. The lane goes on by itself once that is merged, or ${base} has moved and passes. If the fault was not ${base}'s, start it again with ship {"do":"go","on":"lane"}.`);
+		case "another-tree": return say(`請審查者看 ${base} 上的最新版本並用 ship verdict 回報，再用 ship go。`, `Have a reviewer read the tip of ${base} and report it with a ship verdict, then go.`);
 		case "not-now": case "offline": case "dirty": return say("sb 每 15 分鐘會自己再試一次。", "sb tries again by itself every 15 minutes.");
-		case "settings": return say(`修好 ${base} 上的 .straw-boss/ship.json。在那之前沿用上一次有效的設定。`, `Repair .straw-boss/ship.json on ${base}. Until then the last valid settings stay in force.`);
+		case "settings": return known ? say(`修好 ${base} 上的 .straw-boss/ship.json。在那之前沿用上一次有效的設定。`, `Repair .straw-boss/ship.json on ${base}. Until then the last valid settings stay in force.`)
+			: say(`修好 ${base} 上的 .straw-boss/ship.json。在那之前什麼都不會合併，修好後會自己繼續。`, `Repair .straw-boss/ship.json on ${base}. Until then nothing is joined; it goes on by itself afterwards.`);
+		case "unknown-event": return say("更新這台電腦的 sb。看得懂之後會自己繼續。", "Update sb on this computer. It goes on by itself once sb can read the record.");
 		default: return go;
 	}
 }

@@ -110,3 +110,17 @@ test("folding again, or from the state at any cut, gives the same state", () => 
 	const later = trim(whole, 31 * 24 * 3600_000);
 	assert.deepEqual([Object.keys(later.entries), later.merged, later.places], [[], 1, 2]);
 });
+
+test("what stops the lane beneath his pause is owed at once, and stands when he lifts the pause", () => {
+	const pause: Body & { by: string } = { ev: "hold", on: "lane", why: { is: "hold" }, by: "boss" }, refused: Body = { ev: "hold", on: "lane", why: { is: "refused" } }, go: Body = { ev: "go", on: "lane" };
+	const paused = state(on, pause, refused);
+	assert.deepEqual([paused.holds.lane!.why.is, paused.holds.lane!.under!.why.is, paused.owed.map((o) => o.n)], ["hold", "refused", [3]]);
+	const lifted = state(on, pause, refused, { ...pause, until: 9 }, go);
+	assert.deepEqual([lifted.holds.lane!.why.is, lifted.owed.length], ["refused", 1], "also where he changed until when");
+	assert.deepEqual([state(on, pause, refused, go, go).holds, state(on, pause, refused, go, go).owed], [{}, []]);
+});
+
+test("an entry that a version carries already is added to it, and repairs no red base", () => {
+	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), merged("j1", ["ea"]), { ev: "hold", on: "lane", why: { is: "base-red" } }, join("j2", ["eb"], "v2"), merged("j1", ["eb"]));
+	assert.deepEqual([s.versions.map((v) => [v.version, v.entries, v.places.map((p) => p.place)]), s.merged, s.entries.eb!.state, s.entries.eb!.version, s.holds.lane?.why.is], [[["v1", ["ea", "eb"], [1, 2]]], 1, "merged", "v1", "base-red"]);
+});
