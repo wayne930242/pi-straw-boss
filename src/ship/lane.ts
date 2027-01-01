@@ -36,7 +36,9 @@ export function createLane(d: LaneDeps) {
 	const dirOf = (kind: RunKind) => join(d.worktrees, d.id, kind === "guard" ? "guard" : "ship");
 	const root = () => st().root!, remote = async () => (await remoteOf(root())) !== undefined, tipNow = async () => readBase(root(), st().base!, await remote());
 	/** What only this process knows, all of it a saving: since when git fails, whether this pass waits for something, what is tidied, when the red base was looked at. */
-	let failing: number | undefined, waits = false, tidied = -1, copied: string | undefined, cleared: string | undefined, basedAt = 0;
+	let failing: number | undefined, waits = false, tidied = -1, copied: string | undefined, cleared: string | undefined, basedAt = 0, looks = 0;
+	/** Pins whose entry is not known, by the look that found them first. */
+	let strange = new Map<string, number>();
 
 	// ---- commands
 	async function launch(r: Run) {
@@ -67,7 +69,7 @@ export function createLane(d: LaneDeps) {
 	};
 	const finish = async (r: Run, exit: Exit) => {
 		const mine = wanted(st(), r), changed = exit.code === 0 && r.kind !== "merge" ? await changedIn(dirOf(r.kind), r.head) : [];
-		const result = exit.stopped ? (mine ? "lost" : "stopped") : exit.late || changed.length ? "red" : exit.code === 0 ? "ok" : exit.code === 75 ? "notnow" : "red";
+		const result = exit.stopped || (exit.code === null && !exit.late) ? (mine ? "lost" : "stopped") : exit.late || changed.length ? "red" : exit.code === 0 ? "ok" : exit.code === 75 ? "notnow" : "red";
 		const line = changed.length ? `it changed tracked files: ${changed.slice(0, 5).join(", ")}${changed.length > 5 ? ` (+${changed.length - 5})` : ""}` : wordOf(store.dir, r.run, result === "red" && !exit.late);
 		add({ ev: "end", run: r.run, result, ...(exit.code !== null ? { exit: exit.code } : {}), ...(line ? { line } : {}) });
 	};
@@ -103,6 +105,12 @@ export function createLane(d: LaneDeps) {
 		waits = true;
 		if (now() - since >= after && !st().holds.lane) add({ ev: "hold", on: "lane", why, until: now() + AGAIN_MS, ...(run ? { run } : {}) });
 	};
+	/** A "not now" that is over: its step ended otherwise since, or nobody asks for it any more. While it waits or runs again the stop stands, whatever else runs. */
+	const answeredSince = (h: Hold | undefined): boolean => {
+		if (h?.why.is !== "not-now") return false;
+		const s = st(), said = s.runs[h.run ?? ""], last = said && Object.values(s.runs).findLast((r) => r.of === said.of && r.step === said.step && r.kind === said.kind && r.on === said.on);
+		return !last || !wanted(s, last) || last.end?.result === "ok" || last.end?.result === "red";
+	};
 	/** The lane stops, and the join with it: what goes on afterwards is a new one. His own hold stays his. */
 	const halt = (why: Why, run?: string) => { const j = st().join; add(...stop(why, run), ...(j ? [{ ev: "left" as const, join: j.id, why: why.is }] : [])); };
 	const stop = (why: Why, run?: string): Body[] => ([st().holds.lane, st().holds.lane?.under].some((h) => h?.why.is === why.is) ? [] : [{ ev: "hold", on: "lane", why, ...(run ? { run } : {}) }]);
@@ -118,12 +126,13 @@ export function createLane(d: LaneDeps) {
 	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. */
 	async function guards(gate: readonly string[]) {
 		if (openRuns(st()).some((r) => r.kind === "guard")) return;
+		const j = st().join, merging = j !== undefined && mergeRuns(st(), j.id, j.rounds.at(-1)?.head ?? "").length > 0; // the join ends by what the base says, which `advance` reads
 		for (const e of inOrder(st())) for (const step of gate.slice(0, -1)) {
 			const runs = stepRuns(st(), e.id, e.head, step), is = due(runs);
 			if (is === "ok") continue;
 			if (is === "run") return begin("guard", e.id, e.head, step);
 			if (is === "red") add({ ev: "back", entry: e.id, why: { is: "guard", ...lineOf(runs.at(-1)) }, run: runs.at(-1)!.run });
-			if (is === "lost" && !st().holds.lane) halt({ is: "lost", raw: step }, runs.at(-1)!.run);
+			if (is === "lost" && !st().holds.lane && !merging) halt({ is: "lost", raw: step }, runs.at(-1)!.run);
 			break;
 		}
 	}
@@ -255,20 +264,28 @@ export function createLane(d: LaneDeps) {
 	/** sb's own copies and pins go with what they were for. */
 	async function tidy() {
 		const s = st();
-		if (tidied === s.n) return;
+		if (tidied === s.n && !strange.size) return;
 		if (s.last && cleared !== s.last.join && s.join?.version !== s.last.version) {
 			if (await remote()) await pushCopy(root(), s.last.version, undefined);
 			[cleared, copied] = [s.last.join, undefined];
 		}
-		for (const id of await pins(root())) if ((st().entries[id]?.state ?? "ready") !== "ready") await unpin(root(), id); // one it does not know yet is being registered
+		const found = new Map<string, number>();
+		for (const id of await pins(root())) {
+			const e = st().entries[id], since = strange.get(id) ?? looks;
+			if (e ? e.state !== "ready" : since < looks) await unpin(root(), id);
+			else if (!e) found.set(id, since); // it may be being registered; at the next look it is one whose server was killed before it wrote the entry
+		}
+		strange = found;
 		tidied = s.n;
 	}
 	async function work() {
 		waits = false;
+		looks++;
 		try {
 			for (let n = -1, turns = 0; n !== st().n && turns < 200; turns++) {
 				n = st().n;
 				await settle();
+				if (answeredSince(st().holds.lane)) add({ ev: "go", on: "lane" });
 				const known = await settings();
 				if (known) await guards(known.gate);
 				const j = st().join;
@@ -277,7 +294,7 @@ export function createLane(d: LaneDeps) {
 			}
 			failing = undefined;
 			const h = st().holds.lane;
-			if (!waits && soft(h) && !(h!.why.is === "not-now" && openRuns(st()).length)) add({ ev: "go", on: "lane" }); // one that runs may say it again
+			if (!waits && soft(h) && h!.why.is !== "not-now") add({ ev: "go", on: "lane" });
 			await tidy();
 		} catch (error) {
 			const said = refusal((error as Error).message);

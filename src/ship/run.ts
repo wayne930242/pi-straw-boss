@@ -16,7 +16,7 @@ import { runDir, shipDir } from "./store.ts";
 // does not take it along: the wrapper keeps the log and the time limit and writes `exit.json`, by which the next server knows how it ended. A guard or gate step runs inside `heavy run`; `merge` holds no slot.
 
 export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string }
-export interface Exit { code: number | null; /** It was told to end. */ stopped?: true; /** It ran into its limit. */ late?: true; at: number }
+export interface Exit { /** `null`: a signal ended it, so nobody knows how it would have ended. */ code: number | null; /** It was told to end. */ stopped?: true; /** It ran into its limit. */ late?: true; at: number }
 export interface Runner {
 	start(run: string, c: Command, env: NodeJS.ProcessEnv): void;
 	exit(run: string): Exit | undefined;
@@ -25,8 +25,8 @@ export interface Runner {
 	stop(run: string): Promise<void>;
 }
 const json = <T>(file: string): T | undefined => { try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return undefined; } };
-/** The server's own environment without the marks of a session, a turn or a slot it may have been started in. */
-export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([k]) => !/^(GIT_|PI_SUBAGENT_|PI_INTERCOM_|HERDR_|STRAW_BOSS_(RUN_|ROLE|OWNER)|SB_(SESSION_|TOP_SESSION|TURN_|HEAVY_|TODO|TIER))/.test(k)));
+/** The server's own environment without the marks of a session, a turn or a slot it may have been started in. MSBuild's nodes end with their build: one left in a command's group would be lent to another project's build, and ended under it. */
+export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ MSBUILDDISABLENODEREUSE: "1", ...Object.fromEntries(Object.entries(env).filter(([k]) => !/^(GIT_|PI_SUBAGENT_|PI_INTERCOM_|HERDR_|STRAW_BOSS_(RUN_|ROLE|OWNER)|SB_(SESSION_|TOP_SESSION|TURN_|HEAVY_|TODO|TIER))/.test(k))) });
 
 /** The runs of one registry, as processes. `ended` hears of one this server started as it ends. */
 export function createRunner(o: { dir: string; id: string; cli: string; ended(): void; procs?: Procs }): Runner {
@@ -90,8 +90,9 @@ export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
 	clearInterval(timer);
 	if (child.pid !== undefined) forgetOwned(child.pid);
 	// Its shell's end is the command's: a server it left running holds the pipes and would hold the lane. What is in its group ends; what went into a group of its own only loses the log.
-	const group = c.heavy === undefined ? child.pid : json<{ pid?: number }>(slot)?.pid;
-	await Promise.all([group === undefined ? undefined : endLeft(group, LEFT_MS).catch((error: Error) => write(`sb: what it left running was not ended: ${error.message}\n`)), new Promise<void>((done) => { const wait = setTimeout(done, LEFT_MS); void closed.then(() => (clearTimeout(wait), done())); })]);
+	// A `heavy run` that was killed left its program running: that is known by when it started, and ends too.
+	const own: { pid?: number | undefined; started?: string; birth?: string } | undefined = c.heavy === undefined ? { pid: child.pid } : json(slot);
+	await Promise.all([own?.pid === undefined ? undefined : endLeft(own.pid, LEFT_MS, own).catch((error: Error) => write(`sb: what it left running was not ended: ${error.message}\n`)), new Promise<void>((done) => { const wait = setTimeout(done, LEFT_MS); void closed.then(() => (clearTimeout(wait), done())); })]);
 	for (const out of [child.stdout, child.stderr]) out.destroy();
 	if (carry && !PROGRESS.test(carry)) write(carry);
 	closeSync(log);

@@ -53,6 +53,10 @@ A command is over when its shell ends.
 sb then ends what the command left running, such as a server it started in the background, and goes by the command's exit code.
 A server that detaches itself into a process group of its own is not ended, so stop it in the command.
 
+This also ends a build server that a command started and that stays in its process group to wait for the next build.
+For .NET, sb sets `MSBUILDDISABLENODEREUSE=1`, so MSBuild keeps none, unless the sb server's environment already sets that variable.
+If another project builds on a server that your command may start, turn that server off in the command.
+
 ## Settings
 
 Everything in `.straw-boss/ship.json` is optional. sb reads it on the base, so a branch cannot change the test it is judged by.

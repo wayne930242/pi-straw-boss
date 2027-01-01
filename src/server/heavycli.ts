@@ -13,6 +13,7 @@ import { isTier } from "../priority.ts";
 import { endGroup } from "../procs/group.ts";
 import { forgetOwned } from "../procs/killguard.ts";
 import { codeOf, startProgram } from "../procs/program.ts";
+import { beganOf } from "../startof.ts";
 import { heldDuration } from "./awake.ts";
 import { megabytes, readSlotUse, useText } from "./slotuse.ts";
 import { lockDirOf } from "./trainlock.ts";
@@ -71,7 +72,7 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	if (taken === "stopped") return STOPPED;
 	const { held, caps } = taken;
 	try {
-		const at = now(), note = (pid?: number) => { if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at, held: Boolean(held), pid })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } };
+		const at = now(), note = (pid?: number) => { if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at, held: Boolean(held), pid, ...(pid === undefined ? {} : beganOf(pid)) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } };
 		note(); // a link job's time limit counts from here (jobs/exec.ts), and a ship lane ends what the program leaves in its group (ship/run.ts); nothing is printed
 		return await runProgram(program, held, { ...io, env: { ...io.env, ...Object.fromEntries(caps?.set ?? []) } }, stop.asked, note);
 	} finally {
