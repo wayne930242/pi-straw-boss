@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { type HerdrRun, panes, type Session } from "../herdr.ts";
 import { leadOf, projectOf } from "../lead.ts";
 import { localeOf } from "../locale.ts";
@@ -22,7 +23,7 @@ export function startShip({ slot, env, now, run, log, client, towers }: ShipHost
 	const live = async () => { const c = client(), there = c?.isConnected() ? await c.listSessions().catch(() => undefined) : undefined; return (known = there ?? known, there ?? []); };
 	const hearer = (s: Session | undefined) => s && { session: s.id, name: s.name ?? s.id.slice(0, 8) };
 	const ship = createShip({
-		stateDir: slot.stateDir, sessionsDir: sessionsDir(env), worktrees: worktreeRoot(env), cli: serverCli(), env, now, log, project: projectOf,
+		stateDir: slot.stateDir, sessionsDir: sessionsDir(env), worktrees: worktreeRoot(env), cli: serverCli(), env, now, log, project: projectOf, tabs: { run, sleep },
 		nameOf: (session) => { const s = known.find((x) => x.id === session); return s && { name: s.name ?? session.slice(0, 8), live: true }; },
 		tell: {
 			lang: () => langOf(localeOf(env, slot.stateDir)),

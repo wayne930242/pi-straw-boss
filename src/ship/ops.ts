@@ -7,15 +7,17 @@ import { lineageHead } from "../pool/lineage.ts";
 import { tieChild, tieQuery } from "../server/childtie.ts";
 import { printShip } from "../shipprint.ts";
 import { type ShipView, STEP_WORDS } from "../contracts/ship.ts";
+import { entriesOf } from "./brief.ts";
 import { derive, subjects, ticketsIn } from "./derive.ts";
-import type { Body, Finding, Said, ShipEvent } from "./events.ts";
-import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, waiting } from "./fold.ts";
+import { type Body, type Finding, type Said, type ShipEvent, shipTab, type Word } from "./events.ts";
+import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, serious, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, onlyRelease, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
 import { createParts } from "./parts.ts";
 import { createRunner, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
+import { seated, type TabHost } from "./tabs.ts";
 import type { TellDeps } from "./tell.ts";
 import { type NameOf, viewOf } from "./view.ts";
 import { langOf, line, type Say, sayIn, short, since, whyLine, word } from "./words.ts";
@@ -31,7 +33,7 @@ export type ShipReply = { ok: true; text: string; [key: string]: unknown } | { o
 export interface ShipDeps {
 	stateDir: string; sessionsDir: string; worktrees: string; cli: string; env: NodeJS.ProcessEnv;
 	now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
-	tell: TellDeps; nameOf: NameOf; project?(root: string): string | undefined;
+	tell: TellDeps; tabs: Pick<TabHost, "run" | "sleep" | "mono" | "roles">; nameOf: NameOf; project?(root: string): string | undefined;
 	/** For tests: the processes, and a word after each event. */ runner?(o: { dir: string; id: string; ended(): void }): Runner; wrote?(e: ShipEvent): void;
 }
 class Refused extends Error {}
@@ -42,12 +44,13 @@ const text = (v: unknown): string | undefined => (typeof v === "string" && v.tri
 
 export function createShip(d: ShipDeps) {
 	const homes = new Map<string, Home>(), queue = new Map<string, Promise<unknown>>();
+	const tabs: TabHost = { ...d.tabs, stateDir: d.stateDir, worktrees: d.worktrees, log: d.log, seated: () => [...homes.values()].reduce((n, h) => n + seated(h.store, d.now()), 0) };
 	function home(id: string): Home {
 		const known = homes.get(id);
 		if (known) return known;
 		const dir = join(shipDir(d.stateDir), id), store = openStore(dir, { now: d.now, wrote: (e) => { d.wrote?.(e); for (const p of parts) void (async () => p.event?.(e, store.state))().catch((error: Error) => d.log("ship-part-failed", { repo: id, error: error.message.slice(0, 300) })); } });
 		const look = () => void made.lane.look(), name = () => store.state.name ?? id.slice(0, -9);
-		const parts = createParts({ ...d.tell, id, get name() { return name(); }, store, now: d.now, look });
+		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, now: d.now, look });
 		const runner = d.runner?.({ dir, id, ended: look }) ?? createRunner({ dir, id, cli: d.cli, ended: look });
 		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, now: d.now, log: d.log }) };
 		homes.set(id, made);
@@ -217,6 +220,25 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: j && !ends ? a.say("清單繼續了。", "The lane goes on.") : a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
 	}
 	const onLane = (a: Asked) => { const on = text(a.r.on); if (on && on !== "lane") no(a.say(`目標還不歸 sb 部署，現在只有 lane。`, `sb does not deploy to targets yet: only the lane can be named.`)); };
+	const findingsIn = (a: Asked): Finding[] => (Array.isArray(a.r.findings) ? a.r.findings : []).slice(0, FINDINGS).map((f: Partial<Finding>): Finding => ({ level: /^P[0-3]$/.test(String(f?.level)) ? f.level! : no("ship verdict: a finding has a level P0 to P3"), text: text(f?.text) ?? no("ship verdict: a finding has a text"), ...(text(f?.entry) ? { entry: text(f?.entry)! } : {}) }));
+	/** The one call of a tab that sb opened (tabs.ts). Its session is named by its run, so no other session's call counts for it. */
+	async function answered(a: Asked, verb: string): Promise<ShipReply> {
+		const tab = shipTab(a.session), gate = verb === "gate" && tab?.kind === "joiner"; // git is asked before the record: nothing may end the run between that look and the answer
+		const head = gate ? await shaOf(a.cwd, "HEAD") : undefined, loose = gate ? (await statusOf(a.cwd)).changed : [];
+		const h = [...homes.values()].find((x) => tab && x.store.state.runs[tab.run]?.kind === tab.kind) ?? no("Only the tab that sb opened for this answers it"), s = h.store.state, r = s.runs[tab!.run]!, done = { ok: true as const, text: "It is recorded. Your work here is done." };
+		if (r.end) return r.end.result === "ok" ? done : no("This is over: sb asked for it again, or no longer needs it. Nothing was recorded.");
+		if (!{ read: ["verdict"], joiner: ["gate", "back", "stop"], deployer: ["again", "blame", "hold"] }[tab!.kind].includes(verb)) no(`ship: no verb ${line(verb, 40)} here`);
+		if (loose.length) no(`Not committed: ${loose.slice(0, 5).map((f) => line(f)).join(", ")}. Commit it, then call ship again.`);
+		const on = entriesOf(s, r), among = on.length ? on : Object.values(s.entries).filter((e) => e.version);
+		const entry = (said: unknown): string => { const want = text(said)?.replace(/^#/, ""); return (among.find((e) => e.id === want || String(e.place) === want) ?? no(`${want ? `#${want} is not in this` : "This names no entry"}: say which one in entry${on.length ? `, one of ${on.map((e) => `#${e.place}`).join(", ")}` : ""}`)).id; };
+		const why = () => text(a.r.why) ?? no(`ship ${verb}: say why, in one line`), end = (word?: Word): Body => ({ ev: "end", run: r.run, result: "ok", ...(word ? { word } : {}) });
+		if (verb === "verdict") {
+			const findings = findingsIn(a).map((f): Finding => (serious(f) || f.entry ? { ...f, entry: entry(f.entry) } : f));
+			if (a.r.ok !== !findings.some(serious)) no("ship verdict: ok is true without a P0 or P1, and false with one");
+			h.store.append(a.by, { ev: "verdict", run: r.run, head: r.head, ok: a.r.ok as boolean, findings }, end());
+		} else h.store.append(a.by, end({ do: verb, ...(verb === "back" || verb === "blame" ? { entry: entry(a.r.entry) } : {}), ...(verb === "gate" || verb === "again" ? {} : { why: why() }), ...(head ? { head } : {}) }));
+		return done;
+	}
 	/** A reviewer child's word on one commit. Its launch proves whose child it is and what it was started as. */
 	async function verdict(a: Asked): Promise<ShipReply> {
 		const q = tieQuery(a.r) ?? no("ship verdict is for a reviewer that a main started"), tied = tieChild(d.sessionsDir, q);
@@ -228,8 +250,7 @@ export function createShip(d: ShipDeps) {
 		const head = /^[0-9a-f]{7,40}$/.test(said) ? await shaOf(a.cwd, said) : undefined;
 		if (!head) return no(a.say(`${said} 不是這個專案的版本。`, `${said} is no commit of this repository.`));
 		if (typeof a.r.ok !== "boolean") no("ship verdict: ok is true or false");
-		const findings = (Array.isArray(a.r.findings) ? a.r.findings : []).slice(0, FINDINGS).map((f: Partial<Finding>): Finding => ({ level: /^P[0-3]$/.test(String(f?.level)) ? f.level! : no("ship verdict: a finding has a level P0 to P3"), text: text(f?.text) ?? no("ship verdict: a finding has a text"), ...(text(f?.entry) ? { entry: text(f?.entry)! } : {}) }));
-		const h = home(repo.id), last = h.store.state.verdicts.findLast((v) => v.head === head), by = `session:${q.child}`;
+		const findings = findingsIn(a), h = home(repo.id), last = h.store.state.verdicts.findLast((v) => v.head === head), by = `session:${q.child}`;
 		if (!last || last.by !== by || last.ok !== a.r.ok || JSON.stringify(last.findings) !== JSON.stringify(findings)) h.store.append(by, { ev: "verdict", head, ok: a.r.ok as boolean, findings });
 		const good = goodVerdict(h.store.state, head);
 		return { ok: true, text: good ? a.say(`${short(head)} 記為審過。`, `${short(head)} is recorded as reviewed.`) : a.say(`${short(head)} 記為還不能合併。`, `${short(head)} is recorded as not ready to merge.`), head };
@@ -260,10 +281,10 @@ export function createShip(d: ShipDeps) {
 	return {
 		async request(r: ShipRequest): Promise<ShipReply> {
 			try {
-				const a = asked(r), verb = text(r.do) ?? "ready", job = { ready, withdraw, go, verdict, list, on: (x: Asked) => boss(x, "on"), off: (x: Asked) => boss(x, "off"), hold: (x: Asked) => boss(x, "hold") }[verb];
-				if (!job) return { ok: false, error: `ship: no verb ${line(verb, 40)}` };
-				if (verb === "list") return await list(a);
-				const done = await turn("all", () => job(a));
+				const a = asked(r), verb = text(r.do) ?? "ready", job = { ready, withdraw, go, verdict, list, on: (x: Asked) => boss(x, "on"), off: (x: Asked) => boss(x, "off"), hold: (x: Asked) => boss(x, "hold") }[verb], own = r.role === "tab" ? (x: Asked) => answered(x, verb) : undefined;
+				if (!own && !job) return { ok: false, error: `ship: no verb ${line(verb, 40)}` };
+				if (!own && verb === "list") return await list(a);
+				const done = await turn("all", () => (own ?? job!)(a));
 				for (const h of homes.values()) void h.lane.look();
 				return done;
 			} catch (error) {

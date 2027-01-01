@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { ShipEvent } from "../src/ship/events.ts";
 import type { State } from "../src/ship/fold.ts";
 import { foldAll } from "../src/ship/fold.ts";
-import { createShip, type Ship, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
+import { createShip, type Ship, type ShipDeps, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
 import { createRunner, type Runner } from "../src/ship/run.ts";
 import { runDir } from "../src/ship/store.ts";
 
@@ -27,7 +27,7 @@ export function commit(dir: string, files: Record<string, string | undefined>, m
 }
 /** How a command of the fake runner ends: run for real, not at all yet, or as told. */
 export type Play = "real" | "held" | "lost" | { /** `null`: the wrapper cannot say. */ code: number | null; out?: string; late?: true };
-export interface WorldOptions { /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play }
+export interface WorldOptions { /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play; /** Where tabs open; without it there is no Herdr. */ tabs?: ShipDeps["tabs"] }
 
 export class ShipWorld {
 	readonly dir = realpathSync(mkdtempSync(join(tmpdir(), "ship-")));
@@ -38,6 +38,7 @@ export class ShipWorld {
 	readonly worktrees = join(this.dir, "worktrees");
 	readonly remote: boolean;
 	readonly real: boolean;
+	readonly tabs: ShipDeps["tabs"];
 	now = Date.UTC(2027, 0, 4, 9);
 	/** Every message sent, by who took it. */
 	readonly told: { to: string; text: string }[] = [];
@@ -56,6 +57,7 @@ export class ShipWorld {
 	constructor(o: WorldOptions = {}) {
 		this.remote = o.remote ?? true;
 		this.real = o.real ?? false;
+		this.tabs = o.tabs ?? { run: async () => { throw new Error("no Herdr here"); }, sleep: async () => {} };
 		this.play = o.play ?? (() => "real");
 		mkdirSync(this.root);
 		git(this.root, "init", "-q", "-b", "main");
@@ -78,6 +80,7 @@ export class ShipWorld {
 				lang: () => "en", heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
 				send: async (to, text) => { this.told.push({ to, text }); return "delivered"; }, tower: () => undefined,
 			},
+			tabs: this.tabs,
 			wrote: (e) => { if (!world.killAt?.(e)) return; world.killAt = undefined; world.ship?.close(); throw new Error("killed"); },
 			...(this.real ? {} : { runner: (at) => this.#runner(at) }),
 		});

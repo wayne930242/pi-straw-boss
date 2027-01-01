@@ -13,9 +13,21 @@ export interface Owner { session: string; workspace?: string; todo?: { id: numbe
 /** What only the agent can say of its entry. */
 export interface Said { undo?: string; alone?: boolean; needs?: string[]; note?: string; urgent?: string }
 export type RunKind = "guard" | "gate" | "merge" | "read" | "joiner" | "deploy" | "readback" | "undo" | "deployer";
+/** What an agent in a tab of its own works on (tabs.ts); every other kind is a command. */
+export type TabKind = Extract<RunKind, "read" | "joiner" | "deployer">;
 export type Result = "ok" | "red" | "notnow" | "stopped" | "lost";
 export type Level = "P0" | "P1" | "P2" | "P3";
 export interface Finding { entry?: string; level: Level; text: string }
+
+/** The one word a joiner or a deployer ends its work with. `head`: on `gate`, where the joiner left the worktree. */
+export interface Word { do: string; entry?: string; why?: string; head?: string }
+/** The pi session of a tab is named by its run, so no other session passes for it, and a new server finds it again. */
+export const tabSession = (r: { kind: RunKind; run: string }): string => `ship-${r.kind}-${r.run}`;
+export const shipTab = (session: string | undefined): { kind: TabKind; run: string } | undefined => { const m = /^ship-(read|joiner|deployer)-(r[0-9a-f]{12})$/.exec(session ?? ""); return m ? { kind: m[1] as TabKind, run: m[2]! } : undefined; };
+/** The file of its run folder by which the pi in a tab says that it is there; each tool call touches it. */
+export const HERE = "here.json";
+/** What this pi was started as, where that is a tab of the ship list. */
+export const startedAs = (argv: readonly string[] = process.argv): ReturnType<typeof shipTab> => (argv.includes("--session-id") ? shipTab(argv[argv.indexOf("--session-id") + 1]) : undefined);
 
 export interface Bodies {
 	/** The first call: it told what will happen, and registered nothing. `root`: the main checkout sb works from. */
@@ -30,9 +42,10 @@ export interface Bodies {
 	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };
 	left: { join: string; why: string };
-	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. */
+	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. */
 	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
-	end: { run: string; result: Result; exit?: number; line?: string };
+	/** `word`: a tab's, but a reader's, which is a `verdict`. */
+	end: { run: string; result: Result; exit?: number; line?: string; word?: Word };
 	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
 	back: { entry: string; why: Why; run?: string };
 	/** `unchecked`: the base's tree is not the one that passed. */

@@ -108,7 +108,7 @@ A **first target** below is one with neither `after` nor `ask`. A key with sever
 |---|---|
 | `events.jsonl` | one line per event, append-only, synced to disk before the caller is answered |
 | `base.json` | the derived state up to event `n`, written by rename when `events.jsonl` passes 2 MB; the old file is kept, zipped, for 180 days |
-| `runs/<id>/` | `command.json`, `proc.json` (the wrapper), `child.json` (the command), `out.log` and `exit.json` of a command, 14 days |
+| `runs/<id>/` | `command.json`, `proc.json` (the wrapper), `child.json` (the command), `out.log` and `exit.json` of a command; `tab.json` (its pane), `here.json` (its pi, touched at each tool call), `role.md` and `brief.md` of a tab. 14 days |
 
 Only the primary sb server of the home writes here and runs lanes (`Slot.primary`, `src/server/record.ts`); sessions of another Herdr ask that one too. Sessions, the CLI and the page ask the server. State is folded from the events at the start and kept in memory; no state is stored that the events do not give. A torn last line is cut off. An event of an unknown type or a newer version stops the lane and the targets; the list says so, and the lead is told once.
 
@@ -125,7 +125,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
 | `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
-| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?` | it ended |
+| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?` | it ended. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
 | `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
@@ -324,7 +324,7 @@ A need in the same repository is met when that entry is merged. One in another r
 - **A refused push** without `merge` stops the lane and tells the lead or the tower: `main refuses the push. Set merge in ship.json, then go.` While it is stopped for this, the guard lets through the merge of a branch whose diff to the base is `ship.json` alone.
 - **Another tree:** if the base's tree after `merge` differs from the one that passed in more than release files, the version is `unchecked` and no target takes it. The next join is the base's tip itself, without entries, with gate and read; green, it is a version of its own that contains the other. A red gate there is a red base. A P0 or P1 is a `blame`, as the entry is on the base already, and the version with its repair is the next that counts.
 - **No remote:** sb moves the local base forward. If a checkout has the base open, it does so there with `git merge --ff-only`, and waits while that checkout has changes. After 2 hours it tells the lead or the tower.
-- **Worktrees** lie in `~/.herdr/worktrees/<name>-<8 hex>/`: `ship` for the lane and the tabs, `guard` for guard steps, `deploy-<target>` for commands of a target. The pruning of worktrees leaves them alone.
+- **Worktrees** lie in `~/.herdr/worktrees/<name>-<8 hex>/`: `ship` for the lane and the joiner, `read` for the reader (after a red gate the lane puts the base into `ship`, while the reader still reads), `guard` for guard steps, `deploy-<target>` for commands of a target. The pruning of worktrees leaves them alone.
 - **The version's label** is the first tag that contains the commit, once there is one. Until then it is only `v41`.
 
 ### The read
@@ -412,10 +412,10 @@ A longer stop is `/boss ship hold <target> until <time>`.
 |---|---|---|---|
 | Starts for | each round | a conflict, a red gate | a failed deploy |
 | Role file | `roles/reviewer.md`, with `ship` among its tools | `roles/joiner.md` | `roles/deployer.md` |
-| Works in | the ship worktree, reading | the ship worktree | the target's worktree, reading |
+| Works in | the `read` worktree, reading | the ship worktree | the target's worktree, reading |
 | Ends with | `verdict` | `gate`, `back` or `stop` | one verb |
 
-**Start.** The server opens a tab in the project's workspace, in Herdr or Core, as a new main opens (`src/sbcore/newmain.ts`), with the role in its environment, and closes it when it ends. With no such workspace open it makes one for the main checkout. The main checkout is trusted already, so its worktrees raise no trust question; one that comes all the same goes to him as for a new main. The model comes from the settings for subagents: `models.agents.<role>`, else `models.default`; a second start of a reader takes the next of `task:review`.
+**Start.** The server opens a tab in the project's workspace, in Herdr or Core, as a new main opens (`src/sbcore/newmain.ts`), with the role in its environment, and closes it when it ends. With no such workspace open it makes one for the main checkout. Pi asks about each folder by its path, and these worktrees lie elsewhere: where the main checkout is trusted, sb hands that yes on (`--approve`); where it is not, the question goes to him as for a new main. The model comes from the settings for subagents: `models.agents.<role>`, else `models.default`; a second start of a reader takes the next of `task:review`.
 
 **Capacity.** They do not go through the launch queue: a ticket there needs a live session (`src/capqueue.ts`). They start at once, also at red load, and count in the device row. That stays small: one per lane, one per target, three on a computer. On an unattended machine they count against the points. Gates wait for heavy slots like all tests, first in the line.
 
@@ -598,7 +598,8 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **2. The tabs.** About 450 lines. After 1.
 
-- Files: `src/ship/{tabs,brief}.ts`, `src/shiptool.ts` (the verbs of the tabs), `src/server/capops.ts` (they count in the device row).
+- Files: `src/ship/{tabs,brief}.ts`, `src/ship/ops.ts` (their one call), `src/shiptool.ts` (the verbs of the tabs), `src/{index,panesession}.ts` (what such a pi loads), `src/sbcore/{newmain,router}.ts` (it opens where a new main does), `src/server/capops.ts` (they count in the device row).
+- **A later slice** writes `askFor` and reads `cameOf` (`src/ship/tabs.ts`); nothing asks for a tab before.
 - Tests first: `tests/ship-tabs.test.ts` (opens without a workspace; model and second model; a trust question; one verdict, only from its own tab; dead, then once more, then the way without a model; closed at the end; three at most). Real run: one reader in Herdr and one in Core.
 
 **3. The bus.** About 420 lines. After 2.

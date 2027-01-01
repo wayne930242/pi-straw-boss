@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { HERE, startedAs } from "../src/ship/events.ts";
+import { registerShipTab } from "../src/shiptool.ts";
 import { World } from "./fakes.ts";
 
 // The `ship` tool of a session and `/boss ship` (docs/specs/2027-01-01-ship-registry.md, "The tool"): what a session sends to the server, and who may. What the server does with it: tests/ship-ready.test.ts.
@@ -72,4 +77,28 @@ test("/boss ship is his own act: on, off, hold and go carry it, and a time that 
 	assert.equal(last(), "web is on");
 	for (const line of ["ship hold", "ship dance", "ship hold until 14:00"]) { await m.command(line); assert.match(last(), /\/boss ship/, line); }
 	assert.equal(asked.length, 5);
+});
+
+test("a tab of the list has its own verbs, says by file that it lives, and calls with the session it is in", async () => {
+	const run = mkdtempSync(join(tmpdir(), "ship-run-")), here = join(run, HERE), asked: Record<string, unknown>[] = [], verbs: string[][] = [];
+	for (const kind of ["read", "joiner", "deployer"] as const) {
+		const on = new Map<string, () => void>(), tools: { parameters: unknown; execute(id: string, params: object, signal?: undefined, update?: undefined, ctx?: unknown): Promise<unknown> }[] = [];
+		registerShipTab({ on: (event: string, f: () => void) => on.set(event, f), registerTool: (t: never) => tools.push(t) } as never, { PI_CODING_AGENT_DIR: run, SB_SHIP_TAB: run }, kind, async (request) => { asked.push(request as never); return { ok: true, text: "done" } as never; });
+		verbs.push((tools[0]!.parameters as { properties: { do: { enum: string[] } } }).properties.do.enum);
+		if (kind !== "read") continue;
+		assert.equal(existsSync(here), false);
+		on.get("session_start")!();
+		assert.equal((JSON.parse(readFileSync(here, "utf8")) as { pid: number }).pid, process.pid);
+		utimesSync(here, 1, 1);
+		on.get("tool_call")!();
+		assert.ok(statSync(here).mtimeMs > 1000, "each tool call touches it");
+		await tools[0]!.execute("1", { do: "verdict", ok: true, role: "boss", session: "main-1" }, undefined, undefined, { cwd: "/w", sessionManager: { getSessionId: () => "ship-read-r0123456789ab" } });
+	}
+	assert.deepEqual(verbs, [["verdict"], ["gate", "back", "stop"], ["again", "blame", "hold"]]);
+	assert.deepEqual([asked[0]!.role, asked[0]!.session, asked[0]!.cmd], ["tab", "ship-read-r0123456789ab", "ship"], "no argument names who it is");
+});
+
+test("only a pi that was started for a run of the list is one of its tabs", () => {
+	assert.deepEqual(startedAs(["node", "pi", "--session-id", "ship-joiner-r0123456789ab", "x"]), { kind: "joiner", run: "r0123456789ab" });
+	for (const argv of [["pi"], ["pi", "--session-id"], ["pi", "--session-id", "ship-guard-r0123456789ab"], ["pi", "ship-read-r0123456789ab"]]) assert.equal(startedAs(argv), undefined, argv.join(" "));
 });

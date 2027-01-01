@@ -2463,7 +2463,7 @@ The listings (`pane list`, `workspace list`, `tab list --workspace`) are request
 
 ## The subagent host
 
-**Core trial (off by default).** `/boss core on` and `/boss core off` choose the host for new mains in the current project, including handovers from its linked worktrees.
+**Core trial (off by default).** `/boss core on` and `/boss core off` choose the host for new mains in the current project, including handovers from its linked worktrees, and for the tabs that `ship` opens there.
 `core.newAgents` sets the default (`"herdr"` or `"core"`); `core.exceptProjects` lists the main checkout paths that use the other host.
 `/boss core on all` and `/boss core off all` set the default and clear the exceptions.
 For a new main in core, sb reserves an id before launch and sends the program, workspace and tokens to `sbcore` in one `open`.

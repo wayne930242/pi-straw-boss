@@ -1,11 +1,16 @@
+import { utimesSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { writeJson } from "./capacity.ts";
 import { roleTool } from "./deferred.ts";
 import { leadSessions } from "./lead.ts";
 import { localeOf } from "./locale.ts";
 import { callServer, type ServerCall } from "./server-call.ts";
 import { stateDirOf } from "./server/paths.ts";
+import { HERE, type TabKind } from "./ship/events.ts";
 import type { ShipReply, TodoFacts } from "./ship/ops.ts";
+import { beganOf } from "./startof.ts";
 import type { Kit } from "./state.ts";
 import { todosOfBranch } from "./todo.ts";
 import { askBranches, askPhases } from "./todocontract.ts";
@@ -24,10 +29,8 @@ export const shipParameters = () => Type.Object({
 	needs: Type.Optional(Type.Array(Type.String())), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one("lane"),
 });
 export const VERDICT_DESCRIPTION = "Report your review of one commit for ship, once, at the end. head: the commit you read, noted before reading. ok: no P0 or P1 is left.";
-export const verdictParameters = () => Type.Object({
-	do: Type.String({ enum: ["verdict"] }), head: Type.String(), ok: Type.Boolean(),
-	findings: Type.Optional(Type.Array(Type.Object({ level: Type.String({ enum: ["P0", "P1", "P2", "P3"] }), text: Type.String(), entry: one() }))),
-});
+const findings = () => Type.Optional(Type.Array(Type.Object({ level: Type.String({ enum: ["P0", "P1", "P2", "P3"] }), text: Type.String(), entry: one() })));
+export const verdictParameters = () => Type.Object({ do: Type.String({ enum: ["verdict"] }), head: Type.String(), ok: Type.Boolean(), findings: findings() });
 
 /** The way to the server that keeps the registries: the default Herdr's, whichever Herdr this session is in. `ask`: a test's own server. */
 export const shipCall = (env: NodeJS.ProcessEnv, stateDir: string, ask?: Kit["cfg"]["ask"]): ServerCall => ask ? async (request) => (await ask(request as never, { start: "never" })) as never : callServer({ ...env, HERDR_SOCKET_PATH: undefined, HERDR_SESSION: undefined }, stateDir, {});
@@ -75,6 +78,23 @@ export function registerShipVerdict(pi: ExtensionAPI, env: NodeJS.ProcessEnv, as
 	pi.registerTool({
 		name: SHIP_TOOL, label: SHIP_TOOL, description: VERDICT_DESCRIPTION, parameters: verdictParameters(),
 		execute: async (_id, params, _signal, _update, ctx) => said(await askShip(call, { ...params, do: "verdict", role: "child", session: env.PI_SUBAGENT_SESSION, child: env.PI_SUBAGENT_ID, activityFile: env.PI_SUBAGENT_ACTIVITY_FILE, cwd: ctx?.cwd ?? process.cwd(), lang: localeOf(env, dir) })),
+	});
+}
+
+const TAB_TOOL = {
+	read: () => ({ description: "Your one verdict on the joined head, at the end. ok: no P0 or P1. Each P0 or P1 names the entry that goes back.", parameters: Type.Object({ do: Type.String({ enum: ["verdict"] }), ok: Type.Boolean(), findings: findings() }) }),
+	joiner: () => ({ description: "Your one call, at the end. gate: run the tests on this folder's head. back: this entry goes back to its owner. stop: nobody here can solve it.", parameters: Type.Object({ do: Type.String({ enum: ["gate", "back", "stop"] }), entry: one("#12, for back"), why: one("for back and stop") }) }),
+	deployer: () => ({ description: "Your one call, at the end. again: the network or the machine failed. blame: this entry is at fault. hold: the target waits for a person.", parameters: Type.Object({ do: Type.String({ enum: ["again", "blame", "hold"] }), entry: one("#12, for blame"), why: one("for blame and hold") }) }),
+};
+/** A tab that sb opened for its list (src/ship/tabs.ts): its own verbs and no other. Its session says which run it is for, and `here.json` that its pi lives and works. */
+export function registerShipTab(pi: ExtensionAPI, env: NodeJS.ProcessEnv, kind: TabKind, ask?: Kit["cfg"]["ask"]): void {
+	const dir = stateDirOf(env), call = shipCall(env, dir, ask), run = env.SB_SHIP_TAB!, touch = () => { try { utimesSync(join(run, HERE), new Date(), new Date()); } catch { /* the run is over and tidied away */ } };
+	pi.on("session_start", () => writeJson(run, HERE, { pid: process.pid, ...beganOf(process.pid) }));
+	pi.on("tool_call", touch);
+	pi.on("tool_result", touch);
+	pi.registerTool({
+		name: SHIP_TOOL, label: SHIP_TOOL, ...TAB_TOOL[kind](),
+		execute: async (_id, params, _signal, _update, ctx) => said(await askShip(call, { ...(params as object), role: "tab", session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, lang: localeOf(env, dir) })),
 	});
 }
 

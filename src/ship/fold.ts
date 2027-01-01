@@ -1,5 +1,5 @@
 import type { Why } from "../contracts/ship.ts";
-import type { Bodies, Finding, Result, Settings, ShipEvent, Unknown } from "./events.ts";
+import type { Bodies, Finding, Result, Settings, ShipEvent, TabKind, Unknown } from "./events.ts";
 
 // The state of a ship registry, folded from its events (docs/specs/2027-01-01-ship-registry.md, "States"). Pure: no clock, no disk, no git. Plain objects all through, so `base.json` is the state as it is.
 
@@ -53,12 +53,16 @@ export const waiting = (s: State): Entry[] => Object.values(s.entries).filter((e
 export const joining = (s: State, id: string): boolean => Boolean(s.join?.entries.includes(id)) && s.entries[id]?.state === "ready";
 /** The entries of the open join that are still on it. */
 export const aboard = (s: State): Entry[] => (s.join?.entries ?? []).flatMap((id) => (joining(s, id) ? [s.entries[id]!] : []));
-export const openRuns = (s: State): Run[] => Object.values(s.runs).filter((r) => !r.end);
+/** An agent in a tab of its own, no command: the lane neither starts nor ends it (tabs.ts). */
+export const isTab = <R extends Pick<Run, "kind">>(r: R): r is R & { kind: TabKind } => r.kind === "read" || r.kind === "joiner" || r.kind === "deployer";
+/** The commands that run. */
+export const openRuns = (s: State): Run[] => Object.values(s.runs).filter((r) => !r.end && !isTab(r));
+export const openTabs = (s: State): (Run & { kind: TabKind })[] => Object.values(s.runs).filter(isTab).filter((r) => !r.end);
 /** The newest verdict on a commit decides. */
 export const goodVerdict = (s: State, head: string): Verdict | undefined => ((v) => (v?.ok && !v.findings.some(serious) ? v : undefined))(s.verdicts.findLast((v) => v.head === head));
 export const serious = (f: Finding): boolean => f.level === "P0" || f.level === "P1";
 /** The runs of one step on one head, oldest first. */
-export const stepRuns = (s: State, of: string, head: string, step: string, on?: "base"): Run[] => Object.values(s.runs).filter((r) => r.of === of && r.head === head && r.step === step && r.on === on && r.kind !== "merge");
+export const stepRuns = (s: State, of: string, head: string, step: string, on?: "base"): Run[] => Object.values(s.runs).filter((r) => r.of === of && r.head === head && r.step === step && r.on === on && r.kind !== "merge" && !isTab(r));
 export const mergeRuns = (s: State, of: string, head: string): Run[] => Object.values(s.runs).filter((r) => r.kind === "merge" && r.of === of && r.head === head);
 /** How the last run of one ended; `open` while it runs, nothing before its first. */
 export const lastOf = (runs: readonly Run[]): Result | "open" | undefined => { const r = runs.at(-1); return r && (r.end?.result ?? "open"); };

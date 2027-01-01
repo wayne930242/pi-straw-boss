@@ -1,10 +1,10 @@
 import type { ShipAgent, ShipEntryView, ShipStepView, ShipStop, ShipVersionView, ShipView } from "../contracts/ship.ts";
-import type { Target } from "./events.ts";
-import { aboard, type Entry, gateGreen, type Hold, joining, lastOf, openRuns, type State, stepRuns, waiting } from "./fold.ts";
+import { type Target, tabSession } from "./events.ts";
+import { aboard, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, type State, stepRuns, waiting } from "./fold.ts";
 import { AGAIN_MS, soft } from "./lane.ts";
 import { line } from "./words.ts";
 
-// One repository as the list shows it (src/contracts/ship.ts), from its state. What the later slices bring (targets that move, plans, tabs) is missing here, never guessed.
+// One repository as the list shows it (src/contracts/ship.ts), from its state. What the later slices bring (targets that move, plans) is missing here, never guessed.
 
 const DAY = 24 * 3600_000, VERSIONS = 10, TITLE = 200;
 /** What a session is called, and whether it is there: the server knows its live ones. */
@@ -25,12 +25,13 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	});
 	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));
 	const targets = Object.entries(s.settings?.targets ?? {}), hold = s.holds.lane ?? (s.settings ? undefined : s.holds.settings), j = s.join, round = j?.rounds.at(-1);
+	const agents = Object.values(s.runs).filter(isTab).filter((r) => r.of === j?.id).map((r) => agent(tabSession(r), r.kind === "read" ? "reader" : r.kind, `${r.kind === "read" ? "reader" : r.kind} ${j!.version}`));
 	const found = s.settings ? { gate: s.settings.gate, targets: targets.map(([key]) => key) } : s.found ?? { gate: [], targets: [] };
 	const shown = [...aboard(s), ...waiting(s), ...Object.values(s.entries).filter((e) => e.state !== "ready" && !e.replaced && d.now - e.since < DAY).sort((a, b) => b.since - a.since)];
 	const stopped: ShipStop | undefined = s.unknown ? { why: { is: "unknown-event", raw: s.unknown.what }, since: s.unknown.at, next: { is: "press" } } : hold && stop(hold);
 	return {
 		id: d.id, repo: d.name, ...(d.project ? { project: d.project } : {}), base: s.base ?? "", on: s.on ?? "off", onAt: s.onAt ?? 0, found,
-		lane: { state: stopped ? "stopped" : j ? "joining" : "idle", ...(j ? { join: { version: j.version, since: j.at, round: round?.round ?? 1, entries: aboard(s).map((e) => e.id), steps: steps(s), agents: [] } } : {}), ...(stopped ? { stop: stopped } : {}) },
+		lane: { state: stopped ? "stopped" : j ? "joining" : "idle", ...(j ? { join: { version: j.version, since: j.at, round: round?.round ?? 1, entries: aboard(s).map((e) => e.id), steps: steps(s), agents } } : {}), ...(stopped ? { stop: stopped } : {}) },
 		entries: shown.map(entry),
 		targets: targets.map(([target, t]) => ({ target, name: t.name, kind: kindOf(t), ...(t.after ? { after: t.after } : {}) })), ...(found.targets.length ? { targetsLater: true as const } : {}),
 		versions, older: Math.max(0, s.merged - versions.length), readAt: d.now,
@@ -41,12 +42,13 @@ const kindOf = (t: Target) => (t.ask ? "ask" as const : t.after ? "after" as con
 function steps(s: State): ShipStepView[] {
 	const j = s.join!, r = j.rounds.at(-1);
 	if (!r) return [{ is: "join", state: "doing", at: j.at }, ...(["gate", "read", "push"] as const).map((is) => ({ is, state: "todo" as const }))];
-	const runs = j.settings.gate.flatMap((step) => stepRuns(s, j.id, r.head, step)), green = gateGreen(s, j, r), last = runs.at(-1), seen = s.verdicts.findLast((v) => v.head === r.head);
+	const runs = j.settings.gate.flatMap((step) => stepRuns(s, j.id, r.head, step)), green = gateGreen(s, j, r), last = runs.at(-1), seen = s.verdicts.findLast((v) => v.head === r.head), tab = openTabs(s).find((x) => x.of === j.id);
 	const times = (at?: number, end?: number) => ({ ...(at === undefined ? {} : { at }), ...(end === undefined ? {} : { end }) }), tested = green ? Math.max(r.at, ...runs.map((x) => x.end?.at ?? 0)) : undefined;
 	return [
 		{ is: "join", state: "done", ...times(j.at, r.at) },
 		{ is: "gate", state: !j.settings.gate.length ? "skipped" : green ? "done" : lastOf(runs) === "red" ? "failed" : "doing", ...times(runs[0]?.at, green ? tested : last?.end?.result === "red" ? last.end.at : undefined) },
-		{ is: "read", state: seen ? (seen.ok ? "done" : "failed") : "skipped", ...times(undefined, seen?.at) },
+		tab?.kind === "read" ? { is: "read", state: "doing", at: tab.at } : { is: "read", state: seen ? (seen.ok ? "done" : "failed") : "skipped", ...times(undefined, seen?.at) },
+		...(tab?.kind === "joiner" ? [{ is: "repair" as const, state: "doing" as const, at: tab.at }] : []),
 		{ is: "push", state: green ? "doing" : "todo", ...times(tested) },
 	];
 }

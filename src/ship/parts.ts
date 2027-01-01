@@ -3,6 +3,7 @@ import type { ShipEvent } from "./events.ts";
 import { type Entry, goodVerdict, type Join, type Round, type State } from "./fold.ts";
 import { contains, git, onlyRelease } from "./git.ts";
 import type { Store } from "./store.ts";
+import { createTabs, type TabHost } from "./tabs.ts";
 import { createTell, type TellDeps } from "./tell.ts";
 
 // What is joined to a lane beside its own steps (docs/specs/2027-01-01-ship-registry.md, "Slices", the hooks). A slice adds its file and one line in PARTS; the lane and the server ask the parts and know none of them.
@@ -27,7 +28,7 @@ export interface Part {
 	/** True while somebody works on it: the lane waits. Without one a conflict sends the later entry back and a red gate with several entries stops the lane. */
 	repair?(trouble: Trouble, state: State): boolean | Promise<boolean>;
 }
-export interface PartDeps extends TellDeps { id: string; name: string; store: Store; now(): number; /** Has the lane look again. */ look(): void }
+export interface PartDeps extends TellDeps { tabs: TabHost; id: string; name: string; store: Store; now(): number; /** Has the lane look again. */ look(): void }
 
 /** One entry at a time, until the bus. */
 const bus = (): Part => ({ mayBoard: (_entry, aboard) => (aboard.length ? "one entry at a time" : undefined) });
@@ -41,7 +42,7 @@ const reviewed = (): Part => ({
 		return { off: [{ entry: entry.id, why: { is: "behind" } }] };
 	},
 });
-/** `tabs`, `red`, `targets`, `plan` and `link` come with the later slices. */
+/** `red`, `targets`, `plan` and `link` come with the later slices. */
 export type PartName = "bus" | "reviewed" | "tabs" | "red" | "targets" | "tell" | "plan" | "link";
-const PARTS: Partial<Record<PartName, (d: PartDeps) => Part>> = { bus, reviewed, tell: createTell };
+const PARTS: Partial<Record<PartName, (d: PartDeps) => Part>> = { bus, reviewed, tabs: createTabs, tell: createTell };
 export const createParts = (d: PartDeps): Part[] => Object.values(PARTS).map((make) => make(d));

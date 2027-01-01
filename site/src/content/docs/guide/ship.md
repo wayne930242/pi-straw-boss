@@ -42,6 +42,15 @@ The first version joins one reviewed branch at a time.
 | `ship.json` on the base is wrong | The last valid settings stay in force. If there were none yet, nothing is merged until the file is repaired. |
 | The sb server restarts | Tests go on running, and the new server carries on from where the old one was. |
 
+## Agents that sb opens
+
+Some steps need an agent: reading what several branches do together, a merge conflict, a failed deploy.
+sb opens it in a tab of its own in the project's workspace, named for example `reader v41`, and closes the tab when the agent has given its one answer.
+At most three are open at a time. If one breaks off, sb starts one more; after that the step goes on without an agent, or stops and somebody is told.
+The model comes from your settings for subagents.
+
+This version can open them, and the steps that ask for one come next.
+
 ## Tests start in an empty folder
 
 The test commands run in a worktree of sb's own, not in yours.

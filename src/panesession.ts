@@ -36,7 +36,8 @@ import { registerChildPool } from "./pool/waittool.ts";
 import { registerChildPoolGuard } from "./pool/fence.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerRules } from "./rules/hook.ts";
-import { registerShipVerdict } from "./shiptool.ts";
+import { startedAs, type TabKind, tabSession } from "./ship/events.ts";
+import { registerShipTab, registerShipVerdict } from "./shiptool.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
@@ -103,7 +104,7 @@ export function guardPaneStart({ pi, cfg, guiDir, s }: Kit): ExtensionAPI {
 export function registerPane(kit: Kit, parent?: Parent) {
 	const { pi, cfg, guiDir, s } = kit, { env } = cfg;
 	const at = where(env), core = cfg.run.core, id = at.coreId;
-	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID) {
+	if (core && id && at.host.kind === "core" && !env.PI_SUBAGENT_ID && !startedAs()) { // core brings back what it has the file of; a tab of the ship list is the server's to start again
 		let retryNotice: NodeJS.Timeout | undefined;
 		let generation = 0, timer: NodeJS.Timeout | undefined, writing: Promise<void> | undefined;
 		// Drain a write already sent before the next session can label this same row.
@@ -175,6 +176,18 @@ export function registerPane(kit: Kit, parent?: Parent) {
 	const childSubmit = env.PI_SUBAGENT_ID ? recordTopicInput(pi, guiDir, at.sbPane, "turn-only").takeSubmit : undefined;
 	const priorityProof = registerPriority(pi, { childSubmit, handed: c => handedTasks(guiDir, c, (file, to) => adoptedSource(guiDir, file, to)) });
 	return { retry, bridge, auto, priorityProof };
+}
+
+/** A tab that sb opened for its ship list (src/ship/tabs.ts): no main and nobody's child, so it does not join the net. It has the guards of every pane, the boss's rules, and its own verbs of `ship`. */
+export function registerTab(pi: ExtensionAPI, cfg: Config, tab: { kind: TabKind; run: string }) {
+	const kit = createKit(pi, cfg);
+	registerShipTab(pi, cfg.env, tab.kind);
+	registerRules(kit, { child: true });
+	const { auto, priorityProof } = registerPane(kit);
+	auto.attach();
+	registerHookGuard(kit);
+	registerHeavy(kit, priorityProof);
+	registerLineEnd(pi, { run: tabSession(tab), stateDir: kit.guiDir, env: cfg.env });
 }
 
 /** A child never joins a tab's net. Even without a pane it serves threads and the pool. */

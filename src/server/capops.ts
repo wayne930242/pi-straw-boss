@@ -14,6 +14,7 @@ import { AWAY_CAP_HINT, HELD_CAP_HINT, HELD_STANDING_HINT, MAIN_CAP_HINT, SNOOZE
 import {living} from './living.ts';
 import { commanding, sessionMark, subagentsOfAll } from "../netdata.ts";
 import { nameOf, netMembers } from "../reach.ts";
+import { shipTab } from "../ship/events.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
 import { noticeTower, stallTarget } from "./stallops.ts";
@@ -39,7 +40,7 @@ export { workerPointsOf } from "./workerwire.ts";
 
 
 /** `runs`: only on an unattended device, the runs a main's host record holds open, by its capacity file (`living`).
- * The live mains and trains of one reading, with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
+ * The live mains and trains of one reading, and the tabs of the ship list (src/ship/tabs.ts), which count a point each as a train does; the mains with every running subagent of each main's pane (no dashboard limit), when its session file last moved (and its own last move there, `worked`), and when its board entry was written. */
 export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof herdrPanes>>, boardDir: string, now: number, mtime: (file: string) => number | undefined, background?: (session: string, pane: string | undefined) => ReturnType<typeof wakesItself>, selfPoints?: ReadonlyMap<string, number>, watches?: (session: string) => WatchFact[], worked?: (file: string, mtime: number) => number | null | undefined, runs?: (session: string) => readonly string[] | undefined): MainFacts[] {
 	const kids = subagentsOfAll(ps, now, Infinity), entries = new Map(lineEntries(boardDir, now).map((e) => [e.session, e.updated]));
 	return netMembers(sessions, ps).filter((m) => m.role === "main" || m.role === "train").map((m): MainFacts => {
@@ -51,7 +52,7 @@ export function mainFacts(sessions: Session[], ps: Awaited<ReturnType<typeof her
 			...(manual && { manual: { pid: m.s.pid } }), ...(opener?.startsWith("link:") && { openedFor: opener.replace(/^(link:)+/, "") }), session: m.s.id, name: nameOf(m.s), workspace: m.workspace.id, ...(m.workspace.label ? { workspaceLabel: m.workspace.label } : {}), ...(m.tab.label ? { tab: m.tab.label } : {}), role: m.role === "train" ? "train" : "main", state: mark, ...(pane?.agent_status ? { paneStatus: pane.agent_status } : {}), commanding: commanding(mark, subs.map((r) => r.mark)) === "commanding",
 			...(m.role === "main" ? ((b) => (b === "dead" ? { deadMonitors: true as const } : b ? { background: true, ...(b === "far" ? { farLoops: true as const } : {}) } : {}))(background?.(m.s.id, pane?.pane_id)) : {}), ...(dead.length ? { dead: dead.flatMap((r) => (r.id !== undefined ? [{ id: r.id, name: r.text }] : [])) } : {}), ...(m.duty ? { duty: m.duty } : {}), ...(m.duty === "worker" && selfPoints?.has(m.s.id) ? { selfPoints: selfPoints.get(m.s.id)! } : {}), workers: subs.map((r) => r.text), ...((ids) => (ids.length ? { kids: ids } : {}))(m.role === "main" ? kids(pane).flatMap((r) => (r.id ? [r.id] : [])) : []), writers: subs.filter(r => r.agent === "writer").map(r => r.text), ...(moved !== undefined ? { fileMtime: moved } : {}), ...(typeof own === "number" ? { worked: own } : own === null ? { movedUnknown: true as const } : {}), ...(written !== undefined ? { entryUpdated: written } : {}), ...(m.role === "main" && watches ? { watches: watches(m.s.id) } : {}),
 		};
-	});
+	}).concat(sessions.filter((s) => shipTab(s.id)).map((s) => ({ session: s.id, name: nameOf(s), workspace: s.herdrLocation?.workspace?.id ?? "", role: "train", state: "working", commanding: false, workers: [] })));
 }
 
 import type { Cars } from './carops.ts';
