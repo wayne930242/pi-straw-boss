@@ -71,7 +71,7 @@ function world(t: TestContext) {
 		await pause(); work(); await pause();
 		row({ role: "toolResult", toolCallId: id, toolName: "bash", isError: false, content: [], ...over });
 	};
-	return { home, main, trees, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given, record, called, add, script };
+	return { file, home, main, trees, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given, record, called, add, script };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const TIDY = new URL("../src/server/tidy.ts", import.meta.url).href;
@@ -199,6 +199,9 @@ test("a path through a symlink, and a folder another worktree links to, stay", a
 	symlinkSync(modules, join(w.childs, "app", "node_modules"));
 	await w.kept(modules, /childs\/app\/node_modules/);
 	assert.match((await w.tidy(["--look", modules])).out, /^kept /);
+	rmSync(join(w.childs, "app", "node_modules"));
+	symlinkSync(link, join(w.childs, "app", "node_modules"));
+	await w.kept(modules, /childs\/app\/node_modules/); // by way of the link in the own worktree, which alone keeps nothing
 	rmSync(join(w.childs, "app", "node_modules"));
 	assert.equal((await w.tidy([modules])).code, 0, "a link in the same worktree does not keep it");
 });
@@ -365,9 +368,11 @@ test("a box that was left empty goes with the next call in the worktree, and the
 	assert.ok([far, near, theirs].every(existsSync), "--look changes nothing");
 	assert.equal((await w.tidy([target])).code, 0);
 	assert.deepEqual([far, near, theirs, full].map(existsSync), [false, false, true, true]);
+	const notes = join(w.home, "notes"), link = join(w.mine, ".sb-tidy-bin-9");
+	mkdirSync(notes); writeFileSync(join(notes, ".gitignore"), "x\n"); symlinkSync(notes, link);
 	mkdirSync(near);
 	assert.match((await w.tidy([target])).out, /not there/); // cut off at the very end: the same call again
-	assert.equal(existsSync(near), false);
+	assert.deepEqual([near, link, join(notes, ".gitignore")].map(existsSync), [false, true, true], "a link of such a name is no box");
 });
 
 test("a worktree the session made itself is its own, proven by the call and by when the worktree came to be", async (t) => {
@@ -385,6 +390,13 @@ test("a worktree the session made itself is its own, proven by the call and by w
 	await new Promise((next) => setTimeout(next, 20));
 	await w.called(`git worktree add ${at("before")}; true`, () => {}); // it was there, and the call ended well all the same
 	for (const name of ["variable", "twice", "failed", "told", "before"]) await w.kept(target(name), /was given/);
+
+	const calls = readFileSync(w.env.PI_SESSION_FILE!, "utf8").split("\n").slice(1).join("\n"), head = { type: "session", id: ID, cwd: w.mine, timestamp: new Date().toISOString() };
+	const fork = join(w.home, "fork.jsonl");
+	writeFileSync(fork, `${JSON.stringify(head)}\n${calls}`); // pi copies the parent's calls with their times
+	w.env.PI_SESSION_FILE = fork;
+	await w.kept(target("made"), /was given/);
+	w.env.PI_SESSION_FILE = w.file;
 
 	const other = w.record("23473db6-0000-4000-8000-000000000006", join(at("made"), "packages"));
 	await w.kept(target("made"), /session 23473db6-0000-4000-8000-000000000006 was started in it/);

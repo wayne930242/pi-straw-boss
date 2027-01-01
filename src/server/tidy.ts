@@ -28,7 +28,7 @@ function intoBox(path: string, nth: number): string {
 	return now;
 }
 function dropBox(box: string): void {
-	try { if (BOX.test(basename(box)) && readdirSync(box).every((n) => n === IGNORE)) { rmSync(join(box, IGNORE), { force: true }); rmdirSync(box); } } catch { /* an empty box harms nobody */ }
+	try { if (BOX.test(basename(box)) && lstatSync(box).isDirectory() && readdirSync(box).every((n) => n === IGNORE)) { rmSync(join(box, IGNORE), { force: true }); rmdirSync(box); } } catch { /* an empty box harms nobody */ }
 }
 /** The boxes beside a folder. */
 const boxesOf = (path: string) => { try { return readdirSync(homeOf(path)).filter((n) => BOX.test(n)).map((n) => join(homeOf(path), n)); } catch { return []; } };
@@ -76,15 +76,17 @@ function adds(command: unknown, root: string, home: string): boolean {
 	return parts.some((part) => /^\s*git\s+(?:-C\s+\S+\s+)?worktree\s+add\s+(.+)$/.exec(part)?.[1]!.split(/\s+/).map(plain)
 		.map((w) => values.get(/^\$\{?(\w+)\}?$/.exec(w)?.[1] ?? "") ?? w).some((w) => w.startsWith("/") && physical(w) === root));
 }
-/** Whether the session of `file` made the worktree: its `.git` was born while a call ran that names it after `git worktree add` and ended well. A `-q` says nothing, and after a `;` a failed `add` ends well too. */
+/** Whether the session of `file` made the worktree: its `.git` was born while a call ran that names it after `git worktree add` and ended well. A `-q` says nothing, and after a `;` a failed `add` ends well too. A fork holds its parent's calls with their times: those before its own first line are not its own. */
 async function made(file: string, root: string, home: string): Promise<boolean> {
 	const calls = new Map<string, number>(), born = lstatSync(join(root, ".git")).birthtimeMs;
+	let begun: number | undefined;
 	for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
+		if (begun === undefined) { begun = Date.parse((JSON.parse(line) as { timestamp?: string }).timestamp ?? "") || 0; continue; }
 		if (!line.includes("worktree add") && ![...calls.keys()].some((id) => line.includes(id))) continue;
 		let row: { timestamp?: string; message?: { role?: string; toolCallId?: string; isError?: boolean; content?: unknown } };
 		try { row = JSON.parse(line); } catch { continue; }
 		const m = row.message, at = Date.parse(row.timestamp ?? "");
-		if (m?.role === "assistant" && Array.isArray(m.content)) for (const c of m.content as { type?: string; id?: string; name?: string; arguments?: { command?: unknown } }[]) { if (c.type === "toolCall" && c.name === "bash" && c.id && adds(c.arguments?.command, root, home)) calls.set(c.id, at); }
+		if (m?.role === "assistant" && at >= begun && Array.isArray(m.content)) for (const c of m.content as { type?: string; id?: string; name?: string; arguments?: { command?: unknown } }[]) { if (c.type === "toolCall" && c.name === "bash" && c.id && adds(c.arguments?.command, root, home)) calls.set(c.id, at); }
 		if (m?.role === "toolResult" && m.isError === false && calls.get(m.toolCallId ?? "")! <= born && born <= at) return true;
 	}
 	return false;
@@ -167,8 +169,8 @@ async function linksTo(folders: readonly Folder[], places: readonly string[], bo
 	const near = (to: string) => folders.some((f) => under(fold(to), fold(f.path)) || under(fold(f.path), fold(to)));
 	const follow = async (at: string) => {
 		const text = await readlink(at).catch(() => undefined), to = text === undefined ? undefined : resolve(dirname(at), text);
-		// What lies in a folder that is looked through is no link, or is followed itself.
-		if (to === undefined || (seen.has(dirname(to)) && !near(to))) return;
+		// What lies in a folder that is looked through is no link, or is followed itself; but one in a folder's own root counts for nothing there, so what leads on through it is followed here.
+		if (to === undefined || (seen.has(dirname(to)) && !near(to) && !folders.some((f) => under(fold(to), fold(f.root))))) return;
 		const end = await realpath(to).catch(() => physical(to));
 		for (const f of folders) if (!under(at, f.root) && (under(end, f.path) || (under(f.path, end) && under(end, f.root)))) found.set(f.path, at);
 	};
