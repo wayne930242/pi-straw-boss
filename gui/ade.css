@@ -324,7 +324,9 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
 	html[data-mode="ade"] .ade-find { grid-area: 4 / 1; padding: 8px 12px 0; }
 	html[data-mode="ade"] :is(.ade-search, .ade-wake > textarea) { height: 44px; font-size: 16px; }
-	html[data-mode="ade"] .ade-wake:has(> .ade-act:not([hidden])) > textarea { flex-basis: 100%; }
+	/* No + stands in this box: the composer's room for it, and its place above while he writes, are not for it. */
+	html[data-mode="ade"] .ade-wake > textarea { order: 0 !important; padding: 11px 10px !important; }
+	html[data-mode="ade"] .ade-wake:has(> .ade-act:not([hidden])) > textarea { flex-basis: 100% !important; }
 	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
 	/* A row's arrow and icon are one target of 44 by 44. */
