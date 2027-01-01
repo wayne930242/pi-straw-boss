@@ -3,7 +3,7 @@ import { actsOf, holds, idles, type RowAct, type Wake } from "./adeacts.ts";
 import { shownName } from "./adelimits.ts";
 import type { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
-import { restTurns } from "./aderest.ts";
+import { restTurns, shortSpan } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
 import { attend, drawIcon, drawState, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
 import { copyText } from "./copy.ts";
@@ -94,9 +94,7 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
 export const turnsAt = (net: Net, at: number) => Math.min(...groupUnits(net).flatMap((s) => s.groups.flatMap((g) => g.rows)).flatMap((r) => [over(r) ?? Infinity, r.ended ? Infinity : restTurns(r.rest, at)]).filter((t) => t > at));
 
-const MINUTE = 60_000;
 /** How long, as short as the row's corner: 21 分, 1 小時, 2 天. */
-export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n }) : n < 1440 ? m.ade_short_hours({ n: Math.floor(n / 60) }) : m.ade_short_days({ n: Math.floor(n / 1440) })))(Math.max(0, Math.floor(ms / MINUTE)));
 
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first; in the list's order, and one he seldom talks to only when there is no other. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {

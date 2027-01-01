@@ -36,7 +36,7 @@ function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
 	const timeOf = (at: number) => new Date(at).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
 	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
 		: p.overdue !== undefined ? [m.board_park_overdue({ time: timeOf(p.overdue) }), p.critical && m.board_park_critical()].filter(Boolean).join(' ') : p.hold?.stopping ? m.pu_pausing() : p.status === 'wake' ? m.board_park_waking() : '';
-	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.why, p.overdue !== undefined || p.hold?.stopping ? '' : conditionWords(p, Date.now()) ?? m.pu_wait(), status, m.board_park_mail()].filter(Boolean).join(' · ');
+	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.why, p.overdue !== undefined || p.hold?.stopping || p.need || p.unmet || p.status === 'failed' ? '' : conditionWords(p, Date.now()) ?? m.pu_wait(), status, m.board_park_mail()].filter(Boolean).join(' · ');
 }
 const live = (r: BoardViewRow) => r.state !== "ended";
 

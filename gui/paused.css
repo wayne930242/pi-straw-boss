@@ -30,7 +30,7 @@ html[data-mode="ade"] .pz .pz-group h3 { font: 600 15px/34px var(--serif, var(--
 .pz-row:hover { background: var(--ade-hover); }
 .pz-row > .ade-ico { align-self: start; margin-top: 5px; }
 .pz-words { display: flex; flex-direction: column; align-items: flex-start; }
-.pz-more { display: contents; }
+.pz-rest { display: contents; }
 .pz .pz-name { line-height: 20px; }
 .pz-name::after { content: ""; position: absolute; inset: 0; border-radius: 9px; }
 .pz-line, .pz-sub, .pz-note { font-size: 12px; line-height: 19px; }
@@ -78,6 +78,12 @@ html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(-
 .pz .pz-time:hover { background: var(--ade-hover); }
 .pz-other { display: flex; gap: 8px; padding: 4px; }
 
+/* It takes its room where the conversation keeps 480 px beside it; else it takes the conversation's place. A document beside the conversation covers it. */
+@media (min-width: 1180px) {
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain, .mx-page, .ru-page, .toolbox) { padding-right: 400px; }
+	html[data-mode="ade"] body:not(:has(#dossier.full[data-doc])) .shell[data-pane] :is(.comms-in, .ade-plain, .mx-page, .ru-page) > header { margin-right: -400px; }
+	html[data-mode="ade"] .shell[data-pane] .ade-start { right: 400px; }
+}
 @media (min-width: 641px) {
 	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { position: fixed; z-index: 1; inset: var(--ade-h) 0 0 auto; display: flex; flex-direction: column; width: 400px; padding: 0; border-left: 1px solid var(--line); background: var(--bg); }
 	html[data-mode="ade"] .shell[data-tools] > .pz { z-index: 5; }
@@ -91,6 +97,7 @@ html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(-
 	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { left: var(--ade-w); width: auto; }
 }
 @media (max-width: 640px) {
+	html[data-mode="ade"] body:has(.pz:not([hidden])) .ade-bar > [data-act="paused"] { background: var(--ade-open); color: var(--text); font-weight: 600; }
 	.pz { font-size: 16px; line-height: 24px; }
 	html[data-mode="ade"] body:not([data-route="settings"]) .pz.psheet.psheet { height: calc(var(--vvh, 100dvh) - var(--ade-top) - var(--ade-bar)); padding: 0; overflow: hidden; }
 	html[data-mode="ade"] .pz > header { flex: none; padding: 0 8px 0 16px; }

@@ -112,7 +112,7 @@ async function world(t: TestContext, { away = pauseAway(at.now), width = "wide",
 // ---------- the door ----------
 test("the door says how much is paused, waiting and with a condition alike; none: 掛起 alone", async (t) => {
 	const w = await world(t);
-	assert.equal(w.door().textContent, m.pu_door_n({ n: 10 }));
+	assert.equal(w.door().textContent, `${m.pu_door()} 10`);
 	assert.equal(w.door().getAttribute("aria-pressed"), "false");
 	const none = await world(t, { away: null });
 	assert.equal(none.door().textContent, m.pu_door());
@@ -164,6 +164,8 @@ test("two groups with counts, needs and rows in one list in the contract's order
 	await w.open();
 	assert.equal(w.part(".pz h2").textContent, m.pu_door());
 	assert.deepEqual(w.texts(".pz-list h3"), [m.pu_wait(), m.pu_cond()]);
+	// ade.css hides `.pz-info` (資訊's places) on the toolbox and such pages, where the pane's rows have to stay whole.
+	assert.equal(w.part(".pz").querySelectorAll(".pz-info, .pz-more").length, 0);
 	assert.deepEqual(w.texts(".pz-list .pz-count"), ["5", "5"]);
 	assert.deepEqual(w.group("wait"), ["sample-long", "sample-failed", "sample-his", "sample-waking", "sample-stopping"]);
 	assert.deepEqual(w.group("cond"), ["sample-room", "sample-clock", "sample-timed", "sample-answer", "sample-link"]);
@@ -183,10 +185,10 @@ test("each row says its own: its condition or none, its age and project, and 繼
 	assert.equal(line("sample-long"), "");
 	assert.equal(line("sample-stopping"), m.pu_pausing());
 	assert.equal(go("sample-stopping"), undefined);
-	assert.equal(line("sample-waking"), m.pu_going());
+	assert.equal(line("sample-waking"), m.board_waking());
 	assert.equal(go("sample-waking"), undefined);
 	assert.equal(line("sample-timed"), m.pu_at({ time: m.ade_time_tomorrow({ time: tomorrow }) }));
-	assert.equal(line("sample-clock"), m.pu_at({ time: m.pu_today({ time: new Date(s.clock.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }) }));
+	assert.equal(line("sample-clock"), m.pu_at({ time: new Date(s.clock.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }));
 	assert.equal(line("sample-room"), m.pu_due({ time: "14:16" }));
 	assert.equal(line("sample-link"), m.pu_waits({ what: "Save format 2" }));
 	assert.equal(line("sample-answer"), s.answer.need);
@@ -300,7 +302,7 @@ test("繼續 takes the words of the box, which is the session's draft; the butto
 	go.click();
 	assert.deepEqual(w.acts(), [{ path: "board/wake", body: { session: "sample-link", text: "start with the old files" } }], "one press at a time");
 	const said = () => w.part(".pz-read").textContent + w.part(".pz-foot").textContent;
-	assert.ok(!said().includes(m.pu_asked()) && !said().includes(m.pu_going()), "nothing is said before sb answers");
+	assert.ok(!said().includes(m.pu_asked()) && !said().includes(m.board_waking()), "nothing is said before sb answers");
 	answer({ status: 200, body: { accepted: true, status: "asked" } });
 	await tick();
 	assert.ok(w.part(".pz-foot").textContent.includes(m.pu_asked()));
@@ -308,7 +310,7 @@ test("繼續 takes the words of the box, which is the session's draft; the butto
 	assert.equal(kept.get("sb-draft:sample-link") ?? "", "");
 	w.rowOf("sample-link").status = "wake";
 	await w.snap();
-	assert.ok(w.part(".pz-read").textContent.includes(m.pu_going()));
+	assert.ok(w.part(".pz-read").textContent.includes(m.board_waking()));
 	assert.deepEqual(w.buttons(".pz-foot"), []);
 });
 
@@ -411,7 +413,7 @@ test("on a phone the bar's third button is 掛起 with the count, 資訊 is the 
 	const w = await world(t, { width: "phone" });
 	const bar = w.part(".ade-bar").querySelectorAll("button"), third = bar[2]!;
 	assert.equal(third.dataset.act, "paused");
-	assert.ok(third.textContent.includes(m.pu_door_n({ n: 10 })));
+	assert.ok(third.textContent.includes(`${m.pu_door()} 10`));
 	third.click();
 	await tick();
 	assert.equal(w.shown(), true);
@@ -436,7 +438,7 @@ test("the foot of a paused conversation says the pane's words, and 繼續", asyn
 	assert.equal(foot(s.long).say, m.pu_long({ n: 7 }));
 	assert.equal(foot(s.stopping).say, m.pu_pausing());
 	assert.equal(foot(s.stopping).go.hidden, true);
-	assert.equal(foot(s.waking).go.textContent, m.pu_going());
+	assert.equal(foot(s.waking).go.textContent, m.board_waking());
 	const link = foot(s.link);
 	assert.equal(link.go.textContent, m.pu_go());
 	link.go.click();
@@ -473,10 +475,12 @@ test("the demo has each state of the brief, and answers its presses", async () =
 	assert.ok((server.answer("board/look", { session: "sample-long" })!.body as { look: AwayLook }).look.todos.length);
 });
 
-test("the door is placed by ade.css, and the pane takes its room only where the conversation keeps 480 px", () => {
-	const rules = scopedRulesOf(readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8"));
-	const has = (selector: RegExp, body: RegExp, within?: RegExp) => assert.ok(rules.some((r) => selector.test(r.selector) && body.test(r.body) && (!within || within.test(r.conditions.join(" ")))), `${selector} { ${body} } ${within ?? ""}`);
-	has(/\.pz-doors$/, /position: fixed/);
-	has(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
-	has(/\.head-info/, /display: none/);
+test("the door is placed by ade.css, and the pane, which brings its own sheet, takes its room only where the conversation keeps 480 px", () => {
+	const of = (name: string) => {
+		const rules = scopedRulesOf(readFileSync(new URL(`../gui/${name}`, import.meta.url), "utf8"));
+		return (selector: RegExp, body: RegExp, within?: RegExp) => assert.ok(rules.some((r) => selector.test(r.selector) && body.test(r.body) && (!within || within.test(r.conditions.join(" ")))), `${name}: ${selector} { ${body} } ${within ?? ""}`);
+	};
+	of("ade.css")(/\.pz-doors$/, /position: fixed/);
+	of("ade.css")(/\.head-info/, /display: none/);
+	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
 });

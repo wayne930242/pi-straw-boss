@@ -73,7 +73,6 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	let pane: Paused | undefined, loading: Promise<unknown> | undefined, paused = prefs.get("adePaused"), failed = false;
 	const door = pauseDoor(() => turnPane(!paused), () => shell.querySelector<HTMLElement>(".head-info")?.click());
 	shell.querySelector("#stage")?.before(door.el);
-	door.el.hidden = true;
 	const live = () => document.body.dataset.stale !== "true";
 	/** `on`: ADE is on show. */
 	function drawPaused(on: boolean) {

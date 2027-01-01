@@ -6,7 +6,7 @@ import { draftOf, joinDraft, liftDraft } from "./composer.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { m } from "./sentences.ts";
-import { pauseRefusal, pauseSays } from "./pausewords.ts";
+import { pauseSays } from "./pausewords.ts";
 
 // A main sb put away, or a tab that closed by itself (docs/specs/2026-12-26-wait-parking.md, "The list"), on ADE's page: its conversation is read as any that ended, and where the message box would stand its foot says what it waits for and wakes it.
 
@@ -17,7 +17,7 @@ export const putAway = (net: Net | undefined, key: string | undefined): Put | un
 /** What he pressed, by the session and the time it was put away: "" is asked, anything else why it did not go. */
 const asked = new Map<string, string>();
 /** What he types is the session's draft: words he had begun, or could not send because its tab was closing, are here, and in its message box once it is open again. */
-export const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
+const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
 let shown: { id: string; el: HTMLElement; say: HTMLElement; go: HTMLButtonElement } | undefined;
 
 const idOf = (p: Put) => `${p.session}/${p.kind === "closed" ? p.at : p.since}`;
@@ -27,12 +27,14 @@ const waking = (p: Put, told = asked.get(idOf(p))) => (told === "" ? !(p.kind ==
 export function wake(p: Put, text: string, send: (path: string, body: Record<string, unknown>) => Promise<Answer> = post): Promise<Answer> {
 	const id = idOf(p);
 	asked.set(id, "");
-	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((r) => (r.ok || asked.set(id, pauseRefusal(r)), r));
+	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then(async (r) => (r.ok || asked.set(id, await refusal(r)), r));
 }
+/** Why a press did not go, in the pane's words, which load with the first refusal. */
+const refusal = async (r: Answer) => (await import("./pauserefusal.ts")).pauseRefusal(r);
 /** The foot's button as the list's menu offers it, with no words; nothing where the button is off. */
 export function wakeAct(net: Net | undefined, session: string, live: boolean): { say: string; press(): void } | undefined {
 	const p = putAway(net, session);
-	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => void (r.ok || choose(pauseRefusal(r), []))) } : undefined;
+	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => void (r.ok || refusal(r).then((words) => choose(words, [])))) } : undefined;
 }
 /** The same element for as long as he is on it, so a snapshot takes neither his words nor the focus. */
 export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: string, body: Record<string, unknown>): Promise<Answer> }): HTMLElement {

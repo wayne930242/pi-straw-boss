@@ -1,15 +1,14 @@
 import type { AwayLook, AwayRow, PauseMet } from "../src/contracts/pause.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
-import { keep } from "./adeaway.ts";
 import { narrow } from "./adelimits.ts";
-import { shortSpan } from "./adelist.ts";
-import { whenOf } from "./aderest.ts";
+import { shortSpan, whenOf } from "./aderest.ts";
 import { drawState, iconSlot, type State } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
-import { draftOf } from "./composer.ts";
+import { draftOf, joinDraft, liftDraft } from "./composer.ts";
 import { copyText } from "./copy.ts";
 import { h, hc, type Kid, put, tap } from "./dom.ts";
-import { cut, longWords, markOf, pauseLine, pauseRefusal } from "./pausewords.ts";
+import { pauseRefusal } from "./pauserefusal.ts";
+import { cut, longWords, markOf, pauseLine } from "./pausewords.ts";
 import { type Answer, post } from "./post.ts";
 import { psheet } from "./psheet.ts";
 import { aim } from "./render.ts";
@@ -28,6 +27,8 @@ export interface PausedDeps {
 export type Paused = ReturnType<typeof mountPaused>;
 
 const DAY = 86_400_000;
+/** The words in its session's box: what stands there is replaced. */
+const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
 /** What he was told after a press, and of which pause: its session and `at`, so that a note about an older one goes. `is`: what the snapshot says itself once it is here. */
 interface Note { at: number; text: string; is?: "asked" | "held" }
 const pauseAt = (r: AwayRow) => r.hold?.at ?? r.since;
@@ -76,7 +77,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	const none = hc("p", "pz-none"), rows = new Map<string, ReturnType<typeof make>>();
 	list.append(none);
 	function make(session: string) {
-		const ico = iconSlot(), name = tap("pz-name"), rest = hc("span", "pz-more"), go = tap("pz-go"), li = h("li", { class: "pz-row", "data-session": session }, ico, hc("span", "pz-words", name, rest));
+		const ico = iconSlot(), name = tap("pz-name"), rest = hc("span", "pz-rest"), go = tap("pz-go"), li = h("li", { class: "pz-row", "data-session": session }, ico, hc("span", "pz-words", name, rest));
 		name.onclick = () => open(session);
 		go.onclick = () => { const r = find(session); if (r) void press(r, "board/wake", {}); };
 		return { li, ico, name, rest, go, drawn: "" };
@@ -288,6 +289,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		scrolled = list.scrollTop;
 		piece = session;
 		[menu, other, drawn] = [false, false, ""];
+		if (seen?.error) seen = undefined; // one that could not be read is asked for again
 		draw(true);
 		read.scrollTop = 0;
 		read.querySelector<HTMLElement>(".pz-title")?.focus();

@@ -53,7 +53,7 @@ type Shape = [tag: "path" | "circle", attrs: Record<string, string>];
 const stroke = (d: string, more: Record<string, string> = {}): Shape => ["path", { d, ...more }];
 const dot = (r: string, cy = "0", more: Record<string, string> = {}): Shape => ["circle", { class: "ade-fill", r, cy, ...more }];
 const ring = (r: string, more: Record<string, string> = {}): Shape => ["circle", { r, ...more }];
-const seal: Shape[] = [stroke("M-4-6.5h8a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-8a2.5 2.5 0 0 1-2.5-2.5v-8a2.5 2.5 0 0 1 2.5-2.5z", { class: "ade-solid" }), stroke("M-2-2.8v5.6M2-2.8v5.6", { class: "ade-cut" })];
+const seal: Shape[] = [stroke("M-4-6.5h8q2.5 0 2.5 2.5v8q0 2.5-2.5 2.5h-8q-2.5 0-2.5-2.5v-8q0-2.5 2.5-2.5z", { class: "ade-solid" }), stroke("M-2-2.8v5.6M2-2.8v5.6", { class: "ade-cut" })];
 const hourglass = [stroke("M-4.4-5.8h8.8M-4.4 5.8h8.8M-3.2-5.8c0 3.6 6.4 5 6.4 11.6M3.2-5.8c0 3.6-6.4 5-6.4 11.6")];
 /** 14 px icons, drawn around the middle of a 16 px box; ade.css paints them in the state's colour. `ade-solid` is a filled shape with its sign cut out of it (`ade-cut`), which a solid pill shows alone. */
 const SHAPES: Record<State | "shut", Shape[]> = {

@@ -1,5 +1,6 @@
 import { narrow, shownName } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
+import { doorWord } from "./pausedoor.ts";
 import { drawState, iconSlot } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, hc, tap } from "./dom.ts";
@@ -16,7 +17,7 @@ const GLYPHS = {
 	list: "M-8-5.5h1M-4-5.5h12M-8 0h1M-4 0h12M-8 5.5h1M-4 5.5h12",
 	term: "M-8.5-7h17v14h-17zM-5-2.8l2.8 2.8-2.8 2.8M0 3.2h4.5",
 	talk: "M-8-6.5h16v11h-8.5l-3.5 3v-3h-4z",
-	paused: "M-5-7.5h10a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5h-10a2.5 2.5 0 0 1-2.5-2.5v-10a2.5 2.5 0 0 1 2.5-2.5zM-2-3.5v7M2-3.5v7",
+	paused: "M-5-7.5h10q2.5 0 2.5 2.5v10q0 2.5-2.5 2.5h-10q-2.5 0-2.5-2.5v-10q0-2.5 2.5-2.5zM-2-3.5v7M2-3.5v7",
 	more: "M-6.5 0h.1M0 0h.1M6.5 0h.1",
 };
 const glyph = (name: keyof typeof GLYPHS) => html(`<span class="ade-glyph" data-glyph="${name}"><svg viewBox="-12 -12 24 24" aria-hidden="true" focusable="false"><path d="${GLYPHS[name]}"></path></svg></span>`);
@@ -32,7 +33,7 @@ export function mountPhone(shell: HTMLElement) {
 	count.hidden = bar.hidden = true; // until `draw` gives its buttons their words
 
 	const title = h("h2", null), shutter = tap("x", "×"), own = h("h3", null), commands = hc("div", "ade-cmds"), whole = h("h3", null);
-	const fresh = tap("ade-item ade-new"), acts = hc("div", "ade-acts", fresh), facts = tap("ade-item ade-facts");
+	const fresh = tap("ade-item ade-new"), acts = hc("div", "ade-acts", fresh), facts = tap("ade-item pz-info");
 	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), facts, own, commands, whole, acts);
 	box.hidden = true;
 	const step = phoneSheet(() => close()); // Back shuts it
@@ -125,12 +126,11 @@ export function mountPhone(shell: HTMLElement) {
 			box.setAttribute("aria-label", m.menu_more());
 			shutter.setAttribute("aria-label", m.close());
 			term.disabled = over;
-			facts.hidden = over;
 			place();
 		},
 		/** How much is paused, on the bar's button. */
 		paused(n: number) {
-			pausedWord.textContent = n ? m.pu_door_n({ n }) : m.pu_door();
+			pausedWord.textContent = doorWord(n);
 		},
 		/** How many need him, and the first of them that is not on the page (adelist.ts); a search changes neither. */
 		needs(n: number, first: Line | undefined) {
