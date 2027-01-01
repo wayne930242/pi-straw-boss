@@ -8,6 +8,7 @@ import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
 import { keepAnswer } from './parkboss.ts';
+import { KEPT_FOR_HIM } from './waitparking.ts';
 import { parkedRoles } from './roles.ts';
 import { sending } from "./commandmail.ts";
 import { commandOwner } from "./seat.ts";
@@ -138,8 +139,9 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
 					if (asleep) {
 						const card = asleep.park.boss?.card;
-						if (!keepAnswer(guiDir, asleep, me(), message, cfg.now())) throw new Error('The parked wait changed. Check the board; nothing sent.');
-						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}; wake requested. Delivery not yet confirmed.${card ? ` ${card} stays open. If his words answer it, settle it with boss_wait_ask using quote and where.` : ''}` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
+						const kept = keepAnswer(guiDir, asleep, me(), message, cfg.now());
+						if (!kept) throw new Error('The parked wait changed. Check the board; nothing sent.');
+						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}${kept === 'held' ? `. ${KEPT_FOR_HIM}` : '; wake requested. Delivery not yet confirmed.'}${card ? ` ${card} stays open. If his words answer it, settle it with boss_wait_ask using quote and where.` : ''}` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
 					}
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}

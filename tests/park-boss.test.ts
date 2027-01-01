@@ -103,7 +103,7 @@ test('an answer begun at one holder finishes at the original tab even across a h
 });
 test('/boss wait shows which tab needs a file and can wake that tab only', async t => {
 	const w = rig(); t.after(() => w.world.stopAll()); const sw = new ServerWorld(); t.after(() => sw.close()); const h = await holder(w, ['Build 2'], sw); w.add(1); w.add(2);
-	await h.a.command('wait'); assert.match(h.menus[0]?.join(' ') ?? '', /Wake now.*Build 2.*File 2/);
+	await h.a.command('wait'); assert.match(h.menus[0]?.join(' ') ?? '', /Continue.*Build 2.*File 2/);
 	assert.deepEqual(w.rows().map(r => !!r.park.wake), [false, true]);
 });
 for (const end of [14, 21]) test(`an overnight deadline at +${end} hours gets the last daytime slot`, t => {

@@ -11,7 +11,7 @@ export interface PauseCondition {
 	on?: string[];
 }
 /** What was met while his pause lay over it. It woke nothing and is told at 繼續, each once. `what`: `time` (the work's own date came), `message`, `answer` (to its card), `<link> <state>` with a state of
- * `landed`, `dropped`, `returned` or `ambiguous`, else sb's words in English. `name`: the subject behind the link, given by a look alone. */
+ * `landed`, `dropped`, `returned`, `ambiguous` or `unmet` (nothing here can end it), with the pool item before the link where the wait is a posted item's; else sb's words in English. `name`: the subject behind the link, given by a look alone. */
 export interface PauseMet { what: string; at: number; name?: string }
 /** His pause. A row without it was paused by sb or by the main, or he closed its tab while its todos waited (`PausedRow.by`). */
 export interface PauseHold {

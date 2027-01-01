@@ -1,11 +1,11 @@
-import type { Away, AwayLook, AwayRow } from '../src/contracts/pause.ts';
+import type { Away, AwayLook, AwayRow, PauseHold } from '../src/contracts/pause.ts';
 
 // Made-up paused work, one row of each kind that the page draws (src/contracts/pause.ts). Times hang on `now`, so that a test moves its clock and not these rows. tests/pause-hold.test.ts holds their fields to what src/away.ts makes.
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const row = (session: string, name: string, project: string, more: Partial<AwayRow> & Pick<AwayRow, 'why' | 'until' | 'since'>): AwayRow => ({ kind: 'parked', state: 'waits', status: 'waiting', by: 'sb', session, name, project, workspace: 'wA', ...more });
 /** His pause, `ago` before now, over a wait whose latest time is `due` from now. */
-const his = (now: number, ago: number, due: number, more: object = {}) => ({ by: 'boss' as const, since: now - ago, hold: { at: now - ago, due: now + due, ...more } });
+const his = (now: number, ago: number, due: number, more: Partial<PauseHold> = {}) => ({ by: 'boss' as const, since: now - ago, hold: { at: now - ago, due: now + due, ...more } });
 
 export const pauseSamples = (now: number) => ({
 	/** 等你繼續: no time, so only he continues it. */
@@ -21,7 +21,7 @@ export const pauseSamples = (now: number) => ({
 	/** The work's own clock. */
 	clock: row('sample-clock', 'Nightly dependency check', 'acme-web', { by: 'main', why: 'The nightly check — fixed date; no preceding work linked.', since: now - 16 * HOUR, until: now + 8 * HOUR, condition: { by: 'time', until: now + 8 * HOUR } }),
 	/** Its time came a few minutes ago, and the device has no room: 等電腦有空位. */
-	room: row('sample-room', 'Front end tests', 'acme-web', { by: 'tab', status: 'red', why: 'The test window', since: now - 5 * HOUR, until: now - 4 * 60_000, overdue: now - 4 * 60_000, condition: { by: 'time', until: now - 4 * 60_000 } }),
+	room: row('sample-room', 'Front end tests', 'acme-web', { by: 'tab', status: 'red', why: 'The test window', since: now - 5 * HOUR, until: now - 4 * 60_000, condition: { by: 'time', until: now - 4 * 60_000 } }),
 	/** He pressed 繼續: 正在繼續. */
 	waking: row('sample-waking', 'Search index', 'acme-web', { status: 'wake', why: 'Build the index', until: now + 29 * DAY, ...his(now, DAY, 2 * DAY) }),
 	/** It could not be opened twice. The pause stands, in 要你處理 with the reason. */
@@ -38,7 +38,7 @@ export function pauseAway(now: number): Away {
 }
 /** `board/look` of the one after 7 days. */
 export const pauseLook = (now: number): AwayLook => ({
-	...pauseSamples(now).long, hold: { ...pauseSamples(now).long.hold!, met: [{ what: 'todo:t_aaaaaaaaaa landed', at: now - 3 * DAY, name: 'Update the packer' }, { what: 'message', at: now - DAY }] },
+	...pauseSamples(now).long, hold: { at: now - 7 * DAY - HOUR, due: now + 9 * DAY, met: [{ what: 'todo:t_aaaaaaaaaa landed', at: now - 3 * DAY, name: 'Update the packer' }, { what: 'message', at: now - DAY }] },
 	file: '/home/acme/sessions/sample.jsonl', folder: '/home/acme/game', mail: 1, waits: ['todo:t_bbbbbbbbbb «Save format 2» of save-files'], waitsFor: [{ link: 'todo:t_bbbbbbbbbb', name: 'Save format 2' }],
 	answer: 'The old files load. The new format is next.', todos: [{ id: 1, subject: 'Measure the load', status: 'completed' }, { id: 2, subject: 'Convert to format 2', status: 'pending', waitsOn: 'todo:t_bbbbbbbbbb' }],
 });

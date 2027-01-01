@@ -22,6 +22,7 @@ import { isRoleLabel, TRAIN, type TrainId, trainFromRequest, trainLabel, trainTo
 import { waitPastTrust } from "./trust/wait.ts";
 import { reviveMain } from "./reviver.ts";
 import { parkedRoles, wakeParked } from './roles.ts';
+import { standing } from './waitparking.ts';
 import { tokenIn } from './owner.ts';
 import { ownWork, wantsResult } from "./moments.ts";
 import { claimNote } from "./samework.ts";
@@ -224,7 +225,9 @@ export function opener(env: OpenerEnv) {
 				r.park.tickets.some(t => tokenIn(request, t))));
 			if (owners.length > 1) throw new OpenLimitError('Several parked owners match. Check the board and send the work to one owner.');
 			const owner = owners[0]?.park;
-			if (owner && wakeParked(env.stateDir, owner.session, `The tower has new work for ${owner.name}.`, env.workspaceId)) throw new OpenLimitError(`Nothing opened: wake requested for the parked owner ${owner.name} (${owner.session}). Send it the request; no work was transferred.`);
+			const asked = owner && wakeParked(env.stateDir, owner.session, `The tower has new work for ${owner.name}.`, env.workspaceId);
+			if (asked && standing(asked)) throw new OpenLimitError(`Nothing opened: the boss paused ${owner.name} (${owner.session}), which owns this topic. The work waits for it, or the boss decides; open no second main. A message sent to it is kept until he continues.`);
+			if (asked) throw new OpenLimitError(`Nothing opened: wake requested for the parked owner ${owner.name} (${owner.session}). Send it the request; no work was transferred.`);
 		}
 		// Limits survive tower restarts: serialised opens count and mark live panes; closing a pane removes its marker, and a dead main's marker expires with its token.
 		if (adopted && label === undefined && !isRoleLabel(adopted.record.main.name.trim())) label = adopted.record.main.name;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Parked, validPark, putAway } from './waitparking.ts';
+import { type BossPause, DAY, mayWake, meet, type Parked, putAway, standing, validPark, wakeWords } from './waitparking.ts';
 import { sideLock } from './pool/side.ts';
 import { handOnWork } from "./work/store.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -290,16 +290,42 @@ export function settleCarRole(dir: string, file: string, session: string, id: st
 }
 export const parkedRoles = (dir: string, now?: number) => readRecords(dir).flatMap(({ record }) => putAway(record, now) ?? []);
 export type Sleeping = ReturnType<typeof parkedRoles>[number];
-/** Always reread after an await. A cancellation or a newer park of the same conversation wins. */
+/** The one rule for writers under his pause (docs/specs/2027-01-01-one-pause.md, section 3): nobody else wakes, removes or replaces it. A wake that is not his press is noted in `met`, and the record comes back without one. */
+function under(p: Parked, next: Parked | undefined): Parked | undefined {
+	if (!p.byBoss || next?.pressed) return next;
+	if (!next) return mayWake(p, 0) === 'held' ? p : next;
+	if (standing(p) && next.wake && (next.wake !== p.wake || p.failed && !next.failed)) return next.wake === p.wake ? p : meet(p, wakeWords(next), Date.now());
+	return next;
+}
+/** Always reread after an await. A cancellation or a newer park of the same conversation wins. Under his pause `under` decides: whoever asked for a wake looks at the returned `wake`. */
 export function changePark(dir: string, file: string, at: number, change: (p: Parked) => Parked | undefined) {
 	// The sender is another process. A sweep saving check output must not overwrite its wake.
 	return sideLock(rolesDir(dir), keyOf(file), () => {
 		const r = loadRecord(recordPath(dir, file));
 		if (r?.file !== file || !r.park || r.ended?.at !== at) return;
-		const park = change(r.park);
+		const park = under(r.park, change(r.park));
 		if (park !== r.park) patchRecord(dir, file, { park, ended: park ? r.ended : undefined });
 		return park;
 	}, 500);
+}
+/** His press over a main that is put away, or another time for one he has paused. Each press writes a new `ended.at`, so whoever read the record before finds another one, and it drops what an earlier opening left. Undefined: the record is not the one he saw. */
+export function holdRole(dir: string, file: string, seen: number, now: number, his: Pick<BossPause, 'until' | 'why'>): Parked | undefined {
+	return sideLock(rolesDir(dir), keyOf(file), () => {
+		const r = putAway(loadRecord(recordPath(dir, file)));
+		if (r?.file !== file || r.ended.at !== seen) return;
+		const { pressed, hand, wake, wakeAt, unmet, advice, ends, joined, joinedAt, red, critical, failures, failed, told, unservedAt, away, ...rest } = r.park, at = Math.max(now, seen + 1);
+		const park: Parked = { ...(wake && !pressed ? meet(rest, wakeWords({ wake, ends }), now) : rest), until: his.until ?? at + 30 * DAY,
+			byBoss: { at, since: rest.byBoss?.since ?? seen, due: rest.byBoss?.due ?? rest.until, ...(his.until !== undefined && { until: his.until }), ...(his.why && { why: his.why }) } };
+		if (!validPark(park, at)) throw new Error('This pause cannot be written');
+		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });
+		return park;
+	}, 500);
+}
+/** The pi that was closing stays open after all. A pause he pressed meanwhile is not taken back: the server's look finds the pi joined, and counts that as his 繼續. */
+export function unpark(dir: string, file: string, at: number) {
+	changePark(dir, file, at, () => undefined);
+	const r = putAway(loadRecord(recordPath(dir, file)));
+	if (r?.park.byBoss?.since === at) changePark(dir, file, r.ended.at, p => ({ ...p, joined: true, joinedAt: Date.now() }));
 }
 /** A finished tab opened again: its role comes back as a parked one that is due, so the ordinary wake reopens it. False when the session has a role again already. */
 export function reopenRole(dir: string, role: RoleRecord & { file: string }, at: number, park: Parked) {

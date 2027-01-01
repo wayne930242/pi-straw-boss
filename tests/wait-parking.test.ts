@@ -8,7 +8,7 @@ import { afterEach, test } from 'node:test';
 import { World, until } from './fakes.ts';
 import { answer, hour, id, link, loop, loopFile, minuteOf, parkRig, said } from './park-rig.ts';
 import { changePark, loadRecord, recordPath, parkRole, type RoleRecord } from '../src/roles.ts';
-import { wakeAway } from '../src/away.ts';
+import { holdAway, wakeAway } from '../src/away.ts';
 import { noteClosed } from '../src/selfwrap.ts';
 import { deliverPark } from '../src/parkdelivery.ts';
 import { commandRecord } from '../src/seat.ts';
@@ -208,6 +208,16 @@ for (const end of ['dropped', 'done'] as const) test(`F003: a ${end} join wakes 
 	await watch.tick(); assert.match(loadRecord(w.role)?.park?.wake ?? '', /obsolete|carried/);
 });
 
+test('a place that is dropped under his pause is noted once, and not sent over and over to a closed tab', async () => {
+	const w = await rig(), now = () => w.clock.now, line = lineOf(w.dir, 'box2', {}, now); let sent = 0;
+	const entry = line.change(t => enterLine(t, 'box2', { what: 'smoke', key: 'smoke', session: id, est: { low: 60000, high: 120000 }, cap: 180000, tier: 'normal', head: '', after: { at: now() + hour } }, { session: id, pid: process.pid, owns: s => s === id }, now()))!.done.id;
+	await w.ask(); await w.a.fire('agent_settled'); await until(() => w.a.stopped, 'park'); await w.a.stop('quit'); holdAway(w.dir, id, {}, now());
+	line.change(t => drop(t, line.name, entry, 'obsolete', now()));
+	const watch = startLines({ stateDir: w.dir, env: {}, now, log() {}, run: world.herdr.runFor('wA:p1'), sessions: async () => [], towers: () => undefined, tell: async () => { sent++; return false; } });
+	await watch.tick(); w.clock.now += 10 * 60_000; await watch.tick();
+	const park = loadRecord(w.role)?.park; assert.equal(park?.wake, undefined); assert.match(park?.met?.map(m => m.what).join() ?? '', /obsolete/); assert.deepEqual([park?.met?.length, sent], [1, 0]);
+});
+
 test('a held launch survives parking and a server restart; a grant wakes its owner and remains untold', async () => {
 	const w = await rig(), dir = queueDir(join(w.dir, 'capacity')), now = () => w.clock.now;
 	const ticket = createQueue(dir, now).add({ session: id, name: 'worker', tier: 'normal', points: 1 }).ticket;
@@ -259,7 +269,7 @@ test('a main whose todos all wait parks after ten idle minutes: no turn, no comp
 	assert.equal(park?.until, w.now + 4 * hour); assert.equal(park?.why, 'Build window'); assert.equal(park?.auto, true);
 	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []); assert.equal(compacted, 0);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
-	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing put away/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
+	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing paused/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Continuing Release watch/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
 });
 test('thirty minutes since the boss wrote, a question to him, his draft, a queued message and an open card each keep the idle tab', async () => {
 	const say = (message: object) => ({ type: 'message', message });

@@ -14,7 +14,7 @@ import { artifacts } from "./netdata.ts";
 import { loadRecord, readRecords, recordPath, type RoleRecord } from "./roles.ts";
 import { sideLock } from './pool/side.ts';
 import { line } from "./safetext.ts";
-import { OPENED, REOPENED, WELCOME, putAway } from "./waitparking.ts";
+import { ADVICE, HOUR, OPENED, type Parked, putAway, REOPENED, WELCOME } from "./waitparking.ts";
 import { type TrainId, trainFromToken, trainLabel, trainToken } from "./trainrole.ts";
 
 // The tower's revive of a dead main (docs/specs/2026-11-23-tower-revive.md): what is read to find one, what proves it may be revived, and what is kept of each try. The opener (opener.ts `revive`)
@@ -368,13 +368,22 @@ function loopLines(loops: readonly DatedLoop[], opened: number) {
 		...say('Time loops still to come will wake you. If nothing else needs you, end this turn and let them', loops.filter(l => l.at >= opened)),
 	];
 }
+const MET: Record<string, string> = { message: 'a message, kept below', answer: 'an answer to its card, which the card has', time: 'its own latest time' };
+/** How long he had it paused, and what came meanwhile. */
+function pauseLines({ byBoss: b, met = [] }: Parked, missed: Missed[], now: number) {
+	if (!b) return [];
+	const advice = new Set(met.flatMap(m => ADVICE[m.what.slice(m.what.lastIndexOf(' ') + 1)] ?? [])), hours = Math.round((now - b.at) / HOUR);
+	return [`The boss had paused it since ${new Date(b.at).toISOString()} (${hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`})${b.why ? `: ${line(b.why)}` : ''}. ${met.length ? `Meanwhile, without waking you: ${met.map(m => `${MET[m.what] ?? line(m.what)} (${new Date(m.at).toISOString()})`).join('; ')}.` : 'None of its waits ended meanwhile.'}`,
+		...advice, ...(missed.length ? ['A message below may come a second time through intercom: it is the same one.'] : [])];
+}
 export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: string) {
-	const park = r.record.park!;
+	const park = r.record.park!, hand = park.hand && park.closed === undefined;
 	return [
 		park.closed !== undefined ? `${REOPENED}${new Date(park.closed).toISOString()}: its waits had ended and every todo was closed. ${line(park.wake ?? 'It is open again.')}`
-			: `${WELCOME}${new Date(r.record.ended!.at).toISOString()} for ${line(park.why)}. ${line(park.wake ?? OPENED)}`,
+			: `${WELCOME}${new Date(park.byBoss?.since ?? r.record.ended!.at).toISOString()} for ${line(park.why)}. ${line(park.wake ?? OPENED)}`,
 		...(park.advice ? [line(park.advice)] : []),
-		...(park.hand && park.closed === undefined ? ['That settles none of your waits: leave the todos that wait as they are. If nothing here needs you, end this turn.'] : []),
+		...pauseLines(park, missed, now),
+		...(hand ? [`That settles none of your ${park.met?.length ? 'other ' : ''}waits: leave the todos that wait as they are. If nothing here needs you, end this turn.`] : []),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
 		...(park.byHim ? ['The boss closed the tab himself while every open todo waited, so sb put it away. A turn he cut short was not finished.'] : []),
 		...loopLines(park.loops ?? [], park.joinedAt ?? now),

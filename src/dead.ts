@@ -1,5 +1,5 @@
 import type { RoleRecord } from "./roles.ts";
-import { putAway } from "./waitparking.ts";
+import { HIS_PAUSE, putAway, standing } from "./waitparking.ts";
 
 // Whether a main (or a train) that has a role record is dead, from one table (docs/specs/2026-11-23-tower-revive.md §2), the way typegate.ts decides a typed start: the callers gather the facts, and this
 // module alone gives the answer. It reads no file and asks nobody.
@@ -55,7 +55,7 @@ export function classify(f: DeadFacts): DeadVerdict {
 		if (f.seen && (f.seen.looks < LOOKS - 1 || f.now - f.seen.first < CONFIRM_MS)) return { state: "restoring", reason: "confirming a stuck core session" };
 		return { state: "dead", how: "crash", reason: "core stopped retrying; restore this session in place" };
 	}
-	if (putAway(f.record)) return f.recovering ? { state: 'restoring', reason: 'Herdr is restoring its panes' } : { state: 'parked', reason: 'put away until its wait ends or somebody wakes it' };
+	if (putAway(f.record)) return f.recovering ? { state: 'restoring', reason: 'Herdr is restoring its panes' } : { state: 'parked', reason: standing(f.record.park!) ? HIS_PAUSE : 'put away until its wait ends or somebody wakes it' };
 	if (f.now - f.mtimeMs < LIVE_MS) return { state: "live", reason: "its session file moved in the last minute" };
 	const handed = f.record.handedOver;
 	if (handed) return { state: "handed", reason: `it handed over to session ${handed.to.slice(0, 8)} at ${new Date(handed.at).toISOString()}; its successor holds its work` };

@@ -47,12 +47,27 @@ The same conversation reopens. Time loops go on, and sb reopens the tab before t
 If a tab opens late, for example after the computer slept, its first message says which loops it missed, and it does each of those once.
 A tab that came back stays open for at least an hour before sb parks it again.
 
-Parked tabs are one folded line at the end of the work board, with their count and the next wake.
+Parked tabs read **Paused** and are one folded line at the end of the work board, with their count and the next wake.
 A tab stays in the ordinary list only if it needs somebody: it could not be reopened, what it waits for will not come, it waits for you, or it is 15 minutes overdue.
-While the device is red, a due tab waits up to 10 minutes. Then sb opens such tabs one a minute, unless memory is critically short. A tab you wake yourself does not wait; only critically short memory holds it back, and its row says so.
-Open the line to see them by project. Choose one to read its last answer and todos without waking it, or wake it with a line of what to do there.
-In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss board wake <name or id> [-- what to do]`.
-A wake by hand leaves the tab’s waits as they were.
+While the device is red, a due tab waits up to 10 minutes. Then sb opens such tabs one a minute, unless memory is critically short. A tab you continue yourself does not wait; only critically short memory holds it back, and its row says so.
+Open the line to see them by project. Choose one to read its last answer and todos without opening it, or continue it with a line of what to do there.
+In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss resume <name or id> [-- what to do]`.
+Continuing it leaves the tab’s waits as they were.
+
+### Pause it yourself
+
+A parked tab comes back when its wait ends. To keep it away for longer, pause it: `/boss pause <name or id>`.
+It then waits for you alone, whatever happens to the work it waits on. Add a time to have it continue by itself, and a reason if you like: `/boss pause release-notes until 2027-01-04T09:00 -- after the demo`.
+The time is at most 30 days ahead. A second `/boss pause` sets another time, or takes it off.
+
+Until then no link, message, tower or deadline opens it. sb notes what came, keeps the messages and tells their senders that you paused it.
+`/boss resume` ends the pause. The tab then reads what it missed, the messages and your words.
+`/boss board away` lists the tabs that wait for you first, then those with a condition.
+After 7 days sb asks you once about a pause without a time. It never ends one by itself.
+
+A tab that is still open cannot be paused yet.
+
+### When everything is done
 
 When a tab’s waits have ended and all its todos are closed, sb wraps it without asking you.
 If you wrote in that tab while it was closing its last todo, or later, it stays open and asks as usual.
@@ -69,7 +84,7 @@ The command center groups reminders while you’re here, at most twice a day bet
 **Not now**, Escape or a minute without input (five in a reply box) puts off unanswered questions for three hours, subject to the daily limit and any earlier deadline. **View card** opens the original choices and reply box.
 Choose **Done** to send a reply or file path, **Not yet** to choose another time, or **Drop it** to tell the tab to stop waiting.
 A blank time means 10:00 the next weekday, or earlier if the wait expires first.
-You can still answer the original card or use **Wake now** on the board or in `/boss wait`.
+You can still answer the original card or use **Continue** on the board or in `/boss wait`.
 If the command center becomes vacant, sb reopens these tabs as room allows.
 
 Direct broker mail from a plain CLI or a different computer cannot wake a session. The broker keeps it in memory for at most 24 hours and loses it on restart.

@@ -4,6 +4,7 @@ import { parkedRoles, readRecords, type Sleeping, wakeParked } from './roles.ts'
 import { line } from './safetext.ts';
 import { closedTabs } from './selfwrap.ts';
 import type { Kit } from './state.ts';
+import { KEPT_FOR_HIM, standing } from './waitparking.ts';
 
 // What pi-intercom's own tool does with a message to a parked main (docs/specs/2026-12-26-wait-parking.md, "From the last turn to the next"). The broker knows only that the session is not connected, so sb wakes the main for
 // mail that waits for it, and tells the sender whom it wrote to and whether that wakes it. pi-intercom is a foreign package: this reads its result and changes nothing there.
@@ -39,6 +40,12 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 	if (!queued && !refused) return;
 	const roles = parkedRoles(guiDir), owner = input.noWake ? undefined : wakes(roles, raw);
 	const say = (text: string) => ({ content: [...e.content, { type: 'text' as const, text }] });
+	// Under his pause nothing wakes it. The broker forgets after a day, so sb keeps the text itself, whether or not the broker took it.
+	const his = wakes(roles, raw);
+	if (his && standing(his.park) && (queued || details.reason === 'Session not found') && typeof input.message === 'string') {
+		noteMissed(guiDir, his.file, cfg.now(), me(), input.message);
+		return say(`sb: ${remote() ? his.park.session : label(rowOf(his))} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${input.attachments?.length ? ' sb keeps no attachments: send those once it is open.' : ''}`);
+	}
 	let woke = false;
 	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in the broker mailbox.');
 	else if (owner && details.reason === 'Session not found' && input.action === 'send' && typeof input.message === 'string') {

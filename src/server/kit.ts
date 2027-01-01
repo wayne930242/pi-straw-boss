@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Session } from "../intercom/session.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
 import { parkedRoles, wakeParked } from '../roles.ts';
+import { KEPT_FOR_HIM, standing } from '../waitparking.ts';
 import { noteMissed } from '../revive.ts';
 import { confirmSend, failedCode } from "./confirmsend.ts";
 
@@ -122,6 +123,11 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();
+				// The broker forgets after a day, and his pause may be longer: sb keeps the text itself.
+				if (parked && standing(parked.park) && (sent.delivered ? sent.delivery === 'queued' : sent.reason === 'Session not found' && sent.delivery !== 'unknown')) {
+					noteMissed(kit.guiDir, parked.file, Date.now(), active.sessionId, message);
+					return settle(trace, 'sent', { messageId: sent.id, detail: KEPT_FOR_HIM });
+				}
 				if (parked && !r.noWake && !sent.delivered && sent.reason === 'Session not found' && sent.delivery !== 'unknown') {
 					noteMissed(kit.guiDir, parked.file, Date.now(), active.sessionId, message);
 					wakeParked(kit.guiDir, to, 'A message arrived through the sb server.');

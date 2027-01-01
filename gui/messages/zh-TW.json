@@ -1734,7 +1734,7 @@
 	"board_park_waking": "正在繼續。",
 	"board_park_failed": "重開失敗：{error}。請先檢查對話檔，再執行 {command}",
 	"board_park_unserved": "這個工作區沒有塔台值守",
-	"board_park_mail": "直接寄到訊息代理的信不能喚醒對話。代理只在記憶體保留最多 24 小時，重啟後就會遺失。",
+	"board_park_mail": "直接寄到訊息代理的信不會讓它繼續。代理只在記憶體保留最多 24 小時，重啟後就會遺失。",
 	"board_wake": "繼續",
 	"board_waking": "正在繼續",
 	"board_park_unmet": "等的事已經等不到：{why}。",

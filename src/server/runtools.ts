@@ -866,7 +866,7 @@ async function reviveTool(host: ToolHost, args: Record<string, unknown>): Promis
 /** The head's `boss_revive_main`: it opens no main itself. It asks for the wake of a put-away one, of any workspace, and that workspace's own opener reopens it. */
 export function headWake(host: ToolHost, args: Record<string, unknown>): ToolResult {
 	const dir = dirname(host.boardDir);
-	if ((args.action ?? "list") === "list") return { text: foldLine(awayOf(dir, host.now()), host.now()) ?? "Nothing is put away.", details: awayCounts(awayOf(dir, host.now())) };
+	if ((args.action ?? "list") === "list") return { text: foldLine(awayOf(dir, host.now()), host.now()) ?? "Nothing is paused.", details: awayCounts(awayOf(dir, host.now())) };
 	if (args.action !== "revive") throw new Error("action is list or revive");
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);
 	try {
@@ -875,7 +875,7 @@ export function headWake(host: ToolHost, args: Record<string, unknown>): ToolRes
 	} catch (error) {
 		throw error instanceof ReviveRefused ? new Error(`Not revived: ${error.message}`) : error;
 	}
-	throw new Error(`Nothing put away goes by ${JSON.stringify(session.slice(0, 40))}. The head tower revives no dead main: forward that to its workspace's tower with tower_send.`);
+	throw new Error(`Nothing paused goes by ${JSON.stringify(session.slice(0, 40))}. The head tower revives no dead main: forward that to its workspace's tower with tower_send.`);
 }
 
 /**
