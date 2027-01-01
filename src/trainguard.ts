@@ -840,7 +840,7 @@ export function createTrainGuard(pi: GuardPi, env: GuardEnv) {
 	});
 	pi.events?.on("monitor:started", (d) => isObject(d) && book.started(d));
 	pi.events?.on("monitor:output", (d) => isObject(d) && book.output(d));
-	pi.events?.on("monitor:finished", (d) => { const me = env.train(); if (isObject(d) && me) book.finished(d, me.code); });
+	pi.events?.on("monitor:finished", (d) => { const me = env.train(); if (isObject(d) && me && d.reason !== "displaced") book.finished(d, me.code); }); // displaced: another pi watches it now, and it may still run
 	// The normal onDone wins. One minute after a run actually ended, the train's minute look can recover a missed wake; it neither polls the command nor certifies the step.
 	function remind(ctx: Ctx, send: (text: string) => void) {
 		const me = env.train();
