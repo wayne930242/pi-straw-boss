@@ -231,6 +231,7 @@ export function createShip(d: ShipDeps) {
 		}
 		h.store.append(a.by, { ev: "go", on: "lane", ...a.mark }, ...(ends ? [{ ev: "left" as const, join: j.id, why: "go" }] : []));
 		if (under) return { ok: true, text: a.say(`你的暫停結束了，但清單停著：${whyLine(a.lang, under.why)}。再用一次 go 讓它繼續。`, `Your pause is over, but the lane is stopped: ${whyLine(a.lang, under.why)}. Another go starts it again.`) };
+		if (h.store.state.on === "off") return { ok: true, text: a.say("停住結束了。這裡的 ship 已經關掉，不會再合併新的。", "The stop is over. ship is off here, so nothing new is joined.") };
 		return { ok: true, text: j && !ends ? a.say("清單繼續了。", "The lane goes on.") : a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
 	}
 	const his = (a: Asked): string => a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on.");
@@ -286,7 +287,8 @@ export function createShip(d: ShipDeps) {
 	/** What each press does, by the operations of `/boss ship`. Here the later slices put theirs in the place of `later`: `allow` with the deploys, `plan` and `answer` with the plans. A target in `hold` and `go` is refused by `onLane`. */
 	const acts: { [K in Act]: (p: Press<K>, a: Asked) => Promise<ShipReply> } = {
 		async hold(p, a) {
-			if (a.home!.store.state.on === "off") throw new Changed();
+			const { on, name } = a.home!.store.state;
+			if (on === "off") no(a.say(`${name} 沒有打開 ship。`, `ship is not on in ${name}.`));
 			return hold({ ...a, r: { on: p.on, until: p.until } });
 		},
 		async go(p, a) {

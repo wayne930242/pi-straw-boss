@@ -152,12 +152,12 @@ const stepTitle = (c: Ctx, s: ShipStepView) => (s.is === "push" ? m.sh_merge_to(
 function lane(c: Ctx): Piece | undefined {
 	const join = c.v.lane.join;
 	if (!join) return undefined;
-	const mine = c.v.entries.filter((e) => join.entries.includes(e.id)).sort((a, b) => a.place - b.place), held = c.v.lane.state === "stopped";
-	return { title: join.version, id: `lane ${held}`, kids: [
+	const mine = c.v.entries.filter((e) => join.entries.includes(e.id)).sort((a, b) => a.place - b.place), still = c.v.lane.state === "stopped" || c.v.on === "off"; // off: no new join starts anyway
+	return { title: join.version, id: `lane ${still}`, kids: [
 		title(join.version), states(ENTRY_WORDS.joining.tone, word(ENTRY_WORDS.joining.words), [m.sh_from({ time: when(join.since, c.now) }), join.round > 1 && m.sh_round({ n: join.round })].filter(Boolean).join(m.sh_dot())),
 		rows(...mine.map((e) => entryRow(c, e, "joining"))),
 		hc("div", "sh-steps", ...join.steps.map((s) => row({ focus: "", icon: DOES[s.state], ...(s.state in SAYS ? { says: SAYS[s.state as keyof typeof SAYS]() } : {}), title: stepTitle(c, s), ...(s.state === "done" && (s.end ?? s.at) !== undefined ? { at: when((s.end ?? s.at)!, c.now) } : s.state === "doing" && s.at !== undefined ? { at: span(c.now - s.at) } : s.state === "failed" ? { at: m.sh_failed() } : s.state === "skipped" ? { at: m.sh_skipped() } : {}), cls: s.state === "doing" ? "sh-step sh-does" : s.state === "todo" || s.state === "skipped" ? "sh-step sh-quiet" : "sh-step" }))),
-		...join.agents.map(agent), c.note("piece"), !held && hc("div", "sh-acts", c.act(m.sh_hold(), { do: "hold", body: { on: "lane" } }), h("small", null, m.sh_hold_lane())),
+		...join.agents.map(agent), c.note("piece"), !still && hc("div", "sh-acts", c.act(m.sh_hold(), { do: "hold", body: { on: "lane" } }), h("small", null, m.sh_hold_lane())),
 	] };
 }
 

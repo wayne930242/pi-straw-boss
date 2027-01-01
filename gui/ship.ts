@@ -111,7 +111,10 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	function shows(act: Act, repo: string, moved: boolean): boolean {
 		if (!moved) return false;
 		const v = ship.repos.find((x) => x.id === repo);
-		if (act.do === "hold" || act.do === "go") return Boolean(act.body.on === "lane" ? v?.lane.state === "stopped" : v?.targets.find((t) => t.target === act.body.on)?.hold) === (act.do === "hold");
+		if (act.do === "hold" || act.do === "go") {
+			const stop = act.body.on === "lane" ? (v?.lane.state === "stopped" ? v.lane.stop : undefined) : v?.targets.find((t) => t.target === act.body.on)?.hold;
+			return act.do === "hold" ? Boolean(stop) : stop?.since !== act.body.since; // under his pause there may be a stop of sb: another one
+		}
 		return act.do === "allow" || (act.do === "plan" ? ship.plan?.state === "asking" : !ship.plan || ship.plan.id === act.body.id);
 	}
 	/** The note as an element, if it belongs there, and whether it has its place in this drawing. */

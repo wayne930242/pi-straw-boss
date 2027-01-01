@@ -39,8 +39,8 @@ export const count = (n: number): string => (n === 1 ? m.sh_places_1() : m.sh_pl
 
 /** The switch of a repository is on, or was asked about: its list stands where its trains stood. */
 export const isOn = (v: Pick<ShipView, "on">): boolean => v.on !== "off";
-/** It has a row: something came in the last week, or it was switched on today. */
-export const stands = (v: ShipView, at: number): boolean => isOn(v) && (v.entries.length > 0 || v.versions.some((x) => x.at > at - 7 * DAY) || v.onAt > at - DAY || asksOf({ repos: [v] }).length > 0);
+/** It has a row: something came in the last week, or it was switched on today. One that is off has it while its join or its stop is open: the server shows it nowhere else until then. */
+export const stands = (v: ShipView, at: number): boolean => v.lane.state !== "idle" || isOn(v) && (v.entries.length > 0 || v.versions.some((x) => x.at > at - 7 * DAY) || v.onAt > at - DAY || asksOf({ repos: [v] }).length > 0);
 /** What ends here: a repository with no place to deploy to is done once a version is merged. */
 export const endsMerged = (v: ShipView): boolean => Boolean(v.targetsLater) || !v.targets.some((t) => t.kind === "first");
 /** A step of a plan names its repository by the registry's name or by the one shown. */
@@ -66,14 +66,15 @@ export function asksOf(ship: ShipNet): Waiting[] {
 	const repos = plan ? [...new Set(plan.steps.map((s) => ship.repos.find((v) => isRepo(v, s.repo))?.repo ?? s.repo))] : [];
 	return [
 		...(plan && home ? [{ key: `plan:${plan.id}`, repo: home.id, piece: "plan", of: "plan" as const, name: m.sh_ask_plan(), told: `${some(repos.map((r) => cut(r, 40)))}${m.sh_dot()}${places(plansFor(ship, plan))}`, since: plan.at }] : []),
-		...ship.repos.filter((v) => v.on === "on").flatMap((v): Waiting[] => {
+		...ship.repos.filter((v) => v.on !== "asked").flatMap((v): Waiting[] => {
 			const stop = (on: string, s: ShipStop | undefined, told: string): Waiting[] => (isHis(s) ? [{ key: `stop:${on}`, repo: v.id, piece: on === "lane" ? "" : `target:${on}`, of: "stop", name: "", told, since: s.since }] : []);
-			return [
+			const lane = stop("lane", v.lane.state === "stopped" ? v.lane.stop : undefined, m.sh_nobody());
+			return v.on === "off" ? lane : [
 				...yesOf(v).map(({ id, asks }): Waiting => {
 					const names = asks.map((t) => t.name), free = asks.every((t) => t.yes.why.is === "asked-before");
 					return { key: `yes:${id}`, repo: v.id, piece: `yes:${id}`, of: "yes", since: Math.min(...asks.map((t) => t.yes.since)), name: free ? line(m.sh_ask_free, { name: places(names) }) : m.sh_ask_places(), told: free ? m.sh_free_told() : line(m.sh_needs_yes, { what: places(names) }) };
 				}),
-				...stop("lane", v.lane.state === "stopped" ? v.lane.stop : undefined, m.sh_nobody()),
+				...lane,
 				...v.targets.flatMap((t) => (t.yes ? [] : stop(t.target, t.hold, line(m.sh_nobody_at, { name: cut(t.name, 60) })))),
 			];
 		}),

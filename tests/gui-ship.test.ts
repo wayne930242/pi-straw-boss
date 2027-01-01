@@ -835,7 +835,7 @@ test("繼續 on his pause over a stop of sb says sb's answer: the stop that the 
 	const w = await world(t, { state: "mine" }), since = w.web().lane.stop!.since, SAID = "Your pause is over, but the lane is stopped.";
 	w.it.reply = (c) => (c.body ? { status: 200, body: { ok: true, text: SAID } } : undefined);
 	await w.press(m.sh_go());
-	w.web().lane.stop = { since: since + 1, why: { is: "base-red" }, told: { session: "ship/login", name: "login" } };
+	w.web().lane.stop = { since: since + 1, why: { is: "base-red" }, next: { is: "repair" }, told: { session: "ship/login", name: "login" } };
 	await w.snap();
 	assert.deepEqual(notes(w), [SAID]);
 });

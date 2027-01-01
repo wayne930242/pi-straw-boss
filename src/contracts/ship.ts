@@ -184,7 +184,7 @@ export interface ShipPlanBrings { id: string; repo: string; from?: string; to: s
 /** The customer plan of this home; a newer version writes a new plan, so a press is always to the one he saw. `instead`: the plan it took the place of. */
 export interface ShipPlanView { id: string; at: number; state: PlanState; steps: ShipPlanStep[]; brings: ShipPlanBrings[]; instead?: string; /** The next day it asks. */ next?: number; /** The card, where a tower holds one. */ card?: string }
 
-/** `Net.ship`: the repositories, and beside them the one plan of the home. Missing where no repository ever used ship. A repository is here while it is on, and while a join or a stop of it is still open; else it is among the yards if an app of its own goes by the merge train, and here if none does. It is in one of the two always, and never in both. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
+/** `Net.ship`: the repositories, and beside them the one plan of the home. Missing where no repository ever used ship. A repository is here while it is on, and while a join or a stop of it is still open; else it is among the yards if an app of its own goes by the merge train, and here if none does. It is in one of the two always, and never in both; only until apps.json first reads after a start of the server can it be in both. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
 export interface ShipNet { repos: ShipView[]; plan?: ShipPlanView }
 
 /**

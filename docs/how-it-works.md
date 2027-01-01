@@ -3396,6 +3396,7 @@ The snapshot carries the [ship list](https://wayne930242.github.io/pi-straw-boss
 The server makes it from the registry in memory, so a reading of the net opens no file for it.
 Without such a repository the field is missing.
 It stands beside `yards`, and a repository is always in one of them and never in both.
+The one exception is a server that started while `apps.json` could not be read: until it reads, a repository on trains can be in both.
 It is in `ship` while it is on, and after `/boss ship off` until its join has ended and its lane is no longer stopped.
 Otherwise it is in `yards` if one of its own apps has `integration` in `apps.json`, and in `ship` if none has.
 The trains of a repository in `ship` are left out of `yards`, the old ones too.
