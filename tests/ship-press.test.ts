@@ -114,7 +114,9 @@ test("switching it off ends a stop for wrong settings, and it comes again with t
 	assert.deepEqual([lane().stop?.why.is, lane().stop?.next.is], ["settings", "repair"]);
 	await w.call({ do: "off", role: "boss" });
 	assert.equal(lane().state, "idle");
+	w.push({ ".straw-boss/ship.json": '{ "gate": "true" }' });
 	await w.on();
+	w.push({ ".straw-boss/ship.json": "{ nope" });
 	await w.entry("fix/b", { "b.txt": "two\n" });
 	await w.settle();
 	assert.equal(lane().stop?.why.is, "settings");
