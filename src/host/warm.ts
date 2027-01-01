@@ -28,8 +28,9 @@ export function warmClock(before: () => number | undefined) {
 			opens = false;
 		},
 		due(idle: boolean, now: number) {
-			const age = now - (last ??= before() ?? Number.NEGATIVE_INFINITY);
-			return idle && row < WARM_MAX && age >= QUEUE_WARM_MS && age < CACHE_MS;
+			if (!idle || row >= WARM_MAX) return false; // at rest the session can be read
+			last ??= before();
+			return last !== undefined && now - last >= QUEUE_WARM_MS && now - last < CACHE_MS;
 		},
 		sent(now: number) { last = now; row++; },
 	};

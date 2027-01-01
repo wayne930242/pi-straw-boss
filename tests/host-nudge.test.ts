@@ -921,7 +921,9 @@ test("a parent whose cache has run out is not woken for it; the clock starts at 
 	const holder = table.ticket(req).try().held!, ticket = table.ticket({ ...req, session: "r1" });
 	t.after(() => { holder.release(); ticket.leave(); rmSync(stateDir, { recursive: true, force: true }); });
 	const tick = (min: number) => { now = at + min * MIN; holder.beat(); ticket.try(); t.mock.timers.tick(1000); return l.messages.length; };
-	l.parent.idle = true; l.controller.startStatusRefresh(l.pi as never);
+	const ctx = l.runtime.latestCtx, lost = () => { throw new Error("stale"); };
+	l.controller.startStatusRefresh(l.pi as never);
+	l.runtime.latestCtx = { isIdle: lost, sessionManager: { getBranch: lost } }; tick(0); l.runtime.latestCtx = undefined as never; tick(0); l.runtime.latestCtx = ctx; l.parent.idle = true; // nothing to read yet: asked again
 	assert.deepEqual([tick(1), tick(29), tick(30)], [0, 0, 1], "50 minutes after the reply before the reload");
 	l.start(0); l.reply(); now = at + 60 * MIN; l.hear({ role: "assistant", stopReason: "error" });
 	assert.equal(tick(80), 2, "a turn that failed read no cache");
