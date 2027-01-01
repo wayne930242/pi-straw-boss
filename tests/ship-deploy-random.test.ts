@@ -20,12 +20,15 @@ const STEPS = 20, SEEDS = Number(process.env.SB_SHIP_SEEDS ?? 8);
 for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold over a random run (seed ${seed})`, async () => {
 	const next = random(seed * 7919), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [];
 	let calm = false, files = 0, words = 0, bad = "";
+	const tried = new Set<string>();
 	const file = (key: string) => join(world.dir, key), there = (key: string) => { try { return readFileSync(file(key), "utf8").trim(); } catch { return ""; } };
 	/** What a command does to its target, and how it ends: the two need not agree. */
 	const act = (command: string, to: string, calmly = calm): Exclude<Play, "held" | "real"> => {
 		const key = KEYS.find((k) => command.includes(k))!;
 		if (!isDeploy(command)) return !there(key) ? { code: 1, out: "nothing there\n" } : calmly ? { code: 0, out: `${there(key)}\n` } : one<Exclude<Play, "held" | "real">>([...Array.from({ length: 12 }, () => ({ code: 0, out: `${there(key)}\n` })), { code: 1, out: "down\n" }, { code: 0, out: "2027-01-04\n" }, { code: 75 }, "lost"]);
-		const how = calmly ? "good" : to === bad ? one(["red", "silent", "half", "good"]) : one([...Array.from({ length: 9 }, () => "good"), "red", "half", "silent", "closed", "lost", "lost after"]);
+		if (!calmly && bad === "next" && !tried.has(to)) bad = to; // the next version that goes anywhere is the bad one
+		tried.add(to);
+		const how = calmly ? "good" : to === bad ? one(["red", "silent", "half"]) : one([...Array.from({ length: 9 }, () => "good"), "red", "half", "silent", "closed", "lost", "lost after"]);
 		if (["good", "half", "lost after"].includes(how)) writeFileSync(file(key), `${to}\n`);
 		return how === "good" || how === "silent" ? { code: 0 } : how === "closed" ? { code: 75, out: "closed\n" } : how.startsWith("lost") ? "lost" : { code: 1, out: "error\n" };
 	};
@@ -38,7 +41,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	const calls: [string, () => Promise<unknown>][] = [
 		["ship", ship], ["ship", ship], ["ship", ship],
 		["ship alone", () => ship({ alone: true, undo: "by hand" })],
-		["a bad one", async () => { await ship(); await world.settle(); bad = known().at(-1) ?? ""; }],
+		["a bad one", async () => { bad = "next"; await ship(); }],
 		["let run", async () => free()], ["let run", async () => free()],
 		["time", async () => void (world.now += one([20_000, MIN, 11 * MIN, 16 * MIN, 3 * HOUR]))], ["time", async () => { for (let i = 0; i < 32; i++) await world.later(20_000); }],
 		["by hand", async () => { const all = known(); if (all.length) (writeFileSync(file(one(["one", "two"])), `${one(all)}\n`), met("by hand")); }],
