@@ -5,7 +5,7 @@ import { heavyOf } from "../heavy.ts";
 import { type HeavyHold, holdReader, holdText, idsOf, waitsText } from "../heavyhold.ts";
 import type { Holder as SlotHolder } from "../heavyslots.ts";
 import { heavyLog, JITTER_MS, ordinal, POLL_MS, readHeavyConfig } from "../heavyslots.ts";
-import { able, type Attempt, type End, type Entry, type Leader, type Line, lineNames, lineOf, ownsIn, Refused, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
+import { able, type Attempt, canTake, type End, type Entry, type Leader, type Line, type LineLook, lineNames, lineOf, ownsIn, Refused, type Ticket, type Turn, type TurnRequest } from "../lines.ts";
 import { barredText, forecast, forecastText, heldText, holderText, lineText, leftText, missedText, missText, overrunText, pauseText, rangeText, ranOf, spanText } from "../linetext.ts";
 import { carriesText, withCli } from "../lineops.ts";
 import { type Left, openFamily } from "../procs/family.ts";
@@ -37,6 +37,13 @@ const TELL_MS = 60_000, GRACE_MS = 4_000, TICK_MS = 1_000, PASS_MS = 3_000, FIRS
 const LEFT_MS = 60_000;
 /** How long before its cap a turn is told that it will be stopped there, or a fifth of the cap when that is shorter. */
 const NEAR_MS = 5 * 60_000;
+/** A whole look reads every entry of the line, so a hundred waiters that each look every 2 s cost ten thousand reads. Only the first few of a line that moves need that; the others look this often. */
+const FAR_MS = 15_000, NEAR_PLACES = 3;
+/** Whether `id` has `NEAR_PLACES` or more before it: of those who can take a turn when it can itself (a sleeping main gives way), else of all who wait, since everybody passes one that waits for a hold, a time or another entry and its place says 1st. */
+export function farBack(look: Pick<LineLook, "waiters">, id: string): boolean {
+	const at = look.waiters.findIndex((w) => w.entry.id === id), me = look.waiters[at];
+	return me !== undefined && look.waiters.slice(0, at).filter((w) => (canTake(me) ? canTake(w) : !w.kept)).length >= NEAR_PLACES;
+}
 /** The signals somebody else ends a program with. One it brings on itself (SIGSEGV, SIGABRT) is its own end, as an exit code is. */
 const KILLED = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT"]);
 export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number }
@@ -195,10 +202,18 @@ async function settle<T>(change: () => T | undefined, ms: number, stop?: Stop): 
 	}
 }
 
-/** Looks every 2 s until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute, and once why it waits for a booking or a hold (`said`). */
+/** Looks every 2 s, or `FAR_MS` while the line is paused or it stands far back (`farBack`), until the turn has come; undefined when this process is told to end first. Says its place at once, when it changes, and once a minute, and once why it waits for a booking or a hold (`said`). */
 async function waitTurn(ticket: Ticket, { line, req }: Asked, io: TurnIo, stop: Stop, said: Set<string>, holds: () => HeavyHold[]): Promise<Turn | Entry | undefined> {
 	const now = io.now ?? Date.now, sleep = io.sleep ?? realSleep;
-	for (let told = -Infinity, was = ""; ;) {
+	for (let told = -Infinity, was = "", rest = 0; ;) {
+		const pause = POLL_MS + Math.floor(Math.random() * JITTER_MS);
+		if (rest > 0) {
+			ticket.pulse(); // a sleep of the computer is still noticed every 2 s
+			await Promise.race([sleep(pause), stop.asked]);
+			if (stop.came()) return undefined;
+			rest -= pause;
+			continue;
+		}
 		let a: Attempt | undefined, text: string, is: string;
 		try {
 			a = ticket.try();
@@ -216,8 +231,9 @@ async function waitTurn(ticket: Ticket, { line, req }: Asked, io: TurnIo, stop: 
 			text = is = `waiting for ${line}: the line cannot be read or written (${(error as Error).message}); looking again`;
 		}
 		if (!a?.busy && (is !== was || now() - told >= TELL_MS)) (was = is, told = now(), io.err(progress(text)));
-		await Promise.race([a?.busy ? realSleep(15 + Math.random() * 35) : sleep(POLL_MS + Math.floor(Math.random() * JITTER_MS)), stop.asked]);
+		await Promise.race([a?.busy ? realSleep(15 + Math.random() * 35) : sleep(pause), stop.asked]);
 		if (stop.came()) return undefined;
+		if (a && !a.busy && (a.look.pause || farBack(a.look, ticket.entry.id))) rest = FAR_MS - pause;
 	}
 }
 /** A line pi's MonitorCreate reads as the command's progress. */
