@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, ftruncateSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { createShipPage } from "../src/server/shippage.ts";
+import { EMPTY, fold, trim } from "../src/ship/fold.ts";
 import { type Press, readPress } from "../src/ship/press.ts";
-import { LOG_BYTES, LOG_LINES } from "../src/ship/run.ts";
-import { HOUR, MIN, ShipWorld, type WorldOptions, write } from "./ship-world.ts";
+import { LOG_BYTES, LOG_LINES, wordOf } from "../src/ship/run.ts";
+import { viewOf } from "../src/ship/view.ts";
+import { until } from "./fakes.ts";
+import { commit, git, HOUR, MIN, ShipWorld, type WorldOptions, write } from "./ship-world.ts";
 
 // His presses on the ship list and what the page reads of it (src/contracts/ship.ts), at the registry: each counts once, names what he saw, and goes by the operations of `/boss ship`. The doors before this: tests/ship-page-api.test.ts.
 
@@ -144,6 +148,114 @@ test("a press reads only in its own form", () => {
 	for (const [key, action, json] of bad) assert.equal(typeof read(key, action, json), "string", `${key}/${action} ${JSON.stringify(json)}`);
 });
 
+// ---- an id, and the hour it is kept
+
+test("an old id on another act, another stop or another repository is no press, also after its answer is forgotten; on the same act it is done already", async () => {
+	await open();
+	const other = join(w.dir, "zeta"), p = hold();
+	mkdirSync(other);
+	git(other, "init", "-q", "-b", "main");
+	for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"], ["commit.gpgsign", "false"]]) git(other, "config", k!, v!);
+	commit(other, { ".straw-boss/ship.json": '{ "gate": [] }' });
+	assert.ok((await w.call({ do: "on", role: "boss", cwd: other })).ok);
+	const zeta = w.ship.net()!.repos.find((r) => r.repo === "zeta")!.id, error = async (x: Press) => ((await w.ship.press(x, "gui")) as { error?: string }).error;
+	await w.ship.press(p, "gui");
+	const since = lane().stop!.since, back = go(since);
+	w.now += MIN;
+	await w.ship.press(back, "gui");
+	await w.ship.press(hold(), "gui");
+	w.now += HOUR;
+	const n = mine().length, second = lane().stop!.since;
+	assert.equal(await error(go(second, p.press)), "bad_request", "the id of a pause");
+	assert.equal(await error(go(second, back.press)), "bad_request", "the id of a go that named another stop");
+	assert.equal(await error({ ...p, repo: zeta } as Press), "bad_request", "the id of a press on another list");
+	assert.equal(w.ship.net()!.repos.find((r) => r.id === zeta)!.lane.state, "idle");
+	assert.deepEqual([mine().length, lane().state], [n, "stopped"], "nothing was done, and the page was not told it was");
+	assert.deepEqual([await w.ship.press({ ...p }, "gui"), await w.ship.press(go(since, back.press), "gui")], [{ text: "It was done already." }, { text: "It was done already." }]);
+	assert.equal(mine().length, n);
+});
+
+test("an answer is kept for an hour: a press that was refused is tried afresh after it", async () => {
+	await open();
+	const p = hold();
+	await w.call({ do: "off", role: "boss" });
+	const error = async () => ((await w.ship.press(p, "gui")) as { error?: string }).error;
+	assert.equal(await error(), "changed");
+	await w.call({ do: "on", role: "boss" });
+	w.now += HOUR - 1;
+	assert.equal(await error(), "changed");
+	w.now += 1;
+	assert.deepEqual(await w.ship.press(p, "gui"), PAUSED);
+});
+
+test("the ids in the record go after a day", () => {
+	const at = Date.UTC(2027, 0, 4), event = (n: number, press: string, ms: number) => ({ v: 1 as const, n, at: ms, by: "boss", ev: "hold" as const, on: "lane", why: { is: "hold" as const }, press, door: "gui" as const });
+	const s = fold(fold(EMPTY, event(1, "old", at)), event(2, "new", at + 2 * HOUR));
+	assert.deepEqual(Object.keys(trim(s, at + 23 * HOUR).pressed!), ["old", "new"]);
+	assert.deepEqual(Object.keys(trim(s, at + 25 * HOUR).pressed!), ["new"]);
+});
+
+test("a pause up to a time, sent again once that time is over, gets its first answer; a new one with such a time does not read", async () => {
+	await open();
+	const deps = { unattended: () => false, now: () => w.now }, page = createShipPage(w.ship, deps), body = { press: id(), on: "lane", until: w.now + 10 * MIN }, press = (json: object) => page.press(repo(), "hold", { ...json }, false);
+	assert.deepEqual(await press(body), { status: 200, body: PAUSED });
+	await w.later(11 * MIN);
+	assert.equal(lane().state, "idle");
+	assert.deepEqual(await press(body), { status: 200, body: PAUSED });
+	for (const until of [w.now - 1, w.now, w.now + 400 * 24 * HOUR]) assert.equal((await press({ press: id(), on: "lane", until })).status, 400, String(until - w.now));
+	assert.deepEqual([mine().length, lane().state], [1, "idle"]);
+});
+
+// ---- a stop of sb, his pause, and what comes between
+
+test("his pause over a stop of sb: the old stop can no longer be named, the press on the pause brings it back as it was, and only a press that names it then lifts it", async () => {
+	await open({ play: () => ({ code: 1, out: "Error: base is red\n" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	const red = lane().stop!, error = async (since: number) => ((await w.ship.press(go(since), "gui")) as { error?: string }).error;
+	assert.deepEqual([red.why.is, red.told?.name], ["base-red", "lead-1"]);
+	w.now += MIN;
+	await w.ship.press(hold(), "gui");
+	const pause = lane().stop!;
+	assert.deepEqual([pause.his, pause.since, pause.why.is], [true, w.now, "hold"]);
+	assert.equal(await error(red.since), "changed", "he names the stop under his pause");
+	assert.deepEqual(lane().stop, pause);
+	w.now += MIN;
+	assert.match(((await w.ship.press(go(pause.since), "phone")) as { text: string }).text, /^Your pause is over, but the lane is stopped: The base's own tests fail/);
+	assert.deepEqual(lane().stop, red, "the stop is as it was: its reason, its time and who was told");
+	assert.equal(await error(pause.since), "changed", "another press on the pause does not reach the stop");
+	assert.deepEqual(lane().stop, red);
+	w.play = () => ({ code: 0 });
+	assert.match(((await w.ship.press(go(red.since), "gui")) as { text: string }).text, /^The lane goes on/);
+});
+
+for (const typed of [false, true]) test(`the lane stops for another reason while git is asked: ${typed ? "a typed go" : "his press"} lifts nothing`, async () => {
+	await open({ ship: { gate: ["true"], merge: "merge-it" }, play: (c) => (c === "true" ? { code: 0 } : { code: 75, out: "closed\n" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	for (let n = 0; n < 9; n++) await w.later(16 * MIN);
+	assert.equal(lane().stop?.why.is, "not-now");
+	w.play = () => "held";
+	await w.later(16 * MIN);
+	assert.deepEqual(w.running, ["merge-it"]);
+	// The next fetch, which is the one of `go`, waits until the folder `open` is there; those after it do not.
+	const at = (name: string) => join(w.dir, name), script = at("upload-pack.sh");
+	writeFileSync(script, `if rmdir '${at("armed")}' 2>/dev/null; then mkdir '${at("in")}'; n=0; while [ ! -d '${at("open")}' ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n + 1)); done; fi\nexec git upload-pack "$@"\n`);
+	git(w.root, "config", "remote.origin.uploadpack", `sh '${script}'`);
+	mkdirSync(at("armed"));
+	const before = lane().stop!.since, going = typed ? w.call({ do: "go", role: "boss" }) : w.ship.press(go(before), "gui");
+	await until(() => existsSync(at("in")), "the fetch of go", 60_000);
+	w.now += MIN;
+	w.release("merge-it", { code: 1, out: "error: no rights\n" });
+	await w.settle();
+	assert.equal(lane().stop?.why.is, "merge-failed");
+	mkdirSync(at("open"));
+	const got = await going;
+	if (typed) assert.deepEqual(got, { ok: false, error: "The lane has stopped for another reason since: The merge command failed: error: no rights. Another go starts it again." });
+	else assert.equal((got as { error?: string }).error, "changed");
+	assert.deepEqual([lane().stop?.why.is, mine().length], ["merge-failed", 0]);
+});
+
 // ---- what the page reads
 
 test("without a repository that used ship there is no list; one that was asked, is on or was switched off is there", async () => {
@@ -253,4 +365,39 @@ test("repo and run are ids that sb gave: nothing else opens a file", async () =>
 	for (const bad of ["", ".", "..", "web", `./${at}`, `${at}/`, `../ship/${at}`, "__proto__", "constructor"]) assert.equal(w.ship.log(bad, run), undefined, bad);
 	assert.ok(w.ship.log(at, run));
 	assert.ok(existsSync(secret) && readFileSync(secret, "utf8") === "secret\n");
+});
+
+test("the end of a log is there whatever its lines are: a line longer than what is read, or a bar that only returns", async () => {
+	const { run, file, log } = await ran();
+	for (const [what, text, words] of [["a long line", `${"x".repeat(300 << 10)}\n`, /^x+$/], ["a bar", `${"step 7 of 9 failed\r".repeat(20_000)}\n`, /^step 7 of 9 failed$/], ["a long line, then nothing", `${"y".repeat(300 << 10)}\r\n\n`, /^y+$/]] as const) {
+		writeFileSync(file, text);
+		const lines = log()!.lines;
+		assert.ok(lines.length > 0 && lines.every((l) => words.test(l)), `${what}: ${JSON.stringify(lines).slice(0, 80)}`);
+		assert.match(wordOf(w.home, run, true)!, words, `${what}: the reason`);
+	}
+	writeFileSync(file, Array.from({ length: 250 }, (_, i) => `${i}: ${"z".repeat(1500)}`).join("\n"));
+	const lines = log()!.lines;
+	assert.ok(lines.length > 100 && lines.every((l) => /^\d+: z/.test(l)), "a piece of a line that was cut is no line");
+});
+
+test("a credential in a log reaches neither the page nor the reason of a stop; commits and paths stay", async () => {
+	const { run, file, log } = await ran(), token = `ghp_${"a1B2".repeat(8)}`, body = Array.from({ length: 3 }, (_, i) => `${i}Ab${"cD3e".repeat(15)}`).join("\n"), sha = "0123456789abcdef".repeat(3).slice(0, 40);
+	writeFileSync(file, `commit ${sha} in /srv/web/src/a.ts\nGITHUB_TOKEN=${token}\nlogin\u001b[1m pass\u001b[0mword=hunter2\n-----BEGIN PRIVATE KEY-----\n${body}\nshort==\n-----END PRIVATE KEY-----\n${"-".repeat(290)} ${token}\nError: 401 for token=${token}\n`);
+	const shown = JSON.stringify(log()), word = wordOf(w.home, run, true)!;
+	for (const secret of [token, token.slice(0, 9), "hunter2", "cD3ecD3e", "short=="]) assert.ok(!shown.includes(secret), secret);
+	assert.deepEqual(log()!.lines.slice(0, 1), [`commit ${sha} in /srv/web/src/a.ts`]);
+	assert.match(word, /^Error: 401 for /);
+	assert.ok(!word.includes("a1B2"));
+});
+
+test("a look reads the runs once, however many entries there are", () => {
+	const look = (entries: number) => {
+		let reads = 0, s = EMPTY;
+		for (let n = 1; n <= entries; n++) s = fold(s, { v: 1, n, at: n, by: "session:main-1", ev: "ready", entry: `e${n}`, branch: `fix/${n}`, head: String(n), base: "b", title: `Change ${n}`, tickets: [], owner: { session: "main-1" }, files: 1, lines: 1, tier: "light", tierWhy: "small", seen: {} });
+		s = fold(s, { v: 1, n: entries + 1, at: 0, by: "sb", ev: "run", run: "r1", kind: "guard", of: "e2", head: "2", step: "lint" });
+		const v = viewOf({ ...s, runs: new Proxy(s.runs, { ownKeys: (runs) => (reads++, Reflect.ownKeys(runs)) }) }, { id: "web-00000000", name: "web", now: 0, nameOf: () => undefined });
+		assert.deepEqual(v.entries.filter((e) => e.guarding).map((e) => e.id), ["e2"]);
+		return reads;
+	};
+	assert.equal(look(200), look(2));
 });

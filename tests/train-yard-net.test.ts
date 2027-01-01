@@ -142,3 +142,13 @@ test("only the net, the GUI host and the reader name the yards: the code that bu
 	for (const f of sources(SRC).filter((f) => f.startsWith("link/") || ["boardread.ts", "board.ts", "boardauto.ts", "server/towerbrief.ts", "server/runtools.ts", "operateslice.ts", "operateroutes.ts", "remote.ts"].includes(f) || f.startsWith("server/operate")))
 		assert.ok(!mention.test(readFileSync(join(SRC, f), "utf8")), `${f} must not know the yards`);
 });
+
+// The ship list goes the way of the yards, and less far: it is put into the GUI host's own reading for the page, so neither the link, a remote turn, a tower, the board nor the watchers of the net can meet it. `gui.ts` and `control.ts` only pass its
+// requests on, and `operateroutes.ts` refuses them (tests/ship-page-api.test.ts).
+test("only the registry, its host and the page's server name the ship list: what goes over the link, to a remote turn, to a tower or to a watcher of the net never does", () => {
+	const mention = /\bShipNet\b|\.ship\b|\bcreateShipPage\b|\.beside\(/, read = (f: string) => readFileSync(join(SRC, f), "utf8");
+	assert.deepEqual(sources(SRC).filter((f) => mention.test(read(f))).sort(), ["contracts/ship.ts", "contracts/snapshot.ts", "server/guihost.ts", "server/shiphost.ts", "server/shippage.ts", "ship/ops.ts"], "a new place that reads or carries the ship list must be added here on purpose");
+	const host = read("server/guihost.ts");
+	assert.equal(host.match(/\.beside\(/g)?.length, 1, "the list is put into one net");
+	assert.match(host, /const read = told\(await net\.read\(\)\);[^]{0,600}return \{ \.\.\.\(o\.ship\?\.\(\)\?\.beside\(read\) \?\? read\)/, "and that one is the page's own, made after the watchers got theirs");
+});

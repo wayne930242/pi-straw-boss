@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cpSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -17,7 +17,7 @@ import type { Yards } from "../src/train/yardview.ts";
 import { World } from "./fakes.ts";
 import { scratch } from "./gui-fakes.ts";
 import { bundle, startHosted, stopHosted } from "./gui-world.ts";
-import { MIN, ShipWorld, write } from "./ship-world.ts";
+import { commit, git, MIN, ShipWorld, write } from "./ship-world.ts";
 
 // 「上線清單」 over the page's own door (src/server/shippage.ts): who gets the list, a log and a press, and what every other door gets. What a press does: tests/ship-press.test.ts.
 
@@ -178,6 +178,86 @@ test("both are sent while a project is on trains; without ship the net stays as 
 	assert.deepEqual(page(repos, [{ project: "harbor", app: "web" }]).beside({ ...net, yards: { projects: [YARDS.projects[1]!] } }), { bases: [], ship: repos });
 });
 
+// ---- where a repository stands: the list or the yards, one of them always and never both
+
+type App = { name: string; dir?: string; integration?: object };
+const RAIL = { integration: { base: "main" } }, OWN: App = { name: "web", dir: "." }, API: App = { name: "api", dir: "apps/api" };
+const yardOf = (trains: [code: string, app?: string][], over: object = {}): Yards => ({ projects: [{ project: "acme", forming: [], trains: trains.map(([code, app]) => train(code, app)), waiting: [], ...over }] });
+/** A world whose page is asked as the server asks it; `apps/api` in it is a repository of its own. */
+async function yardRig(play?: () => "held") {
+	const w = new ShipWorld({ ship: { gate: ["true"] }, ...(play ? { play } : {}) }), deps = { unattended: () => false, now: () => w.now }, api = join(w.root, "apps/api");
+	worlds.push(w);
+	mkdirSync(api, { recursive: true });
+	git(api, "init", "-q", "-b", "main");
+	commit(api, { "a.txt": "one\n" });
+	return {
+		w,
+		/** Where it stands with this apps.json, and the trains that are left in the yards; undefined where no yard is. */
+		async at(apps: App[] | string | undefined, yards: Yards) {
+			if (apps === undefined) rmSync(join(w.root, ".straw-boss/apps.json"), { force: true });
+			else write(w.root, { ".straw-boss/apps.json": typeof apps === "string" ? apps : JSON.stringify({ version: 1, integration: { project: "acme" }, apps }) });
+			await w.settle();
+			const net = createShipPage(w.ship, deps).beside({ bases: [], yards });
+			return { ship: Boolean(net.ship?.repos.some((r) => r.repo === "web")), trains: net.yards?.projects[0]?.trains.map((t) => t.code) };
+		},
+		press: (action: string, json: Record<string, unknown>) => createShipPage(w.ship, deps).press(w.ship.net()!.repos[0]!.id, action, json, false),
+	};
+}
+const SHIP = { ship: true, trains: undefined }, BOTH = yardOf([["a", "web"], ["b", "api"]]);
+
+test("a repository that is on is in the list, and nothing of it is in the yards, whatever apps.json says of it", async () => {
+	const r = await yardRig();
+	await r.w.on();
+	for (const [what, apps, yards, expected] of [
+		["several apps of one repository", [{ name: "web", dir: "parts/web" }, { name: "desk", dir: "parts/desk" }], yardOf([["a", "web"], ["b", "desk"]]), SHIP],
+		["the same, on trains still", [{ name: "web", dir: "parts/web", ...RAIL }, { name: "desk", dir: "parts/desk", ...RAIL }], yardOf([["a", "web"], ["b", "desk"]]), SHIP],
+		["an app without dir", [{ name: "web" }], yardOf([["a", "web"]]), SHIP],
+		["a train of an app that has another name now, and one that does not read", [OWN], yardOf([["a", "shop"], ["b"]]), SHIP],
+		["no apps.json: the project is this repository", undefined, { projects: [{ ...yardOf([["a", "web"]]).projects[0]!, project: "web" }] }, SHIP],
+		["another repository's app on trains", [OWN, { ...API, ...RAIL }], BOTH, { ship: true, trains: ["b"] }],
+		["the same, idle, with a yard.json that does not read", [OWN, { ...API, ...RAIL }], yardOf([["a", "web"]], { problem: "yard.json: not JSON" }), { ship: true, trains: [] }],
+		["another repository that left trains", [OWN, API], BOTH, { ship: true, trains: ["b"] }],
+		["an apps.json that no longer reads: what was known stays", "{ nope", BOTH, { ship: true, trains: ["b"] }],
+	] as [string, App[] | string | undefined, Yards, object][]) assert.deepEqual(await r.at(apps, yards), expected, what);
+});
+
+test("a repository that is off is in the yards while an app of its own is on trains, and in the list otherwise", async () => {
+	const r = await yardRig();
+	await r.w.on();
+	await r.w.call({ do: "off", role: "boss" });
+	for (const [what, apps, yards, expected] of [
+		["on trains", [{ ...OWN, ...RAIL }], yardOf([["a", "web"]]), { ship: false, trains: ["a"] }],
+		["an apps.json that no longer reads: what was known stays", "{ nope", yardOf([["a", "web"]]), { ship: false, trains: ["a"] }],
+		["one of its two apps on trains", [{ name: "web", dir: "parts/web" }, { name: "desk", dir: "parts/desk", ...RAIL }], yardOf([["a", "web"], ["b", "desk"]]), { ship: false, trains: ["a", "b"] }],
+		["it left trains, and its old ones are still told", [OWN], yardOf([["a", "web"]]), SHIP],
+		["only another repository's app is on trains", [OWN, { ...API, ...RAIL }], BOTH, { ship: true, trains: ["b"] }],
+		["no app names it", [{ ...API, ...RAIL }], yardOf([["b", "api"]]), { ship: true, trains: ["b"] }],
+	] as [string, App[] | string, Yards, object][]) assert.deepEqual(await r.at(apps, yards), expected, what);
+});
+
+test("one that was only asked follows the same rule", async () => {
+	const r = await yardRig(), { dir } = r.w.branch("fix/a", { "a.txt": "two\n" });
+	await r.w.call({ cwd: dir });
+	assert.deepEqual(await r.at([OWN], yardOf([["a", "web"]])), SHIP);
+	assert.deepEqual(await r.at([{ ...OWN, ...RAIL }], yardOf([["a", "web"]])), { ship: false, trains: ["a"] });
+});
+
+test("switched off in a project on trains, it stays in the list until its join and its stop are over", async () => {
+	const r = await yardRig(() => "held"), apps = [{ ...OWN, ...RAIL }], yards = yardOf([["a", "web"]]), lane = () => r.w.ship.net()!.repos[0]!.lane;
+	await r.w.on();
+	await r.w.entry("fix/a", { "a.txt": "two\n" });
+	await r.w.settle();
+	await r.w.call({ do: "off", role: "boss" });
+	assert.deepEqual(await r.at(apps, yards), SHIP);
+	assert.equal(lane().join?.version, "v1");
+	r.w.play = () => ({ code: 1, out: "Error: red\n" });
+	r.w.release("true", { code: 1 });
+	assert.deepEqual(await r.at(apps, yards), SHIP);
+	assert.deepEqual([lane().join, lane().stop?.why.is], [undefined, "base-red"]);
+	assert.equal((await r.press("go", { press: id(), on: "lane", since: lane().stop!.since })).status, 200);
+	assert.deepEqual(await r.at(apps, yards), { ship: false, trains: ["a"] });
+});
+
 test("the server's own registry knows a repository as the trains do: its project, and its app in apps.json", async () => {
 	const w = new ShipWorld({ ship: { gate: [] } });
 	worlds.push(w);
@@ -206,5 +286,17 @@ test("the whole server: a registry on the disk is in the snapshot, its press is 
 	assert.deepEqual(JSON.parse(list), { run: r.run, command: "true", lines: [] });
 	const done = await h.post(`ship/${r.repo}/go`, { press: id(), on: "lane", since: ship.repos[0]!.lane.stop!.since });
 	assert.equal(done.status, 200, JSON.stringify(done.body));
+	await world.stopAll();
+});
+
+test("the whole server: the list names the owners that are there now", async () => {
+	const r = await rig(), world = new World();
+	await r.w.call({ do: "hold", role: "boss", on: "lane" });
+	await r.w.entry("fix/b", { "b.txt": "two\n" });
+	r.w.ship.close();
+	cpSync(join(r.w.stateDir, "ship"), join(world.stateDir, "ship"), { recursive: true });
+	world.broker.connect({ id: "main-1", name: "dates", pane: "", regs: new Map() } as never);
+	const url = new URL((await startHosted(world)).url), net = (await snapshot({ token: url.pathname.split("/")[1]! } as Gui, {}, Number(url.port))).net!;
+	assert.deepEqual(net.ship!.repos[0]!.entries.find((e) => e.state === "ready")?.owner, { session: "main-1", name: "dates", is: "owner" });
 	await world.stopAll();
 });

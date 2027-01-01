@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parseSync } from "vite";
 import { ENTRY_WORDS, type EntryState, SHIP_WORDS, type ShipEntryView, type ShipTargetView, type ShipVersionView, type ShipView, STEP_WORDS, type LaneStep, WHY_WORDS, type WhyCode, type Words } from "../src/contracts/ship.ts";
 import { printShip } from "../src/shipprint.ts";
 
@@ -36,6 +38,42 @@ for (const [lang, n] of LANGS) test(`every reason and every step of a join is sa
 	for (const is of keys(STEP_WORDS) as LaneStep[]) has(printShip(view({ lane: { state: "joining", join: { version: "v1", since: AT, round: 1, entries: [], steps: [{ is, state: "doing" }], agents: [] } } }), lang), STEP_WORDS[is], n, is);
 });
 
+// ---- each field of the contract
+
+/** The fields of an interface of the contract, read from its source: a new one is seen here before anybody uses it. */
+const CONTRACT = ((file) => parseSync(file, readFileSync(new URL(`../src/contracts/${file}`, import.meta.url), "utf8")).program.body)("ship.ts");
+const fieldsOf = (name: string): string[] => CONTRACT.flatMap((x) => (x.type === "ExportNamedDeclaration" && x.declaration?.type === "TSInterfaceDeclaration" && x.declaration.id.name === name ? x.declaration.body.body.flatMap((f) => (f.type === "TSPropertySignature" && f.key.type === "Identifier" ? [f.key.name] : [])) : []));
+/** What the terminal says once the field is there, in both languages; or why it does not say it. */
+type Says<T> = { [K in keyof Required<T>]: [over: Partial<T>, zh: string, en: string] | string };
+const ENTRY: Says<ShipEntryView> = {
+	id: "an id", place: [{ place: 77 }, "#77", "#77"], title: [{ title: "Rounding" }, "Rounding", "Rounding"], state: "its words are walked above", since: [{ since: AT - 44 * MIN }, "44 分鐘", "44 min"], owner: "the page opens it", seen: "it takes a word away on the page",
+	waits: [{ waits: ["#3", "api #4"] }, "等 #3、api #4", "waits for #3, api #4"], alone: [{ alone: true }, "單獨上線", "ships alone"], undo: "a text of its agent, on the page", note: "a text of its agent, on the page", urgent: [{ urgent: "login is down" }, "急件：login is down", "urgent: login is down"],
+	guarding: [{ guarding: true }, "先檢查", "First check"], why: [{ why: { is: "red", raw: "x is not y" } }, "測試沒過：x is not y", "The tests failed: x is not y"], run: "a log, on the page", left: "on the page", version: "its version says it", inside: "its version says it",
+};
+const VERSION: Says<ShipVersionView> = {
+	id: "an id", name: [{ name: "v1.24.0" }, "v1.24.0", "v1.24.0"], at: "on the page", entries: [{ entries: [{ id: "e9", place: 99, title: "x" }] }, "#99", "#99"], live: [{ live: [{ target: "test", at: AT }] }, "已上線", "Live"],
+	customersWithout: [{ customersWithout: 3 }, "還有 3 個地方沒有", "3 more without it"], inside: [{ inside: "v9" }, "跟 v9 一起上線", "went live with v9"], alone: [{ alone: true }, "單獨上線", "ships alone"], unchecked: [{ unchecked: true }, "重測中", "Being tested again"],
+	noTests: [{ noTests: true }, "沒有測試", "No tests"], greenAfterRerun: [{ greenAfterRerun: true }, "重跑後才過", "Green on the second run"], failed: [{ failed: [{ target: "test", at: AT, why: { is: "deploy" } }] }, "部署失敗 test", "Deploy failed test"],
+};
+const TARGET: Says<ShipTargetView> = {
+	target: "its name stands for it", name: [{ name: "Harbor" }, "Harbor", "Harbor"], kind: "it shows by what it waits for", after: "said where it waits",
+	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
+	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"],
+	yes: [{ yes: { id: "y", why: { is: "first" }, command: "x", since: AT } }, "等你", "Waits for you"], planAt: [{ planAt: AT + 3 * 60 * MIN }, "3 小時後問你", "asks you in 3 h"],
+};
+for (const [lang, n] of LANGS) for (const [name, says, row] of [
+	["ShipEntryView", ENTRY, (o: object) => view({ entries: [entry(1, "ready", o)] })], ["ShipVersionView", VERSION, (o: object) => view({ versions: [version(1, o)] })], ["ShipTargetView", TARGET, (o: object) => view({ targets: [target("test", o)] })],
+] as const) test(`each field of ${name} is said, or it is written here why not (${lang})`, () => {
+	assert.deepEqual(Object.keys(says), fieldsOf(name), "a field of the contract that nobody has thought of here");
+	const plain = printShip(row({}), lang), missing = Object.entries(says as Record<string, string | [object, string, string]>).flatMap(([field, x]) => (typeof x === "string" || (!plain.includes(x[n + 1]!) && printShip(row(x[0]), lang).includes(x[n + 1]!)) ? [] : [`${field}: ${x[n + 1]}`]));
+	assert.deepEqual(missing, []);
+});
+
+test("a version with a tag is known by its id: it deploys under its name, and every row calls it so", () => {
+	const lines = printShip(view({ versions: [version(4, { name: "v1.4.0" }), version(3, { name: "v1.3.0", inside: "v4" })], targets: [target("test", { now: { version: "v3", commit: "a", at: AT - MIN }, running: { version: "v4", since: AT - MIN, run: "r1" }, next: "v4" })] }), "en").split("\n");
+	assert.deepEqual(lines.slice(1), ["Latest v1.4.0 #4, Deploying · v1.3.0 #3, Merged, went live with v1.4.0", "  test · v1.3.0 Live 1 min · Deploying v1.4.0 1 min · next v1.4.0"]);
+});
+
 test("each version says where it is, and each target what answers there", () => {
 	const lines = printShip(FULL, "en").split("\n");
 	assert.equal(lines.find((l) => l.startsWith("Latest")), "Latest v4 #4, Deploying, Being tested again · v3 #3, Live, No tests · v2 #2, Merged, Green on the second run, Deploy failed Harbor");
@@ -49,7 +87,9 @@ test("a stop says when it goes on, and whose it is: his pause ends, sb's tries a
 });
 
 test("what a command or an agent wrote stays one line, without what would act on the terminal", () => {
-	const wild = "a\u001b[31mb\nWaiting #9 forged", text = printShip(view({ entries: [entry(1, "back", { title: wild, urgent: wild, why: { is: "red", raw: wild } })], targets: [target("test", { name: wild, notNow: { line: wild, since: AT, again: AT } })] }), "en");
+	const wild = "a\u001b[31mb\nWaiting #9 forged \u202etxt.\u2066exe\u200f", text = printShip(view({ entries: [entry(1, "back", { title: wild, urgent: wild, why: { is: "red", raw: wild } })], targets: [target("test", { name: wild, notNow: { line: wild, since: AT, again: AT } })] }), "en");
 	assert.equal(text.split("\n").length, 3);
 	assert.ok(!text.includes("\u001b"));
+	assert.doesNotMatch(text, /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/, "nothing turns the line around");
+	assert.ok(text.includes("forged txt.exe"));
 });

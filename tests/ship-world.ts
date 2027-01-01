@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectOf } from "../src/lead.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
 import type { State } from "../src/ship/fold.ts";
 import { foldAll } from "../src/ship/fold.ts";
@@ -73,6 +74,7 @@ export class ShipWorld {
 		const world = this;
 		return createShip({
 			stateDir: this.stateDir, sessionsDir: this.sessions, worktrees: this.worktrees, cli: this.real ? CLI : "/sb/cli.mjs", env: { PATH: process.env.PATH, HOME: this.dir, PI_CODING_AGENT_DIR: join(this.dir, "agent") }, now: () => (this.real ? Date.now() : this.now), log: (event, facts) => void this.log.push(`${event} ${JSON.stringify(facts)}`),
+			project: projectOf,
 			nameOf: (session) => (this.live.includes(session) ? { name: session, live: true } : undefined),
 			tell: {
 				lang: () => "en", heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
