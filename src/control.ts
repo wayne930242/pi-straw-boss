@@ -341,7 +341,7 @@ export function createControl({ stateDir, rules, need, loaded, toolbox, auto, as
 				// The conversation's two commands, as at the tower prompt: exactly `/quit` leaves it and `/new` starts over (the Leave and New buttons post to tower/<ws>/leave and /new).
 				const command = await commandReply(tower, ws, text, answers, "The tower refused it.");
 				if (command) return command;
-				const done = await tower.event(ws, text, remote || operate ? undefined : "page");
+				const done = await tower.event(ws, text, remote || operate ? undefined : "page", answers);
 				return done.ok ? { status: 200, body: { accepted: true, woke: true, ...(answers ? await markAnswered(tower, ws, answers, text, operate ? "box" : remote ? "phone" : "gui") : {}) } } : no(409, "refused", done.error ?? "The tower did not take it.");
 			}
 			if (action === "dequeue") return no(409, "server_queue", "These messages wait in the sb server's queue for the tower's next run; they are taken when it runs.");

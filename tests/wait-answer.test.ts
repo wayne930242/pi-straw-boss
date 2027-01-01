@@ -10,7 +10,9 @@ import { HEAD_KEY } from "../src/headkey.ts";
 import { digestOf } from "../src/owners.ts";
 import { UNATTENDED } from "../src/server/autoops.ts";
 import { askRefused } from "../src/server/waitpress.ts";
+import { workEventOf } from "../src/server/runevents.ts";
 import { callControl } from "../src/server/socket.ts";
+import { towerPanel } from "../src/server/towerpanel.ts";
 import type { Found } from "../src/net.ts";
 import type { Slot } from "../src/server/record.ts";
 import { addWait, emptyMemory, memoryRequest, memorySection, memorySummary, readMemory, updateMemory } from "../src/server/towermemory.ts";
@@ -68,7 +70,7 @@ function control(over: { memory?: TowerPanel["memory"]; event?: TowerPanel["even
 	const calls: [string, ...unknown[]][] = [];
 	const tower: TowerPanel = {
 		has: (w) => w === "wA" || w === HEAD_KEY, live: () => false,
-		event: over.event ?? (async (w, text) => (calls.push(["event", w, text]), { ok: true })),
+		event: over.event ?? (async (w, text, _door, answers) => (calls.push(["event", w, text, ...(answers ? [answers] : [])]), { ok: true })),
 		act: async () => ({ ok: true }),
 		conversation: async () => ({ ok: true }),
 		memory: over.memory ?? (async (w, json) => (calls.push(["memory", w, json]), { status: 200, body: { rev: 2 } })),
@@ -87,7 +89,7 @@ test("a message that names the wait it answers is a boss event first and then th
 	const c = control();
 	const r = await input(c, { answers: "W3" });
 	assert.deepEqual([r.status, r.body], [200, { accepted: true, woke: true, answered: "W3" }]);
-	assert.deepEqual(c.calls, [["event", "wA", "Use the staging token"], ["memory", "wA", { op: "answer", id: "W3" }]], "the event first: a refused one marks nothing");
+	assert.deepEqual(c.calls, [["event", "wA", "Use the staging token", "W3"], ["memory", "wA", { op: "answer", id: "W3" }]], "the event first: a refused one marks nothing");
 	const plain = control();
 	assert.deepEqual((await input(plain, {})).body, { accepted: true, woke: true }, "without `answers` the reply is as it was");
 	assert.deepEqual(plain.calls, [["event", "wA", "Use the staging token"]], "and the memory is not touched");
@@ -109,7 +111,7 @@ test("the head's composer takes `answers` the same way, with the head's key", as
 	const c = control();
 	const r = await input(c, { answers: "W1" }, "sb-head");
 	assert.deepEqual([r.status, r.body], [200, { accepted: true, woke: true, answered: "W1" }]);
-	assert.deepEqual(c.calls, [["event", HEAD_KEY, "Use the staging token"], ["memory", HEAD_KEY, { op: "answer", id: "W1" }]]);
+	assert.deepEqual(c.calls, [["event", HEAD_KEY, "Use the staging token", "W1"], ["memory", HEAD_KEY, { op: "answer", id: "W1" }]]);
 	assert.equal((await input(c, { answers: "x" }, "sb-head")).status, 400);
 });
 
@@ -172,6 +174,9 @@ test("a reply bound to the shown card (`sheetDigest`) is refused before it is qu
 		assert.equal((await ask({ cmd, ...extra, text: "no, leave it", answers: "W2" })).answered, "W2");
 		assert.deepEqual(said(key).slice(before).map((e) => [e.note, e.text]), [["The boss's answer to wait W1 (Deploy now?):", "yes, go"], ["The boss's answer to wait W2 (Delete?):", "no, leave it"]]);
 		assert.equal((await ask({ cmd, ...extra, text: "good morning" })).ok, true); assert.equal(said(key).at(-1)!.note, undefined, "words that answer no card are sent as they are");
+		// The page's composer is the fourth door; a run that hands the answer on hands on its card too.
+		await towerPanel(() => world.expose).event(key, "fine", undefined, "W2");
+		assert.deepEqual([said(key).at(-1)!.note, workEventOf(said(key).at(-1)!, "head")?.body], ["The boss's answer to wait W2 (Delete?):", "The boss's answer to wait W2 (Delete?):\n\nfine"]);
 	}
 	const who = { name: "a pi", session: "sess-1", pane: "p1", pid: 42 }, staged = await ask({ cmd: "auto-on", ...who });
 	assert.equal((await ask({ cmd: "auto-confirm", id: (staged.pending as { id: string }).id, ...who })).ok, true);

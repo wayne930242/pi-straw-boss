@@ -52,9 +52,10 @@ test("head chapter recaps leave out the boss event ID and crash flag, including 
 	const entries = [
 		`${BOSS_MARK}\nOld boss message.`,
 		`${BOSS_MARK} [event id: 0123456789abcdef]\n${CRASH_FLAG}\nNew boss message.`,
+		`${BOSS_MARK}\nThe boss's answer to wait W2 (Delete?):\n\nNo, leave it.`,
 	];
 	writeFileSync(file, entries.map((content, i) => JSON.stringify({ type: "custom_message", id: `e${i}`, customType: "straw-tower", content, display: true, details: { kind: "boss" } })).join("\n"));
-	assert.deepEqual(await recapOf(file), ["boss: Old boss message.", "boss: New boss message."]);
+	assert.deepEqual(await recapOf(file), ["boss: Old boss message.", "boss: New boss message.", "boss: No, leave it."]);
 });
 
 test("nothing is made before the head is first needed: a server with the tower service on shows no head workspace, no identity, no folder", async () => {

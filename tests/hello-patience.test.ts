@@ -105,6 +105,7 @@ test("a hello that stays late past the patience fails with the server's words; a
 	const poll = await l.ask({ cmd: "run-poll", token: "T" }, { start: "never" });
 	assert.equal(poll.ok, false);
 	assert.equal(poll.retryHello, undefined);
+	assert.equal(poll.unconfirmed, undefined, "nothing was written, so nothing may have been carried out");
 });
 
 // Review F005: the probe and the request's handshake share one time before anything is sent. A probe answered at the end of it left the request's handshake its full window, and the command went out
@@ -122,6 +123,11 @@ test("losing the reply after sending core-move does not say nothing was touched"
 	const srv = await lateServer(() => undefined, Infinity);
 	const answer = await look({}).ask({ cmd: "core-move", target: "wA:p1" }, { start: "never" });
 	assert.deepEqual(srv.requests, ["core-move"]); assert.equal(answer.error, "unconfirmed");
+});
+
+test("a reply lost after the request was written is `unconfirmed`", async () => {
+	const srv = await lateServer(() => undefined, Infinity), lost = await look({}).ask({ cmd: "tower-event" }, { start: "never" });
+	assert.deepEqual(srv.requests, ["tower-event"]); assert.deepEqual([lost.ok, lost.unconfirmed], [false, true]); assert.ok(lost.error);
 });
 
 test("once sent, a command keeps its own time for the reply, past the time before sending", async () => {

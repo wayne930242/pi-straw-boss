@@ -1,5 +1,5 @@
 import type { TowerService } from "../src/contracts/snapshot.ts";
-import { BOSS_MARK, eventMarker, flagOf } from "../src/eventmarks.ts";
+import { BOSS_MARK, eventMarker, flagOf, ownWords } from "../src/eventmarks.ts";
 import { m } from "./sentences.ts";
 import type { Answer } from "./post.ts";
 import { actionWhy } from "./towermodel.ts";
@@ -76,7 +76,7 @@ export function eventTurn(it: { type?: string; event?: string; text?: string; fr
 		return { body: marked ? lines.slice(flag ? 2 : 1).join("\n") : text, crashed: flag === "crash", ...(flag === "returned" ? { returned: true as const } : {}) };
 	};
 	switch (it.event) {
-		case "boss": return { kind: "boss", ...strip(marker === BOSS_MARK) };
+		case "boss": return { kind: "boss", ...((s) => (marker === BOSS_MARK ? { ...s, body: ownWords(s.body.split("\n")).join("\n") } : s))(strip(marker === BOSS_MARK)) };
 		case "intercom": {
 			const marked = MARKS.intercom(marker);
 			return { kind: "intercom", from: marked ? marker.slice("[intercom from ".length, -1) : (it.from ?? ""), ...strip(marked) };
