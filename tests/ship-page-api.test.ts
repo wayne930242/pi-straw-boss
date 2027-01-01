@@ -80,7 +80,8 @@ for (const [door, by] of [["page", "gui"], ["phone", "phone"]] as const) test(`t
 	assert.deepEqual(r.mine().map((e) => [e.ev, (e as { press?: string }).press, (e as { door?: string }).door]), [["hold", press, by]]);
 	assert.equal((await r.snapshot(door)).net!.ship!.repos[0]!.lane.state, "stopped", "the next snapshot has it");
 	assert.equal((await r.http(door, "POST", `ship/${r.repo}/go`, { press: id(), on: "lane", since })).status, 200);
-	for (const [path, body] of r.presses().slice(2)) assert.deepEqual(await r.http(door, "POST", path, body), { status: 422, body: { error: "refused", reason: "This version of sb does not deploy to targets yet." } }, path);
+	for (const [path, body] of r.presses().slice(3)) assert.deepEqual(await r.http(door, "POST", path, body), { status: 422, body: { error: "refused", reason: "This version of sb makes no customer plans yet." } }, path);
+	assert.equal((await r.http(door, "POST", ...r.presses()[2]!)).status, 409, "nobody asks him that");
 	assert.equal(r.mine().length, 2);
 });
 

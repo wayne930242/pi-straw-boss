@@ -121,6 +121,14 @@ export async function checkoutAt(root: string, dir: string, head: string): Promi
 	await git(root, ["worktree", "prune"]);
 	await git(root, ["worktree", "add", "--quiet", "--force", "--detach", dir, head], { ms: NET_MS });
 }
+/** The clean worktree of the umbrella that goes with a command's worktree, at the tip of its default branch; without an umbrella the command's own. */
+export async function umbrellaAt(root: string, dir: string): Promise<string> {
+	const above = await git(root, ["rev-parse", "--show-superproject-working-tree"]);
+	if (!above) return dir;
+	const far = (await remoteOf(above)) !== undefined, base = await defaultBase(above, far), at = `${dir}-root`;
+	await checkoutAt(above, at, base ? await readBase(above, base, far) : (await shaOf(above, "HEAD"))!);
+	return at;
+}
 /** What a command changed in the checkout that git tracks: its files, or the head it moved. */
 export async function changedIn(dir: string, head: string): Promise<string[]> {
 	const { changed } = await statusOf(dir);

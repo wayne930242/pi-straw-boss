@@ -129,14 +129,15 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
 | `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
-| `running` | `target, commit, version?, foreign?` | a read-back that differs from the last one. `version`: what sb's own deploy put there |
-| `failed` | `target, version, why, run, undone?` | a deploy or its read-back failed |
+| `settings` | `settings` | the targets on the base are others than those in force; until the next join they stand here, so a new target is seen and asked about at once |
+| `running` | `target, commit, version?, foreign?, upto?, label?` | a read-back that differs from the last one. `version`: what the commit stands for. `upto`: the newest version it contains. `label`: the first tag that holds that version and is in what runs there. What is read during an undo is written only once it is what was asked for, so a broken version that still answers is never live |
+| `failed` | `target, version, why, run, read?, undone?` | a deploy or its read-back failed, and the way back is over. `read`: the last read-back before it |
 | `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
 | `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
 | `told` | `of, entry?, session, name, as` | somebody took the message about the event `of`, for that entry where the event has several; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
 | `answer` | `plan, yes` | the boss pressed |
-| `allow` | `targets[] {target, deploy}` | his yes to a target |
+| `allow` | `targets[] {target, deploy}, id?` | his yes to a target. `id`: the question he answered |
 | `asked` | `root, name, base, gate, targets` | the first call in a repository: it told what will happen, and registered nothing |
 | `on`, `off` | `why`, and for `on` `root, name, base, gate, targets` | the switch; also the second call, within a day of `asked` |
 
@@ -170,9 +171,9 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 |---|---|
 | `run` with `exit.json` | writes `end` and goes on; without an exit code (a signal ended it) it is `lost`, as below |
 | `run`, process alive (pid and start time, or its owner marker) | keeps watching it |
-| `run`, no `command.json` | it never started, so it starts now |
+| `run`, no `command.json` | it never started, so it starts now. A command of a target ends as `stopped` instead, and the target is read again first: what was read before it may be long past |
 | `run`, its wrapper gone and its command alive, also where `heavy run` is gone with it | ends the command first, so no second one runs beside it |
-| `run`, neither | `end: lost`; a guard, gate or read-back runs again, twice at most, then the lane stops or the target is held; for a `merge` the base is read first, for a deploy the target |
+| `run`, neither | `end: lost`; a guard, gate or read-back runs again, twice at most, then the lane stops or the target is held; for a `merge` the base is read first, for a deploy the target. Without a `read` a deploy that broke off is not run again: the target is held |
 | green round, no `merged`, no `merge` alive | reads the base: it holds the head, so writes `merged`, `unchecked` if the tree does not fit; else pushes, or runs `merge` |
 | `join`, no `round` | joins again; the half-made join was objects in git and nothing else |
 | `answer: yes`, steps open | reads each target back and goes on with the first step not done |
@@ -366,13 +367,13 @@ After each merge, and every 15 minutes, sb looks at each target without `ask`. I
 **Next.** A version can be taken when it is not `unchecked`, contains what runs there, is live on the target's `after`, has not failed there, and was not merged before a failure there. Of these:
 
 1. Take the newest up to the first `alone` one, that one not included; if there is none before it, take the `alone` one. Without an `alone` one, take the newest.
-2. After an `alone` version that failed, the newest version merged since then carries it: both are one step.
+2. After an `alone` version that failed, the newest version merged since then carries it: both are one step. So does the next one that can be taken after an `alone` version that cannot be (`unchecked`, or merged before a failure there); that one goes by itself.
 
 **Hold and tell** instead, when newer versions exist but none contains what runs there (a hotfix not merged back, or a commit git does not know), or when the target went back without sb.
 
 **One deploy:**
 
-1. `read`. A commit sb did not deploy is no failure: the list says 由別處部署, and what it contains is live by D6. If `read` fails, sb goes by the last commit it saw there: a broken target must still take its repair.
+1. `read`, at most a minute before step 2. A commit sb did not deploy is no failure: the list says 由別處部署, and what it contains is live by D6. If `read` fails, sb goes by the last commit it saw there: a broken target must still take its repair.
 2. `deploy`, unless the target already runs that commit.
 3. `read` until it names the commit, or one that contains it, for up to 10 minutes.
 4. Live: every version it contains counts as live with it.
@@ -385,7 +386,7 @@ If a resource line has the target's name (`/boss line`), the deploy takes its tu
 
 1. sb undoes first: `deploy` with what step 1 read there, then `read` until it names that very commit; one that contains it is the broken version still running. If step 1's `read` had failed, sb takes the last version that was live there. A commit that stands for a version is asked for by that version, so its stable cut is found again. It does not when the step crossed an `alone` version, when the target has no `deploy`, or when nothing good is known. Then the target is held.
 2. The version is marked as failed on that target. Merging goes on.
-3. The deployer starts. It reads the logs and calls one verb: `again` for a fault of the network or the machine (once per version), `blame` for an entry, or `hold`.
+3. The deployer starts, in the target's worktree, so nothing else runs for that target until it has answered. It reads the logs and calls one verb: `again` for a fault of the network or the machine (once per version), `blame` for an entry, or `hold`.
 4. The blamed entry's owner is told and repairs it with a new entry. The next version merged after the failure is tried.
 5. Two versions in a row that fail hold the target.
 

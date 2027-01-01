@@ -5,7 +5,7 @@ import type { Why } from "../contracts/ship.ts";
 import { serial } from "../jobs/serial.ts";
 import type { Body, RunKind, Settings } from "./events.ts";
 import { aboard, type Entry, gateGreen, goodVerdict, type Hold, type Join, lastOf, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, waiting } from "./fold.ts";
-import { changedIn, checkoutAt, checkoutOfBranch, commitMerge, contains, defaultBase, git, landingOf, mergeTrees, onlyRelease, pins, pushBase, pushCopy, readBase, remoteOf, shaOf, statusOf, treeOf, unpin, baseRef } from "./git.ts";
+import { changedIn, checkoutAt, checkoutOfBranch, commitMerge, contains, git, landingOf, mergeTrees, onlyRelease, pins, pushBase, pushCopy, readBase, remoteOf, shaOf, statusOf, treeOf, umbrellaAt, unpin, baseRef } from "./git.ts";
 import type { Part } from "./parts.ts";
 import { commandEnv, type Exit, type Runner, wordOf } from "./run.ts";
 import { brokeSettings, settingsAt } from "./settings.ts";
@@ -44,17 +44,9 @@ export function createLane(d: LaneDeps) {
 	async function launch(r: Run) {
 		const dir = dirOf(r.kind), j = st().join;
 		await checkoutAt(root(), dir, r.head);
-		const env = { ...commandEnv(d.env), SHIP_REPO: d.name, SHIP_COMMIT: r.head, SHIP_CLI: d.cli, SHIP_ROOT: await umbrella(dir), ...(j && r.of === j.id ? { SHIP_VERSION: j.version, SHIP_BRANCH: `ship/${j.version}` } : {}) };
+		const env = { ...commandEnv(d.env), SHIP_REPO: d.name, SHIP_COMMIT: r.head, SHIP_CLI: d.cli, SHIP_ROOT: await umbrellaAt(root(), dir), ...(j && r.of === j.id ? { SHIP_VERSION: j.version, SHIP_BRANCH: `ship/${j.version}` } : {}) };
 		if (store.closed) throw new Error("this server is leaving"); // the next one starts it
 		runner.start(r.run, { command: r.step, cwd: dir, limitMs: GATE_MS, ...(r.kind === "merge" ? {} : { heavy: `ship ${d.name}: ${r.kind}` }) }, env);
-	}
-	/** The clean worktree of the umbrella that goes with a command's worktree, at the tip of its default branch; without an umbrella the command's own. */
-	async function umbrella(dir: string): Promise<string> {
-		const above = await git(root(), ["rev-parse", "--show-superproject-working-tree"]);
-		if (!above) return dir;
-		const far = (await remoteOf(above)) !== undefined, base = await defaultBase(above, far), at = `${dir}-root`;
-		await checkoutAt(above, at, base ? await readBase(above, base, far) : (await shaOf(above, "HEAD"))!);
-		return at;
 	}
 	const begin = (kind: RunKind, of: string, head: string, step: string, on?: "base") => {
 		const run = `r${randomBytes(6).toString("hex")}`;

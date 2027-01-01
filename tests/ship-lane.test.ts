@@ -591,14 +591,14 @@ test("an event of a newer sb stops everything and is told once", async () => {
 	await open({ ship: { gate: "test" }, play: () => "held" });
 	await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
-	writeFileSync(join(w.home, "events.jsonl"), `${JSON.stringify({ v: 1, n: w.events.length + 1, at: w.now, by: "sb", ev: "allow" })}\n`, { flag: "a" });
+	writeFileSync(join(w.home, "events.jsonl"), `${JSON.stringify({ v: 1, n: w.events.length + 1, at: w.now, by: "sb", ev: "plan" })}\n`, { flag: "a" });
 	w.release("test", { code: 0 });
 	w.restart();
 	for (let i = 0; i < 3; i++) await w.later(HOUR);
 	w.restart();
 	await w.settle();
 	assert.deepEqual(w.told.map((t) => t.to), ["lead-1"]);
-	assert.match(w.told[0]!.text, /^The ship list of web stopped\. .*: an event allow\nUpdate sb/);
+	assert.match(w.told[0]!.text, /^The ship list of web stopped\. .*: an event plan\nUpdate sb/);
 	assert.equal(w.events.at(-1)!.ev, "told", "nothing else was done");
 });
 

@@ -5,6 +5,7 @@ import { iso } from "../server/phrase.ts";
 import { type CarFile, emptyCar, type StateEntry } from "../train/cars.ts";
 import type { Entry, State } from "./fold.ts";
 import { readState, registries, shipDir } from "./store.ts";
+import { ended } from "./targets.ts";
 import { whyLine } from "./words.ts";
 
 // What became of an entry, for whoever waits on `car:<sha>` (docs/specs/2027-01-01-ship-registry.md, "Who is told"). Waits, tickets, the pool and the todo lists ask it of a car's slips (server/carplace.ts), so an entry is read from
@@ -23,7 +24,7 @@ export const offWhy = (s: State, e: Entry): string => (e.why ? whyLine("en", e.w
 
 function fileOf(id: string, s: State, e: Entry): CarFile {
 	const now = current(s, e), at = iso(now.since), by = { role: "main" as const, name: "sb", session: "sb" };
-	const end: StateEntry[] = now.state === "merged" ? [{ state: "landed", at, by, version: now.version, commit: s.versions.find((v) => v.version === now.version)?.commit ?? now.head }] : off(now) ? [{ state: "returned", at, by, reason: offWhy(s, now) }] : [];
+	const end: StateEntry[] = ended(now) ? [{ state: "landed", at, by, version: now.version, commit: s.versions.find((v) => v.version === now.version)?.commit ?? now.head }] : off(now) ? [{ state: "returned", at, by, reason: offWhy(s, now) }] : [];
 	return { ...emptyCar({ project: id, app: s.name ?? id.slice(0, -9), tickets: e.tickets, branch: now.branch, head: e.head, coordinator: now.owner.session, ...(now.owner.todo?.uid ? { todo: now.owner.todo.uid } : {}), sent: iso(now.at) }), states: [{ state: "received", at: iso(now.at), by }, ...end] };
 }
 const kept = new Map<string, { key: string; slips: Slip[] }>();
