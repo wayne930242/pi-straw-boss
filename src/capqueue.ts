@@ -125,7 +125,7 @@ export function createQueueWatch(dir: string, stateDir?: string) {
 			};
 			const released = reclaim(dir, (n, id, at) => { const t = readTicket(dir, n, id); return !!t && liveGrant(t, at); }), tickets = stored(dir);
 			// A parked owner is not missing. Keep the grant untold until its pi is back, even across a restart.
-			const parked = new Map(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed).map(r => [r.park.session, r.park] as const) : []);
+			const parked = new Map(stateDir && tickets.length ? parkedRoles(stateDir, o.now).filter(r => !r.park.failed || r.park.byBoss).map(r => [r.park.session, r.park] as const) : []);
 			for (const s of [...missing.keys()]) if (o.live.has(s) || parked.has(s) || !tickets.some((t) => t.session === s)) missing.delete(s);
 			for (const t of tickets) {
 				// The park carries the last ledger reading. Keep ticket writes with the grant writer.

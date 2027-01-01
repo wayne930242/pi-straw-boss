@@ -199,7 +199,7 @@ export function doneCount(r: Pick<BoardViewRow, "items" | "count">): { done: num
 export function boardText(rows: BoardViewRow[], now: number, dev?: DeviceCap, holds: readonly string[] = []): string {
 	if (!rows.length) return ["The work board is empty: no main has joined and no line is left.", ...holds].join("\n");
 	const stale = rows.filter((r) => r.stale).length, ended = rows.filter((r) => r.state === "ended").length, bare = rows.filter((r) => r.now === undefined && r.state !== "ended").length, parked = rows.filter((r) => r.state === "parked").length;
-	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`, parked && `${parked} put away and in need of somebody: /boss board show <name or id>`].filter(Boolean);
+	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`, notes = [stale && `${stale} idle over 2 h`, ended && `${ended} ended`, bare && `${plural(bare, "main")} wrote none`, parked && `${parked} paused and in need of somebody: /boss board show <name or id>`].filter(Boolean);
 	const head = `Work board: ${plural(rows.length - bare, "line")}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 	const lines = rows.map((r) => {
 		const count = doneCount(r);

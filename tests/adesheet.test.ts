@@ -277,3 +277,14 @@ test("lines put aside stand one under the other, and every sheet begins below th
 test("the build's scope leaves a mode button inside a list alone", () => {
 	assert.equal(shortened(':is(.x, [data-mode="ade"]) .y, [data-mode="ade"] .z'), ':is(.x, [data-mode="ade"]) .y, .A .z');
 });
+
+test("the pane of paused work is one of them: as high as the room between the header and the bar, its list scrolling inside", () => {
+	const rules = rulesOf(readFileSync(new URL("../gui/paused.css", import.meta.url), "utf8"));
+	const sheet = rules.find((r) => r.selector.endsWith(".pz.psheet.psheet"))!.body;
+	assert.match(sheet, /height: calc\(var\(--vvh, 100dvh\) - var\(--ade-top\) - var\(--ade-bar\)\)/);
+	assert.match(sheet, /overflow: hidden/);
+	// ADE's sheet keeps its children at their height (`.ade-sheet > *`): the scrolling parts have to be named as exactly.
+	const scroll = rules.filter((r) => /^html\[data-mode="ade"\] \.pz > :is\(\.pz-list, \.pz-read\)$/.test(r.selector));
+	assert.equal(scroll.length, 2, "wide and phone");
+	for (const r of scroll) assert.match(r.body, /flex: 1 1 0;.*overflow-y: auto/);
+});

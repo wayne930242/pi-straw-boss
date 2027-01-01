@@ -18,7 +18,7 @@ import type { Exit, Term } from "./zentypes.ts";
 // What the page decides, apart from what it draws: the face (Zen or the device's theme), the route, the stream's state and watch, and where each snapshot goes. main.ts builds the parts (DOM, chunks, the stream) and hands them in;
 // this module holds the state and the rules over them, so tests/pagecore.test.ts can run the page's wiring with plain fakes (Z3R-F006). No events and no registry: the page calls these functions, and they call the parts it gave.
 /** An Escape keydown, as far as the page reads it. */
-export interface Esc { key: string; defaultPrevented: boolean; isComposing: boolean; preventDefault(): void; stopPropagation(): void }
+export interface Esc { key: string; defaultPrevented: boolean; isComposing: boolean; keyCode?: number; preventDefault(): void; stopPropagation(): void }
 /** The Zen layer, as the page drives it. `escape` says whether it took the key. `key`: a Zen key of the keymap (hotkeys.ts), true when the layer did it. */
 export interface ZenFace { key(hotkey: Hotkey): boolean; net(alerts: Map<string, Alert>, net: Net): void; /** The pair requests the server lists now (lanwait.ts); Zen shows one as a card. */ pairs(list: PairRequest[]): void; show(): void; hide(): void; refresh(): void; escape(e: Esc): boolean; /** A terminal in the layer's own screen (zenterm.ts). */ terminal(t: Term): void; /** A step an answer left, as the layer's terminal card. */ step(s: StepOpen): void; /** The server's build changed: `go` (the page's reload) runs when the layer is on the breathing circle with nothing open, or at once while hidden, and never while an answer begun would be lost (zen.ts). */ upgrade(go: () => void): void }
 /** The overlay layer (the dialogs and tiles), as the page drives it. */
@@ -222,8 +222,8 @@ export function createPage(io: PageIo) {
 		noDrawer: () => !rules().drawer,
 		/** Escape closes the top dialog; with none open it goes up one route (the settings page steps back to where it was opened from); a modal takes it for itself. In Zen the layer takes it first, in the capture phase (so a field's own handler cannot keep it from the rule): it closes the menu, lets go of a field, or cancels or skips the card, and never leaves Zen (zenkeys.ts). */
 		escape(e: Esc, capture: boolean) {
-			if (e.key !== "Escape" || e.defaultPrevented || io.modal()) return;
-			if (capture) return void (!e.isComposing && zenOn() && io.zen()?.escape(e) && e.stopPropagation());
+			if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented || io.modal()) return; // an input method's own Escape takes back what he composes
+			if (capture) return void (zenOn() && io.zen()?.escape(e) && e.stopPropagation());
 			if (zenOn()) return; // the layer's in the capture phase, or the terminal's own: the page goes up no route from Zen
 			e.preventDefault();
 			if (io.panels()?.stack.close() || current.view === "map") return;

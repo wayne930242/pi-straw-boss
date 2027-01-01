@@ -61,9 +61,9 @@
   },
   "ade": {
     "ceiling": 102000,
-    "raw": 98458,
-    "gz": 33200,
-    "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+    "raw": 100848,
+    "gz": 33921,
+    "sha": "abe8821c0c7c9d987827f229017c424dbbbd8d26"
   },
   "need": {
     "ceiling": 22000,
@@ -76,5 +76,11 @@
     "raw": 29996,
     "gz": 11182,
     "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
+  },
+  "paused": {
+    "ceiling": 24000,
+    "raw": 19179,
+    "gz": 7830,
+    "sha": "abe8821c0c7c9d987827f229017c424dbbbd8d26"
   }
 }

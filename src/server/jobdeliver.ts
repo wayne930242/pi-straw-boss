@@ -14,7 +14,7 @@ export interface DeliverDeps {
 	/** The live sessions of pi-intercom, with the pane each is in; and Herdr's panes with their workspace and tokens. A reading that fails is no live session. */
 	sessions(): Promise<{ id: string; herdrLocation?: { paneId?: string } }[]>;
 	panes(): Promise<{ pane_id: string; workspace_id?: string; tokens?: Record<string, string> }[]>;
-	client(): Pick<IntercomLike, "isConnected" | "send"> | undefined;
+	client(): Pick<IntercomLike, "isConnected" | "send" | "cancelMessage"> | undefined;
 	serverId: string;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
@@ -23,7 +23,7 @@ export interface Addressee { session: string; ws?: string }
 
 
 export function createDeliver(d: DeliverDeps) {
-	const send = async (to: string, text: string, kind: LineKind, quiet: boolean): Promise<boolean> => (await tellVia(d.client, d.serverId, kind)(to, text, undefined, { noWake: quiet })) !== false;
+	const send = async (to: string, text: string, kind: LineKind, quiet: boolean): Promise<boolean> => (await tellVia(d.client, d.serverId, d.stateDir, kind)(to, text, undefined, { noWake: quiet })) !== false;
 	return {
 		send,
 		/**

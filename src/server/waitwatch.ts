@@ -28,6 +28,7 @@ import { waitBox } from './waitbox.ts';
 import { sameTicket } from '../owner.ts';
 import { NO_RETURN } from '../todo/deadline.ts';
 import { blockerOwners } from './waitowner.ts';
+import { standing as paused } from '../waitparking.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -135,8 +136,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		/** Who has the work though its own date is still ahead: nobody is reminded of it then, but somebody has it. */
 		const holder = blockerOwners(d.stateDir, snapshot, pool, NO_RETURN, lineage);
-		/** A parked owner is not reminded, and its waiter not told that nobody answers: its todos all wait, so it could do nothing for being woken, and the end of its own wait or its date opens it. One that could not be reopened will not come by itself. */
-		const resting = (session: string) => { const r = away.get(headOf(session)); return !!r && !r.park.failed; };
+		/** A parked owner is not reminded, and its waiter not told that nobody answers: its todos all wait, so it could do nothing for being woken, and the end of its own wait or its date opens it. One that could not be reopened will not come by itself, and one the boss paused comes when he continues it. */
+		const resting = (session: string) => { const r = away.get(headOf(session)); return !!r && (!r.park.failed || !!r.park.byBoss); };
 		/** A ticket on the list of a parked main: its capacity file, which would say so, went with the tab. */
 		const carried = (l: string) => l.startsWith('ticket:') && [...away.values()].some(r => r.park.tickets.some(t => sameTicket(t, l.slice(7))));
 		let delivery: WaitDelivery | undefined, dirty = false;
@@ -180,7 +181,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const heard = (main: string) => mark(`circle:${id}:${main}`) !== undefined || told.some(k => headOf(k.split(':')[2]!) === main && now - sent.marks[k]! < DAY);
 				if (c.cut.parked) { // so is everyone else who could cut it
 					const k = `circle:${id}:${cutter}`;
-					if (!heard(cutter!)) box.tower(workspaceOf(cutter!), { key: k, text: `waits in a circle among parked mains: ${circleText(c)}. Each waits for the next, so none is ever woken. Wake main ${cutter!.slice(0, 8)} and have it change the wait of its ${cut}.${until}`, done: stamp(k, now) }, now);
+					if (!heard(cutter!)) box.tower(workspaceOf(cutter!), { key: k, text: `waits in a circle among parked mains: ${circleText(c)}. Each waits for the next, so none is ever woken. ${((r) => !!r && paused(r.park))(away.get(cutter!)) ? `The boss paused main ${cutter!.slice(0, 8)}: ask him to continue it, then have it change` : `Wake main ${cutter!.slice(0, 8)} and have it change`} the wait of its ${cut}.${until}`, done: stamp(k, now) }, now);
 					continue;
 				}
 				// A main put away hears nothing before it is woken, and has nothing to do about this circle.

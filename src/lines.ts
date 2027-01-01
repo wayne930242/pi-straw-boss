@@ -249,7 +249,7 @@ export function openLine(d: LineDeps) {
 		/** Entries off the line whose session or process is still to hear of it, and joined ones whose session was just found gone. */
 		const over: Entry[] = [], away: { entry: Entry; k?: number }[] = [], clearLeft: Entry[] = [];
 		// A parked join keeps its rank without taking a turn. Its return, not its old pid's death, starts the ordinary grace period.
-		const parked = (e: Entry) => d.stateDir ? (owners.sleeping ??= new Map(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed).map(r => [r.park.session, r.ended.at]))).get(e.session) : undefined;
+		const parked = (e: Entry) => d.stateDir ? (owners.sleeping ??= new Map(parkedRoles(d.stateDir, now()).filter(r => !r.park.failed || r.park.byBoss).map(r => [r.park.session, r.ended.at]))).get(e.session) : undefined;
 		// The waiters first: a waiter that took its turn made its lock before it removed its waiter's file, so no look misses it in both.
 		for (const name of list(waits)) {
 			const file = join(waits, name), at = mtimeOf(file);

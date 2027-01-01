@@ -207,6 +207,34 @@ test("where ADE opens: the agent he was on, else the one that waits, else the fi
 	assert.equal(startAt({ bases: [] }, { at: 0 }), undefined);
 });
 
+test("a fold that stands open for the one he is on shuts when he presses it, and opens for the next one he goes to", () => {
+	const kid = (key: string) => unit(key, "working", { role: "subagent" }), net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [kid("tests"), kid("docs")] })])] });
+	for (const flips of [[], ["a:billing"]]) {
+		const w = drawn(net, { here: "tests", flips }), turn = () => w.rows()[1]!.querySelector(".ade-turn")!.click();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
+		turn();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing"], `it shuts, whatever he turned before: ${flips.join()}`);
+		turn();
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
+		turn();
+		w.list.draw(net, "docs");
+		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"], "another one in it");
+		w.list.draw(net, "billing");
+		assert.deepEqual(w.texts(), ["HARBOR", "billing"], "none of them: as he left it");
+	}
+	const other = drawn(net, { here: "tests" }), turn = () => other.rows()[1]!.querySelector(".ade-turn")!.click();
+	turn();
+	other.list.draw(net, "billing");
+	turn();
+	other.list.draw(net, "tests");
+	assert.deepEqual(other.texts(), ["HARBOR", "billing", "tests", "docs"], "once he opens it himself it is open for that one too");
+	const gone = { session: "gone", name: "Old check", workspace: "harbor", project: "harbor", kind: "closed", at: 0 }, away = { needs: [], rows: [], closed: [gone], room: 0 } as unknown as Net["away"];
+	const w = drawn(known({ bases: [base("harbor", [unit("billing")])], away }), { here: "gone" });
+	assert.equal(w.texts().at(-1), "Old check");
+	w.rows().at(-2)!.querySelector(".ade-go")!.click();
+	assert.equal(w.texts().at(-1), m.board_away_closed({ count: 1 }));
+});
+
 test("the drawer and ADE's list group the net with one function", () => assert.equal(shared, drawers));
 
 const drawn = (net: Net, o: { here?: string; flips?: string[]; at?: number } = {}) => {
@@ -662,17 +690,14 @@ const HOUR = 60 * MIN, asleep = (session: string, o: Partial<Away["rows"][number
 const ended = (session: string): Away["closed"][number] => ({ kind: "closed", session, name: session, project: "Web", workspace: "web", why: "", at: NOW - HOUR });
 const away = (o: Partial<Away>): Away => ({ rows: [], needs: [], closed: [], room: 0, ...o });
 
-test("those put away are one folded line at the end, with the count and the next wake; opened, by project and the soonest first; the tabs that closed by themselves fold inside it", () => {
-	const net = known({ bases: [base("harbor", [unit("queue", "working")])], away: away({ rows: [asleep("report"), asleep("import", { project: "Orchard", until: NOW + 2 * HOUR }), asleep("export", { until: NOW + 3 * HOUR })], closed: [ended("copy")], next: NOW + HOUR }) });
-	const at = (...flips: string[]) => below(net, { at: NOW, flips: new Set(flips) }), head = `# ${m.board_away({ count: "3" })} (${m.board_away_next({ time: whenOf(NOW + HOUR, NOW) })})`, shut = `${m.board_away_closed({ count: "1" })} [done]`;
-	assert.deepEqual(at(), ["# HARBOR open", "queue [busy]", `${head} shut`]);
-	assert.deepEqual(at("z:away"), ["# HARBOR open", "queue [busy]", `${head} open`, "Harbor", "  report [wake]", "  export [wake]", "Orchard", "  import [wake]", `${shut} shut`]);
-	assert.deepEqual(at("z:away", "z:closed").slice(-2), [`${shut} open`, "  copy [done]"]);
-	assert.deepEqual(below(net, { at: NOW, here: "import" }).slice(2, 3), [`${head} open`], "the one he is on is never folded away");
-	assert.deepEqual(below(net, { at: NOW, query: "exp" }), [`${head}`, "  export [wake]"], "a search goes through the fold");
-	const line = linesOf(net, { ...none, at: NOW, flips: new Set(["z:away"]) }).rows.find((l) => l.name === "report")!;
-	assert.deepEqual([line.say, line.full, line.route], [whenOf(NOW + HOUR, NOW), m.board_park_until({ why: "the report", time: whenOf(NOW + HOUR, NOW) }), { view: "session", ws: "harbor", key: "report" }]);
-	assert.deepEqual(below(known({ bases: [], away: away({ closed: [ended("copy")] }) }), { at: NOW }), [`# ${m.board_away_closed({ count: "1" })} shut`], "with nothing else put away it stands by itself");
+test("paused work is the pane's, not the list's; the tabs that closed by themselves are one folded line at the end", () => {
+	const net = known({ bases: [base("harbor", [unit("queue", "working")])], away: away({ rows: [asleep("report"), asleep("import", { project: "Orchard", until: NOW + 2 * HOUR })], closed: [ended("copy")], next: NOW + HOUR }) });
+	const at = (...flips: string[]) => below(net, { at: NOW, flips: new Set(flips) }), shut = `# ${m.board_away_closed({ count: "1" })}`;
+	assert.deepEqual(at(), ["# HARBOR open", "queue [busy]", `${shut} shut`]);
+	assert.deepEqual(at("z:closed").slice(-2), [`${shut} open`, "  copy [done]"]);
+	assert.deepEqual(below(net, { at: NOW, here: "copy" }).slice(2, 3), [`${shut} open`], "the one he is on is never folded away");
+	assert.deepEqual(below(net, { at: NOW, query: "cop" }), [shut, "  copy [done]"], "a search goes through the fold");
+	assert.equal(linesOf(net, { ...none, at: NOW }).known.find((l) => l.name === "report" || l.name === "import"), undefined);
 	assert.deepEqual(below(known({ bases: [], away: away({}) }), { at: NOW }), []);
 });
 
@@ -681,16 +706,18 @@ test("one put away that somebody must act on stands in 要你處理: it could no
 	const got = listed(net, { at: NOW });
 	assert.deepEqual(got.top.map((l) => [l.name, l.state, l.told]), [["c", "need", "Which date?"], ["a", "error", undefined], ["b", "stopped", m.board_park_unmet({ why: "the vendor closed" })]]);
 	assert.equal(got.need, 3);
-	assert.deepEqual(got.rows.map(say), [`# HARBOR (${above(3)}) open`, "queue [busy]", `# ${m.board_away({ count: "1" })} shut`]);
+	assert.deepEqual(got.rows.map(say), [`# HARBOR (${above(3)}) open`, "queue [busy]"]);
 	assert.equal(got.top[1]!.full, m.board_park_failed({ error: "no pane", command: "pi --session x" }));
 });
 
-test("one that should have been opened again says that it is late: just past its time in the fold, long past it above, and with no memory left why nothing opens", () => {
+test("one that should have been opened again says that it is late, and with no memory left why nothing opens", () => {
 	const late = m.board_park_overdue({ time: whenOf(NOW - MIN, NOW) }), row = (session: string, o: Partial<Away["rows"][number]> = {}) => asleep(session, { until: NOW - MIN, overdue: NOW - MIN, ...o });
-	const net = known({ bases: [], away: away({ rows: [row("a")], needs: [row("b", { state: "overdue", status: "wake" }), row("c", { state: "overdue", critical: true }), row("d", { state: "overdue", need: "Which date?" })] }) });
-	const got = listed(net, { at: NOW, flips: new Set(["z:away"]) });
+	const net = known({ bases: [], away: away({ needs: [row("b", { state: "overdue", status: "wake" }), row("c", { state: "overdue", critical: true }), row("d", { state: "overdue", need: "Which date?" })] }) });
+	const got = listed(net, { at: NOW });
 	assert.deepEqual(got.top.map((l) => [l.name, l.state, l.say, l.told]), [["d", "need", m.ade_word_need(), "Which date?"], ["b", "stopped", m.ade_put_late(), late], ["c", "stopped", m.ade_put_late(), `${late} ${m.board_park_critical()}`]]);
-	assert.deepEqual(got.rows.slice(2).map((l) => [l.name, l.state, l.say, l.full]), [["a", "wake", m.ade_put_late(), `the a · ${late}`]], "never a time that has passed as one to come");
+	// One that is just past its time waits for room: it says so, and never a time that has passed as one to come.
+	const soon = row("a", { status: "red", condition: { by: "time", until: NOW - MIN } }), said = stateOf(putFacts(soon), new Map(), NOW);
+	assert.deepEqual([said.state, said.say, said.full], ["wake", m.pu_door(), m.pu_due({ time: whenOf(NOW - MIN, NOW) })]);
 });
 
 test("a tower's card that one put away raised is its row, once, with the question", () => {
@@ -717,7 +744,7 @@ test("the foot of one put away says what it waits for and wakes it once, with th
 	assert.deepEqual([sent, go.disabled, go.textContent], [[["board/wake", { session: "report", text: "go on" }], ["board/wake", { session: "report", text: "go on" }]], true, m.board_waking()]);
 	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
 	assert.deepEqual([true, false].map((live) => barOf({ name: "copy", live, online: live, control: false, mark: "idle", foot: other as never })), ["", ""], "it stands where the box did, also while the stream still says live");
-	assert.deepEqual([other.children.at(-1)!.textContent, (other.children.at(-1) as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
+	assert.deepEqual([other.children[2]!.textContent, (other.children[2] as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
 });
 
 // A project's tower is one button in its heading row (the boss, 12/29: 「塔台按照你的建議處理」, card Q4069).

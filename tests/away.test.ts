@@ -70,31 +70,31 @@ test('thirty parked mains add one line to the board; one whose wake failed and o
 	const bare = w.board().split('\n').length;
 	for (let n = 1; n <= 30; n++) w.park(n);
 	const text = w.board();
-	assert.equal(text.split('\n').length, bare + 1); assert.ok(text.endsWith(`Put away: 30 · next ${shortTime(at + 2 * HOUR + 60_000, at)} · /boss board away`), text);
+	assert.equal(text.split('\n').length, bare + 1); assert.ok(text.endsWith(`Paused: 30 · next ${shortTime(at + 2 * HOUR + 60_000, at)} · /boss board away`), text);
 	w.park(31, { failed: 'launcher down' }); w.park(32, { boss: { need: 'the file path', next: at } });
 	const more = w.board();
 	assert.match(more, /main 31 · parked · .*Reopen failed: launcher down\. .*pi --session/); assert.match(more, /main 32 · parked · Waits for you: the file path/);
-	assert.match(more, /Put away: 30 /); assert.doesNotMatch(more, /main 7 /);
+	assert.match(more, /Paused: 32 /); assert.doesNotMatch(more, /main 7 /);
 });
 
 test('waiting for room is a word on the folded line; a wait that can no longer be met stands outside it until the tab is open', async () => {
 	const w = store(), s = sweeper(w); s.data.red = true;
 	w.park(1, { wake: 'A message arrived.', red: true });
-	assert.match(w.board(), /Put away: 1 · 1 waiting for room \(device red\)/); assert.doesNotMatch(w.board(), /main 1/);
+	assert.match(w.board(), /Paused: 1 · 1 waiting for room \(device red\)/); assert.doesNotMatch(w.board(), /main 1/);
 	const post = (subject: string) => postItem(w.dir, { project: w.dir, task: { subject }, by: 'boss', now: at }), dropped = post('Old plan'), done = post('New plan');
 	const unmet = w.park(2, { links: [`item:${dropped.id}`] }), met = w.park(3, { links: [`item:${done.id}`] });
 	assert.deepEqual(lookAway(w.dir, 'main 2', at)?.waits, [`item:${dropped.id} «Old plan» in ${dropped.project}`]);
 	updateItem(w.dir, poolKey(w.dir).key, dropped.id, undefined, x => ({ ...x, state: 'dropped' })); updateItem(w.dir, poolKey(w.dir).key, done.id, undefined, x => ({ ...x, state: 'done' }));
 	await s.sweep();
-	assert.match(w.board(), new RegExp(`main 2 · parked · Its wait can no longer be met: item:${dropped.id}: dropped, not done\\.`)); assert.match(w.board(), /Put away: 2 · 2 waiting for room/);
+	assert.match(w.board(), new RegExp(`main 2 · parked · Its wait can no longer be met: item:${dropped.id}: dropped, not done\\.`)); assert.match(w.board(), /Paused: 3 · 2 waiting for room/);
 	assert.deepEqual(awayOf(w.dir, at).needs.map(r => r.session), [unmet.id]); assert.match(loadRecord(recordPath(w.dir, met.file))!.park!.wake!, /landed/);
 });
 
-test('the opened list groups by project with its count, soonest first, one line each', () => {
+test('the opened list has its groups with their counts, soonest first, one line each with its project', () => {
 	const w = store();
 	w.park(3); w.park(1); w.park(2, {}, 'wB', 'web'); w.closed(9);
 	const lines = awayText(w.dir, at, new Set()).split('\n');
-	assert.deepEqual(lines.slice(1, 7), ['api (2)', `  main 1 · wait 1 · ${shortTime(at + 2 * HOUR + 60_000, at)}`, `  main 3 · wait 3 · ${shortTime(at + 2 * HOUR + 180_000, at)}`, 'web (1)', `  main 2 · wait 2 · ${shortTime(at + 2 * HOUR + 120_000, at)}`, 'Closed by themselves: 1 (/boss board away closed)']);
+	assert.deepEqual(lines.slice(1, 6), ['With a condition (3)', `  main 1 · api · wait 1 · ${shortTime(at + 2 * HOUR + 60_000, at)}`, `  main 2 · web · wait 2 · ${shortTime(at + 2 * HOUR + 120_000, at)}`, `  main 3 · api · wait 3 · ${shortTime(at + 2 * HOUR + 180_000, at)}`, 'Closed by themselves: 1 (/boss board away closed)']);
 	assert.doesNotMatch(awayText(w.dir, at, new Set(), 'WEB'), /main 1|main 9/); assert.match(awayText(w.dir, at, new Set(), 'closed'), /api \(1\)\n {2}main 9 · its waits ended/);
 	assert.doesNotMatch(awayText(w.dir, at, new Set([uuid(1)])), /main 1/, 'one he opened himself is not put away');
 });
@@ -121,7 +121,7 @@ test('board_read: counts by default, the list for a project or a name, a look fo
 	assert.equal(text.split('\n').length, before, 'no row for each parked main'); const list = await read({});
 	assert.equal(list.counts.away.count, 31); assert.equal(list.counts.away.closedByThemselves, 1); assert.deepEqual(list.local?.filter(r => r.main.startsWith('main')), []);
 	w.park(41, { failed: 'launcher down' }); assert.deepEqual((await read({})).local?.filter(r => r.main.startsWith('main')).map(r => r.main), ['main 41']);
-	const waits = (await read({ only: 'waits' })).away; assert.equal(waits.count, 31); assert.equal(waits.list, undefined); assert.deepEqual(waits.needSomebody?.map(r => r.main), ['main 41']);
+	const waits = (await read({ only: 'waits' })).away; assert.equal(waits.count, 32, 'it counts with the others'); assert.equal(waits.list, undefined); assert.deepEqual(waits.needSomebody?.map(r => r.main), ['main 41']);
 	assert.deepEqual((await read({ only: 'waits', repo: 'web' })).away.list?.map(r => r.main), ['main 40']); assert.deepEqual((await read({ only: 'waits', name: 'main 50' })).away.closedByThemselves?.map(r => r.main), ['main 50']);
 	assert.deepEqual((await read({ level: 'query', repo: 'web' })).local?.map(r => r.main), ['main 40']);
 	assert.equal((await read({ level: 'detail', name: 'main 7' })).away.answer, 'Answer 7: the draft is ready.'); assert.equal((await read({ level: 'detail', name: 'main 50' })).away.answer, 'Answer 50: the draft is ready.');
@@ -145,7 +145,7 @@ test('a plain main reads of a put-away main what it reads of a live one: its row
 test('a tower wakes a main of its own workspace with what to do, not one of another; the head wakes any', async () => {
 	world = new World(); const w = store(world.stateDir), tower = world.tower('tower-a', 'wA:t9', 'wA:p9'); await tower.start();
 	const mine = w.park(1), other = w.park(2, {}, 'wB'), wake = (session: string) => tower.tool('boss_revive_main', { action: 'revive', session, reason: 'answer the review' });
-	assert.match(JSON.stringify(await tower.tool('boss_revive_main', { action: 'list' })), /Put away: 1 /);
+	assert.match(JSON.stringify(await tower.tool('boss_revive_main', { action: 'list' })), /Paused: 1 /);
 	assert.match(JSON.stringify(await wake('main 1')), /Wake requested for main 1\..*Its waits stay as they were/);
 	const park = loadRecord(recordPath(w.dir, mine.file))!.park!; assert.match(park.wake!, /^tower .* opened it by hand\.$/); assert.deepEqual(readLedger(w.dir, mine.file).missed.map(m => m.text), ['answer the review']);
 	await assert.rejects(wake('main 2'), /Not revived: main 2 .*belongs to workspace wB/); assert.equal(loadRecord(recordPath(w.dir, other.file))?.park?.wake, undefined);
@@ -188,7 +188,7 @@ test('his press on a tab that is already due counts as his hand, once; that of a
 });
 test('a tab that closed by itself while a car of it still rides can be opened again', () => {
 	const w = store(), { id, file } = w.closed(3); writeFileSync(recordPath(w.dir, file), JSON.stringify({ role: 'main', workspace: 'wA', tab: 't', pane: 'p', file, at, ended: { reason: 'handed-over-car', at, cars: ['c1'] } }));
-	assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /Wake requested/); assert.equal(parkedRoles(w.dir)[0]?.park.session, id); assert.equal(awayOf(w.dir, at).closed.length, 0);
+	assert.match(wakeAway(w.dir, id, { by: BOSS }, at)!.text, /^Opening main 3 again/); assert.equal(parkedRoles(w.dir)[0]?.park.session, id); assert.equal(awayOf(w.dir, at).closed.length, 0);
 });
 test('a plain main learns that a reopening failed, never the path of its file or folder, at any level; its tower learns why', async () => {
 	world = new World(); const w = store(world.stateDir), tower = world.tower('tower-a', 'wA:t9', 'wA:p9'); await tower.start();
@@ -205,7 +205,7 @@ test('a time that has passed is overdue, never still "until": inside the fold at
 	const board = (now: number) => boardCommand({ dir: join(w.dir, 'board'), now, net: { sessions: [], ps: [] } });
 	assert.equal(awayOf(w.dir, due - 1).rows[0]?.overdue, undefined);
 	const soon = awayOf(w.dir, due + 60_000); assert.equal(soon.needs.length, 0); assert.equal(soon.rows[0]?.overdue, due); assert.equal(soon.next, at + 9 * HOUR, 'the next wake lies ahead');
-	assert.match(awayText(w.dir, due + 60_000, new Set()), new RegExp(`main 1 · wait 1 · overdue since ${shortTime(due, due + 60_000)}`));
+	assert.match(awayText(w.dir, due + 60_000, new Set()), new RegExp(`main 1 · api · wait 1 · overdue since ${shortTime(due, due + 60_000)}`));
 	const late = awayOf(w.dir, due + 15 * 60_000); assert.deepEqual(late.needs.map(r => [r.session, r.state, r.status]), [[one.id, 'overdue', 'waiting']]); assert.equal(late.rows.length, 1);
 	const row = board(due + 15 * 60_000).split('\n').find(l => l.includes('main 1'))!; assert.match(row, /Overdue: it should have reopened at/); assert.doesNotMatch(row, /; until/);
 });
@@ -217,8 +217,8 @@ test('a wake he asked for that brings nothing back for fifteen minutes is overdu
 
 test('a tab that closed by itself is opened again by the ordinary wake, once; it leaves the list then, or after 14 days', async () => {
 	const w = store(), s = sweeper(w), { id, file } = w.closed(1);
-	assert.match(w.board(), /Put away: 0 · 1 closed by themselves/); assert.equal(lookAway(w.dir, id, at)?.kind, 'closed');
-	assert.match(wakeAway(w.dir, 'main 1', { by: BOSS, words: 'One more thing' }, at)!.text, /Wake requested/);
+	assert.match(w.board(), /Paused: 0 · 1 closed by themselves/); assert.equal(lookAway(w.dir, id, at)?.kind, 'closed');
+	assert.match(wakeAway(w.dir, 'main 1', { by: BOSS, words: 'One more thing' }, at)!.text, /^Opening main 1 again/);
 	const back = parkWelcome({ record: loadRecord(recordPath(w.dir, file)) } as unknown as DeadRow, readLedger(w.dir, file).missed, at); assert.match(back, /One more thing/);
 	assert.equal(returnedAt([{ type: 'custom_message', customType: 'intercom_message', timestamp: new Date(at).toISOString(), details: { message: { content: { text: back } } } }]), at, 'an hour open before sb may park it');
 	assert.deepEqual(closedTabs(w.dir, at), []); await s.sweep(); await s.sweep(); assert.deepEqual(s.calls.map(c => c.session), [id]);

@@ -100,7 +100,7 @@ async function picker(d: WaitCmdDeps, only: string | undefined, drafts: WaitDraf
 	const parked = d.parked?.(only);
 	if (parked?.length) {
 		const zh = d.lang === 'zh-TW', cards = zh ? '查看等待卡片' : 'Show wait cards';
-		const labels = parked.map((r, i) => `${i + 1}. ${zh ? '立即喚醒' : 'Wake now'} · ${r.text}`);
+		const labels = parked.map((r, i) => `${i + 1}. ${zh ? '繼續' : 'Continue'} · ${r.text}`);
 		const choice = await d.ui.select(zh ? '這些分頁在等你' : 'Tabs waiting for you', [cards, ...labels], opts);
 		if (choice !== cards) {
 			if (choice) parked[labels.indexOf(choice)]?.wake();

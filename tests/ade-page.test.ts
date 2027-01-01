@@ -88,7 +88,7 @@ test("F005: the Tab key meets the list after the header and before the conversat
 	const shell = new El("div"), parts = ["hud", "stage", "foot"].map((id) => Object.assign(new El("div"), { id }));
 	shell.append(...parts);
 	mountAde({ ...NO_PAGES, shell: shell as never, store: { getItem: () => null, setItem() {} }, go() {}, embed: async () => () => {}, info: { open: () => false, close() {} } });
-	assert.deepEqual(shell.children.slice(0, 5).map((el) => el.id || el.className), ["hud", "ade-list", "ade-menu", "stage", "foot"]);
+	assert.deepEqual(shell.children.slice(0, 5).map((el) => el.id || el.className), ["hud", "ade-list", "ade-menu", "pz-doors", "stage"]);
 });
 
 test("with no project it asks for a folder, with no agent for one, and it says nothing before the first snapshot", () => {
@@ -292,15 +292,21 @@ function phone(t: import("node:test").TestContext) {
 }
 const asking = (key: string, since: number, question: string) => unit(key, "waiting", { since, pending: { callId: key, tool: "ask_user_question", ask: { question, options: [], multiple: false, freeform: true } } });
 
-test("on a phone a bar stands at the bottom: 清單 with the number that need him, 終端機, 資訊, 更多; each presses what the header and the drawer have", (t) => {
+test("on a phone a bar stands at the bottom: 清單 with the number that need him, 終端機, 掛起, 更多 with 資訊 its first line; each presses what the header and the drawer have", (t) => {
 	const w = phone(t);
 	w.seen({ bases: [base("harbor", [unit("billing"), asking("queue", -60_000, "Delete the 17?"), unit("halted", "error")])] });
-	assert.deepEqual(w.bar().children.map((x) => x.getAttribute("data-act")), ["list", "term", "info", "more"]);
+	assert.deepEqual(w.bar().children.map((x) => x.getAttribute("data-act")), ["list", "term", "paused", "more"]);
 	const count = w.tab("list").querySelector(".ade-need-count")!;
 	assert.deepEqual([count.textContent, count.hidden, w.tab("list").getAttribute("aria-label")], ["2", false, m.ade_bar_list_need({ n: "2" })]);
-	assert.deepEqual(w.bar().children.map((x) => x.textContent.replace(/\d/g, "")), [m.ade_bar_list(), `${m.terminal()}${m.ade_to_chat()}`, m.ade_info(), m.menu_more()]);
+	assert.deepEqual(w.bar().children.map((x) => x.textContent.replace(/\d/g, "")), [m.ade_bar_list(), `${m.terminal()}${m.ade_to_chat()}`, m.pu_door(), m.menu_more()]);
 	w.drawn.length = 0;
-	for (const act of ["term", "info", "list"]) w.tab(act).click();
+	w.tab("term").click();
+	w.tab("more").click();
+	const first = w.sheet().querySelectorAll("button").filter((b) => !b.classList.contains("x") && !b.classList.contains("psheet-grab"))[0]!;
+	assert.equal(first.textContent, m.ade_info());
+	first.click();
+	assert.equal(w.sheet().hidden, true);
+	w.tab("list").click();
 	assert.deepEqual(w.drawn, ["term", "info", "list"]);
 });
 

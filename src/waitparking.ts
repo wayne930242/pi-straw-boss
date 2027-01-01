@@ -18,7 +18,23 @@ export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in 
 export interface Check { command: string; cwd: string; minutes: number }
 export interface BossWait { need: string; next: number; card?: string; round?: string; owner?: string; sent?: number }
 export type ParkPlace = { id: string; line: string } | { id: string; launch: string; needs?: number[] };
+/** What would have opened it while his pause lay over it. `what` is written as in `Parked.ends`, or is `message`, `answer`, or sb's words. */
+export interface Met { what: string; at: number }
+/** His pause over the work's own waits (docs/specs/2027-01-01-one-pause.md): while it stands, only his time or his press counts. `at`: the press, and the record's `ended.at`. */
+export interface BossPause {
+	at: number;
+	/** His own time: the one condition he can set. */ until?: number;
+	why?: string;
+	/** The `ended.at` of a main that was put away before the press: answers and mail count from it. */ since?: number;
+	/** The wait's own `until`, kept here while the pause stands. */ due?: number;
+	/** He answered the question after 7 days: leave it. */ kept?: number;
+}
 export interface Parked {
+	byBoss?: BossPause;
+	/** Noted under his pause, each `what` once, at most 20. */ met?: Met[];
+	/** Links whose end the last look under his pause could not see: the welcome does not call them open. */ unread?: string[];
+	/** Intercom alone has a message, for a day: one from a tab with an older sb, or a handover. `perhaps`: the wake of another message stood already, over which an older sb writes nothing. */ unkept?: true | 'perhaps';
+	/** When a look last found that no pi runs it. Until then his pause is on its way, and nothing opens it. */ away?: number;
 	/** Queue identities at publication, before the session's capacity file goes. */ places?: ParkPlace[];
 	boss?: BossWait;
 	/** sb closed the idle tab without the main asking. */ auto?: true;
@@ -221,6 +237,42 @@ function toWrite(rows: readonly Row[]) {
 	const sure = [...each].filter(([text]) => text).map(([text, ids]) => `${ids.map(id => `#${id}`).join(', ')}: ${text}.`);
 	return [...sure, ...(each.has('') ? ['A direct CLI or broker reply cannot wake you. On a delegated box a timer must be within 24 h.'] : [])].join(' ');
 }
+/** What brings it back by itself: under his pause only his time, else the work's own waits. None: it waits for him. Every list, word and count reads this, never `until`. */
+export interface Condition { until: number; links?: string[]; places?: ParkPlace[]; check?: Check; boss?: BossWait }
+export const conditionOf = (p: Parked): Condition | undefined => !p.byBoss ? { until: p.until, links: p.links, places: p.places, check: p.check, boss: p.boss } : p.byBoss.until ? { until: p.byBoss.until } : undefined;
+/** "held": not yet, also while it is being stopped. "his": he pressed or typed, or his time came. "waits": no pause of his, so its own waits open it. */
+export const mayWake = (p: Parked, now: number): 'waits' | 'his' | 'held' => !p.byBoss ? 'waits' : p.away && (p.pressed || now >= (p.byBoss.until ?? Infinity)) ? 'his' : 'held';
+/** His pause stands against every wake but his own, also after his own could not be opened. His time counts once the server's look has made it a press, so no clock is asked here. */
+export const standing = (p: Parked) => !!p.byBoss && (!!p.failed || mayWake(p, 0) === 'held');
+/** For whoever asked for a wake under it: the refusal, and what becomes of a message. */
+export const HIS_PAUSE = 'the boss paused it; only he continues it', KEPT_FOR_HIM = 'The boss paused it: it reads this when he continues.';
+/** The wake an older sb writes, too, for a message whose text only the broker has. */
+export const IN_BROKER = 'A local intercom message is waiting in the broker mailbox.';
+/** The same for one whose text sb has too. Worded apart, so that the wake of an older sb can be told from it. */
+export const QUEUED_HERE = 'An intercom message is waiting in the broker mailbox.';
+/** What 「Wake now」 in `/boss wait` writes. An older sb lists a main he has paused there as well: then this text is his press. */
+export const ASKED_IN_WAIT = 'The boss requested a wake in /boss wait.';
+const MET_MAX = 20;
+/** A wake as the pause notes it. The words differ by who wrote them, also in an older sb. */
+const metWord = (wake: string) => /\bmessages?\b.*\b(?:arrived|waiting)\b/i.test(wake) ? 'message' : /^(?:The boss replied\.|A wait card was answered\.|W\d+ )/.test(wake) ? 'answer' : wake.slice(0, 300);
+export const wakeWords = (p: Pick<Parked, 'wake' | 'ends'>) => p.ends?.length ? p.ends : p.wake ? [metWord(p.wake)] : [];
+/** Notes what was met, each once. The same record when there is nothing new. */
+export function meet(p: Parked, what: readonly string[], at: number): Parked {
+	const had = p.met ?? [], fresh = [...new Set(what)].filter(w => !had.some(m => m.what === w)).slice(0, MET_MAX - had.length);
+	return fresh.length ? { ...p, met: [...had, ...fresh.map(w => ({ what: w, at }))] } : p;
+}
+/** All the ends its welcome names, those met under his pause among them: nobody says them again. */
+export const endsOf = (p: Pick<Parked, 'ends' | 'met'>) => p.ends || p.met?.length ? [...new Set([...(p.ends ?? []), ...(p.met ?? []).map(m => m.what)])] : undefined;
+/** What to do about an end, once for each kind: the look at waits says no more of it. */
+export const ADVICE: Record<string, string> = {
+	landed: 'Clear that link from the todos that wait on it, and take those that then wait for nothing.',
+	dropped: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	returned: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
+	ambiguous: 'The todos that wait on it stay blocked until their link names one thing.',
+	unmet: 'Nothing here may end that wait: look where that work is done, then wait on another link or, if nobody does it, take it and clear waitsOn.',
+	time: 'A date is no answer: if a todo waits for anything besides it, look where that stands first; then go on or set a new wait.',
+};
+
 /** The board's words for a pause nobody worded: the todo that ends it first, and how many more wait. */
 export const waitName = ({ open, first }: ReturnType<typeof waiting>) => `${first?.subject.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Waiting'}${open.length > 1 ? ` (+${open.length - 1})` : ''}`;
 /** A downgraded server knows deadlines but not queue wakes. */
@@ -288,13 +340,15 @@ export function validPark(p: unknown, at: number): p is Parked {
 	if (p.cwd !== undefined && (typeof p.cwd !== 'string' || !isAbsolute(p.cwd))) return false;
 	if (![p.links, p.tickets].every(a => Array.isArray(a) && a.every((x: unknown) => typeof x === 'string'))) return false;
 	if (p.check !== undefined) try { checkOf(p.check); } catch { return false; }
+	if (p.byBoss !== undefined && !(object(p.byBoss) && typeof p.byBoss.at === 'number' && (p.byBoss.until === undefined || typeof p.byBoss.until === 'number'))) return false;
+	if (p.met !== undefined && !(Array.isArray(p.met) && p.met.every(m => object(m) && typeof m.what === 'string' && typeof m.at === 'number'))) return false;
 	return (p.wake === undefined || typeof p.wake === 'string') && (p.output === undefined || typeof p.output === 'string');
 }
 
 /**
  * Put away: the one status of a main sb closed until its wait ends (docs/specs/2026-12-26-wait-parking.md, "One status"), read from its role record. Every reader asks here: such a main is neither ended, dead nor unknown, and it runs nothing.
- * `now`, for a reader that keeps its topic, tickets and claims for it: one that could not be reopened holds them until its deadline.
+ * `now`, for a reader that keeps its topic, tickets and claims for it: one that could not be reopened holds them until its deadline, and under his pause for as long as that stands.
  */
 export function putAway<R extends Pick<RoleRecord, 'ended' | 'park' | 'handedOver'>>(r: R | undefined, now?: number): (R & { park: Parked; ended: Ended }) | undefined {
-	return r?.park && r.ended?.reason === 'parked' && !r.handedOver && (now === undefined || !r.park.failed || now < r.park.until) ? { ...r, park: r.park, ended: r.ended } : undefined;
+	return r?.park && r.ended?.reason === 'parked' && !r.handedOver && (now === undefined || !r.park.failed || r.park.byBoss || now < r.park.until) ? { ...r, park: r.park, ended: r.ended } : undefined;
 }

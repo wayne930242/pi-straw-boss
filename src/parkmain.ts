@@ -3,7 +3,7 @@ import { getKeybindings } from '@earendil-works/pi-tui';
 import type { AfterAnswer } from './pool/wrapflow.ts';
 import { checkObligations } from './pool/wrapobligations.ts';
 import { leadSessions } from './lead.ts';
-import { changePark, dropWrapped, parkRole, parkedRoles, recordWrapped, wakeParked } from './roles.ts';
+import { dropWrapped, parkRole, parkedRoles, recordWrapped, unpark, wakeParked } from './roles.ts';
 import { fileRefusal, noteMissed, sessionHeader, sessionsDir } from './revive.ts';
 import { parkQueue } from './queued.ts';
 import { towerRunsEnabled } from './server/towerruns.ts';
@@ -266,7 +266,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	};
 	/** Takes back the last second of a close, when pi has not been asked to quit yet. */
 	const reopen = (p: Request) => {
-		if (p.file && p.closingAt !== undefined) { changePark(guiDir, p.file, p.closingAt, () => undefined); p.closingAt = undefined; }
+		if (p.file && p.closingAt !== undefined) { unpark(guiDir, p.file, p.closingAt); p.closingAt = undefined; }
 		if (!s.closing?.wrapSession && !s.closing?.parking) return;
 		if (p.wrap && s.saved.wrapped) p.milestone = s.saved.wrapped;
 		p.cars = s.closing.handedCars;
@@ -305,7 +305,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		}
 		generation++;
 		const p = pending;
-		if (p?.file && p.closingAt !== undefined) changePark(guiDir, p.file, p.closingAt, () => undefined);
+		if (p?.file && p.closingAt !== undefined) unpark(guiDir, p.file, p.closingAt);
 		pending = undefined;
 		if (p) { mark(null); say(); }
 		const ends = s.closing?.wrapSession || s.closing?.parking;
