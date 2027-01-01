@@ -1,5 +1,6 @@
 import { forEachChild, parse, type CommandArgument, type Function as ShellFunction, type SyntaxNode } from "unbash";
 import { pathAt } from "./local.ts";
+import { nameOf } from "./prefix.ts";
 import { consume, type Pipe, shellStreams } from "./streams.ts";
 
 /** hitOnly marks a guess in malformed text: or a call of a function that passes its words to the program of its name: it may find a runner but cannot establish a long-lived server. `own`: the words call a function of that script, not a program. */
@@ -107,8 +108,8 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 				charge(fn.body.end - fn.body.pos);
 				active.add(fn); given = words.slice(start + 1);
 				try { visit(fn.body, level + 1, input); } finally { given = was; active.delete(fn); }
-				// `pnpm() { corepack pnpm "$@"; }`, `docker() { command docker --context ci "$@"; }`: its body runs the program of that name by words the table does not know, so the call says what it does.
-				if (known.sure && calls.slice(from).some((c) => !c.own && !/^(?:echo|printf)$/.test(c.argv[0] ?? "") && c.argv.some((w) => w.replace(/@.*$/, "") === name))) calls.push({ argv, text: visible.join(" "), assignments: [], hitOnly: true, ...(fromDisk !== undefined ? { disk: fromDisk } : {}) });
+				// `pnpm() { corepack pnpm "$@"; }`, `docker() { command docker --context ci "$@"; }`: its body runs the program of that name by words the table does not know, so the call says what it does, and without words of its own only that it may be heavy.
+				if (known.sure && calls.slice(from).some((c) => !c.own && !/^(?:echo|printf)$/.test(c.argv[0] ?? "") && c.argv.some((w, i) => (i ? w : nameOf(w)).replace(/@.*$/, "") === name))) calls.push({ argv, text: visible.join(" "), assignments: [], ...(argv.length > 1 ? {} : { hitOnly: true }), ...(fromDisk !== undefined ? { disk: fromDisk } : {}) });
 			}
 			if (!known?.sure) {
 				let disk = fromDisk;

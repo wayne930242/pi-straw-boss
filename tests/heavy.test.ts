@@ -176,12 +176,12 @@ test("a name defined as a function is not that program; its body, and the progra
 		for (const words of ['"$@"', "$@", "${@}", "$*", ...(args!.includes(" ") ? [] : ['"$1"'])]) assert.deepEqual(heavyOf(`${name}() { command ${name} ${words}; }; ${name} ${args}`), bare, `what the call gave goes with it: ${name} ${args}, ${words}`);
 		for (const maybe of [`command -v ${name} >/dev/null || ${name}() { echo no; }`, `if [ -n "$DRY" ]; then ${name}() { echo no; }; fi`, `case $x in a) ${name}() { :; };; esac`, `( ${name}() { :; } )`, `x=$(${name}() { :; })`, `${name}() { :; } | cat`, `${name}() { :; }; unset -f ${name}`]) assert.equal(classOf(`${maybe}; ${name} ${args}`), bare.class, `perhaps never defined: ${maybe}`);
 	}
-	for (const cmd of ['pnpm() { corepack pnpm "$@"; }; pnpm build', 'docker() { command docker --context ci "$@"; }; docker build .', 'npm() { mise exec -- npm "$@"; }; npm test', 'cargo() { command cargo +nightly "$@"; }; cargo build', 'npm() { bash -lc "npm $*"; }; npm test', 'npm() { corepack npm@10 "${@:1}"; }; npm test']) assert.ok(heavyOf(cmd), `through another tool, or behind an option: ${cmd}`);
-	for (const cmd of ['make() { echo make "$@"; }; make a', 'make() { curl https://x.test/make "$@"; }; make a', "vite() { command vite build; }; vite dev"]) assert.notEqual(heavyOf(cmd)?.program, "make", cmd);
+	for (const cmd of ['pnpm() { corepack pnpm "$@"; }; pnpm build', 'docker() { command docker --context ci "$@"; }; docker build .', 'npm() { mise exec -- npm "$@"; }; npm test', 'cargo() { command cargo +nightly "$@"; }; cargo build', 'npm() { bash -lc "npm $*"; }; npm test', 'npm() { corepack npm@10 "${@:1}"; }; npm test', 'docker() { /usr/local/bin/docker --context ci "$@"; }; docker build .']) assert.ok(heavyOf(cmd), `through another tool, or behind an option: ${cmd}`);
+	for (const cmd of ['make() { echo make "$@"; }; make a', 'make() { curl https://x.test/make "$@"; }; make a', 'pnpm() { corepack pnpm "$@"; }; pnpm build && pnpm preview', 'vite() { npx vite@6 "$@"; }; vite dev']) assert.equal(heavyOf(cmd), undefined, cmd);
 	assert.equal(heavyOf("vite() { command vite build; }; vite")?.program, heavyOf("vite build")?.program, "the name alone is no dev server");
-	const words = Array.from({ length: 400 }, (_, i) => `"$w${i}"`).join(" "), began = Date.now();
-	heavyOf(`f() { ${'echo "$@"; '.repeat(400)} }; f ${words}`);
-	assert.ok(Date.now() - began < 2_000, "words put in many times spend the budget");
+	let puts = 0;
+	shellCalls(`f() { ${'echo "$@"; '.repeat(400)} }; f ${"word ".repeat(100)}`, (w) => { if (w[0] === "echo" && w.length > 1) puts++; return w; }, () => [], 10_000);
+	assert.ok(puts > 0 && puts < 20, `words put in spend the budget: ${puts} of 400`);
 	assert.equal(heavyOf('a() { b "$@"; }; b() { docker compose "$@"; }; a build')?.class, "build", "through two functions");
 	assert.equal(heavyOf('if x; then npm() { vitest run; }; fi; npm install')?.program, "vitest", "a body that may run is read");
 	assert.equal(classOf("vite() { :; }; vite; npm test"), "test", "a function is no dev server");
