@@ -33,7 +33,7 @@ import { choose, mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
-import { wantShip } from "./shipway.ts";
+import { openChip, wantShip } from "./shipway.ts";
 import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } from "./router.ts";
 import { CONNECTING, createStream, type Source, type Status } from "./stream.ts";
 import { onStep } from "./terminalthen.ts";
@@ -97,7 +97,7 @@ const loadShip = async () => (await Promise.all([import("./ship.ts"), import("./
 let shipSheet: ReturnType<typeof import("./ship.ts").shipDialog> | undefined;
 document.addEventListener("click", (event) => {
 	const chip = (event.target as Element | null)?.closest?.<HTMLElement>("[data-ship]:is(button)");
-	if (chip) void loadShip().then(({ shipDialog }) => { if (core.latest && !shipSheet) shipSheet = shipDialog({ repo: chip.dataset.ship!, net: core.latest, again: reconnect, gone: () => { shipSheet = undefined; [...document.querySelectorAll<HTMLElement>(".ship-chip")].find((b) => b.dataset.ship === chip.dataset.ship)?.focus(); } }); }, () => {});
+	if (chip) void openChip(chip, loadShip, ({ shipDialog }, repo) => { if (core.latest && !shipSheet) shipSheet = shipDialog({ repo, net: core.latest, again: reconnect, gone: () => { shipSheet = undefined; [...document.querySelectorAll<HTMLElement>(".ship-chip")].find((b) => b.dataset.ship === repo)?.focus(); } }); });
 });
 let ade: Ade | undefined, adeLoading: Promise<void> | undefined;
 function showAde() {

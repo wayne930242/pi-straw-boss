@@ -423,7 +423,6 @@ export function mountPage(): Page {
 		/** The totals in the header: drawn for every route, since the header is always in view. */
 		stats(net) {
 			const S = shipModel(net);
-			net = S?.withoutShip(net) ?? net;
 			shipChips(byId("ship-loose", HTMLElement), S, net);
 			const units = net.bases.flatMap((b) => [...(b.tower?.subs ?? []), ...b.tabs.flatMap((t) => t.units.flatMap((u) => [u, ...u.subs]))]);
 			byId("map-counts", HTMLElement).textContent = mapTotals(net.bases.length, units.length);
@@ -436,7 +435,6 @@ export function mountPage(): Page {
 		},
 		show(net) {
 			const S = shipModel(net);
-			net = S?.withoutShip(net) ?? net; // a repository with a ship list shows no train
 			const T = net.yards ? yardsModel : undefined, ctx = { now: Date.now(), ...(net.load ? { load: net.load } : {}) };
 			if (net.yards && !yardsModel) loadingYards ??= import("./trains.ts").then((x) => ((yardsModel = x), shown && (api.show(shown), api.stats(shown))), () => void (loadingYards = undefined));
 			shown = net;

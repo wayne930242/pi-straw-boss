@@ -6,9 +6,9 @@ import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
 import { type Answer, get, newId, post } from "./post.ts";
 import { psheet, raise } from "./psheet.ts";
 import { m } from "./sentences.ts";
-import { cut, word } from "./shiplines.ts";
+import { type Act, cut, line, readOf, sent, settle, stateOf, word } from "./shiplines.ts";
 import { gonePiece, type Piece, pieceOf } from "./shippiece.ts";
-import { type Act, type Ctx, first, type Group, isNew, listOf, sideOf, waitsHere, when } from "./shipread.ts";
+import { type Ctx, first, type Group, isNew, listOf, type NoteAt, sideOf, waitsHere, when } from "./shipread.ts";
 
 // 上線清單 of one repository (docs/specs/2027-01-01-ship-registry.md, "What he sees"; what the server says and his presses: src/contracts/ship.ts): what waits for him, what is under way, what is live, what came back and why. A chunk of its own with ship.css,
 // opened by a row of ADE's list (ade.ts) or a chip of the Dashboard (main.ts). In ADE it stands beside the list, or is a sheet with one step of Back a level on a phone; over the Dashboard it is a dialog. It reads the snapshot alone; only a log is asked for.
@@ -37,15 +37,14 @@ export type ShipPage = ReturnType<typeof mountShip>;
 const DEAF = 500;
 /** How long a press that was taken stays off while the snapshot does not tell of it yet. */
 const TAKEN = 10_000;
-interface Sent { id: string; /** What it was for, as it stood then. */ was: string; /** When it was taken. */ done?: number }
-/** His presses whose reply never came, or whose effect is not there yet: kept over a page that is shut and opened again. */
-const sent = new Map<string, Sent>();
+/** What a press came to. `in`: the piece it was pressed in. `done`: sb's words for what it did, until its net shows it. `stood`: how what it speaks of stands, for as long as the note holds. `shown`: what he was told last, and where. */
+interface Note { key: string; repo: string; act: Act; at: NoteAt; in?: string; text: string; alert: boolean; done?: string; stood: string; since: number; shown?: string }
 export const forget = () => sent.clear();
 
 export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, again = () => {}, now = Date.now, ask = fromServer, lost = () => document.body?.dataset?.stale === "true" }: ShipDeps) {
 	const compact = matchMedia("(max-width: 839px)");
 	let all = net, ship: ShipNet = net.ship ?? { repos: [] }, id = repo, open = piece || undefined, heard = now(), stale = lost(), closed = false, busy: string | undefined, listTop = 0, timer: ReturnType<typeof setTimeout> | undefined;
-	let note: { at: "list" | "piece"; text: string; alert?: true } | undefined;
+	let note: Note | undefined;
 	/** The plan he has open, and whether another took its place meanwhile. */
 	let planned = ship.plan?.id, fresh = false;
 	const unfolded = new Set<string>(), logs = new Map<string, ShipLog | "lost" | undefined>();
@@ -53,10 +52,10 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	let kept = new Map<string, Group>(), under = false;
 
 	const head = h("header", null), list = hc("div", "sh-list"), pane = hc("div", "sh-read");
-	const el = h("section", { class: "sh-page ade-sheet", role: "region", "data-hush": "" }, head, list, pane);
+	const el = h("section", { class: "sh-page", role: "region", "data-hush": "" }, head, list, pane);
 	const step = sheet(() => { back() ? step(true) : leave(true); });
 	const view = (): ShipView | undefined => ship.repos.find((v) => v.id === id);
-	const level = () => (compact.matches && open !== undefined ? "read" : "list");
+	const level = () => (compact.matches && open !== undefined && view() ? "read" : "list");
 
 	// ---------- where the rows stand ----------
 	const natural = (e: ShipEntryView): Group | undefined => (e.state === "live" || e.state === "gone" ? undefined : e.state);
@@ -72,38 +71,57 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 
 	// ---------- his presses ----------
 	const repoPath = (act: Act) => (act.do === "plan" || act.do === "answer" ? `ship/${act.do}` : `ship/${encodeURIComponent(id)}/${act.do}`);
-	/** What a press is for, as it stands now: while that stays the same, pressing again after a lost reply is the same press. */
-	function stands(act: Act): string {
-		if (act.do === "plan" || act.do === "answer") return `${ship.plan?.id} ${ship.plan?.state}`;
-		const v = view();
-		if (act.do === "allow") return String(v?.targets.some((t) => t.yes?.id === act.body.id));
-		const on = act.body.on;
-		return String(on === "lane" ? (v?.lane.state === "stopped" ? v.lane.stop?.since : "") : v?.targets.find((t) => t.target === on)?.hold?.since);
-	}
 	const keyOf = (act: Act) => `${repoPath(act)} ${JSON.stringify(act.body)}`, acts = new Map<string, Act>();
-	/** What a press was for has changed: the next one is another. */
-	const settle = () => { for (const [key, act] of acts) if (sent.has(key) && sent.get(key)!.was !== stands(act)) sent.delete(key); };
-	async function press(act: Act, at: "list" | "piece") {
-		const key = keyOf(act), was = stands(act), mine = sent.get(key)?.was === was && sent.get(key)!.done === undefined ? sent.get(key)! : { id: newId(), was };
-		if (busy || stale) return;
+	/** Where a button of this kind stands, and its answer. */
+	const placeOf = (act: Act): NoteAt => (act.do === "plan" ? "where" : act.do === "go" && act.body.on === "lane" ? "stop" : "piece");
+	async function press(act: Act) {
+		if (stale) return; // it went while his finger was down
+		settle(ship);
+		const key = keyOf(act), repo = id, at = placeOf(act), had = sent.get(key), mine = had && had.done === undefined ? had : { id: newId(), repo, act, was: stateOf(ship, repo, act), read: readOf(ship, repo, act) };
+		const told = (text: string, more: Partial<Note> = {}) => void (note = { key, repo, act, at, in: where, text, alert: true, stood: stateOf(ship, repo, act), since: now(), ...more }), where = open;
 		sent.set(key, mine);
-		acts.set(key, act);
 		[busy, note] = [key, undefined];
 		draw();
-		const a = await ask(repoPath(act), { press: mine.id, ...act.body }).catch(() => undefined);
-		if (!a || a.status >= 500) note = { at, text: m.sh_unsure(), alert: true }; // the same press the next time
-		else if (a.ok) (mine.done = now()), (note = { at, text: typeof a.body.text === "string" && a.body.text ? cut(a.body.text, 300) : m.sh_taken() });
+		const a = await ask(repoPath(act), { press: mine.id, ...act.body }).catch(() => undefined), error = a?.body.error, reason = typeof a?.body.reason === "string" ? cut(a.body.reason, 300) : "", next = a?.body.ship as ShipNet | undefined;
+		if (a?.ok && typeof a.body.text === "string" && a.body.text) { // what sb says it did is shown once its net shows it too
+			mine.done = now();
+			told(m.sh_wait_net(), { alert: false, done: cut(a.body.text, 300), stood: mine.was });
+		} else if (!a || a.ok || (a.status >= 500 && !(error && reason))) told(m.sh_unsure(), { stood: mine.was }); // the same press the next time
 		else {
-			sent.delete(key);
-			const fresh = a.status === 409 ? (a.body.ship as ShipNet | undefined) : undefined, reason = typeof a.body.reason === "string" ? cut(a.body.reason, 300) : "";
-			note = fresh && Array.isArray(fresh.repos) ? { at, text: m.sh_moved(), alert: true } : { at, text: reason || m.sh_refused(), alert: true };
-			if (!closed && fresh && Array.isArray(fresh.repos)) take(fresh);
+			if (error !== "unavailable") sent.delete(key);
+			const moved = error === "changed" && Array.isArray(next?.repos);
+			if (moved && !closed) take(next!);
+			told(moved ? m.sh_moved() : reason || m.sh_refused());
 		}
 		busy = undefined;
 		if (closed) return;
 		turnedAt = now();
-		draw("note");
+		judge();
+		draw(note && here(note) ? "note" : undefined); // he may have gone elsewhere meanwhile: then it waits for him there
 	}
+	/** What the note says, by the net that is here now: sb's own words once the net shows what they tell of, and nothing once that has changed again. */
+	function judge() {
+		if (!note) return;
+		const { act, repo, done } = note, state = stateOf(ship, repo, act);
+		if (done !== undefined && shows(act, repo, state !== note.stood)) note = { ...note, text: done, done: undefined, stood: state };
+		else if (state !== note.stood) note = undefined;
+		else if (done !== undefined && now() - note.since >= TAKEN) sent.delete(note.key), (note.text = m.sh_not_seen());
+	}
+	/** Whether the net shows what a press did. `moved`: it is otherwise than at the press. */
+	function shows(act: Act, repo: string, moved: boolean): boolean {
+		if (!moved) return false;
+		const v = ship.repos.find((x) => x.id === repo);
+		if (act.do === "hold" || act.do === "go") return Boolean(act.body.on === "lane" ? v?.lane.state === "stopped" : v?.targets.find((t) => t.target === act.body.on)?.hold) === (act.do === "hold");
+		return act.do === "allow" || (act.do === "plan" ? ship.plan?.state === "asking" : !ship.plan || ship.plan.id === act.body.id);
+	}
+	/** The note as an element, if it belongs there, and whether it has its place in this drawing. */
+	let stands = false;
+	const here = (n: Note) => n.repo === id && (n.at !== "piece" || n.in === open);
+	const noteAt = (at: NoteAt): Kid => {
+		if (note?.at !== at || !here(note)) return false;
+		stands = true;
+		return h("p", { class: "sh-note", tabindex: "-1", "data-focus": "note" }, note.text);
+	};
 
 	// ---------- what the snapshot says ----------
 	function take(next: ShipNet) {
@@ -113,7 +131,8 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 			pane.scrollTop = 0;
 		}
 		planned = ship.plan?.id;
-		settle();
+		settle(ship);
+		judge();
 		place();
 	}
 	/** A log is read once, when he opens what it is of. */
@@ -137,18 +156,18 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 		b.onclick = run;
 		return b;
 	};
-	const act = (at: "list" | "piece") => (words: string, a: Act, cls?: string) => {
-		const key = keyOf(a), mine = sent.get(key), taken = mine?.done !== undefined && mine.was === stands(a) && now() - mine.done < TAKEN, off = stale || Boolean(busy) || taken;
+	const act = (words: string, a: Act, cls?: string) => {
+		const key = keyOf(a), mine = sent.get(key), taken = mine?.done !== undefined && now() - mine.done < TAKEN, off = stale || Boolean(busy) || taken;
 		acts.set(key, a);
-		const b = button(busy === key ? m.sh_sending() : words, `act:${a.do}${a.do === "answer" ? `:${a.body.yes}` : ""}`, () => void (b.getAttribute("aria-disabled") === "true" || deaf() || press(a, at)), cls);
+		const b = button(busy === key ? m.sh_sending() : words, `act:${a.do}${a.do === "answer" ? `:${a.body.yes}` : ""}`, () => void (b.getAttribute("aria-disabled") === "true" || deaf() || press(a)), cls);
 		put(b, "data-act", a.do);
 		if (off) put(b, "aria-disabled", "true");
 		return b;
 	};
-	const ctx = (v: ShipView, at: "list" | "piece"): Ctx => ({
-		v, ship, now: now(), ...(stale ? { stale: heard } : {}), low: narrow(), one: compact.matches, open, fresh, show: (key) => show(id, key), button, act: act(at), log: logOf,
+	const ctx = (v: ShipView): Ctx => ({
+		v, ship, now: now(), ...(stale ? { stale: heard } : {}), low: narrow(), one: compact.matches, open, fresh, show: (key) => show(id, key), button, act, log: logOf,
 		unfolded: (key) => unfolded.has(key), turn: (key) => (unfolded.delete(key) || unfolded.add(key), draw(`turn:${key}`)), groupOf: (e) => kept.get(e.id),
-		note: (where): Kid => note !== undefined && note.at === where && h("p", { class: "sh-note", role: note.alert ? "alert" : "status", tabindex: "-1", "data-focus": "note" }, note.text),
+		note: noteAt,
 		opener: (cls) => {
 			const base = all.bases.find((b) => !b.box && b.label === v.project);
 			if (!base) return undefined;
@@ -157,7 +176,7 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 			return b;
 		},
 	});
-	const offline = () => h("section", { class: "sh-card", role: "status" }, h("h3", null, m.sh_off()), h("p", null, m.sh_off_more({ time: when(heard, now()) })), hc("div", "sh-acts", button(m.ade_retry(), "again", again)));
+	const offline = () => h("section", { class: "sh-card", role: "status" }, h("h3", null, m.sh_off()), h("p", null, line(m.sh_off_more, { time: when(heard, now()) })), hc("div", "sh-acts", button(m.ade_retry(), "again", again)));
 	function drawHead(v: ShipView | undefined) {
 		const name = m.sh_title({ name: cut(v?.repo ?? id, 60) }), up = level() === "read", x = tap("x", "×");
 		put(el, "aria-label", name);
@@ -165,35 +184,54 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 		put(x, "data-focus", "x");
 		x.onclick = () => leave(true);
 		const fine = v && !stale && v.on !== "off" && !waitsHere({ ship, v }) && hc("span", "sh-fine", m.sh_fine());
-		head.replaceChildren(...nodes(up ? button(word(SHIP_WORDS.list.words), "up", () => void back(), "sh-up") : h("h2", { tabindex: "-1", "data-focus": "head" }, name), !up && fine, narrow() || !inAde() ? x : button(m.tb_back(), "leave", () => leave(true), "sh-leave")));
+		fill(head, nodes(up ? button(word(SHIP_WORDS.list.words), "up", () => void back(), "sh-up") : h("h2", { tabindex: "-1", "data-focus": "head" }, name), !up && fine, narrow() || !inAde() ? x : button(m.tb_back(), "leave", () => leave(true), "sh-leave")), false);
+	}
+	/** Puts `kids` in the place of what stands in `host`, unless they are the same: then it stays, with the focus, what he has scrolled and what a reader has read. */
+	const drawn = new Map<HTMLElement, string>();
+	function fill(host: HTMLElement, kids: (Node | string)[], anew: boolean) {
+		const next = h("div", null, ...kids), html = next.innerHTML;
+		if (!anew && drawn.get(host) === html) return;
+		drawn.set(host, html);
+		host.replaceChildren(...kids);
 	}
 	/** `want`: what the focus goes to; without one it stays on what took the place of what had it. */
 	function draw(want?: string) {
 		if (closed) return;
 		const active = document.activeElement as HTMLElement | null, inside = Boolean(active && el.contains(active)), was = inside ? active!.dataset.focus : undefined, from = list.contains(active) ? list : pane, tops = [list.scrollTop, pane.scrollTop] as const, v = view(), up = el.dataset.level === "read" && level() === "list";
-		for (const key of [...acts.keys()]) if (!sent.has(key)) acts.delete(key);
-		const fold = v && isNew(v), shown: Piece | undefined = v && open !== undefined ? pieceOf(ctx(v, "piece"), open) : undefined;
+		acts.clear();
+		stands = false;
+		const c = v && ctx(v), fold = v && isNew(v), shown: Piece | undefined = c && open !== undefined ? pieceOf(c, open) : undefined, warn = stale && offline(), one = compact.matches;
+		const aside = () => button(m.sh_side(), "side", () => void back(), "sh-up");
+		const right = nodes(...(!c || fold ? [] : open === undefined ? (one ? [] : sideOf(c)) : [!one && aside(), one && warn, hc("div", "sh-piece", ...(shown?.kids ?? gonePiece(c)))]));
+		const left = nodes(warn, ...(!c ? [h("p", { class: "sh-dim", role: "status" }, m.sh_gone())] : fold ? [first(c)] : listOf(c)));
+		if (!stands && note && (note.at !== "piece" || !c)) left.unshift(...nodes(noteAt(note.at))); // the card it was pressed on is gone
+		// The buttons, or what they are for, are others than before.
+		const these = `${id} ${open} ${shown?.id} ${[...acts].map(([key, a]) => key + stateOf(ship, id, a)).join()}`, anew = stood !== these, log = pane.querySelector<HTMLElement>(".sh-log pre"), deep = log?.scrollTop ?? 0;
 		put(el, "data-level", level());
 		el.toggleAttribute("data-solo", !v || fold);
 		drawHead(v);
-		const warn = stale && offline();
-		if (!v) list.replaceChildren(h("p", { class: "sh-dim", role: "status" }, m.sh_gone()));
-		else list.replaceChildren(...nodes(warn, ...(fold ? [first(ctx(v, "list"))] : listOf(ctx(v, "list")))));
-		const aside = () => button(m.sh_side(), "side", () => void back(), "sh-up");
-		pane.replaceChildren(...nodes(...(!v || fold ? [] : open === undefined ? (compact.matches ? [] : sideOf(ctx(v, "piece"))) : [!compact.matches && aside(), compact.matches && warn, hc("div", "sh-piece", ...(shown?.kids ?? gonePiece()))])));
+		fill(list, left, anew);
+		fill(pane, right, anew);
 		[list.scrollTop, pane.scrollTop] = [up ? listTop : tops[0], want === "title" ? 0 : tops[1]];
-		// The buttons, or what they are for, are others than before.
-		const these = `${open} ${shown?.id} ${[...el.querySelectorAll<HTMLElement>("[data-act]")].map((b) => b.dataset.focus).join()} ${[...acts].map(([key, a]) => key + stands(a)).join()}`;
-		if (stood !== these) [stood, turnedAt] = [these, now()];
+		const same = deep ? pane.querySelector<HTMLElement>(".sh-log pre") : null;
+		if (same && same.dataset.focus === log!.dataset.focus) same.scrollTop = deep;
+		if (anew) [stood, turnedAt] = [these, now()];
+		const said = note && el.querySelector<HTMLElement>(".sh-note"), told = said ? `${note!.text} ${said.parentElement!.className}` : undefined, news = Boolean(said) && note!.shown !== told;
+		if (said && news) { // called out once, and brought into view
+			if (!note!.shown?.startsWith(note!.text)) put(said, "role", note!.alert ? "alert" : "status");
+			note!.shown = told;
+			if ((want ?? was) !== "note") said.scrollIntoView({ block: "nearest" });
+		}
 		if (!want && (!inside || active!.isConnected)) return;
-		const aim = (name: string | undefined) => { const found = name === undefined ? [] : [...el.querySelectorAll<HTMLElement>("[data-focus]")].filter((x) => x.dataset.focus === name); return found.find((x) => from.contains(x)) ?? found[0]; };
-		(aim(want ?? was) ?? aim("title") ?? aim("head") ?? aim("up"))?.focus({ preventScroll: !want?.startsWith("row:") });
+		const aim = (name: string | undefined) => { const found = name === undefined ? [] : [...el.querySelectorAll<HTMLElement>("[data-focus]")].filter((x) => x.dataset.focus === name); return found.find((x) => from.contains(x)) ?? found[0]; }, to = aim(want ?? was) ?? aim("title") ?? aim("head") ?? aim("up");
+		to?.focus({ preventScroll: !want?.startsWith("row:") && !(news && to === said) });
 	}
 	/** Opens a piece, here or of another repository; without one, the list. */
 	function show(to: string, key?: string) {
 		if (level() === "list") listTop = list.scrollTop;
 		const other = to !== id;
-		[id, open, note, fresh] = [to, key || undefined, undefined, false];
+		if (note?.shown) note = undefined;
+		[id, open, fresh] = [to, key || undefined, false];
 		if (other) (kept = new Map()), place(), turned();
 		pane.scrollTop = 0;
 		draw(open === undefined ? "head" : "title");
@@ -202,7 +240,8 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	function back(): boolean {
 		if (open === undefined) return false;
 		const from = open;
-		[open, note, fresh] = [undefined, undefined, false];
+		if (note?.shown) note = undefined;
+		[open, fresh] = [undefined, false];
 		place();
 		draw(compact.matches ? `row:${from}` : "head");
 		return true;
@@ -215,6 +254,7 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	};
 	function sync() {
 		stale = lost();
+		judge();
 		redraw();
 	}
 	/** Between a press going down and its click nothing is drawn anew: the button under his finger would be another, and the press lost. */
@@ -232,6 +272,7 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	compact.addEventListener?.("change", turn);
 	const still = onNarrow(turn), watch = new MutationObserver(sync);
 	if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ["data-stale"] });
+	settle(ship);
 	place();
 	if (inAde()) psheet(el, { shut: () => leave(true), tab: "list", open: () => el.isConnected });
 	stand(el);

@@ -1,4 +1,4 @@
-import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipNet, type ShipPlanView, type ShipStop, type ShipTargetView, type ShipTone, type ShipView, type ShipYes, shipCounts, type Words } from "../src/contracts/ship.ts";
+import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipNet, type ShipPlanView, type ShipPresses, type ShipStop, type ShipTargetView, type ShipTone, type ShipView, type ShipYes, shipCounts, type Words } from "../src/contracts/ship.ts";
 import type { Base, Net } from "../src/contracts/snapshot.ts";
 import type { Line } from "./adelist.ts";
 import type { State } from "./adestate.ts";
@@ -13,11 +13,29 @@ const DAY = 86_400_000;
 export const word = (words: Words): string => words[getLocale().startsWith("zh") ? 0 : 1];
 /** The icon of a tone; the quiet ones are drawn in grey (ship.css), and 退回 has a drawing of its own on the page. */
 export const ICONS: Record<ShipTone, State> = { busy: "busy", line: "line", need: "need", stopped: "stopped", done: "done", "quiet-done": "done", "quiet-back": "idle", "quiet-failed": "error", unknown: "unknown", idle: "idle" };
+/** What turns the direction of letters, or stands between them unseen: it stands as its escape, so that what he reads is what runs. A joiner between two signs (an emoji of several) is none. */
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|(?<![^\0-\x7f])[\u200c\u200d]|[\u200c\u200d](?![^\0-\x7f])/gu;
+const escape = (x: string) => ((n) => (n > 0xffff ? `\\u{${n.toString(16)}}` : `\\u${n.toString(16).padStart(4, "0")}`))(x.codePointAt(0)!);
+export const plain = (text: string): string => text.replace(HIDDEN, escape);
+/** A command or a line of a log: a space that is not the plain one is told too. */
+export const code = (text: string): string => plain(text).replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, escape);
 /** Words that somebody else wrote, as one line that a row can take. */
-export const cut = (text: string, max = 160): string => ((one) => (one.length > max ? `${one.slice(0, max - 1)}…` : one))(text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim());
+export const cut = (text: string, max = 160): string => ((one) => (one.length > max ? `${one.slice(0, max - 1)}…` : one))(plain(text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim()));
+/** A sentence with names, times or places in it. In Chinese a space stands beside one only where it meets Latin letters or digits, whatever the name is made of. */
+export function line<P extends object>(sentence: (names: P) => string, names: P): string {
+	if (!getLocale().startsWith("zh")) return sentence(names);
+	const said = sentence(Object.fromEntries(Object.entries(names).map(([key, x]) => [key, typeof x === "string" ? `\0${x}\0` : x])) as P);
+	return said.split("\0").reduce((a, b) => {
+		const left = a.trimEnd(), right = b.trimStart(), [l, r] = [left.at(-1), right[0]];
+		if (l === undefined || r === undefined) return a + b;
+		const [wide, letter] = [/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, /[\p{Script=Latin}\p{N}]/u], han = /\p{Script=Han}/u;
+		return wide.test(l) && wide.test(r) ? left + right : (han.test(l) && letter.test(r)) || (letter.test(l) && han.test(r)) ? `${left} ${right}` : a + b;
+	});
+}
 export const some = (names: string[]): string => names.join(m.sh_comma());
 /** One place by its name, several by how many they are. */
-export const places = (names: string[]): string => (names.length === 1 ? cut(names[0]!, 60) : m.sh_places({ n: names.length }));
+export const places = (names: string[]): string => (names.length === 1 ? cut(names[0]!, 60) : count(names.length));
+export const count = (n: number): string => (n === 1 ? m.sh_places_1() : m.sh_places({ n }));
 
 /** The switch of a repository is on, or was asked about: its list stands where its trains stood. */
 export const isOn = (v: Pick<ShipView, "on">): boolean => v.on !== "off";
@@ -53,10 +71,10 @@ export function asksOf(ship: ShipNet): Waiting[] {
 			return [
 				...yesOf(v).map(({ id, asks }): Waiting => {
 					const names = asks.map((t) => t.name), free = asks.every((t) => t.yes.why.is === "asked-before");
-					return { key: `yes:${id}`, repo: v.id, piece: `yes:${id}`, of: "yes", since: Math.min(...asks.map((t) => t.yes.since)), name: free ? m.sh_ask_free({ name: places(names) }) : m.sh_ask_places(), told: free ? m.sh_free_told() : m.sh_needs_yes({ what: places(names) }) };
+					return { key: `yes:${id}`, repo: v.id, piece: `yes:${id}`, of: "yes", since: Math.min(...asks.map((t) => t.yes.since)), name: free ? line(m.sh_ask_free, { name: places(names) }) : m.sh_ask_places(), told: free ? m.sh_free_told() : line(m.sh_needs_yes, { what: places(names) }) };
 				}),
 				...stop("lane", v.lane.state === "stopped" ? v.lane.stop : undefined, m.sh_nobody()),
-				...v.targets.flatMap((t) => (t.yes ? [] : stop(t.target, t.hold, m.sh_nobody_at({ name: cut(t.name, 60) })))),
+				...v.targets.flatMap((t) => (t.yes ? [] : stop(t.target, t.hold, line(m.sh_nobody_at, { name: cut(t.name, 60) })))),
 			];
 		}),
 	];
@@ -98,8 +116,8 @@ export function shipLines(net: Net, at: number, here?: string) {
 		const { text, tone } = countsOf(v), id = `ship:${v.id}`;
 		return { id, kind: "ship", name: `${word(SHIP_WORDS.list.words)}${among > 1 ? `${m.sh_dot()}${cut(v.repo, 60)}` : ""}`, state: ICONS[tone], ship: text, tone: "idle", opens: [v.id], ...(id === here ? { here: true } : {}) };
 	};
-	/** A train, integrator or releaser whose yard the snapshot still has belongs to a repository that is on trains. */
-	const railed = new Set((withoutShip(net).yards?.projects ?? []).flatMap((p) => [p.integrator?.key, ...p.trains.map((t) => t.key)]));
+	/** A train, integrator or releaser whose yard the snapshot has belongs to a repository that is on trains: the server leaves none there that is on. */
+	const railed = new Set((net.yards?.projects ?? []).flatMap((p) => [p.integrator?.key, ...p.trains.map((t) => t.key)]));
 	return {
 		/** The rows under the project of the base `ws`. */
 		rows: (ws: string): Line[] => ((label) => ((mine) => mine.map((v) => row(v, mine.length)))(shown.filter((v) => v.project !== undefined && v.project === label)))(labelOf(ws)),
@@ -117,12 +135,25 @@ export function shipLines(net: Net, at: number, here?: string) {
 	};
 }
 
-/** The snapshot without the yards of repositories that have a ship list: their trains are shown nowhere. Every other yard is as it was. */
-export function withoutShip(net: Net): Net {
-	const on = net.ship?.repos.filter(isOn) ?? [], left = net.yards?.projects.filter((p) => !on.some((v) => isRepo(v, p.project)));
-	if (!left || left.length === net.yards!.projects.length) return net;
-	const { yards, ...rest } = net;
-	return left.length ? { ...rest, yards: { ...yards!, projects: left } } : rest;
+// ---------- his presses, while it is not known what became of them ----------
+/** One of his presses, by its path and what it names (contracts/ship.ts `ShipPresses`). */
+export type Act = { [K in keyof ShipPresses]: { do: K; body: Omit<ShipPresses[K], "press"> } }[keyof ShipPresses];
+/** What a press speaks of, as it stands now. */
+export function stateOf(ship: ShipNet, repo: string, act: Act): string {
+	if (act.do === "plan" || act.do === "answer") return `${ship.plan?.id} ${ship.plan?.state}`;
+	const v = ship.repos.find((x) => x.id === repo);
+	if (act.do === "allow") return String(v?.targets.some((t) => t.yes?.id === act.body.id));
+	const on = act.body.on;
+	return String(on === "lane" ? (v?.lane.state === "stopped" ? v.lane.stop?.since : undefined) : v?.targets.find((t) => t.target === on)?.hold?.since);
+}
+/** When sb last read anew what a press is for: it is another time once anything there changed, also in a snapshot this page never saw. */
+export const readOf = (ship: ShipNet, repo: string, act: Act): string => ship.repos.filter((v) => act.do === "plan" || act.do === "answer" || v.id === repo).map((v) => v.readAt).join();
+export interface Sent { id: string; repo: string; act: Act; /** How it stood, and when it was read, at the press. */ was: string; read: string; /** When sb took it. */ done?: number }
+/** The presses whose reply never came, or whose effect is not there yet: kept over a page that is shut and opened again. */
+export const sent = new Map<string, Sent>();
+/** With every snapshot, the page open or not (shipway.ts): once anything changed since a press, the next one is another. One that sb took stays until the list tells of it. */
+export function settle(ship: ShipNet) {
+	for (const [key, s] of sent) if (s.was !== stateOf(ship, s.repo, s.act) || (s.done === undefined && s.read !== readOf(ship, s.repo, s.act))) sent.delete(key);
 }
 
 export interface ShipChip { id: string; text: string; /** It waits for him, or stopped. */ tone: ShipTone }

@@ -751,7 +751,7 @@ test("the page's sheets reach nothing else, draw no new colour, and keep a phone
 	for (const name of ["ship.css", "shiplines.css"]) for (const r of rulesOf(css(name))) for (const [property, value] of declarations(r.body)) assert.doesNotMatch(value.replace(/#0000\b|#000\b/g, ""), /#[0-9a-f]{3,8}\b|\brgba?\(/i, `${name} ${r.selector} ${property}`);
 	const phone = scopedRulesOf(css("ship.css")).filter((r) => r.conditions.some((c) => c.includes("max-width: 640px")) && !r.conditions.some((c) => c.includes("min-width"))), of = (part: string) => phone.filter((r) => r.parts.includes(part)).map((r) => r.body).join(";");
 	for (const part of [".sh-page .sh-row", ".sh-page .sh-btn", ".sh-page .sh-up", ".sh-page button.sh-head", ".sh-page .sh-more"]) assert.match(of(part), /min-height: 44px/, part);
-	assert.match(of(".sh-yes > .sh-apart"), /margin-top: 40px/, "the no stands a hand's width under the yes");
+	assert.match(of(".sh-choice"), /flex-direction: column;.*gap: 40px/, "the no stands a hand's width under the yes");
 	assert.match(css("ship.css"), /^@layer standard, theme;/);
 });
 
