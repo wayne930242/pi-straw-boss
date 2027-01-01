@@ -108,7 +108,7 @@ A **first target** below is one with neither `after` nor `ask`. A key with sever
 |---|---|
 | `events.jsonl` | one line per event, append-only, synced to disk before the caller is answered |
 | `base.json` | the derived state up to event `n`, written by rename when `events.jsonl` passes 2 MB; the old file is kept, zipped, for 180 days |
-| `runs/<id>/` | `out.log` and `exit.json` of a command, 14 days |
+| `runs/<id>/` | `command.json`, `proc.json` (the wrapper), `child.json` (the command), `out.log` and `exit.json` of a command, 14 days |
 
 Only the primary sb server of the home writes here and runs lanes (`Slot.primary`, `src/server/record.ts`); sessions of another Herdr ask that one too. Sessions, the CLI and the page ask the server. State is folded from the events at the start and kept in memory; no state is stored that the events do not give. A torn last line is cut off. An event of an unknown type or a newer version stops the lane and the targets, and the list says so.
 
@@ -118,26 +118,27 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 
 | `ev` | Fields | Written when |
 |---|---|---|
-| `ready` | `entry, place, branch, head, base, title, tickets[], owner {session, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
+| `ready` | `entry, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
-| `gone` | `entry, why: withdrawn \| replaced, with?` | the owner withdrew it, or a newer head took its place |
-| `join` | `join, base, entries[], settings` | the lane starts; the settings are frozen in it |
-| `round` | `join, round, head, tree, entries[], resolved[]` | the joined head is fixed |
+| `gone` | `entry` | the owner withdrew it. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
+| `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
+| `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
-| `run` | `run, kind, of, head?, pid?, started?, pane?, session?` | something starts. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
+| `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
 | `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?` | it ended |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
-| `back` | `entry, kind: guard \| conflict \| red \| read \| base \| settings, why, run?` | an entry gets off |
-| `merged` | `version, join, commit, tree, entries[], alone?, unchecked?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join) |
+| `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
+| `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join) |
 | `running` | `target, commit, version?, foreign?` | a read-back that differs from the last one. `version`: what sb's own deploy put there |
 | `failed` | `target, version, why, run, undone?` | a deploy or its read-back failed |
 | `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
-| `hold`, `go` | `on: lane \| <target>, why, until?` | sb, the deployer or the boss |
+| `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on |
+| `told` | `of, session, name, as` | somebody took the message about the event `of`; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
 | `answer` | `plan, yes` | the boss pressed |
 | `allow` | `targets[] {target, deploy}` | his yes to a target |
-| `asked` | `base, gate, targets` | the first call in a repository: it told what will happen, and registered nothing |
-| `on`, `off` | `why, base` | the switch; also the second call, within a day of `asked` |
+| `asked` | `root, name, base, gate, targets` | the first call in a repository: it told what will happen, and registered nothing |
+| `on`, `off` | `why`, and for `on` `root, name, base, gate, targets` | the switch; also the second call, within a day of `asked` |
 
 A plan covers all repositories of its home. Its events are in `<state>/ship/_plans/events.jsonl`, in the same form.
 
@@ -169,9 +170,11 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 |---|---|
 | `run` with `exit.json` | writes `end` and goes on |
 | `run`, process alive (pid and start time, or its owner marker) | keeps watching it |
+| `run`, no `command.json` | it never started, so it starts now |
+| `run`, its wrapper gone and its command alive | ends the command first, so no second one runs beside it |
 | `run`, neither | `end: lost`; a guard, gate or read-back runs again, twice at most, then the lane stops or the target is held; for a `merge` the base is read first, for a deploy the target |
 | green round, no `merged`, no `merge` alive | reads the base: it holds the head, so writes `merged`, `unchecked` if the tree does not fit; else pushes, or runs `merge` |
-| `join`, no `round` | throws the worktree away and joins again |
+| `join`, no `round` | joins again; the half-made join was objects in git and nothing else |
 | `answer: yes`, steps open | reads each target back and goes on with the first step not done |
 
 ### Invariants
@@ -283,8 +286,8 @@ Refusals. Each names one thing to do:
 | several checkouts fit | `Two branches fit: fix/a, fix/b. Call ship with branch.` |
 | circle in `needs` | `#12 needs web, and web #4 needs this. Let one side accept both forms, ship it first, and drop its needs.` |
 | `alone: false` without `undo` | `The diff drops column x. Say in undo how that comes back, or leave alone as it is.` |
-| the project uses trains | `This project is on merge trains. Send the slip as before. The boss changes it with /boss ship on.` |
-| no server | `The sb server does not answer. Nothing was registered. Call ship again in a minute.` |
+| the project uses trains | `This project is on merge trains. Send the slip as before.` From slice 8 on, when that works: `The boss changes it with /boss ship on.` |
+| no server | `The sb server does not answer. Call ship again in a minute: the same head is registered once.` A late answer proves nothing, so sb does not say that nothing was registered |
 | withdraw after the merge | `#12 is merged as v41. Revert it on a branch and call ship there.` |
 
 A warning is part of the answer, not a refusal: an overlap with another entry's files, untracked files, a conflict with the base.
@@ -307,7 +310,7 @@ A need in the same repository is met when that entry is merged. One in another r
 
 ### One join
 
-1. **Join.** Fetch the base. Reset the repository's ship worktree, keeping ignored files so that installs and builds stay warm. Merge each entry with `--no-ff` in its order. One that conflicts is left out for the moment.
+1. **Join.** Fetch the base. Join each entry with a merge commit of its own, in its order, in git's object store (`git merge-tree --write-tree`, `git commit-tree`). One that conflicts is left out for the moment. The repository's ship worktree then checks out the finished commit, keeping ignored files so that installs and builds stay warm. So no crash leaves a half-merged folder.
 2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
 3. **Fix the round.** From here the head does not change. sb pushes it to `ship/<version>`, for CI and `merge`, and as a copy.
 4. **Gate and read** start together, both on that head. The gate is the whole `gate` list, in a heavy slot at tier `urgent`. A read that finds a P0 or P1 stops the gate.
@@ -315,7 +318,7 @@ A need in the same repository is met when that entry is merged. One in another r
 6. **End.** Delete `ship/<version>` and tell who has to be told. The next join starts at once; it does not wait for a deploy.
 
 - **A release commit is no move.** Release files are a constant list: `CHANGELOG*`, and in the known package files and their lock files the lines with the package's own version. When the base moved by nothing else, sb merges that tip into the joined head, checks that the result differs from the tested tree in release files only, and pushes it. The round keeps its gate and its read. A conflict there makes a new round. With `merge` the tested head stays as it is: the bot joins the two, and the tree afterwards may differ in release files.
-- **The base moved** in any other way, also in the second of the push: a new round on the new tip. After three in a row the lane stops and says who pushes there.
+- **The base moved** in any other way, also in the second of the push: a new round on the new tip. If that tip holds the entry already, because somebody merged it by hand, it is `merged` and `unchecked`. After three in a row the lane stops and says who pushes there.
 - **`merge`** runs in place of the push, within the gate's limit, and must keep the commit: no squash, no rebase. sb looks at the base right before it. Whatever its exit, sb reads the base after it. If the base holds the commit, that is `merged`. If not, 75 asks again and anything else, the time limit too, stops the lane and tells the lead or the tower. One that runs is watched and never started twice. A gate that is the pipeline of a merge request opens that request itself, since the branch is there before the gate.
 - **A refused push** without `merge` stops the lane and tells the lead or the tower: `main refuses the push. Set merge in ship.json, then go.` While it is stopped for this, the guard lets through the merge of a branch whose diff to the base is `ship.json` alone.
 - **Another tree:** if the base's tree after `merge` differs from the one that passed in more than release files, the version is `unchecked` and no target takes it. The next join is the base's tip itself, without entries, with gate and read; green, it is a version of its own that contains the other. A red gate there is a red base. A P0 or P1 is a `blame`, as the entry is on the base already, and the version with its repair is the next that counts.
@@ -347,7 +350,7 @@ A second run that is green counts once per join, and the version says 重跑後�
 
 ### Urgent
 
-- An urgent entry stops a join whose gate is not green yet (`left`). Those entries go back to waiting, in their places. A join that is green merges first.
+- An urgent entry stops a join whose gate is not green yet (`left`), unless the boss has the lane paused. Those entries go back to waiting, in their places. A join that is green merges first.
 - It joins by itself, or with other urgent ones. Gate and read are the same.
 - On a target, a running deploy ends first; the urgent version is next.
 - For customers it brings a card at once instead of on the day.
@@ -581,14 +584,14 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **1. From `ready` to merged.** About 1,500 lines.
 
-- Files: `src/ship/{events,fold,store,settings,derive,lane,run,git,ops,parts}.ts`, `src/shiptool.ts` (`ready`, `list`, `withdraw`, `go`, `verdict`), `roles/reviewer.md` (its `verdict`), `src/contracts/ship.ts` (states, words, `ShipView`), `src/server/{main,cli,worktreeprune}.ts`, `/boss ship`, `on`, `off`, `hold` and `go` for the lane in `src/commands.ts`.
+- Files: `src/ship/{events,fold,store,settings,derive,lane,run,git,ops,parts,tell,view,words}.ts`, `src/server/shiphost.ts`, `src/shipprint.ts`, `src/shiptool.ts` (`ready`, `list`, `withdraw`, `go`, `verdict`), `roles/reviewer.md` (its `verdict`), `src/contracts/ship.ts` (states, words, `ShipView`), `src/server/{main,cli}.ts`, `/boss ship`, `on`, `off`, `hold` and `go` for the lane in `src/boss.ts`. The pruning of worktrees passes over a detached one already, as all of sb's own here are.
 - **The switch** is here: `on`, `off`, and the first call that only tells. `on` refuses a project with `integration` until slice 8 is in, and so does `ship`.
 - **One reviewed entry at a time**, the one case without a read, so no tab is needed yet. In every tier `ready` refuses a head without a good review of that very head: `The first version joins reviewed heads only. It needs a review of 3f2a91c by another session.` A repair after a review counts from slice 3 on. An entry whose head lacks the base, or falls behind by more than release files, comes back with `Merge main into it and have that reviewed.`
 - **A red gate** does what the table says for one entry: the base first, then one more run.
 - **`needs`** is refused until slice 3. **After another tree** the lane stops and tells; a reviewer child's good `verdict` on the base's tip, then `go`, starts the join of the tip.
 - **`targets`** are not looked at until slice 4: an entry ends when it is merged, and the list says 還不會部署到目標.
 - **`back`** and a stopped lane send a message, to the owner's live session, or else to the lead or the tower. The todo is left alone: hand-over, reopen and settle come together in slice 5.
-- **The hooks** are fixed here, in `src/ship/parts.ts`. A part has any of `event(e, state)`, `tick(state, now)`, `mayBoard(entry, aboard, state)` and `mayStart(state)`. The last two answer with a reason or nothing, and the lane goes by them alone: it asks `mayStart`, then `mayBoard` for each waiting entry, urgent ones first, then by place. Here the one condition is that `aboard` is empty; slice 3 puts the bus, `alone`, `needs` and a repaired head there, slice 4 the wait after an `alone` version, slice 8 the last train. The lane also calls `parts.read(round)` and `parts.repair(round, why)`. The named parts are `tabs`, `red`, `targets`, `tell`, `plan` and `link`. A slice adds its file and one line there, and changes nothing else in the lane or in `main.ts`.
+- **The hooks** are fixed here, in `src/ship/parts.ts`. A part has any of `event(e, state)`, `tick(state, now)`, `mayBoard(entry, aboard, state)` and `mayStart(state)`. The last two answer with a reason or nothing, and the lane goes by them alone: it asks `mayStart`, then `mayBoard` for each waiting entry, urgent ones first, then by place. Here the one condition is that `aboard` is empty (the part `bus`); slice 3 puts the bus, `alone`, `needs` and a repaired head there, slice 4 the wait after an `alone` version, slice 8 the last train. The lane also calls `read(join, round, state)` and `repair(trouble, state)`: the first part that has one answers for all. Here `read` is the part `reviewed`, the one case without a reader, and nobody repairs. The named parts are `bus`, `reviewed`, `tabs`, `red`, `targets`, `tell`, `plan` and `link`. A slice adds its file and one line there, and changes nothing else in the lane or in `main.ts`.
 - Tests first: `tests/ship-fold.test.ts` (each state; a cut at each line; a newer event stops); `tests/ship-ready.test.ts` (no arguments from a main whose todo is bound to a worker's branch; each refusal of this slice; the first call and the second; twice; after `back`; a newer head keeps place and todo; a commit during the review, a verdict with a P1, and an older good one are no review); `tests/ship-lane.test.ts` (real git with a bare remote: merged and read back; base moved, also in the second of the push; a red gate; a refused push stops the lane and names `merge`, and `go` takes the new settings; `merge` that refuses, answers 75, runs out of time, or lives through a restart; another tree; a release commit keeps gate and read, with and without `merge`, one with another line does not; the umbrella's worktree is fresh; time in a line is not counted; server killed after each event, the push included; lost twice; no remote; a second Herdr's server runs nothing); `tests/ship-random.test.ts` (the invariants).
 - Real run: one change of a small repository, from `ship` to merged, with a server restart during the gate.
 

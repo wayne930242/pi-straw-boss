@@ -36,6 +36,7 @@ import { runPrompt } from "../towerprompt/prompt.ts";
 import { serverSource } from "../towerprompt/serversource.ts";
 import { runPool } from "../pool/cli.ts";
 import { runJobExec } from "../jobs/exec.ts";
+import { runShipExec } from "../ship/run.ts";
 import { runCapacity } from "./capcli.ts";
 import { USAGE } from "./cliusage.ts";
 import { runParkAll } from "./clipark.ts";
@@ -184,6 +185,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 	if (argv[0] === "skylink") return runSkylink(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err });
 	if (argv[0] === "turn") return runTurn(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, out, err }); // resource lines (turncli.ts): a command waits for its turn, and the table
 	if (argv[0] === "job") return runJobExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a box's link job, started detached by its runner (jobs/exec.ts)
+	if (argv[0] === "ship") return runShipExec(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, env, err }); // a command of a ship lane, started detached by the server (ship/run.ts)
 	const askAs = (by: string) => (request: { cmd: string } & Record<string, unknown>) => askProcs(makeCtx({ env, slot: slotOf(deps.stateDir ?? stateDirOf(env), env), version: deps.version ?? VERSION, cli: deps.cli ?? selfPath(), by, ...deps.ctx }), request);
 	if (argv[0] === 'past') return runPast(argv.slice(1), { env, cwd: deps.cwd ?? process.cwd(), state: deps.stateDir ?? stateDirOf(env), out, err, ask: askAs('cli past') });
 	if (argv[0] === "reload") return runReload(argv.slice(1), { env, lang: localeOf(env, deps.stateDir ?? stateDirOf(env)), out, err, ask: askAs("cli reload") }); // the reload pass (reloadcli.ts), its own words and flags

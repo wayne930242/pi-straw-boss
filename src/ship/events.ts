@@ -1,0 +1,61 @@
+import type { Why } from "../contracts/ship.ts";
+
+// The events of a ship registry (docs/specs/2027-01-01-ship-registry.md, "Events"): what is written, one line each. The state is folded from them (fold.ts) and nothing else is kept. A line this version cannot read stops
+// the lane, so a later slice adds its events here and an older sb that meets one stands still instead of guessing.
+
+/** A target of ship.json, its key's names split and `$SHIP_TARGET` replaced (settings.ts). */
+export interface Target { name: string; deploy?: string; read?: string; after?: string; ask?: string }
+/** What ship.json at the base's tip says, with what sb found where it says nothing. A join keeps the ones it began with. */
+export interface Settings { gate: string[]; merge?: string; targets: Record<string, Target> }
+
+export type Tier = "strict" | "normal" | "light";
+export interface Owner { session: string; workspace?: string; todo?: { id: number; uid?: string }; device?: string }
+/** What only the agent can say of its entry. */
+export interface Said { undo?: string; alone?: boolean; needs?: string[]; note?: string; urgent?: string }
+export type RunKind = "guard" | "gate" | "merge" | "read" | "joiner" | "deploy" | "readback" | "undo" | "deployer";
+export type Result = "ok" | "red" | "notnow" | "stopped" | "lost";
+export type Level = "P0" | "P1" | "P2" | "P3";
+export interface Finding { entry?: string; level: Level; text: string }
+
+export interface Bodies {
+	/** The first call: it told what will happen, and registered nothing. `root`: the main checkout sb works from. */
+	asked: { root: string; name: string; base: string; gate: string[]; targets: string[] };
+	on: { why: string; root: string; name: string; base: string; gate: string[]; targets: string[] };
+	off: { why: string };
+	/** A newer head of a branch whose entry waits takes its place: the fold does that, so no crash leaves two. */
+	ready: { entry: string; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string } } & Said;
+	set: { entry: string } & Said;
+	gone: { entry: string };
+	join: { join: string; version: string; base: string; entries: string[]; settings: Settings };
+	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
+	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };
+	left: { join: string; why: string };
+	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. */
+	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
+	end: { run: string; result: Result; exit?: number; line?: string };
+	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
+	back: { entry: string; why: Why; run?: string };
+	/** `unchecked`: the base's tree is not the one that passed. */
+	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
+	hold: { on: string; why: Why; until?: number; run?: string };
+	go: { on: string };
+	/** Somebody was told of the event `of`: until then sb sends it again. */
+	told: { of: number; session: string; name: string; as: "owner" | "lead" | "tower" };
+}
+export type Kind = keyof Bodies;
+export type Body = { [K in Kind]: { ev: K } & Bodies[K] }[Kind];
+/** `by`: `session:<id>`, `boss` or `sb`. */
+export type ShipEvent = { v: 1; n: number; at: number; by: string } & Body;
+
+const KINDS = new Set<string>(["asked", "on", "off", "ready", "set", "gone", "join", "round", "left", "run", "end", "verdict", "back", "merged", "hold", "go", "told"] satisfies Kind[]);
+/** What stands in a line this version does not know: it stops the lane and the targets. */
+export interface Unknown { unknown: string; n?: number; at?: number }
+/** One line of `events.jsonl`. */
+export function parse(line: string): ShipEvent | Unknown {
+	let e: Partial<ShipEvent> & Record<string, unknown>;
+	try { e = JSON.parse(line) as typeof e; } catch { return { unknown: "a line that does not read" }; }
+	if (typeof e !== "object" || e === null || !Number.isSafeInteger(e.n) || typeof e.at !== "number") return { unknown: "a line that is no event" };
+	const { n, at } = e as { n: number; at: number };
+	if (e.v !== 1) return { unknown: `an event of version ${String(e.v).slice(0, 20)}`, n, at };
+	return KINDS.has(String(e.ev)) ? (e as unknown as ShipEvent) : { unknown: `an event ${String(e.ev).slice(0, 40)}`, n, at };
+}

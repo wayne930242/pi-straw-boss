@@ -1,0 +1,174 @@
+import type { Why } from "../contracts/ship.ts";
+import type { Bodies, Finding, Result, Settings, ShipEvent, Unknown } from "./events.ts";
+
+// The state of a ship registry, folded from its events (docs/specs/2027-01-01-ship-registry.md, "States"). Pure: no clock, no disk, no git. Plain objects all through, so `base.json` is the state as it is.
+
+/** What an event of one kind says. */
+type Of<K extends keyof Bodies> = Bodies[K];
+export interface Entry extends Omit<Bodies["ready"], "entry"> {
+	id: string;
+	/** The number shown, by which the entries wait; `first` is the one its owner was told, where it took another's place since. */
+	place: number; first: number;
+	at: number;
+	/** `ready` also while it is being joined: the open join says so (`joining`). */
+	state: "ready" | "back" | "gone" | "merged"; since: number;
+	/** `gone` for a newer head of its branch: it is not shown. */
+	replaced?: string;
+	why?: Why; run?: string; version?: string;
+	/** On `back` out of a join: how many others were in it, and the version they are merged as. */
+	left?: { join: string; others: number; version?: string };
+	/** The base's tip on which it left with a red base: it does not try again on that one. */
+	redOn?: string;
+}
+export interface Round extends Omit<Bodies["round"], "join"> { at: number }
+export interface Join extends Omit<Bodies["join"], "join"> { id: string; at: number; rounds: Round[] }
+export interface Run extends Of<"run"> { n: number; at: number; end?: Omit<Bodies["end"], "run"> & { n: number; at: number } }
+export interface Hold extends Of<"hold"> { n: number; since: number; by: string }
+export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
+export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
+/** An event somebody has to hear of. */
+export interface Owed { n: number; at: number; is: "back" | "off" | "hold"; entry?: string; on?: string }
+export interface State {
+	n: number;
+	/** Missing before the first call. */
+	on?: "on" | "off" | "asked"; onAt?: number; root?: string; name?: string; base?: string; found?: { gate: string[]; targets: string[] };
+	/** The last settings a join began with: they stay in force while the base has a wrong file. */
+	settings?: Settings;
+	/** The last `go` on the lane: what broke off before it is not counted. */
+	went?: number;
+	entries: Record<string, Entry>; places: number;
+	join?: Join; /** The join before: its branch may still have to go. */ last?: { join: string; version: string };
+	runs: Record<string, Run>;
+	verdicts: Verdict[]; holds: Record<string, Hold>;
+	versions: Version[]; /** How many there were, those included that are no longer kept. */ merged: number;
+	owed: Owed[]; told: Record<string, { session: string; name: string; as: Bodies["told"]["as"]; at: number }>;
+	/** An event this version does not know: nothing moves. */
+	unknown?: { what: string; at: number };
+}
+export const EMPTY: State = { n: 0, entries: {}, places: 0, runs: {}, verdicts: [], holds: {}, versions: [], merged: 0, owed: [], told: {} };
+/** How many verdicts are kept: one counts for its own head only. */
+const VERDICTS = 200;
+
+export const waiting = (s: State): Entry[] => Object.values(s.entries).filter((e) => e.state === "ready" && !joining(s, e.id)).sort((a, b) => a.place - b.place);
+export const joining = (s: State, id: string): boolean => Boolean(s.join?.entries.includes(id)) && s.entries[id]?.state === "ready";
+/** The entries of the open join that are still on it. */
+export const aboard = (s: State): Entry[] => (s.join?.entries ?? []).flatMap((id) => (joining(s, id) ? [s.entries[id]!] : []));
+export const openRuns = (s: State): Run[] => Object.values(s.runs).filter((r) => !r.end);
+/** The newest verdict on a commit decides. */
+export const goodVerdict = (s: State, head: string): Verdict | undefined => ((v) => (v?.ok && !v.findings.some(serious) ? v : undefined))(s.verdicts.findLast((v) => v.head === head));
+export const serious = (f: Finding): boolean => f.level === "P0" || f.level === "P1";
+/** The runs of one step on one head, oldest first. */
+export const stepRuns = (s: State, of: string, head: string, step: string, on?: "base"): Run[] => Object.values(s.runs).filter((r) => r.of === of && r.head === head && r.step === step && r.on === on && r.kind !== "merge");
+export const mergeRuns = (s: State, of: string, head: string): Run[] => Object.values(s.runs).filter((r) => r.kind === "merge" && r.of === of && r.head === head);
+/** How the last run of one ended; `open` while it runs, nothing before its first. */
+export const lastOf = (runs: readonly Run[]): Result | "open" | undefined => { const r = runs.at(-1); return r && (r.end?.result ?? "open"); };
+/** Every gate step passed on the round's head. Its read is the lane's to ask. */
+export const gateGreen = (s: State, j: Join, r: Round): boolean => j.settings.gate.every((step) => lastOf(stepRuns(s, j.id, r.head, step)) === "ok");
+/** The step that was run a second time in this join after a red one: there is one such run in a join. */
+export const secondRun = (s: State, j: Join): Run | undefined => Object.values(s.runs).find((r) => r.of === j.id && !r.on && r.kind === "gate" && stepRuns(s, j.id, r.head, r.step).some((x) => x.n < r.n && x.end?.result === "red"));
+
+/** One event more. The state given is not changed. */
+export function fold(state: State, e: ShipEvent | Unknown): State {
+	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), unknown: state.unknown ?? { what: e.unknown, at: e.at ?? 0 } };
+	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
+	const s: State = { ...state, n: e.n };
+	const put = (id: string, over: Partial<Entry>) => { const was = s.entries[id]; if (was) s.entries = { ...s.entries, [id]: { ...was, ...over } }; };
+	const owe = (o: Omit<Owed, "n" | "at">) => { s.owed = [...s.owed, { n: e.n, at: e.at, ...o }]; };
+	/** An entry gets off and waits again, unless a newer head of its branch waits already: that one takes its place. */
+	const wait = (id: string, over: Partial<Entry> = {}) => {
+		const mine = s.entries[id];
+		if (!mine || mine.state !== "ready") return;
+		const newer = waiting(s).find((x) => x.branch === mine.branch && x.id !== id);
+		if (newer) (put(newer.id, { place: mine.place }), put(id, { state: "gone", since: e.at, replaced: newer.id, ...over }));
+		else if (s.on === "off") (put(id, { state: "gone", since: e.at, ...over }), owe({ is: "off", entry: id }));
+		else put(id, over);
+	};
+	switch (e.ev) {
+		case "asked": case "on":
+			return { ...s, on: e.ev, onAt: e.at, root: e.root, name: e.name, base: e.base, found: { gate: e.gate, targets: e.targets } };
+		case "off":
+			s.on = "off"; s.onAt = e.at;
+			for (const w of waiting(s)) wait(w.id);
+			return s;
+		case "ready": {
+			const { v: _v, n: _n, ev: _ev, by: _by, entry: id, ...facts } = e, old = waiting(s).find((x) => x.branch === e.branch), place = old?.place ?? s.places + 1;
+			if (old) put(old.id, { state: "gone", since: e.at, replaced: id });
+			s.entries = { ...s.entries, [id]: { ...facts, id, place, first: place, state: "ready", since: e.at } };
+			s.places = Math.max(s.places, place);
+			return s;
+		}
+		case "set": { const { v: _v, n: _n, at: _at, ev: _ev, by: _by, entry, ...said } = e; put(entry, said); return s; }
+		case "gone": if (s.entries[e.entry]?.state === "ready") put(e.entry, { state: "gone", since: e.at }); return s;
+		case "join": {
+			const { v: _v, n: _n, ev: _ev, by: _by, join, ...facts } = e;
+			for (const id of e.entries) put(id, { since: e.at });
+			return { ...s, join: { ...facts, id: join, rounds: [] }, settings: e.settings };
+		}
+		case "round": {
+			if (s.join?.id !== e.join) return s;
+			const { v: _v, n: _n, ev: _ev, by: _by, join: _join, ...round } = e;
+			return { ...s, join: { ...s.join, rounds: [...s.join.rounds, round] } };
+		}
+		case "left": {
+			const j = s.join;
+			if (j?.id !== e.join) return s;
+			const off = aboard(s).map((x) => x.id), tip = j.rounds.at(-1)?.base ?? j.base;
+			delete s.join;
+			s.last = { join: j.id, version: j.version };
+			for (const id of off) wait(id, { since: e.at, ...(e.why === "base-red" ? { redOn: tip } : {}) });
+			return s;
+		}
+		case "run": { const { v: _v, ev: _ev, by: _by, ...run } = e; return { ...s, runs: { ...s.runs, [e.run]: run } }; }
+		case "end": {
+			const was = s.runs[e.run];
+			if (!was || was.end) return s;
+			const { v: _v, ev: _ev, by: _by, run: _run, ...end } = e;
+			return { ...s, runs: { ...s.runs, [e.run]: { ...was, end } } };
+		}
+		case "verdict": { const { v: _v, ev: _ev, ...verdict } = e; return { ...s, verdicts: [...s.verdicts, verdict].slice(-VERDICTS) }; }
+		case "back": {
+			const mine = s.entries[e.entry], j = s.join?.entries.includes(e.entry) ? s.join : undefined;
+			if (mine?.state !== "ready") return s;
+			const newer = waiting(s).find((x) => x.branch === mine.branch && x.id !== mine.id);
+			if (newer) put(newer.id, { place: mine.place });
+			put(e.entry, { state: "back", since: e.at, why: e.why, ...(e.run ? { run: e.run } : {}), ...(newer ? { replaced: newer.id } : {}), ...(j ? { left: { join: j.id, others: j.entries.length - 1 } } : {}) });
+			owe({ is: "back", entry: e.entry });
+			return s;
+		}
+		case "merged": {
+			const { v: _v, n: _n, ev: _ev, by: _by, ...version } = e;
+			const places = e.entries.flatMap((id) => (s.entries[id] ? [{ id, place: s.entries[id].place, title: s.entries[id].title }] : []));
+			for (const id of e.entries) put(id, { state: "merged", since: e.at, version: e.version });
+			for (const x of Object.values(s.entries)) if (x.left?.join === e.join) put(x.id, { left: { ...x.left, version: e.version } });
+			s.versions = [...s.versions, { ...version, places }];
+			s.merged++;
+			if (s.join?.id === e.join) (delete s.join, (s.last = { join: e.join, version: e.version }));
+			if (s.holds.lane?.why.is === "base-red") s.holds = without(s.holds, "lane"); // an urgent one repaired the base
+			return s;
+		}
+		case "hold": {
+			const { v: _v, at: _at, ev: _ev, ...hold } = e;
+			s.holds = { ...s.holds, [e.on]: { ...hold, since: e.at } };
+			if (e.by !== "boss") owe({ is: "hold", on: e.on });
+			return s;
+		}
+		case "go": {
+			s.holds = without(s.holds, e.on);
+			if (e.on === "lane") s.went = e.n;
+			s.owed = s.owed.filter((o) => o.on !== e.on); // nobody need hear of a stop that is over
+			return s;
+		}
+		case "told": return { ...s, owed: s.owed.filter((o) => o.n !== e.of), told: { ...s.told, [e.of]: { session: e.session, name: e.name, as: e.as, at: e.at } } };
+	}
+}
+const without = <T>(all: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key));
+export const foldAll = (events: Iterable<ShipEvent | Unknown>, from: State = EMPTY): State => { let s = from; for (const e of events) s = fold(s, e); return s; };
+
+const DAY = 24 * 3600_000, ENDED_DAYS = 30, RUN_DAYS = 14, VERSIONS = 200;
+/** What `base.json` keeps: entries that ended a month ago, the runs whose logs are gone, and all but the newest versions go. */
+export function trim(s: State, now: number): State {
+	const entries = Object.fromEntries(Object.entries(s.entries).filter(([, e]) => e.state === "ready" || now - e.since < ENDED_DAYS * DAY));
+	const runs = Object.fromEntries(Object.entries(s.runs).filter(([, r]) => !r.end || r.of === s.join?.id || (r.kind === "guard" && entries[r.of]?.state === "ready") || now - r.at < RUN_DAYS * DAY));
+	const told = Object.fromEntries(Object.entries(s.told).filter(([, t]) => now - t.at < ENDED_DAYS * DAY));
+	return { ...s, entries, runs, told, versions: s.versions.slice(-VERSIONS) };
+}

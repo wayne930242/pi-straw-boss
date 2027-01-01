@@ -1,0 +1,164 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ShipEvent } from "../src/ship/events.ts";
+import type { State } from "../src/ship/fold.ts";
+import { foldAll } from "../src/ship/fold.ts";
+import { createShip, type Ship, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
+import { createRunner, type Runner } from "../src/ship/run.ts";
+import { runDir } from "../src/ship/store.ts";
+
+// A small repository "web" with a bare remote, and the ship registry over it: real git, a clock of its own, and a runner that runs each command at once, holds it, or says how it ended.
+
+const CLI = fileURLToPath(new URL("../src/server/cli.ts", import.meta.url));
+export const HOUR = 3600_000, MIN = 60_000;
+const GIT = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" };
+export const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, env: GIT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+export function write(dir: string, files: Record<string, string | undefined>): void {
+	for (const [name, text] of Object.entries(files)) if (text === undefined) rmSync(join(dir, name)); else { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+}
+export function commit(dir: string, files: Record<string, string | undefined>, message = "change"): string {
+	write(dir, files);
+	git(dir, "add", "-A");
+	git(dir, "commit", "-q", "--allow-empty", "-m", message);
+	return git(dir, "rev-parse", "HEAD");
+}
+/** How a command of the fake runner ends: run for real, not at all yet, or as told. */
+export type Play = "real" | "held" | "lost" | { code: number; out?: string; late?: true };
+export interface WorldOptions { /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play }
+
+export class ShipWorld {
+	readonly dir = realpathSync(mkdtempSync(join(tmpdir(), "ship-")));
+	readonly root = join(this.dir, "web");
+	readonly origin = join(this.dir, "origin.git");
+	readonly stateDir = join(this.dir, "agent", "straw-boss");
+	readonly sessions = join(this.dir, "sessions");
+	readonly worktrees = join(this.dir, "worktrees");
+	readonly remote: boolean;
+	readonly real: boolean;
+	now = Date.UTC(2027, 0, 4, 9);
+	/** Every message sent, by who took it. */
+	readonly told: { to: string; text: string }[] = [];
+	/** The live sessions, and who leads. */
+	live = ["main-1", "main-2", "lead-1"];
+	lead: string | undefined = "lead-1";
+	play: (command: string, cwd: string) => Play;
+	/** The commands that ran, in their order, with what they were given. */
+	readonly ran: { command: string; cwd: string; head: string; env: NodeJS.ProcessEnv; run: string }[] = [];
+	/** Dies after this event of a kind (or the n-th event), as a killed server does: it is on the disk, and nothing after it happens. */
+	killAt: ((e: ShipEvent) => boolean) | undefined;
+	readonly log: string[] = [];
+	ship: Ship;
+	#held = new Map<string, { command: string; cwd: string; env: NodeJS.ProcessEnv }>();
+
+	constructor(o: WorldOptions = {}) {
+		this.remote = o.remote ?? true;
+		this.real = o.real ?? false;
+		this.play = o.play ?? (() => "real");
+		mkdirSync(this.root);
+		git(this.root, "init", "-q", "-b", "main");
+		for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"], ["commit.gpgsign", "false"]]) git(this.root, "config", k!, v!);
+		commit(this.root, { "a.txt": "one\n", "b.txt": "one\n", "package.json": '{ "name": "web", "version": "1.0.0" }\n', "CHANGELOG.md": "# Changes\n", ...(o.ship === undefined ? {} : { ".straw-boss/ship.json": typeof o.ship === "string" ? o.ship : JSON.stringify(o.ship) }), ...o.files }, "first");
+		if (this.remote) {
+			git(this.dir, "clone", "-q", "--bare", this.root, this.origin);
+			git(this.root, "remote", "add", "origin", this.origin);
+			git(this.root, "fetch", "-q");
+			git(this.root, "remote", "set-head", "origin", "main");
+		}
+		this.ship = this.#open();
+	}
+	#open(): Ship {
+		const world = this;
+		return createShip({
+			stateDir: this.stateDir, sessionsDir: this.sessions, worktrees: this.worktrees, cli: this.real ? CLI : "/sb/cli.mjs", env: { PATH: process.env.PATH, HOME: this.dir, PI_CODING_AGENT_DIR: join(this.dir, "agent") }, now: () => (this.real ? Date.now() : this.now), log: (event, facts) => void this.log.push(`${event} ${JSON.stringify(facts)}`),
+			nameOf: (session) => (this.live.includes(session) ? { name: session, live: true } : undefined),
+			tell: {
+				lang: () => "en", heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
+				send: async (to, text) => { this.told.push({ to, text }); return "delivered"; }, tower: () => undefined,
+			},
+			wrote: (e) => { if (!world.killAt?.(e)) return; world.killAt = undefined; world.ship?.close(); throw new Error("killed"); },
+			...(this.real ? {} : { runner: (at) => this.#runner(at) }),
+		});
+	}
+	/** The commands' files are the real runner's; only the processes are played. */
+	#runner(at: { dir: string; id: string; ended(): void }): Runner {
+		const real = createRunner({ ...at, cli: "/sb/cli.mjs" }), end = (run: string, { code, out = "", late }: Exclude<Play, string>) => { appendFileSync(join(runDir(at.dir, run), "out.log"), out); writeFileSync(join(runDir(at.dir, run), "exit.json"), JSON.stringify({ code, ...(late ? { late } : {}), at: this.now })); };
+		return {
+			exit: real.exit,
+			start: (run, c, env) => {
+				mkdirSync(runDir(at.dir, run), { recursive: true });
+				writeFileSync(join(runDir(at.dir, run), "command.json"), JSON.stringify(c));
+				this.ran.push({ command: c.command, cwd: c.cwd, head: git(c.cwd, "rev-parse", "HEAD"), env, run });
+				const play = this.play(c.command, c.cwd);
+				if (play === "held") this.#held.set(run, { command: c.command, cwd: c.cwd, env });
+				else if (play === "real") this.#real(run, at.dir, { command: c.command, cwd: c.cwd, env });
+				else if (play !== "lost") end(run, play);
+			},
+			look: async (run) => (this.#held.has(run) ? "live" : "gone"),
+			stop: async (run) => { if (this.#held.delete(run)) writeFileSync(join(runDir(at.dir, run), "exit.json"), JSON.stringify({ code: 143, stopped: true, at: this.now })); },
+		};
+	}
+	#real(run: string, dir: string, c: { command: string; cwd: string; env: NodeJS.ProcessEnv }): void {
+		const done = spawnSync("sh", ["-c", c.command], { cwd: c.cwd, env: { ...GIT, ...c.env }, encoding: "utf8" });
+		appendFileSync(join(runDir(dir, run), "out.log"), `${done.stdout}${done.stderr}`);
+		writeFileSync(join(runDir(dir, run), "exit.json"), JSON.stringify({ code: done.status, at: this.now }));
+	}
+	/** Lets the held command of this name go on, for real or as told. */
+	release(command: string, play: Exclude<Play, "held"> = "real"): void {
+		const [run, c] = [...this.#held].find(([, x]) => x.command === command) ?? [];
+		if (!run || !c) throw new Error(`nothing held runs ${command}`);
+		this.#held.delete(run);
+		if (play === "real") this.#real(run, this.home, c);
+		else if (play !== "lost") { appendFileSync(join(runDir(this.home, run), "out.log"), play.out ?? ""); writeFileSync(join(runDir(this.home, run), "exit.json"), JSON.stringify({ code: play.code, at: this.now })); }
+	}
+	get running(): string[] { return [...this.#held.values()].map((x) => x.command); }
+
+	/** The registry's folder, once there is one. */
+	get home(): string { const at = join(this.stateDir, "ship"), name = execFileSync("ls", [at], { encoding: "utf8" }).split("\n")[0]!; return join(at, name); }
+	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
+	get state(): State { return foldAll(this.events); }
+	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }
+	tip(): string { return this.remote ? git(this.origin, "rev-parse", "main") : git(this.root, "rev-parse", "main"); }
+
+	/** A finished branch in a worktree of its own, from `from` (the base as it is). */
+	branch(name: string, files: Record<string, string | undefined>, o: { from?: string; message?: string } = {}): { dir: string; head: string } {
+		const dir = join(this.dir, "work", name.replace(/\W/g, "-"));
+		if (this.remote) git(this.root, "fetch", "-q");
+		if (!existsSync(dir)) git(this.root, "worktree", "add", "-q", "-b", name, dir, o.from ?? (this.remote ? "origin/main" : "main"));
+		return { dir, head: commit(dir, files, o.message ?? `change ${name}`) };
+	}
+	/** Somebody else pushes to the base. */
+	push(files: Record<string, string | undefined>, message = "direct"): string {
+		if (!this.remote) return commit(this.root, files, message);
+		const dir = join(this.dir, "other");
+		if (existsSync(dir)) (git(dir, "fetch", "-q"), git(dir, "reset", "-q", "--hard", "origin/main"));
+		else git(this.dir, "clone", "-q", this.origin, dir);
+		commit(dir, files, message);
+		git(dir, "push", "-q", "origin", "HEAD:main");
+		return git(dir, "rev-parse", "HEAD");
+	}
+	call(request: Record<string, unknown>): Promise<ShipReply> { return this.ship.request({ lang: "en", role: "main", session: "main-1", cwd: this.root, ...request }); }
+	/** The review of a commit, as a reviewer child of a main reports it. */
+	review(cwd: string, o: { head?: string; ok?: boolean; findings?: { level: string; text: string }[]; agent?: string; child?: string } = {}): Promise<ShipReply> {
+		const child = o.child ?? "rev1", art = join(this.sessions, "p", "artifacts", "main-1"), session = join(this.sessions, "p", `${child}.jsonl`), activityFile = join(art, "subagent-activity", `${child}.json`);
+		write(this.sessions, { [`p/${child}.jsonl`]: "", [`p/artifacts/main-1/subagent-activity/${child}.json`]: '{"phase":"active"}', [`p/artifacts/main-1/subagent-scripts/review-${child}.sh`]: `PI_SUBAGENT_ID='${child}' PI_SUBAGENT_SESSION='${session}' PI_SUBAGENT_AGENT='${o.agent ?? "reviewer"}' pi\n` });
+		return this.ship.request({ do: "verdict", lang: "en", role: "child", session, child, activityFile, cwd, head: o.head ?? git(cwd, "rev-parse", "HEAD"), ok: o.ok ?? true, ...(o.findings ? { findings: o.findings } : {}) });
+	}
+	todo(over: Partial<TodoFacts> & { id: number }): TodoFacts { return { subject: `todo ${over.id}`, ...over }; }
+	/** Turns ship on, as the boss does. */
+	async on(): Promise<void> { const r = await this.call({ do: "on", role: "boss" }); if (!r.ok) throw new Error(r.error); await this.settle(); }
+	/** A branch, reviewed and shipped. */
+	async entry(name: string, files: Record<string, string | undefined>, over: Record<string, unknown> = {}): Promise<{ dir: string; head: string; reply: ShipReply }> {
+		const at = this.branch(name, files);
+		await this.review(at.dir);
+		return { ...at, reply: await this.call({ cwd: at.dir, ...over }) };
+	}
+	/** Looks until nothing more is written and no command is started: the real runner looks again as one ends. */
+	async settle(): Promise<void> { for (let n = -1, at = () => this.events.length + this.ran.length; n !== at();) { n = at(); await this.ship.look(); } }
+	async later(ms: number): Promise<void> { this.now += ms; await this.settle(); }
+	/** A new server in the place of the one that is gone. */
+	restart(): void { this.ship.close(); this.ship = this.#open(); }
+	close(): void { this.ship.close(); rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 }); }
+}
