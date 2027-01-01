@@ -388,7 +388,10 @@ test("a worktree the session made itself is its own, proven by the call and by w
 
 	const other = w.record("23473db6-0000-4000-8000-000000000006", join(at("made"), "packages"));
 	await w.kept(target("made"), /session 23473db6-0000-4000-8000-000000000006 was started in it/);
-	writeFileSync(other, "");
+	mkdirSync(join(dirname(other), "--w--"));
+	renameSync(other, join(dirname(other), "--w--", "a.jsonl")); // where pi keeps it
+	await w.kept(join(at("made"), "target"), /was started in it/);
+	writeFileSync(join(dirname(other), "--w--", "a.jsonl"), "");
 	await w.kept(join(at("made"), "target"), /cannot be read/);
 });
 

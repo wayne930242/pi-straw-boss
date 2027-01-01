@@ -89,12 +89,12 @@ async function made(file: string, root: string, home: string): Promise<boolean> 
 	}
 	return false;
 }
-/** The session that was started in `root`; throws when one does not say where it was. */
-function startedIn(root: string, sessions: string): string | undefined {
-	const known = new Map<string, boolean>();
-	for (const folder of readdirSync(sessions, { withFileTypes: true })) if (folder.isDirectory()) for (const name of readdirSync(join(sessions, folder.name))) if (name.endsWith(".jsonl")) {
-		const head = sessionHeader(join(sessions, folder.name, name));
-		if (!head?.cwd) throw new Kept(`where the session of ${join(sessions, folder.name, name)} worked cannot be read`);
+/** The session that was started in `root`; throws when one does not say where it was. pi keeps them in a folder for each working folder, or side by side in a folder a user chose. */
+function startedIn(root: string, sessions: string, beside: string): string | undefined {
+	const known = new Map<string, boolean>(), folders = new Set([beside, sessions, ...readdirSync(sessions, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(sessions, e.name))]);
+	for (const folder of folders) for (const name of readdirSync(folder)) if (name.endsWith(".jsonl")) {
+		const head = sessionHeader(join(folder, name));
+		if (!head?.cwd) throw new Kept(`where the session of ${join(folder, name)} worked cannot be read`);
 		if (!known.has(head.cwd)) known.set(head.cwd, under(physical(head.cwd), root));
 		if (known.get(head.cwd)) return head.id;
 	}
@@ -110,7 +110,7 @@ async function ownRoot(dir: string, scratch: string, env: NodeJS.ProcessEnv): Pr
 	if (own) return own;
 	if (tree.kind === "linked" && given.some((g) => { const c = checkoutOf(g); return c.kind === "linked" && c.root === tree.root; })) return tree.root;
 	if (tree.kind === "linked" && await made(env.PI_SESSION_FILE, tree.root, env.HOME || homedir())) {
-		const other = startedIn(tree.root, sessionsDir(env));
+		const other = startedIn(tree.root, sessionsDir(env), dirname(env.PI_SESSION_FILE));
 		if (other) throw new Kept(`this session made ${tree.root}, but session ${other} was started in it`);
 		return tree.root;
 	}
