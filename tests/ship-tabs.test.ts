@@ -42,7 +42,7 @@ class Tabs {
 			},
 		});
 		this.w.tabs.roles = join(this.w.dir, "roles");
-		write(this.w.dir, { "roles/reviewer.md": readFileSync(new URL("../roles/reviewer.md", import.meta.url), "utf8"), "roles/joiner.md": "---\nname: joiner\ntools: read, bash, ship\n---\n\nYou join.\n", "roles/deployer.md": "You look.\n" });
+		write(this.w.dir, { "roles/reviewer.md": readFileSync(new URL("../roles/reviewer.md", import.meta.url), "utf8"), "roles/tabs/joiner.md": "---\nname: joiner\ntools: read, bash, ship\n---\n\nYou join.\n", "roles/tabs/deployer.md": "You look.\n" });
 	}
 	#made = new Map<string, string[]>();
 	#start(args: string[]): void {
