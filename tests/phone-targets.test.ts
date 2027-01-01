@@ -325,3 +325,13 @@ test("every control ADE adds or keeps on a phone is 44 px or more", () => {
 		assert.ok(size >= 44, `${at}: ${size}`);
 	}
 });
+
+test("the pane of paused work gives its controls a 44 px box on a phone", () => {
+	const text = readFileSync(new URL("../gui/paused.css", import.meta.url), "utf8"), phone = text.slice(text.indexOf("@media (max-width: 640px)"));
+	const rules = [...phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, s, b]) => [s!.trim(), b!] as const);
+	for (const part of [".pz-go", ".pz-up", ".pz-copy", "a.pz-line", ".pz-foot > textarea", ".pz-acts button", ".pz-time", ".pz-set"]) {
+		const least = Math.max(0, ...rules.filter(([s]) => s.includes(part)).map(([, b]) => Number(/(?:^|[;\s])(?:min-height|height): (\d+)px/.exec(b)?.[1] ?? 0)));
+		assert.ok(least >= 44, `${part}: ${least}`);
+	}
+	assert.match(rules.filter(([s]) => s === ".pz-talk").map(([, b]) => b).join(), /line-height: 42px/, "with its border, 44");
+});

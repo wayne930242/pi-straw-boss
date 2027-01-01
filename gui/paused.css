@@ -79,13 +79,13 @@ html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(-
 .pz-other { display: flex; gap: 8px; padding: 4px; }
 
 @media (min-width: 641px) {
-	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { position: fixed; z-index: 1; inset: var(--ade-h) 0 0 auto; display: flex; flex-direction: column; width: 400px; border-left: 1px solid var(--line); background: var(--bg); }
+	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { position: fixed; z-index: 1; inset: var(--ade-h) 0 0 auto; display: flex; flex-direction: column; width: 400px; padding: 0; border-left: 1px solid var(--line); background: var(--bg); }
 	html[data-mode="ade"] .shell[data-tools] > .pz { z-index: 5; }
 	html[data-mode="ade"] .pz > header { display: flex; flex: none; align-items: center; gap: 8px; min-height: 52px; padding: 0 12px 0 24px; }
 	html[data-mode="ade"] .pz > header > h2 { font: 700 18px/28px var(--serif, var(--sans)); }
 	.pz .pz-up { min-height: 28px; margin-left: -8px; padding: 0 8px; color: var(--dim); }
-	.pz > header > .x { width: 28px; height: 28px; margin-left: auto; font-size: 20px; text-align: center; }
-	.pz > .pz-list, .pz > .pz-read { flex: 1 1 0; min-height: 0; padding: 0 24px 16px; overflow-y: auto; overscroll-behavior: contain; }
+	html[data-mode="ade"] .pz > header > .x { width: 28px; height: 28px; margin-left: auto; font-size: 20px; }
+	html[data-mode="ade"] .pz > :is(.pz-list, .pz-read) { flex: 1 1 0; min-height: 0; padding: 0 24px 16px; overflow-y: auto; overscroll-behavior: contain; }
 }
 @media (min-width: 641px) and (max-width: 1179px) {
 	html[data-mode="ade"] .pz.ade-sheet:not([hidden]) { left: var(--ade-w); width: auto; }
@@ -96,7 +96,7 @@ html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(-
 	html[data-mode="ade"] .pz > header { flex: none; padding: 0 8px 0 16px; }
 	html[data-mode="ade"] .pz > header > h2 { font: 600 18px/28px var(--sans); }
 	.pz .pz-up { min-height: 44px; margin-left: -8px; padding: 0 12px; color: var(--dim); }
-	.pz > header > .x { width: 44px; height: 44px; margin-left: auto; font-size: 22px; text-align: center; }
+	html[data-mode="ade"] .pz > header > .x { margin-left: auto; }
 	html[data-mode="ade"] .pz > :is(.pz-list, .pz-read) { flex: 1 1 0; min-height: 0; padding: 0 16px 24px; overflow-y: auto; overscroll-behavior: contain; }
 	.pz-row { min-height: 56px; padding-block: 6px; }
 	.pz-line, .pz-sub, .pz-note { font-size: 13px; line-height: 20px; }
