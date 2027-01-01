@@ -128,7 +128,7 @@ Core has no such state: this is sb's own.
 
 ## The list
 
-`src/away.ts` reads the list; every surface draws the same one.
+`src/away.ts` reads the list; every surface draws the same one. In ADE it moves to a pane of its own with slice 1 of [one pause](2027-01-01-one-pause.md#8-what-each-reader-shows), which also sets its words; the fold below is the list until then.
 
 - **Folded.** Parked mains leave the ordinary list. One line at its end gives their count, how many wait for room and the next wake: `Put away: 23 · next 07:10`.
 - **Outside the fold.** A parked main stands among the ordinary rows only when somebody has to act: its reopening failed, a link it waits for was dropped, came back, cannot be told apart or can no longer end here, it waits for the boss's answer, or it is overdue.

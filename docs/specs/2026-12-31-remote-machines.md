@@ -21,7 +21,7 @@ The frames are approved (`~/.pi/agent/scratch/skylink/frames/review.md`, `png/`)
 A row is a **piece**: what one top-level session (main, worker, ally run) or one job does, from start to end.
 Its id, `w_` and ten base32 characters, is made at the start and never used again. A session that finishes and later takes something else starts a new piece, so a late request cannot reach later work.
 A piece opens with its item, message, job or ticket; for a main with none of these at the first tool call or `!` command of a turn (`src/workgate.ts`). A handover, rotation, move, park or wake keeps it; it follows the lineage (`src/pool/lineage.ts`). It keeps every session and owner id it ever had, each with its birth, in `owners`.
-Work taken while a piece is open joins it as a part. The row shows the first title and counts the rest; if the parts have different senders, it says so, and the question before a pause names all of them.
+Work taken while a piece is open joins it as a part. The row shows the first title and counts the rest; if the parts have different senders, it says so, and the opened piece, 全部掛起 and the question before 結束 name all of them.
 Helpers count inside the row, from `MainFacts.workers`. The tower service, the head and a main with nothing open are no pieces.
 
 **When it ends.** While its session is there, a piece ends when its last item is finished, or after 10 minutes with no turn, question, helper, monitor, or open item, ticket or todo. When the session or run goes, `dead.ts` says how, and what has nothing to bring it back ends:
@@ -110,8 +110,8 @@ The boss, 2027-01-01: 「「收回」應該改成「掛起」，那就要連他�
 |---|---|---|
 | asked | `<state>/remote/<device>/requests.json` on the Mac: request, piece, when, who | 已要求掛起 06:41; unreachable: 「連不上，連上後立刻執行」 and 「取消」 |
 | taken, under way | the park record of its main; `pause.at` in the piece's row is the time of his press | 正在掛起 |
-| paused | the same record (`away`); the piece stays open | 已掛起 06:41, with 繼續 and 結束 |
-| did not stop | the same record (`stuck`): the reason and what is left | 沒有停下來, the reason in one sentence, 「強制結束」 |
+| paused | the same record (`away`); the piece stays open | 掛起, with his time or 等你繼續; 繼續 and 結束 |
+| did not stop | the same record (`stuck`): the reason and what is left | 沒有停下來, the reason in one sentence, 「強制關掉」 beside each program that is left, in the opened piece only, and 繼續 |
 
 - **Kept until done.** Each request, `intake` too, has a random id. The list carries in `seen` the ids the machine has taken (the last 50 a device), and the Mac sends an unanswered request again whenever a list comes without its id. It has no age limit, and an id that arrives twice changes nothing. That is safe because it names a piece, not a main: if the piece has ended, the answer is when and how, and nothing is touched. `unit-stop` keeps its 15 minutes, because its handle names a main that may do other work by then.
 - **A piece without a file** is answered `unknown`: an open piece never loses its file, so no session works under that id. The page: 「那台機器已經沒有這件工作的紀錄」.
@@ -130,18 +130,18 @@ A main goes through the steps of one pause. A piece that holds no conversation (
 **What stays:** branch, commits and files. Neither pause nor end removes a worktree, not even a clean one.
 
 ### The proof
-已掛起 and the end of a piece need `left` to find nothing it can see. It uses the owner registry (`src/server/procs.ts`, `killset.ts`).
+掛起 and the end of a piece need `left` to find nothing it can see. It uses the owner registry (`src/server/procs.ts`, `killset.ts`).
 Today every pi with a pane puts `STRAW_BOSS_OWNER=pi-<pid>` into its environment (`hygiene.ts`), and what it starts carries it, detached or not; Linux shows it in `/proc/<pid>/environ`. That names a process, not a piece: a pid comes again after a reboot, and one main does many pieces.
 So there is a second marker, `SB_WORK=<piece id>`, read by the same code (`src/procs/marker.ts`). A pi can change its environment for what it starts later, as a train does now (`hygiene.ts:264`): it sets the marker when its piece opens, before the first tool runs, and takes it out when the piece ends. A helper gets the piece in the answer to its `procs-hello`, and its first tool call waits for that; ally runs and jobs get it at the start (`runkids.ts`, `jobrun.ts`). If the server does not answer, the call goes on and the piece is marked as not fully seen. What serves everybody does not carry it: `SB_WORK` joins `IDENTITY` in `src/server/client.ts`, and `left` skips the shared services that `killSet` protects (the sb server, the intercom broker), which a pi may have started during a piece.
 On a machine a main registers as an owner too, with `role: "main"`, so that the tick keeps its descendants, also those init adopted. When a main ends by itself, this owner is not reaped: its long-running programs live on as now.
 `left` joins the processes with the piece's marker and, for every id in `owners`, the descendants, the last snapshot and orphans in the linked worktrees, but none that carries another piece's marker. So it finds the server that a main started before it handed over.
 **What may be signalled** is proven to be the piece's: it carries the piece's marker, whose id never comes again, or [one pause](2027-01-01-one-pause.md#4-pausing-step-by-step) proves it for a pi in `owners` (seen below it with the same start, or its `pi-<pid>` marker and begun while that pi lived). An orphan found by its folder alone is named in the row (`unsure`), never signalled, by force neither, and holds nothing up.
-**Where it cannot know** it answers `{ known: false, why }`, and the row says so under 已掛起 or the end:
+**Where it cannot know** it answers `{ known: false, why }`, and the row says so under 掛起 or the end:
 - the piece began before the update or is not fully seen, or the process table could not be read;
 - a program was used whose work runs outside tree and environment. `src/heavy/outside.ts` knows them (`worksOutside`: docker, podman, gradle's java, bazel, sccache, dotnet and more); a second set there, `LEAVES`, adds `systemd-run`, `systemctl`, `at`, `crontab`, `ssh`, `tmux`, `screen` and `herdr`. The gate notes such a name in a command, and each tick looks for one among the owner's descendants, so `make up` that calls docker is noted as well. The page: 「它開的程式都停了。它用過 docker，那裡面還有沒有東西在跑，這裡看不到。」
 
 Neither holds a pause or an end up, since force cannot help there and the main comes back to what it left. An unread process table is read again at the next look, before `away` is written.
-**What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page promises only what was looked at: 「看得到的程式都停了」. A core that keeps a closed group for each session (below) finds the program that detaches, clears its environment or comes and goes between two ticks. It does not find what docker, `systemd-run`, `at`, `crontab` or `ssh` runs elsewhere: there `known: false` stays. The guide says so.
+**What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page says 「看得到的程式都停了」 only where one of those outside programs was used. A core that keeps a closed group for each session (below) finds the program that detaches, clears its environment or comes and goes between two ticks. It does not find what docker, `systemd-run`, `at`, `crontab` or `ssh` runs elsewhere: there `known: false` stays. The guide says so.
 
 ### One interface for the new core
 ```ts
@@ -170,7 +170,7 @@ The new core brings its own `WorkEnder` for the sessions it holds. Records, requ
 ## 4. What was sent
 One record a thing sent, on the Mac: `<state>/remote/<device>/sent/<id>.json`, mode 0600. `id` is the origin's `ref`. It is written before the message leaves; if that fails, nothing is sent. A message gets its id inside `outbox.submit`, so its record is written in that callback, before the envelope is saved; when `holdsend.ts` sends it again as plain `tower`, the record gets the second id too.
 Slice 1 writes it with id, tab, title and time, which is what names the sending tab. A message has no title of its own: the start of its text stands for it, at most 300 bytes, in this record on the sender's own computer. Slice 4 adds to the same record: the text in full (title, brief, check, limits, or the message); files by name, size and sha256 with a copy; the commit (sha, subject, branch, on GitHub, not, or not known, size of the bundle); the tab's session, name and project, or 「你」; what sb left out, by name; the machine's receipt (section 5).
-**State,** with times: 等對方收下, 對方收下了，還沒開始, 進行中, 已掛起 (from its piece's row), 做完, 你結束的 (`stopped`), 退回來了 (`back`, the machine refused it), 中斷了 (`lost`), 已結束 (`ended`). A message is 做完 when the machine says `done` of it, or when its answer came and no later list says otherwise. The machine's own line on a run or a worker that ended without an answer is no answer. Its 進行中, 做完 and 中斷了 are the machine's word in `things` and nothing else: no row, no ended row and no missing one changes a record, and without a word it stays as it was. After `done` only another piece, or work that waits there with nobody at it, makes it 進行中 again.
+**State,** with times: 等對方收下, 對方收下了，還沒開始, 進行中, 掛起 (from its piece's row), 做完, 你結束的 (`stopped`), 退回來了 (`back`, the machine refused it), 中斷了 (`lost`), 已結束 (`ended`). A message is 做完 when the machine says `done` of it, or when its answer came and no later list says otherwise. The machine's own line on a run or a worker that ended without an answer is no answer. Its 進行中, 做完 and 中斷了 are the machine's word in `things` and nothing else: no row, no ended row and no missing one changes a record, and without a word it stays as it was. After `done` only another piece, or work that waits there with nobody at it, makes it 進行中 again.
 `ended` is for a thing that was 進行中 and that the newest list no longer names, though its `things` leave nothing out: its piece ended while the Mac heard nothing for longer than the 24 hours a list names it. That it ended is known, and how is not, so it is neither 做完 nor 中斷了.
 Limits, accepted:
 - A session that hands work straight to another when all its own is settled hands on the newest part's sender and ids, so that thing is open again until the work it handed on ends.
@@ -184,7 +184,7 @@ What a list says changes a record in bounds, since the Mac does not trust a mach
 What asks for no work there (an answer, a notice, a wait) is listed once a piece names it; a wait is named by its own id. Writers: `pool/away.ts` `pushItem`, `link/holdsend.ts`, `server/jobask.ts`.
 **Kept** 90 days, file contents 30 days, 500 MB in all, oldest ended first; unfinished ones always, but for a message or job that no list has named by then. Items from before the update come from their pool record under 「更新前送的，只查得到這些」. Older messages are not listed: only their ids were kept.
 **最近發生的事** is `<state>/remote/<device>/events.jsonl`: sends, starts, ends, pauses, switches, the machine lost (連不上這台機器) and back, and one line a visit through the terminal view, without the keys. 30 days or 1 MB; the page shows 30. What a machine says of its own work has a part of both, and never pushes out what the Mac noted.
-**Nothing is taken back.** Work that has begun is paused or ended where it is; its branch and files stay there. A thing nobody there has begun has 結束 only, which drops it on the Mac and sends `cancel`, now with `round`; a later ack gets `cancel` too. A message can be ended until a run has read it; then its piece offers the buttons. An item in a piece with other parts asks first and names each of them by its title.
+**Nothing is taken back.** Work that has begun is paused or ended where it is; its branch and files stay there. A thing nobody there has begun has 結束 only, which drops it on the Mac and sends `cancel`, now with `round`; a later ack gets `cancel` too. A message can be ended until a run has read it; then its piece offers the buttons. 結束 on an item in a piece with other parts asks first and names each of them by its title.
 
 ## 5. Handoff, nothing lost (todo #214)
 **Lost today.** 0.209.0 refuses `brief` and `files` where it would drop them, but `brief` still goes only with `to` or `worker`, and `files` only with `to`. `pushBodyOf` silently cuts the title to 200 bytes (66 Chinese characters), the poster's name to 40 and the evidence to 5. `gives.ts` writes files that no prompt names; a new main gets neither title nor check, a running main only the title. `prepareWorktree` starts from origin, so from an old commit if origin is behind the Mac.
@@ -232,11 +232,11 @@ A paired phone may use all of them, through the Mac. An operate session may not:
 ### Not in the frames
 The boss sees these with slice 1, as pictures of the built page or as text; each later one again with its slice.
 1. 「對方收下了，還沒開始」, a state of a sent item, and 「等機器收到」 at the switch.
-2. 「看得到的程式都停了」 under 已掛起, instead of 「機器回報，已經沒有東西在跑」 in frame 4, which promises more than the machine can see.
-3. The docker sentence of section 3. New frames show 掛起, 繼續 and 結束 in place of 停下 and 收回.
+2. 「機器回報，已經沒有東西在跑」 in frame 4 goes: it promises more than the machine can see.
+3. The docker sentence of section 3. The frames of [one pause](2027-01-01-one-pause.md) show 掛起, 繼續 and 結束 in place of 停下 and 收回.
 4. A piece whose session is gone: 「它的分頁已經不在了，原因不明；它開的程式可能還在跑」 with 「掛起」; and one that ended as lost: 「中斷了，不會自己接著做」.
 5. Groups in 全部掛起: 「這台機器自己的」 instead of 「這台機器自己接的票」, 「直接在那台機器上開的」, a group for the other machine, and 「來源不明」.
-6. The question before 掛起 or 結束 when other work stops with it, his own or that of others.
+6. The question before 結束, also when other work stops with it, his own or that of others.
 7. 「還有 n 件沒列出來」, 「有 n 件這台 Mac 不能看」, 「那台機器已經沒有這件工作的紀錄」, 「更新前送的，只查得到這些」, and the heads for an old version and a missing grant (section 8).
 8. Sending off: 「不送分頁和智慧體的名稱、狀態、數量和工作清單。這台機器也不能再跟這台 Mac 要工作。」
 
@@ -244,7 +244,7 @@ The boss sees these with slice 1, as pictures of the built page or as text; each
 
 | Mac | Machine | What happens |
 |---|---|---|
-| new | old | Rows from `unit-status`, which lists only its mains: no ally run, no job and no other session. They have no `since` (so that field is optional), and a sender only where `by` names a device. Head: 「這台機器的 straw-boss 太舊，還不能：關掉接新工作、掛起」. What it has is today's 停下, `unit-stop` with its 15 minutes, which never becomes 已掛起. 全部掛起 and the switch are off, with that reason. |
+| new | old | Rows from `unit-status`, which lists only its mains: no ally run, no job and no other session. They have no `since` (so that field is optional), and a sender only where `by` names a device. Head: 「這台機器的 straw-boss 太舊，還不能：關掉接新工作、掛起」. What it has is today's 停下, `unit-stop` with its 15 minutes, which never becomes 掛起. 全部掛起 and the switch are off, with that reason. |
 | new | new, no grant | 「這台機器沒有讓這台 Mac 看它的工作」, and what this Mac sent. |
 | old | new | No new field or op is sent. `unit-stop` and the drain work as now; a closed switch still refuses, with its reason. |
 | new | `can` lacks an ability | That control is off and names what is missing. |
