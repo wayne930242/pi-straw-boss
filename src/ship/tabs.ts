@@ -69,7 +69,7 @@ export const seated = (store: Store, now: number): number => seats(store).filter
 export function createTabs(d: PartDeps): Part {
 	const { store, tabs: host } = d, terminal = herdrOperations(host.run), at = (r: Run, file: string) => join(runDir(store.dir, r.run), file);
 	const seatOf = (r: Run) => json<Seat>(at(r, SEAT)), hereOf = (r: Run) => json<{ pid: number } & Began>(at(r, HERE)), keep = (r: Run, pane?: string) => { if (!store.closed) writeJson(runDir(store.dir, r.run), SEAT, (pane ? { pane } : {}) satisfies Seat); };
-	/** A reader has a folder of its own: the lane puts the base into `ship` to see whether it is red too, while somebody reads. */
+	/** A reader has a folder of its own: the lane puts the base into `ship` to see whether it is red too, while somebody reads. A deployer looks into a `deploy` run, whose `of` is the target. */
 	const dirOf = (r: Run) => join(host.worktrees, d.id, r.kind === "read" ? "read" : r.kind === "joiner" ? "ship" : `deploy-${store.state.runs[r.of]?.of}`);
 	const labelOf = (r: TabRun) => [NAME[r.kind], store.state.join?.id === r.of ? store.state.join.version : ""].filter(Boolean).join(" ");
 	/** Those this server opens, waits for or closes now, and since when the others call no tool. */

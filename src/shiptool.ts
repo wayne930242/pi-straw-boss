@@ -1,7 +1,7 @@
 import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Static, Type } from "typebox";
+import { type Static, type TSchema, Type } from "typebox";
 import { writeJson } from "./capacity.ts";
 import { roleTool } from "./deferred.ts";
 import { leadSessions } from "./lead.ts";
@@ -81,7 +81,7 @@ export function registerShipVerdict(pi: ExtensionAPI, env: NodeJS.ProcessEnv, as
 	});
 }
 
-const TAB_TOOL = {
+const TAB_TOOL: Record<TabKind, () => { description: string; parameters: TSchema }> = {
 	read: () => ({ description: "Your one verdict on the joined head, at the end. ok: no P0 or P1. Each P0 or P1 names the entry that goes back.", parameters: Type.Object({ do: Type.String({ enum: ["verdict"] }), ok: Type.Boolean(), findings: findings() }) }),
 	joiner: () => ({ description: "Your one call, at the end. gate: run the tests on this folder's head. back: this entry goes back to its owner. stop: nobody here can solve it.", parameters: Type.Object({ do: Type.String({ enum: ["gate", "back", "stop"] }), entry: one("#12, for back"), why: one("for back and stop") }) }),
 	deployer: () => ({ description: "Your one call, at the end. again: the network or the machine failed. blame: this entry is at fault. hold: the target waits for a person.", parameters: Type.Object({ do: Type.String({ enum: ["again", "blame", "hold"] }), entry: one("#12, for blame"), why: one("for blame and hold") }) }),

@@ -51,9 +51,10 @@ test("a pi that sb started for its ship list gets its own ship and no tool of a 
 		assert.deepEqual(tab.order.filter(x => x.startsWith("tool:")), ["tool:ship"]);
 		assert.ok(tab.order.includes("handler:tool_call") && tab.order.includes("handler:project_trust"), "the guards of every pane, and the trust question in the GUI");
 		process.argv = argv; // a pi that his own shell in that tab starts is an ordinary one
-		const other = record();
+		const other = record(), ordinary = record();
 		await entry(other.api);
-		assert.ok(other.order.includes("tool:boss_topic") || other.order.filter(x => x.startsWith("tool:")).length > 1);
+		createStrawBoss()(ordinary.api);
+		assert.deepEqual(other.order, ordinary.order);
 	} finally {
 		process.argv = argv;
 		for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
