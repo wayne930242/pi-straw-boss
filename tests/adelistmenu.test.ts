@@ -74,12 +74,9 @@ test("plain terminals, projects and the folds", () => {
 	assert.deepEqual(offered(net, "HARBOR"), ["add", "fold", "copy"]);
 	assert.deepEqual(offered(net, "HARBOR", { query: "billing" }), ["add", "copy"], "a search has no folds");
 	assert.deepEqual(offered(net, m.ade_terms({ n: "4" })), ["fold"]);
-	const flips = [`t:harbor`, "z:away", "z:closed"];
+	const flips = [`t:harbor`, "z:closed"];
 	assert.deepEqual(offered(net, "shell 1", { flips }), ["open", "copy"]);
-	assert.deepEqual(offered(net, m.board_away({ count: "1" }), { flips }), ["fold"]);
 	assert.deepEqual(offered(net, m.board_away_closed({ count: "1" }), { flips }), ["fold"]);
-	const label = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((l) => l.kind === "label")!;
-	assert.deepEqual(actsOf(net, label, () => undefined), [], "a project's label in the fold is no row");
 });
 
 test("關閉 is the last act of an idle terminal, 關閉 N 個空白的 of a project with two or more; a program that starts takes the act and shuts the open menu", async () => {
@@ -102,13 +99,14 @@ test("關閉 is the last act of an idle terminal, 關閉 N 個空白的 of a pro
 	assert.deepEqual(w.items(), [m.ade_new(), m.ade_collapse(), m.ade_copy_name()], "the one under way is left out, and one alone is no bulk");
 });
 
-test("put away: it is looked back at, and woken only where the foot's button is on", () => {
-	const net = known({ bases: [base("harbor", [unit("billing")])], away: { room: 1, rows: [put("asleep"), put("waking", { status: "wake" })], needs: [put("failed", { state: "failed", status: "failed", error: "gone", command: "pi" })], closed: [closed("gone")] } });
-	const flips = ["z:away", "z:closed"];
-	assert.deepEqual(offered(net, "asleep", { flips }), ["talk", "copy", "wake"]);
+test("paused: what 要你處理 has of it and a tab that closed are looked back at, and woken only where the foot's button is on", () => {
+	const net = known({ bases: [base("harbor", [unit("billing")])], away: { room: 0, rows: [put("asleep")], needs: [put("failed", { state: "failed", status: "failed", error: "gone", command: "pi" }), put("asked", { state: "boss", need: "Which date?" }), put("waking", { state: "overdue", overdue: 1, status: "wake" })], closed: [closed("gone")] } });
+	const flips = ["z:closed"];
 	assert.deepEqual(offered(net, "failed", { flips }), ["talk", "copy", "wake"]);
+	assert.deepEqual(offered(net, "asked", { flips }), ["talk", "copy", "wake"]);
 	assert.deepEqual(offered(net, "waking", { flips }), ["talk", "copy"]);
-	assert.deepEqual(offered(net, "asleep", { flips, live: false }), ["talk", "copy"], "the foot's button is off while the stream is down");
+	assert.deepEqual(offered(net, "asked", { flips, live: false }), ["talk", "copy"], "the foot's button is off while the stream is down");
+	assert.equal(linesOf(net, { flips: new Set(flips), query: "", at: 0 }).known.find((x) => x.name === "asleep"), undefined, "the pane has the rest");
 	const l = linesOf(net, { flips: new Set(flips), query: "", at: 0 }).rows.find((x) => x.name === "gone")!;
 	assert.deepEqual(actsOf(net, l, (x) => wakeAct(net, x, true)).map((a) => [a.do, a.say]), [["talk", m.direct_open()], ["copy", m.ade_copy_name()], ["wake", m.board_away_again()]]);
 });

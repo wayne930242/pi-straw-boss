@@ -38,7 +38,7 @@ export function pauseAway(now: number): Away {
 }
 /** `board/look` of the one after 7 days. */
 export const pauseLook = (now: number): AwayLook => ({
-	...pauseSamples(now).long, hold: { ...pauseSamples(now).long.hold, met: [{ what: 'todo:t_aaaaaaaaaa landed', at: now - 3 * DAY, name: 'Update the packer' }, { what: 'message', at: now - DAY }] },
+	...pauseSamples(now).long, hold: { ...pauseSamples(now).long.hold!, met: [{ what: 'todo:t_aaaaaaaaaa landed', at: now - 3 * DAY, name: 'Update the packer' }, { what: 'message', at: now - DAY }] },
 	file: '/home/acme/sessions/sample.jsonl', folder: '/home/acme/game', mail: 1, waits: ['todo:t_bbbbbbbbbb «Save format 2» of save-files'], waitsFor: [{ link: 'todo:t_bbbbbbbbbb', name: 'Save format 2' }],
 	answer: 'The old files load. The new format is next.', todos: [{ id: 1, subject: 'Measure the load', status: 'completed' }, { id: 2, subject: 'Convert to format 2', status: 'pending', waitsOn: 'todo:t_bbbbbbbbbb' }],
 });

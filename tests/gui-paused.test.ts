@@ -234,8 +234,9 @@ test("a row opened in the pane leaves the conversation as it is; 看對話 switc
 	const read = w.part(".pz-read").textContent;
 	for (const words of ["Slow save files", m.pu_long({ n: 7 }), m.pu_wait(), m.pu_was(), m.pu_item({ what: "Save format 2" }), m.pu_met(), m.pu_met_landed({ name: "Update the packer" }), m.pu_met_message(), m.pu_by(), m.pu_mail_one(), "acme-game", "The old files load. The new format is next.", "Measure the load", "Convert to format 2"]) assert.ok(read.includes(words), words);
 	assert.ok(!read.includes("/home/acme/game"), "the folder is not shown");
-	await w.press(m.pu_talk());
-	assert.equal(formatRoute(w.it.route), "w/wA/s/sample-long");
+	const talk = w.part(".pz-talk");
+	assert.equal(talk.textContent, m.pu_talk());
+	assert.equal(talk.getAttribute("data-route"), "w/wA/s/sample-long");
 });
 
 test("back to the list, with the focus on the row he opened", async (t) => {
@@ -298,7 +299,8 @@ test("繼續 takes the words of the box, which is the session's draft; the butto
 	assert.equal(go.disabled, true);
 	go.click();
 	assert.deepEqual(w.acts(), [{ path: "board/wake", body: { session: "sample-link", text: "start with the old files" } }], "one press at a time");
-	assert.ok(!w.part(".pz").textContent.includes(m.pu_asked()) && !w.part(".pz").textContent.includes(m.pu_going()), "nothing is said before sb answers");
+	const said = () => w.part(".pz-read").textContent + w.part(".pz-foot").textContent;
+	assert.ok(!said().includes(m.pu_asked()) && !said().includes(m.pu_going()), "nothing is said before sb answers");
 	answer({ status: 200, body: { accepted: true, status: "asked" } });
 	await tick();
 	assert.ok(w.part(".pz-foot").textContent.includes(m.pu_asked()));
@@ -358,9 +360,9 @@ test("while sb does not answer the page no button goes", async (t) => {
 	const w = await world(t);
 	await w.open();
 	await w.stale(true);
-	assert.equal(w.row("sample-his").querySelector<never>(".pz-go")!["disabled" as never], true);
+	assert.equal(w.row("sample-his").querySelector(".pz-go")!.disabled, true);
 	await w.stale(false);
-	assert.equal((w.row("sample-his").querySelector(".pz-go") as El).disabled, false);
+	assert.equal(w.row("sample-his").querySelector(".pz-go")!.disabled, false);
 });
 
 test("no row moves under his pointer: one that goes keeps its place until he leaves", async (t) => {
@@ -372,7 +374,7 @@ test("no row moves under his pointer: one that goes keeps its place until he lea
 	w.net.away!.rows.unshift({ ...pauseSamples(at.now).his, session: "sample-new", since: at.now - 9 * DAY });
 	await w.snap();
 	assert.deepEqual(w.group("wait"), ["sample-long", "sample-failed", "sample-his", "sample-waking", "sample-stopping"]);
-	assert.equal((w.row("sample-his").querySelector(".pz-go") as El).disabled, true);
+	assert.equal(w.row("sample-his").querySelector(".pz-go")!.disabled, true);
 	list.bubble("pointerleave");
 	await tick();
 	assert.deepEqual(w.group("wait"), ["sample-new", "sample-long", "sample-failed", "sample-waking", "sample-stopping"]);

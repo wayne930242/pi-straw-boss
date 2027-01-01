@@ -6,6 +6,8 @@ import { mountList, opener, startAt } from "./adelist.ts";
 import { narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import type { NeedDoor, needDoor } from "./need.ts";
+import type { mountPaused, Paused } from "./paused.ts";
+import { pauseDoor } from "./pausedoor.ts";
 import { type LoadMachines, type LoadRules, machineDoor, ruleDoor } from "./pagedoor.ts";
 import { followKeyboard } from "./composer.ts";
 import { psheet, refit } from "./psheet.ts";
@@ -27,6 +29,8 @@ export interface AdeDeps {
 	loadRules: LoadRules;
 	loadMachines: LoadMachines;
 	loadNeed(): Promise<typeof needDoor>;
+	/** The pane of paused work. */
+	loadPaused(): Promise<typeof mountPaused>;
 	shell: HTMLElement;
 	store: Pick<Storage, "getItem" | "setItem">;
 	/** Goes to a route in place of the history entry shown. */
@@ -45,7 +49,7 @@ export type Ade = ReturnType<typeof mountAde>;
 /** So many turned folds are kept: those of agents long gone fall off the front. */
 const FOLDS = 200;
 
-export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadMachines, loadNeed, now = Date.now }: AdeDeps) {
+export function mountAde({ shell, store, go, embed, info, away, terminal, toolsDemo, loadTools = async () => (await Promise.all([import("./toolbox.ts"), import("./toolbox.css")]))[0].mountToolbox, loadRules, loadMachines, loadNeed, loadPaused, now = Date.now }: AdeDeps) {
 	const prefs = createPrefs(store), flips = new Set(prefs.get("adeFolds").split(" ").filter(Boolean));
 	let net: Net | undefined, route: Route = { view: "map" }, at: Route = route, lost = false, term: { id: string; under: Route; off?: () => void } | undefined;
 	const flip = (id: string) => {
@@ -65,6 +69,37 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	shell.append(menu, start, plain);
 	shell.querySelector("#stage")?.before(menu); // the Tab key goes as the eye does: the switch, the list, the conversation
 	shell.append(phone.sheet, phone.bar); // and on a phone the bar last, where it stands
+	// The pane of paused work (paused.ts) is asked for when its door is first pressed, or when it was left open.
+	let pane: Paused | undefined, loading: Promise<unknown> | undefined, paused = prefs.get("adePaused"), failed = false;
+	const door = pauseDoor(() => turnPane(!paused), () => shell.querySelector<HTMLElement>(".head-info")?.click());
+	shell.querySelector("#stage")?.before(door.el);
+	door.el.hidden = true;
+	const live = () => document.body.dataset.stale !== "true";
+	/** `on`: ADE is on show. */
+	function drawPaused(on: boolean) {
+		const n = (net?.away?.needs.length ?? 0) + (net?.away?.rows.length ?? 0), open = on && paused;
+		door.el.hidden = !on;
+		door.draw(n, paused, failed ? m.ade_retry() : undefined);
+		phone.paused(n);
+		shell.toggleAttribute("data-pane", open && Boolean(pane));
+		if (!open) return pane?.hide();
+		if (pane) return void (pane.el.hidden ? pane.show() : 0, pane.draw(net, live()));
+		loading ??= loadPaused().then(
+			(mount) => {
+				pane = mount({ shut: () => (turnPane(false), narrow() || door.door.focus()) });
+				phone.sheet.before(pane.el);
+				pane.draw(net, live());
+				drawPaused(!menu.hidden);
+			},
+			() => ((loading = undefined), (paused = false), (failed = true), drawPaused(!menu.hidden)),
+		);
+	}
+	function turnPane(to: boolean) {
+		prefs.set("adePaused", (paused = to));
+		failed = false;
+		if (to) (info.close(), phone.close(), shutList());
+		drawPaused(true);
+	}
 	const shutList = () => ((panel) => panel && !panel.inert && drawer())(document.querySelector<HTMLElement>(".drawer"));
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {
@@ -182,8 +217,11 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 			footed(on);
 			if (on) doors(snap), kept(snap?.need);
 			refit();
-			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
+			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), drawPaused(false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
+			// A sheet that was left open does not come back over a phone's page.
+			if (paused && !pane && narrow()) paused = false;
+			drawPaused(true);
 			if (!net) return;
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.
 			lost = to.view === "map" || to.view === "workspace" || ("ws" in shown && !shown.ws); // no session of that agent was ever told of
@@ -197,8 +235,9 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
 			if (tools) { if (!tools.box?.back()) leave(); return true; }
+			if (pane?.el.contains(document.activeElement)) return pane.escape();
 			if (phone.close() || pages().some((p) => p?.escape())) return true;
-			if (!info.open()) return false;
+			if (!info.open()) return pane?.escape() ?? false;
 			if (info.back?.()) return true;
 			info.close();
 			return true;

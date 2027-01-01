@@ -8,6 +8,7 @@ import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import type { Put } from "./adeaway.ts";
 import { restWords, watchedBy, whenOf } from "./aderest.ts";
+import { longWords, markOf, pauseSays } from "./pausewords.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { h } from "./dom.ts";
@@ -18,7 +19,7 @@ import { unitsOf } from "./units.ts";
 // ADE's states (docs/specs/2026-12-24-ade.md §4): one table of each state's word, colour, and icon, and the one reading of the state an agent is in. The list (adelist.ts) and the conversation's header (adehead.ts) both read it, so neither has a rule of its own.
 // Who waits and who stopped is decided by the rules that were there before: the alerts (`waitsOf`) and the server's record of why it rests (aderest.ts).
 
-export type State = "need" | "error" | "stopped" | "busy" | "watch" | "wake" | "line" | "wait" | "closing" | "done" | "idle" | "term" | "unknown";
+export type State = "need" | "error" | "stopped" | "busy" | "watch" | "wake" | "line" | "wait" | "closing" | "done" | "idle" | "term" | "unknown" | "held" | "long";
 interface Look {
 	word(): string;
 	/** The theme's token for its colour. */
@@ -43,12 +44,16 @@ export const STATES: Record<State, Look> = {
 	idle: look(m.ade_why_none, "--idle"),
 	term: look(m.ade_word_term, "--idle"),
 	unknown: look(m.ade_word_unknown, "--idle"),
+	// Paused work (pausewords.ts): `held` waits for him; `long` has waited a week, and he is asked once.
+	held: look(m.pu_wait, "--text"),
+	long: { ...look(m.pu_wait, "--amber"), rank: 2.5 },
 };
 
 type Shape = [tag: "path" | "circle", attrs: Record<string, string>];
 const stroke = (d: string, more: Record<string, string> = {}): Shape => ["path", { d, ...more }];
 const dot = (r: string, cy = "0", more: Record<string, string> = {}): Shape => ["circle", { class: "ade-fill", r, cy, ...more }];
 const ring = (r: string, more: Record<string, string> = {}): Shape => ["circle", { r, ...more }];
+const seal: Shape[] = [stroke("M-4-6.5h8a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-8a2.5 2.5 0 0 1-2.5-2.5v-8a2.5 2.5 0 0 1 2.5-2.5z", { class: "ade-solid" }), stroke("M-2-2.8v5.6M2-2.8v5.6", { class: "ade-cut" })];
 const hourglass = [stroke("M-4.4-5.8h8.8M-4.4 5.8h8.8M-3.2-5.8c0 3.6 6.4 5 6.4 11.6M3.2-5.8c0 3.6-6.4 5-6.4 11.6")];
 /** 14 px icons, drawn around the middle of a 16 px box; ade.css paints them in the state's colour. `ade-solid` is a filled shape with its sign cut out of it (`ade-cut`), which a solid pill shows alone. */
 const SHAPES: Record<State | "shut", Shape[]> = {
@@ -66,6 +71,8 @@ const SHAPES: Record<State | "shut", Shape[]> = {
 	idle: [ring("3.2")],
 	term: [stroke("M-5.2-3.6l3.6 3.6-3.6 3.6M.6 3.8h4.8")],
 	unknown: [ring("5", { "stroke-dasharray": "2.6 2.6" })],
+	held: seal,
+	long: seal,
 };
 const SVG = "http://www.w3.org/2000/svg";
 /** Where a state's icon is drawn. */
@@ -149,18 +156,16 @@ export const nextMinute = (since: number, at: number) => since + (Math.floor((at
 /** Reasons the server knows it cannot tell: none of them may read as 閒著. */
 const UNTOLD = new Set<Reason>(["lapsed", "inherited", "memory"]);
 
-/** One that sb put away: when it is opened again, and why that takes somebody. */
+/** One that is paused, in the pane's words (pausewords.ts), and why that takes somebody. */
 function putState(p: Put, at: number): Told {
 	if (p.kind === "closed") return { state: "done", say: m.ade_put_closed(), full: `${m.board_away_done()} · ${whenOf(p.at, at)}` };
-	const time = whenOf(p.until, at), same = (state: State, full: string, say = full): Told => ({ state, say, full });
-	if (p.state === "failed") return same("error", m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? "", command: p.command ?? "" }), STATES.error.word());
-	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(m.board_park_unmet({ why: p.unmet ?? p.why }));
-	if (p.overdue !== undefined) {
-		const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(getLocale().startsWith("zh") ? "" : " ");
-		return { ...same(p.state === "overdue" ? "stopped" : "wake", `${p.why} · ${late}`, m.ade_put_late()), ...(p.state === "overdue" ? { told: late } : { badge: m.ade_put_late() }) };
-	}
-	if (p.status === "red") return same("line", m.board_park_red(), m.ade_put_room());
-	return p.status === "wake" ? same("wake", m.board_park_waking(), m.board_waking()) : { ...same("wake", m.board_park_until({ why: p.why, time }), m.ade_why_until({ time })), badge: time };
+	const same = (state: State, full: string, say = full): Told => ({ state, say, full });
+	if (p.state === "failed") return same("error", pauseSays(p, at), STATES.error.word());
+	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(pauseSays(p, at));
+	if (p.state === "long") return same("long", longWords(p, at));
+	if (p.state !== "overdue" || p.overdue === undefined) return same(markOf(p), pauseSays(p, at));
+	const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(getLocale().startsWith("zh") ? "" : " ");
+	return { ...same("stopped", `${p.why} · ${late}`, m.ade_put_late()), told: late };
 }
 
 export function stateOf(r: Facts, waits: ReadonlyMap<string, Asking>, at: number, f: Finishes = finishes): Told {

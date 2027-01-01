@@ -89,7 +89,7 @@ export interface Sheet {
 	/** What its × does. */
 	shut(): void;
 	/** The bar's button it belongs to. */
-	tab?: "list" | "info" | "more";
+	tab?: "list" | "paused" | "more";
 	/** It lies over another sheet: a press on its veil shuts it alone. */
 	over?: boolean;
 	/** Whether it is on the screen, when its box does not say so. */

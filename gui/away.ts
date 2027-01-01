@@ -1,8 +1,9 @@
-import type { AwayLook } from "../src/away.ts";
+import type { AwayLook } from "../src/contracts/pause.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { h } from "./dom.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import type { Answer } from "./post.ts";
+import { conditionWords } from "./pausewords.ts";
 import { prefs } from "./prefs.ts";
 import { m } from "./sentences.ts";
 
@@ -56,7 +57,7 @@ function one(id: string, title: string, facts: string, closed: boolean, d: AwayD
 export function awayFold(a: Away | undefined, d: AwayDeps) {
 	if (!a || !a.rows.length && !a.closed.length) return;
 	for (const id of asked) if (!a.rows.some((r) => r.session === id) && !a.closed.some((r) => r.session === id)) (asked.delete(id), opened.delete(id), looks.delete(id));
-	const line = (r: Away["rows"][number]) => one(r.session, sep([r.name, r.why, r.overdue !== undefined ? m.board_park_overdue({ time: when(r.overdue, d.now) }) : r.status === "red" ? m.board_park_red() : r.status === "wake" ? m.board_park_waking() : when(r.until, d.now)]), m.board_away_since({ time: when(r.since, d.now) }), false, d);
+	const line = (r: Away["rows"][number]) => one(r.session, sep([r.name, r.why, r.overdue !== undefined ? m.board_park_overdue({ time: when(r.overdue, d.now) }) : r.hold?.stopping ? m.pu_pausing() : r.status === "wake" ? m.board_park_waking() : conditionWords(r, d.now) ?? m.pu_wait()]), m.board_away_since({ time: when(r.since, d.now) }), false, d);
 	return fold("away", sep([m.board_away({ count: a.rows.length }), a.next !== undefined && m.board_away_next({ time: when(a.next, d.now) }), a.room && m.board_away_room({ count: a.room })]), () => [...byProject(a.rows, line),
 		...(a.closed.length ? [fold("closed", m.board_away_closed({ count: a.closed.length }), () => byProject(a.closed, (r) => one(r.session, sep([r.name, when(r.at, d.now)]), m.board_away_done(), true, d)), d)] : [])], d);
 }

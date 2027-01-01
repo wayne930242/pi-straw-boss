@@ -1,3 +1,4 @@
+import { conditionWords } from './pausewords.ts';
 import type { BoardViewRow, CapView } from "../src/boardview.ts";
 import type { ClaimSum } from "../src/claims.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
@@ -34,8 +35,8 @@ const nameOf = (r: BoardViewRow) => r.main || r.session.slice(0, 8);
 function parkedLine(p: NonNullable<BoardViewRow['parked']>) {
 	const timeOf = (at: number) => new Date(at).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
 	const status = p.status === 'failed' ? m.board_park_failed({ error: p.unserved ? m.board_park_unserved() : p.error ?? '', command: p.command ?? '' })
-		: p.overdue !== undefined ? [m.board_park_overdue({ time: timeOf(p.overdue) }), p.critical && m.board_park_critical()].filter(Boolean).join(' ') : p.status === 'red' ? m.board_park_red() : p.status === 'wake' ? m.board_park_waking() : '';
-	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.overdue !== undefined ? p.why : m.board_park_until({ why: p.why, time: timeOf(p.until) }), status, m.board_park_mail()].filter(Boolean).join(' ');
+		: p.overdue !== undefined ? [m.board_park_overdue({ time: timeOf(p.overdue) }), p.critical && m.board_park_critical()].filter(Boolean).join(' ') : p.hold?.stopping ? m.pu_pausing() : p.status === 'wake' ? m.board_park_waking() : '';
+	return [p.need && m.tower_waits_for_you({ text: p.need }), p.unmet && m.board_park_unmet({ why: p.unmet }), p.why, p.overdue !== undefined || p.hold?.stopping ? '' : conditionWords(p, Date.now()) ?? m.pu_wait(), status, m.board_park_mail()].filter(Boolean).join(' · ');
 }
 const live = (r: BoardViewRow) => r.state !== "ended";
 
