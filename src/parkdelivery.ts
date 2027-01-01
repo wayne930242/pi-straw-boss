@@ -45,7 +45,7 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		let pending = parkedDelivery?.since === since && parkedDelivery.opened === opened ? parkedDelivery.pending : undefined;
 		// What the broker took as well: without his pause it is the broker's alone, and under it nothing is told that has come from there already. Never beside a frozen batch, which counts its messages.
 		if (!pending && missed.some(m => m.broker)) {
-			const came = byBoss && brought(file, new Set(missed.flatMap(m => m.broker?.id ?? []))), over = (m: Missed) => !!m.broker && (!came || !!m.broker.id && came.has(m.broker.id));
+			const ours = (m: Missed) => !!byBoss || !!m.broker?.back, came = brought(file, new Set(missed.flatMap(m => ours(m) && m.broker?.id || []))), over = (m: Missed) => !!m.broker && (!ours(m) || !!m.broker.id && came.has(m.broker.id));
 			if (missed.some(over)) { updateLedger(dir, file, now(), ledger => { ledger.missed = ledger.missed.filter(m => !over(m)); }); continue; }
 		}
 		if (!pending) {

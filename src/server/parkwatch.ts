@@ -240,7 +240,9 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 		} catch { unread.push('its place in a line'); }
 		if (due !== undefined && now >= due) met.push('time');
 		if (readLedger(dir, file, session).missed.some(m => m.at >= from && m.from !== BOSS)) met.push('message');
-		if (host!.answered(record.workspace, session, from, p.boss?.card)) met.push('answer');
+		try {
+			if (host!.answered(record.workspace, session, from, p.boss?.card)) met.push('answer');
+		} catch { if (!p.met?.some(m => m.what === 'answer')) unread.push('its wait for an answer'); }
 		for (const link of p.links) {
 			let fact: Fact | undefined;
 			try { fact = await (resolve ??= parkResolver(dir, now, host!.cars?.() ?? [], host!.todoFate))(link); } catch { /* named below */ }

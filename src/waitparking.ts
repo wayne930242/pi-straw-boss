@@ -33,7 +33,7 @@ export interface Parked {
 	byBoss?: BossPause;
 	/** Noted under his pause, each `what` once, at most 20. */ met?: Met[];
 	/** Links whose end the last look under his pause could not see: the welcome does not call them open. */ unread?: string[];
-	/** An older sb noted a message under his pause that intercom alone has, for a day. */ unkept?: true;
+	/** Intercom alone has a message, for a day: one from a tab with an older sb, or a handover. `perhaps`: the wake of another message stood already, over which an older sb writes nothing. */ unkept?: true | 'perhaps';
 	/** When a look last found that no pi runs it. Until then his pause is on its way, and nothing opens it. */ away?: number;
 	/** Queue identities at publication, before the session's capacity file goes. */ places?: ParkPlace[];
 	boss?: BossWait;
@@ -248,6 +248,8 @@ export const standing = (p: Parked) => !!p.byBoss && (!!p.failed || mayWake(p, 0
 export const HIS_PAUSE = 'the boss paused it; only he continues it', KEPT_FOR_HIM = 'The boss paused it: it reads this when he continues.';
 /** The wake an older sb writes, too, for a message whose text only the broker has. */
 export const IN_BROKER = 'A local intercom message is waiting in the broker mailbox.';
+/** The same for one whose text sb has too. Worded apart, so that the wake of an older sb can be told from it. */
+export const QUEUED_HERE = 'An intercom message is waiting in the broker mailbox.';
 /** What 「Wake now」 in `/boss wait` writes. An older sb lists a main he has paused there as well: then this text is his press. */
 export const ASKED_IN_WAIT = 'The boss requested a wake in /boss wait.';
 const MET_MAX = 20;

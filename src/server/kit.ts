@@ -2,8 +2,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Session } from "../intercom/session.ts";
 import { type Channel, type Config, createKit, type Kit, REGISTER } from "../state.ts";
 import { parkedRoles, wakeParked } from '../roles.ts';
-import { KEPT_FOR_HIM, standing } from '../waitparking.ts';
-import { noteMissed, noteQueued, updateLedger } from '../revive.ts';
+import { KEPT_FOR_HIM } from '../waitparking.ts';
+import { noteMissed } from '../revive.ts';
+import { keepParked } from './parkedsend.ts';
 import { confirmSend, failedCode } from "./confirmsend.ts";
 
 // The sb server is no pi session, so the modules that run the net (membership, election, guard, presence, reach) get the two things they
@@ -123,23 +124,13 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();
-				// The broker forgets after a day, and his pause may be longer: sb keeps the text itself.
-				const queued = sent.delivered && sent.delivery === 'queued', away = parked ?? (queued ? parkedRoles(kit.guiDir).find(x => x.park.session === matches[0]!.id) : undefined);
-				if (away && standing(away.park) && (queued || !sent.delivered && sent.reason === 'Session not found' && sent.delivery !== 'unknown')) {
-					noteMissed(kit.guiDir, away.file, Date.now(), active.sessionId, message, undefined, false, queued ? { id: sent.id } : undefined);
-					// Taken back from the broker it is told once. What cannot be taken back keeps its mark (revive.ts `keptText`).
-					if (queued) try {
-						if ((await active.cancelMessage?.(sent.id))?.delivered) updateLedger(kit.guiDir, away.file, Date.now(), l => { for (const m of l.missed) if (m.broker?.id === sent.id) delete m.broker; });
-					} catch { /* both have it */ }
-					return settle(trace, 'sent', { messageId: sent.id, detail: KEPT_FOR_HIM });
-				}
-				if (away && queued) noteQueued(kit.guiDir, away.file, Date.now(), active.sessionId, message, sent.id); // his pause may come before the look that opens it
+				if (await keepParked(kit.guiDir, active, matches[0]!.id, active.sessionId, message, sent)) return settle(trace, 'sent', { messageId: sent.id, detail: KEPT_FOR_HIM });
 				if (parked && !r.noWake && !sent.delivered && sent.reason === 'Session not found' && sent.delivery !== 'unknown') {
 					noteMissed(kit.guiDir, parked.file, Date.now(), active.sessionId, message);
 					wakeParked(kit.guiDir, to, 'A message arrived through the sb server.');
 					return settle(trace, 'sent', { messageId: sent.id, detail: 'Kept by sb for the parked session' });
 				}
-				if (queued && !r.noWake) wakeParked(kit.guiDir, matches[0]!.id, 'A message arrived through the sb server.');
+				if (sent.delivered && sent.delivery === 'queued' && !r.noWake) wakeParked(kit.guiDir, matches[0]!.id, 'A message arrived through the sb server.');
 				settle(trace, sent.delivered ? "sent" : "failed", sent.delivered ? { messageId: sent.id } : { code: failedCode(sent), messageId: sent.id, detail: sent.reason ?? "Delivery failed" });
 			} catch (error) {
 				settle(trace, "failed", { code: "session_unavailable", detail: (error as Error).message });

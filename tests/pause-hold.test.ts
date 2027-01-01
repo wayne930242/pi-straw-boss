@@ -121,7 +121,7 @@ test('a text that sb keeps does not hide that another one was with intercom alon
 		assert.match(w.told[0]!, /a message, kept below; and one that only intercom had[^]*Build is red/, order);
 	}
 });
-const mailKit = (w: PauseRig) => ({ s: {}, cfg: { now: () => w.clock.now }, guiDir: w.dir, me: () => 'sender' }) as never;
+const mailKit = (w: PauseRig, live?: { id: string; name: string }[]) => ({ s: live ? { c: { listSessions: async () => live } } : {}, cfg: { now: () => w.clock.now }, guiDir: w.dir, me: () => 'sender' }) as never;
 /** pi-intercom's tool result for a message to the main, as sb reads it. */
 const mail = async (w: PauseRig, details: object, input: object) => JSON.stringify(await parkedMail(mailKit(w), { content: [], details, input: { to: id, action: 'send', ...input } } as never, () => false) ?? null);
 const queued = (w: PauseRig, message: string, messageId = 'm-1', more: object = {}) => mail(w, { delivered: true, delivery: 'queued', messageId }, { message, ...more });
@@ -139,7 +139,7 @@ test('a message the broker took just before the press is kept by sb: told after 
 test('without his pause a message the broker holds is not told by sb, wakes nothing by itself and is no kept mail', async () => {
 	const w = pauseRig(); await queued(w, 'For your information', 'm-1', { noWake: true });
 	assert.equal(w.read()?.wake, undefined); await w.look(); assert.equal(w.calls.length, 0); assert.equal(lookAway(w.dir, id, w.clock.now)?.mail, undefined);
-	await queued(w, 'The release is at 5', 'm-2'); assert.equal(w.read()?.wake, IN_BROKER); await w.look();
+	await queued(w, 'The release is at 5', 'm-2'); assert.equal(w.read()?.wake, 'An intercom message is waiting in the broker mailbox.'); await w.look();
 	assert.equal(w.calls.length, 1); assert.equal(w.told.length, 1); assert.doesNotMatch(w.told[0]!, /Message from|For your information|release is at 5/);
 	assert.equal(w.read(), undefined); assert.deepEqual(readLedger(w.dir, w.file).missed, []);
 });
@@ -153,6 +153,54 @@ test('whatever way a message to a paused main is refused, sb keeps it and says s
 	const named = await mail(w, { delivered: false, reason: 'Multiple sessions named "Build" are connected. Use the session ID instead.' }, { to: 'Build', message: 'For one of them' }); assert.match(named, /sb kept this message/, 'sb knows one of that name');
 	assert.deepEqual(readLedger(w.dir, w.file).missed.map(m => m.text), ['Which port 0?', 'Which port 1?', 'Which port 2?', 'For one of them']);
 	await w.look(); resume(w); await w.look(); assert.equal(w.calls.length, 1); assert.doesNotMatch(w.told[0]!, /as well/, 'the broker took none of them');
+});
+test('a refusal by name that a live session of that name gave is not kept for the paused one', async () => {
+	const w = pauseRig(); pause(w); await w.look(); const live = [{ id: 'aaaaaaaa-1', name: 'Build' }];
+	const ask = async (to: string, others: typeof live, remote = false) => JSON.stringify(await parkedMail(mailKit(w, others), { content: [], details: { error: true, messageId: 'x', delivered: false, outcomeKnown: true, reason: 'Mutual ask refused' }, input: { to, action: 'ask', message: 'Which port?' } } as never, () => remote) ?? null);
+	assert.match(await ask('Build', live), /2 sessions sb knows go by Build/); assert.equal(await ask('Build', live, true), 'null', 'a teammate hears nothing of the others'); assert.deepEqual(readLedger(w.dir, w.file).missed, []);
+	for (const [n, [to, others, remote]] of ([['Build', [], false], ['Build', [], true], [id, live, false]] as const).entries()) { assert.match(await ask(to, [...others], remote), /sb kept this message/); assert.equal(readLedger(w.dir, w.file).missed.length, n + 1); }
+	assert.match(JSON.stringify(await parkedMail(mailKit(w, []), { content: [], details: { delivered: false, reason: 'Session not found' }, input: { to: 'Build', action: 'send', message: 'By name' } } as never, () => false)), /is paused, and sb kept this message/);
+});
+test('of a handover sb has no text: the sender reads that and how to send it, and the main that one was with intercom alone', async () => {
+	const handover = { action: 'handover', message: 'Finish the release' };
+	for (const when of ['under the pause', 'before it', 'before it, after a message', 'refused']) {
+		const w = pauseRig(); if (when === 'under the pause' || when === 'refused') { pause(w); await w.look(); }
+		if (when.endsWith('a message')) await queued(w, 'The release is at 5');
+		const got = when === 'refused' ? await mail(w, { delivered: false, reason: 'Session not found' }, handover) : await queued(w, 'Finish the release', 'h-1', handover);
+		if (when === 'under the pause' || when === 'refused') { assert.match(got, /sb has no text of it\. Write all of it into the message of a send to its full id/); assert.doesNotMatch(got, /sb kept/); } else pause(w);
+		assert.ok(!readLedger(w.dir, w.file).missed.some(m => /Finish/.test(m.text))); await w.look(2 * DAY); resume(w); await w.look(); assert.equal(w.told.length, 1); assert.doesNotMatch(w.told[0]!, /Finish the release/);
+		if (when === 'refused') assert.doesNotMatch(w.told[0]!, /only intercom/); else assert.match(w.told[0]!, when.endsWith('a message') ? /kept below; and one that only intercom had[^]*The release is at 5/ : /a message that only intercom had/, when);
+	}
+});
+test('a message of an older tab is named also when a new tab wrote in the same minute before the press', async () => {
+	for (const first of ['old', 'new', 'server']) {
+		const w = pauseRig(); if (first === 'old') oldWrite(w, { wake: IN_BROKER, wakeAt: w.at }); if (first === 'server') { noteMissed(w.dir, w.file, w.clock.now, 'server', 'The release is at 5', undefined, false, { id: 'k-1' }); wakeParked(w.dir, id, 'A message arrived through the sb server.'); } else await queued(w, 'The release is at 5'); // over a wake that stands, an older tab writes nothing
+		pause(w); await w.look(2 * DAY); resume(w); await w.look();
+		assert.match(w.told[0]!, first === 'old' ? /kept below; and one that only intercom had[^]*The release is at 5/ : /kept below; if a tab with an older sb wrote just then too, only intercom had that one[^]*The release is at 5/, first);
+	}
+});
+test('what the broker gave back is told without the mark, and not at all when the session had read it', async () => {
+	for (const byBoss of [true, false]) for (const read of [true, false]) {
+		const w = pauseRig(); if (byBoss) { pause(w); await w.look(); } noteMissed(w.dir, w.file, w.clock.now, 'server', 'Link state', undefined, false, { id: 'n-1', back: true });
+		if (read) brings(w, 'n-1', 'Link state'); w.data.live = { pane: 'p9' }; await w.look();
+		assert.equal(w.told.length, 1); if (read) assert.doesNotMatch(w.told[0]!, /Link state/); else assert.match(w.told[0]!, /\nMessage from server: Link state/);
+	}
+});
+test('the kept text says how many attachments there were, and that intercom alone had them', async () => {
+	for (const when of ['under the pause', 'before it', 'refused']) {
+		const w = pauseRig(), attachments = [{ name: 'a.log', content: 'secret' }, { name: 'b.log', content: 'secret' }]; if (when !== 'before it') { pause(w); await w.look(); }
+		if (when === 'refused') await mail(w, { delivered: false, reason: 'Session not found' }, { message: 'See the logs', attachments }); else await queued(w, 'See the logs', 'm-1', { attachments });
+		if (when === 'before it') pause(w); await w.look(2 * DAY); resume(w); await w.look();
+		assert.match(w.told[0]!, when === 'refused' ? /See the logs \(with 2 attachments, which did not arrive\)/ : /See the logs \(with 2 attachments, which went through intercom alone; it forgets them after a day\)/, when); assert.doesNotMatch(w.told[0]!, /secret/);
+	}
+});
+test('cards that cannot be read hold up neither his press nor his time nor an opening by hand, and are named', async () => {
+	for (const how of ['press', 'time', 'hand']) {
+		const w = pauseRig(); pause(w, how === 'time' ? { until: w.at + HOUR } : {}); await w.look(); w.d.parking!.answered = () => { throw new Error('the cards cannot be read'); };
+		await w.look(); assert.deepEqual([w.calls.length, w.read()?.unread], [0, ['its wait for an answer']]);
+		if (how === 'press') resume(w); if (how === 'time') w.clock.now = w.at + HOUR; if (how === 'hand') w.data.live = { pane: 'p9' }; await w.look();
+		assert.deepEqual([w.told.length, w.read()], [1, undefined], how); assert.match(w.told[0]!, /sb could not see whether these ended: its wait for an answer/);
+	}
 });
 test('「Wake now」 in /boss wait of a tab of 0.210.2 is his press', async () => {
 	for (const open of [false, true]) {
