@@ -167,9 +167,17 @@ test("data without a shell consumer remains light", () => {
 
 // A function named `make` held the only heavy slot of a busy machine at 0.0 cores while 17 waited: a name the command or script defines as a function is not the program of that name.
 test("a name defined as a function is not that program; its body, and the program past the function, still count", () => {
-	for (const cmd of ['make() { echo "$1"; }; x=$(make a)', "function make { :; }; make", "make() ( cd x ); make -j4 | tail", 'make() { :; }; X=1 time make; "make"; ! make', "jest() { :; }; jest", "vitest() { :; }; (vitest run)", "make() { make; }; make", "make() { :; }; make\necho 'unterminated"]) assert.equal(heavyOf(cmd), undefined, cmd);
-	for (const cmd of ["make() { :; }; command make", "make() { :; }; \\make", "make() { :; }; /usr/bin/make", 'make() { command make "$@"; }; make', "make() { :; }; env make", "make() { :; }; sudo make", "make() { :; }; echo a | xargs make", "make; make() { :; }", "make() { :; }; bash -c make", "make() { :; }; command make\necho 'unterminated"]) assert.equal(classOf(cmd), "build", cmd);
+	for (const cmd of ['make() { echo "$1"; }; x=$(make a)', "function make { :; }; make", "make() ( cd x ); make -j4 | tail", 'make() { :; }; X=1 time make; "make"; ! make', "jest() { :; }; jest", "vitest() { :; }; (vitest run)", "make() { make; }; make", 'make() { curl "$@"; }; make a b', "make() { :; }; if make; then make || make; fi"]) assert.equal(heavyOf(cmd), undefined, cmd);
+	for (const cmd of ["make() { :; }; command make", "make() { :; }; \\make", "make() { :; }; /usr/bin/make", 'make() { command make "$@"; }; make', "make() { :; }; env make", "make() { :; }; sudo make", "make() { :; }; echo a | xargs make", "make; make() { :; }", "make() { :; }; bash -c make", "make() { :; }; make\necho 'unterminated"]) assert.equal(classOf(cmd), "build", cmd);
 	assert.equal(heavyOf("make() { vitest run; }; make")?.program, "vitest");
+	for (const [name, args] of [["cargo", "build"], ["dotnet", "test"], ["npm", "test"], ["npm", "run build"], ["go", "test ./..."], ["docker", "build ."], ["pnpm", "test"], ["node", "--test"]]) {
+		const bare = heavyOf(`${name} ${args}`);
+		assert.ok(bare, `${name} ${args}`);
+		for (const words of ['"$@"', "$@", "${@}", "$*", ...(args!.includes(" ") ? [] : ['"$1"'])]) assert.deepEqual(heavyOf(`${name}() { command ${name} ${words}; }; ${name} ${args}`), bare, `what the call gave goes with it: ${name} ${args}, ${words}`);
+		for (const maybe of [`command -v ${name} >/dev/null || ${name}() { echo no; }`, `if [ -n "$DRY" ]; then ${name}() { echo no; }; fi`, `case $x in a) ${name}() { :; };; esac`, `( ${name}() { :; } )`, `x=$(${name}() { :; })`, `${name}() { :; } | cat`, `${name}() { :; }; unset -f ${name}`]) assert.equal(classOf(`${maybe}; ${name} ${args}`), bare.class, `perhaps never defined: ${maybe}`);
+	}
+	assert.equal(heavyOf('a() { b "$@"; }; b() { docker compose "$@"; }; a build')?.class, "build", "through two functions");
+	assert.equal(heavyOf('if x; then npm() { vitest run; }; fi; npm install')?.program, "vitest", "a body that may run is read");
 	assert.equal(classOf("vite() { :; }; vite; npm test"), "test", "a function is no dev server");
 	assert.equal(classOf('run() { vitest "$@"; }; run --watch'), undefined, "its flags still say it watches");
 });

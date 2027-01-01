@@ -36,7 +36,7 @@ export function planHint(planning: string, withSkill = false): string {
 		body = next;
 	}
 	body = body.replace(/\n{2,}/g, "\n").trim();
-	if (withSkill) body = `The todo fields of a plan: ${[...body.matchAll(/`([\w.]+)`:/g)].map((m) => `\`${m[1]}\``).join(", ")}; the \`coordinating\` skill sent with it says what each holds, \`graph\` being a name of its section 1.`;
+	if (withSkill) body = `The todo fields of a plan: ${[...body.matchAll(/`([\w.]+)`:/g)].map((m) => `\`${m[1]}\``).join(", ")}; the \`coordinating\` skill sent with it says what each holds, \`graph\` being a name of its section 1 and \`points\` the weight sb's budget counts.`;
 	return `${OPENING}\n${body}\n${PLAN_HINT_END}`;
 }
 
