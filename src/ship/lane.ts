@@ -35,9 +35,9 @@ export function createLane(d: LaneDeps) {
 	const { store, runner, now } = d, st = () => store.state, add = (...bodies: Body[]) => void store.append("sb", ...bodies);
 	const dirOf = (kind: RunKind) => join(d.worktrees, d.id, kind === "guard" ? "guard" : "ship");
 	const root = () => st().root!, remote = async () => (await remoteOf(root())) !== undefined, tipNow = async () => readBase(root(), st().base!, await remote());
-	/** What only this process knows, all of it a saving: since when git fails, whether this pass waits for something, what is tidied, when the red base was looked at. */
-	let failing: number | undefined, waits = false, tidied = -1, copied: string | undefined, cleared: string | undefined, basedAt = 0, looks = 0;
-	/** Pins whose entry is not known, by the look that found them first. */
+	/** What only this process knows, all of it a saving: since when git fails, what this pass waits for, what is tidied, when the red base was looked at. */
+	let failing: number | undefined, waits = new Set<Why["is"]>(), tidied = -1, copied: string | undefined, cleared: string | undefined, basedAt = 0;
+	/** Pins whose entry is not known, and when they were found first. */
 	let strange = new Map<string, number>();
 
 	// ---- commands
@@ -102,7 +102,7 @@ export function createLane(d: LaneDeps) {
 	// ---- stops
 	/** Something that may pass by itself: after two hours somebody is told, and the lane tries on. */
 	const waitOn = (why: Why, since: number, run?: string, after = TELL_MS) => {
-		waits = true;
+		waits.add(why.is);
 		if (now() - since >= after && !st().holds.lane) add({ ev: "hold", on: "lane", why, until: now() + AGAIN_MS, ...(run ? { run } : {}) });
 	};
 	/** A "not now" that is over: its step ended otherwise since, or nobody asks for it any more. While it waits or runs again the stop stands, whatever else runs. */
@@ -126,13 +126,13 @@ export function createLane(d: LaneDeps) {
 	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. */
 	async function guards(gate: readonly string[]) {
 		if (openRuns(st()).some((r) => r.kind === "guard")) return;
-		const j = st().join, merging = j !== undefined && mergeRuns(st(), j.id, j.rounds.at(-1)?.head ?? "").length > 0; // the join ends by what the base says, which `advance` reads
+		const j = st().join, round = j?.rounds.at(-1), merging = j !== undefined && round !== undefined && gateGreen(st(), j, round); // the base may hold it already: the join ends by what that says, which `advance` reads
 		for (const e of inOrder(st())) for (const step of gate.slice(0, -1)) {
 			const runs = stepRuns(st(), e.id, e.head, step), is = due(runs);
 			if (is === "ok") continue;
 			if (is === "run") return begin("guard", e.id, e.head, step);
 			if (is === "red") add({ ev: "back", entry: e.id, why: { is: "guard", ...lineOf(runs.at(-1)) }, run: runs.at(-1)!.run });
-			if (is === "lost" && !st().holds.lane && !merging) halt({ is: "lost", raw: step }, runs.at(-1)!.run);
+			if (is === "lost" && (!st().holds.lane || soft(st().holds.lane)) && !merging) halt({ is: "lost", raw: step }, runs.at(-1)!.run);
 			break;
 		}
 	}
@@ -161,7 +161,7 @@ export function createLane(d: LaneDeps) {
 	async function baseAgain(hold: Hold) {
 		const step = st().runs[hold.run ?? ""], fresh = now() - basedAt >= BASE_MS, tip = fresh ? await tipNow() : await shaOf(root(), baseRef(st().base!, await remote()));
 		if (fresh) basedAt = now();
-		if (!step || !tip || tip === step.head) return;
+		if (!step || !tip || tip === step.head || st().holds.lane !== hold) return; // git took its time: his pause may lie over it by now
 		const is = due(stepRuns(st(), "base", tip, step.step, "base"));
 		if (is === "ok") add({ ev: "go", on: "lane" });
 		else if (is === "run") await begin("gate", "base", tip, step.step, "base");
@@ -187,7 +187,7 @@ export function createLane(d: LaneDeps) {
 		}
 		fix(head, tree);
 	}
-	const repair = async (trouble: Parameters<NonNullable<Part["repair"]>>[0]) => { for (const p of d.parts) if (p.repair) return (waits = true, p.repair(trouble, st())); return false; };
+	const repair = async (trouble: Parameters<NonNullable<Part["repair"]>>[0]) => { for (const p of d.parts) if (p.repair) return p.repair(trouble, st()); return false; };
 	const read = async (j: Join, r: Round) => { for (const p of d.parts) if (p.read) return p.read(j, r, st()); return { stop: { is: "no-agent" as const } }; };
 	async function advance(j: Join, known: Settings | undefined): Promise<void> {
 		const s = st(), on = aboard(s), r = j.rounds.at(-1);
@@ -271,16 +271,15 @@ export function createLane(d: LaneDeps) {
 		}
 		const found = new Map<string, number>();
 		for (const id of await pins(root())) {
-			const e = st().entries[id], since = strange.get(id) ?? looks;
-			if (e ? e.state !== "ready" : since < looks) await unpin(root(), id);
-			else if (!e) found.set(id, since); // it may be being registered; at the next look it is one whose server was killed before it wrote the entry
+			const e = st().entries[id], since = strange.get(id) ?? now();
+			if (e ? e.state !== "ready" : now() - since >= AGAIN_MS) await unpin(root(), id);
+			else if (!e) found.set(id, since); // it may be being registered; after that time it is one whose server was killed before it wrote the entry
 		}
 		strange = found;
 		tidied = s.n;
 	}
 	async function work() {
-		waits = false;
-		looks++;
+		waits = new Set();
 		try {
 			for (let n = -1, turns = 0; n !== st().n && turns < 200; turns++) {
 				n = st().n;
@@ -294,7 +293,7 @@ export function createLane(d: LaneDeps) {
 			}
 			failing = undefined;
 			const h = st().holds.lane;
-			if (!waits && soft(h) && h!.why.is !== "not-now") add({ ev: "go", on: "lane" });
+			if (soft(h) && h!.why.is !== "not-now" && !waits.has(h!.why.is)) add({ ev: "go", on: "lane" });
 			await tidy();
 		} catch (error) {
 			const said = refusal((error as Error).message);

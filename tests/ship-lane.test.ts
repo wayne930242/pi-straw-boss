@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
+import { until } from "./fakes.ts";
 import { commit, git, HOUR, MIN, type Play, ShipWorld, type WorldOptions, write } from "./ship-world.ts";
 
 // One lane over real git with a bare remote (docs/specs/2027-01-01-ship-registry.md, "The lane"): what gets on the base, what stops it, and what a killed server leaves.
@@ -399,6 +400,87 @@ test("a guard step that breaks off twice does not end another entry's merge: the
 	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds.lane?.why.is], ["merged", w.tip(), undefined, "lost"]);
 });
 
+test("a guard step that breaks off twice after hours of 'not now' stops the lane, and that is told", async () => {
+	await open({ play: plays({ check: { code: 75, out: "the box is busy\n" } }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	for (let i = 0; i < 3; i++) await w.later(HOUR);
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["not-now", 1]);
+	w.play = plays({ check: "lost" });
+	await w.later(16 * MIN);
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["lost", 2]);
+	assert.match(w.told[1]!.text, /broke off twice/);
+});
+
+test("once git is back the lane's stop is the 'not now' it waits for", async () => {
+	await open({ ship: { gate: "test", merge: "bot" }, play: plays({ bot: { code: 75, out: "the window opens at nine\n" } }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	renameSync(w.origin, `${w.origin}.away`);
+	for (const ms of [16 * MIN, 31 * MIN]) await w.later(ms);
+	assert.equal(w.state.holds.lane?.why.is, "offline");
+	renameSync(`${w.origin}.away`, w.origin);
+	for (const ms of [MIN, HOUR, HOUR]) await w.later(ms);
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["not-now", 2]);
+});
+
+test("once the checkout is clean the lane's stop is the 'not now' it waits for", async () => {
+	await open({ remote: false });
+	write(w.root, { "b.txt": "his own\n" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	w.play = plays({ check: { code: 75 } });
+	await w.entry("fix/b", { "c.txt": "two\n" });
+	for (const ms of [HOUR, HOUR + MIN]) await w.later(ms);
+	assert.equal(w.state.holds.lane?.why.is, "dirty");
+	git(w.root, "checkout", "-q", "b.txt");
+	await w.later(16 * MIN);
+	assert.deepEqual([entry(1).state, w.state.holds.lane?.why.is, w.told.length], ["merged", "not-now", 2]);
+});
+
+test("his pause that comes while sb finds the red base repaired stays, and the red base is looked at after it", async () => {
+	await open({ ship: { gate: "test" }, play: () => ({ code: 1 }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	assert.equal(w.state.holds.lane?.why.is, "base-red");
+	w.push({ "b.txt": "repaired\n" });
+	w.play = () => "held";
+	await w.later(6 * MIN);
+	assert.deepEqual(w.running, ["test"], "the step runs on the new base");
+	const pack = join(w.dir, "pack"), [came, go] = [join(w.dir, "came"), join(w.dir, "go")];
+	writeFileSync(pack, `#!/bin/sh\ntouch '${came}'\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\nexec git-upload-pack "$@"\n`, { mode: 0o755 });
+	git(w.root, "config", "remote.origin.uploadpack", pack);
+	w.release("test", { code: 0 });
+	w.now += 6 * MIN; // so the base is fetched again
+	const look = w.ship.look();
+	await until(() => existsSync(came), "the fetch", 20_000);
+	assert.ok((await w.call({ do: "hold", role: "boss" })).ok);
+	writeFileSync(go, "");
+	await look;
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, w.state.holds.lane?.under?.why.is], ["hold", "base-red"]);
+	assert.ok((await w.call({ do: "go", role: "boss" })).ok);
+	await w.settle();
+	assert.notEqual(w.state.holds.lane?.why.is, "hold");
+	assert.equal(w.events.filter((e) => e.ev === "go").length, 2, "his, then sb's for the repaired base");
+});
+
+test("without merge, a guard step that breaks off twice as the server is killed after its push does not end the join: what it pushed has passed", async () => {
+	await open({ play: plays({ test: "held" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	w.play = plays({ check: "held" });
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	await w.settle();
+	w.release("check", "lost");
+	await w.settle();
+	git(w.root, "push", "-q", "origin", `${w.state.join!.rounds[0]!.head}:refs/heads/main`);
+	w.release("test", { code: 0 });
+	w.release("check", "lost");
+	w.restart();
+	await w.settle();
+	assert.deepEqual([entry(1).state, at(0)?.unchecked, w.state.holds.lane?.why.is], ["merged", undefined, "lost"]);
+});
+
 test("a gate whose end nobody can tell is no red: it runs again, and the base is not asked", async () => {
 	let runs = 0;
 	await open({ ship: { gate: "test" }, play: () => ({ code: runs++ ? 0 : null }) });
@@ -534,14 +616,16 @@ test("a push refused during his pause is told at once, and the lane stands when 
 	assert.deepEqual([w.told.length, w.running, w.ran.length, w.state.holds.lane?.why.is], [1, [], 1, "refused"], "the gate is not run again for nothing");
 });
 
-test("a pin with no entry is left alone at the first look, as it may be being registered, and goes at the second", async () => {
+test("a pin with no entry is left alone for 15 minutes, as it may be being registered, and goes then", async () => {
 	await open({ ship: { gate: "test" } });
 	const { head } = w.branch("fix/new", { "b.txt": "two\n" }), pins = () => git(w.root, "for-each-ref", "--format=%(refname)", "refs/sb/ship");
 	git(w.root, "update-ref", "refs/sb/ship/enew", head); // `ship` pins the commit, then writes the entry: here the server was killed between the two
 	w.restart();
-	await w.ship.look();
+	for (let i = 0; i < 3; i++) await w.ship.look();
 	assert.equal(pins(), "refs/sb/ship/enew");
-	await w.ship.look();
+	await w.later(14 * MIN);
+	assert.equal(pins(), "refs/sb/ship/enew");
+	await w.later(MIN);
 	assert.equal(pins(), "");
 });
 
