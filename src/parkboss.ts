@@ -3,10 +3,11 @@ import { sending } from './commandmail.ts';
 import { changePark, parkedRoles, type Sleeping, wakeParked } from './roles.ts';
 import { noteMissed } from './revive.ts';
 import { commandOwner, commandRecord } from './seat.ts';
-import { lastAsk } from './waitparking.ts';
+import { lastAsk, standing } from './waitparking.ts';
 
 export const ROUND = 'sb: parked questions for this command center. The local dialog handles them; do not ask again. ';
-export const waitingForBoss = (dir: string) => parkedRoles(dir).filter(r => r.park.boss && !r.park.wake && !r.park.failed && !r.park.joined).sort((a, b) => a.park.name.localeCompare(b.park.name));
+/** Never one he has paused: he is not asked again for what it waits for. */
+export const waitingForBoss = (dir: string) => parkedRoles(dir).filter(r => r.park.boss && !r.park.byBoss && !r.park.wake && !r.park.failed && !r.park.joined).sort((a, b) => a.park.name.localeCompare(b.park.name));
 export function roundHours(now: number) {
 	const hour = new Date(now).getHours();
 	return hour >= 9 && hour < 21;
@@ -29,13 +30,14 @@ export async function remindBoss(dir: string, now: number, send?: (ws: string, t
 	const sent = await send(due[0]!.workspace, owner, ROUND + key, `park-boss-${key}`).catch(() => undefined);
 	if (sent?.status !== 'sent') for (const r of due) changePark(dir, r.file, r.ended.at, p => p.boss?.round !== key ? p : { ...p, boss: { ...p.boss, owner: undefined } });
 }
-/** No second mailbox: the same ledger and exact-session delivery as an ordinary message during parking. */
-export function keepAnswer(dir: string, r: Sleeping, from: string, text: string, now: number) {
-	let kept = false;
+/** No second mailbox: the same ledger and exact-session delivery as an ordinary message during parking. Under his pause it is kept (`held`) and opens nothing. */
+/** Whether it was kept; `held`: under his pause, so nothing wakes for it. */
+export function keepAnswer(dir: string, r: Sleeping, from: string, text: string, now: number): boolean | 'held' {
+	let kept: boolean | 'held' = false;
 	changePark(dir, r.file, r.ended.at, p => {
 		const mark = from === 'wait card' ? undefined : sending(dir, from, { id: p.session, name: p.name }, text, now);
 		noteMissed(dir, r.file, now, from, text, mark?.dlv);
-		mark?.sent(); kept = true;
+		mark?.sent(); kept = standing(p) ? 'held' : true;
 		return { ...p, wake: p.wake ?? 'The boss replied.', ...(p.failed && { failed: undefined, pressed: undefined, failures: 0, told: undefined }) };
 	});
 	return kept;

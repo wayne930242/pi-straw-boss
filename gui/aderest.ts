@@ -19,6 +19,7 @@ export function whenOf(at: number, now: number): string {
 	const date = new Date(at), time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / DAY);
 	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
 }
+export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n }) : n < 1440 ? m.ade_short_hours({ n: Math.floor(n / 60) }) : m.ade_short_days({ n: Math.floor(n / 1440) })))(Math.max(0, Math.floor(ms / 60_000)));
 export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ n }) : m.ade_span({ h: Math.floor(n / 60), n: n % 60 })))(Math.max(0, Math.floor(ms / 60_000)));
 /** What its monitor watches. */
 export const watchedBy = (u: Pick<At, "monitors">): string | undefined => u.monitors?.find((x) => x.status === "running")?.what;

@@ -433,6 +433,17 @@ test("H reaches the Zen layer's toggleHistory through hotkeyOf(zen) and core.hot
 	assert.equal(hotkeyOf(pressed, false, false, "dialogs"), undefined);
 });
 
+test("an input method's own Escape, that takes back what he composes, goes up no route and shuts nothing", () => {
+	for (const composing of [{ isComposing: true }, { keyCode: 229 }]) { // Safari says it with the code alone
+		const e = key("Escape", composing);
+		world({}).core.escape(e, false);
+		assert.equal(e.prevented, 0);
+	}
+	const plain = key("Escape");
+	world({}).core.escape(plain, false);
+	assert.equal(plain.prevented, 1);
+});
+
 test("Escape, capture phase: in Zen the layer takes it and stops it only when it did; anything else (a modal, a composing key, another face) leaves it alone", () => {
 	const took = world({ stored: "zen", zenTakesEscape: true }), e = key("Escape");
 	took.core.escape(e, true);

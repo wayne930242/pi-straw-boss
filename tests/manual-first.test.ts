@@ -28,7 +28,7 @@ async function setup(t: TestContext, prior?: "startup" | "reload" | "resume") {
 	const tell = tellVia(() => ({ isConnected: () => true, send: async (to, message) => {
 		sent.push({ to, ...message });
 		return { id: message.messageId!, delivered: true, delivery: "socket_delivered" };
-	} }), "sb-server", "capacity_notice");
+	} }), "sb-server", stateDir, "capacity_notice");
 	const deps = { stateDir, now: () => now, live: () => new Set([a.id]), cwdOf: () => project, autoOn: () => auto,
 		tell: async (to: string, text: string) => (await tell(to, text)) === "delivered", tellTower: async () => false, tellHead: async () => false,
 		log: (event: string) => assert.doesNotMatch(event, /error/) };

@@ -104,7 +104,7 @@ function showAde() {
 	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
 	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
 		const facts = el("dossier").classList; // ADE's sheet
-		ade = mountAde({ toolsDemo, loadRules: async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, loadMachines: async () => (await Promise.all([import("./machines.ts"), import("./machines.css")]))[0].mountMachines, loadNeed: async () => (await Promise.all([import("./need.ts"), import("./rules.css"), import("./need.css")]))[0].needDoor, loadShip: async () => { const { mountShip } = await loadShip(); return (deps) => mountShip({ ...deps, again: reconnect }); }, loadTools: __LIVE__ ? undefined : async () => {
+		ade = mountAde({ toolsDemo, loadRules: async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, loadMachines: async () => (await Promise.all([import("./machines.ts"), import("./machines.css")]))[0].mountMachines, loadNeed: async () => (await Promise.all([import("./need.ts"), import("./rules.css"), import("./need.css")]))[0].needDoor, loadShip: async () => { const { mountShip } = await loadShip(); return (deps) => mountShip({ ...deps, again: reconnect }); }, loadPaused: async () => (await Promise.all([import("./paused.ts"), import("./paused.css")]))[0].mountPaused, loadTools: __LIVE__ ? undefined : async () => {
 			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
 		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: true, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
@@ -320,7 +320,9 @@ function report(next: Status) {
 	settings.live(next.state === "live");
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
+	const turned = (document.body.dataset.stale ?? "false") !== String(stale);
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);
+	if (turned) showAde(); // the buttons of its pane of paused work follow the link, and no snapshot comes while it is down
 	const record = stale ? linkHome.lastReport() : "";
 	document.body.toggleAttribute("data-recorded", !!record);
 	if (el("map-last").textContent !== record) {

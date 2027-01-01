@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IntercomLike } from "./kit.ts";
+import { keepParked } from "./parkedsend.ts";
 import type { Reply } from "../control.ts";
 import { stamp } from "../header.ts";
 import type { Net } from "../net.ts";
@@ -43,13 +44,14 @@ export type BoardPanel = ReturnType<typeof createBoardPanel>;
 /**
  * The server's way to tell a live session: one intercom message under a `board_clear` header (or the kind given, or a call's own `as`), from the server's own session id; `noWake` makes it a note the
  * session reads on its next turn (the job wire's `queued`). `delivered` only when the session's connection took it, `queued` when the broker holds it, `false` while it is not connected, when the send
- * fails, or when the broker says nothing of how.
+ * fails, or when the broker says nothing of how. What the boss has paused is `queued` too: sb keeps the text until he continues (parkedsend.ts).
  */
-export const tellVia = (client: () => Pick<IntercomLike, "isConnected" | "send"> | undefined, serverId: string, given: "board_clear" | "auto_notice" | "capacity_notice" | "car_notice" | "link_job" | "evidence_request" | "line_notice" = "board_clear") => async (to: string, text: string, as?: "capacity_grant" | "dispatch", o: { noWake?: boolean; item?: string; /** The same for every try of one message, so that a receiver drops a copy it has; else each send has its own. */ messageId?: string } = {}): Promise<Told> => {
+export const tellVia = (client: () => Pick<IntercomLike, "isConnected" | "send" | "cancelMessage"> | undefined, serverId: string, stateDir: string, given: "board_clear" | "auto_notice" | "capacity_notice" | "car_notice" | "link_job" | "evidence_request" | "line_notice" = "board_clear") => async (to: string, text: string, as?: "capacity_grant" | "dispatch", o: { noWake?: boolean; item?: string; /** The same for every try of one message, so that a receiver drops a copy it has; else each send has its own. */ messageId?: string } = {}): Promise<Told> => {
 	const kind = as ?? given;
 	const c = client();
 	if (!c?.isConnected()) return false;
 	const message = stamp({ from: { name: "straw boss", id: serverId, role: "session" }, kind, scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false, ...(o.item ? { item: o.item } : {}) }, text); // a queued dispatch offer carries its item (TD-F004)
 	const sent = await c.send(to, { text: message, messageId: o.messageId ?? `${kind.replace("_", "-")}-${randomUUID()}`, ...(o.noWake ? { noWake: true } : {}) }).catch(() => undefined);
+	if (sent) try { if (await keepParked(stateDir, c, to, serverId, message, sent)) return "queued"; } catch { return false; /* not kept: the broker alone would forget it */ }
 	return sent?.delivered !== true ? false : sent.delivery === "socket_delivered" ? "delivered" : sent.delivery === "queued" ? "queued" : false;
 };

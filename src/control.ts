@@ -9,9 +9,10 @@ import { defaultDequeue, keyLabel } from "./dequeuekey.ts";
 import { createKeys } from "./keys.ts";
 import { createRuns } from "./runs.ts";
 import { writeDraft } from "./topicpending.ts";
-import { lookAway, wakeAway } from './away.ts';
+import { holdAway, keepHeld, lookAway, PauseRefusal, wakeAway } from './away.ts';
+import type { KeepDone, LookDone, PauseDone, WakeDone } from './contracts/pause.ts';
 import { ReviveRefused } from './revive.ts';
-import { BOSS } from './waitparking.ts';
+import { BOSS, DAY } from './waitparking.ts';
 import type { Asked } from "./gui.ts";
 import { keysPass, type Overlay, screenOpen } from "./lan/faces.ts";
 import { linkRequest as linkRequestOwner } from "./owners.ts";
@@ -159,6 +160,28 @@ export function checkText(text: unknown): string | Reply {
 	return typed;
 }
 
+/** The routes of paused work (contracts/pause.ts): a look reads its file and changes nothing; the others are the boss's own, here or on a paired phone. */
+const PAUSED: Record<string, (dir: string, session: string, json: Record<string, unknown>, open: (session: string) => boolean) => LookDone | PauseDone | WakeDone | KeepDone | Reply> = {
+	look(dir, session) {
+		const look = lookAway(dir, session, Date.now());
+		if (!look) throw new PauseRefusal('That session is not paused.', 'gone');
+		return { look };
+	},
+	wake(dir, session, { text }) {
+		if (text !== undefined && (typeof text !== 'string' || text.length > 2000)) return no(400, 'bad_request', 'Up to 2,000 characters of what to do there.');
+		const done = wakeAway(dir, session, { by: BOSS, ...(text !== undefined && { words: text }) }, Date.now());
+		if (!done) throw new PauseRefusal('That session is not paused.', 'gone');
+		return { accepted: true, status: done.status };
+	},
+	pause(dir, session, { until, why }, open) {
+		const now = Date.now();
+		if (until !== undefined && !(typeof until === 'number' && until > now && until <= now + 30 * DAY)) return no(400, 'bad_request', 'until is a time ahead of now, in milliseconds, and at most 30 days.');
+		if (why !== undefined && (typeof why !== 'string' || why.length > 300 || /[\r\n]/.test(why))) return no(400, 'bad_request', 'why is one line of at most 300 characters.');
+		return { accepted: true, hold: holdAway(dir, session, { until, why, open }, now).hold };
+	},
+	keep(dir, session) { keepHeld(dir, session, Date.now()); return { accepted: true }; },
+};
+
 /** Boss commands that manage pairing, remote access, Wi-Fi, or the server: a paired device's composer and a new session's first message never run them, nor `gui view <mode>` (the local page and the terminal do). A slip guard, not a boundary: the key pad's terminal keys are not filtered. */
 const BOSS_LOCAL = /^\s*\/boss\s+(gui\s+(stop|rotate|remote|lan|devices|unpair|view\s+\S+)|server|lan|answer|link\s+decide)(?=\s|$)/;
 /** The Straw Link subcommands that change who may command this computer or answer for it, a team's roster or its key (bosslink.ts), and the ones that show a credential or a teammate's call: the same slip guard as `link decide`. `link` and `link status` stay readable. */
@@ -285,16 +308,16 @@ export function createControl({ stateDir, rules, need, ship, loaded, toolbox, au
 		if (scope === "asks") return asks && action === "answer" && !operate ? asks.answer(key, json, remote === true) : no(asks ? 404 : 503, asks ? "not_found" : "unavailable", asks ? "No such action." : "This server keeps no questions.");
 		if (scope === "pool") return board?.drop && key === "drop" && !action ? board.drop(json) : no(board?.drop ? 404 : 503, board?.drop ? "not_found" : "unavailable", board?.drop ? "No such action." : "This server shows no work pool.");
 		if (scope === "line") return line && key && !action ? line(key, json) : no(line ? 404 : 503, line ? "not_found" : "unavailable", line ? "No such action." : "This server keeps no lines.");
-		if (scope === 'board' && (key === 'wake' || key === 'look') && !action && !operate && stateDir) {
-			// The put-away list (away.ts): a look reads its file and changes nothing; a wake is the boss's own, with a line of what to do there or without.
-			const { session, text } = json;
-			if (typeof session !== 'string' || !session || text !== undefined && (typeof text !== 'string' || text.length > 2000)) return no(400, 'bad_request', 'Name the session, and up to 2,000 characters of what to do there.');
+		if (scope === 'board' && Object.hasOwn(PAUSED, key) && !action && !operate && stateDir) {
+			const { session } = json;
+			if (typeof session !== 'string' || !session) return no(400, 'bad_request', 'Name the session.');
 			try {
-				const done = key === 'look' ? lookAway(stateDir, session, Date.now()) : wakeAway(stateDir, session, { by: BOSS, ...(typeof text === 'string' && { words: text }) }, Date.now());
-				if (done && key === 'wake') tower?.sweepParked?.();
-				return !done ? no(409, 'refused', 'That session is not parked.') : 'text' in done ? { status: 200, body: { accepted: true, status: done.status } } : { status: 200, body: { look: done } };
+				const done = PAUSED[key]!(stateDir, session, json, (id) => !!lookup(id)?.live);
+				if ('body' in done) return done;
+				if (key === 'wake') tower?.sweepParked?.(); // looks at once; a pause is settled by the look of each minute
+				return { status: 200, body: done };
 			} catch (error) {
-				if (error instanceof ReviveRefused) return no(409, 'refused', error.message);
+				if (error instanceof ReviveRefused) return no(409, 'refused', error.message, error instanceof PauseRefusal ? { why: error.why } : {});
 				throw error;
 			}
 		}

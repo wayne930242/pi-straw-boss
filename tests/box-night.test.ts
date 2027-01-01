@@ -19,7 +19,7 @@ async function night(fix:(t:string)=>string, seenWorking:boolean){
     const line=(at:number,e:any)=>{appendFileSync(file,JSON.stringify({timestamp:new Date(at).toISOString(),...e})+'\n');utimesSync(file,new Date(at),new Date(at));};
     line(start,{type:'message',message:{role:'user',content:'go'}});line(start,{type:'message',message:{role:'assistant',content:[{type:'text',text:'done'}]}});
     const client={isConnected:()=>true,send:async(_to:string,m:any)=>{nudges++;line(clock+1000,{type:'custom_message',customType:'intercom_message',details:{from:{id:SERVER},bodyText:m.text}});line(clock+2000,{type:'message',message:{role:'user',content:'New intercom message above.'}});line(clock+40000,{type:'message',message:{role:'assistant',content:[{type:'text',text:'Still waiting.'}]}});busy=clock+40000;return {delivered:true,delivery:'socket_delivered'};}};
-    let busy=0;const tell=tellVia(()=>client as never,SERVER,'capacity_notice');
+    let busy=0;const tell=tellVia(()=>client as never,SERVER,slot.stateDir,'capacity_notice');
     return {b,i,slot,dir,file,worked:createWorked(SERVER,()=>clock,undefined,()=>true),sample:boxSampler(slot,'x',()=>clock),acted:start,tell:(id:string,t:string)=>tell(id,fix(t)),working:()=>seenWorking&&clock<busy};
   }));
   for(let s=0;s<=600*4;s++){clock=start+s*15000;

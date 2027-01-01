@@ -460,6 +460,12 @@ test("F005: in ADE the details sheet takes the focus, and gives it back to its b
 	other.focus();
 	v.focus.details(false);
 	assert.ok(page.activeElement === other, "he is somewhere else by now");
+	const more = Object.assign(new El("button"), { className: "pz-more" }); // beside 掛起 its button stands under ⋯
+	page.body.append(more);
+	button.click();
+	v.focus.details(false);
+	assert.ok(page.activeElement === more);
+	more.remove();
 	const plain = await views({ view: "session", ws: "w", key: "sh2" }, netOf(unit("sh2")));
 	page.focused = undefined;
 	plain.view.querySelector(".head-info")!.click();

@@ -3,7 +3,7 @@ import { actsOf, holds, idles, type RowAct, type Wake } from "./adeacts.ts";
 import { shownName } from "./adelimits.ts";
 import type { rowMenu } from "./ademenu.ts";
 import { agentOf, sessionOf } from "./agent.ts";
-import { restTurns, whenOf } from "./aderest.ts";
+import { restTurns, shortSpan } from "./aderest.ts";
 import type { Put } from "./adeaway.ts";
 import { attend, drawIcon, drawState, type Finishes, finishes, nextMinute, over, putFacts, STATES, stateOf, type State, waitsOf, iconSlot } from "./adestate.ts";
 import { copyText } from "./copy.ts";
@@ -22,7 +22,7 @@ import { unitsOf } from "./units.ts";
 // ADE's list (docs/specs/2026-12-24-ade.md §4, frames 02 and 08): on top, the group of those he has to act on (需要他的 first, then errors, then stopped ones, the longest wait first); under it the agents by project, in the drawer's grouping, one line each, with the state's icon (adestate.ts) and beside it only what no icon can say: the time it goes on, its place in a queue. The word itself is in the row's title and its link's name, and in the header once he is there (the boss, 12/29: 「狀態顯示可以再更簡潔」).
 // A project's tower is no row: it is a button in the heading row, its subagents the project's first rows; it is a row in 要你處理 and in a search.
 // A row stands in one of the two places. Subagents are folded under the agent that launched them, more than three plain terminals under one line. What is over does not stay: a finished subagent leaves the list, and "done" is news that goes once he has seen it (adelimits.ts).
-export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains" | "label" | "ship"; name: string; state?: State; /** The word it says in 要你處理, a badge under a project, or a project's note. */ say?: string; badge?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; /** How many subagents its shut fold holds. */ kids?: number; route?: Route; /** The plain terminal it opens. */ plain?: string; /** What its end says in plain words in the place of a badge, how that is coloured, and the place on a ship list that its press opens (shiplines.ts). */ ship?: string; tone?: ShipTone; opens?: [repo: string, piece?: string]; /** A project's tower: the button in its heading row. */ tower?: Line; /** The session's name, where `name` says something else: a search finds it and 複製名稱 takes it. */ called?: string }
+export interface Line { id: string; kind: "project" | "agent" | "plain" | "plains" | "ship"; name: string; state?: State; /** The word it says in 要你處理, a badge under a project, or a project's note. */ say?: string; badge?: string; full?: string; /** The second line in 要你處理, and since when. */ told?: string; since?: number; sub?: true; here?: true; fold?: "open" | "shut"; /** What a press on its fold turns, when it stands open for the one on the page: that alone. */ turn?: string; /** How many subagents its shut fold holds. */ kids?: number; route?: Route; /** The plain terminal it opens. */ plain?: string; /** What its end says in plain words in the place of a badge, how that is coloured, and the place on a ship list that its press opens (shiplines.ts). */ ship?: string; tone?: ShipTone; opens?: [repo: string, piece?: string]; /** A project's tower: the button in its heading row. */ tower?: Line; /** The session's name, where `name` says something else: a search finds it and 複製名稱 takes it. */ called?: string }
 /** `top`: 要你處理; `need` of them, `more` not shown. `rows`: the projects. `known`: every line there is, shown or not. */
 export interface Listing { top: Line[]; need: number; more: number; rows: Line[]; known: Line[] }
 /** This many plain terminals of a project show by themselves. */
@@ -33,6 +33,8 @@ const NEEDS = 5;
 const TOWER = '<a class="ade-tower" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 512 512" aria-hidden="true"><use data-icon="tower"/></svg><span class="ade-ico" aria-hidden="true"></span><span></span></a>';
 interface Entry { ws?: string; block: Line[] }
 const turned = (open: boolean): Line["fold"] => (open ? "open" : "shut");
+/** A fold shut from the start. With the session on the page in it (`inside`) it stands open, until he shuts it for that one. */
+const folded = (flips: ReadonlySet<string>, id: string, inside: boolean, here?: string) => ((turn) => ({ turn, open: turn ? !flips.has(turn) : flips.has(id) }))(inside ? `${id}@${here}` : undefined);
 /** One the server left open (plainclose.ts), with what runs there. */
 interface Stay { id: string; program?: string }
 const rankOf = (l: Line) => STATES[l.state!]?.rank;
@@ -58,11 +60,11 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 		const rows = agents.flatMap((a): Line[] => {
 			const up = a === boss, id = `a:${agentOf(a.key)}`, old = before.filter((b) => agentOf(b.key) === agentOf(a.key)), subs = [...old.flatMap((b) => b.subs), ...a.subs].filter((c) => words.length || !c.ended || c.key === here || waits.has(c.key) || at < (over(c) ?? Infinity));
 			const line = (c: Row): Line => ({ id: `s:${c.key}`, kind: "agent", sub: true, name: c.name, route: { view: "session", ws: c.ws, key: c.key }, ...(old.some((b) => b.key === c.key) && !waits.has(c.key) ? { state: "closing" as const, say: STATES.closing.word() } : told(c)), ...mine(c.key) });
-			const handed = old.map(line), kids = subs.map(line), open = up || Boolean(words.length) || flips.has(id) || subs.some((c) => c.key === here);
+			const handed = old.map(line), kids = subs.map(line), f = folded(flips, id, subs.some((c) => c.key === here), here), open = up || Boolean(words.length) || f.open;
 			// Those he has to act on leave the fold and the project; what stays behind goes wherever the agent goes.
 			for (const l of [...handed, ...kids].filter(lifted)) entries.push({ ws: s.id, block: [{ ...l, sub: undefined }] });
 			const stay = kids.filter((l) => !lifted(l));
-			const own: Line = { id, kind: "agent", name: up ? `${noun("role_tower")} · ${s.label}` : a.name, ...(up ? { called: a.name } : {}), route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(up ? {} : ship?.said(agentOf(a.key))), ...(stay.length && !words.length && !up ? { fold: turned(open), ...(open ? {} : { kids: stay.length }) } : {}), ...mine(a.key) };
+			const own: Line = { id, kind: "agent", name: up ? `${noun("role_tower")} · ${s.label}` : a.name, ...(up ? { called: a.name } : {}), route: { view: "agent", agent: agentOf(a.key) }, ...told(a), ...(up ? {} : ship?.said(agentOf(a.key))), ...(stay.length && !words.length && !up ? { fold: turned(open), turn: f.turn, ...(open ? {} : { kids: stay.length }) } : {}), ...mine(a.key) };
 			const under = [...handed.filter((l) => !lifted(l)), ...(open ? stay : [])], above = lifted(own) && found(own);
 			if (above) entries.push({ ws: s.id, block: up ? [own] : [own, ...under] });
 			if (up) return (tower = own), words.length && !lifted(own) ? [own, ...under] : under;
@@ -76,17 +78,11 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 	const head = net.head, top: Line | undefined = head && { id: "head", kind: "agent", name: noun("head_tower"), route: { view: "head" }, ...stateOf({ ...head, tower: true }, waits, at, read), ...mine(head.key) };
 	if (top && lifted(top)) entries.push({ block: [top] });
 	for (const l of ship?.needs ?? []) entries.push({ block: [l] });
-	// Those sb put away: one that somebody must act on stands above, the rest behind one line at the end, the tabs that closed by themselves behind a second in it.
+	// Paused work is the pane's (paused.ts): what stands here of it is what somebody has to act on, and behind one line at the end the tabs that closed by themselves.
 	const put = net.away, asleep = (p: Put): Line => ({ id: `z:${p.session}`, kind: "agent", sub: true, name: p.name, route: { view: "session", ws: p.workspace, key: p.session }, ...stateOf(putFacts(p), waits, at, read), ...mine(p.session) });
-	const resting = [...(put?.needs ?? []), ...(put?.rows ?? [])].map((p) => ({ p, l: asleep(p) })), stay = resting.filter(({ l }) => !lifted(l));
-	for (const { p, l } of resting) if (lifted(l)) entries.push({ ws: p.workspace, block: [{ ...l, sub: undefined }] });
-	const fold = (id: string, name: string, kids: Line[], more: Partial<Line>): Line[] => {
-		const inside = words.length ? kids.filter((l) => l.kind === "agent" && found(l)) : kids, open = Boolean(words.length) || flips.has(id) || kids.some((l) => l.here);
-		return inside.length ? [{ id, kind: "project", name, ...(words.length ? {} : { fold: turned(open) }), ...more }, ...(open ? inside : [])] : [];
-	};
-	const shutTabs = fold("z:closed", m.board_away_closed({ count: put?.closed.length ?? 0 }), (put?.closed ?? []).map(asleep), stay.length ? { kind: "plains", state: "done" } : {});
-	const behind = stay.length ? fold("z:away", m.board_away({ count: stay.length }), [...new Set(stay.map(({ p }) => p.project))].flatMap((name): Line[] => [{ id: `z:p:${name}`, kind: "label", name }, ...stay.filter(({ p }) => p.project === name).map(({ l }) => l)]), put!.next === undefined ? {} : { say: m.board_away_next({ time: whenOf(put!.next, at) }) }) : [];
-	const last = words.length || !behind.length || behind[0]!.fold === "open" ? [...behind, ...shutTabs] : behind;
+	for (const p of put?.needs ?? []) entries.push({ ws: p.workspace, block: [{ ...asleep(p), sub: undefined }] });
+	const closed = (put?.closed ?? []).map(asleep), inside = words.length ? closed.filter(found) : closed, f = folded(flips, "z:closed", closed.some((l) => l.here), here), unfolded = Boolean(words.length) || f.open;
+	const last: Line[] = inside.length ? [{ id: "z:closed", kind: "project", name: m.board_away_closed({ count: closed.length }), ...(words.length ? {} : { fold: turned(unfolded), turn: f.turn }) }, ...(unfolded ? inside : [])] : [];
 	// The order: by kind, then the longest wait first; one whose time nobody knows comes after, in the net's order.
 	const since = (e: Entry) => e.block[0]!.since ?? Infinity;
 	const matched = entries.map((e) => ({ ...e, block: e.block.filter(found) })).filter((e) => e.block.length).sort((x, y) => rankOf(x.block[0]!)! - rankOf(y.block[0]!)! || (since(x) === since(y) ? 0 : since(x) < since(y) ? -1 : 1));
@@ -103,10 +99,6 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
 export const turnsAt = (net: Net, at: number) => Math.min(...groupUnits(net).flatMap((s) => s.groups.flatMap((g) => g.rows)).flatMap((r) => [over(r) ?? Infinity, r.ended ? Infinity : restTurns(r.rest, at)]).filter((t) => t > at));
-
-const MINUTE = 60_000;
-/** How long, as short as the row's corner: 21 分, 1 小時, 2 天. */
-export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n }) : n < 1440 ? m.ade_short_hours({ n: Math.floor(n / 60) }) : m.ade_short_days({ n: Math.floor(n / 1440) })))(Math.max(0, Math.floor(ms / MINUTE)));
 
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first; in the list's order, and one he seldom talks to only when there is no other. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {
@@ -140,11 +132,17 @@ export function mountList({ flips, plain, ship = async () => {}, away = () => un
 	/** The terminals he has closed, whatever a snapshot from before says; and what a row says of a close, by the line's id. */
 	const gone = new Set<string>(), notes = new Map<string, Partial<Line>>();
 	const left = (from: Net): Net => ({ ...from, plain: from.plain?.flatMap((p) => (gone.has(p.id) ? [] : notes.get(`x:${p.id}`)?.state === "closing" ? { ...p, idle: undefined } : p)) });
+	const turn = (l: Line) => {
+		// One he shuts for the one on the page does not open again behind him; one he opens by hand is open for each in it, also those he shut it for.
+		for (const f of [...flips.get()]) if (l.turn ? f === l.id : l.fold === "shut" && f.startsWith(`${l.id}@`)) flips.flip(f);
+		flips.flip(l.turn ?? l.id);
+		redraw(true);
+	};
 	const make = (l: Line) => {
-		const fold = tap("ade-turn"), go = l.route ? hc("a", "ade-go") : l.kind === "label" ? hc("span", "ade-go") : tap("ade-go");
-		const flip = () => (flips.flip(l.id), redraw(true));
+		const fold = tap("ade-turn"), go = l.route ? hc("a", "ade-go") : tap("ade-go");
+		const flip = () => turn(lineOf(row) ?? l);
 		fold.onclick = flip;
-		if (!l.route && l.kind !== "label") go.onclick = () => (l.opens ? void (notes.delete(l.id), ship(...l.opens).catch(() => (notes.set(l.id, { ship: m.ade_retry(), say: m.ade_retry() }), redraw(true)))) : l.plain ? plain(l.plain) : (row.dataset.fold || box.value) && flip()); // a project with a tower alone has nothing to fold
+		if (!l.route) go.onclick = () => (l.opens ? void (notes.delete(l.id), ship(...l.opens).catch(() => (notes.set(l.id, { ship: m.ade_retry(), say: m.ade_retry() }), redraw(true)))) : l.plain ? plain(l.plain) : (row.dataset.fold || box.value) && flip()); // a project with a tower alone has nothing to fold
 		const line = h("span", { class: "ade-line", "aria-hidden": "true" }, hc("b", "ade-word"), hc("span", "ade-told"), hc("span", "ade-kids"));
 		const row = h("div", { class: "ade-row", "data-kind": l.kind }, fold, iconSlot(), go, line, h("span", { class: "ade-time", "aria-hidden": "true" }));
 		if (l.plain || l.id.startsWith("t:")) {
@@ -203,7 +201,7 @@ export function mountList({ flips, plain, ship = async () => {}, away = () => un
 		if (a.do === "talk" || a.do === "open") go();
 		if (a.do === "term" || a.do === "info") (go(), show(a.do, a.key));
 		if (a.do === "copy") void copyText(name).then((ok) => void (ok || choose(name, [])));
-		if (a.do === "fold") (flips.flip(l.id), redraw(true));
+		if (a.do === "fold") turn(l);
 		if (a.do === "wake") a.press!();
 		if (a.do === "shut") void shut(l);
 		if (a.do === "add") {

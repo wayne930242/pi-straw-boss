@@ -20,6 +20,7 @@ import { handedNote, wantsResult } from "../moments.ts";
 import { cutText } from "./logbook.ts";
 import { blindNotice, routeCovered, type RouteMatch, routeMatch, routeNotice, towerSender } from "./topicroute.ts";
 import { parkedRoles, wakeParked } from '../roles.ts';
+import { standing } from '../waitparking.ts';
 import { baseId, deliveryId, hashOf } from "./towerseen.ts";
 
 // The door of a project's integrator (docs/specs/2026-12-02-tower-direct.md §1): a car slip goes to the project's one integrator, found or opened by the opener (opener.ts, `role: "integrator"`), and is forwarded to it as its
@@ -235,7 +236,9 @@ export async function directRoute(d: RouteDeps, c: DirectCall, route: string): P
 		});
 		if (parked.length === 1) {
 			const to = parked[0]!.park.session;
-			if (wakeParked(d.stateDir, to, 'The tower has a route for your topic.')) return fallback('parked', `sb route: a wake was requested for the parked owner of ${shown} (session ${to}). Forward the event when it rejoins; nothing was handed on yet. Do not open a duplicate.`);
+			const asked = wakeParked(d.stateDir, to, 'The tower has a route for your topic.');
+			if (asked && standing(asked)) return fallback('parked', `sb route: the boss paused the owner of ${shown} (session ${to}). The work waits until he continues it, or the boss decides: keep the event, nothing was handed on. Do not open a duplicate.`);
+			if (asked) return fallback('parked', `sb route: a wake was requested for the parked owner of ${shown} (session ${to}). Forward the event when it rejoins; nothing was handed on yet. Do not open a duplicate.`);
 		}
 	}
 	// A tower's route goes to a run as before (towerroute-F002): the run hands it on and relays the result.

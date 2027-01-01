@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { afterEach, test } from "node:test";
 import { carMoves } from "../src/server/cartodos.ts";
 import { CarBook } from "../src/server/carbook.ts";
@@ -533,7 +534,7 @@ test("CR-F005: a notice whose answer was lost goes again under the same id with 
 	assert.equal(new Set(of(INTEG).map((s) => s.id)).size, 2, "one id for each car");
 	assert.equal(new Set(at.sent.map((s) => s.id)).size, 4, "and for each recipient");
 	const sent: { messageId?: string }[] = [];
-	await tellVia(() => ({ isConnected: () => true, send: async (_to: string, m: { messageId?: string }) => (sent.push(m), { id: "x", delivered: true, delivery: "queued" }) }) as never, "sb", "car_notice")(COORD, "x", undefined, { messageId: "car-1-held" });
+	await tellVia(() => ({ isConnected: () => true, send: async (_to: string, m: { messageId?: string }) => (sent.push(m), { id: "x", delivered: true, delivery: "queued" }) }) as never, "sb", mkdtempSync(join(tmpdir(), "sb-tell-")), "car_notice")(COORD, "x", undefined, { messageId: "car-1-held" });
 	assert.equal(sent[0]!.messageId, "car-1-held");
 });
 

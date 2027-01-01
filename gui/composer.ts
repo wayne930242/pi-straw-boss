@@ -87,6 +87,14 @@ export function liftDraft(key: string): string {
 	if (words) editDraft(key, () => sent);
 	return words;
 }
+/** Another box for the draft of a session that has no composer: what he types there is the draft. Gives how the box takes what was written elsewhere or went, also while he is in it. */
+export function draftBox(key: string, box: HTMLTextAreaElement) {
+	let own: string | undefined;
+	box.oninput = () => { liftDraft(key); if (box.value) joinDraft(key, box.value); own = draftOf(key); };
+	return () => { const now = draftOf(key); if (now !== own && box.value !== now) box.value = now; own = now; };
+}
+/** Takes from the draft the words that went from such a box; what he wrote since stays. */
+export const wentOff = (key: string, sent: string) => editDraft(key, (now) => ((words) => (words.trim() ? words : ""))(settle(now.trimStart(), sent)));
 /** The note the session's next composer says; none forgets it. */
 const leaveNote = (key: string, n?: Note) => store(`sb-draft:${key}:note`, n && JSON.stringify(n));
 /** The sessions whose box he types on in while the agent goes on in a new one (`hold`): their words stay in it until it is let go. */

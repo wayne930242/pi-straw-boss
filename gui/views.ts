@@ -39,7 +39,7 @@ export function mountFocus({ follow, data, restart, openTile, embedTerminal, onl
 		facts(now);
 		if (!ade?.() || now === was) return;
 		if (now) { api.refreshDetails(); dossierView.querySelector<HTMLElement>(".d-x")?.focus(); } // ADE's sheet takes the focus, and gives it back to its button unless he is somewhere else
-		else if (!at || at === document.body || dossierView.contains(at)) sessionView.querySelector<HTMLElement>(".head-info")?.focus({ preventScroll: true });
+		else if (!at || at === document.body || dossierView.contains(at)) (document.querySelector<HTMLElement>(".pz-more") ?? sessionView.querySelector<HTMLElement>(".head-info"))?.focus({ preventScroll: true });
 	};
 	const dossier = mountDossier(dossierView, scene, { openTile, fullScreen, ade, online, rest, reading, tools, loadSheet, files: () => reading?.files ?? session.chat?.files?.() ?? [], post: (key) => answerPost(key, () => data(key).post) });
 	const session = mountSession(scene, {

@@ -29,6 +29,8 @@ const ALLOWED: Record<string, string> = {
 	"ship.css .sh-read": "the hairline between the ship list and what he opens from it",
 	"machines.css .mx-read": "the hairline between the machines' list and what he opens at the side",
 	"rules.css .ru-foot": "the hairline above the buttons at the foot of the rules' phone sheet",
+	"paused.css html[data-mode=\"ade\"] .pz.ade-sheet:not([hidden])": "the hairline between the conversation and the pane of paused work, a column of the page",
+	"paused.css .pz-foot": "the hairline between what he reads in the pane and the buttons at its foot",
 	"style.css .pcol": "the divider between two folder columns of the picker",
 	"style.css .tower-notices .tnote + .tnote": "the hairline between two notes in a tower's list",
 	"style.css .tl-lanes": "the dashed time axis of the timeline",

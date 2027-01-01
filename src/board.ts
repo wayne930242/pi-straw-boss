@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { ticketField } from "./boardticket.ts";
 import { isGraph, type MainKind } from "./duty.ts";
 import { PLAN, type Plan, type PlanNode } from "./boardplan.ts";
+import type { ParkLine } from "./contracts/pause.ts";
 
 // The work board (docs/specs/2026-10-25-straw-link.md, Work board): each main's line about its own work, and towers read them all. Since phase B of the work pool (docs/specs/2026-12-02-todo-pool.md §8) a main's own
 // session derives its line from its todo list and name and keeps it in its capacity file (capfill.ts, boardline.ts); the folder `<state dir>/board/` is no longer read or written. This file holds the entry's shape, the text and plan
@@ -76,14 +77,7 @@ export const wireId = (device: string, session: string): string => createHash("s
 
 /** A live main as the join needs it (the net reading `tower_list` already does). `role`: "train" for a train, whose line fills from its todos as a main's does. */
 export interface LiveMain { background?: Background; activity?: string; steers?: { name: string; at: string }[]; role?: "train"; session: string; name: string; workspaceId: string; workspace: string; tab: string; state: string; cwd?: string; /** It commands work (a subagent of it runs): its entry is not stale. */ commanding?: boolean; /** Its kind (`sb_duty`): a standing main minds one system with no end, so its entry is never stale (docs/specs/2026-11-09-agent-kinds.md Phase 2). */ duty?: MainKind; /** Its Herdr pane shows `agent_status` working: its entry is not stale, whatever the broker says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」). */ paneWorking?: boolean }
-export interface ParkLine {
-	need?: string;
-	why: string; until: number; status: 'waiting' | 'red' | 'wake' | 'failed'; error?: string; command?: string; unserved?: boolean;
-	/** The wake's own words, when they say that its wait can no longer be met. */ unmet?: string;
-	/** When it should have reopened, once that has passed. */ overdue?: number;
-	/** Nothing opens: memory is critically short. */ critical?: true;
-	project?: string; since?: number;
-}
+export type { ParkLine };
 export interface LocalRow {
 	parked?: ParkLine;
 	activity?: string; role?: "train";
