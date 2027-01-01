@@ -76,4 +76,5 @@ A command that exits with 75 says "not now": sb asks again every 15 minutes and 
 ## The list
 
 `/boss ship` prints what waits, what is being joined, what came back and why, and the last versions.
+[The ship list](/pi-straw-boss/docs/guide/ship-list/) explains its words and the same list in the page.
 `/boss ship hold lane` pauses merging, with `until 14:00` or `until 2h` if you like, and `/boss ship go lane` lets it go on.

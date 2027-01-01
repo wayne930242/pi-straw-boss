@@ -3390,6 +3390,43 @@ What you choose and type stays in the tab's session storage until it is sent.
 The page cannot decline a card or take one back; `/boss auto ask` can decline.
 The routes of a blocking question, `asks/<id>/answer` and the socket's `ask-answer`, still refuse need cards.
 
+#### The ship list on the page
+
+The snapshot carries the [ship list](https://wayne930242.github.io/pi-straw-boss/docs/guide/ship-list/) as `ship: { repos }`, one `ShipView` per repository that ever used `ship` (`src/contracts/ship.ts`).
+The server makes it from the registry in memory, so a reading of the net opens no file for it.
+Without such a repository the field is missing.
+It stands beside `yards`: a repository that is on is in `ship` alone, one that is off while its project is on trains is in `yards` alone, and both fields are sent while any project is on trains.
+
+`readAt` is the time at which the server first saw the view as it is.
+A view that says the same keeps it, so time alone makes no new snapshot, and a page counts ages by its own clock.
+For a stop that sb tries again by itself, the time of the next try moves every 15 minutes.
+
+| Request | What it does |
+|---|---|
+| `GET /<token>/api/ship/<repo>/run/<run>` | The end of a command's log: at most 200 lines and 64 KB of plain text. `gone` says that it is no longer kept. |
+| `POST /<token>/api/ship/<repo>/hold` | Pauses the lane, with `until` up to that time. |
+| `POST /<token>/api/ship/<repo>/go` | Lets it go on. `since` names the stop he saw. |
+| `POST /<token>/api/ship/<repo>/allow`, `ship/plan`, `ship/answer` | 422 `refused` until sb deploys to targets, as `hold` and `go` are for a target. |
+
+`repo` and `run` are looked up among the ids that sb gave, and no path is made of anything else.
+A press goes through the operation that `/boss ship` uses and is written down as the boss's, with its door, `gui` or `phone`.
+
+Each press has an id, `press`.
+The same id again gets the first answer and does nothing more: when two arrive at once, and for an hour afterwards, also after a restart of the server (`ship/presses.json` in the state folder).
+The event that a press writes carries the id too, so a press whose answer was lost in a crash is known to be done.
+If what a press named is no longer so, the answer is 409 `changed` with the list as it is now, and nothing was done.
+A 503 `unavailable` is not kept: the same press may try again.
+
+| Who asks | List | Logs | Presses |
+|---|---|---|---|
+| This computer's page | Yes | Yes | Yes, recorded as `gui` |
+| A paired device | Yes | Yes | Yes, recorded as `phone` |
+| An operate session | None | 403 `operate_refused` | 403 `operate_refused` |
+| Anyone on an unattended computer | None | 409 `unattended` | 409 `unattended` |
+| A remote browser that is not paired | 401 | 401 | 401 |
+
+The link and a remote turn get none of it.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.

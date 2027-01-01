@@ -76,4 +76,5 @@ sb 接著會關掉它留下來還在跑的程式，例如放在背景的伺服�
 ## 清單
 
 `/boss ship` 會列出等合併的、正在合併的、退回的和原因，以及最近的版本。
+頁面上也有同一份清單，每個詞的意思見[上線清單](/pi-straw-boss/docs/zh-tw/guide/ship-list/)。
 `/boss ship hold lane` 暫停合併，可以加上 `until 14:00` 或 `until 2h`；`/boss ship go lane` 讓它繼續。
