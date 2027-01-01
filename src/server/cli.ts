@@ -43,6 +43,7 @@ import { runHeavy } from "./heavycli.ts";
 import { runHold } from "./holdcli.ts";
 import { runTurn } from "./turncli.ts";
 import { runSkylink } from "../skylink/client.ts";
+import { runTidy, type TidyDeps } from "./tidy.ts";
 import { runReload } from "./reloadcli.ts";
 import { readInput, runAuto } from "./autocli.ts";
 import { runQueue } from "./queuecli.ts";
@@ -144,6 +145,8 @@ export interface CliDeps {
 	herdrCli?: HerdrRun;
 	pruneSessions?: () => Promise<Session[]>;
 	/** Replaces parts of what `pane close` works with (the process table, the kill sequence, the waits). */ pane?: Partial<PaneDeps>;
+	/** Replaces how `tidy` finds who uses a folder, and where it looks for links. */
+	tidy?: Pick<TidyDeps, "users" | "places">;
 	/** Whether the GUI's page answers 200, which `up` waits for. */
 	pageAnswers?: (gui: { port: number; token: string }) => Promise<boolean>;
 }
@@ -192,6 +195,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 		const live = argv[1] === "return" && argv.includes("--nothing-running-in") ? await brokerSessions().catch(() => undefined) : undefined;
 		return runPool(argv.slice(1), { stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, out, err, live });
 	}
+	if (argv[0] === "tidy") return runTidy(argv.slice(1), { env, cwd: deps.cwd ?? process.cwd(), stateDir: slotOf(deps.stateDir ?? stateDirOf(env), env).stateDir, sessions: brokerSessions, usage: USAGE, out, err, ...deps.tidy }); // build folders of the caller's own (tidy.ts)
 	let args: Args;
 	try {
 		args = parseArgs(argv);

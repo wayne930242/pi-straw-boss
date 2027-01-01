@@ -16,6 +16,7 @@ import { inRun, inStandingRun } from "./runmark.ts";
 import { makeCtx, trusted } from "./server/client.ts";
 import { cliCommand } from "./server/version.ts";
 import { slotOf } from "./server/record.ts";
+import { registerTidyHint } from "./tidyhint.ts";
 import { TRAIN_EVENT } from "./trainrole.ts";
 import { callControl, type Reply } from "./server/socket.ts";
 import { beganOf } from "./startof.ts";
@@ -280,6 +281,7 @@ export function createHygiene(deps: HygieneDeps = {}) {
 			current = undefined;
 		});
 
+		if (!inert()) registerTidyHint(pi, cli); // the guard's refusal of a build folder names `cli.mjs tidy`
 		pi.on("tool_call", async (event, ctx) => {
 			if (inert()) return;
 			let what: string, targets: GuardTarget[];

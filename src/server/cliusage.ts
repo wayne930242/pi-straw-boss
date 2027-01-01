@@ -5,6 +5,7 @@ export const USAGE = `usage: cli.mjs up [--dir FOLDER --label NAME] [--timeout S
        cli.mjs restart [--reason TEXT] [--by TEXT] [--downgrade] [--force]   (refused while a train runs; --force, with --reason, restarts anyway)
        cli.mjs logs [--lines N] [--follow]
        cli.mjs worktrees prune [--json] [--apply]   (report idle linked worktrees; --apply attempts safe removal)
+       cli.mjs tidy [--look] PATH…   (delete build folders of your own, as target or node_modules, without asking: each is checked first and stays, with the reason, unless Git ignores it, this session or its child was given the worktree or scratch folder, and no process or link uses it; --look only tells)
        cli.mjs past QUERY | past fill [--dry-run]   (search local history or import finished work from main sessions)
        cli.mjs prune --dry-run   (count stale server state without changing it)
        cli.mjs queue --workspace ID (--dry-run | --quarantine SNAPSHOT | --restore SNAPSHOT) [--ids ID,ID]   (offline; restore to parked review only)

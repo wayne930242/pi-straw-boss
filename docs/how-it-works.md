@@ -2414,6 +2414,16 @@ The report gives a reason for each skip, including initialized submodules; add `
 Only `--apply` attempts `git worktree remove` followed by `git branch -d`; if Git refuses either step, sb reports the failure without forcing it.
 Every 15 minutes the primary server checks local time; from 06:30 onward it writes `<state>/worktrees/YYYY-MM-DD.json` if that day’s report is missing, including after the computer wakes. It keeps 14 days of reports; `worktrees.prune` in `config.json` defaults to `report`, with `apply` or `off` available explicitly.
 
+##### Build folders an agent deletes itself
+
+`cli.mjs tidy [--look] PATH…` lets an agent delete folders a build makes again without asking the boss, and prints one line for each path: `deleted`, or `kept` with the reason.
+A folder goes only when its name is one of a build or a package manager (`src/buildnames.ts`), Git ignores it and tracks nothing in it, it lies in a linked worktree that the session or one of its subagents was started in, or in such a folder below `scratch` in pi's agent folder, no other live session works in that worktree or scratch folder, no process works in the folder, has a file of it open or names it in its command line, and no link leads to it from another worktree, another scratch folder, `/tmp` or the checkout of a live session.
+A Git repository inside it, and a link in it that leads out of the worktree, keep it too; a main checkout is never anybody's own, and what cannot be read, as the processes on Windows, counts as a no.
+The folder is first renamed to `.sb-tidy-<name>-<pid>` beside itself, its processes and links are looked at again, and only then is it removed; if the second look fails, it gets its name back.
+Each look reads every worktree for links, which took 25 seconds with about 800 of them on a busy computer.
+Every deletion is a line in `<state>/tidy.jsonl` with the time, the session, the path and the size; `--look` changes nothing.
+When the command guard (cc-safety-net) refuses an agent's `rm -rf` of such a folder, sb adds the command with the same paths to that refusal (`src/tidyhint.ts`); the guard itself stays as it is.
+
 ##### Where it shows
 
 A train's pane carries `sb_role=train` and `sb_train=<project>/<code>`, so the net, the sidebar and the work board show a train, not a chatter; the Herdr sidebar orders the tower's subagents, the integrator, then trains by code ([Sidebar net view](#sidebar-net-view)). The page (spec §11.2): one yard per project, opened from a chip on the base header, with the forming trains and their cars, each car's acceptance chip and departure condition, one row per train (code, cars, round, steps as pills by kind, the wait in words, the load it needs, each car's notice, from the server's own record, or from the journal on disk marked as such for a car the server has not seen since it started), and a locomotive card for a train; Zen's strip adds only the train count and the waiting count.
