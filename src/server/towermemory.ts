@@ -80,7 +80,11 @@ export interface Entry {
 	strayTold?: true;
 	/** sb's own card about a rule of the boss (rulecard.ts): a press on it ends, keeps or eases that rule, by the option's place. */
 	rule?: RuleAsk;
+	/** sb's own card for his yes to a target (shipcard.ts): a press on its first option is that yes. */
+	ship?: ShipCardAsk;
 }
+/** What the ship list's card asks: the question of this id in this registry. */
+export interface ShipCardAsk { repo: string; id: string }
 /** The rule a card asks about, and the part its third option lets through, as code and in his words. */
 export interface RuleAsk { id: string; review?: { standing: number; until: number }; scope?: import("../rules/record.ts").Scope; text?: string }
 /** What a run asks of the boss: to keep a standing instruction or a decision (`add`, `text`), or to retire one (`retire`, `target` and the entry's `text` as it was). `event` and `cites`: the boss message it came from, shown to the boss as context. */

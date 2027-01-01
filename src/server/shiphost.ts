@@ -13,6 +13,7 @@ import { serverId, type Slot, towerId, towerName } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { tellOnce } from "./tellonce.ts";
 import type { Towers } from "./towertypes.ts";
+import { createShipCards } from "./shipcard.ts";
 import { createShipPage, type ShipPage } from "./shippage.ts";
 import { serverCli } from "./version.ts";
 import { worktreeRoot } from "./worktreeprune.ts";
@@ -48,7 +49,8 @@ export function startShip({ slot, env, now, run, log, client, towers, unattended
 			},
 		},
 	});
-	return { ...ship, page: createShipPage(ship, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (r.do === "todos" || (await live()), ship.request(r)) }; // the answer names the owners that are there now; what every session's own look asks names none
+	const cards = createShipCards({ slot, now, lang: () => langOf(localeOf(env, slot.stateDir)), asks: ship.asks, log }), after = <T>(done: T): T => (cards.sync(), done), press: Ship["press"] = async (p, door) => after(await ship.press(p, door));
+	return { ...ship, press, look: async () => after(await ship.look()), page: createShipPage({ ...ship, press }, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (r.do === "todos" ? ship.request(r) : (await live(), after(await ship.request(r)))) }; // the answer names the owners that are there now; what every session's own look asks names none
 }
 /** The control socket's `ship`. */
 export function shipReply(ship: Ship | undefined, primary: boolean, request: Request): Promise<Reply> | undefined {
