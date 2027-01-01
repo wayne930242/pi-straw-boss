@@ -2,8 +2,8 @@ import { forEachChild, parse, type CommandArgument, type Function as ShellFuncti
 import { pathAt } from "./local.ts";
 import { consume, type Pipe, shellStreams } from "./streams.ts";
 
-/** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. */
-export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean; /** The script, there before the command, that it stands in. */ disk?: string }
+/** hitOnly marks a guess in malformed text: it may find a runner but cannot establish a long-lived server. `own`: the words call a function of that script, not a program. */
+export interface Call { argv: string[]; text: string; assignments: string[]; hitOnly?: boolean; own?: boolean; /** The script, there before the command, that it stands in. */ disk?: string }
 /** Reads an existing script `name` that the segment `text` runs in the folder `cwd`. */
 export interface Local { cwd: string; read(name: string, cwd: string | undefined, text: string): string | undefined }
 /** Where a `cd` leads. Where only the shell knows (`cd "$(git rev-parse --show-toplevel)"`), the folder the command began in is the likeliest. */
@@ -13,6 +13,10 @@ function moved(local: Local | undefined, cwd: string | undefined, args: string[]
 }
 const value = (w: CommandArgument) => w.type === "Word" ? w.value : `${w.name}=${w.value.type === "Word" ? w.value.value : ""}`;
 const shell = /(?:^|\/)(?:bash|sh|zsh)$/;
+/** The words `core` takes off that leave the name to a function: any other (`command`, `env`, `sudo`, `xargs`…) runs the program past it. */
+const KEEPS_FUNCTION = /^(?:[{}!]|time|-p|[A-Za-z_]\w*=[\s\S]*)$/;
+/** The names text that does not parse defines as functions, less those it also names past the function (`command make`, `\make`). */
+const definedIn = (text: string) => new Set([...text.matchAll(/(?:^|[\n;&|(){}])[ \t]*(?:function[ \t]+([\w-]+)|([\w-]+)[ \t]*\([ \t]*\))/g)].map((m) => (m[1] ?? m[2])!).filter((name) => !new RegExp(`(?:\\bcommand[ \\t]+|\\\\)${name}(?![\\w-])`).test(text)));
 
 /** A shell reads either its -c string, a named script, or stdin. Positional arguments after -s do not name a script. */
 function script(argv: string[], stdin: string | undefined, file: (name?: string) => string | undefined) {
@@ -41,7 +45,7 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 	const apart = <T>(run: () => T): T => { const at = cwd; try { return run(); } finally { cwd = at; } };
 	const charge = (length: number) => { if (++expansions > 512 || (remaining -= length) < 0) throw new Error("shell expansion limit"); };
 	function read(text: string, depth: number, fromDisk?: string) {
-		const recover = () => { for (const c of fallback(text)) calls.push(fromDisk !== undefined ? { ...c, disk: fromDisk } : c); };
+		const recover = () => { const own = definedIn(text); for (const c of fallback(text)) calls.push({ ...c, ...(fromDisk !== undefined ? { disk: fromDisk } : {}), ...(own.has(c.argv[0]!) ? { own: true } : {}) }); };
 		if (activeSource.has(text)) return;
 		if (depth > 0) charge(text.length);
 		if (depth > 8) { recover(); return; }
@@ -77,10 +81,12 @@ export function shellCalls(source: string, core: (w: string[]) => string[], fall
 			const words = n.name ? [n.name, ...n.args] : [], raw = words.map(value), argv = core(raw), start = raw.length - argv.length;
 			const assignments = [...n.prefix.filter(p => p.type === "Assignment").map(value), ...raw.slice(0, start).filter(w => /^[A-Za-z_]\w*=/.test(w)), ...(argv[0] === "export" ? argv.slice(1) : [])];
 			const visible = words.slice(start).map((w, i) => i === 0 || (w.type === "Word" && !w.parts?.some(p => p.type !== "Literal" && p.type !== "Glob")) ? value(w) : "");
-			calls.push({ argv, text: visible.join(" "), assignments, ...(fromDisk !== undefined ? { disk: fromDisk } : {}) });
+			// bash takes a function of the script for its name, unless `\name` is written or a word before it runs the program past functions.
+			const fn = words[start] && !(words[start] as { text?: string }).text?.startsWith("\\") && raw.slice(0, start).every(w => KEEPS_FUNCTION.test(w)) ? functions.get(argv[0] ?? "") : undefined;
+			calls.push({ argv, text: visible.join(" "), assignments, ...(fromDisk !== undefined ? { disk: fromDisk } : {}), ...(fn ? { own: true } : {}) });
 			if (argv[0] === "cd" || argv[0] === "pushd") cwd = moved(local, cwd, argv.slice(1));
 			if (argv[0] === "popd") cwd = local?.cwd;
-			const input = streams.input(n, pipe), stdin = input?.text, fn = functions.get(argv[0] ?? "");
+			const input = streams.input(n, pipe), stdin = input?.text;
 			if (fn && !active.has(fn)) {
 				charge(fn.body.end - fn.body.pos);
 				active.add(fn); visit(fn.body, level + 1, input); active.delete(fn);

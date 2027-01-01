@@ -165,6 +165,23 @@ test("data without a shell consumer remains light", () => {
 	for (const cmd of ["cat > x.sh <<'EOF'\nnpm test\nEOF", "sh x.sh", "echo 'npm test' | cat", "cat <<'EOF' | bash -c ':'\nnpm test\nEOF", "cat <<'EOF' | bash </dev/null\nnpm test\nEOF", "cat > r.md <<'EOF'\n$(npm test)\nEOF", "f() { npm test; }; true", "command -v npm test"]) assert.equal(heavyOf(cmd), undefined, cmd);
 });
 
+// A function named `make` held the only heavy slot of a busy machine at 0.0 cores while 17 waited: a name the command or script defines as a function is not the program of that name.
+test("a name defined as a function is not that program; its body, and the program past the function, still count", () => {
+	for (const cmd of ['make() { echo "$1"; }; x=$(make a)', "function make { :; }; make", "make() ( cd x ); make -j4 | tail", 'make() { :; }; X=1 time make; "make"; ! make', "jest() { :; }; jest", "vitest() { :; }; (vitest run)", "make() { make; }; make", "make() { :; }; make\necho 'unterminated"]) assert.equal(heavyOf(cmd), undefined, cmd);
+	for (const cmd of ["make() { :; }; command make", "make() { :; }; \\make", "make() { :; }; /usr/bin/make", 'make() { command make "$@"; }; make', "make() { :; }; env make", "make() { :; }; sudo make", "make() { :; }; echo a | xargs make", "make; make() { :; }", "make() { :; }; bash -c make", "make() { :; }; command make\necho 'unterminated"]) assert.equal(classOf(cmd), "build", cmd);
+	assert.equal(heavyOf("make() { vitest run; }; make")?.program, "vitest");
+	assert.equal(classOf("vite() { :; }; vite; npm test"), "test", "a function is no dev server");
+	assert.equal(classOf('run() { vitest "$@"; }; run --watch'), undefined, "its flags still say it watches");
+});
+test("a script's own functions are no programs either", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), run = (body: string) => (writeFileSync(join(dir, "look.sh"), body), heavyOf("bash look.sh", {}, dir)?.program);
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const look = '#!/bin/bash\nset -e\nmake() {\n  printf \'{"id":"%s"}\' "$1"\n}\nfunction build_all { make all; }\nbody=$(make one)\nbuild_all\nssh box2 "run-look $body"\n';
+	assert.equal(run(look), undefined);
+	assert.equal(run(`${look}command make\n`), "make");
+	assert.equal(run(`${look}vitest run\n`), "vitest");
+});
+
 const made = "cat > run.sh <<'EOF'\nnpm test\nEOF\n";
 for (const check of ["bash -n run.sh", "bash -en run.sh", "bash -o noexec run.sh"]) test(`syntax check only: ${check}`, () => {
 	assert.equal(heavyOf(`${made}chmod +x run.sh && ${check} && echo ok`), undefined);
