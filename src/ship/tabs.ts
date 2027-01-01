@@ -49,7 +49,7 @@ export interface TabHost {
 	/** `straw-boss` in the agent folder, beside its settings. */ stateDir: string;
 	/** `~/.herdr/worktrees`. */ worktrees: string;
 	run: HerdrRun; sleep: Sleep; mono?(): number;
-	/** Where the role files are, if not in this package. */ roles?: string;
+	/** Where the role files are, if not in this package: those only such a tab is started as in `tabs`, which the role pack (rolepack.ts) does not hand out. */ roles?: string;
 	/** How many tabs there are now, of all registries. */ seated(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
@@ -89,7 +89,7 @@ export function createTabs(d: PartDeps): Part {
 	let place: Promise<string> = Promise.resolve("");
 	const find = async () => (await servingWorkspaces(host.run, store.state.root!))[0] ?? (await terminal.createWorkspace(store.state.root!, d.name)).workspace;
 	async function open(r: TabRun): Promise<void> {
-		const root = store.state.root!, dir = dirOf(r), name = tabSession(r), role = ROLE[r.kind], file = readFileSync(join(host.roles ?? join(packageRoot(), "roles"), `${role}.md`), "utf8"), head = /^---\n([\s\S]*?)\n---\n/.exec(file), model = modelOf(r);
+		const root = store.state.root!, dir = dirOf(r), name = tabSession(r), role = ROLE[r.kind], file = readFileSync(join(host.roles ?? join(packageRoot(), "roles"), r.kind === "read" ? "" : "tabs", `${role}.md`), "utf8"), head = /^---\n([\s\S]*?)\n---\n/.exec(file), model = modelOf(r);
 		if (r.kind === "read") await checkoutAt(root, dir, r.head);
 		await assertSettingsSafe([dir]);
 		writeFileSync(at(r, "role.md"), file.slice(head?.[0].length ?? 0), { mode: 0o600 });

@@ -412,7 +412,7 @@ A longer stop is `/boss ship hold <target> until <time>`.
 | | Reader | Joiner | Deployer |
 |---|---|---|---|
 | Starts for | each round | a conflict, a red gate | a failed deploy |
-| Role file | `roles/reviewer.md`, with `ship` among its tools | `roles/joiner.md` | `roles/deployer.md` |
+| Role file | `roles/reviewer.md`, with `ship` among its tools | `roles/tabs/joiner.md` | `roles/tabs/deployer.md` |
 | Works in | the `read` worktree, reading | the ship worktree | the target's worktree, reading |
 | Ends with | `verdict` | `gate`, `back` or `stop` | one verb |
 
@@ -420,7 +420,7 @@ A longer stop is `/boss ship hold <target> until <time>`.
 
 **Capacity.** They do not go through the launch queue: a ticket there needs a live session (`src/capqueue.ts`). They start at once, also at red load, and count in the device row. That stays small: one per lane, one per target, three on a computer. On an unattended machine they count against the points. Gates wait for heavy slots like all tests, first in the line.
 
-**Brief.** sb writes it from the registry, in at most 3,000 characters: the entries (number, title, branch, head, tier, proofs, note), the joined head and its base, the settings' commands, the failing step with the path of its log, and what an earlier try found. Titles, notes and logs are marked as data. The role file holds the procedure, so no skill has to be loaded.
+**Brief.** sb writes it from the registry, in at most 3,000 characters: the entries (number, title, branch, head, tier, proofs, note), the joined head and its base, the settings' commands, the failing step with the path of its log, and what an earlier try found. Titles, notes and logs are marked as data. The role file holds the procedure, so no skill has to be loaded. What only these tabs are started as lies in `roles/tabs/`: the role pack hands out `roles/` alone, so no main finds them in its list of roles.
 
 **A dead one.** Each minute the server looks at each open `run` with a pane. It is over when the pane or its pi is gone, or after 30 minutes with no tool call. sb starts one more, with the same brief. After a second:
 
@@ -607,7 +607,7 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **3. The bus.** About 420 lines. After 2.
 
-- Files: `src/ship/{read,red}.ts`, `roles/joiner.md`.
+- Files: `src/ship/{read,red}.ts`, `roles/tabs/joiner.md`.
 - Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane).
 
 **4. Deploys.** About 750 lines. After 2.
