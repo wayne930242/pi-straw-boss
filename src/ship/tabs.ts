@@ -100,7 +100,7 @@ export function createTabs(d: PartDeps): Part {
 		if (store.closed) return void await terminal.closePane(tab.paneId); // the next server opens its own
 		keep(r, tab.paneId);
 		const args = ["--session-id", name, "--name", `ship · ${labelOf(r)}`, ...(tools ? ["--tools", tools] : []), "--append-system-prompt", at(r, "role.md"), ...(model ? ["--model", model] : []), ...(trusted(root) ? ["--approve"] : []), `@${at(r, "brief.md")}`, "This is your task."];
-		await tab.start(host.sleep, name, args, {}, (pane) => keep(r, pane)).catch((error) => { if (!(error instanceof HerdrError && error.code === "open_unknown")) throw error; }); // it may be there all the same: its pi says so
+		await tab.start(host.sleep, name, args, {}, (pane) => keep(r, pane)).catch((error) => { if (!hereOf(r) && !(error instanceof HerdrError && error.code === "open_unknown")) throw error; }); // it may be there all the same: its pi says so
 		await arrive(r);
 	}
 	/** Until its pi says it is there. The time pi's trust question is open does not count, as with a new main. */
@@ -129,7 +129,7 @@ export function createTabs(d: PartDeps): Part {
 		quiet.set(r.run, { mark, ms, last });
 		return ms >= QUIET_MS ? `no tool call for ${QUIET_MS / 60_000} minutes` : undefined;
 	}
-	const lost = (r: TabRun, why: string): void => { if (!store.closed && !store.state.runs[r.run]?.end) store.append("sb", { ev: "end", run: r.run, result: "lost", line: why.slice(0, 300) }); };
+	const lost = (r: TabRun, why: string): void => { if (!store.closed && !store.state.runs[r.run]?.end) store.append("sb", { ev: "end", run: r.run, result: "lost", line: why.length > 300 ? `${why.slice(0, 120)} … ${why.slice(-177)}` : why }); }; // a command's error has its cause at the end
 	async function close(r: TabRun): Promise<void> {
 		const seat = seatOf(r), all = await panes(host.run), pane = paneOf(all, r, seat);
 		if (pane) await terminal.closePane(pane.pane_id);

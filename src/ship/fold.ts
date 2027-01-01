@@ -27,7 +27,7 @@ export interface Hold extends Omit<Of<"hold">, keyof Pressed> { n: number; since
 export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
-export interface Owed { n: number; at: number; is: "back" | "off" | "merged" | "hold" | "unknown"; entry?: string; on?: string }
+export interface Owed { n: number; at: number; is: "back" | "gone" | "off" | "merged" | "hold" | "unknown"; entry?: string; on?: string }
 export interface State {
 	n: number;
 	/** Missing before the first call. */
@@ -53,6 +53,9 @@ export const pressedOn = (act: "hold" | "go", on: string, named: number | undefi
 /** How many verdicts are kept: one counts for its own head only. */
 const VERDICTS = 200;
 
+/** The same work shipped again: a branch name alone can be somebody else's later work, as with cars (ofOne in server/carplace.ts). */
+export const again = (a: Pick<Entry, "branch" | "owner" | "tickets">, b: Pick<Entry, "branch" | "owner" | "tickets">): boolean =>
+	a.branch === b.branch && (a.owner.session === b.owner.session || (a.owner.todo?.uid !== undefined && a.owner.todo.uid === b.owner.todo?.uid) || a.tickets.some((t) => b.tickets.includes(t)));
 export const waiting = (s: State): Entry[] => Object.values(s.entries).filter((e) => e.state === "ready" && !joining(s, e.id)).sort((a, b) => a.place - b.place);
 export const joining = (s: State, id: string): boolean => Boolean(s.join?.entries.includes(id)) && s.entries[id]?.state === "ready";
 /** The entries of the open join that are still on it. */
@@ -105,11 +108,11 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			if (old) put(old.id, { state: "gone", since: e.at, replaced: id });
 			s.entries = { ...s.entries, [id]: { ...facts, id, place, first: place, state: "ready", since: e.at } };
 			s.places = Math.max(s.places, place);
-			s.owed = s.owed.filter((o) => o.is === "merged" || o.entry === undefined || s.entries[o.entry]?.branch !== e.branch); // who ships it again need not hear why it got off before
+			s.owed = s.owed.filter((o) => o.is === "merged" || o.entry === undefined || !again(s.entries[o.entry]!, e)); // who ships it again need not hear why it got off before
 			return s;
 		}
 		case "set": { const { v: _v, n: _n, at: _at, ev: _ev, by: _by, entry, ...said } = e; put(entry, said); return s; }
-		case "gone": if (s.entries[e.entry]?.state === "ready") put(e.entry, { state: "gone", since: e.at }); return s;
+		case "gone": if (s.entries[e.entry]?.state === "ready") { put(e.entry, { state: "gone", since: e.at }); if (e.other) owe({ is: "gone", entry: e.entry }); } return s;
 		case "join": {
 			const { v: _v, n: _n, ev: _ev, by: _by, join, ...facts } = e;
 			for (const id of e.entries) put(id, { since: e.at });

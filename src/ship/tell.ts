@@ -19,7 +19,8 @@ export interface TellDeps {
 	heir(session: string): Promise<Hearer | undefined>;
 	/** What is known of one that is not live: woken with these words where it was put away, `opening` where another wake does that already, `joining` while its tab is there; else it closed. */
 	absent(session: string, wake: string, advice: string): Promise<Hearer | "opening" | "joining" | undefined>;
-	lead(root: string): Promise<Hearer | undefined>;
+	/** `joining`: without the intercom nobody is seen. */
+	lead(root: string): Promise<Hearer | "joining" | undefined>;
 	send(to: string, text: string, id: string): Promise<Took>;
 	/** A notice to the project's tower; undefined where none runs. */
 	tower(text: string, key: string, workspace?: string): Hearer | undefined;
@@ -48,6 +49,7 @@ export function createTell(d: PartDeps): Part {
 			return { what: `${what}${say("。", ". ")}${whyLine(lang, stop)}`, way: wayOn(lang, stop, base, s.settings !== undefined) };
 		}
 		const e = s.entries[o.entry!]!, name = `#${e.first} ${line(e.branch, 100)} (${short(e.head)})`;
+		if (o.is === "gone") return { what: say(`${name} 被負責人、塔台或老闆撤回了，沒有合併。`, `${name} was withdrawn by the lead, the tower or the boss, and was not merged.`) };
 		if (o.is === "off") return { what: say(`${name} 沒有合併：${d.name} 關掉了 ship。`, `${name} was not merged: ship is off in ${d.name}.`), way: say("照專案原本的方式交件。", "Hand it over the project's own way.") };
 		if (o.is === "merged") {
 			const at = `${new Date(o.at).toISOString().slice(0, 16).replace("T", " ")} UTC`, tickets = line(e.tickets.join(", "));
@@ -71,7 +73,8 @@ export function createTell(d: PartDeps): Part {
 		}
 		const last = stop?.is === "base-red" ? await each((s.versions.at(-1)?.entries ?? []).flatMap((x) => s.entries[x]?.owner.session ?? []), body, o) : undefined;
 		const lead = await d.lead(s.root!);
-		if (lead && lead.session !== heir?.session && await send(lead, body, o)) return told(lead, "lead");
+		if (lead === "joining") { if (d.now() - Math.max(o.at, born) < WAIT_MS) return; }
+		else if (lead && lead.session !== heir?.session && await send(lead, body, o)) return told(lead, "lead");
 		const tower = d.tower(body, `ship:${d.id}:${o.n}${o.entry ? `:${o.entry}` : ""}`, owner?.workspace);
 		if (tower) return told(tower, "tower");
 		const one = stop && (await each(Object.values(s.entries).filter((e) => e.state === "ready").map((e) => e.owner.session), body, o) ?? last);

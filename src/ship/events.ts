@@ -39,7 +39,8 @@ export interface Bodies {
 	/** A newer head of a branch whose entry waits takes its place: the fold does that, so no crash leaves two. */
 	ready: { entry: string; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string } } & Said;
 	set: { entry: string } & Said;
-	gone: { entry: string };
+	/** `other`: not its owner took it off, so he has to hear. */
+	gone: { entry: string; other?: true };
 	join: { join: string; version: string; base: string; entries: string[]; settings: Settings };
 	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };

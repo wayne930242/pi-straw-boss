@@ -40,7 +40,7 @@ export function startShip({ slot, env, now, run, log, client, towers, unattended
 				const park = changePark(slot.stateDir, away.file, away.ended.at, (p) => (p.wake || p.failed ? p : { ...p, wake, advice, wakeAt: now() }));
 				return park?.wake === wake ? { session: id, name: park.name } : "opening";
 			},
-			lead: async (root) => { const project = projectOf(root), sessions = project ? await live() : []; return project && sessions.length ? hearer(leadOf(slot.stateDir, project, sessions, await panes(run).catch(() => []))?.session) : undefined; },
+			lead: async (root) => { if (!client()?.isConnected()) return "joining"; const project = projectOf(root), sessions = project ? await live() : []; return project && sessions.length ? hearer(leadOf(slot.stateDir, project, sessions, await panes(run).catch(() => []))?.session) : undefined; },
 			send: tellOnce(client, serverId(slot)),
 			tower: (text, key, workspace) => {
 				const all = towers()?.status() ?? [], at = [all.find((t) => t.workspace === workspace)?.workspace, towers()?.head.status()?.workspace, all[0]?.workspace].find((ws) => ws !== undefined && towers()!.runs.notice(ws, text, key));
@@ -48,7 +48,7 @@ export function startShip({ slot, env, now, run, log, client, towers, unattended
 			},
 		},
 	});
-	return { ...ship, page: createShipPage(ship, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
+	return { ...ship, page: createShipPage(ship, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (r.do === "todos" || (await live()), ship.request(r)) }; // the answer names the owners that are there now; what every session's own look asks names none
 }
 /** The control socket's `ship`. */
 export function shipReply(ship: Ship | undefined, primary: boolean, request: Request): Promise<Reply> | undefined {

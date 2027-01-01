@@ -120,7 +120,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 |---|---|---|
 | `ready` | `entry, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
-| `gone` | `entry` | the owner withdrew it. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
+| `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |

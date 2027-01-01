@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Slip, slipsOfFiles, type Where, whereIs } from "../server/carplace.ts";
 import { iso } from "../server/phrase.ts";
 import { type CarFile, emptyCar, type StateEntry } from "../train/cars.ts";
-import type { Entry, State } from "./fold.ts";
+import { again, type Entry, type State } from "./fold.ts";
 import { readState, registries, shipDir } from "./store.ts";
 import { whyLine } from "./words.ts";
 
@@ -12,7 +12,7 @@ import { whyLine } from "./words.ts";
 
 /** The entry that has this one's work now: the newer head that took its place, or that was shipped after it got off. */
 export function current(s: State, e: Entry): Entry {
-	const all = Object.values(s.entries), next = e.replaced ? s.entries[e.replaced] : off(e) ? all.slice(all.indexOf(e) + 1).find((x) => x.branch === e.branch) : undefined;
+	const all = Object.values(s.entries), next = e.replaced ? s.entries[e.replaced] : off(e) ? all.slice(all.indexOf(e) + 1).find((x) => again(x, e)) : undefined;
 	return next ? current(s, next) : e;
 }
 /** Off the list without a merge. */
@@ -32,10 +32,12 @@ export function shipSlips(stateDir: string): Slip[] {
 	if (!ids.length) return [];
 	const key = ids.flatMap((id) => ["events.jsonl", "base.json"].map((name) => ((st) => `${id} ${st?.size} ${st?.mtimeMs}`)(statSync(join(shipDir(stateDir), id, name), { throwIfNoEntry: false })))).join("\n"), had = kept.get(stateDir);
 	if (had?.key === key) return had.slips;
+	let whole = true;
 	const slips = slipsOfFiles(ids.flatMap((id) => {
-		try { const s = readState(join(shipDir(stateDir), id)); return Object.values(s.entries).map((e) => fileOf(id, s, e)); } catch { return []; } // one that does not read must not end the waits of the others
+		try { const s = readState(join(shipDir(stateDir), id)); return Object.values(s.entries).map((e) => fileOf(id, s, e)); } catch { whole = false; return []; } // one that does not read must not end the waits of the others
 	}));
-	kept.set(stateDir, { key, slips });
+	if (whole) kept.set(stateDir, { key, slips }); // one that did not read is looked at again
+	else kept.delete(stateDir);
 	return slips;
 }
 /** What became of the entry of a `car:` link. Of one head only: a link two heads share says nothing. */

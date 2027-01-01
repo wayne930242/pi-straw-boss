@@ -48,6 +48,7 @@ test("who has to hear is owed for each entry: one merged with tickets, and nobod
 	const joined = [on, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"])] as const, back: Body = { ev: "back", entry: "ea", why: { is: "red" } };
 	assert.deepEqual(owed(state(...joined, ready("eb", "fix/a", HEAD("c")), back)), []);
 	assert.deepEqual([owed(state(...joined, back)), owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"))))], [[["back", "ea"]], []], "who ships it again need not hear of it");
+	assert.deepEqual(owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"), { owner: { session: "main-2" } }))), [["back", "ea"]], "another main's later work on a branch of that name is not it");
 });
 
 test("a newer head of a branch takes the place of the one that waits, in one event", () => {

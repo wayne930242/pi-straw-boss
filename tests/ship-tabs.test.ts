@@ -22,7 +22,7 @@ import { git, MIN, ShipWorld, write } from "./ship-world.ts";
 // The slices that ask for an agent come later, so a test writes the `run` itself, as the record holds it, and starts a new server on it.
 
 /** How the pi of a tab behaves: it comes and works, its process is gone, it never comes, or Herdr refuses to start it. */
-type Pi = "works" | "gone" | "silent" | "refused";
+type Pi = "works" | "gone" | "silent" | "refused" | "ended while it started";
 class Tabs {
 	readonly herdr: FakeHerdr;
 	readonly w: ShipWorld;
@@ -52,6 +52,7 @@ class Tabs {
 		const at = this.herdr.panes.find((p) => p.pane_id === pane);
 		if (at) at.agent_session = { value: `/s/2027-01-04_${session}.jsonl` };
 		if (how !== "silent") writeFileSync(join(run, HERE), JSON.stringify(how === "works" ? { pid: process.pid, ...beganOf(process.pid) } : { pid: 2 ** 22 + 1 }));
+		if (how === "ended while it started") throw new Error(`herdr agent start ${"with a long argument ".repeat(30)}: timed out`);
 	}
 	/** A join whose gate runs, with one reviewed entry. */
 	async joined(): Promise<Ask> {
@@ -219,6 +220,17 @@ for (const [how, pi, break_] of [
 	if (how.startsWith("it calls")) assert.match(x.runs()[0]!.end!.line!, /no tool call for 30 minutes/);
 	assert.equal(x.w.running.length, 1, "the gate runs on");
 	assert.match((await x.says(tabSession(x.runs()[1]!), { do: "verdict", ok: true }) as { error: string }).error, /This is over/);
+});
+
+test("one that came and ended while Herdr still started it did open; a start that failed says why", async () => {
+	x = new Tabs();
+	x.pi = ["ended while it started", "refused"];
+	const ask = await x.joined();
+	x.ask(ask);
+	await x.until(() => cameOf(x.w.state, ask) === "nobody");
+	const [first, second] = x.runs().map((r) => r.end!.line!);
+	assert.equal(first, "its pi is gone");
+	assert.match(second!, /^it did not open: .*no such program/);
 });
 
 test("one that calls tools lives on, however long, and a night asleep is no silence", async () => {

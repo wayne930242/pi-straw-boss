@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CAR_ROWS_EVENT, type CarRowV1 } from "../src/carline.ts";
@@ -11,11 +11,12 @@ import { createPoolWatch } from "../src/server/poolwatch.ts";
 import { slotOf } from "../src/server/record.ts";
 import { startShip } from "../src/server/shiphost.ts";
 import { parkResolver } from "../src/server/waitresolve.ts";
+import { shipFate } from "../src/ship/fate.ts";
 import { registries, shipDir } from "../src/ship/store.ts";
 import { registerShipRows } from "../src/shiprows.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { attachLedger, type Task } from "./ledger-fake.ts";
-import { commit, HOUR, MIN, type Play, ShipWorld, type WorldOptions } from "./ship-world.ts";
+import { commit, git, HOUR, MIN, type Play, ShipWorld, type WorldOptions } from "./ship-world.ts";
 
 // The owner of a ship entry (docs/specs/2027-01-01-ship-registry.md, "Who is told"): what he hears, what his todo does, and what waits for the entry.
 
@@ -54,12 +55,12 @@ function record(id: string, over: object = {}): string {
 	return file;
 }
 /** The server's own way to tell (src/server/shiphost.ts) over the world's registry: who is there is what its intercom lists. */
-function host(live: string[]) {
+function host(live: string[], there = () => true) {
 	w.ship.close();
 	const sent: { to: string; text: string }[] = [], tower: string[] = [], hears = new Set<(m: object) => void>();
 	const made = startShip({
 		slot: slotOf(w.stateDir, {}), env: { HOME: w.dir }, now: () => w.now, run: (async () => { throw new Error("no herdr"); }) as never, log: () => {},
-		client: () => ({ isConnected: () => true, listSessions: async () => live.map((id) => ({ id, name: id })), onBrokerMessage: (h: (m: object) => void) => (hears.add(h), () => hears.delete(h)), send: async (to: string, m: { text: string; messageId: string }) => (sent.push({ to, text: m.text }), hears.forEach((h) => h({ type: "message_receipt", receipt: { messageId: m.messageId }, from: { id: to } })), { id: m.messageId, delivered: true, delivery: "socket_delivered" }) }) as never,
+		client: () => ({ isConnected: there, listSessions: async () => live.map((id) => ({ id, name: id })), onBrokerMessage: (h: (m: object) => void) => (hears.add(h), () => hears.delete(h)), send: async (to: string, m: { text: string; messageId: string }) => (sent.push({ to, text: m.text }), hears.forEach((h) => h({ type: "message_receipt", receipt: { messageId: m.messageId }, from: { id: to } })), { id: m.messageId, delivered: true, delivery: "socket_delivered" }) }) as never,
 		towers: () => ({ status: () => [{ workspace: "w", label: "web" }], head: { status: () => undefined }, runs: { notice: (_ws: string, text: string) => (tower.push(text), true) } }) as never, unattended: () => false,
 	})!;
 	return { look: made.look, close: made.close, sent, tower };
@@ -128,6 +129,42 @@ test("withdrawn, or sent home by off, the todo opens again", async () => {
 	await w.settle();
 	await m.look();
 	assert.deepEqual([m.status(), w.told.length], ["in_progress", 1]);
+});
+
+test("another main's later work on a branch of the same name does not count as the one that was withdrawn", async () => {
+	await open({ play: () => "held" });
+	const m = main(), a = await ship("fix/a");
+	await m.look();
+	w.now += MIN;
+	await w.call({ do: "withdraw" });
+	await m.look();
+	w.now += 72 * HOUR;
+	git(a.dir, "checkout", "-q", "--detach"); git(w.root, "branch", "-D", "fix/a"); git(a.dir, "checkout", "-q", "-b", "fix/a", "origin/main");
+	commit(a.dir, { "other.txt": "x\n" });
+	await w.review(a.dir);
+	assert.ok((await w.call({ session: "main-2", cwd: a.dir, ...todo("fix/a", V, "Other work") })).ok);
+	await pass();
+	await m.look();
+	assert.deepEqual([state(), m.status(), shipFate(w.stateDir, `car:${a.head}`)?.is], [["gone", "merged"], "in_progress", "back"]);
+});
+
+test("an entry that the lead withdraws is told to its owner", async () => {
+	await open({ play: () => "held" });
+	const a = await ship("fix/a");
+	w.now += MIN;
+	assert.ok((await w.call({ do: "withdraw", entry: "1", role: "lead", session: "lead-1" })).ok);
+	await w.settle();
+	assert.deepEqual(w.told.map((t) => t.to), ["main-1"]);
+	assert.match(w.told[0]!.text, new RegExp(`^#1 fix/a \\(${a.head.slice(0, 7)}\\) was withdrawn by the lead, the tower or the boss, and was not merged\\.\\s+Todo #7 opens again\\.`));
+});
+
+test("a registry that does not read for a moment is read again", async () => {
+	await open({ play: () => "held" });
+	const a = await ship("fix/a"), file = join(shipDir(w.stateDir), registries(w.stateDir)[0]!, "events.jsonl"), is = () => shipFate(w.stateDir, `car:${a.head}`)?.is;
+	chmodSync(file, 0);
+	assert.equal(is(), undefined);
+	chmodSync(file, 0o600);
+	assert.notEqual(is(), undefined);
 });
 
 test("an entry with tickets tells in one line what closes them, one without tells nothing", async () => {
@@ -277,6 +314,20 @@ test("an owner who does not come back within ten minutes, or who closed: the tow
 	assert.match(s.tower[0]!, /fix\/a[\s\S]*came back: The tests failed/);
 	assert.doesNotMatch(s.tower[0]!, /opens again/);
 	s.close();
+});
+
+test("a stop waits for the lead while the intercom is away, ten minutes at most", async () => {
+	await open();
+	w.ship.close();
+	writeFileSync(join(w.home, "events.jsonl"), `${[...w.events, { v: 1, n: w.events.at(-1)!.n + 1, at: w.now, by: "sb", ev: "hold", on: "lane", why: { is: "refused" } }].map((e) => JSON.stringify(e)).join("\n")}\n`);
+	const h = host([], () => false);
+	try {
+		await h.look();
+		assert.deepEqual([h.tower, w.state.owed.length], [[], 1]);
+		w.now += 11 * MIN;
+		await h.look();
+		assert.equal(h.tower.length, 1);
+	} finally { h.close(); }
 });
 
 test("car: waits read the registry as well as the car book", async () => {
