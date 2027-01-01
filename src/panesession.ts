@@ -36,6 +36,7 @@ import { registerChildPool } from "./pool/waittool.ts";
 import { registerChildPoolGuard } from "./pool/fence.ts";
 import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerRules } from "./rules/hook.ts";
+import { registerShipVerdict } from "./shiptool.ts";
 import { registerHeavy } from "./heavyguard.ts";
 import { registerLineEnd } from "./lineend.ts";
 import { registerHookGuard } from "./hookgrants.ts";
@@ -183,6 +184,7 @@ export function registerChild(pi: ExtensionAPI, cfg: Config) {
 	const kit = createKit(pi, cfg), { guiDir } = kit;
 	if (where(env).sbPane || !env.STRAW_BOSS_RUN_NONCE) registerLinkGuard(pi.events);
 	registerThreadTools(pi, env);
+	registerShipVerdict(pi, env); // a reviewer child's word on a commit (shiptool.ts)
 	registerRules(kit, { child: true }); // the boss's rules hold for a child too, linked or not
 	if (!env.STRAW_BOSS_RUN_NONCE) {
 		registerChildPool(kit);registerTicketClaims(kit);

@@ -77,6 +77,7 @@ import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerWorkGate } from "./workgate.ts";
 import { registerRules } from "./rules/hook.ts";
 import { createRuleTool } from "./rules/tool.ts";
+import { createShipTool } from "./shiptool.ts";
 import { parkedQuestions } from './parkdialog.ts';
 import { createParking, type Parking } from "./park.ts";
 import { createReloadSelf } from "./reloadself.ts";
@@ -164,7 +165,8 @@ export function createStrawBoss(deps: Deps = {}) {
 		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, cardDeps), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
-		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
+		const ship = createShipTool(kit, { remote: () => Boolean(s.remoteOrigin || link.remoteScope()) }); // ship: hands a finished branch to the lane of its repository (shiptool.ts)
+		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), ship.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		const closeout = mainCloseout(kit, () => host.sessions());
 		closeSelf = createClosing(kit, async () => {

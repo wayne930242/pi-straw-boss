@@ -55,6 +55,8 @@ import { createLog, tailLog } from "./log.ts";
 import { type Cars, carsReply, startCars } from "./carops.ts";
 import { answerForPeer, ownerAnswer, type OwnerOps, ownerReply } from "./ownerops.ts";
 import { reviewOpenRules, ruleReply } from "./ruleops.ts";
+import { shipReply, startShip } from "./shiphost.ts";
+import type { Ship } from "../ship/ops.ts";
 import { localeOf } from "../locale.ts";
 import { claimsReply } from "./claimops.ts";
 import { type AskOps, startAsks } from "./askops.ts";
@@ -344,7 +346,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		...(prior?.gui ? { gui: prior.gui } : {}), ...(prior?.lastError ? { lastError: prior.lastError } : {}), ...(prior?.lastRestart ? { lastRestart: prior.lastRestart } : {}),
 		...(aclStarted ? { started: aclStarted } : {}), ...((birth) => (birth ? { birth } : {}))(birthOf(pid)), ...detachOf, log: fileOf(slot, "log"), socket: endpoint, secret, intercomId: serverId(slot),
 	};
-	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined;
+	let phase: "starting" | "ready" | "restarting" | "stopping" = "starting", client: IntercomLike | undefined, leaving: Promise<void> | undefined, guiHost: ReturnType<typeof createGuiHost> | undefined, towers: Towers | undefined, ship: Ship | undefined;
 	const at = () => new Date(now()).toISOString();
 	/** The server's own broker connection is up (S4); assigned with the connect loop below. */
 	let online: () => Promise<void> = async () => {};
@@ -511,6 +513,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const autoAnswer = autoReply(auto, request, unattended, round) ?? roundReply(round, request, slot.primary); if (autoAnswer) return round && request.cmd === "auto-check" ? round.withNight(autoAnswer as Reply, request) : autoAnswer;
 		const owners = procsReply(procs, request) ?? watchReply(dog, request, () => towerRuns().enabled) ?? threadReply(threads?.threads, request, threads?.sessionsDir ?? "") ?? reloadReply(reloads, request); if (owners) return owners;
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
+		const shipped = shipReply(ship, slot.primary, request); if (shipped) return shipped; // the ship list (src/ship/, shiphost.ts)
 		const ruled = ruleReply({ slot, now }, request); if (ruled) return ruled; // the boss's rules (ruleops.ts)
 		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => (cars?.book.unread === undefined ? cars?.book.slips() : undefined), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
 		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
@@ -790,6 +793,11 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		kidsPort: { pages: () => guiHost?.pages() ?? 0, ...o.towers?.kidsPort },
 		runs: { ...o.towers?.runs, signal: (sig) => { const r = runNotice(sig), sent = reporter?.notify(r.key, r.notice, r.scope); o.towers?.runs?.signal?.(sig); return sent; } },
 	});
+	if ((ship = startShip({ slot, env, now, run: cfg.run, log: (event, facts) => log.line(event, facts), client: () => client, towers: () => towers }))) {
+		stops.push(ship.close);
+		timers.push(setInterval(() => void meter.run("ship", () => ship!.look()), 60_000));
+		void ship.look(); // what the server before left in the middle
+	}
 	stops.push(cfg.watch(() => {
 		log.line("herdr-takeover");
 		void towers?.takeover().catch((error: Error) => recordError("towers", error.message));

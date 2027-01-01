@@ -91,8 +91,9 @@ test("sb's tools registered outside a child, less those in a child, equal PARENT
 	// `train_car` is added at the join only where an sb server is reachable (traincar.ts, `enabled`), which a fake world has not: recorded through its own registrar.
 	trainCarTool({ pi: { on: () => {}, registerTool: (tool: { name: string }) => seen.add(tool.name) }, s: { isTower: false, isTrain: true }, cfg: { now: Date.now }, me: () => "main-1" } as never, () => undefined, { client: {}, enabled: () => true, keepRegistering: () => {} } as never, async () => {})();
 	// `link_job` (docs/specs/2026-12-06-straw-link-later.md §0) is registered where Straw Link is set up, in a child too: it is no parent's only.
-	const linkedChild = world.agent({ id: "c2", pane: "wA:p8", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-2" } });
+	const linkedChild = world.agent({ id: "c2", pane: "wA:p8", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-2", PI_SUBAGENT_AGENT: "reviewer" } });
 	await linkedChild.start();
+	assert.ok(linkedChild.tools.has("ship") && seen.has("ship"), "a reviewer child reports with ship, a main hands over with it");
 	assert.ok(linkedChild.tools.has("link_job") && seen.has("link_job"), "a child and a main both have link_job once Straw Link is set up");
 	for (const name of linkedChild.tools.keys()) seen.delete(name);
 	assert.deepEqual([...seen].sort(), [...PARENT_ONLY].sort());

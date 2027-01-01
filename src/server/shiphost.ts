@@ -1,0 +1,45 @@
+import { type HerdrRun, panes, type Session } from "../herdr.ts";
+import { leadOf, projectOf } from "../lead.ts";
+import { localeOf } from "../locale.ts";
+import { lineageHead } from "../pool/lineage.ts";
+import { sessionsDir } from "../revive.ts";
+import { createShip, type Ship, type ShipRequest } from "../ship/ops.ts";
+import { langOf } from "../ship/words.ts";
+import type { IntercomLike } from "./kit.ts";
+import { serverId, type Slot, towerId, towerName } from "./record.ts";
+import type { Reply, Request } from "./socket.ts";
+import { tellOnce } from "./tellonce.ts";
+import type { Towers } from "./towertypes.ts";
+import { serverCli } from "./version.ts";
+import { worktreeRoot } from "./worktreeprune.ts";
+
+// The ship registries in the sb server (docs/specs/2027-01-01-ship-registry.md, "The record"): the primary server alone keeps them and runs their lanes. Here they get what the server has: its intercom, the lead's seat, the towers.
+
+export interface ShipHostDeps { slot: Slot; env: NodeJS.ProcessEnv; now(): number; run: HerdrRun; log(event: string, facts: Record<string, string | number | boolean>): void; client(): IntercomLike | undefined; towers(): Towers | undefined }
+export function startShip({ slot, env, now, run, log, client, towers }: ShipHostDeps): Ship | undefined {
+	if (!slot.primary) return undefined;
+	let known: Session[] = [];
+	const live = async () => { const c = client(), there = c?.isConnected() ? await c.listSessions().catch(() => undefined) : undefined; return (known = there ?? known, there ?? []); };
+	const hearer = (s: Session | undefined) => s && { session: s.id, name: s.name ?? s.id.slice(0, 8) };
+	const ship = createShip({
+		stateDir: slot.stateDir, sessionsDir: sessionsDir(env), worktrees: worktreeRoot(env), cli: serverCli(), env, now, log, project: projectOf,
+		nameOf: (session) => { const s = known.find((x) => x.id === session); return s && { name: s.name ?? session.slice(0, 8), live: true }; },
+		tell: {
+			lang: () => langOf(localeOf(env, slot.stateDir)),
+			heir: async (session) => { const id = lineageHead(slot.stateDir, session); return hearer((await live()).find((s) => s.id === id)); },
+			lead: async (root) => { const project = projectOf(root), sessions = project ? await live() : []; return project && sessions.length ? hearer(leadOf(slot.stateDir, project, sessions, await panes(run).catch(() => []))?.session) : undefined; },
+			send: tellOnce(client, serverId(slot)),
+			tower: (text, key, workspace) => {
+				const all = towers()?.status() ?? [], at = [all.find((t) => t.workspace === workspace)?.workspace, towers()?.head.status()?.workspace, all[0]?.workspace].find((ws) => ws !== undefined && towers()!.runs.notice(ws, text, key));
+				return at === undefined ? undefined : { session: towerId(slot, at), name: towerName(slot, all.find((t) => t.workspace === at)?.label ?? at) };
+			},
+		},
+	});
+	return { ...ship, request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
+}
+/** The control socket's `ship`. */
+export function shipReply(ship: Ship | undefined, primary: boolean, request: Request): Promise<Reply> | undefined {
+	if (request.cmd !== "ship") return undefined;
+	const { cmd: _cmd, ...asked } = request;
+	return ship ? ship.request(asked as ShipRequest) : Promise.resolve({ ok: false, error: primary ? "the server is still starting" : "The ship list is kept by the sb server of the default Herdr" });
+}
