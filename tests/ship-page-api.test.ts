@@ -40,7 +40,7 @@ async function rig(o: { off?: true } = {}) {
 	const pair = request({ host: "127.0.0.1", port: gui.remotePort, path: `/${gui.token}/pair/${gui.access.pair()}`, headers: TAILNET, agent: false }).end(), [res] = (await once(pair, "response")) as [IncomingMessage];
 	res.resume();
 	const cookie = String(res.headers["set-cookie"]).split(";")[0]!;
-	const headersOf = (door: Door) => (door === "page" ? { host: `127.0.0.1:${gui.port}` } : { ...TAILNET, ...(door === "phone" ? { cookie } : {}) }), portOf = (door: Door) => (door === "page" ? gui.port : gui.remotePort);
+	const headersOf = (door: Door): Record<string, string> => (door === "page" ? { host: `127.0.0.1:${gui.port}` } : { ...TAILNET, ...(door === "phone" ? { cookie } : {}) }), portOf = (door: Door) => (door === "page" ? gui.port : gui.remotePort);
 	const http = async (door: Door, method: "GET" | "POST", path: string, body?: unknown, over: Record<string, string> = {}): Promise<Got> => {
 		const headers = { ...headersOf(door), ...(body === undefined ? {} : { origin: door === "page" ? `http://127.0.0.1:${gui.port}` : `https://${HOST}`, "content-type": "application/json", "x-sb-csrf": gui.csrf }), ...over };
 		const req = request({ host: "127.0.0.1", port: portOf(door), path: `/${gui.token}/api/${path}`, method, agent: false, headers }).end(body === undefined ? undefined : JSON.stringify(body)), [reply] = (await once(req, "response")) as [IncomingMessage];

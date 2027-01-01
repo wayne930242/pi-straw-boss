@@ -12,7 +12,7 @@ import { HOUR, MIN, ShipWorld, type WorldOptions, write } from "./ship-world.ts"
 let w: ShipWorld;
 const open = async (o: WorldOptions = {}) => { w = new ShipWorld({ ship: { gate: ["true"] }, ...o }); await w.on(); };
 afterEach(() => w?.close());
-const id = () => randomUUID(), repo = () => w.ship.net()!.repos[0]!.id, lane = () => w.ship.net()!.repos[0]!.lane, mine = () => w.events.filter((e) => e.by === "boss" && (e.ev === "hold" || e.ev === "go"));
+const id = (): string => randomUUID(), repo = () => w.ship.net()!.repos[0]!.id, lane = () => w.ship.net()!.repos[0]!.lane, mine = () => w.events.filter((e) => e.by === "boss" && (e.ev === "hold" || e.ev === "go"));
 const hold = (press = id(), over: object = {}): Press => ({ act: "hold", repo: repo(), press, on: "lane", ...over });
 const go = (since: number, press = id(), over: object = {}): Press => ({ act: "go", repo: repo(), press, on: "lane", since, ...over });
 const PAUSED = { text: "Paused: a running join ends, and no new one starts." };
