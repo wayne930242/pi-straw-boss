@@ -177,7 +177,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	adeFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?ade`: an error, a full session, one that goes on in another (demo-ade.ts)
 	rulesFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?rules=<state>`: his rules and preferences, in ADE (demo-rules.ts)
 	machinesFromUrl(net); // `?machines=<state>`: the unattended machines, in ADE (demo-machines.ts)
-	pausedFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?paused=<state>`: paused work and its pane, in ADE (demo-paused.ts)
+	pausedFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net)), () => control.drop()); // `?paused=<state>`: paused work and its pane, in ADE (demo-paused.ts)
 	needFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?need=<state>`: the questions kept until the morning, in ADE (demo-need.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)

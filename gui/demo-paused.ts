@@ -77,7 +77,7 @@ export function pauseServer(state: PauseState, now: () => number) {
 	return { away, answer };
 }
 
-export function pausedFromUrl(net: Net, change: (edit: (net: Net) => void) => void, search = location.search) {
+export function pausedFromUrl(net: Net, change: (edit: (net: Net) => void) => void, drop: () => void, search = location.search) {
 	const query = new URLSearchParams(search), asked = query.get("paused");
 	if (asked === null) return;
 	const state = (PAUSE_STATES as readonly string[]).includes(asked) ? (asked as PauseState) : "all", server = pauseServer(state, Date.now);
@@ -92,7 +92,7 @@ export function pausedFromUrl(net: Net, change: (edit: (net: Net) => void) => vo
 		if (reply.status < 400 && path !== "board/look") setTimeout(() => change((n) => void (n.away = structuredClone(server.away))), 700);
 		return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
 	};
-	if (state === "offline") setTimeout(() => (document.body.dataset.stale = "true", change(() => {})), 1500);
+	if (state === "offline") setTimeout(drop, 2500);
 	// The door is pressed, and the asked row, as soon as they stand.
 	const piece = query.get("piece");
 	if (!query.has("pane") && !piece) return;

@@ -53,6 +53,7 @@ html[data-mode="ade"] .pz .pz-read > h3 { font: 700 18px/28px var(--serif, var(-
 .pz-state > span, .pz dt { color: var(--dim); font-size: 13px; }
 .pz-card { padding: 10px 16px; border-radius: 12px; background: var(--surface-0); }
 html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(--sans); }
+html[data-mode="ade"] .pz .pz-talk ~ h4 { margin-top: 18px; }
 .pz-mark { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .pz-mark > span { flex: 1; }
 .pz dl > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); padding: 4px 0; }

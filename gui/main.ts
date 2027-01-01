@@ -310,7 +310,9 @@ function report(next: Status) {
 	settings.live(next.state === "live");
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
+	const turned = (document.body.dataset.stale ?? "false") !== String(stale);
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);
+	if (turned) showAde(); // the buttons of its pane of paused work follow the link, and no snapshot comes while it is down
 	const record = stale ? linkHome.lastReport() : "";
 	document.body.toggleAttribute("data-recorded", !!record);
 	if (el("map-last").textContent !== record) {

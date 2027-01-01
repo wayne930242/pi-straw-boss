@@ -219,7 +219,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 			if (!on) return void (list.menu.close(), close(), phone.draw(false, false), drawPaused(false), (start.hidden = plain.hidden = true), shell.removeAttribute("data-ade-over"));
 			[net, route, at] = [snap, to, shown];
 			// A sheet that was left open does not come back over a phone's page.
-			if (paused && !pane && narrow()) paused = false;
+			if (paused && !pane && !loading && narrow()) paused = false;
 			drawPaused(true);
 			if (!net) return;
 			// ADE has no map and no page for a project, and an address can name an agent that is gone: it goes to one that is here.

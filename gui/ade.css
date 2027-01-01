@@ -138,6 +138,7 @@ html[data-mode="ade"] .ade-is > b { font-weight: inherit; }
 html[data-mode="ade"] .ade-is[data-look] { padding: 0 9px 0 7px; font-weight: 600; }
 html[data-mode="ade"] [data-look="solid"] { background: var(--ade-state); color: var(--ink); }
 html[data-mode="ade"] [data-look="solid"] > .ade-ico { color: var(--ink); }
+html[data-mode="ade"] .ade-row > [data-icon="long"] { color: var(--text); }
 html[data-mode="ade"] [data-look="solid"] path.ade-solid { fill: none; }
 html[data-mode="ade"] [data-look="solid"] .ade-cut { stroke: currentColor; }
 html[data-mode="ade"] .ade-is[data-look="soft"] { border: 1px solid color-mix(in srgb, var(--ade-state) 50%, var(--sunken)); background: color-mix(in srgb, var(--ade-state) 14%, var(--sunken)); color: var(--ade-state); }

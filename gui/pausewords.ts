@@ -14,7 +14,7 @@ export function conditionWords(p: ParkLine, now: number): string | undefined {
 	const c = p.condition;
 	if (!c) return undefined;
 	if (p.status === "red" || p.overdue !== undefined) return `${c.by === "time" ? m.pu_due({ time: whenOf(c.until, now) }) : m.pu_ready()}${p.critical ? ` ${m.board_park_critical()}` : ""}`;
-	if (c.by === "time") return m.pu_at({ time: whenOf(c.until, now) });
+	if (c.by === "time") return m.pu_at({ time: new Date(c.until).toDateString() === new Date(now).toDateString() ? m.pu_today({ time: whenOf(c.until, now) }) : whenOf(c.until, now) });
 	if (c.by === "work") return m.pu_waits({ what: cut(c.on?.join(m.pu_and()) || p.why) });
 	return c.by === "check" ? m.pu_check({ what: cut(p.why) }) : m.pu_answer({ what: cut(p.need ?? p.why) });
 }

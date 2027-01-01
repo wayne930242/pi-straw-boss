@@ -172,8 +172,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		const sig = JSON.stringify([r, l, got?.error, at - (at % 60_000)]);
 		if (sig === drawn) return;
 		drawn = sig;
-		const line = r.state === "long" ? undefined : pauseLine(r, at);
-		const state = mark(markOf(r), h("b", null, r.state === "long" ? longWords(r, at) : m.pu_for({ span: shortSpan(at - r.since) })), h("span", null, line ?? m.pu_wait()));
+		const state = mark(markOf(r), h("b", null, r.state === "long" ? longWords(r, at) : at - r.since < 60_000 ? m.pu_fresh() : m.pu_for({ span: shortSpan(at - r.since) })), lineOf(r)[0] ?? h("span", null, m.pu_wait()));
 		state.className = "pz-state";
 		state.toggleAttribute("data-long", r.state === "long");
 		state.toggleAttribute("data-hollow", Boolean(r.hold?.stopping));
@@ -191,7 +190,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		talk.onclick = () => void (narrow() && close());
 		const words = l ? [h("h4", null, m.pu_last()), h("p", { class: "pz-answer" }, l.answer ? cut(l.answer, 2000) : m.board_away_silent()),
 			...(l.todos.length ? [h("h4", null, m.pu_todos()), h("ul", { class: "pz-todos" }, ...l.todos.map((t) => h("li", { "data-done": String(t.status === "completed") }, `#${t.id} ${cut(t.subject)}`)))] : [])] : [h("p", { class: "pz-answer", role: "status" }, got?.error ?? m.board_away_reading())];
-		swap(read, [h("h3", { class: "pz-title", tabindex: "-1" }, cut(r.name, 120)), state, ...lineOf(r).filter((n) => n.tagName.toUpperCase() === "A"), ...command(r), card, facts, talk, ...words]);
+		swap(read, [h("h3", { class: "pz-title", tabindex: "-1" }, cut(r.name, 120)), state, ...command(r), card, facts, talk, ...words]);
 	}
 
 	// ---------- its foot ----------
@@ -213,6 +212,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 			if (note) mine.note.scrollIntoView({ block: "nearest" });
 		}
 		mine.note.hidden = !note;
+		foot.hidden = busy && !note;
 		const at = now(), long = r.state === "long", timed = !busy && !long && r.state !== "failed";
 		if (!timed) menu = other = false;
 		mine.whens.hidden = !menu;
