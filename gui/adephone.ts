@@ -1,6 +1,5 @@
 import { narrow, shownName } from "./adelimits.ts";
 import type { Line } from "./adelist.ts";
-import { doorWord } from "./pausedoor.ts";
 import { drawState, iconSlot } from "./adestate.ts";
 import { phoneSheet } from "./backstack.ts";
 import { h, hc, tap } from "./dom.ts";
@@ -8,7 +7,7 @@ import { psheet, shutSheets } from "./psheet.ts";
 import { aim, html } from "./render.ts";
 import { m } from "./sentences.ts";
 
-// ADE on a phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands within the thumb's reach. A bar at the bottom (清單, 終端機, 掛起, 更多), the sheet that 更多 brings up (a phone sheet, as every panel is: psheet.ts), and
+// ADE on a phone (docs/specs/2026-12-24-ade.md §4, frames 05, 13 and 15 to 18): what he presses most stands within the thumb's reach. A bar at the bottom (清單, 終端機, 資訊, 更多), the sheet that 更多 brings up (a phone sheet, as every panel is: psheet.ts), and
 // 看下一位 over the message box. Each button presses what the page has already (the drawer, the header's two buttons, the composer's commands), so there is one behaviour and two places to press it. ade.css lays all of it out,
 // and hides it on a wider screen.
 
@@ -17,7 +16,7 @@ const GLYPHS = {
 	list: "M-8-5.5h1M-4-5.5h12M-8 0h1M-4 0h12M-8 5.5h1M-4 5.5h12",
 	term: "M-8.5-7h17v14h-17zM-5-2.8l2.8 2.8-2.8 2.8M0 3.2h4.5",
 	talk: "M-8-6.5h16v11h-8.5l-3.5 3v-3h-4z",
-	paused: "M-5-7.5h10q2.5 0 2.5 2.5v10q0 2.5-2.5 2.5h-10q-2.5 0-2.5-2.5v-10q0-2.5 2.5-2.5zM-2-3.5v7M2-3.5v7",
+	info: "M7.5 0a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0M0-.6v4M0-3.8v.1",
 	more: "M-6.5 0h.1M0 0h.1M6.5 0h.1",
 };
 const glyph = (name: keyof typeof GLYPHS) => html(`<span class="ade-glyph" data-glyph="${name}"><svg viewBox="-12 -12 24 24" aria-hidden="true" focusable="false"><path d="${GLYPHS[name]}"></path></svg></span>`);
@@ -26,15 +25,15 @@ const DOES: Record<string, () => string> = { compact: m.ade_compact_does, reload
 
 export function mountPhone(shell: HTMLElement) {
 	const count = hc("b", "ade-need-count"), words = () => h("span", null);
-	const [listWord, termWord, talkWord, pausedWord, moreWord] = [words(), words(), words(), words(), words()];
+	const [listWord, termWord, talkWord, infoWord, moreWord] = [words(), words(), words(), words(), words()];
 	const tab = (act: string, ...kids: Node[]) => h("button", { type: "button", "data-act": act }, ...kids);
 	const list = tab("list", glyph("list"), count, listWord), term = tab("term", hc("span", "ade-to-term", glyph("term"), termWord), hc("span", "ade-to-talk", glyph("talk"), talkWord));
-	const paused = tab("paused", glyph("paused"), pausedWord), more = tab("more", glyph("more"), moreWord), bar = hc("nav", "ade-bar", list, term, paused, more);
+	const info = tab("info", glyph("info"), infoWord), more = tab("more", glyph("more"), moreWord), bar = hc("nav", "ade-bar", list, term, info, more);
 	count.hidden = bar.hidden = true; // until `draw` gives its buttons their words
 
 	const title = h("h2", null), shutter = tap("x", "×"), own = h("h3", null), commands = hc("div", "ade-cmds"), whole = h("h3", null);
-	const fresh = tap("ade-item ade-new"), acts = hc("div", "ade-acts", fresh), facts = tap("ade-item pz-info");
-	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), facts, own, commands, whole, acts);
+	const fresh = tap("ade-item ade-new"), acts = hc("div", "ade-acts", fresh);
+	const box = h("section", { class: "ade-sheet", role: "dialog" }, h("header", null, title, shutter), own, commands, whole, acts);
 	box.hidden = true;
 	const step = phoneSheet(() => close()); // Back shuts it
 	/** Shuts the sheet; false when it was shut. */
@@ -84,9 +83,7 @@ export function mountPhone(shell: HTMLElement) {
 	// A press on the bar shuts what is open and does its own thing; the button of what was open only shuts it.
 	list.onclick = () => void (shutSheets().has("list") || document.dispatchEvent(new Event("sb-drawer")));
 	term.onclick = () => (shutSheets(), toTerminal());
-	// The door (pausedoor.ts) and the header's 資訊 are pressed for him.
-	paused.onclick = () => void (shutSheets().has("paused") || shell.querySelector<HTMLElement>(".pz-door")?.click());
-	facts.onclick = () => (close(), shell.querySelector<HTMLElement>(".head-info")?.click());
+	info.onclick = () => void (shutSheets().has("info") || shell.querySelector<HTMLElement>(".head-info")?.click());
 	more.onclick = () => void (shutSheets().has("more") || open());
 	shutter.onclick = () => void close();
 	// What leads elsewhere shuts the sheet behind it; the header's notices open over it.
@@ -108,8 +105,8 @@ export function mountPhone(shell: HTMLElement) {
 		psheet(pop, { shut: () => pop.hidePopover(), tab: "more" });
 	}
 	// The facts of an agent with what it shows shut by their own ×; a form or a terminal is layer.ts's.
-	const dossier = shell.querySelector<HTMLElement>("#dossier");
-	if (dossier) psheet(dossier, { shut: () => dossier.querySelector<HTMLElement>(".d-x")?.click(), tab: "more", open: () => dossier.classList.contains("full") });
+	const facts = shell.querySelector<HTMLElement>("#dossier");
+	if (facts) psheet(facts, { shut: () => facts.querySelector<HTMLElement>(".d-x")?.click(), tab: "info", open: () => facts.classList.contains("full") });
 	const view = shell.querySelector("#session-view");
 	if (view) new MutationObserver(place).observe(view, { childList: true });
 
@@ -121,16 +118,12 @@ export function mountPhone(shell: HTMLElement) {
 		draw(on: boolean, over: boolean) {
 			bar.hidden = !on;
 			if (!on) return void (close(), (line = undefined), place());
-			[listWord.textContent, termWord.textContent, talkWord.textContent, moreWord.textContent, facts.textContent] = [m.ade_bar_list(), m.terminal(), m.ade_to_chat(), m.menu_more(), m.ade_info()];
+			[listWord.textContent, termWord.textContent, talkWord.textContent, infoWord.textContent, moreWord.textContent] = [m.ade_bar_list(), m.terminal(), m.ade_to_chat(), m.ade_info(), m.menu_more()];
 			[title.textContent, own.textContent, whole.textContent, fresh.textContent] = [m.menu_more(), m.ade_this_agent(), m.ade_all(), m.ade_new()];
 			box.setAttribute("aria-label", m.menu_more());
 			shutter.setAttribute("aria-label", m.close());
-			term.disabled = over;
+			term.disabled = info.disabled = over;
 			place();
-		},
-		/** How much is paused, on the bar's button. */
-		paused(n: number) {
-			pausedWord.textContent = doorWord(n);
 		},
 		/** How many need him, and the first of them that is not on the page (adelist.ts); a search changes neither. */
 		needs(n: number, first: Line | undefined) {
