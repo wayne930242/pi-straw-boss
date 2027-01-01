@@ -39,19 +39,6 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		["push under a gate", async () => { if (!await gated()) return; world.push({ [`f${files++}.txt`]: "direct\n" }); free({ code: 0 }); }],
 		...[1, 2].map((): [string, () => Promise<void>] => ["release under a gate", async () => { if (!await gated()) return; world.push({ "CHANGELOG.md": `# Changes\n\n${files++}\n` }); free({ code: 0 }); }]),
 		["urgent under a gate", async () => { if (!await gated()) return; const name = `fix/${branches.size}`; branches.set(name, (await world.entry(name, { [`f${files++}.txt`]: "x\n" }, { urgent: "now" })).dir); }],
-		...(merge ? [1, 2] : []).map((): [string, () => Promise<void>] => ["a guard lost twice under a merge", async () => {
-			if (!await gated()) return;
-			forced = (c) => (c === merge ? "held" : { code: 0 });
-			free({ code: 0 });
-			await world.settle();
-			if (world.running.includes(merge!)) {
-				forced = (c) => (c === "check" ? "lost" : "held");
-				await calls[0]![1]();
-				await world.settle();
-				if (world.running.includes(merge!) && world.kinds().endsWith("run:guard end:lost run:guard end:lost")) met("a guard lost twice under a merge");
-			}
-			forced = undefined;
-		}]),
 		["pause", async () => void (next() < 0.5 && await world.call({ do: "hold", role: "boss", on: "lane", until: "1h" }))],
 		...Array.from({ length: 4 }, (): [string, () => Promise<void>] => ["let run", async () => free(one([{ code: 0 }, { code: 0 }, { code: 0 }, { code: 0 }, { code: 1 }, "lost"]))]),
 		["time", async () => void (world.now += one([MIN, 16 * MIN, 3 * HOUR]))],
@@ -64,6 +51,24 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		return world.state.join !== undefined && world.running.length > 0;
 	};
 	const free = (play: Exclude<Play, "held">) => { for (const command of world.running) world.release(command, command === merge ? "real" : play); };
+	/** A `merge` runs, and the guard step of another entry breaks off twice: after the random steps, so that those stay as they are. */
+	const lostUnderMerge = async (): Promise<void> => {
+		world.killAt = undefined;
+		world.restart();
+		await world.call({ do: "go", role: "boss" });
+		if (!await gated()) return;
+		steps.push("a guard lost twice under a merge");
+		forced = (c) => (c === merge ? "held" : { code: 0 });
+		free({ code: 0 });
+		await world.settle();
+		forced = (c) => (c === "check" ? "lost" : "held");
+		if (world.running.includes(merge!)) {
+			await calls[0]![1]();
+			await world.settle();
+			if (world.running.includes(merge!) && world.kinds().endsWith("run:guard end:lost run:guard end:lost")) met("a guard lost twice under a merge");
+		}
+		forced = undefined;
+	};
 	for (let i = 0; i < STEPS; i++) {
 		const [name, act] = one(calls);
 		steps.push(name);
@@ -73,6 +78,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		if (next() < 0.5 && world.state.holds.lane) { steps.push("go"); await world.call({ do: "go", role: one(["lead", "boss"]) }); await world.settle(); }
 		await check(world, tips, `seed ${seed}: ${steps.join(", ")}`);
 	}
+	if (merge) await lostUnderMerge();
 	// Whatever happened, once commands pass and time goes on every accepted entry reaches an end, or stands under a stop somebody was told of.
 	world.killAt = undefined;
 	world.play = (command) => (command === merge ? "real" : { code: 0 });
