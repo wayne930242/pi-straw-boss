@@ -28,6 +28,7 @@ import { waitBox } from './waitbox.ts';
 import { sameTicket } from '../owner.ts';
 import { NO_RETURN } from '../todo/deadline.ts';
 import { blockerOwners } from './waitowner.ts';
+import { standing as paused } from '../waitparking.ts';
 
 export interface WaitDelivery {
 	live: ReadonlySet<string>;
@@ -180,7 +181,7 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 				const heard = (main: string) => mark(`circle:${id}:${main}`) !== undefined || told.some(k => headOf(k.split(':')[2]!) === main && now - sent.marks[k]! < DAY);
 				if (c.cut.parked) { // so is everyone else who could cut it
 					const k = `circle:${id}:${cutter}`;
-					if (!heard(cutter!)) box.tower(workspaceOf(cutter!), { key: k, text: `waits in a circle among parked mains: ${circleText(c)}. Each waits for the next, so none is ever woken. Wake main ${cutter!.slice(0, 8)} and have it change the wait of its ${cut}.${until}`, done: stamp(k, now) }, now);
+					if (!heard(cutter!)) box.tower(workspaceOf(cutter!), { key: k, text: `waits in a circle among parked mains: ${circleText(c)}. Each waits for the next, so none is ever woken. ${((r) => !!r && paused(r.park))(away.get(cutter!)) ? `The boss paused main ${cutter!.slice(0, 8)}: ask him to continue it, then have it change` : `Wake main ${cutter!.slice(0, 8)} and have it change`} the wait of its ${cut}.${until}`, done: stamp(k, now) }, now);
 					continue;
 				}
 				// A main put away hears nothing before it is woken, and has nothing to do about this circle.

@@ -140,7 +140,7 @@ export function registerBoss(kit: Kit, { collect, mainDuty, leaveFactory, runMod
 				if (line === "board" || line === "board log") return tell(line === "board" ? boardCommand({ dir: join(guiDir, "board"), now: cfg.now(), net: await reach.read() }) : bookText(guiDir, cfg.now()));
 				// The request is already durable; the minute sweep remains the fallback during a server restart.
 				const sweep = () => void server?.ask({ cmd: 'sweep-parked' }, { start: 'never' }).catch(() => {});
-				const paused = await runPause(line, { dir: guiDir, lang: localeOf(cfg.env, guiDir), now: cfg.now(), me: kit.me(), open: async () => (await reach.read()).sessions, sweep });
+				const paused = /^(?:pause|resume)(?:\s|$)/.test(line) ? await runPause(line, { dir: guiDir, lang: localeOf(cfg.env, guiDir), now: cfg.now(), me: kit.me(), open: async () => (await reach.read()).sessions, sweep }) : undefined;
 				if (paused !== undefined) return tell(paused);
 				const put = /^board (away|show|wake)(?:\s+(.*))?$/s.exec(line);
 				if (put && (put[1] === "away" || put[2])) return tell(put[1] === "away" ? awayText(guiDir, cfg.now(), new Set((await reach.read()).sessions.map((x) => x.id)), put[2]) : awayCommand(guiDir, put[1] as "show" | "wake", put[2]!, cfg.now(), sweep));

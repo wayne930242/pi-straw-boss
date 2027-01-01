@@ -10,6 +10,7 @@ import { lineageHead } from "../pool/lineage.ts";
 import { nameOf } from "../reach.ts";
 import { wakeParked } from "../roles.ts";
 import { pidAlive } from "../slotfiles.ts";
+import { standing } from "../waitparking.ts";
 import { birthOf } from "../procs/birth.ts";
 import { bornOf } from "../procs/proc.ts";
 import { sameLater, startedLater } from "../startof.ts";
@@ -202,7 +203,7 @@ export function createLineWatch(d: LineWatchDeps) {
 export interface StartLines { stateDir: string; env: NodeJS.ProcessEnv; now(): number; log: LineWatchDeps["log"]; run: HerdrRun; sessions(): Promise<Session[]>; towers(): Pick<Towers, "status" | "head" | "runs"> | undefined; tell(session: string, text: string): Promise<Told> }
 /** The watch of this server, on the lines, sessions and towers of its computer. */
 export const startLines = (o: StartLines) => createLineWatch({
-	wake: (session, reason) => wakeParked(o.stateDir, session, reason)?.wake === reason,
+	wake: (session, reason) => (p => !!p && (p.wake === reason || standing(p)))(wakeParked(o.stateDir, session, reason)), // under the boss's pause it is noted, and told when he continues
 	names: () => lineNames(o.stateDir), open: (line) => lineOf(o.stateDir, line, o.env, o.now), now: o.now, log: o.log, cli: cliCommand(), holds: () => readHolds(o.stateDir), startOf: (pid) => startedLater(pid, { hold: false }), birthOf, head: (session) => lineageHead(o.stateDir, session),
 	sessions: async () => (await o.sessions()).map((s): LiveSession => {
 		const { pid } = s as { pid?: unknown }; // pi-intercom's list has each session's pid; herdr.ts names only the fields the net reads

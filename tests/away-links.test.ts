@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { awayOf, wakeAway } from '../src/away.ts';
+import { awayOf, holdAway, wakeAway } from '../src/away.ts';
 import { type MainCap, capDir, removeCap, writeCap } from '../src/capacity.ts';
 import { claimItem, devicePool, poolKey, postItem, readItem, storeOf, updateItem } from '../src/pool/store.ts';
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
@@ -244,7 +244,9 @@ test('a circle: the parked main in it hears nothing, the one that is awake cuts 
 	const r = rig(); r.main(owner, [waits(`todo:${W}`, {}, 1, U)]); r.park(owner); r.main(waiter, [waits(`todo:${U}`)]); await r.minutes(3); await r.minute(DAY); await r.minutes(3);
 	assert.equal(r.said().filter((t) => /circle/.test(t)).length, 1); assert.match(r.said().find((t) => /circle/.test(t))!, /\(parked\).*You cut it/); assert.deepEqual(r.said(owner), []); assert.deepEqual(r.opened, []);
 	const all = rig(); all.main(owner, [waits(`todo:${W}`, {}, 1, U)]); all.main(waiter, [waits(`todo:${U}`)]); all.park(owner); all.park(waiter); await all.minutes(3);
-	assert.equal(all.said('tower').length, 1); assert.match(all.said('tower')[0]!, /circle among parked mains/); assert.deepEqual(all.opened, []);
+	assert.equal(all.said('tower').length, 1); assert.match(all.said('tower')[0]!, /circle among parked mains.*Wake main/); assert.deepEqual(all.opened, []);
+	const his = rig(); his.main(owner, [waits(`todo:${W}`, {}, 1, U)]); his.main(waiter, [waits(`todo:${U}`)]); for (const s of [owner, waiter]) { his.park(s); holdAway(his.dir, s, {}, his.clock.now); } await his.minutes(3);
+	assert.equal(his.said('tower').length, 1); assert.match(his.said('tower')[0]!, /The boss paused main \S+: ask him to continue it, then have it change/, 'no tower is told to wake what it may not'); assert.deepEqual(his.opened, []);
 });
 
 test('a date that is reached wakes the parked main, and it is not told of the same date again', async () => {

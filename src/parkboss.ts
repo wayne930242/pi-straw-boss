@@ -31,7 +31,8 @@ export async function remindBoss(dir: string, now: number, send?: (ws: string, t
 	if (sent?.status !== 'sent') for (const r of due) changePark(dir, r.file, r.ended.at, p => p.boss?.round !== key ? p : { ...p, boss: { ...p.boss, owner: undefined } });
 }
 /** No second mailbox: the same ledger and exact-session delivery as an ordinary message during parking. Under his pause it is kept (`held`) and opens nothing. */
-export function keepAnswer(dir: string, r: Sleeping, from: string, text: string, now: number) {
+/** Whether it was kept; `held`: under his pause, so nothing wakes for it. */
+export function keepAnswer(dir: string, r: Sleeping, from: string, text: string, now: number): boolean | 'held' {
 	let kept: boolean | 'held' = false;
 	changePark(dir, r.file, r.ended.at, p => {
 		const mark = from === 'wait card' ? undefined : sending(dir, from, { id: p.session, name: p.name }, text, now);
