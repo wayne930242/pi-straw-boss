@@ -9,10 +9,9 @@ import { secretShaped } from "./waitcard.ts";
 import { type ReminderSource, remindWaits } from "./waitreminder.ts";
 
 // The auto watch (docs/specs/2026-11-12-auto-watch.md; issue #16): while auto mode is on, the sb server wakes the head tower about every 15 minutes with one notice that says, per workspace, what the server's own state shows:
-// the sessions auto mode refused or cancelled a wait of, the waits parked for the boss, the mains that are idle with open work, a tower that does not take its events, a train or a forward of the head that made no progress,
+// the sessions auto mode refused or cancelled a wait of, the waits parked for the boss, a tower that does not take its events, a train or a forward of the head that made no progress,
 // the stall watch's open incidents, and the output seen since the last wake. On 2026-11-12 an unattended box produced nothing for nine hours while a watchdog only checked that its main's pane said "Working": so the watch
-// reads output (board lines written, cars told), not pane activity, and says how long a workspace has shown none. A main it lists idle, though, is one to nudge: never one whose Herdr pane is working or that runs a monitor
-// (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」).
+// reads output (board lines written, cars told), not pane activity, and says how long a workspace has shown none. An idle main that has work is no finding: the server wakes it itself (capwatch.ts; boss 2027-01-01 「系統應該自己有閒置喚醒，不該讓你來做這件事」).
 // The server reads every 15 minutes and wakes the head only when a reading holds something new to look at (boss, 11/12): a calm reading moves the output clocks and is counted, and costs no head run.
 // The server only tells. The head tower acts with the tools it has (tower_send, tower_memory, board_read, tower_list), inside the boss's standing mandate. The timer is the server's, not a model's poll: it runs only while
 // auto mode is on, its count and its last wake are kept in the period file (automode.ts), so a restart goes on from them, and the period's end puts what the watch saw and did on the return list.
@@ -123,8 +122,6 @@ export interface WsFacts {
 	open: { who: string; tool?: string }[];
 	/** The waits its tower holds parked for the boss. */
 	parked: { id: string; text: string; from?: string }[];
-	/** Mains that are idle (and command nothing) with open work on their board line; `again`: also at the last wake. */
-	idle: { session: string; who: string; open: number; now?: string; stale?: true; again?: true }[];
 	/** Its tower does not take its events, or holds something unhandled. */
 	tower: string[];
 	trains: string[];
@@ -136,7 +133,7 @@ export interface WsFacts {
 	landed: string[];
 	cars: number;
 	newest?: number;
-	/** A key per finding that lasts (a parked wait, a main idle twice, a tower's trouble, a train, a forward, a stall): a wake tells each once. `said`: per key, the short line the return list names it by. */
+	/** A key per finding that lasts (a parked wait, a tower's trouble, a train, a forward, a stall): a wake tells each once. `said`: per key, the short line the return list names it by. */
 	keys: string[];
 	said: Record<string, string>;
 }
@@ -149,9 +146,7 @@ export interface FactsInput {
 	notes: readonly Note[];
 	/** The stall watch's open incidents (stallwatch.ts `list`). */
 	stalls: readonly { session: string; pane: string; signals: readonly string[]; workspace?: string }[];
-	/** The mains that were idle with open work at the last reading. */
-	idleBefore: ReadonlySet<string>;
-	/** The sessions whose Herdr pane is working now (`workingOf`): never an idle main, whatever the broker or the board says. */
+	/** The sessions whose Herdr pane is working now (`workingOf`): never a main at rest, whatever the broker or the board says. */
 	working?: ReadonlySet<string>;
 }
 /** The sessions whose Herdr pane shows `agent_status` working. */
@@ -184,7 +179,7 @@ export function factsOf(net: Net, x: FactsInput): Facts {
 	const place = (u: Unit, base: string): void => (where.set(u.key, base), names.set(u.key, u.name), u.subs.forEach((c) => place(c, base)));
 	for (const b of bases) (b.tabs.forEach((t) => t.units.forEach((u) => place(u, b.id))), b.outside.forEach((u) => place(u, b.id)), b.tower && (where.set(b.tower.key, b.id), b.tower.subs.forEach((c) => place(c, b.id))));
 	const elsewhere: Facts["elsewhere"] = { waits: [], trains: [], stalls: [], keys: [], said: {} };
-	const made = new Map<string, WsFacts>(bases.map((b) => [b.id, { id: b.id, label: word(b.label, 60), worked: false, finished: false, waits: [], open: [], parked: [], idle: [], tower: [], trains: [], forwards: [], stalls: [], lines: 0, landed: [], cars: 0, keys: [], said: {} }]));
+	const made = new Map<string, WsFacts>(bases.map((b) => [b.id, { id: b.id, label: word(b.label, 60), worked: false, finished: false, waits: [], open: [], parked: [], tower: [], trains: [], forwards: [], stalls: [], lines: 0, landed: [], cars: 0, keys: [], said: {} }]));
 	/** A finding: its key, and the short line the return list names it by. */
 	const find = (f: Pick<WsFacts, "keys" | "said">, key: string, line: string) => void (f.keys.push(key), (f.said[key] = line));
 	const at = (base: string | undefined): Facts["elsewhere"] & Partial<WsFacts> => (base ? made.get(base) : undefined) ?? elsewhere;
@@ -215,13 +210,7 @@ export function factsOf(net: Net, x: FactsInput): Facts {
 			if (u.role !== "main") continue;
 			mains++;
 			if (u.mark !== "idle" || !row || x.working?.has(u.key) || u.monitors?.some((m) => m.status === "running")) continue;
-			const open = row.count ? row.count.total - row.count.done : row.items.filter((i) => !i.done).length;
-			if (open <= 0) done++;
-			else {
-				f.idle.push({ session: u.key, who: word(u.name, 40), open, ...(row.now ? { now: word(row.now, 80) } : {}), ...(row.stale ? { stale: true as const } : {}), ...(x.idleBefore.has(u.key) ? { again: true as const } : {}) });
-				// A main first seen idle may be between turns: only the second reading in a row is a finding.
-				if (x.idleBefore.has(u.key)) find(f, `idle:${u.key}:${row.updated ?? ""}`, `"${word(u.name, 40)}" idle at two readings with ${open} open`);
-			}
+			if (!(row.count ? row.count.total > row.count.done : row.items.some((i) => !i.done))) done++;
 		}
 		f.finished = mains > 0 && done === mains;
 		const s = b.tower?.service;
@@ -286,7 +275,6 @@ const waitLine = (w: WsFacts["waits"][number]) => `"${w.who}" "${w.tool}" ${w.ki
 /** What the head tower does with a notice: the same in every one, written by the server. */
 export const WATCH_RUNBOOK = [
 	"What to do, with tower_send, tower_memory, board_read, and tower_list only:",
-	"- A main idle with open work at two readings in a row: tower_send its workspace's tower to nudge that main to go on, or to say on its board why it stopped. One seen idle for the first time may be between turns: leave it. A main not listed idle is working or runs something: ask it nothing.",
 	"- A refused, cancelled, or parked wait: where a standing instruction or decision in your memory covers it, tower_send the owning tower the wait's id and that instruction's own words; the tower decides from its own memory, or records the wait for the morning. Name no S<n> or D<n> of yours: the tower's memory numbers its own. Anything else: a parked wait stays parked and is shown to the boss on the return list when auto mode ends, so never record it again; record a refused or cancelled one for the morning with tower_memory.",
 	"- A tower that takes no events, work or a forward of yours that does not move, a stall, a workspace with no output: tell the owning tower what the server saw (tower_send), or record it for the morning when no tower can act on it.",
 	"- Never decide past the boss's mandate, never ask a session to wait for the boss, and send one message per finding: an open ask of yours that covers it is not sent again. A finding is told in one notice; a later one shows it again only beside something new.",
@@ -301,7 +289,6 @@ export function watchText(facts: Facts, meta: { n: number; since: string } & Pic
 		...(f.waits.length ? [`- waits refused or cancelled since the last wake (${f.waits.reduce((n, w) => n + w.count, 0)}): ${top(f.waits, waitLine)}`] : []),
 		...(f.open?.length ? [`- waiting on a dialog now (${f.open.length}): ${top(f.open, (o) => `"${o.who}"${o.tool ? ` "${o.tool}"` : ""}`)}`] : []),
 		...(f.parked?.length ? [`- parked for the boss (${f.parked.length}): ${top(f.parked, (p) => `${p.id} "${p.text}"${p.from ? ` from "${p.from}"` : ""}`)}`] : []),
-		...(f.idle?.length ? [`- mains idle with open work (${f.idle.length}): ${top(f.idle, (m) => `"${m.who}" ${m.again ? "idle at the last reading too" : "first seen idle now"}, ${m.open} open${m.stale ? ", line not updated for over 2 hours" : ""}${m.now ? `, now: "${m.now}"` : ""}`)}`] : []),
 		...(f.tower?.length ? [`- its tower: ${top(f.tower, (t) => t)}`] : []),
 		...(f.trains.length ? [`- trains (${f.trains.length}): ${top(f.trains, (t) => t)}`] : []),
 		// A forward of the head's is told once: the next notices leave it out.
@@ -474,7 +461,7 @@ export interface WatchDeps {
 	/** The head tower's workspace while the server stands in for it; `held`: it starts no run, so a notice would only pile up. */
 	head(): { workspace: string; held?: boolean } | undefined;
 	/** One reading of the net as facts; rejects when the net is not known. */
-	facts(input: Pick<FactsInput, "now" | "since" | "notes" | "idleBefore">): Promise<Facts>;
+	facts(input: Pick<FactsInput, "now" | "since" | "notes">): Promise<Facts>;
 	/** The head's asks (headasks.ts `readAsks`). */
 	asks(): readonly AskRow[];
 	/** Whether a notice of the watch (`WATCH_KEY` keys) still waits in the head's queue: not taken, or held by a run in flight (`runs.noticeWaits`). */
@@ -491,8 +478,8 @@ export const WATCH_KEY = "auto-watch:";
 
 /** The timer's body: `tick` is cheap until a reading is due, and never rejects. */
 export function createAutoWatch(d: WatchDeps) {
-	// The state of a period whose file is lost stays in memory; the mains idle at the last reading are in memory only (a restart starts that count again).
-	let busy = false, mem: { since: string; state: WatchState } | undefined, idle: { since: string; sessions: Set<string> } | undefined, logged: string | undefined;
+	// The state of a period whose file is lost stays in memory.
+	let busy = false, mem: { since: string; state: WatchState } | undefined, logged: string | undefined;
 	return {
 		async tick(): Promise<void> {
 			if (busy || d.stopped?.()) return;
@@ -528,14 +515,13 @@ export function createAutoWatch(d: WatchDeps) {
 				const state = settled.parked?.inRow && (!head || head.workspace !== settled.parked.head) ? { ...settled, parked: { ...settled.parked, inRow: 0 } } : settled;
 				let facts: Facts;
 				try {
-					facts = await d.facts({ now, since: Date.parse(state.told ?? since), notes: d.auto.period()?.notes ?? [], idleBefore: idle?.since === since ? idle.sessions : new Set() });
+					facts = await d.facts({ now, since: Date.parse(state.told ?? since), notes: d.auto.period()?.notes ?? [] });
 				} catch (error) {
 					return skip(state, `the net could not be read (${phrase((error as Error)?.message ?? error, 120)})`);
 				}
 				// Auto mode ended, or another period began, while the net was read: nothing is told.
 				if (d.stopped?.() || !d.auto.view().on || d.auto.view().since !== since || d.auto.sleeping?.()) return;
-				// Every reading moves the output clocks and the mains seen idle, whether it wakes the head or not.
-				idle = { since, sessions: new Set(facts.workspaces.flatMap((f) => f.idle.map((m) => m.session))) };
+				// Every reading moves the output clocks, whether it wakes the head or not.
 				const out = outAfter(state.out, facts, state.last ?? since), findings = findingsOf(facts);
 				// What the morning reads (W3): the findings of this reading, and every finding of the period no notice told yet.
 				const read: WatchState = { ...state, readings: state.readings + 1, last: iso(now), out, found: listOf(iso(now), findings, SHOWN_KEPT), untold: untoldAfter(state, findings), ...(head ? {} : { noHead: { first: state.noHead?.first ?? iso(now), count: (state.noHead?.count ?? 0) + 1 } }) };

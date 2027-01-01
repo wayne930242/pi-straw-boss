@@ -73,4 +73,4 @@ export function nightRule({ question, options, need }: NeedCard, spoken?: string
 
 /** What the asker is told of a card the rule let go; its option and undo are the record's. */
 export const goText = (r: AskRecord): string => `Go on as you recommended: 「${r.questions![0]!.options[r.ruled!.option]}」. The night rule let it go; the boss has not seen it and agreed to nothing. It covers what the card says and nothing more, and replaces no release gate, hook or trust level. He reads it in the morning under your name with how to undo it: 「${r.need!.undo === false ? "" : r.need!.undo}」.`;
-export const waitText = (why: string): string => `It waits for the morning: ${why}. Nobody has agreed to it, so do not do it: go on with other work.`;
+export const waitText = (why: string): string => `It waits for the morning: ${why}. Nobody has agreed to it, so do not do it: set its todo's waitsOn to the boss, and go on with other work.`;

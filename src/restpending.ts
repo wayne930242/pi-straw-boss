@@ -5,21 +5,23 @@ import { OWED_MS } from "./owed.ts";
 import { isObject, str } from "./owedreceipt.ts";
 import type { Loops } from "./rest.ts";
 
-// pi-todo-monitor 0.2.0 (runtime/custody.ts, jobs/manager.ts) emits no start for a restored job.
-// Look once at startup and once after a claim or rollback, never on the server. Only this session's
-// unfinished ids matter: a saved ref alone is not proof that a process is still running.
-export function restoredJobs(dir: string, session: string | undefined): Set<string> | undefined {
+/** What pi-todo-monitor's custody record holds of a session: its unfinished monitors, and whether it holds its work at all. A runtime that lost its place there (another one of the same session took it, and closed) leaves none, and
+ *  fires no loop and ends no monitor any more, while the session it runs in still says both are there. */
+export interface Custody { jobs: Set<string>; work: boolean }
+/** Undefined when nobody can tell now; null when the record has no row of the session (none yet, or an older package). One read of one row: a session looks at its own once, the capacity watch only at one that says it waits for a monitor. */
+export function custodyOf(dir: string, session: string | undefined): Custody | null | undefined {
 	if (!session || !safeSession(session)) return;
 	try {
 		const path = join(dir, "monitor-v1", "custody.sqlite"), stat = lstatSync(path, { throwIfNoEntry: false });
-		if (!stat) return new Set();
+		if (!stat) return null;
 		if (!stat.isFile() || stat.nlink !== 1) return;
 		const { DatabaseSync } = process.getBuiltinModule("node:sqlite"), db = new DatabaseSync(path, { readOnly: true });
 		try {
 			db.exec("PRAGMA busy_timeout = 5"); // milliseconds; retry on the next settled turn, never spin on a look
 			const row = db.prepare("SELECT work, installing FROM owners WHERE id = ?").get(session);
-			const saved = row?.installing ?? row?.work;
-			if (saved == null) return new Set();
+			if (!row) return null;
+			const saved = row.installing ?? row.work;
+			if (saved == null) return { jobs: new Set(), work: false };
 			const work: unknown = JSON.parse(String(saved));
 			if (!isObject(work) || !Array.isArray(work.jobs)) return;
 			const pending = new Set<string>();
@@ -27,10 +29,14 @@ export function restoredJobs(dir: string, session: string | undefined): Set<stri
 				if (!isObject(job) || typeof job.id !== "string") return;
 				if (job.handled !== true) pending.add(job.id);
 			}
-			return pending;
+			return { jobs: pending, work: true };
 		} finally { db.close(); }
 	} catch { return undefined; }
 }
+// pi-todo-monitor 0.2.0 (runtime/custody.ts, jobs/manager.ts) emits no start for a restored job.
+// Look once at startup and once after a claim or rollback. Only this session's
+// unfinished ids matter: a saved ref alone is not proof that a process is still running.
+export const restoredJobs = (dir: string, session: string | undefined): Set<string> | undefined => ((c) => (c === null ? new Set<string>() : c?.jobs))(custodyOf(dir, session));
 
 const goalStates = new Set(["active", "paused", "blocked", "usage_limited", "budget_limited", "complete"]);
 /** A goal wait is a second source of wakes. Only the newest checkpoint on this branch counts. */

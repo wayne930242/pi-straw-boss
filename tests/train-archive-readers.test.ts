@@ -45,7 +45,7 @@ test("the page's trains, and the cars the auto watch tells as landed, are the sa
 	const yard: Yard = { v: 1, project: "acme", updated: ago(MIN), writer: { session: "s-integ", pid: 1, started: ago(DAY) }, trains: [{ code: code(69), app: "web", status: "opened", session: "s", cars: [row(sha(70))] }, { code: "2026-11-21-a", app: "web", status: "forming", cars: [row(sha(90))] }] };
 	writeYard(dir, yard);
 	const look = () => readYards({ stateDir: dir, now: () => NOW, alive: () => false }, { trains: [], mains: new Set(), integrators: new Set(["s-integ"]) })!;
-	const landed = () => watchFacts({ bases: [{ id: "wA", label: "Alpha", outside: [], tabs: [{ units: [{ key: "s-integ", name: "integ", role: "main", subs: [] }] }] }], yards: look() } as unknown as Net, { now: NOW, since: NOW - 40 * MIN, notes: [], stalls: [], idleBefore: new Set() }).workspaces[0]!.landed;
+	const landed = () => watchFacts({ bases: [{ id: "wA", label: "Alpha", outside: [], tabs: [{ units: [{ key: "s-integ", name: "integ", role: "main", subs: [] }] }] }], yards: look() } as unknown as Net, { now: NOW, since: NOW - 40 * MIN, notes: [], stalls: [] }).workspaces[0]!.landed;
 	const before = look(), told = landed();
 	assert.deepEqual([before.projects[0]!.trains.length, told.length], [64, 5]);
 	let moved = 0;

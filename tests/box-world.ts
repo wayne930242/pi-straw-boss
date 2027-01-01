@@ -25,7 +25,7 @@ export function boxWorld(o: { budget?: number; unattended?: boolean; over?(w: { 
 		mains: [main("s-a", { name: "api" }), main("s-st", { name: "standing", workspace: "w0", duty: "standing" })], allies: [] as AllySeen[], row: undefined as DeviceCap | undefined,
 		/** A main's capacity file: `todos` are open and ready unless they say otherwise; one that waits in words has `on` and `until: NEVER`. */
 		cap(session: string, todos: { id: number; subject?: string; uid?: string; until?: number; on?: string; blocked?: true }[] = [], over: Partial<MainCap> = {}) {
-			writeCap(dir, { v: 1, session, updated: clock.now(), doing: [], ready: todos.filter((t) => !t.blocked).map((t) => ({ todo: t.id, points: 1, ...(t.until !== undefined ? { until: t.until } : {}) })), open: todos.length, todos: todos.map((t) => ({ id: t.id, subject: t.subject ?? `todo ${t.id}`, ...(t.uid ? { uid: t.uid } : {}), ...(t.on ? { on: t.on } : {}), ...(t.until !== undefined ? { until: t.until } : {}) })), runs: [], ...over });
+			writeCap(dir, { v: 1, session, updated: clock.now(), doing: [], ready: todos.filter((t) => !t.blocked).map((t) => ({ todo: t.id, points: 1, ...(t.until !== undefined ? { until: t.until } : {}) })), open: todos.length, todos: todos.map((t) => ({ id: t.id, subject: t.subject ?? `todo ${t.id}`, ...(t.blocked ? { blocked: true as const } : {}), ...(t.uid ? { uid: t.uid } : {}), ...(t.on ? { on: t.on } : {}), ...(t.until !== undefined ? { until: t.until } : {}) })), runs: [], ...over });
 		},
 		/** The stale notices and the others of a main, by kind. */
 		of: (session: string, kind = "stale") => w.told.filter((e) => e.key === session && e.kind === kind),

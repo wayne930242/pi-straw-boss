@@ -28,8 +28,8 @@ test("F002: the morning list names the same card posted again, not another quest
 });
 
 test("F003: the words that come later bring the target with them", () => {
-	assert.match(wordsNotice({ until: new Date(2026, 11, 25, 11, 0).toISOString(), words: "晚安", collector: "boss-main" }), /^sb: of this night: boss-main collects it, and he rests until about 11:00\. His words: 「晚安」/);
-	assert.match(wordsNotice({ words: "晚安", collector: "boss-main" }), /^sb: of this night: boss-main collects it\. His words/);
+	assert.match(wordsNotice({ until: new Date(2026, 11, 25, 11, 0).toISOString(), words: "晚安", collector: "boss-main" }), /^sb: the boss is away until about 11:00\. His words: 「晚安」$/);
+	assert.match(wordsNotice({ words: "晚安", collector: "boss-main" }), /^sb: the boss is away\. His words/);
 });
 
 test("F004: a failed pane lookup never ends the session's requests for the night", async () => {

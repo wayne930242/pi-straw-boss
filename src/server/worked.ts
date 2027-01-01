@@ -2,9 +2,9 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 
 // The main's own last move as the stale reminder counts it (docs/specs/2026-11-28-stale-snooze.md, review r2-F003): the time of the newest entry of its session file that is not its taking of a stale
 // or recovery notice. Taking one is the notice's own entry (the server's intercom message: its sender, `kind=capacity_notice`, `capacity stale` or `capacity recovered`), pi-intercom's wake prompt, and what the main writes in that turn
-// before it calls a tool or another input comes: a text answer, the extensions' entries. A tool call in the turn is work, and so is everything after another input. No time window: a write is
-// discounted by what it is, never by when.
-// On an unattended device (boss 2026-12-25, `loops` below) a turn that pi-loop-monitor or a capacity notice began is a move only once it does one of `ACTS`: an hourly loop that reads and answers "nothing new" renewed the last
+// before it does something (`ACTS`) or another input comes: a text answer, a look around, the extensions' entries. An act in the turn is work, and so is everything after it or after another input. No time window: a write
+// is discounted by what it is, never by when. Since the reminder comes 15 minutes after the last move (boss 2027-01-01), a turn that only looked around would else begin a new stretch, and bring the next one, for ever.
+// On an unattended device (boss 2026-12-25, `loops` below) the same goes for a turn that pi-loop-monitor or any capacity notice began, and an act counts once its result is in: an hourly loop that reads and answers "nothing new" renewed the last
 // move for ever, and so did a reminder answered with `todo list`.
 
 /** How much of a session file's end is read: a stale notice and its answer are a few kilobytes. */
@@ -14,7 +14,7 @@ const GROWN = 8 * 1024 * 1024;
 type Json = { [key: string]: any }; // eslint-disable-line @typescript-eslint/no-explicit-any -- session entries are untrusted JSON, read defensively
 const parse = (line: string): Json | undefined => { try { const v = JSON.parse(line) as unknown; return typeof v === "object" && v !== null ? (v as Json) : undefined; } catch { return undefined; } };
 const bodyOf = (d: Json | undefined) => (typeof d?.message?.content?.text === "string" ? (d.message.content.text as string) : typeof d?.bodyText === "string" ? (d.bodyText as string) : "");
-const NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capacity (?:stale|recovered|waits) · /;
+const NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capacity (?:stale|recovered|waits|under) · /;
 /** On an unattended device every capacity notice is a reminder: the turn it began counts as one a loop began. */
 const ANY_NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capacity [a-z0-9][a-z0-9 -]* · /;
 
@@ -22,7 +22,7 @@ const ANY_NOTICE = /^\[straw net [^\n]*?\bkind=capacity_notice\b[^\n]*?\] capaci
 const dispatchReminder = (e: Json, from: string, kinds = NOTICE): boolean => e.type === "custom_message" && e.customType === "intercom_message" && e.details?.from?.id === from && kinds.test(bodyOf(e.details));
 const userText = (m: Json) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((b: Json) => b?.type === "text").map((b: Json) => String(b.text)).join("\n") : "");
 
-/** What a turn that a loop or a monitor began has to do to be a move: change the todo list, launch, edit or write, claim, send a car, or write to somebody. With `true` any call of the tool; else those of its `action` that change something. */
+/** What a turn that a reminder, a loop or a monitor began has to do to be a move: change the todo list, launch, edit or write, claim, send a car, or write to somebody. With `true` any call of the tool; else those of its `action` that change something. */
 export const ACTS: Readonly<Record<string, true | ReadonlySet<string>>> = {
 	todo: new Set(["create", "update", "delete", "clear", "import", "move"]), flow: true, edit: true, write: true, apply_patch: true,
 	subagent: true, subagent_resume: true, subagent_steer: true, subagent_send: true, boss_open_main: true, boss_revive_main: true, boss_fork: true, boss_pair: true, boss_handover: true, boss_rotate: true, boss_wrap: true, workspace_open: true,
@@ -68,9 +68,9 @@ function scan(lines: readonly string[], from: string, start: Turn, loops = false
 				loop = false; waiting.clear();
 			}
 		}
-		// In the notice's turn, only a tool call or real input is a move: a user message (not the wake prompt) or an intercom message that is not the server's notice. Extensions' context
+		// In the notice's turn, only an act or real input is a move: a user message (not the wake prompt) or an intercom message that is not the server's notice. A loop or a monitor that fires begins a turn of its own. Extensions' context
 		// (`claude-hook-context` and other custom messages) is no input (r3-F003).
-		if (notice && !((m?.role === "assistant" && Array.isArray(m.content) && m.content.some((b: Json) => b?.type === "toolCall")) || (m?.role === "user" && userText(m).trim() !== WAKE) || (e.type === "custom_message" && e.customType === "intercom_message"))) continue;
+		if (notice && !(calls(m).some(isAct) || (m?.role === "user" && userText(m).trim() !== WAKE) || (e.type === "custom_message" && (e.customType === "intercom_message" || e.customType === LOOP)))) continue;
 		notice = false;
 		worked = at;
 	}

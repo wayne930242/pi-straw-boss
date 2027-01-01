@@ -60,8 +60,8 @@ export function wordWaits(c: MainCap, now: number): Pick<CapTodo, "id" | "subjec
 	const linked = new Set((c.waits ?? []).flatMap((w) => (w.links.length ? [w.id] : []))), snoozed = new Set((c.snoozes ?? []).flatMap((s) => (s.todo !== undefined && s.until > now ? [s.todo] : [])));
 	const kept = new Set((c.claims ?? []).flatMap((r) => (r.state === "queued" ? [r.id] : [])));
 	const out: Pick<CapTodo, "id" | "subject" | "on">[] = [];
-	for (const { id, subject, until, on } of c.todos) {
-		if (kept.has(id) || snoozed.has(id)) continue;
+	for (const { id, subject, until, on, blocked } of c.todos) {
+		if (kept.has(id) || snoozed.has(id) || blocked) continue; // one behind another todo waits as that one does (AN-F003)
 		if (until === undefined || until <= now) return undefined;
 		// A session of an older sb wrote no words (`runs` came with them): its wait is named without them.
 		if (until === NEVER && !linked.has(id) && (on !== undefined || c.runs === undefined)) out.push({ id, subject, ...(on !== undefined ? { on } : {}) });
@@ -129,7 +129,7 @@ export function openBox(d: BoxDeps) {
 		if (p.kind === "waits") return (r.listAt ?? 0) <= p.at && wordWaits(c, d.now())?.length ? "goes" : { over: "its todos changed" };
 		if (p.kind === "finished") return c.open ? { over: "it has work" } : closable(row, c, m, r, last!.cars) ? "goes" : "waits";
 		if (!c.open) return { over: "its todos are done" };
-		return !row.stale ? "waits" : `${r.raised?.stale}:`.startsWith(`${row.basis}:${row.todosKey}:`) ? "goes" : { over: "its todos changed" };
+		return !row.stale && !row.wake ? "waits" : `${r.raised?.stale}:`.startsWith(`${row.todosKey}:`) ? "goes" : { over: "its todos changed" };
 	};
 	const box = {
 		/** The mains with their last move as the looks know it: one whose session file does not say (its readable end holds only turns a loop began, or its pane names no file) keeps the last one known, else its board line's age, else the first look that saw it. Children known dead are logged once. */

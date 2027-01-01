@@ -15,7 +15,7 @@ import { UNATTENDED } from "./autoops.ts";
 import type { AskOps } from "./askops.ts";
 import { type AskRecord, GONE_MS } from "./askstore.ts";
 import { settleNeed } from "./needsettle.ts";
-import { checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines, sansUndo } from "./needcard.ts";
+import { CARD_SHAPE, CARD_TEXT, checkNeed, type NeedCard, needDigest, type Place, PLACES, refusalLines, sansUndo } from "./needcard.ts";
 import { type NightList, nightList, type SettledRow } from "./nightlist.ts";
 import { akin, goText, nightRule, sameQuestion, UNDO_WAITS, waitText } from "./nightrule.ts";
 import { fold } from "./nightwords.ts";
@@ -86,9 +86,9 @@ export interface Round {
 }
 /**
  * What the notice of auto mode says of the night (`auto-check`, auto.ts); a session of an older build does not read it. Empty when the server could not learn in time whom the session's pane was opened for: the
- * session hears that he rests and how to post a card, and asks again for the rest. `none`: it is a main of a teammate's device, told nothing of the night, so it has nothing to ask for. `retarget`: it collects the round, and his words with `/boss auto on` came after its target was last set.
+ * session hears that he rests and how to post a card, and asks again for the rest. `none`: it is a main of a teammate's device, told nothing of the night, so it has nothing to ask for. `collects`: it collects the round. `retarget`: it does, and his words with `/boss auto on`, which came after its target was last set, name another time (`otherTime`).
  */
-export interface Night { until?: string; words?: string; collector?: string; retarget?: true; none?: true }
+export interface Night { until?: string; words?: string; collector?: string; collects?: true; retarget?: true; none?: true }
 /** What he sees before he confirms auto mode (bossauto.ts). `mark` names this state, so a confirm of another one is told apart. */
 export interface Before { mark?: string; until?: string; proposed?: string; asked: number; reported: number; open: number; /** How many of the open cards change something in each place. */ where?: Partial<Record<Place, number>>; silent: string[]; untold: string[] }
 
@@ -133,6 +133,30 @@ export function targetAt(value: string, now: number): number | undefined {
 	}
 	const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(t) ? Date.parse(t) : Number.NaN;
 	return at > now && at - now <= 2 * HOLD_MS ? at : undefined;
+}
+/** A number of the clock in digits or in Chinese, up to 59. */
+function numberOf(s: string): number {
+	if (/^\d+$/.test(s)) return Number(s);
+	const digit = (c: string) => "零一二三四五六七八九".indexOf(c.replace("兩", "二")), [tens, ones] = s.split("十");
+	return ones === undefined ? digit(s) : (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
+}
+const N = "(?:\\d{1,2}|[一二兩三四五六七八九十]{1,3})", HALF = "(?:(?<am>上午|早上|早晨|清晨|凌晨|明早|半夜|午夜)|(?<pm>中午|下午|傍晚|晚上|今晚|明晚))?\\s*(?:大概|大約|約|差不多)?\\s*";
+const CLOCK = `(?<h>\\d{1,2})[:：](?<m>\\d{2})(?!\\d)|(?<zh>${N})\\s*[點点](?:\\s*(?:(?<part>半|一刻|三刻)|(?<min>${N})\\s*分|(?<bare>\\d{1,2})(?!\\d)))?|(?<en>\\d{1,2})(?=\\s*(?:[ap]\\.?m\\b|o'?clock))|(?<=\\b(?:until|till)\\s+)(?<till>\\d{1,2})\\b(?![:：])`;
+const TIME = new RegExp(`${HALF}(?:${CLOCK})(?:\\s*(?:(?<a>a\\.?m\\b)|(?<p>p\\.?m\\b)|o'?clock))?|(?<noon>中午|正午|\\bnoon\\b)|(?<midnight>午夜|半夜|\\bmidnight\\b)`, "giu");
+const SPAN = new RegExp(`${N}\\s*個?\\s*(?:小時|鐘頭|hours?\\b|hrs?\\b)`, "iu"), NOON = 12 * 60;
+/** Whether a time he named is the minute `target` of the day; one that says no half of the day may be either. */
+function isTarget(g: Record<string, string | undefined>, target: number): boolean {
+	if (g.noon || g.midnight) return target === (g.noon ? NOON : 0);
+	const h = numberOf((g.h ?? g.zh ?? g.en ?? g.till)!), minute = g.part ? { 半: 30, 一刻: 15, 三刻: 45 }[g.part]! : numberOf(g.m ?? g.min ?? g.bare ?? "0"), am = g.am ?? g.a, pm = g.pm ?? g.p;
+	if (!am && !pm && h > 0 && h <= 12) return (h * 60 + minute) % NOON === target % NOON;
+	const night = h === 12 && /晚/.test(pm ?? ""); // 「晚上十二點」 is midnight
+	return ((h % 12 + ((h > 12 || pm) && !night && h < 24 ? 12 : 0)) * 60 + minute) === target;
+}
+/** Whether his words name a time other than the target's. No code sets a target from words: this only decides whether the session that collects is asked to read them for one, so in doubt it is (a length such as 「八小時」, 「早一點」, or a digit
+ * that belongs to no time read here, as in 「0830」). */
+export function otherTime(words: string, until: string | undefined): boolean {
+	const target = until === undefined ? -1 : ((d) => d.getHours() * 60 + d.getMinutes())(new Date(until));
+	return SPAN.test(words) || /[\d０-９點点]/u.test(words.replace(TIME, " ")) || [...words.matchAll(TIME)].some(({ groups }) => !isTarget(groups!, target));
 }
 
 export interface Report { tonight?: string[]; until?: string; safeStop?: string; reached?: string[]; needs: NeedCard[] }
@@ -371,7 +395,7 @@ export function createRound(d: RoundDeps) {
 		const to = r.collector.session, first = missed.get(to), head = !seen.live.has(to);
 		if (head && !(first !== undefined && seen.at - first >= GONE_MS)) return;
 		targetAtLast = t;
-		if (r.target?.at !== at || r.target.to !== to) save({ ...r, target: { at, to, text: targetText({ until: at, words: r.words.at(-1)!.text, cli: d.cli, stops: Object.entries(r.plans).flatMap(([s, p]) => (s === to || !p.tonight.length ? [] : [{ name: p.name, ...(p.safeStop ? { at: p.safeStop } : {}) }])) }) } });
+		if (r.target?.at !== at || r.target.to !== to) save({ ...r, target: { at, to, text: targetText({ until: at, words: r.words.at(-1)!.text, stops: Object.entries(r.plans).flatMap(([s, p]) => (s === to || !p.tonight.length ? [] : [{ name: p.name, ...(p.safeStop ? { at: p.safeStop } : {}) }])) }) } });
 		const { text: body, fails } = round!.target!, done = () => { save({ ...round!, target: { ...round!.target!, done: iso(d.now()) } }); d.log("auto-round-target", { id: r.id, to: head ? "head" : to.slice(0, 8) }); };
 		if (head) { if (d.tellHead(body, `auto-target:${r.id}:${at}`)) done(); return; }
 		carry(TARGET, to, body, messageId(r.id, to, TARGET, at, fails ?? 0, body), (took) => {
@@ -495,7 +519,7 @@ export function createRound(d: RoundDeps) {
 		const night = d.auto.view().on;
 		if (!live() && !night) return no(NONE);
 		const { card, lines } = checkNeed(request.need);
-		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${refusalLines(lines)}`);
+		if (!card) return no(`Nothing was kept. Fix these and post it again:\n${lines.join("\n")}\nCARD: ${CARD_SHAPE}\n${CARD_TEXT}`);
 		const before = night ? putBefore(by.session, card) : undefined, posted = post(by, [card], true);
 		if (typeof posted === "string") return no(posted);
 		const c = posted[0]!;
@@ -612,8 +636,8 @@ export function createRound(d: RoundDeps) {
 				const { since, by } = d.auto.view(), last = round.words.at(-1)!, until = round.until ? { until: round.until } : {};
 				if (!d.lookup(session)?.live) return { ...reply, night: {} };
 				// The pane he typed it in collects from now on, also before `moveTo` has written so.
-				const retarget = last.at === since && (session === round.collector.session || session === by.requester?.session);
-				const night: Night = { ...until, words: last.text, collector: round.collector.name, ...(retarget ? { retarget: true as const } : {}) };
+				const typed = last.at === since, collects = session === round.collector.session || (typed && session === by.requester?.session), retarget = collects && typed && otherTime(last.text, round.until);
+				const night: Night = { ...until, words: last.text, collector: round.collector.name, ...(collects ? { collects: true as const } : {}), ...(retarget ? { retarget: true as const } : {}) };
 				const foreign = await Promise.race([(whose ??= d.foreign().finally(() => (whose = undefined))).catch(() => undefined), new Promise<undefined>((done) => void setTimeout(() => done(undefined), FOREIGN_MS).unref?.())]);
 				if (!foreign) return { ...reply, night: {} };
 				return { ...reply, night: foreign(session) ? { none: true } : night };

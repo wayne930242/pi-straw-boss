@@ -109,7 +109,7 @@ test("at the target the collector is told once, also across a restart; not befor
 	await next.pass(10 * MIN);
 	const [a, b, more] = targets(w, "boss");
 	assert.deepEqual([a!.id, a!.text, more], [b!.id, b!.text, undefined]);
-	for (const part of ["02:00", "grants nothing", "「睡到兩點」", "is let finish", "m1-name 「每批之間」", "auto report"]) assert.ok(a!.text.includes(part), part);
+	for (const part of ["02:00", "grants nothing", "「睡到兩點」", "is let finish", "m1-name 「每批之間」"]) assert.ok(a!.text.includes(part), part);
 	assert.equal((await next.ask("auto-until", { session: "boss", until: "03:00" })).ok, true);
 	await next.pass(60 * MIN);
 	assert.equal(targets(w, "boss").length, 3, "another target is another message");
@@ -239,11 +239,11 @@ test("a session's notice says he rests, until when, his words and how to post; a
 	auto.switchOn(boss());
 	const texts = (a: typeof main) => a.sent.filter((m) => m.customType === "straw-auto").map((m) => m.content);
 	await until(() => texts(main).length === 1, "the notice");
-	assert.match(texts(main)[0]!, /auto mode is on since[^]*He rests now, until about 11:00; boss-main collects the night\. His words: 「睡到十一點」[^]*auto ask[^]*Before 11:00, post what you reached[^]*"reached"/);
+	assert.match(texts(main)[0]!, /auto mode is on since[^]*the boss is away until about 11:00\. His words: 「睡到十一點」[^]*auto ask[^]*Before 11:00 post what you reached[^]*"reached"/);
 	await settle();
 	assert.doesNotMatch(JSON.stringify(kid.sent), /睡到十一點/);
 	assert.doesNotMatch(onNotice("2026-12-25T00:00:00Z", "train", night), /auto ask/);
-	assert.doesNotMatch(onNotice("2026-12-25T00:00:00Z", "main"), /He rests now/);
+	assert.doesNotMatch(onNotice("2026-12-25T00:00:00Z", "main"), /until about|reached/);
 });
 
 test("a running server takes a round through the night: the confirm, a session's check, a go, a wait, and the list at auto off", async (t) => {

@@ -46,7 +46,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	const tools = [...a.tools.values()].filter((t) => t.name !== "ask_user_question" && active(t as { name: string; defaultActive?: boolean }));
 	assert.ok(a.active?.includes("call_peer"), "a main carries call_peer");
 	assert.ok(!a.tools.has("boss_status"), "folded into board_read");
-	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate" && t.name !== "pool" && t.name !== "boss_rule").reduce((n, t) => n + size(t), 0);
+	const trimmed = tools.filter((t) => t.name !== "boss_server" && t.name !== "boss_watch" && t.name !== "boss_pair" && t.name !== "boss_wrap" && t.name !== "sb_doctor" && t.name !== "sb_ward" && t.name !== "boss_topic" && t.name !== "boss_fork" && t.name !== "boss_rotate" && t.name !== "pool" && t.name !== "boss_rule" && t.name !== "find_past").reduce((n, t) => n + size(t), 0);
 	// The boss asks (docs/specs/2026-11-28-boss-asks.md; measured): call_tower's `boss.item`, the todo the question blocks, with no description (+26): trimmed 7,908 to 7,934 and all 11,962 to 11,988.
 	// With the quiet tower on top (both measured): trimmed 8,182 and all 12,232.
 	// The snoozable stale reminder (docs/specs/2026-11-28-stale-snooze.md; measured): board_set's `snooze` ({why, for?, watch?, todo?}, no descriptions: sb's notice says how) and a clause naming it (+206): trimmed 8,182 to 8,388 and all 12,232 to 12,438.
@@ -75,12 +75,11 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// 2026-12-28: 12,611 to 10,151 including boss_server. call_tower 3,168 to 2,370 (+160 for routing and ownership); unlinked pool 1,343 to 1,171.
 	// The boss's rules (docs/specs/2026-12-29-rules.md, 2026-12-29; measured, +1,193): boss_rule is new, always in sight of a main and a tower, kept out of the trimmed set as the other new ones are: all 10,151 to 11,344.
 	assert.ok(size(a.tools.get("boss_rule")!) <= 1_193, `boss_rule: ${size(a.tools.get("boss_rule")!)} characters`);
-	assert.ok(all <= 11_344, `all of sb's tools hold ${all} characters`);
+	// find_past from the first turn (boss 2027-01-01; measured, +425): no main had searched for it before that day, though every brief names it; kept out of the trimmed set as the other new ones are: all 11,344 to 11,769.
+	assert.ok(size(a.tools.get("find_past")!) <= 425 && a.active?.includes("find_past"), "a main has find_past without a search for it");
+	assert.ok(all <= 11_769, `all of sb's tools hold ${all} characters`);
 	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
 	assert.ok(size(a.tools.get('pool')!) <= 1_171);
-	const past = a.tools.get('find_past');
-	assert.ok(past && !a.active?.includes('find_past'), 'a main can load find_past on demand');
-	assert.ok(Buffer.byteLength(past.description + JSON.stringify(past.parameters)) < 700);
 });
 
 test("the short link tools keep their actions, arguments and approval rules", async () => {
@@ -93,9 +92,9 @@ test("the short link tools keep their actions, arguments and approval rules", as
 	const request = a.tools.get("link_request")!, job = a.tools.get("link_job")!;
 	const schema = (tool: typeof job) => tool.parameters as { properties: { action: { enum: string[] }; args: { properties: object } }; required: string[] };
 	assert.ok(a.active?.includes('tool_search') && !a.active.includes('link_request') && !a.active.includes('link_job'));
-	// Same linked coordinator as the role measurements: 15,213 to 10,090, including tool_search, without boss_server; boss_rule (2026-12-29) adds 1,193.
+	// Same linked coordinator as the role measurements: 15,213 to 10,090, including tool_search, without boss_server; boss_rule (2026-12-29) adds 1,193, find_past (2027-01-01) 425.
 	const opening = [...a.tools.values()].filter(t => a.active?.includes(t.name) && t.name !== 'ask_user_question').reduce((sum, t) => sum + size(t), 0);
-	assert.ok(opening <= 11_283, `linked opening: ${opening} characters`);
+	assert.ok(opening <= 11_708, `linked opening: ${opening} characters`);
 	assert.ok(size(a.tools.get('pool')!) <= 1_715);
 	assert.deepEqual(schema(request).properties.action.enum, ACTIONS);
 	assert.deepEqual(schema(request).required, ["action", "reason"]);
