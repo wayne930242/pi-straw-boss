@@ -722,7 +722,7 @@ function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: 
 	/** Pi starts the message in the parent's session, the way sendCustomMessage builds it. */
 	const hear = (message: unknown) => { for (const h of started) h({ type: "message_start", message }); };
 	/** A turn starts with this message. */
-	const turn = (message: unknown) => { for (const h of runs) h(); hear(message); };
+	const turn = (message: unknown) => { for (const h of runs) h(); hear({ role: "system" }); hear(message); }; // a changed prompt or tool set comes first
 	const start = (i: number) => turn({ role: "custom", ...messages[i].message, timestamp: 0 });
 	const controller = createWidgetController(
 		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : (run: { id: string }) => ({ notify: !opts.kinds || run.id in opts.kinds, kind: opts.kinds?.[run.id] ?? opts.advisory ?? "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
@@ -875,7 +875,7 @@ test("a heavy waiter wakes its resting parent 50 minutes after the last reply; h
 	l.reply(); l.parent.idle = true;
 	tick(15, true); Object.assign(child.lifecycle, { pane: { kind: "unknown" } }); tick(49, true);
 	assert.deepEqual([l.messages.length, s.looked.length], [0, 0], "no stalled transition or nudge while actually queued");
-	tick(50, true); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
+	tick(50, true); l.start(0); l.reply(); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
 	tick(99, true); tick(100, true);
 	assert.deepEqual(l.messages.map((_, i) => l.content(i).split("• ")[1]), ["w-r1 still queued for a heavy slot, 2nd, 50 min; no action needed", "w-r1 still queued for a heavy slot, 2nd, 100 min; no action needed"]);
 	ahead.leave(); held.release(); const mine = ticket.try().held!; t.after(() => mine.release());
@@ -909,7 +909,8 @@ test("queued children wake their parent once together, only when it rests and it
 	assert.equal(tick(192), 3); l.start(2); look(); l.hear({ role: "custom", customType: "stored without a turn" });
 	assert.equal(tick(242), 3, "what the turn of a wake itself brings, and a line nobody answers, start no new row");
 	l.turn({ role: "custom", customType: "subagent_result" }); l.reply(); assert.deepEqual([tick(291), tick(292)], [3, 4], "news does");
-	l.start(3); l.reply(); l.hear({ role: "user" }); assert.deepEqual([tick(342), tick(392), tick(442), tick(492)], [5, 6, 7, 7], "and so does the boss's word, also in the turn of a wake");
+	l.start(3); l.reply(); l.hear({ role: "user" }); const answered = (min: number) => { const n = tick(min); l.start(n - 1); l.reply(); return n; };
+	assert.deepEqual([answered(342), answered(392), answered(442), tick(492)], [5, 6, 7, 7], "and so does the boss's word, also in the turn of a wake");
 });
 
 test("a parent whose cache has run out is not woken for it; the clock starts at the session's last reply that read it", (t) => {
@@ -929,6 +930,8 @@ test("a parent whose cache has run out is not woken for it; the clock starts at 
 	assert.equal(tick(80), 2, "a turn that failed read no cache");
 	l.start(1); l.reply(); l.parent.idle = false; tick(139); l.parent.idle = true;
 	assert.equal(tick(140), 2, "an hour after the last reply there is nothing left to keep");
+	l.turn({ role: "user" }); l.reply(); assert.equal(tick(190), 3);
+	l.start(2); l.hear({ role: "assistant", stopReason: "error" }); assert.deepEqual([tick(191), tick(240), tick(300)], [3, 3, 3], "a wake whose turn failed kept nothing, so none follows it");
 });
 
 test("a warning and a stall start a turn, alone and beside a child that goes on by itself", (t) => {

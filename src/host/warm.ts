@@ -16,13 +16,14 @@ export function lastReply(branch: readonly { type: string; message?: unknown }[]
 
 /** The one clock of a session whose children only queue: its one-hour prompt cache is kept by its own last reply (`before`: that of an earlier load), so it is woken 50 minutes after that, not by each child's wait. */
 export function warmClock(before: () => number | undefined) {
-	let last: number | undefined, row = 0, opens = false;
+	let last: number | undefined, woken = Number.NEGATIVE_INFINITY, row = 0, opens = false;
 	return {
 		/** A turn starts: its first message says what for. */
 		turn() { opens = true; },
 		/** A message pi starts in this session. The row ends with the boss's word and with a turn for anything but the wake; what comes up inside the wake's own turn is no news. */
 		heard(message: unknown, now: number) {
 			const m = message as Heard | undefined;
+			if (m?.role === "system") return; // a changed prompt or tool set goes before the turn's first message
 			if (isReply(m)) last = now;
 			else if (m?.role === "user" || (opens && m?.role !== "assistant" && !m?.details?.warm)) row = 0;
 			opens = false;
@@ -30,8 +31,8 @@ export function warmClock(before: () => number | undefined) {
 		due(idle: boolean, now: number) {
 			if (!idle || row >= WARM_MAX) return false; // at rest the session can be read
 			last ??= before();
-			return last !== undefined && now - last >= QUEUE_WARM_MS && now - last < CACHE_MS;
+			return last !== undefined && now - Math.max(last, woken) >= QUEUE_WARM_MS && now - last < CACHE_MS;
 		},
-		sent(now: number) { last = now; row++; },
+		sent(now: number) { woken = now; row++; },
 	};
 }
