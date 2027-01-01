@@ -85,7 +85,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		if (pane) return void (pane.el.hidden ? pane.show() : 0, pane.draw(net, live()));
 		loading ??= loadPaused().then(
 			(mount) => {
-				pane = mount({ shut: () => (turnPane(false), narrow() || door.door.focus()) });
+				pane = mount({ shut: () => (turnPane(false), narrow() || door.door.focus()), talk: () => (leave(false), shut("away")) });
 				phone.sheet.before(pane.el);
 				pane.draw(net, live());
 				drawPaused(!menu.hidden);
@@ -236,6 +236,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		},
 		/** Escape closes what is open over the conversation; true when it had something to close. */
 		escape(): boolean {
+			if (pane && paused && !narrow() && covered() && (tools || pages().some(Boolean))) return pane.escape(); // it is the one on top
 			if (tools) { if (!tools.box?.back()) leave(); return true; }
 			if (pane?.el.contains(document.activeElement)) return pane.escape();
 			if (phone.close() || pages().some((p) => p?.escape())) return true;
