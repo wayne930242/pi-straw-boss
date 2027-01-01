@@ -8,7 +8,7 @@ import { EMPTY, fold, foldAll, type State } from "../src/ship/fold.ts";
 import { rank } from "../src/ship/targets.ts";
 import { commit, git, HOUR, MIN, type Play, ShipWorld } from "./ship-world.ts";
 
-// The invariants of the targets (docs/specs/2027-01-01-ship-registry.md, "Invariants" 1, 4, 7 to 10), over random deploys, reads, crashes, hands and changed commands. Each seed is one repository; a failure names its seed and its steps.
+// The invariants of the targets (docs/specs/2027-01-01-ship-registry.md, "Invariants" 1, 4, 7 to 10), over random deploys, reads, crashes, hands, resets of the base and changed commands. Each seed is one repository; a failure names its seed and its steps.
 
 let w: ShipWorld | undefined;
 afterEach(() => { w?.close(); w = undefined; });
@@ -25,7 +25,8 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	/** What a command does to its target, and how it ends: the two need not agree. */
 	const act = (command: string, to: string, calmly = calm): Exclude<Play, "held" | "real"> => {
 		const key = KEYS.find((k) => command.includes(k))!;
-		if (!isDeploy(command)) return !there(key) ? { code: 1, out: "nothing there\n" } : calmly ? { code: 0, out: `${there(key)}\n` } : one<Exclude<Play, "held" | "real">>([...Array.from({ length: 12 }, () => ({ code: 0, out: `${there(key)}\n` })), { code: 1, out: "down\n" }, { code: 0, out: "2027-01-04\n" }, { code: 75 }, "lost"]);
+		if (!isDeploy(command)) return !there(key) ? { code: 1, out: "nothing there\n" } : calmly ? { code: 0, out: `${there(key)}\n` } : one<Exclude<Play, "held" | "real">>([...Array.from({ length: 24 }, (_, i) => ({ code: 0, out: `${there(key).slice(0, i % 3 ? 40 : 9)}\n` })), // a third of them as a short id
+			 { code: 1, out: "down\n" }, { code: 0, out: "2027-01-04\n" }, { code: 75 }, "lost"]);
 		if (!calmly && bad === "next" && !tried.has(to)) bad = to; // the next version that goes anywhere is the bad one
 		tried.add(to);
 		const how = calmly ? "good" : to === bad ? one(["red", "silent", "half"]) : one([...Array.from({ length: 9 }, () => "good"), "red", "half", "silent", "closed", "lost", "lost after"]);
@@ -46,7 +47,11 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		["time", async () => void (world.now += one([20_000, MIN, 11 * MIN, 16 * MIN, 3 * HOUR]))], ["time", async () => { for (let i = 0; i < 32; i++) await world.later(20_000); }],
 		["by hand", async () => { const all = known(); if (all.length) (writeFileSync(file(one(["one", "two"])), `${one(all)}\n`), met("by hand")); }],
 		["a hotfix", async () => { const all = known(); if (!all.length) return; git(world.root, "checkout", "-q", "--detach", one(all)); writeFileSync(file("one"), `${commit(world.root, { "hot.txt": `${files++}\n` }, "hotfix")}\n`); git(world.root, "checkout", "-q", "main"); met("a hotfix"); }],
-		["a hotfix", async () => { const all = known(); if (!all.length) return; git(world.root, "checkout", "-q", "--detach", one(all)); writeFileSync(file("one"), `${commit(world.root, { "hot.txt": `${files++}\n` }, "hotfix")}\n`); git(world.root, "checkout", "-q", "main"); met("a hotfix"); }],
+		["an odd one", async () => {
+			const all = known(), what = one(["what git does not know", "a reset"]);
+			if (what === "a reset" && all.length) { git(world.origin, "update-ref", "refs/heads/main", one(all)); git(world.root, "fetch", "-q"); } else writeFileSync(file(one(["one", "two"])), `${one(["abcdef1", "2.0.0-other", "c".repeat(40)])}\n`);
+			met(what);
+		}],
 		["another command", async () => void world.push({ ".straw-boss/ship.json": settings(`deploy $SHIP_TARGET ${++words}`) })],
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
@@ -63,6 +68,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		steps.push(name);
 		await job();
 		await world.settle();
+		await world.later(20_000); // a read that failed once is made again
 		if (next() < 0.5 && steps.some((x) => x.startsWith("kill")) && world.killAt === undefined) { world.restart(); await world.settle(); }
 		check(world, `seed ${seed}: ${steps.join(", ")}`);
 	}
@@ -85,27 +91,40 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 
 function check(world: ShipWorld, where: string): void {
 	let s: State = EMPTY;
-	const open = new Map<string, string>(), fresh = new Map<string, boolean>();
+	const open = new Map<string, string>(), fresh = new Map<string, boolean>(), down = new Map<string, number>(), said = new Map<string, string>(), waived = new Map<string, string | undefined>(), read = new Map<string, number>(), broken = new Map<string, Set<string>>();
+	const holds = (commit: string, other: string) => { try { git(world.root, "merge-base", "--is-ancestor", other, commit); return true; } catch { return false; } };
 	for (const e of world.events) {
 		if (e.ev === "run" && ["deploy", "undo", "readback"].includes(e.kind)) {
 			const p = s.targets![e.of]!, v = s.versions.findLast((x) => x.commit === e.head);
 			assert.notEqual(e.of, "cust", `8: something ran on a target that asks him, ${where}`);
 			assert.equal(open.get(e.of), undefined, `1: two commands on ${e.of}, ${where}`);
 			open.set(e.of, e.run);
-			if (e.kind === "readback") { s = fold(s, e); continue; }
-			assert.ok(fresh.get(e.of) || e.kind === "undo", `no read before a deploy to ${e.of}, ${where}`);
+			if (e.kind === "readback") { read.set(e.of, e.n); s = fold(s, e); continue; }
+			assert.ok(fresh.get(e.of) || e.kind === "undo", `no good read before a deploy to ${e.of}, ${where}`);
 			fresh.set(e.of, false);
+			down.set(e.of, 0);
 			if (e.kind === "deploy") {
 				assert.equal(e.step, p.allowed, `8: a command he did not allow, ${where}`);
 				assert.ok(v && !v.unchecked && rank(v.version) > rank(p.upto), `an older one over a newer one, ${where}`);
-				if (p.now && !p.now.version) git(world.root, "merge-base", "--is-ancestor", p.now.commit, e.head); // 7: it throws where the version lacks what runs there
-				const passed = s.versions.filter((x) => x.alone && rank(x.version) > rank(p.upto) && rank(x.version) < rank(v.version) && !p.failed.some((f) => f.version === x.version));
-				if (passed.length) assert.ok(p.bar !== undefined || (p.now && !p.now.version), `7: ${passed[0]!.version} was passed without need, ${where}`);
+				assert.ok(read.get(e.of)! > v.n, `a read from before its merge, ${where}`);
+				const there = p.now && (s.versions.find((x) => x.version === p.now!.version)?.commit ?? p.now.commit);
+				if (there && p.read?.said === undefined) assert.ok(holds(e.head, there), `7: it lacks what runs there, ${where}`);
+				const passed = s.versions.filter((x) => x.alone && (!there || holds(x.commit, there)) && rank(x.version) > rank(p.upto) && rank(x.version) < rank(v.version) && !p.failed.some((f) => f.version === x.version));
+				if (passed.length) assert.ok(p.bar !== undefined, `7: ${passed[0]!.version} was passed without need, ${where}`);
 				if (e.of === "two") assert.ok(rank(v.version) <= rank(s.targets!.one!.upto), `not live on the one before, ${where}`);
 			} else assert.equal(e.step, p.tries!.command, `an undo by another command, ${where}`);
 		}
-		if (e.ev === "end") for (const [key, run] of open) if (run === e.run) { open.delete(key); if (s.runs[run]!.kind === "readback" && (e.result === "ok" || e.result === "red")) fresh.set(key, true); }
-		if (e.ev === "running") { const last = Object.values(s.runs).filter((r) => r.kind === "readback" && r.of === e.target).at(-1)!; assert.ok(world.ran.some((r) => r.run === last.run), where); assert.equal(s.runs[last.run]!.end?.result, "ok", `6: what runs there is not from a read, ${where}`); }
+		if (e.ev === "end") for (const [key, run] of open) if (run === e.run) { open.delete(key); if (s.runs[run]!.kind === "readback" && (e.result === "ok" || e.result === "red")) {
+			// A commit, words that somebody let go, or the second failure in a row.
+			if (e.result === "red" && e.exit === 0) { said.set(key, e.line!); down.set(key, 0); fresh.set(key, waived.get(key) === e.line); } else { down.set(key, e.result === "ok" ? 0 : (down.get(key) ?? 0) + 1); fresh.set(key, down.get(key) !== 1); }
+		} }
+		if (e.ev === "go" && e.by !== "sb") { waived.set(e.on, said.get(e.on)); if (s.targets?.[e.on]?.read?.said !== undefined) fresh.set(e.on, true); }
+		if (e.ev === "failed") { assert.ok(!e.undone || !broken.get(e.target)?.has(e.undone), `it went back to a version that failed, ${where}`); if (e.why.is === "deploy") broken.set(e.target, new Set([...broken.get(e.target) ?? [], e.version])); }
+		if (e.ev === "running") { const last = Object.values(s.runs).filter((r) => r.kind === "readback" && r.of === e.target).at(-1)!; assert.ok(world.ran.some((r) => r.run === last.run), where); assert.equal(s.runs[last.run]!.end?.result, "ok", `6: what runs there is not from a read, ${where}`);
+			const bad = broken.get(e.target), x = s.targets![e.target]!.tries;
+			assert.ok(!bad?.has(e.upto ?? "") || (x && !x.undo && x.version === e.upto), `${e.upto} failed and is called live, ${where}`);
+			for (const v of bad ?? []) if (rank(v) <= rank(e.upto)) bad!.delete(v);
+		}
 		s = fold(s, e as ShipEvent);
 	}
 	const events = world.events, cut = Math.floor(events.length / 2), kept = JSON.parse(JSON.stringify(foldAll(events.slice(0, cut)))) as State;
@@ -114,6 +133,6 @@ function check(world: ShipWorld, where: string): void {
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, yes: 1, "hold:by-hand": 1, "killed in a deploy": 2 };
+	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "killed in a deploy": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
 });
