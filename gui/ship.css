@@ -5,7 +5,7 @@
 /* 上線清單 (ship.ts; docs/specs/2027-01-01-ship-registry.md): a chunk of its own. In ADE it stands beside the list, the opened piece on the right, or is a phone's sheet (psheet.ts, ade.css); over the Dashboard it is a dialog.
    It looks as the page of his rules does (rules.css); its brush strokes are Quiet's, taken by their names, and a theme without them has plain grounds and borders. */
 .sh-page {
-	--sh-s: 12px; --sh-n: 14px; --sh-min: 34px; --sh-num: clamp(var(--sh-min), calc(var(--sh-w, 1) * var(--sh-s) * 0.6 + 8px), 40%); --sh-open: var(--ade-open, var(--surface-1)); --sh-hover: var(--ade-hover, var(--raised)); --sh-ink: color-mix(in srgb, var(--dim) 80%, var(--sunken)); --sh-clear: linear-gradient(#0000 0 0);
+	--sh-s: 12px; --sh-n: 14px; --sh-min: 34px; --sh-open: var(--ade-open, var(--surface-1)); --sh-hover: var(--ade-hover, var(--raised)); --sh-ink: color-mix(in srgb, var(--dim) 80%, var(--sunken)); --sh-clear: linear-gradient(#0000 0 0);
 	color: var(--text); font: 15px/25px var(--sans); text-align: left; overflow-wrap: anywhere;
 	& *, & *::before, & *::after { box-sizing: border-box; min-width: 0; margin: 0; }
 	& [hidden] { display: none; }
@@ -38,7 +38,7 @@ button.sh-head[aria-expanded]::after, .sh-more::before { transform: rotate(90deg
 .sh-page button.sh-head:hover, .sh-page .sh-more:hover, .sh-page :is(a, button).sh-row:hover { background: var(--sh-hover); }
 
 /* A row: its number or icon, its title, how long; under it the rest. */
-.sh-page .sh-row { position: relative; display: grid; grid-template-columns: var(--sh-num) minmax(0, 1fr) auto; align-items: center; width: 100%; min-height: 32px; padding: 5px 12px; border-radius: 9px; font: var(--sh-n)/22px var(--sans); }
+.sh-page .sh-row { --sh-num: clamp(var(--sh-min), calc(var(--sh-w, 1) * var(--sh-s) * 0.6 + 8px), 40%); position: relative; display: grid; grid-template-columns: var(--sh-num) minmax(0, 1fr) auto; align-items: center; width: 100%; min-height: 32px; padding: 5px 12px; border-radius: 9px; font: var(--sh-n)/22px var(--sans); }
 .sh-page .sh-row.sh-bare { grid-template-columns: 0 minmax(0, 1fr) auto; }
 .sh-page :is(.sh-place, .sh-step, .sh-wait) { --sh-num: 22px; }
 .sh-row > .sh-num { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -89,6 +89,7 @@ button.sh-head[aria-expanded]::after, .sh-more::before { transform: rotate(90deg
 .sh-page .sh-go[aria-disabled="true"] { border-color: var(--line); }
 .sh-note { padding: 10px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-0); font-size: 14px; line-height: 22px; }
 .sh-list > .sh-note { margin-bottom: 10px; }
+.sh-card > .sh-note { padding: 0; border: 0; }
 
 /* An opened piece, in the order he reads it. */
 .sh-page .sh-piece > * + * { margin-top: 12px; }

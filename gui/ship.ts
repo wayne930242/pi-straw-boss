@@ -274,7 +274,8 @@ export function mountShip({ repo, piece, net, stand, gone, turned = () => {}, ag
 	if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ["data-stale"] });
 	settle(ship);
 	place();
-	if (inAde()) psheet(el, { shut: () => leave(true), tab: "list", open: () => el.isConnected });
+	// It names no button of the bar: 清單 shuts it and opens the list he came from.
+	if (inAde()) psheet(el, { shut: () => leave(true), open: () => el.isConnected });
 	stand(el);
 	if (inAde()) step(true);
 	draw(open === undefined ? "head" : "title");

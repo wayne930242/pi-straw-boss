@@ -84,7 +84,7 @@ function planAsks(c: Ctx, plan: ShipPlanView): Kid[] {
 	const names = (repo: string) => cut(repoOf(c, repo)?.repo ?? repo, 40), when_ = plan.next !== undefined && say(m.sh_plan_no_next({ time: when(plan.next, c.now) }));
 	return [
 		pilled("need", word(SHIP_WORDS.asks.words), ago(plan.at, c.now)), title(m.sh_plan_title()),
-		c.fresh && said, c.fresh && h("section", { class: "sh-card", "data-tone": "need", role: "status" }, h("h3", null, m.sh_plan_new()), say((again ? m.sh_plan_new_more : m.sh_plan_new_check)())),
+		c.fresh && h("section", { class: "sh-card", "data-tone": "need", role: "status" }, h("h3", null, m.sh_plan_new()), said || say((again ? m.sh_plan_new_more : m.sh_plan_new_check)())),
 		say(prose(ran.every((x) => x !== undefined) && line(m.sh_plan_ready, { places: some([...new Set(ran as string[])].map((x) => cut(x, 60))) }), both && order.length > 1 && line(m.sh_plan_order, { first: names(order[0]!), then: some(order.slice(1).map(names)) }))),
 		...[...plan.brings.map((b) => ({ b, mine: plan.steps.filter((s) => s.brings === b.id) })), ...untold(plan)].map(({ b, mine }) => {
 			const at = [...new Set(mine.map((s) => placeOf(c, s)))], old = b.entries.filter((e) => !e.fresh), shown = again ? b.entries.filter((e) => e.fresh) : b.entries, folded = again && old.length > 0 && !c.unfolded(`old:${b.id}`);
@@ -233,5 +233,5 @@ export function pieceOf(c: Ctx, key: string): Piece | undefined {
 		default: return undefined;
 	}
 }
-/** What stood here is gone; what his press came to is not. */
-export const gonePiece = (c: Ctx): Kid[] => nodes(title(m.sh_gone_piece()), c.note("piece"));
+/** What stood here is gone; what his press came to is not, and is what he reads first. */
+export const gonePiece = (c: Ctx): Kid[] => ((said) => (said ? [said, say(m.sh_gone_piece())] : [title(m.sh_gone_piece())]))(c.note("piece"));
