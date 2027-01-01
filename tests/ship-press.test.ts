@@ -77,8 +77,18 @@ test("what he named is no longer so: nothing is done", async () => {
 	const late = go(since);
 	assert.deepEqual(await changed(late), await changed(late), "another pause by now; the same press gets the same answer");
 	assert.equal(lane().state, "stopped");
+});
+
+test("a list that is off takes no pause and says why; 繼續 ends its stop and promises no new join", async () => {
+	await open({ play: () => ({ code: 1, out: "Error: base is red\n" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
 	await w.call({ do: "off", role: "boss" });
-	await changed(hold());
+	const n = w.events.length;
+	assert.deepEqual(await w.ship.press(hold(), "gui"), { error: "refused", reason: "ship is not on in web." });
+	assert.equal(w.events.length, n);
+	assert.deepEqual(await w.ship.press(go(lane().stop!.since), "gui"), { text: "The stop is over. ship is off here, so nothing new is joined." });
+	assert.equal(lane().state, "idle");
 });
 
 test("the lane that sb stopped goes on by his press; a stop that came during his pause shows first", async () => {
@@ -180,10 +190,10 @@ test("an answer is kept for an hour: a press that was refused is tried afresh af
 	const p = hold();
 	await w.call({ do: "off", role: "boss" });
 	const error = async () => ((await w.ship.press(p, "gui")) as { error?: string }).error;
-	assert.equal(await error(), "changed");
+	assert.equal(await error(), "refused");
 	await w.call({ do: "on", role: "boss" });
 	w.now += HOUR - 1;
-	assert.equal(await error(), "changed");
+	assert.equal(await error(), "refused");
 	w.now += 1;
 	assert.deepEqual(await w.ship.press(p, "gui"), PAUSED);
 });

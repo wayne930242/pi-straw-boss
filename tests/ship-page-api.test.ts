@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { stands } from "../gui/shiplines.ts";
 import type { ShipNet } from "../src/contracts/ship.ts";
 import { type Gui, startGui } from "../src/gui.ts";
 import type { Net } from "../src/net.ts";
@@ -249,17 +250,17 @@ test("one that was only asked follows the same rule", async () => {
 });
 
 test("switched off in a project on trains, it stays in the list until its join and its stop are over", async () => {
-	const r = await yardRig(() => "held"), apps = [{ ...OWN, ...RAIL }], yards = yardOf([["a", "web"]]), lane = () => r.w.ship.net()!.repos[0]!.lane;
+	const r = await yardRig(() => "held"), apps = [{ ...OWN, ...RAIL }], yards = yardOf([["a", "web"]]), lane = () => r.w.ship.net()!.repos[0]!.lane, drawn = () => stands(r.w.ship.net()!.repos[0]!, r.w.now);
 	await r.w.on();
 	await r.w.entry("fix/a", { "a.txt": "two\n" });
 	await r.w.settle();
 	await r.w.call({ do: "off", role: "boss" });
 	assert.deepEqual(await r.at(apps, yards), SHIP);
-	assert.equal(lane().join?.version, "v1");
+	assert.deepEqual([lane().join?.version, drawn()], ["v1", true], "and the page draws it");
 	r.w.play = () => ({ code: 1, out: "Error: red\n" });
 	r.w.release("true", { code: 1 });
 	assert.deepEqual(await r.at(apps, yards), SHIP);
-	assert.deepEqual([lane().join, lane().stop?.why.is], [undefined, "base-red"]);
+	assert.deepEqual([lane().join, lane().stop?.why.is, drawn()], [undefined, "base-red", true]);
 	assert.equal((await r.press("go", { press: id(), on: "lane", since: lane().stop!.since })).status, 200);
 	assert.deepEqual(await r.at(apps, yards), { ship: false, trains: ["a"] });
 });

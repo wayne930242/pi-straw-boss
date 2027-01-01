@@ -128,6 +128,15 @@ test("no row: a list that is off, and one with nothing of the last week; its fir
 	assert.equal(stands({ on: "asked", onAt: START - 3_600_000 }), true);
 	assert.equal(stands({ targets: demoShip("allow", START).repos[0]!.targets }), true);
 });
+test("a list that is off keeps its row and its chip while its join or its stop is open, and a stop nobody took is still his", () => {
+	const net = (state: ShipState, over: Partial<ShipView> = {}): Net => { const ship = demoShip(state, START); Object.assign(ship.repos[0]!, { on: "off" }, over); return { bases: shipBases(START), ship } as Net; };
+	const seen = (n: Net) => [lines.stands(n.ship!.repos[0]!, START), lines.shipLines(n, START).rows(n.bases[0]!.id).map((r) => r.id), lines.chipsOf(n, START, n.bases[0]).map((c) => c.id), lines.asksOf(n.ship!).map((w) => w.key)];
+	const old = { entries: [], versions: [], onAt: START - 30 * 86_400_000 };
+	assert.deepEqual(seen(net("page")), [true, ["ship:web"], ["web"], []], "what is being joined");
+	assert.deepEqual(seen(net("stopped", old)), [true, ["ship:web"], ["web"], []], "a stop, with nothing of the last week");
+	assert.deepEqual(seen(net("nobody")), [true, ["ship:web"], ["web"], ["stop:lane"]]);
+	assert.deepEqual(seen(net("allow", { lane: { state: "idle" } })), [false, [], [], []], "both are over: no row, and no question of its targets");
+});
 test("a main's row says where its newest entry is, in the place of its time; 已上線 goes once he saw it, 退回 when a newer one came", () => {
 	const ship = demoShip("page", START), web = ship.repos[0]!, said = (key: string) => model(ship).said(`ship/${key}`).ship;
 	assert.equal(said("login"), word(ENTRY_WORDS.joining.words));
@@ -812,6 +821,23 @@ test("暫停 on what is being joined keeps its answer when the join ends", async
 	await w.snap();
 	assert.ok(w.text(".sh-piece").includes(m.sh_gone_piece()));
 	assert.equal(notes(w, ".sh-piece").length, 1);
+});
+test("no 暫停 on a list that is off: no new join starts there anyway", async (t) => {
+	const w = await world(t), held = () => w.all(".sh-acts button").filter((b) => b.textContent === m.sh_hold()).length;
+	await w.go("head:joining");
+	assert.equal(held(), 1);
+	w.web().on = "off";
+	await w.snap();
+	assert.equal(held(), 0);
+	assert.ok(w.text(".sh-piece").includes("v42"), "what is being joined still stands there");
+});
+test("繼續 on his pause over a stop of sb says sb's answer: the stop that the net shows then is another one", async (t) => {
+	const w = await world(t, { state: "mine" }), since = w.web().lane.stop!.since, SAID = "Your pause is over, but the lane is stopped.";
+	w.it.reply = (c) => (c.body ? { status: 200, body: { ok: true, text: SAID } } : undefined);
+	await w.press(m.sh_go());
+	w.web().lane.stop = { since: since + 1, why: { is: "base-red" }, told: { session: "ship/login", name: "login" } };
+	await w.snap();
+	assert.deepEqual(notes(w), [SAID]);
 });
 /** Presses 暫停 on a place; sb does it, and its answer never comes. */
 async function lostHold(t: TestContext) {
