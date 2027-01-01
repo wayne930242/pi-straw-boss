@@ -32,10 +32,12 @@ export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ MSBU
 export function createRunner(o: { dir: string; id: string; cli: string; ended(): void; procs?: Procs }): Runner {
 	const procs = o.procs ?? createProcs(), at = (run: string) => runDir(o.dir, run), owner = (run: string) => `ship-${run}`;
 	const find = async (r: Tracked): Promise<Look> => (await procs.look([r]))[0]!;
-	/** The wrapper; where that is gone, the command it started and left behind. The wrapper wrote its pid down: the mark they share cannot be read off a system shell on macOS. */
+	/** The wrapper; where that is gone, the command it started and left behind, and where that was a `heavy run` which is gone too, the program in its slot. The wrapper wrote its pid down: the mark they share cannot be read off a system shell on macOS. */
 	const seen = async (run: string): Promise<Look & { left?: true }> => {
 		const own = json<Tracked>(join(at(run), "proc.json")), look = await find({ ...own, owner: owner(run) });
-		return look.state === "gone" && own?.pid !== undefined ? { ...await find({ ...json<Tracked>(join(at(run), "child.json")), owner: owner(run) }), left: true } : look;
+		if (look.state !== "gone" || own?.pid === undefined) return look;
+		const child = await find({ ...json<Tracked>(join(at(run), "child.json")), owner: owner(run) }), program = child.state === "gone" ? json<Tracked>(join(at(run), "slot.json")) : undefined;
+		return { ...(program?.pid !== undefined && program.started !== undefined ? await find({ ...program, owner: owner(run) }) : child), left: true };
 	};
 	return {
 		start(run, c, env) {
@@ -61,7 +63,7 @@ export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((s) => process.on(s, leave))))(() => stop({ stopped: true })); // heard before anything is started
 	const log = openSync(join(dir, "out.log"), "a", 0o600), slot = join(dir, "slot.json"), args = ["-c", c.command];
 	const child = c.heavy === undefined ? spawn(SH, args, { cwd: c.cwd, env: io.env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
-		: spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", "test", "--tier", "urgent", "--session", `ship:${run}`, "--name", c.heavy, "--label", c.heavy, "--", SH, ...args], { cwd: c.cwd, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		: spawn(process.execPath, [io.cli ?? process.argv[1]!, "heavy", "run", "--class", "test", "--tier", "urgent", "--session", `ship:${run}`, "--name", c.heavy, "--label", c.heavy, "--", SH, ...args], { cwd: c.cwd, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot, SB_HEAVY_SLOT_BEGAN: "1" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	noteOwned(child.pid);
 	if (child.pid !== undefined) writeJson(dir, "child.json", { pid: child.pid, ...beganOf(child.pid) });
 	let size = 0, carry = "";

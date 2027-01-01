@@ -111,6 +111,18 @@ test("a gate whose heavy run was killed is ended before its run is over, and no 
 	await until(async () => (await runner.look(RUN)) === "gone", "the wrapper's own end", 20_000);
 });
 
+test("a gate whose wrapper and heavy run were both killed is ended before its run counts as gone", async () => {
+	const { dir } = place(), env = { ...process.env, PI_CODING_AGENT_DIR: join(dir, "agent") }, home = join(dir, "agent", "straw-boss", "ship", ID), runner = createRunner({ dir: home, id: ID, cli: CLI, ended() {} });
+	runner.start(RUN, { command: "echo $$; sleep 60; true", cwd: dir, limitMs: 60_000, heavy: "ship web: gate" }, env);
+	const pid = (name: string) => { try { return (JSON.parse(readFileSync(join(home, "runs", RUN, name), "utf8")) as { pid?: number }).pid; } catch { return undefined; } };
+	await until(() => logLines(home, RUN).some((l) => /^\d+$/.test(l)) && pid("slot.json") !== undefined, "the gate", 30_000);
+	const gate = pid("slot.json")!;
+	for (const name of ["proc.json", "child.json"]) process.kill(pid(name)!, "SIGKILL");
+	assert.ok(lives(gate));
+	await until(async () => (await runner.look(RUN)) === "gone", "it is gone", 30_000);
+	assert.deepEqual([lives(gate), runner.exit(RUN)], [false, undefined]);
+});
+
 test("a command leaves no MSBuild nodes for others to build on, unless the environment says otherwise", () => {
 	assert.deepEqual([commandEnv({}).MSBUILDDISABLENODEREUSE, commandEnv({ MSBUILDDISABLENODEREUSE: "0" }).MSBUILDDISABLENODEREUSE], ["1", "0"]);
 });

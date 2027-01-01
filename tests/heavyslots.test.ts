@@ -992,11 +992,13 @@ test("heavy run waits for a slot with a progress line, runs the command with SB_
 
 test("heavy run prints only its waiting lines, as before link jobs; with SB_HEAVY_SLOT_FILE it writes when the wait ended into that file, which the program's environment does not carry (review RV3-F001)", async () => {
 	const w = world(1), out: string[] = [], slot = join(w.base, "slot.json"), seen = join(w.base, "seen");
-	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined, SB_HEAVY_SLOT_FILE: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {}, threads: () => 0 }; // no level caps' line: tests/heavycaps.test.ts
+	const io = { stateDir: w.base, env: { ...process.env, SB_HEAVY_HELD: undefined, SB_HEAVY_SLOT_FILE: undefined, SB_HEAVY_SLOT_BEGAN: undefined }, out: (t: string) => out.push(t), err: (t: string) => out.push(t), table: w.table(), now: () => w.t, sleep: fast, cwd: w.base, signals: () => {}, threads: () => 0 }; // no level caps' line: tests/heavycaps.test.ts
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", "exit 0"], io), 0);
 	assert.deepEqual(out, [], "no line when no wait");
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", `echo "x$SB_HEAVY_SLOT_FILE" > '${seen}'`], { ...io, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot } }), 0);
 	assert.deepEqual(out, []);
-	assert.deepEqual(Object.entries(JSON.parse(readFileSync(slot, "utf8"))).filter(([k]) => k !== "birth").map(([k, v]) => [k, typeof v]), [["at", "number"], ["held", "boolean"], ["pid", "number"], ...(process.platform === "win32" ? [] : [["started", "string"]])], "and the program that runs then, known by when it started (on Linux also by its birth)");
+	assert.deepEqual(Object.entries(JSON.parse(readFileSync(slot, "utf8"))).map(([k, v]) => [k, typeof v]), [["at", "number"], ["held", "boolean"], ["pid", "number"]], "and the program that runs then");
 	assert.equal(readFileSync(seen, "utf8"), "x\n", "the program does not inherit it");
+	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", `echo "x$SB_HEAVY_SLOT_BEGAN" > '${seen}'`], { ...io, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot, SB_HEAVY_SLOT_BEGAN: "1" } }), 0);
+	assert.deepEqual([typeof JSON.parse(readFileSync(slot, "utf8")).started, readFileSync(seen, "utf8")], [process.platform === "win32" ? "undefined" : "string", "x\n"], "when it started only where it is asked for: on Windows that costs a PowerShell");
 });

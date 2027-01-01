@@ -72,8 +72,8 @@ export async function runHeavy(argv: string[], io: HeavyIo): Promise<number> {
 	if (taken === "stopped") return STOPPED;
 	const { held, caps } = taken;
 	try {
-		const at = now(), note = (pid?: number) => { if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at, held: Boolean(held), pid, ...(pid === undefined ? {} : beganOf(pid)) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } };
-		note(); // a link job's time limit counts from here (jobs/exec.ts), and a ship lane ends what the program leaves in its group (ship/run.ts); nothing is printed
+		const at = now(), note = (pid?: number) => { if (io.env.SB_HEAVY_SLOT_FILE) try { writeFileSync(io.env.SB_HEAVY_SLOT_FILE, `${JSON.stringify({ at, held: Boolean(held), pid, ...(pid !== undefined && io.env.SB_HEAVY_SLOT_BEGAN ? beganOf(pid) : {}) })}\n`, { mode: 0o600 }); } catch { /* the job's limit then counts from its queue */ } };
+		note(); // a link job's time limit counts from here (jobs/exec.ts), and a ship lane ends what the program leaves in its group (ship/run.ts), known by its start time, which is read only where that lane asks: on Windows it costs a PowerShell; nothing is printed
 		return await runProgram(program, held, { ...io, env: { ...io.env, ...Object.fromEntries(caps?.set ?? []) } }, stop.asked, note);
 	} finally {
 		held?.release(); // before the process's last line
@@ -150,7 +150,7 @@ export async function takeSlot(program: readonly string[], ask: SlotAsk, io: Hea
 
 /** Runs the program in a group of its own (where there are groups); a signal to this process ends the group: SIGTERM, then SIGKILL after 4 s. */
 async function runProgram(program: string[], held: Held | undefined, io: HeavyIo, stopped: Promise<void>, started: (pid: number) => void): Promise<number> {
-	const p = await startProgram(program, { cwd: io.cwd ?? process.cwd(), env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) }, platform: io.platform, err: io.err });
+	const p = await startProgram(program, { cwd: io.cwd ?? process.cwd(), env: { ...io.env, SB_HEAVY_SLOT_FILE: undefined, SB_HEAVY_SLOT_BEGAN: undefined, ...(held ? { SB_HEAVY_HELD: String(held.k), SB_HEAVY_ID: held.id } : {}) }, platform: io.platform, err: io.err });
 	if (typeof p === "number") return p;
 	started(p.pid);
 	try {
