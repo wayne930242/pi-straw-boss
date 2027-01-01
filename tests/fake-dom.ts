@@ -9,6 +9,9 @@ export class El {
 	attrs = new Map<string, string>();
 	kids: Kid[] = [];
 	parent: El | undefined;
+	get parentElement() {
+		return this.parent ?? null;
+	}
 	/** A view over the `data-*` attributes, as the DOM's: `dataset.fooBar` is `data-foo-bar`, a set stringifies, a delete removes the attribute. */
 	readonly dataset: Record<string, string | undefined> = new Proxy({} as Record<string, string | undefined>, {
 		get: (_, key) => (typeof key === "string" ? this.attrs.get(dataName(key)) : undefined),

@@ -56,7 +56,7 @@ async function world(t: TestContext, { state = "page", width = "wide", open = tr
 	const ask = async (path: string, body?: Record<string, unknown>) => {
 		const call = { path, ...(body && { body: structuredClone(body) }) };
 		calls.push(call);
-		const own = it.reply?.(call), got = own === undefined ? server.answer(path.split("/").map(decodeURIComponent).join("/"), body) : (own ?? undefined);
+		const own = await it.reply?.(call), got = own === undefined ? server.answer(path.split("/").map(decodeURIComponent).join("/"), body) : (own ?? undefined);
 		if (!got) throw new TypeError("no answer");
 		return { ok: got.status < 400, ...got };
 	};
