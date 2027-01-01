@@ -184,7 +184,7 @@ export interface ShipPlanBrings { id: string; repo: string; from?: string; to: s
 /** The customer plan of this home; a newer version writes a new plan, so a press is always to the one he saw. `instead`: the plan it took the place of. */
 export interface ShipPlanView { id: string; at: number; state: PlanState; steps: ShipPlanStep[]; brings: ShipPlanBrings[]; instead?: string; /** The next day it asks. */ next?: number; /** The card, where a tower holds one. */ card?: string }
 
-/** `Net.ship`: the repositories, and beside them the one plan of the home. Missing where no repository ever used ship. One that is off and whose project is on trains is in `Net.yards` alone, one that is on is here alone. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
+/** `Net.ship`: the repositories, and beside them the one plan of the home. Missing where no repository ever used ship. One that is off and whose project is on trains is among the yards alone, one that is on is here alone. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
 export interface ShipNet { repos: ShipView[]; plan?: ShipPlanView }
 
 /**
