@@ -62,6 +62,7 @@ export async function commitMerge(cwd: string, tree: string, parents: string[], 
 }
 
 const JSONS = new Set(["package.json", "package-lock.json", "npm-shrinkwrap.json", "composer.json"]), TOMLS = /^(Cargo|pyproject)\.toml$/, PROPS = /^(.*\.(cs|fs|vb)proj|Directory\.Build\.props)$/;
+const CHANGELOG = /^CHANGELOG(\.(md|txt|rst|adoc))?$/i, OTHERS = /(^|\/)(node_modules|vendor)\//, TAG = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(Version|VersionPrefix|AssemblyVersion|FileVersion|InformationalVersion|PackageVersion)>\s*[\w.+-]+\s*<\/\1>|<(\/?)([\w.:-]+)((?:"[^"]*"|'[^']*'|[^"'>])*)>/g;
 /** A package file without its own version: what is left has to be equal. Undefined for a file that is none, or does not read. */
 function unversioned(path: string, text: string): string | undefined {
 	const name = basename(path);
@@ -70,20 +71,26 @@ function unversioned(path: string, text: string): string | undefined {
 		for (const [key, p] of Object.entries(file.packages ?? {})) if (!key.includes("node_modules/")) delete p.version;
 		return JSON.stringify(file);
 	} catch { return undefined; }
-	if (TOMLS.test(name)) return text.replace(/^(\[(?:package|workspace\.package|project|tool\.poetry)\][^[]*?^)version\s*=.*$/gm, "$1");
-	if (name === "Cargo.lock") return text.split("\n\n").map((block) => (/^source = /m.test(block) ? block : block.replace(/^version = ".*"$/m, ""))).join("\n\n"); // a package with no source is one of this repository
-	if (PROPS.test(name)) return text.replace(/<(Version|VersionPrefix|AssemblyVersion|FileVersion|InformationalVersion|PackageVersion)>[^<]*<\/\1>/g, "");
-	return undefined;
+	if (TOMLS.test(name)) return text.replace(/^(\[(?:package|workspace\.package|project|tool\.poetry)\][^[]*?^version\s*=\s*)"[^"\n]*"/gm, "$1");
+	if (name === "Cargo.lock") return text.split("\n\n").map((block) => (!block.startsWith("[[package]]\n") || /^source = /m.test(block) ? block : block.replace(/^version = ".*"$/m, ""))).join("\n\n"); // a package with no source is one of this repository
+	if (!PROPS.test(name)) return undefined;
+	const up: string[] = []; // its own version stands in a PropertyGroup of the project; in a reference it is a dependency's
+	return text.replace(TAG, (all: string, own?: string, close?: string, tag?: string, rest?: string) => {
+		if (own) return up.join() === "Project,PropertyGroup" ? `<${own}/>` : all;
+		if (close) up.pop(); else if (tag && !rest!.endsWith("/")) up.push(tag);
+		return all;
+	});
 }
-/** Whether two trees or commits differ in release files alone: a changelog, or a package's own version in its package file and lock file. */
+/** Whether two trees or commits differ in release files alone: a changelog, or a package's own version in its package file and lock file. Each is known by its exact name and place, so what is not known is a change. */
 export async function onlyRelease(cwd: string, from: string, to: string): Promise<boolean> {
-	const words = (await git(cwd, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to])).split("\0").filter(Boolean);
+	const words = (await git(cwd, ["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to])).split("\0").filter(Boolean); // .gitmodules may hide a pointer that moved
 	for (let i = 0; i < words.length; i += 2) {
-		const [status, path] = [words[i]!, words[i + 1]!];
-		if (/^CHANGELOG/i.test(basename(path)) && status !== "D") continue;
-		if (status !== "M") return false;
-		const [a, b] = await Promise.all([from, to].map((at) => git(cwd, ["cat-file", "blob", `${at}:${path}`]).then((text) => unversioned(path, text))));
-		if (a === undefined || a !== b) return false;
+		const [was, is, a, b] = words[i]!.slice(1).split(" ") as [string, string, string, string], path = words[i + 1]!, known = CHANGELOG.test(basename(path));
+		if (!is.startsWith("100") || (was !== is && !(known && was === "000000"))) return false; // gone, a link, a submodule, another mode
+		if (known) continue;
+		if (OTHERS.test(path)) return false;
+		const [x, y] = await Promise.all([a, b].map((blob) => git(cwd, ["cat-file", "blob", blob]).then((text) => unversioned(path, text))));
+		if (x === undefined || x !== y) return false;
 	}
 	return true;
 }
@@ -94,11 +101,14 @@ export async function landingOf(cwd: string, from: string, tip: string, head: st
 	return tip;
 }
 
-/** Whether something at `dir` is a checkout git still knows. */
-const isCheckout = (dir: string) => existsSync(join(dir, ".git")) ? git(dir, ["rev-parse", "--show-toplevel"]).then((top) => physical(top) === physical(dir), () => false) : Promise.resolve(false);
+/** Whether `dir` is a checkout git still knows, of this very clone: another one lacks its commits. */
+const isCheckout = async (root: string, dir: string): Promise<boolean> => {
+	const common = (at: string) => git(at, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then(physical);
+	return existsSync(join(dir, ".git")) && await git(dir, ["rev-parse", "--show-toplevel"]).then(async (top) => physical(top) === physical(dir) && await common(dir) === await common(root), () => false);
+};
 /** A worktree of sb's own at `head`: tracked files as the commit has them, untracked ones gone, ignored ones kept, so that installs and builds stay warm. */
 export async function checkoutAt(root: string, dir: string, head: string): Promise<void> {
-	if (await isCheckout(dir)) {
+	if (await isCheckout(root, dir)) {
 		const lock = join(await git(dir, ["rev-parse", "--absolute-git-dir"]), "index.lock"); // no git of ours runs that long: the machine went down in the middle of one
 		if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > NET_MS) rmSync(lock, { force: true });
 		await git(dir, ["reset", "--quiet", "--hard"]);

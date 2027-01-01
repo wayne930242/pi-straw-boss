@@ -17,7 +17,7 @@ test("the first call only tells what will happen, and the second one turns it on
 	await w.review(dir);
 	const first = await w.call({ cwd: dir });
 	assert.equal(first.ok, false);
-	assert.match(text(first), /^First ship in web\. From now on sb joins into main of .*origin, gate: check, test, no target\. Nothing was registered\. Call ship again if that is meant\.$/);
+	assert.match(text(first), /^First ship in web\. From now on sb joins into main of .*origin, gate: check, test, no target\. The gate runs in a worktree that starts empty, so it installs what it needs itself\. Nothing was registered\. Call ship again if that is meant\.$/);
 	assert.equal(w.state.on, "asked");
 	assert.deepEqual(w.state.entries, {});
 	const second = await w.call({ cwd: dir });
@@ -173,7 +173,7 @@ test("a project on merge trains stays on them, and nothing of ship is made for i
 });
 
 test("a branch built on another one that the base lacks asks for the base, at the first call only", async () => {
-	open({ ship: undefined });
+	open({ ship: undefined, files: { "package.json": '{ "scripts": { "test": "node --test" } }' } });
 	git(w.root, "checkout", "-q", "-b", "develop");
 	commit(w.root, { "c.txt": "one\n" }, "develop");
 	git(w.root, "push", "-q", "origin", "develop");
@@ -182,7 +182,27 @@ test("a branch built on another one that the base lacks asks for the base, at th
 	git(dir, "push", "-q", "origin", "fix/a");
 	assert.equal(text(await w.call({ cwd: dir })), 'fix/a is built on develop, which main lacks. Put "base": "develop" in .straw-boss/ship.json, then call ship again.');
 	write(w.root, { ".straw-boss/ship.json": '{ "base": "develop" }' });
-	assert.match(text(await w.call({ cwd: dir })), /sb joins into develop of .*, gate: none/);
+	assert.match(text(await w.call({ cwd: dir })), /sb joins into develop of .*, gate: npm test, /);
+});
+
+test("a repository whose tests sb cannot run by itself is asked for its gate, and nothing is made for it", async () => {
+	open({ ship: undefined, files: { "package.json": '{ "scripts": { "test": "runner" }, "devDependencies": { "runner": "1.0.0" } }', "pnpm-lock.yaml": "x\n" } });
+	const { dir } = w.branch("fix/a", { "a.txt": "two\n" }), asks = /^sb does not guess the test command: \.straw-boss\/ship\.json needs "gate": pnpm-lock\.yaml is not npm's\. .*starts empty.*\[\] means no tests/;
+	assert.match(text(await w.call({ cwd: dir })), asks);
+	assert.match(text(await w.call({ do: "on", role: "boss" })), asks);
+	assert.deepEqual(w.events, []);
+	write(w.root, { ".straw-boss/ship.json": '{ "gate": "pnpm install --frozen-lockfile && pnpm test" }' });
+	assert.match(text(await w.call({ cwd: dir })), /^First ship in web\..* gate: pnpm install --frozen-lockfile && pnpm test, /);
+});
+
+test("a branch is named by its whole name: a commit reached from one is none", async () => {
+	open();
+	await w.on();
+	const a = w.branch("fix/a", { "a.txt": "two\n" });
+	commit(a.dir, { "a.txt": "three\n" });
+	await w.review(a.dir, { head: a.head });
+	for (const branch of ["fix/a~1", "fix/a^", "fix", "fix/*"]) assert.match(text(await w.call({ cwd: a.dir, branch })), /has no branch/, branch);
+	assert.deepEqual(w.state.entries, {});
 });
 
 test("off refuses, sends home what waits and tells its owner; on again takes it", async () => {

@@ -14,6 +14,7 @@ Deploying to targets comes later, and until then the list says so.
 
 A project that uses [merge trains](/pi-straw-boss/docs/guide/merge-train/) stays on them, and nothing changes there.
 In any other repository the first `ship` only says what will happen: the base, the test command and where sb pushes.
+If sb cannot tell the test command, it asks for [`gate`](#settings) instead.
 The second one turns it on and registers the branch.
 You can also type `/boss ship on`, and `/boss ship off` to stop.
 
@@ -40,13 +41,24 @@ The first version joins one reviewed branch at a time.
 | The sb server restarts | Tests go on running, and the new server carries on from where the old one was. |
 
 ## Settings
+## Tests start in an empty folder
+
+The test commands run in a worktree of sb's own, not in yours.
+It starts with the files of the commit and nothing else: no `node_modules`, no `.env`, no build.
+So each command installs what it needs, as in `npm ci && npm test`, because sb may also run one of them alone.
+Files that git ignores stay there for the next run.
+
+A command is over when its shell ends.
+sb then ends what the command left running, such as a server it started in the background, and goes by the command's exit code.
+A server that detaches itself into a process group of its own is not ended, so stop it in the command.
+
 
 Everything in `.straw-boss/ship.json` is optional. sb reads it on the base, so a branch cannot change the test it is judged by.
 
 ```json
 {
   "base": "main",
-  "gate": ["npm run check", "npm test"],
+  "gate": ["npm ci && npm run check", "npm ci && npm test"],
   "merge": "scripts/merge-request"
 }
 ```
@@ -54,7 +66,7 @@ Everything in `.straw-boss/ship.json` is optional. sb reads it on the base, so a
 | Key | Without it |
 | --- | --- |
 | `base` | the remote's default branch, or `main` or `master` where there is no remote |
-| `gate` | the first test command that exists: `npm test`, `cargo test`, `go test ./...`, `dotnet test` or `make test` |
+| `gate` | `npm ci && npm test` with a `package-lock.json`, or `npm test` in a package without dependencies. Without a `package.json`, the first that exists: `cargo test`, `go test ./...`, `dotnet test` or `make test`. For another package manager, or where there is no test script, `ship` asks you to write it. `[]` means no tests |
 | `merge` | sb pushes to the base itself. Set a command where only a merge request or a bot may move it. The branch to merge is in `$SHIP_BRANCH`, and it must keep the commit: no squash and no rebase |
 
 A command that exits with 75 says "not now": sb asks again every 15 minutes and calls it no failure.

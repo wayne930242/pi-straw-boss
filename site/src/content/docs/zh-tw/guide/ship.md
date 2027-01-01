@@ -14,6 +14,7 @@ sb 會在最新的主線上測試這個分支，合併進去，再讀回主線�
 
 用[合併火車](/pi-straw-boss/docs/zh-tw/guide/merge-train/)的專案照舊，什麼都不會變。
 其他專案第一次呼叫 `ship`，sb 只說明之後會怎麼做：主線是哪個分支、跑什麼測試、推到哪裡。
+如果 sb 看不出測試指令，會改請你寫 [`gate`](#設定)。
 第二次呼叫才會打開並登記。
 你也可以自己輸入 `/boss ship on` 打開，或用 `/boss ship off` 關掉。
 
@@ -40,13 +41,24 @@ sb 會在最新的主線上測試這個分支，合併進去，再讀回主線�
 | sb server 重新啟動 | 測試繼續跑，新的 server 從原本的地方接下去。 |
 
 ## 設定
+## 測試從空的資料夾開始
+
+測試指令在 sb 自己的工作資料夾裡跑，不是你的。
+那裡一開始只有這個版本的檔案：沒有 `node_modules`，沒有 `.env`，也沒有建置結果。
+所以每個指令都要自己安裝需要的東西，例如 `npm ci && npm test`，因為 sb 有時只跑其中一個。
+git 忽略的檔案會留到下一次。
+
+指令的 shell 結束，這個指令就算結束。
+sb 接著會關掉它留下來還在跑的程式，例如放在背景的伺服器，並以指令的結束代碼為準。
+自己脫離到另一個程序群組的伺服器不會被關掉，要在指令裡停掉它。
+
 
 `.straw-boss/ship.json` 的每一項都可以不寫。sb 讀的是主線上的那一份，所以分支改不了用來檢查自己的測試。
 
 ```json
 {
   "base": "main",
-  "gate": ["npm run check", "npm test"],
+  "gate": ["npm ci && npm run check", "npm ci && npm test"],
   "merge": "scripts/merge-request"
 }
 ```
@@ -54,7 +66,7 @@ sb 會在最新的主線上測試這個分支，合併進去，再讀回主線�
 | 欄位 | 沒寫的時候 |
 | --- | --- |
 | `base` | 遠端的預設分支；沒有遠端時用 `main` 或 `master` |
-| `gate` | 第一個找得到的測試指令：`npm test`、`cargo test`、`go test ./...`、`dotnet test` 或 `make test` |
+| `gate` | 有 `package-lock.json` 時是 `npm ci && npm test`，沒有相依套件時是 `npm test`。沒有 `package.json` 的專案用第一個找得到的：`cargo test`、`go test ./...`、`dotnet test` 或 `make test`。用別的套件管理工具，或沒有測試腳本時，`ship` 會請你寫。`[]` 代表沒有測試 |
 | `merge` | sb 自己推主線。主線只收合併請求或機器人推送時，在這裡寫指令。要合併的分支在 `$SHIP_BRANCH`，而且必須保留原本的 commit，不能 squash 或 rebase |
 
 指令用 75 結束代表「現在不行」：sb 每 15 分鐘再問一次，不算失敗。

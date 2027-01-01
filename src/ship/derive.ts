@@ -17,7 +17,7 @@ const STRICT_LINES = 1000, LIGHT_LINES = 200, LIGHT_FILES = 8;
 /** What `head` changes since it left `base`. */
 export async function derive(root: string, base: string, head: string): Promise<Diff> {
 	const from = await git(root, ["merge-base", base, head]);
-	const rows = (await git(root, ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", from, head])).split("\0").filter(Boolean).map((row) => { const [plus, minus, ...path] = row.split("\t"); return { path: path.join("\t"), lines: (Number(plus) || 0) + (Number(minus) || 0) }; });
+	const rows = (await git(root, ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", from, head])).split("\0").filter(Boolean).map((row) => { const [plus, minus, ...path] = row.split("\t"); return { path: path.join("\t"), lines: (Number(plus) || 0) + (Number(minus) || 0) }; });
 	const own = rows.filter((r) => !GENERATED.test(r.path)), lines = own.reduce((sum, r) => sum + r.lines, 0), paths = rows.map((r) => r.path);
 	const code = own.filter((r) => !QUIET.test(r.path)), codeLines = code.reduce((sum, r) => sum + r.lines, 0);
 	const strict = [MIGRATION, MANIFEST, DEPLOYS, /(^|\/)\.straw-boss\/ship\.json$/, NAMED].map((re) => paths.find((p) => re.test(p))).find(Boolean);

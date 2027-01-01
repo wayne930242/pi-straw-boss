@@ -87,8 +87,9 @@ export function createShip(d: ShipDeps) {
 	async function found(a: Asked, repo: Repo): Promise<Extract<Body, { ev: "on" }> & { named: boolean }> {
 		const usual = await defaultBase(repo.root, repo.remote), tipOf = async (b: string) => (await shaOf(repo.root, baseRef(b, repo.remote))) ?? readBase(repo.root, b, repo.remote);
 		let read = usual ? await settingsAt(repo.root, await tipOf(usual)) : undefined;
-		if (read?.ok && read.base && read.base !== usual) read = await settingsAt(repo.root, await tipOf(read.base)).then((at) => (at.ok ? { ...at, base: (read as { base: string }).base } : at));
-		if (read && !read.ok) return no(read.why);
+		if (read?.base && read.base !== usual) read = { ...await settingsAt(repo.root, await tipOf(read.base)), base: read.base };
+		if (read && !read.ok) return no(!read.asks ? read.why : a.say(`sb 不猜測試指令（${read.why}）。把 "gate" 寫進主線上的這個檔，或主要資料夾裡還沒提交的同一個檔。指令在一個空的工作資料夾裡跑，要用的東西由它自己安裝；沒有測試就寫 []。然後再呼叫 ship。`,
+			`sb does not guess the test command: ${read.why}. Write it there, on the base or untracked in the main checkout. It runs in a worktree that starts empty, so it installs what it needs itself; [] means no tests. Then call ship again.`));
 		const base = (read?.ok && read.base) || usual || no(a.say(`找不到主線。在 ${SHIP_JSON} 寫 "base"。`, `No base was found. Put "base" in ${SHIP_JSON}.`));
 		return { ev: "on", why: "second call", root: repo.root, name: repo.name, base, gate: read?.ok ? read.settings.gate : [], targets: read?.ok ? Object.keys(read.settings.targets) : [], named: Boolean(read?.ok && read.base) };
 	}
@@ -105,8 +106,8 @@ export function createShip(d: ShipDeps) {
 		}
 		const { ev: _ev, why: _why, ...first } = on;
 		h.store.append(a.by, { ev: "asked", ...first });
-		no(a.say(`${repo.name} 第一次用 ship。之後 sb 會合併進 ${repo.address} 的 ${on.base}，測試：${on.gate.join("、") || "沒有"}，目標：${on.targets.join("、") || "沒有"}。這次沒有登記。確定的話再呼叫一次 ship。`,
-			`First ship in ${repo.name}. From now on sb joins into ${on.base} of ${repo.address}, gate: ${on.gate.join(", ") || "none"}, ${on.targets.length ? `targets: ${on.targets.join(", ")}` : "no target"}. Nothing was registered. Call ship again if that is meant.`));
+		no(a.say(`${repo.name} 第一次用 ship。之後 sb 會合併進 ${repo.address} 的 ${on.base}，測試：${on.gate.join("、") || "沒有"}，目標：${on.targets.join("、") || "沒有"}。測試在一個空的工作資料夾裡跑，要用的東西由它自己安裝。這次沒有登記。確定的話再呼叫一次 ship。`,
+			`First ship in ${repo.name}. From now on sb joins into ${on.base} of ${repo.address}, gate: ${on.gate.join(", ") || "none"}, ${on.targets.length ? `targets: ${on.targets.join(", ")}` : "no target"}. The gate runs in a worktree that starts empty, so it installs what it needs itself. Nothing was registered. Call ship again if that is meant.`));
 	}
 
 	// ---- ready
@@ -114,8 +115,8 @@ export function createShip(d: ShipDeps) {
 		const { say } = a, at = await pick(a), repo = await here(a, at.dir);
 		if (repo.trains && homes.get(repo.id)?.store.state.on !== "on") no(say("這個專案走合併列車，照原本的方式交件。", "This project is on merge trains. Send the slip as before."));
 		const h = home(repo.id), { store } = h, root = store.state.root ?? repo.root;
-		const ref = (await shaOf(at.dir, `refs/heads/${at.branch}`)) ? `refs/heads/${at.branch}` : `refs/remotes/origin/${at.branch}`;
-		const head = (await shaOf(at.dir, ref)) ?? no(say(`${repo.name} 沒有 ${at.branch} 這個分支。`, `${repo.name} has no branch ${at.branch}.`));
+		const names = [`refs/heads/${at.branch}`, `refs/remotes/origin/${at.branch}`], there = (await git(at.dir, ["for-each-ref", "--format=%(refname)", ...names])).split("\n"); // by its whole name: `a~1` is none
+		const ref = names.find((x) => there.includes(x)) ?? no(say(`${repo.name} 沒有 ${at.branch} 這個分支。`, `${repo.name} has no branch ${at.branch}.`)), head = (await shaOf(at.dir, ref))!;
 		const open = await checkoutOfBranch(at.dir, at.branch), { changed, loose } = open ? await statusOf(open) : { changed: [], loose: [] };
 		const some = (xs: string[]) => `${xs.slice(0, 2).join(", ")}${xs.length > 2 ? ` (+${xs.length - 2})` : ""}`;
 		if (changed.length) no(say(`還沒提交：${some(changed)}。提交或收起來，再呼叫 ship。`, `Not committed: ${some(changed)}. Commit or stash them, then call ship again.`));
@@ -143,6 +144,10 @@ export function createShip(d: ShipDeps) {
 		const review = goodVerdict(s, head) ?? no(say(`第一版只合併審過的版本。${short(head)} 需要另一個 session 的審查：請一個 reviewer 看過並用 ship verdict 回報，再呼叫 ship。`, `The first version joins reviewed heads only. It needs a review of ${short(head)} by another session: start a reviewer on it, have it report with ship verdict, then call ship again.`));
 
 		const own = await subjects(root, tip, head), title = line(follows?.subject ?? own[0] ?? at.branch, FIELD), carried = follows ? { id: follows.id, ...(follows.uid ? { uid: follows.uid } : {}) } : old?.owner.todo;
+		// What may fail comes before the entry is written: an error says that nothing was registered.
+		if (loose.length) notes.push(say(`沒有提交，所以不在裡面：${some(loose)}`, `Not committed, so not in it: ${some(loose)}`));
+		if (!(await contains(root, head, tip)) && !(await onlyRelease(root, await git(root, ["merge-base", head, tip]), tip))) notes.push(say(`${base} 有它還沒有的改動：輪到時會退回，先合進來並請人審過比較快。`, `${base} holds changes it lacks, so it will come back: merge ${base} into it and have that reviewed.`));
+		for (const e of waiting(s)) if (e !== old) { const both = (await derive(root, tip, e.head)).paths.filter((p) => diff.paths.includes(p)); if (both.length) notes.push(say(`#${e.place} 也改了 ${some(both)}`, `#${e.place} changes ${some(both)} too`)); }
 		let id = `e${head.slice(0, 12)}`;
 		for (let n = 2; s.entries[id]; n++) id = `e${head.slice(0, 12)}-${n}`;
 		await pin(root, id, head);
@@ -150,9 +155,6 @@ export function createShip(d: ShipDeps) {
 			ev: "ready", entry: id, branch: at.branch, head, base: tip, title, tickets: ticketsIn(title, at.branch, ...own), owner: { session: a.session, ...(text(a.r.workspace) ? { workspace: text(a.r.workspace)! } : {}), ...(carried ? { todo: carried } : {}) },
 			files: diff.files, lines: diff.lines, tier: diff.tier, tierWhy: diff.tierWhy, seen: { ...(follows && check ? { todo: "check" } : {}), review: review.by }, ...(diff.drops && said.alone === undefined ? { alone: true } : {}), ...said,
 		});
-		if (loose.length) notes.push(say(`沒有提交，所以不在裡面：${some(loose)}`, `Not committed, so not in it: ${some(loose)}`));
-		if (!(await contains(root, head, tip)) && !(await onlyRelease(root, await git(root, ["merge-base", head, tip]), tip))) notes.push(say(`${base} 有它還沒有的改動：輪到時會退回，先合進來並請人審過比較快。`, `${base} holds changes it lacks, so it will come back: merge ${base} into it and have that reviewed.`));
-		for (const e of waiting(store.state)) if (e.id !== id) { const both = (await derive(root, tip, e.head)).paths.filter((p) => diff.paths.includes(p)); if (both.length) notes.push(say(`#${e.place} 也改了 ${some(both)}`, `#${e.place} changes ${some(both)} too`)); }
 		return answer(a, h, id, notes);
 	}
 	/** The fields only the agent knows; what it left out stays as it was. */

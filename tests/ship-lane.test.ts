@@ -38,7 +38,7 @@ test("a reviewed branch is checked, joined, tested, merged and read back", async
 });
 
 test("a repository with no remote and one with no gate", async () => {
-	await open({ remote: false, ship: undefined });
+	await open({ remote: false, ship: { gate: [] } });
 	await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
 	assert.deepEqual([at(0).noTests, git(w.root, "rev-parse", "main"), readFileSync(join(w.root, "a.txt"), "utf8")], [true, at(0).commit, "two\n"], "the open checkout of the base moves with it");

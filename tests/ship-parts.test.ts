@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { derive, ticketsIn } from "../src/ship/derive.ts";
 import type { Body } from "../src/ship/events.ts";
-import { checkoutAt, mergeTrees, onlyRelease, pushCopy } from "../src/ship/git.ts";
-import { parseSettings } from "../src/ship/settings.ts";
+import { changedIn, checkoutAt, mergeTrees, onlyRelease, pushBase, pushCopy, shaOf } from "../src/ship/git.ts";
+import { parseSettings, settingsAt } from "../src/ship/settings.ts";
 import { addressOf, openStore } from "../src/ship/store.ts";
-import { git, ShipWorld, write } from "./ship-world.ts";
+import { commit, git, ShipWorld, write } from "./ship-world.ts";
 
 // What a ship lane stands on (docs/specs/2027-01-01-ship-registry.md): its record on the disk, its settings, what sb reads out of a diff, and the git it uses.
 
@@ -97,6 +97,57 @@ test("release files are a changelog and a package's own version, and nothing bes
 	assert.equal(await only("r/g", { "VERSION": "2\n" }), false, "a file that is on no list");
 });
 
+test("a release file is known by its whole name and its place: what only looks like one is a change", async () => {
+	const proj = (own: string, other = "12.0.1", more = "") => `<Project Sdk="a">\n  <!-- <ItemGroup> -->\n  <PropertyGroup Condition="'2' > '1'"><Version>${own}</Version></PropertyGroup>\n  <ItemGroup>\n    <None Include="x" />\n    <PackageReference Include="Acme.Json">\n      <Version>${other}</Version>\n    </PackageReference>\n  </ItemGroup>\n${more}</Project>\n`, made = (v: string) => `  <Target Name="x"><PropertyGroup><Version>${v}</Version></PropertyGroup></Target>\n`;
+	w = new ShipWorld({ files: { "web.csproj": proj("1.0.0", "12.0.1", made("1")), "src/changelog.ts": "1\n", "src/ChangelogPage.tsx": "1\n", CHANGELOG: "1\n", "vendor/x/package.json": '{"version":"1.0.0"}', "Cargo.toml": '[package]\nname = "w"\nversion = "1.0.0"\n' } });
+	const world = w, tip = world.tip(), only = async (name: string, files: Record<string, string>) => onlyRelease(world.root, tip, world.branch(name, files).head);
+	assert.equal(await only("n/a", { "web.csproj": proj("1.0.1", "12.0.1", made("1")), CHANGELOG: "2\n", "packages/x/changelog.rst": "new\n" }), true);
+	for (const [name, files] of Object.entries<Record<string, string>>({
+		"a package it uses": { "web.csproj": proj("1.0.0", "13.0.3", made("1")) }, "a version a target makes": { "web.csproj": proj("1.0.0", "12.0.1", made("2")) }, "a version that is worked out": { "web.csproj": proj("$(Other)", "12.0.1", made("1")) },
+		"code called changelog": { "src/changelog.ts": "2\n" }, "a page called changelog": { "src/ChangelogPage.tsx": "2\n" }, "somebody else's package": { "vendor/x/package.json": '{"version":"2.0.0"}' }, "a version from elsewhere": { "Cargo.toml": '[package]\nname = "w"\nversion = { workspace = true }\n' },
+	})) assert.equal(await only(`n/${name.replace(/\W/g, "-")}`, files), false, name);
+	const { dir } = world.branch("n/link", {}), blob = git(dir, "rev-parse", "HEAD:CHANGELOG");
+	git(dir, "update-index", "--cacheinfo", `120000,${blob},CHANGELOG.md`);
+	git(dir, "commit", "-q", "-m", "a link");
+	assert.equal(await onlyRelease(world.root, tip, git(dir, "rev-parse", "HEAD")), false, "a changelog that became a link");
+});
+
+test("a submodule's pointer that moved is a change, also where .gitmodules hides it", async () => {
+	w = new ShipWorld({ files: { ".gitmodules": '[submodule "api"]\n\tpath = api\n\turl = ../api\n\tignore = all\n' } });
+	const { dir } = w.branch("s/a", {}), to = (c: string) => { git(dir, "update-index", "--add", "--cacheinfo", `160000,${c.repeat(40)},api`); git(dir, "commit", "-q", "-m", c); return git(dir, "rev-parse", "HEAD"); }, one = to("1"), two = to("2");
+	assert.equal(await onlyRelease(w.root, one, two), false);
+	assert.deepEqual((await derive(w.root, one, two)).paths, ["api"]);
+});
+
+test("with no gate in the settings sb takes a test command that works in an empty worktree, or asks", async () => {
+	w = new ShipWorld();
+	const world = w, tip = world.tip(), pkg = (over: object = {}) => JSON.stringify({ name: "web", scripts: { test: "node --test" }, ...over }), deps = { devDependencies: { runner: "1.0.0" } };
+	let n = 0;
+	const of = async (files: Record<string, string>) => { const r = await settingsAt(world.root, world.branch(`g/${n++}`, files, { from: tip }).head); return r.ok ? r.settings.gate : [r.asks, r.why]; };
+	assert.deepEqual(await of({ "package.json": pkg() }), ["npm test"]);
+	assert.deepEqual(await of({ "package.json": pkg(deps), "package-lock.json": "{}" }), ["npm ci && npm test"]);
+	for (const [why, files] of [["package.json has no test script", { "package.json": '{"name":"web"}' }], ["package.json has dependencies and no package-lock.json", { "package.json": pkg(deps) }], ["pnpm-lock.yaml is not npm's", { "package.json": pkg(deps), "pnpm-lock.yaml": "x\n" }],
+		["packageManager yarn@4.1.0 is not npm's", { "package.json": pkg({ packageManager: "yarn@4.1.0" }) }], ["package.json does not read", { "package.json": "{" }]] as const) assert.deepEqual(await of({ ...files }), [true, `.straw-boss/ship.json needs "gate": ${why}`]);
+	assert.deepEqual(await of({ "package.json": pkg(deps), ".straw-boss/ship.json": '{ "gate": [] }' }), [], "no tests, in so many words");
+	const bare = async (files: Record<string, string>) => of({ ...files, "package.json": undefined as never });
+	assert.deepEqual([await bare({ "Cargo.toml": "x\n" }), await bare({ "go.mod": "x\n" }), await bare({ "a.slnx": "x\n" }), await bare({ Makefile: "test:\n\ttrue\n" })], [["cargo test"], ["go test ./..."], ["dotnet test"], ["make test"]]);
+	assert.deepEqual(await bare({ "c.txt": "x\n" }), [true, '.straw-boss/ship.json needs "gate": there is no test command sb knows']);
+});
+
+test("a base that moved since sb read it refuses the push, with a remote and without", async () => {
+	w = new ShipWorld();
+	const old = w.tip(), { head } = w.branch("b/a", { "a.txt": "two\n" }), theirs = w.push({ "b.txt": "theirs\n" });
+	await assert.rejects(pushBase(w.root, "main", true, head, old));
+	assert.equal(w.tip(), theirs, "what the other one pushed is there");
+	w.close();
+	w = new ShipWorld({ remote: false });
+	const before = w.tip(), mine = w.branch("b/a", { "a.txt": "two\n" }).head, moved = w.push({ "b.txt": "theirs\n" });
+	await assert.rejects(pushBase(w.root, "main", false, mine, before), /fast-forward/i);
+	git(w.root, "checkout", "-q", "--detach");
+	await assert.rejects(pushBase(w.root, "main", false, mine, before));
+	assert.equal(git(w.root, "rev-parse", "main"), moved);
+});
+
 test("a conflict names its files, also those in other letters", async () => {
 	w = new ShipWorld({ files: { "文件.md": "one\n" } });
 	const a = w.branch("c/a", { "文件.md": "two\n", "b.txt": "two\n" }), b = w.branch("c/b", { "文件.md": "three\n" });
@@ -114,6 +165,19 @@ test("sb's worktree is as the commit has it, ignored files stay, and a lock a cr
 	utimesSync(lock, new Date(0), new Date(0));
 	await checkoutAt(w.root, dir, head);
 	assert.deepEqual([readFileSync(join(dir, "a.txt"), "utf8"), existsSync(join(dir, "loose.txt")), readFileSync(join(dir, "built"), "utf8"), git(dir, "rev-parse", "HEAD")], ["two\n", false, "warm\n", head]);
+});
+
+test("a worktree of another clone at the same place is made anew: that clone lacks the commits", async () => {
+	w = new ShipWorld();
+	const dir = join(w.dir, "lane"), clone = join(w.dir, "clone");
+	await checkoutAt(w.root, dir, w.tip());
+	git(w.dir, "clone", "-q", w.origin, clone);
+	git(clone, "config", "user.name", "Ben");
+	git(clone, "config", "user.email", "ben@acme.example");
+	const head = commit(clone, { "a.txt": "far\n" });
+	assert.equal(await shaOf(w.root, head), undefined);
+	await checkoutAt(clone, dir, head);
+	assert.deepEqual([git(dir, "rev-parse", "HEAD"), await changedIn(dir, head)], [head, []]);
 });
 
 test("sb's own copy is replaced and goes, and one that is not there is no fault", async () => {
