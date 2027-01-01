@@ -176,6 +176,65 @@ test("the repair a successor ships without the todo ends the waits on the first 
 	assert.deepEqual([state(), fate()], [["back", "merged"], "landed"]);
 });
 
+/** The branch's name for other work: from the base again. */
+const anew = (dir: string) => { git(w.root, "fetch", "-q"); git(dir, "checkout", "-q", "--detach"); git(w.root, "branch", "-D", "fix/a"); git(dir, "checkout", "-q", "-b", "fix/a", "origin/main"); };
+
+test("a main's other work on the branch is not the one it took over and withdrew", async () => {
+	await lost();
+	const [first] = Object.values(w.state.entries), dir = join(w.dir, "work", "fix-a"), fate = () => shipFate(w.stateDir, `car:${first!.head}`)?.is;
+	await w.call({ do: "hold", role: "lead", session: "lead-1" });
+	await newer(dir, "three\n", { session: "main-2" });
+	assert.ok((await w.call({ do: "withdraw", session: "main-2" })).ok);
+	anew(dir);
+	await newer(dir, "four\n", { session: "main-2", ...todo("fix/a", V, "Other work") });
+	await w.call({ do: "go", role: "lead", session: "lead-1" });
+	await w.settle();
+	assert.deepEqual([state(), fate()], [["back", "gone", "merged"], "back"]);
+});
+
+test("of two repairs of one returned entry the merged one counts, whichever was shipped first", async () => {
+	await lost();
+	const [first] = Object.values(w.state.entries), dir = join(w.dir, "work", "fix-a");
+	w.play = (_command, cwd) => ({ code: /two|bad/.test(readFileSync(join(cwd, "a.txt"), "utf8")) ? 1 : 0 });
+	await newer(dir, "bad\n", { session: "main-2" });
+	await w.settle();
+	git(dir, "reset", "-q", "--hard", first!.head);
+	await newer(dir, "three\n", todo("fix/a"));
+	await w.settle();
+	assert.deepEqual([state(), shipFate(w.stateDir, `car:${first!.head}`)?.is], [["back", "back", "merged"], "landed"]);
+});
+
+test("a head shipped again a month later, under an id used before, still answers who waits", async () => {
+	await open({ play: () => "held" });
+	const a = await ship("fix/a"), again = async () => assert.ok((await w.call({ cwd: a.dir })).ok), off = async () => { assert.ok((await w.call({ do: "withdraw" })).ok); await w.settle(); };
+	await off();
+	w.now += 240 * HOUR;
+	await again(); await off();
+	w.now += 504 * HOUR;
+	w.ship.close();
+	const store = openStore(w.home, { now: () => w.now, rotateBytes: 1 });
+	store.append("sb", { ev: "verdict", head: "0".repeat(40), ok: true, findings: [] });
+	assert.equal(Object.keys(store.state.entries).length, 1);
+	store.close();
+	w.restart();
+	await again(); await off();
+	const b = await ship("fix/b", "b.txt");
+	assert.deepEqual([shipFate(w.stateDir, `car:${a.head}`)?.is, shipFate(w.stateDir, `car:${b.head}`)?.is], ["back", "rides"]);
+});
+
+test("a rewritten commit of a main nobody can tie to the first is told that the first stays", async () => {
+	await open({ play: () => "held" });
+	await w.call({ do: "hold", role: "lead", session: "lead-1" });
+	const a = await w.entry("fix/a", { "a.txt": "two\n" });
+	assert.ok(a.reply.ok);
+	anew(a.dir);
+	commit(a.dir, { "a.txt": "three\n" });
+	await w.review(a.dir);
+	const r = await w.call({ session: "main-2", cwd: a.dir });
+	assert.ok(r.ok);
+	assert.match(r.ok ? r.text : "", /#1 is on fix\/a too and stays: it is merged first\. If yours takes its place, its owner or the lead withdraws it\./);
+});
+
 test("a return nobody took for a month goes with its entry, and the registry takes the next one", async () => {
 	await lost();
 	w.ship.close();

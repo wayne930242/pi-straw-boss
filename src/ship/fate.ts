@@ -10,9 +10,10 @@ import { whyLine } from "./words.ts";
 // What became of an entry, for whoever waits on `car:<sha>` (docs/specs/2027-01-01-ship-registry.md, "Who is told"). Waits, tickets, the pool and the todo lists ask it of a car's slips (server/carplace.ts), so an entry is read from
 // the disk as such a slip and none of them knows the registry. Any server and any session may read it; the primary server alone writes.
 
-/** The entry that has this one's work now: the newer head that took its place, or that was shipped after it got off. */
+/** The entry that has this one's work now: the newer head that took its place, or that was shipped after it got off; of several the merged one, else the last. Only later ones are looked at: an id can be given out again once its entry was trimmed, and then an older entry names it too. */
 export function current(s: State, e: Entry): Entry {
-	const next = e.replaced ? s.entries[e.replaced] : off(e) ? Object.values(s.entries).find((x) => x.after?.includes(e.id)) : undefined;
+	const all = Object.values(s.entries), later = e.replaced || !off(e) ? [] : all.slice(all.indexOf(e) + 1).filter((x) => x.after?.includes(e.id));
+	const next = e.replaced ? s.entries[e.replaced] : later.find((x) => x.state === "merged") ?? later.at(-1);
 	return next ? current(s, next) : e;
 }
 /** Off the list without a merge. */
@@ -35,7 +36,7 @@ export function shipSlips(stateDir: string): Slip[] {
 	let whole = true;
 	const slips = slipsOfFiles(ids.flatMap((id) => {
 		try { const s = readState(join(shipDir(stateDir), id)); return Object.values(s.entries).map((e) => fileOf(id, s, e)); } catch { whole = false; return []; } // one that does not read must not end the waits of the others
-	}));
+	})).map((s) => ({ ...s, entry: true as const }));
 	if (whole) kept.set(stateDir, { key, slips }); // one that did not read is looked at again
 	else kept.delete(stateDir);
 	return slips;

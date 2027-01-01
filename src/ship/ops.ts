@@ -166,7 +166,10 @@ export function createShip(d: ShipDeps) {
 		// What may fail comes before the entry is written: an error says that nothing was registered.
 		if (loose.length) notes.push(say(`沒有提交，所以不在裡面：${some(loose)}`, `Not committed, so not in it: ${some(loose)}`));
 		if (!(await contains(root, head, tip)) && !(await onlyRelease(root, await git(root, ["merge-base", head, tip]), tip))) notes.push(say(`${base} 有它還沒有的改動：輪到時會退回，先合進來並請人審過比較快。`, `${base} holds changes it lacks, so it will come back: merge ${base} into it and have that reviewed.`));
-		for (const e of waiting(s)) if (e !== old) { const both = (await derive(root, tip, e.head)).paths.filter((p) => diff.paths.includes(p)); if (both.length) notes.push(say(`#${e.place} 也改了 ${some(both)}`, `#${e.place} changes ${some(both)} too`)); }
+		for (const e of waiting(s)) if (!after.includes(e.id)) {
+			if (e.branch === at.branch) notes.push(say(`#${e.place} 也在 ${e.branch} 上，會留著而且先合併。如果這一件是要取代它，請它的主人或負責人撤回。`, `#${e.place} is on ${e.branch} too and stays: it is merged first. If yours takes its place, its owner or the lead withdraws it.`));
+			const both = (await derive(root, tip, e.head)).paths.filter((p) => diff.paths.includes(p)); if (both.length) notes.push(say(`#${e.place} 也改了 ${some(both)}`, `#${e.place} changes ${some(both)} too`));
+		}
 		let id = `e${head.slice(0, 12)}`;
 		for (let n = 2; s.entries[id]; n++) id = `e${head.slice(0, 12)}-${n}`;
 		await pin(root, id, head);
@@ -183,11 +186,12 @@ export function createShip(d: ShipDeps) {
 		if (r.alone !== undefined && typeof r.alone !== "boolean") no("ship: alone is true or false");
 		return { ...(text(r.undo) ? { undo: text(r.undo)! } : {}), ...(r.alone === undefined ? {} : { alone: r.alone as boolean }), ...(text(r.note) ? { note: text(r.note)! } : {}), ...(text(r.urgent) ? { urgent: text(r.urgent)! } : {}) };
 	}
-	/** The entries of this branch whose work the new one goes on with: shipped by the same owner or its predecessor, for the same todo or ticket, or held in its commits. The name alone can be somebody else's later work. */
+	/** The entries of this branch whose work the new one goes on with: held in its commits, or for the same todo or ticket; or, unless both have a todo and not the same one, shipped by the same owner or its predecessor, or gone on with by such an entry. The name alone can be somebody else's later work. */
 	async function workBefore(a: Asked, root: string, s: State, now: { branch: string; head: string; todo?: string; tickets: string[] }): Promise<string[]> {
-		const after: string[] = [];
+		const after: string[] = [], todoOf = (e: Entry) => [e, ...(e.after ?? []).map((id) => s.entries[id])].find((x) => x?.owner.todo?.uid)?.owner.todo?.uid; // one shipped without a todo has that of the work it goes on with
+		const other = (e: Entry) => ((uid) => uid !== undefined && now.todo !== undefined && uid !== now.todo)(todoOf(e));
 		for (const e of Object.values(s.entries).reverse()) if (e.branch === now.branch && e.state !== "merged"
-			&& (after.some((id) => s.entries[id]!.after?.includes(e.id)) || mine(a.session, e) || (now.todo !== undefined && e.owner.todo?.uid === now.todo) || e.tickets.some((t) => now.tickets.includes(t)) || await contains(root, now.head, e.head).catch(() => false))) after.push(e.id);
+			&& ((!other(e) && (after.some((id) => s.entries[id]!.after?.includes(e.id)) || mine(a.session, e))) || (now.todo !== undefined && e.owner.todo?.uid === now.todo) || e.tickets.some((t) => now.tickets.includes(t)) || await contains(root, now.head, e.head).catch(() => false))) after.push(e.id);
 		return after;
 	}
 	/** The same head again: a field alone corrects that field. */
