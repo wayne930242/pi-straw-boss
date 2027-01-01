@@ -74,6 +74,7 @@ html[data-mode="ade"] .pz .pz-read h4 { color: var(--dim); font: 13px/26px var(-
 .pz-when::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .pz .pz-when[aria-expanded="true"] { background: var(--ade-open); }
 .pz-menu { display: flex; flex: none; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 10px; }
+.pz-menu > p { padding: 4px 10px; color: var(--dim); font-size: 12px; }
 .pz .pz-time { min-height: 32px; padding: 0 10px; }
 .pz .pz-time:hover { background: var(--ade-hover); }
 .pz-other { display: flex; gap: 8px; padding: 4px; }

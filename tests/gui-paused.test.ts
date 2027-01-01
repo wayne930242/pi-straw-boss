@@ -268,6 +268,7 @@ test("到什麼時候: 今天 18:00 only before it, 明天 08:00, next Monday, a
 	await w.press(m.pu_until());
 	const menu = () => w.buttons(".pz-menu");
 	assert.deepEqual(menu(), [m.pu_until_today(), m.pu_until_tomorrow(), m.pu_until_monday(), m.pu_until_other()]);
+	assert.equal(w.part(".pz-menu").querySelector("p")!.textContent, m.pu_until_head(), "frames 01 and 06b: the menu says what a time does");
 	await w.press(m.pu_until_monday());
 	assert.deepEqual(w.acts().at(-1), { path: "board/pause", body: { session: "sample-link", until: new Date(2027, 0, 18, 8).getTime() } });
 	await w.press(m.pu_until());

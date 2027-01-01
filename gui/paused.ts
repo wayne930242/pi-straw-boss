@@ -233,7 +233,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 				draw();
 			});
 			const type = button("pz-type", m.pu_until_other(), () => { other = !other; draw(); });
-			swap(mine.whens, menu ? [...times(at).map(([t, words], i) => button(`pz-time-${i} pz-time`, words, (r) => pause(r, t))), type, ...(other ? [hc("div", "pz-other", mine.when, set)] : [])] : [], mine.acts.querySelector<HTMLElement>(".pz-when"));
+			swap(mine.whens, menu ? [h("p", null, m.pu_until_head()), ...times(at).map(([t, words], i) => button(`pz-time-${i} pz-time`, words, (r) => pause(r, t))), type, ...(other ? [hc("div", "pz-other", mine.when, set)] : [])] : [], mine.acts.querySelector<HTMLElement>(".pz-when"));
 			type.classList.add("pz-time");
 		}
 		for (const b of foot.querySelectorAll<HTMLButtonElement>("button")) b.disabled = !live || Boolean(flying);
