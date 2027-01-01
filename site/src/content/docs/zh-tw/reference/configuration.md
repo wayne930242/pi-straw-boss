@@ -49,7 +49,7 @@ pi-straw-boss 不需要任何設定就能運作。
 | `stallWatch.remindMinutes` | 60 | 事件通報後多久發第一次提醒；之後每次等待加倍，最長 8 小時。訊號消失期間不發提醒。`0` 不提醒。 |
 | `capacity.budget` | 無 | 這項預算不影響 swap 或記憶體 PSI 門檻。這台裝置的產能點數（大於 0，至多 1000），供工作看板上的[裝置產能](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)使用：sb server 拿主 agent 執行中工作所用的點數（todo 的 `metadata.points`）和最小的可接 todo 跟它比，空位持續 10 分鐘就通知塔台。沒設時照樣顯示數字，只是不標產能閒置。每分鐘讀一次。在無人值守的裝置上，它也依點數放行 `worker` 子 agent，每次派出時重讀，所以改了立即生效；沒設就不擋。有人值守的裝置從不擋工作者。在無人值守的盒子上，控制端的常駐主 agent 可以把它上下調整至多 2 點（`capacity_adjust`）；改動這個數字會讓該調整作廢。 |
 | `capacity.max` | 無 | 在無人值守的盒子上，常駐主 agent 的 `capacity_adjust` 最多能把工作者上限調高到多少（大於 0 的點數，至多 1000）；它從不調低你自己的 `capacity.budget`。沒設時上限最多到 `capacity.budget` + 2。每次放行時重讀。 |
-| `capacity.staleMinutes` | 120 | 在有人值守的裝置上，手上有未完成 todo 的主 agent 什麼都沒動多久，sb server 就送它[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)；一直沒動，每過這麼久就再提醒一次，主 agent 可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
+| `capacity.staleMinutes` | 120 | 在有人值守的裝置上，主 agent 停著、手上的工作沒變時，兩則[停滯提醒](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)之間最長的間隔。第一則在 15 分鐘後，之後每次間隔加倍，主 agent 可以把提醒延後。整數分鐘，1 到 1440，其他值一律用預設。每分鐘讀一次。 |
 | `capacity.staleUnattendedMinutes` | 30 | 無人值守裝置上的同一段時間。那裡能擋下提醒的事比較少：啟用中的 loop 擋不住，執行中的 monitor 只從開始算起擋 60 分鐘，loop 叫醒後只讀取資料的回合也不算有在工作（[細節](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)）。 |
 | `capacity.jobThreads` | 自動 | 每項子代理工作可用的執行緒數：核心數除以重型工作名額，無條件捨去，最少 1 條。填正整數可指定條數，填 0 則不匯出執行緒變數。工具已有的設定優先。 |
 | `capacity.heavySlots` | 自動 | 這台機器的[重型工作名額](/pi-straw-boss/docs/zh-tw/reference/how-it-works/how-it-works/#裝置產能)：測試、建置、型別檢查與瀏覽器執行在執行期間各佔一個，其餘的等候。預設每 4 核心且有 12 GiB 記憶體算一個名額，最少 1 個、最多 8 個；amber 時少一個生效，red 時只剩一個。填 64 以內的整數可指定名額；填 0 關閉名額（已在等的指令這時不佔名額直接執行），執行緒數這時按預設名額計算。每次查看時讀取。 |
