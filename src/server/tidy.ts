@@ -197,11 +197,14 @@ export async function usersOf(folders: string[], platform: NodeJS.Platform = pro
 	return undefined;
 }
 
+/** Where links are looked for, whatever the folder. */
+export const linkPlaces = (env: NodeJS.ProcessEnv) => [worktreeRoot(env), physical(join(dirname(stateDirOf(env)), "scratch")), "/tmp"];
+
 /** Deletes each of `paths` that passes all five points; `look`: says only what would happen. */
 export async function tidy(paths: readonly string[], look: boolean, d: TidyDeps): Promise<Told[]> {
 	const scratch = physical(join(dirname(stateDirOf(d.env)), "scratch")), users = d.users ?? ((folders) => usersOf(folders));
 	const told = new Map<string, Told>(), keep = (path: string, error: unknown) => void told.set(path, { done: false, line: `kept ${path || '""'}: ${reasonOf(error)}` });
-	const places = new Set(d.places ?? [worktreeRoot(d.env), scratch, "/tmp"]), folders: Folder[] = [];
+	const places = new Set(d.places ?? linkPlaces(d.env)), folders: Folder[] = [];
 	const ids = idsOf(d.env), others = async () => (await d.sessions()).filter((s) => !ids.includes(s.id) && s.pid !== process.pid);
 	let live: Promise<Session[]> | undefined, late: Promise<Session[]> | undefined;
 	function alone(root: string, sessions: readonly Session[]): void {

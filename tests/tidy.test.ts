@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createHygiene } from "../src/hygiene.ts";
 import type { Session } from "../src/intercom/session.ts";
 import { type CliDeps, run } from "../src/server/cli.ts";
-import { measure, usersOf } from "../src/server/tidy.ts";
+import { linkPlaces, measure, usersOf } from "../src/server/tidy.ts";
+import { inspectIgnored } from "../src/server/worktreepruneignored.ts";
 
 // `cli.mjs tidy` (src/server/tidy.ts) deletes, so every folder here is one the test made below the temp root of its process (tests/setup.ts).
 
@@ -20,6 +21,7 @@ const build = (path: string) => { mkdirSync(path, { recursive: true }); writeFil
 function world(t: TestContext) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "tidy-"))), agent = join(home, ".pi", "agent"), main = join(home, "projects", "app"), stateDir = join(agent, "straw-boss"), trees = join(home, ".herdr", "worktrees", "app");
 	const kids: ChildProcess[] = [];
+	let calls = 0;
 	t.after(() => { for (const kid of kids) kid.kill("SIGKILL"); rmSync(home, { recursive: true, force: true }); });
 	mkdirSync(main, { recursive: true });
 	git(main, "init", "-q", "-b", "main");
@@ -60,7 +62,14 @@ function world(t: TestContext) {
 		assert.deepEqual(readdirSync(path), before);
 		assert.deepEqual(readdirSync(dirname(path)), beside);
 	};
-	return { home, main, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given, add, script };
+	/** A call of the caller's `bash` in its session file, around what `work` does; `over` changes its result. */
+	const called = async (command: string, work: () => void, over: Record<string, unknown> = {}) => {
+		const id = `toolu_${++calls}`, row = (message: object) => appendFileSync(file, `${JSON.stringify({ type: "message", timestamp: new Date().toISOString(), message })}\n`), pause = () => new Promise((next) => setTimeout(next, 20)); // a file system's clock is coarser than ours
+		row({ role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: { command } }] });
+		await pause(); work(); await pause();
+		row({ role: "toolResult", toolCallId: id, toolName: "bash", isError: false, content: [], ...over });
+	};
+	return { home, main, trees, mine, childs, theirs, scratch, agent, stateDir, live, env, tidy, start, kept, given, record, called, add, script };
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const TIDY = new URL("../src/server/tidy.ts", import.meta.url).href;
@@ -160,6 +169,15 @@ test("a folder that comes into use between the two looks is put back", async (t)
 	} });
 	assert.equal(looks, 2);
 	await w.kept(target, /childs\/target links to it/, { users: async () => void symlinkSync(target, join(w.childs, "target")) });
+});
+
+test("links are searched once, right before the folder is moved", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target"));
+	let looks = 0;
+	// The search is the minute of a call, and a second one, with the folder in its box, is where a time limit cut it off. In there, a new link to its old path leads to nothing.
+	const { out } = await w.tidy([target], { users: async () => void (++looks === 2 && symlinkSync(target, join(w.childs, "target"))) });
+	assert.match(out, /^deleted /);
+	assert.equal(looks, 2);
 });
 
 test("a path through a symlink, and a folder another worktree links to, stay", async (t) => {
@@ -317,6 +335,7 @@ test("the guard's refusal of a recursive delete names the command, for a build f
 	assert.equal(kept, text);
 	assert.match(line!, /node '\/sb\/cli\.mjs' tidy \/w\/a\/target \/w\/b\/node_modules\/$/);
 	assert.ok(!line!.includes("\n") && rest.length === 0);
+	assert.match(line!, /no short time limit/);
 	// After a `cd` or with a variable the words of the refusal can mean another folder than they do here.
 	for (const path of ["target", "./target", "../b/node_modules/", "run/target-web"]) assert.ok((await after(refused(`rm -rf ${path}`)))![1]!.endsWith(` tidy <absolute path of ${path}>`), path);
 	for (const path of ["$T/target", "/w/$d/target", "~/x/target", "/w/*/target"]) assert.ok((await after(refused(`rm -rf ${path}`)))![1]!.endsWith(` tidy <absolute path of '${path}'>`), path);
@@ -327,4 +346,78 @@ test("the guard's refusal of a recursive delete names the command, for a build f
 	assert.equal(await after(refused("git clean -fdx target", "git.clean-force")), undefined);
 	assert.equal(await after(refused("rm -rf /w/target"), { isError: false }), undefined);
 	assert.equal(await after(refused("rm -rf /w/target"), { toolName: "read" }), undefined);
+});
+
+test("a box that was left empty goes with the next call in the worktree, and the cleaner of worktrees counts one as build output", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target")), far = join(w.mine, "packages", "a", ".sb-tidy-dist-9"), near = join(w.mine, ".sb-tidy-target-9"), theirs = join(w.theirs, ".sb-tidy-target-9"), full = join(w.mine, ".sb-tidy-dist-9");
+	for (const box of [far, near, theirs]) { mkdirSync(box, { recursive: true }); writeFileSync(join(box, ".gitignore"), "*\n"); }
+	build(join(full, "dist")); writeFileSync(join(full, ".gitignore"), "*\n");
+	const status = git(w.mine, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all");
+	assert.match(status, /\.sb-tidy-/);
+	assert.deepEqual((await inspectIgnored(w.mine, status)).ignored, []);
+	await w.tidy(["--look", target]);
+	assert.ok([far, near, theirs].every(existsSync), "--look changes nothing");
+	assert.equal((await w.tidy([target])).code, 0);
+	assert.deepEqual([far, near, theirs, full].map(existsSync), [false, false, true, true]);
+	mkdirSync(near);
+	assert.match((await w.tidy([target])).out, /not there/); // cut off at the very end: the same call again
+	assert.equal(existsSync(near), false);
+});
+
+test("a worktree the session made itself is its own, proven by the call and by when the worktree came to be", async (t) => {
+	const w = world(t), at = (name: string) => join(w.trees, name), target = (name: string) => build(join(at(name), "target")), make = (name: string) => () => void w.add(name);
+	await w.called(`cd /w && git fetch -q; git -C ${w.main} worktree add -q -b made "${at("made")}" main 2>&1 | tail -1`, make("made"));
+	await w.called("git worktree add -q -b short \\\n  ~/.herdr/worktrees/app/short", make("short"));
+	for (const name of ["made", "short"]) assert.match((await w.tidy([target(name)])).out, /^deleted /, name);
+
+	await w.called(`T=${w.trees}; git worktree add $T/variable`, make("variable")); // the path is not plain
+	await w.called(`git worktree add ${at("failed")}`, make("failed"), { isError: true });
+	await w.called(`echo git worktree add ${at("told")}`, make("told"));
+	w.add("before");
+	await new Promise((next) => setTimeout(next, 20));
+	await w.called(`git worktree add ${at("before")}; true`, () => {}); // it was there, and the call ended well all the same
+	for (const name of ["variable", "failed", "told", "before"]) await w.kept(target(name), /was given/);
+
+	const other = w.record("23473db6-0000-4000-8000-000000000006", join(at("made"), "packages"));
+	await w.kept(target("made"), /session 23473db6-0000-4000-8000-000000000006 was started in it/);
+	writeFileSync(other, "");
+	await w.kept(join(at("made"), "target"), /cannot be read/);
+});
+
+test("a rule that names nothing, as of a whitelist, is no proof for a name a person uses too", async (t) => {
+	const w = world(t), tools = build(join(w.mine, "build"));
+	for (const rule of ["*", "/*", "**/*"]) { writeFileSync(join(w.mine, ".gitignore"), `${rule}\n!src/\n`); await w.kept(tools, /only by the rule/); }
+	assert.equal((await w.tidy([build(join(w.mine, "node_modules"))])).code, 0);
+	writeFileSync(join(w.mine, ".gitignore"), "*\n!src/\nbuild/\n");
+	assert.equal((await w.tidy([tools])).code, 0);
+});
+
+test("a repository with commits whose index is gone keeps the folder", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target"));
+	git(w.mine, "add", "-f", "target/made.js"); git(w.mine, "commit", "-qm", "kept");
+	rmSync(git(w.mine, "rev-parse", "--path-format=absolute", "--git-path", "index").trim());
+	await w.kept(target, /index/);
+});
+
+test("a box and the new folder of its name go in one call, and the rest of a folder that only its tag proved goes too", async (t) => {
+	const w = world(t), box = join(w.mine, ".sb-tidy-dist-9"), other = join(w.mine, ".sb-tidy-notes-9"), paths = [build(join(box, "dist")), build(join(w.mine, "dist")), build(join(other, "notes"))];
+	for (const at of [box, other]) writeFileSync(join(at, ".gitignore"), "*\n");
+	const { out, code } = await w.tidy(paths);
+	assert.equal(code, 0, out);
+	assert.deepEqual(readdirSync(w.mine).sort(), [".git", ".gitignore"]);
+});
+
+test("a folder that cannot go back says why", { skip: process.getuid?.() === 0 }, async (t) => {
+	const w = world(t), dir = join(w.mine, "a"), target = build(join(dir, "target"));
+	let looks = 0;
+	const { out } = await w.tidy([target], { users: async () => (++looks === 2 ? (chmodSync(dir, 0o555), "process 1 (x) works in it") : undefined) }).finally(() => chmodSync(dir, 0o755));
+	assert.match(out, /process 1 .*could not go back \(EACCES.*stays as .*\.sb-tidy-target-/);
+});
+
+test("links are looked for in the worktrees, scratch, ~/.local/share and /tmp", async (t) => {
+	const w = world(t), target = build(join(w.mine, "target")), at = join(w.home, ".local", "share", "trial");
+	mkdirSync(at, { recursive: true }); symlinkSync(target, join(at, "target"));
+	const places = linkPlaces(w.env);
+	assert.ok(places.includes("/tmp") && places.includes(join(w.home, ".herdr", "worktrees")) && places.includes(join(w.agent, "scratch")));
+	await w.kept(target, /\.local\/share\/trial\/target links to it/, { places: places.filter((p) => p !== "/tmp") });
 });
