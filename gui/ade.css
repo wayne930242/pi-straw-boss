@@ -177,6 +177,7 @@ html[data-mode="ade"] :is(.ade-start, .ade-state) > p { max-width: 560px; margin
 html[data-mode="ade"] :is(.ade-act, .ade-first) { min-height: 36px; margin-top: 12px; padding: 0 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--text); font: 14px var(--sans); cursor: pointer; }
 html[data-mode="ade"] :is(.ade-act, .ade-first):hover { border-color: var(--ade-off); }
 html[data-mode="ade"] :is(.ade-act, .ade-first):active { background: var(--line); }
+html[data-mode="ade"] .ade-wake > .ade-act { margin: 0; padding: 0 12px; }
 html[data-mode="ade"] .ade-first:disabled { color: var(--ade-off); }
 html[data-mode="ade"] .shell[data-ade-over] #session-view { visibility: hidden; }
 
@@ -323,6 +324,7 @@ html[data-mode="ade"] .ade-pop small { flex: none; padding: 0 8px; color: var(--
 	html[data-mode="ade"] .ade-none { grid-area: 3 / 1; }
 	html[data-mode="ade"] .ade-find { grid-area: 4 / 1; padding: 8px 12px 0; }
 	html[data-mode="ade"] :is(.ade-search, .ade-wake > textarea) { height: 44px; font-size: 16px; }
+	html[data-mode="ade"] .ade-wake:has(> .ade-act:not([hidden])) > textarea { flex-basis: 100%; }
 	html[data-mode="ade"] .ade-add { min-width: 44px; height: 44px; }
 	html[data-mode="ade"] .ade-needs-more { height: 44px; font-size: 14px; }
 	/* A row's arrow and icon are one target of 44 by 44. */

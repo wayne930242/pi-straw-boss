@@ -96,8 +96,6 @@ export function linesOf(net: Net, { flips, query, at, here, read = finishes, all
 /** The next time a row changes with no snapshot: a finished one leaves, a "done" goes, one that has just stopped has stopped, or a day begins under a time. */
 export const turnsAt = (net: Net, at: number) => Math.min(...groupUnits(net).flatMap((s) => s.groups.flatMap((g) => g.rows)).flatMap((r) => [over(r) ?? Infinity, r.ended ? Infinity : restTurns(r.rest, at)]).filter((t) => t > at));
 
-/** How long, as short as the row's corner: 21 分, 1 小時, 2 天. */
-
 /** The agent ADE opens by itself: in the project he asked for, or anywhere the one he was on last, else the first that waits, else the first; in the list's order, and one he seldom talks to only when there is no other. */
 export function startAt(net: Net, { kept, ws, at }: { kept?: string; ws?: string; at: number }): Route | undefined {
 	const all = unitsOf(net).filter((r) => !r.sub), own = all.filter((r) => r.base.id === ws), waits = waitsOf(net, at), turn = net.bases.map((b) => b.id), low = (r: (typeof all)[number]) => ("role" in r.unit ? lowOf(r.unit) : 0);

@@ -222,8 +222,8 @@ export function createPage(io: PageIo) {
 		noDrawer: () => !rules().drawer,
 		/** Escape closes the top dialog; with none open it goes up one route (the settings page steps back to where it was opened from); a modal takes it for itself. In Zen the layer takes it first, in the capture phase (so a field's own handler cannot keep it from the rule): it closes the menu, lets go of a field, or cancels or skips the card, and never leaves Zen (zenkeys.ts). */
 		escape(e: Esc, capture: boolean) {
-			if (e.key !== "Escape" || e.defaultPrevented || io.modal()) return;
-			if (capture) return void (!e.isComposing && zenOn() && io.zen()?.escape(e) && e.stopPropagation());
+			if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || io.modal()) return; // an input method's own Escape takes back what he composes
+			if (capture) return void (zenOn() && io.zen()?.escape(e) && e.stopPropagation());
 			if (zenOn()) return; // the layer's in the capture phase, or the terminal's own: the page goes up no route from Zen
 			e.preventDefault();
 			if (io.panels()?.stack.close() || current.view === "map") return;

@@ -30,7 +30,7 @@ function many(rows: AwayRow[], now: number): AwayRow[] {
 	const long = say("把舊版的匯出工具搬到新的工作流程，順便整理一路上發現的相依問題", "Move the old export tool to the new pipeline, and sort out the dependency problems found on the way");
 	return Array.from({ length: 30 }, (_, i) => {
 		const of = rows[i % rows.length]!;
-		return { ...of, session: i < rows.length ? of.session : `${of.session}-${i}`, name: i % 3 === 0 ? `${long} ${i + 1}` : of.name, since: of.since - Math.floor(i / rows.length) * DAY, state: i < rows.length ? of.state : "waits" };
+		return { ...of, session: i < rows.length ? of.session : `${of.session}-${i}`, name: i % 3 === 0 ? `${long} ${i + 1}` : of.name, since: of.since - Math.floor(i / rows.length) * DAY, state: i < rows.length ? of.state : "waits", ...(of.condition?.by === "work" ? { condition: { ...of.condition, on: [long] } } : {}) };
 	});
 }
 export function demoAway(state: PauseState, now: number): Away {

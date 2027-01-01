@@ -128,9 +128,9 @@ export function mountPhone(shell: HTMLElement) {
 			term.disabled = over;
 			place();
 		},
-		/** How much is paused, on the bar's button. */
-		paused(n: number) {
-			pausedWord.textContent = doorWord(n);
+		/** How much is paused, on the bar's button; `note`: that the pane did not load. */
+		paused(n: number, note?: string) {
+			pausedWord.textContent = note ?? doorWord(n);
 		},
 		/** How many need him, and the first of them that is not on the page (adelist.ts); a search changes neither. */
 		needs(n: number, first: Line | undefined) {

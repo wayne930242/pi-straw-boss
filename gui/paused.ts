@@ -1,6 +1,6 @@
 import type { AwayLook, AwayRow, PauseMet } from "../src/contracts/pause.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
-import { narrow } from "./adelimits.ts";
+import { covered } from "./adelimits.ts";
 import { shortSpan, whenOf } from "./aderest.ts";
 import { drawState, iconSlot, type State } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
@@ -30,7 +30,8 @@ const DAY = 86_400_000;
 /** The words in its session's box: what stands there is replaced. */
 const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
 /** What he was told after a press, and of which pause: its session and `at`, so that a note about an older one goes. `is`: what the snapshot says itself once it is here. */
-interface Note { at: number; text: string; is?: "asked" | "held" }
+interface Note { at: number; text: string; is?: "asked" | "held"; /** What its row was when it did not go, or was not sure to: once that changes the note is done. */ of?: string }
+const sign = (r: AwayRow) => JSON.stringify([r.state, r.status, r.hold?.stopping]);
 const pauseAt = (r: AwayRow) => r.hold?.at ?? r.since;
 /** The contract's order, which `needs` and `rows` each have: without a condition first, the oldest first; then by the time they come back. */
 const order = (a: AwayRow, b: AwayRow) => Number(Boolean(a.condition)) - Number(Boolean(b.condition)) || (a.condition ? a.condition.until - b.condition!.until : a.since - b.since);
@@ -40,7 +41,7 @@ const sessionRoute = (r: AwayRow): Route => ({ view: "session", ws: r.workspace,
 function swap(host: HTMLElement, kids: (Node | string)[], or?: HTMLElement | null) {
 	const at = document.activeElement as HTMLElement | null, mine = at && at !== host && host.contains(at) ? at.className : undefined;
 	host.replaceChildren(...kids);
-	if (mine !== undefined) (host.querySelector<HTMLElement>(`.${mine.split(" ")[0]}`) ?? or)?.focus({ preventScroll: true });
+	if (mine !== undefined) ((mine && host.querySelector<HTMLElement>(`.${mine.split(" ")[0]}`)) || or)?.focus({ preventScroll: true });
 }
 /** The link of one met, in the words of its state; else sb's own words. */
 function metWords({ what, name }: PauseMet): string {
@@ -108,12 +109,12 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	};
 	/** The second line: what he must answer leads to its conversation. */
 	const lineOf = (r: AwayRow) => {
-		const words = r.state === "long" && !r.need ? undefined : pauseLine(r, now());
+		const words = pauseLine(r, now());
 		if (!words) return [];
 		if (!r.need) return [hc("span", "pz-line", words)];
 		const a = hc("a", "pz-line", words);
 		aim(a, sessionRoute(r));
-		a.onclick = () => void (narrow() && close());
+		a.onclick = () => void (covered() && close());
 		return [a];
 	};
 	function fill(r: AwayRow) {
@@ -163,7 +164,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		void send("board/look", { session: r.session }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((a) => {
 			if (seen !== mine) return;
 			if (a.ok) mine.look = (a.body as unknown as { look: AwayLook }).look;
-			else mine.error = pauseRefusal(a);
+			else mine.error = a.status ? pauseRefusal(a) : m.pu_unread();
 			draw();
 		});
 	}
@@ -179,7 +180,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		// What the work itself waits for: under his pause that is what it was waiting for.
 		const on = l?.waitsFor?.map((w) => m.pu_item({ what: cut(w.name ?? w.link) })) ?? [], waits = on.length ? on : [cut(r.why)], latest = m.pu_latest({ time: whenOf(r.hold ? r.hold.due : r.until, at) });
 		const met = [...new Map((l?.hold?.met ?? r.hold?.met ?? []).map((x) => [x.what, x])).values()];
-		const card = hc("section", "pz-card", h("h4", null, r.hold ? m.pu_was() : m.pu_is()), ...waits.map((words) => mark(r.condition?.by === "time" ? "wake" : "wait", h("span", null, words), h("small", null, latest))),
+		const card = hc("section", "pz-card", h("h4", null, r.hold ? m.pu_was() : m.pu_is()), ...waits.map((words) => mark(r.condition?.by === "time" && !r.hold ? "wake" : "wait", h("span", null, words), h("small", null, latest))),
 			met.length ? h("h4", null, m.pu_met()) : null, ...met.map((x) => mark("done", h("span", null, metWords(x)), h("small", null, whenOf(x.at, at)))));
 		const by = r.hold ? "boss" : (r.by ?? "sb"), who = { time: whenOf(r.since, at) };
 		const fact = (name: string, value: string) => h("div", null, h("dt", null, name), h("dd", null, value));
@@ -187,7 +188,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 			r.hold?.why ? fact(m.pu_reason(), cut(r.hold.why, 300)) : null, l?.mail ? fact(m.pu_mail(), l.mail === 1 ? m.pu_mail_one() : m.pu_mail_n({ n: l.mail })) : null, fact(m.pu_project(), cut(r.project, 60)));
 		const talk = hc("a", "pz-talk", m.pu_talk());
 		aim(talk, sessionRoute(r));
-		talk.onclick = () => void (narrow() && close());
+		talk.onclick = () => void (covered() && close());
 		const words = l ? [h("h4", null, m.pu_last()), h("p", { class: "pz-answer" }, l.answer ? cut(l.answer, 2000) : m.board_away_silent()),
 			...(l.todos.length ? [h("h4", null, m.pu_todos()), h("ul", { class: "pz-todos" }, ...l.todos.map((t) => h("li", { "data-done": String(t.status === "completed") }, `#${t.id} ${cut(t.subject)}`)))] : [])] : [h("p", { class: "pz-answer", role: "status" }, got?.error ?? m.board_away_reading())];
 		swap(read, [h("h3", { class: "pz-title", tabindex: "-1" }, cut(r.name, 120)), state, ...command(r), card, facts, talk, ...words]);
@@ -198,8 +199,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	let bar: ReturnType<typeof footOf> | undefined;
 	function footOf(session: string) {
 		const box = h("textarea", { rows: "1", maxlength: "2000", placeholder: m.board_away_words(), "aria-label": m.board_away_words() }), acts = hc("div", "pz-acts"), whens = hc("div", "pz-menu"), note = h("p", { class: "pz-note", role: "status" });
-		const when = h("input", { type: "datetime-local", "aria-label": m.pu_until_other() });
-		box.value = draftOf(session);
+		const when = h("input", { class: "pz-date", type: "datetime-local", "aria-label": m.pu_until_other() });
 		box.oninput = () => keep(session, box.value);
 		foot.replaceChildren(box, acts, whens, note);
 		return { session, box, acts, whens, note, when, drawn: "" };
@@ -207,6 +207,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	function drawFoot(r: AwayRow) {
 		const mine = bar?.session === r.session ? bar : (bar = footOf(r.session)), busy = Boolean(r.hold?.stopping) || r.status === "wake", note = notes.get(r.session)?.text;
 		mine.box.hidden = busy;
+		if (document.activeElement !== mine.box && mine.box.value !== draftOf(r.session)) mine.box.value = draftOf(r.session); // its conversation writes the same draft
 		if (mine.note.textContent !== (note ?? "")) {
 			mine.note.textContent = note ?? "";
 			if (note) mine.note.scrollIntoView({ block: "nearest" });
@@ -226,14 +227,15 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 			until.setAttribute("aria-expanded", String(menu));
 			const second = long ? button("pz-keep", m.pu_keep(), (r) => void press(r, "board/keep", {})) : timed ? (r.condition ? hc("span", "pz-split", button("pz-hold", m.pu_hold(), (r) => pause(r)), until) : until) : undefined;
 			swap(mine.acts, busy ? [] : [resume, ...(second ? [second] : [])], read.querySelector<HTMLElement>(".pz-title"));
-			const set = button("pz-set", m.pu_until_set(), (r) => {
-				const to = new Date(mine.when.value).getTime(), from = now();
+			const till = (r: AwayRow, to: number) => {
+				const from = now();
 				if (to > from && to <= from + 30 * DAY) return pause(r, to);
 				notes.set(r.session, { at: pauseAt(r), text: m.pu_until_bad() });
 				draw();
-			});
+			};
+			const set = button("pz-set", m.pu_until_set(), (r) => till(r, new Date(mine.when.value).getTime()));
 			const type = button("pz-type", m.pu_until_other(), () => { other = !other; draw(); });
-			swap(mine.whens, menu ? [h("p", null, m.pu_until_head()), ...times(at).map(([t, words], i) => button(`pz-time-${i} pz-time`, words, (r) => pause(r, t))), type, ...(other ? [hc("div", "pz-other", mine.when, set)] : [])] : [], mine.acts.querySelector<HTMLElement>(".pz-when"));
+			swap(mine.whens, menu ? [h("p", null, m.pu_until_head()), ...times(at).map(([t, words]) => button(`pz-time-${t} pz-time`, words, (r) => till(r, t))), type, ...(other ? [hc("div", "pz-other", mine.when, set)] : [])] : [], mine.acts.querySelector<HTMLElement>(".pz-when"));
 			type.classList.add("pz-time");
 		}
 		for (const b of foot.querySelectorAll<HTMLButtonElement>("button")) b.disabled = !live || Boolean(flying);
@@ -249,15 +251,17 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		draw();
 		const a = await send(path, { session: r.session, ...body }).catch((): Answer => ({ ok: false, status: 0, body: {} }));
 		flying = undefined;
-		let text: string, is: Note["is"];
-		if (!a.ok) text = pauseRefusal(a);
+		let text: string, is: Note["is"], of: string | undefined;
+		if (!a.ok) [text, of] = [pauseRefusal(a, path === "board/pause"), sign((a.status && find(r.session)) || r)];
 		else if (path === "board/wake") {
 			[text, is] = [a.body.status === "waiting for room" ? m.pu_room() : a.body.status === "already asked" ? m.pu_already() : m.pu_asked(), "asked"];
-			keep(r.session, "");
-			if (bar?.session === r.session) bar.box.value = "";
+			if (body.text && draftOf(r.session).trim() === body.text) {
+				keep(r.session, ""); // what went; anything else he wrote for it stays
+				if (bar?.session === r.session) bar.box.value = "";
+			}
 		} else if (path === "board/pause") [text, is, at] = [m.pu_held_ok(), "held", (a.body as { hold?: { at: number } }).hold?.at ?? at];
 		else text = m.pu_kept_ok();
-		notes.set(r.session, { at, text, is });
+		notes.set(r.session, { at, text, is, of });
 		draw();
 		rows.get(r.session)?.li.querySelector(".pz-note")?.scrollIntoView({ block: "nearest" });
 		// A button that was off lost the focus: it is on that one again, or on what stands in its place.
@@ -268,9 +272,10 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	/** `free`: his own press changed what is shown, so the rows take their places at once. */
 	function draw(free = false) {
 		if (el.hidden) return;
+		const on = document.activeElement, mine = !on || on === document.body || el.contains(on);
 		for (const [session, n] of notes) {
 			const r = find(session);
-			if (!r || pauseAt(r) > n.at || (n.is === "asked" && r.status === "wake") || (n.is === "held" && r.hold?.at === n.at)) notes.delete(session);
+			if (!r || pauseAt(r) > n.at || (n.is === "asked" && r.status === "wake") || (n.is === "held" && r.hold?.at === n.at) || (n.of !== undefined && n.of !== sign(r))) notes.delete(session);
 		}
 		const r = find(piece), left = piece !== undefined && !r;
 		if (left) piece = undefined;
@@ -283,13 +288,13 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		read.hidden = foot.hidden = !r;
 		drawList(free || Boolean(r));
 		if (r) (look(r), drawRead(r), drawFoot(r));
-		else if (left) title.focus();
+		else if (left && mine) title.focus(); // never out of the message box he writes in
 	}
 	function open(session: string) {
 		scrolled = list.scrollTop;
 		piece = session;
 		[menu, other, drawn] = [false, false, ""];
-		if (seen?.error) seen = undefined; // one that could not be read is asked for again
+		if (seen) seen.of = ""; // it is read again, and what was read stands until then
 		draw(true);
 		read.scrollTop = 0;
 		read.querySelector<HTMLElement>(".pz-title")?.focus();
@@ -332,6 +337,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		},
 		/** The snapshot as it is now; `up`: sb answers the page. */
 		draw(next: Net | undefined, up: boolean) {
+			if (up && !live && seen?.error) seen = undefined; // what could not be read is asked for again
 			[net, live] = [next, up];
 			draw();
 		},

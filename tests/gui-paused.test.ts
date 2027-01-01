@@ -702,6 +702,9 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	of("ade.css")(/\.head-info/, /display: none/);
 	of("ade.css")(/\.ade-row > \[data-icon="long"\]/, /color: var\(--text\)/); // its words alone are orange
 	of("paused.css")(/\.pz-set$/, /white-space: nowrap/);
+	of("paused.css")(/\.pz-state > b$/, /white-space: nowrap/); // beside a long sentence 「掛起 2 天」 stays one line
+	of("ade.css")(/\.ade-wake > \.ade-act$/, /margin: 0/); // level with 繼續
+	of("ade.css")(/\.ade-wake:has\(> \.ade-act:not\(\[hidden\]\)\) > textarea/, /flex-basis: 100%/, /max-width/); // with two buttons a phone's box has its own line
 	of("paused.css")(/\.pz-talk ~ h4/, /margin-top: 18px/);
 	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
 });

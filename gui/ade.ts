@@ -3,7 +3,7 @@ import type { Wake } from "./adeacts.ts";
 import { mountRest } from "./aderest.ts";
 import { again, sheet } from "./backstack.ts";
 import { mountList, opener, startAt } from "./adelist.ts";
-import { narrow, onNarrow } from "./adelimits.ts";
+import { covered, narrow, onNarrow } from "./adelimits.ts";
 import { mountPhone } from "./adephone.ts";
 import type { NeedDoor, needDoor } from "./need.ts";
 import type { mountPaused, Paused } from "./paused.ts";
@@ -58,7 +58,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	};
 	const phone = mountPhone(shell);
 	followKeyboard(); // a plain terminal has a keyboard too, also with no conversation mounted yet
-	const list = mountList({ flips: { get: () => flips, flip }, plain: open, away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
+	const list = mountList({ flips: { get: () => flips, flip }, plain: (id) => (uncover(), open(id)), away, show: (what, key) => (what === "term" ? terminal?.(key!) : info.show?.()), now, drawn: phone.needs });
 	const title = h("h2", null), why = h("p", null), act = tap("ade-act"), start = h("section", { class: "ade-start", hidden: "" }, title, why, act);
 	const name = h("h2", null), dir = h("small", null), host = hc("div", "ade-shell"), plain = h("section", { class: "ade-plain", hidden: "" }, h("header", null, name, dir), host);
 	start.hidden = plain.hidden = true;
@@ -79,7 +79,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		const n = (net?.away?.needs.length ?? 0) + (net?.away?.rows.length ?? 0), open = on && paused;
 		door.el.hidden = !on;
 		door.draw(n, paused, failed ? m.ade_retry() : undefined);
-		phone.paused(n);
+		phone.paused(n, failed ? m.ade_retry() : undefined);
 		shell.toggleAttribute("data-pane", open && Boolean(pane));
 		if (!open) return pane?.hide();
 		if (pane) return void (pane.el.hidden ? pane.show() : 0, pane.draw(net, live()));
@@ -99,6 +99,9 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		if (to) (info.close(), phone.close(), shutList());
 		drawPaused(true);
 	}
+	/** Where the pane stands over the conversation, what he opens from the list takes its place again. */
+	const uncover = () => void (paused && covered() && turnPane(false));
+	list.el.addEventListener("click", (e) => void ((e.target as Element).closest?.('a, .ade-set, .ade-tower, .nd-line') && uncover()));
 	const shutList = () => ((panel) => panel && !panel.inert && drawer())(document.querySelector<HTMLElement>(".drawer"));
 	/** On a phone the list stands in the drawer, once that chunk is here, and moves with it. */
 	const phoned = (el: HTMLElement) => {

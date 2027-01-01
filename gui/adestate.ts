@@ -8,7 +8,7 @@ import { agentOf, sessionOf } from "./agent.ts";
 import { DONE_MS, GONE_MS } from "./adelimits.ts";
 import type { Put } from "./adeaway.ts";
 import { restWords, watchedBy, whenOf } from "./aderest.ts";
-import { longWords, markOf, pauseSays } from "./pausewords.ts";
+import { longWords, markOf, pauseSays, pauseWord } from "./pausewords.ts";
 import { getLocale } from "./paraglide/runtime.js";
 import { alertsOf, rankOf, unitOf, waitAlerts } from "./alerts.ts";
 import { h } from "./dom.ts";
@@ -162,8 +162,8 @@ function putState(p: Put, at: number): Told {
 	const same = (state: State, full: string, say = full): Told => ({ state, say, full });
 	if (p.state === "failed") return same("error", pauseSays(p, at), STATES.error.word());
 	if (p.state === "unmet") return ((told) => ({ ...same("stopped", told, STATES.stopped.word()), told }))(pauseSays(p, at));
-	if (p.state === "long") return same("long", longWords(p, at));
-	if (p.state !== "overdue" || p.overdue === undefined) return same(markOf(p), pauseSays(p, at));
+	if (p.state === "long") return same("long", p.status === "wake" ? m.board_waking() : longWords(p, at));
+	if (p.state !== "overdue" || p.overdue === undefined) return same(markOf(p), pauseSays(p, at), pauseWord(p, at));
 	const late = [m.board_park_overdue({ time: whenOf(p.overdue, at) }), p.critical && m.board_park_critical()].filter(Boolean).join(getLocale().startsWith("zh") ? "" : " ");
 	return { ...same("stopped", `${p.why} · ${late}`, m.ade_put_late()), told: late };
 }

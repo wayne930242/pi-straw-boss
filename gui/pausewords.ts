@@ -12,8 +12,9 @@ export const longWords = (p: Pick<AwayRow, "since">, now: number) => m.pu_long({
 /** What brings it back, or that this has come and it waits for room; none: it waits for him. */
 export function conditionWords(p: ParkLine, now: number): string | undefined {
 	const c = p.condition;
+	// It is to go on and waits for room: its time came, or something else set it off before, his press or a message.
+	if (p.status === "red" || p.overdue !== undefined) return `${c?.by === "time" && c.until <= now ? m.pu_due({ time: whenOf(c.until, now) }) : m.pu_ready()}${p.critical ? ` ${m.board_park_critical()}` : ""}`;
 	if (!c) return undefined;
-	if (p.status === "red" || p.overdue !== undefined) return `${c.by === "time" ? m.pu_due({ time: whenOf(c.until, now) }) : m.pu_ready()}${p.critical ? ` ${m.board_park_critical()}` : ""}`;
 	if (c.by === "time") return m.pu_at({ time: new Date(c.until).toDateString() === new Date(now).toDateString() ? m.pu_today({ time: whenOf(c.until, now) }) : whenOf(c.until, now) });
 	if (c.by === "work") return m.pu_waits({ what: cut(c.on?.join(m.pu_and()) || p.why) });
 	return c.by === "check" ? m.pu_check({ what: cut(p.why) }) : m.pu_answer({ what: cut(p.need ?? p.why) });
@@ -28,5 +29,7 @@ export function pauseLine(p: AwayRow, now: number): string | undefined {
 }
 /** All of it in one sentence, where no row stands around it. */
 export const pauseSays = (p: AwayRow, now: number) => (p.state === "failed" ? m.board_park_failed({ error: pauseLine(p, now)!, command: p.command ?? "" }) : p.state === "long" ? longWords(p, now) : (pauseLine(p, now) ?? m.pu_wait()));
+/** The same for the header of its conversation, which has room for a word or a time. */
+export const pauseWord = (p: AwayRow, now: number) => (p.hold?.stopping || p.status === "wake" || (p.condition?.by === "time" && p.condition.until > now && p.status !== "red" && !p.need) ? pauseLine(p, now)! : p.condition || p.status === "red" ? m.pu_door() : m.pu_wait());
 /** Its mark: the seal for what waits for him, the clock for a time, the hourglass for the rest. */
 export const markOf = (p: Pick<ParkLine, "condition">) => (p.condition ? (p.condition.by === "time" ? "wake" : "wait") : "held");

@@ -711,7 +711,7 @@ test("one that should have been opened again says that it is late, and with no m
 	assert.deepEqual(got.top.map((l) => [l.name, l.state, l.say, l.told]), [["d", "need", m.ade_word_need(), "Which date?"], ["b", "stopped", m.ade_put_late(), late], ["c", "stopped", m.ade_put_late(), `${late} ${m.board_park_critical()}`]]);
 	// One that is just past its time waits for room: it says so, and never a time that has passed as one to come.
 	const soon = row("a", { status: "red", condition: { by: "time", until: NOW - MIN } }), said = stateOf(putFacts(soon), new Map(), NOW);
-	assert.deepEqual([said.state, said.say], ["wake", m.pu_due({ time: whenOf(NOW - MIN, NOW) })]);
+	assert.deepEqual([said.state, said.say, said.full], ["wake", m.pu_door(), m.pu_due({ time: whenOf(NOW - MIN, NOW) })]);
 });
 
 test("a tower's card that one put away raised is its row, once, with the question", () => {
@@ -738,7 +738,7 @@ test("the foot of one put away says what it waits for and wakes it once, with th
 	assert.deepEqual([sent, go.disabled, go.textContent], [[["board/wake", { session: "report", text: "go on" }], ["board/wake", { session: "report", text: "go on" }]], true, m.board_waking()]);
 	const other = wakeFoot(putAway(net, "copy")!, { live: false, at: NOW, post }) as unknown as typeof page.body;
 	assert.deepEqual([true, false].map((live) => barOf({ name: "copy", live, online: live, control: false, mark: "idle", foot: other as never })), ["", ""], "it stands where the box did, also while the stream still says live");
-	assert.deepEqual([other.children.at(-1)!.textContent, (other.children.at(-1) as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
+	assert.deepEqual([other.children[2]!.textContent, (other.children[2] as unknown as HTMLButtonElement).disabled], [m.board_away_again(), true], "with no connection nothing goes");
 });
 
 // A project's tower is one button in its heading row (the boss, 12/29: 「塔台按照你的建議處理」, card Q4069).
