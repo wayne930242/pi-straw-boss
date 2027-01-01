@@ -1592,7 +1592,7 @@ The Tab key does nothing while he types, but a tab in pasted text stays in it.
 On a need card's option it is a note for that option only. Enter or Esc closes the note without choosing the option.
 After writing his own answer, he can return to the card and press `n` to add a note to that answer.
 On any other row, and on every row of a wait card, `n` opens the card's own words.
-A decline sends no note. The review shows any unfinished draft separately and says it will not be sent.
+A decline sends no note: `n` on its row opens his own words, and once he confirms them they answer the card in place of the decline. The review shows any unfinished draft separately and says it will not be sent.
 If the explanation, risks or options have not all appeared yet, Enter scrolls to the first unseen line before marking anything.
 Choosing an answer marks the tab and moves to the next unanswered card, or to **Submit** when all are marked.
 To leave a marked card open, return to its tab and choose **Clear answer and leave open**.

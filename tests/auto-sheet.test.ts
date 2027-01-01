@@ -737,11 +737,11 @@ test("a note added after custom text is reviewed and sent with the text", async 
 	assert.deepEqual(t.answers()[0].replies, [{ text: "自己寫", note: "只在週五" }]);
 });
 
-test("notes on custom answers appear in review and travel with the text; decline notes remain unsent drafts", async () => {
+test("notes on custom answers appear in review and travel with the text; a note written before a decline remains an unsent draft", async () => {
 	const t = await terminal(2), { done } = await t.open();
-	t.key("3", "另印一份", enter, "4", prev, "n", "下週再問", enter);
-	assert.doesNotMatch(t.draw(), /此回答的備註： 下週再問/);
-	t.key(prev, "n", "只在週五", enter, prev); const frame = t.draw();
+	t.key("3", "另印一份", enter, "n", "下週再問", enter, "4");
+	assert.match(t.draw(), /檢查你的答案/); assert.doesNotMatch(t.draw(), /此回答的備註： 下週再問/);
+	t.key(prev, prev, "n", "只在週五", enter, prev); const frame = t.draw();
 	assert.match(frame, /另印一份[\s\S]*此回答的備註： 只在週五/); assert.match(frame, /Q2.*草稿.*不會送出.*下週再問/);
 	t.key(send); await done; assert.deepEqual(t.answers()[0].replies, [{ text: "另印一份", note: "只在週五" }]);
 	assert.equal(t.answers()[1].cancel, true); assert.doesNotMatch(JSON.stringify(t.answers()), /下週再問/);
@@ -1086,6 +1086,13 @@ test("n on every kind of row opens a text field, and the footer says which", asy
 		for (const row of [1, 2]) {
 			const t = await terminal(1, lang), { done } = await t.open(); t.key("1", tab, ...Array(row === 1 ? 3 : 4).fill(down));
 			assert.match(t.draw(), /❯ (4|5)\. /); assert.match(t.draw(), type); t.key("n", "乙"); assert.match(t.draw(), /❯ 3\. 乙/); t.key(esc); await done;
+		}
+		// A card already declined: the decline takes no note, so his words answer in its place and reach the asker.
+		{
+			const t = await terminal(1, lang), { done } = await t.open(); t.key("4", prev);
+			assert.match(t.draw(), /❯ 4\. /); assert.match(t.draw(), type); assert.doesNotMatch(t.draw(), note);
+			t.key("n", "己"); assert.match(t.draw(), /❯ 3\. 己/); t.key(enter); assert.match(t.draw(), /→ 己/); t.key(send); await done;
+			assert.match(JSON.stringify(t.sends()), /"text":"己"/); assert.doesNotMatch(JSON.stringify(t.sends()), /"cancel":true/);
 		}
 		// A wait card: a press, its skip (the decline), and the empty own-words row's neighbour.
 		for (const keys of [[], [down], [down, down, down]]) {

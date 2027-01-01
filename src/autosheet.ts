@@ -167,6 +167,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 		const draft = drafts.get(id); if (draft && keepWords) d.showDraft(draft.name, draft.text);
 		drafts.delete(id);
 	};
+	/** Whether `n` on this row writes a note: a decline carries none, so there it opens his own words, which answer the card instead. */
+	const takesNote = (r: Row, o: Option | undefined) => !!r.card && !!o && !(o.answer && "cancel" in o.answer) && (o.index !== undefined || selected(r, o));
 	// A note belongs to a displayed option of one digest, never to whichever row is chosen next.
 	const draftId = (r: Row, field: Draft["field"], i = index) => field === "text" ? `text:${r.key}` : `note:${i}:${r.key}`;
 	const unfinished = () => [...drafts.values()].filter(d => mine(d.key) && d.text.trim());
@@ -397,7 +399,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					// Always a field, on the first press: the row's note where it takes one, else the card's own words. Only the answer's Enter asks for the card's text to have been read.
 					if (!page.fits) return;
 					const o = options[index];
-					if (r.card && o && (o.index !== undefined || selected(r, o))) return begin("note");
+					if (takesNote(r, o)) return begin("note");
 					index = options.findIndex(o => !o.answer && !o.clear); return begin("text");
 				}
 				if (!enter && !options[digit] || (digit < 0 && index < 0)) return;
@@ -486,7 +488,7 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const options = optionsOf(r).map(o => ({ label: plain(!o.answer && !o.clear ? draft ?? prior?.text ?? o.label : o.label),
 						description: o.description && plain(o.description), confirmed: selected(r, o) && !(!o.answer && draft && draft !== prior?.text) }));
 					const noteDraft = drafts.get(draftId(r, "note")), row = optionsOf(r)[index], secret = secretNote(r, zh);
-					const noted = !!r.card && !!row && (row.index !== undefined || selected(r, row));
+					const noted = takesNote(r, row);
 					if (edit) warnings.push(edit.editor.status());
 					if (edit?.field === "text" && secret) warnings.push(secret);
 					if (edit?.closed) warnings.push(zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back");
