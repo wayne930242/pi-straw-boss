@@ -29,8 +29,8 @@ Object.assign(page, { documentElement: root, createComment: () => new El("#comme
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r)); };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-type Width = "wide" | "middle" | "phone";
-const WIDE = { wide: 1440, middle: 900, phone: 390 };
+type Width = "full" | "wide" | "middle" | "phone";
+const WIDE = { full: 1600, wide: 1440, middle: 900, phone: 390 };
 type Call = { path: string; body?: Record<string, unknown> };
 type Reply = { status: number; body: Record<string, unknown> };
 
@@ -75,6 +75,11 @@ async function world(t: TestContext, { away = pauseAway(at.now), width = "wide",
 	const ade = mountAde({
 		...NO_PAGES, shell: shell as never, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) }, go: (r) => ((it.route = r), draw()),
 		embed: async () => () => {}, info: { open: () => false, close() {} }, now: () => at.now,
+		loadRules: async () => ({ stand, gone }) => {
+			const el = Object.assign(new El("section"), { className: "ru-page ade-sheet" }), leave = (): undefined => { el.remove(); gone(); };
+			stand(el as never);
+			return { el: el as never, leave, away: leave, unfold: () => undefined, escape: () => false };
+		},
 		loadPaused: async () => { loads++; const { mountPaused } = await import("../gui/paused.ts"); return (deps) => mountPaused({ ...deps, post: ask, now: () => at.now }); },
 	});
 	const draw = (on = true) => ade.draw(on, net, it.route, it.route.view === "session" ? it.route : { view: "session", ws: "wA", key: "home" });
@@ -672,6 +677,25 @@ test("where the pane covers the conversation, 看對話 and a press in the list 
 	assert.equal(wide.shown(), true);
 });
 
+test("a page of two columns has no room beside the pane under 1500 px: the one he opens last is on top, and the page comes back with the pane shut", async (t) => {
+	for (const width of ["wide", "full"] as const) {
+		const w = await world(t, { width }), beside = width === "full", rules = async () => { w.part(".ade-rule").click(); await tick(); };
+		Object.assign(w.net, { rules: { rev: 1, inForce: 1, unseen: 0 } });
+		await w.snap();
+		await w.open();
+		await rules();
+		assert.equal(w.all(".ru-page").length, 1);
+		assert.equal(w.shown(), beside, `${width}: the page over the pane`);
+		if (!w.shown()) await w.open();
+		assert.equal(w.shown(), true, "the door opens it over the page");
+		w.part(".ru-page").bubble("click");
+		assert.equal(w.shown(), beside, `${width}: a press on what is seen of the page`);
+		if (!w.shown()) await w.open();
+		await w.ade.openTools();
+		assert.equal(w.shown(), beside, `${width}: the toolbox`);
+	}
+});
+
 test("the foot of one that waited 7 days has 先放著 beside 繼續, and says why it did not go", async () => {
 	const s = pauseSamples(at.now), posted: unknown[] = [];
 	let ok = false;
@@ -773,4 +797,7 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	of("ade.css")(/\.ade-wake:has\(> \.ade-act:not\(\[hidden\]\)\) > textarea/, /flex-basis: 100% !important/, /max-width/); // with two buttons a phone's box has its own line
 	of("paused.css")(/\.pz-talk ~ h4/, /margin-top: 18px/);
 	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
+	of("paused.css")(/data-pane.*\.ru-page/, /padding-right: 400px/, /min-width: 1500px/); // two columns beside it
+	of("paused.css")(/\.ru-page.* > \.pz/, /left: var\(--ade-w\)/, /max-width: 1499px/);
+	of("paused.css")(/data-tools\] > \.pz/, /top: 84px; left: 240px/, /max-width: 1499px/); // under the toolbox's head, beside its list of groups
 });
