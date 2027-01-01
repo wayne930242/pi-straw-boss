@@ -9,7 +9,7 @@ import { commit, git, ShipWorld } from "./ship-world.ts";
 
 // The ship registries in a server (docs/specs/2027-01-01-ship-registry.md, "The record"): one server of a home keeps them, whatever Herdr a session is in.
 
-const host = (stateDir: string, env: NodeJS.ProcessEnv, over: Partial<Parameters<typeof startShip>[0]> = {}) => startShip({ slot: slotOf(stateDir, env), env: { HOME: stateDir, ...env }, now: () => 1_800_000_000_000, run: (async () => { throw new Error("no herdr"); }) as never, log: () => {}, client: () => undefined, towers: () => undefined, ...over });
+const host = (stateDir: string, env: NodeJS.ProcessEnv, over: Partial<Parameters<typeof startShip>[0]> = {}) => startShip({ slot: slotOf(stateDir, env), env: { HOME: stateDir, ...env }, now: () => 1_800_000_000_000, run: (async () => { throw new Error("no herdr"); }) as never, log: () => {}, client: () => undefined, towers: () => undefined, unattended: () => false, ...over });
 
 test("a second Herdr's server keeps no registry and runs nothing", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "ship-host-"));
