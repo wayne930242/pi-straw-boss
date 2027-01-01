@@ -118,7 +118,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 
 | `ev` | Fields | Written when |
 |---|---|---|
-| `ready` | `entry, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
+| `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
@@ -271,7 +271,7 @@ Not committed, so not in it: notes.txt
 
 The same head again gives the same entry and the present state. If that entry came back, was withdrawn or was sent home by `off`, it makes a new one. A field alone corrects that field. `alone`, `needs` and `urgent` can change while the entry waits; `undo` and `note` until it ends.
 
-A **newer head** of a branch replaces the waiting entry in its place. If the old one is being joined, it stays on that join and the new one waits; if the old one gets off, the new one takes its place. The new entry inherits the todo and every need that named the old one; sb hands the todo over again to `car:<new>`, and `car:<old>` resolves to it.
+A **newer head** of a branch replaces the waiting entry in its place. It is a newer head only when it goes on with the same work: shipped by the same owner or its predecessor, for the same todo or ticket, or with the old head in its commits. `ready` names those entries in `after`, and nothing later guesses from the branch name: other work on a branch of the same name waits beside the first. If the old one is being joined, it stays on that join and the new one waits; if the old one gets off, the new one takes its place. The new entry inherits the todo and every need that named the old one; sb hands the todo over again to `car:<new>`, and `car:<old>` resolves to it.
 
 Refusals. Each names one thing to do:
 

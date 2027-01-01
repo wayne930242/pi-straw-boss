@@ -53,9 +53,8 @@ export const pressedOn = (act: "hold" | "go", on: string, named: number | undefi
 /** How many verdicts are kept: one counts for its own head only. */
 const VERDICTS = 200;
 
-/** The same work shipped again: a branch name alone can be somebody else's later work, as with cars (ofOne in server/carplace.ts). */
-export const again = (a: Pick<Entry, "branch" | "owner" | "tickets">, b: Pick<Entry, "branch" | "owner" | "tickets">): boolean =>
-	a.branch === b.branch && (a.owner.session === b.owner.session || (a.owner.todo?.uid !== undefined && a.owner.todo.uid === b.owner.todo?.uid) || a.tickets.some((t) => b.tickets.includes(t)));
+/** The entry that waits and goes on with the work of this one. */
+const nextOf = (s: State, id: string): Entry | undefined => waiting(s).find((x) => x.after?.includes(id));
 export const waiting = (s: State): Entry[] => Object.values(s.entries).filter((e) => e.state === "ready" && !joining(s, e.id)).sort((a, b) => a.place - b.place);
 export const joining = (s: State, id: string): boolean => Boolean(s.join?.entries.includes(id)) && s.entries[id]?.state === "ready";
 /** The entries of the open join that are still on it. */
@@ -86,11 +85,11 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 	if ((e.ev === "hold" || e.ev === "go") && e.press) s.pressed = { ...s.pressed, [e.press]: { at: e.at, on: pressedOn(e.ev, e.on, e.ev === "go" ? s.holds[e.on]?.since : e.until) } };
 	const put = (id: string, over: Partial<Entry>) => { const was = s.entries[id]; if (was) s.entries = { ...s.entries, [id]: { ...was, ...over } }; };
 	const owe = (o: Omit<Owed, "n" | "at">) => { s.owed = [...s.owed, { n: e.n, at: e.at, ...o }]; };
-	/** An entry gets off and waits again, unless a newer head of its branch waits already: that one takes its place. */
+	/** An entry gets off and waits again, unless one that goes on with its work waits already: that one takes its place. */
 	const wait = (id: string, over: Partial<Entry> = {}) => {
 		const mine = s.entries[id];
 		if (!mine || mine.state !== "ready") return;
-		const newer = waiting(s).find((x) => x.branch === mine.branch && x.id !== id);
+		const newer = nextOf(s, id);
 		if (newer) (put(newer.id, { place: mine.place }), put(id, { state: "gone", since: e.at, replaced: newer.id, ...over }));
 		else if (s.on === "off") (put(id, { state: "gone", since: e.at, ...over }), owe({ is: "off", entry: id }));
 		else put(id, over);
@@ -104,11 +103,11 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			for (const w of waiting(s)) wait(w.id);
 			return s;
 		case "ready": {
-			const { v: _v, n: _n, ev: _ev, by: _by, entry: id, ...facts } = e, old = waiting(s).find((x) => x.branch === e.branch), place = old?.place ?? s.places + 1;
-			if (old) put(old.id, { state: "gone", since: e.at, replaced: id });
+			const { v: _v, n: _n, ev: _ev, by: _by, entry: id, ...facts } = e, was = new Set(e.after), olds = waiting(s).filter((x) => was.has(x.id)), place = olds[0]?.place ?? s.places + 1;
+			for (const old of olds) put(old.id, { state: "gone", since: e.at, replaced: id });
 			s.entries = { ...s.entries, [id]: { ...facts, id, place, first: place, state: "ready", since: e.at } };
 			s.places = Math.max(s.places, place);
-			s.owed = s.owed.filter((o) => o.is === "merged" || o.entry === undefined || !again(s.entries[o.entry]!, e)); // who ships it again need not hear why it got off before
+			s.owed = s.owed.filter((o) => o.is === "merged" || o.entry === undefined || !was.has(o.entry)); // who ships it again need not hear why it got off before
 			return s;
 		}
 		case "set": { const { v: _v, n: _n, at: _at, ev: _ev, by: _by, entry, ...said } = e; put(entry, said); return s; }
@@ -143,7 +142,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 		case "back": {
 			const mine = s.entries[e.entry], j = s.join?.entries.includes(e.entry) ? s.join : undefined;
 			if (mine?.state !== "ready") return s;
-			const newer = waiting(s).find((x) => x.branch === mine.branch && x.id !== mine.id);
+			const newer = nextOf(s, mine.id);
 			if (newer) put(newer.id, { place: mine.place });
 			put(e.entry, { state: "back", since: e.at, why: e.why, ...(e.run ? { run: e.run } : {}), ...(newer ? { replaced: newer.id } : {}), ...(j ? { left: { join: j.id, others: j.entries.length - 1 } } : {}) });
 			if (!newer) owe({ is: "back", entry: e.entry }); // else its work goes on in the newer one
@@ -190,5 +189,5 @@ export function trim(s: State, now: number): State {
 	const runs = Object.fromEntries(Object.entries(s.runs).filter(([, r]) => !r.end || r.of === s.join?.id || (r.kind === "guard" && entries[r.of]?.state === "ready") || now - r.at < RUN_DAYS * DAY));
 	const told = Object.fromEntries(Object.entries(s.told).filter(([, t]) => now - t.at < ENDED_DAYS * DAY));
 	const pressed = s.pressed && { pressed: Object.fromEntries(Object.entries(s.pressed).filter(([, p]) => now - p.at < PRESS_DAYS * DAY)) };
-	return { ...s, ...pressed, entries, runs, told, versions: s.versions.slice(-VERSIONS) };
+	return { ...s, ...pressed, entries, runs, told, owed: s.owed.filter((o) => o.entry === undefined || entries[o.entry]), versions: s.versions.slice(-VERSIONS) };
 }

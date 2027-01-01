@@ -46,19 +46,21 @@ test("who has to hear is owed for each entry: one merged with tickets, and nobod
 	assert.deepEqual(owed(both), [["merged", "ea"], ["merged", "eb"]]);
 	assert.deepEqual(owed(told(both, "ea")), [["merged", "eb"]], "one of two that the same event ended");
 	const joined = [on, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"])] as const, back: Body = { ev: "back", entry: "ea", why: { is: "red" } };
-	assert.deepEqual(owed(state(...joined, ready("eb", "fix/a", HEAD("c")), back)), []);
-	assert.deepEqual([owed(state(...joined, back)), owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"))))], [[["back", "ea"]], []], "who ships it again need not hear of it");
-	assert.deepEqual(owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"), { owner: { session: "main-2" } }))), [["back", "ea"]], "another main's later work on a branch of that name is not it");
+	assert.deepEqual(owed(state(...joined, ready("eb", "fix/a", HEAD("c"), { after: ["ea"] }), back)), []);
+	assert.deepEqual([owed(state(...joined, back)), owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"), { after: ["ea"] })))], [[["back", "ea"]], []], "who ships it again need not hear of it");
+	assert.deepEqual(owed(state(...joined, back, ready("eb", "fix/a", HEAD("c")))), [["back", "ea"]], "other work on a branch of that name is not it");
 });
 
 test("a newer head of a branch takes the place of the one that waits, in one event", () => {
-	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), ready("ec", "fix/a", HEAD("d")));
+	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), ready("ec", "fix/a", HEAD("d"), { after: ["ea"] }));
 	assert.deepEqual(waiting(s).map((e) => [e.id, e.place]), [["ec", 1], ["eb", 2]]);
 	assert.equal(s.entries.ea!.replaced, "ec");
+	const other = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/a", HEAD("c")));
+	assert.deepEqual(waiting(other).map((e) => [e.id, e.place]), [["ea", 1], ["eb", 2]], "other work on a branch of the same name waits beside it");
 });
 
 test("a newer head waits beside the one being joined, and takes its place when that one gets off", () => {
-	const all = [on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), ready("ec", "fix/a", HEAD("d"))] as const;
+	const all = [on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), ready("ec", "fix/a", HEAD("d"), { after: ["ea"] })] as const;
 	const s = state(...all);
 	assert.deepEqual(aboard(s).map((e) => e.id), ["ea"]);
 	assert.deepEqual(waiting(s).map((e) => [e.id, e.place]), [["eb", 2], ["ec", 3]]);

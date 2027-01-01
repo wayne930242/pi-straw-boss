@@ -12,7 +12,7 @@ import { slotOf } from "../src/server/record.ts";
 import { startShip } from "../src/server/shiphost.ts";
 import { parkResolver } from "../src/server/waitresolve.ts";
 import { shipFate } from "../src/ship/fate.ts";
-import { registries, shipDir } from "../src/ship/store.ts";
+import { openStore, registries, shipDir } from "../src/ship/store.ts";
 import { registerShipRows } from "../src/shiprows.ts";
 import { emptyCar } from "../src/train/cars.ts";
 import { attachLedger, type Task } from "./ledger-fake.ts";
@@ -146,6 +146,49 @@ test("another main's later work on a branch of the same name does not count as t
 	await pass();
 	await m.look();
 	assert.deepEqual([state(), m.status(), shipFate(w.stateDir, `car:${a.head}`)?.is], [["gone", "merged"], "in_progress", "back"]);
+});
+
+test("another main's work on a branch of the same name waits beside the one that waits; what is the same work takes its place", async () => {
+	await open({ play: () => "held" });
+	const m = main(), a = await ship("fix/a");
+	await m.look();
+	await w.call({ do: "hold", role: "lead", session: "lead-1" });
+	git(a.dir, "checkout", "-q", "--detach"); git(w.root, "branch", "-D", "fix/a"); git(a.dir, "checkout", "-q", "-b", "fix/a", "origin/main");
+	const other = commit(a.dir, { "other.txt": "x\n" }), by2 = (over = {}) => w.call({ session: "main-2", cwd: a.dir, ...over });
+	await w.review(a.dir);
+	assert.ok((await by2()).ok);
+	assert.deepEqual(state(), ["ready", "ready"]);
+	git(a.dir, "checkout", "-q", "-B", "fix/a", a.head);
+	commit(a.dir, { "b.txt": "y\n" });
+	await w.review(a.dir);
+	assert.ok((await by2()).ok, "another main goes on with the first one's commits");
+	const [first, second, third] = Object.values(w.state.entries);
+	assert.deepEqual([first!.replaced, second!.replaced, second!.head, third!.place], [third!.id, third!.id, other, 1]);
+});
+
+test("the repair a successor ships without the todo ends the waits on the first head", async () => {
+	await lost();
+	const [first] = Object.values(w.state.entries), fate = () => shipFate(w.stateDir, `car:${first!.head}`)?.is;
+	assert.equal(fate(), "back");
+	record("main-1", { handedOver: { at: 2, to: "main-2" } });
+	await newer(join(w.dir, "work", "fix-a"), "three\n", { session: "main-2" });
+	await w.settle();
+	assert.deepEqual([state(), fate()], [["back", "merged"], "landed"]);
+});
+
+test("a return nobody took for a month goes with its entry, and the registry takes the next one", async () => {
+	await lost();
+	w.ship.close();
+	w.now += 31 * 24 * HOUR;
+	const store = openStore(w.home, { now: () => w.now, rotateBytes: 1 });
+	store.append("sb", { ev: "verdict", head: "0".repeat(40), ok: true, findings: [] });
+	assert.deepEqual([Object.keys(store.state.entries), store.state.owed], [[], []]);
+	store.close();
+	w.restart();
+	await ship("fix/b", "b.txt");
+	w.restart();
+	await w.settle();
+	assert.deepEqual(state(), ["merged"]);
 });
 
 test("an entry that the lead withdraws is told to its owner", async () => {

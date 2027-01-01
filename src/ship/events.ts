@@ -36,8 +36,8 @@ export interface Bodies {
 	asked: { root: string; name: string; base: string; gate: string[]; targets: string[] };
 	on: { why: string; root: string; name: string; base: string; gate: string[]; targets: string[] };
 	off: { why: string };
-	/** A newer head of a branch whose entry waits takes its place: the fold does that, so no crash leaves two. */
-	ready: { entry: string; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string } } & Said;
+	/** `after`: the entries of its branch whose work this one goes on with (ops.ts). One of them that waits gives it its place: the fold does that, so no crash leaves two. */
+	ready: { entry: string; after?: string[]; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string } } & Said;
 	set: { entry: string } & Said;
 	/** `other`: not its owner took it off, so he has to hear. */
 	gone: { entry: string; other?: true };

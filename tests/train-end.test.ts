@@ -223,7 +223,7 @@ test("A3: a restart is refused while a train runs (its board live and its writer
 	const stateDir = join(base(), "state"), me = { session: "sess-live", pid: process.pid, started: new Date(startMs(startOf(process.pid)!)).toISOString() };
 	writeBoard(stateDir, board("2026-11-05-a", { writer: me }));
 	writeEnd(stateDir, PROJECT, "2026-11-05-a", end());
-	writeBoard(stateDir, board("2026-11-05-b"));
+	writeBoard(stateDir, board("2026-11-05-b", { writer: { session: "sess-gone", pid: 2 ** 22 + 1, started: me.started } })); // above every pid there is
 	assert.deepEqual(runningTrains(stateDir), [], "an ended train and a stale one do not run");
 	assert.equal(trainsRefusal([], "x"), undefined);
 	writeBoard(stateDir, board("2026-11-05-c", { writer: me, updated: new Date().toISOString() }));

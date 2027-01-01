@@ -150,7 +150,7 @@ export function createShip(d: ShipDeps) {
 		const said = saidIn(a), same = Object.values(s.entries).find((e) => e.branch === at.branch && e.head === head && e.state === "ready");
 		if (same) return again(a, h, same, said);
 
-		const diff = await derive(root, tip, head), todo = at.todo, old = waiting(s).find((e) => e.branch === at.branch), check = todo?.check, notes: string[] = [];
+		const diff = await derive(root, tip, head), todo = at.todo, check = todo?.check, notes: string[] = [];
 		/** A todo bound to no branch can show no check (its ledger looks for runs on the bound head), so it does not follow the entry. */
 		const follows = todo && (!check || check.shown || check.bound) ? todo : undefined;
 		if (follows && check && !(check.shown && check.head === head)) {
@@ -162,7 +162,7 @@ export function createShip(d: ShipDeps) {
 		if (said.alone === false && diff.drops && !said.undo) no(say(`這個改動會執行「${diff.drops}」。用 undo 說明怎麼還原，或不要給 alone。`, `The diff holds "${diff.drops}". Say in undo how that comes back, or leave alone as it is.`));
 		const review = goodVerdict(s, head) ?? no(say(`第一版只合併審過的版本。${short(head)} 需要另一個 session 的審查：請一個 reviewer 看過並用 ship verdict 回報，再呼叫 ship。`, `The first version joins reviewed heads only. It needs a review of ${short(head)} by another session: start a reviewer on it, have it report with ship verdict, then call ship again.`));
 
-		const own = await subjects(root, tip, head), title = line(follows?.subject ?? own[0] ?? at.branch, FIELD), carried = follows ? { id: follows.id, ...(follows.uid ? { uid: follows.uid } : {}) } : old?.owner.todo;
+		const own = await subjects(root, tip, head), title = line(follows?.subject ?? own[0] ?? at.branch, FIELD), tickets = ticketsIn(title, at.branch, ...own), after = await workBefore(a, root, s, { branch: at.branch, head, todo: follows?.uid, tickets }), old = waiting(s).find((e) => after.includes(e.id)), carried = follows ? { id: follows.id, ...(follows.uid ? { uid: follows.uid } : {}) } : old?.owner.todo;
 		// What may fail comes before the entry is written: an error says that nothing was registered.
 		if (loose.length) notes.push(say(`沒有提交，所以不在裡面：${some(loose)}`, `Not committed, so not in it: ${some(loose)}`));
 		if (!(await contains(root, head, tip)) && !(await onlyRelease(root, await git(root, ["merge-base", head, tip]), tip))) notes.push(say(`${base} 有它還沒有的改動：輪到時會退回，先合進來並請人審過比較快。`, `${base} holds changes it lacks, so it will come back: merge ${base} into it and have that reviewed.`));
@@ -171,7 +171,7 @@ export function createShip(d: ShipDeps) {
 		for (let n = 2; s.entries[id]; n++) id = `e${head.slice(0, 12)}-${n}`;
 		await pin(root, id, head);
 		store.append(a.by, {
-			ev: "ready", entry: id, branch: at.branch, head, base: tip, title, tickets: ticketsIn(title, at.branch, ...own), owner: { session: a.session, ...(text(a.r.workspace) ? { workspace: text(a.r.workspace)! } : {}), ...(carried ? { todo: carried } : {}) },
+			ev: "ready", entry: id, ...(after.length ? { after } : {}), branch: at.branch, head, base: tip, title, tickets, owner: { session: a.session, ...(text(a.r.workspace) ? { workspace: text(a.r.workspace)! } : {}), ...(carried ? { todo: carried } : {}) },
 			files: diff.files, lines: diff.lines, tier: diff.tier, tierWhy: diff.tierWhy, seen: { ...(follows && check ? { todo: "check" } : {}), review: review.by }, ...(diff.drops && said.alone === undefined ? { alone: true } : {}), ...said,
 		});
 		return answer(a, h, id, notes);
@@ -182,6 +182,13 @@ export function createShip(d: ShipDeps) {
 		if (needs.length) no(say("needs 要等下一版的 sb。先等它需要的那一件合併，再呼叫 ship。", "needs comes with a later version of sb. Wait until what it needs is merged, then call ship."));
 		if (r.alone !== undefined && typeof r.alone !== "boolean") no("ship: alone is true or false");
 		return { ...(text(r.undo) ? { undo: text(r.undo)! } : {}), ...(r.alone === undefined ? {} : { alone: r.alone as boolean }), ...(text(r.note) ? { note: text(r.note)! } : {}), ...(text(r.urgent) ? { urgent: text(r.urgent)! } : {}) };
+	}
+	/** The entries of this branch whose work the new one goes on with: shipped by the same owner or its predecessor, for the same todo or ticket, or held in its commits. The name alone can be somebody else's later work. */
+	async function workBefore(a: Asked, root: string, s: State, now: { branch: string; head: string; todo?: string; tickets: string[] }): Promise<string[]> {
+		const after: string[] = [];
+		for (const e of Object.values(s.entries).reverse()) if (e.branch === now.branch && e.state !== "merged"
+			&& (after.some((id) => s.entries[id]!.after?.includes(e.id)) || mine(a.session, e) || (now.todo !== undefined && e.owner.todo?.uid === now.todo) || e.tickets.some((t) => now.tickets.includes(t)) || await contains(root, now.head, e.head).catch(() => false))) after.push(e.id);
+		return after;
 	}
 	/** The same head again: a field alone corrects that field. */
 	async function again(a: Asked, h: Home, e: Entry, said: Said): Promise<ShipReply> {

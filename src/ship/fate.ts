@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Slip, slipsOfFiles, type Where, whereIs } from "../server/carplace.ts";
 import { iso } from "../server/phrase.ts";
 import { type CarFile, emptyCar, type StateEntry } from "../train/cars.ts";
-import { again, type Entry, type State } from "./fold.ts";
+import type { Entry, State } from "./fold.ts";
 import { readState, registries, shipDir } from "./store.ts";
 import { whyLine } from "./words.ts";
 
@@ -12,7 +12,7 @@ import { whyLine } from "./words.ts";
 
 /** The entry that has this one's work now: the newer head that took its place, or that was shipped after it got off. */
 export function current(s: State, e: Entry): Entry {
-	const all = Object.values(s.entries), next = e.replaced ? s.entries[e.replaced] : off(e) ? all.slice(all.indexOf(e) + 1).find((x) => again(x, e)) : undefined;
+	const next = e.replaced ? s.entries[e.replaced] : off(e) ? Object.values(s.entries).find((x) => x.after?.includes(e.id)) : undefined;
 	return next ? current(s, next) : e;
 }
 /** Off the list without a merge. */
