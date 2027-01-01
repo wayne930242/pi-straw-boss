@@ -21,6 +21,8 @@ import { m } from "./sentences.ts";
 export interface PausedDeps {
 	/** It shut by its own ×, Escape, Back or a swipe: ade.ts tells the door. */
 	shut(): void;
+	/** He goes to a conversation: what stands over it goes, since its address may be there already. */
+	talk?(): void;
 	post?(path: string, body: Record<string, unknown>): Promise<Answer>;
 	now?(): number;
 }
@@ -59,7 +61,7 @@ function times(at: number): [number, string][] {
 }
 const mark = (state: State, ...kids: Kid[]) => ((ico, row) => (row.append(ico), row.append(...(kids.filter(Boolean) as Node[])), drawState(row, ico, state), row))(iconSlot(), hc("p", "pz-mark"));
 
-export function mountPaused({ shut, post: send = post, now = Date.now }: PausedDeps) {
+export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.now }: PausedDeps) {
 	const up = tap("pz-up"), title = h("h2", { tabindex: "-1" }), x = tap("x", "×"), list = hc("div", "pz-list"), read = hc("div", "pz-read"), foot = hc("div", "pz-foot");
 	const el = h("aside", { class: "pz ade-sheet", "data-hush": "" }, h("header", null, up, title, x), list, read, foot);
 	el.hidden = true;
@@ -112,7 +114,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		if (!r.need) return [hc("span", "pz-line", words)];
 		const a = hc("a", "pz-line", words);
 		aim(a, sessionRoute(r));
-		a.onclick = () => void (covered() && close());
+		a.onclick = () => void (covered() && close(), toTalk?.());
 		return [a];
 	};
 	function fill(r: AwayRow) {
@@ -186,7 +188,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 			r.hold?.why ? fact(m.pu_reason(), cut(r.hold.why, 300)) : null, l?.mail ? fact(m.pu_mail(), l.mail === 1 ? m.pu_mail_one() : m.pu_mail_n({ n: l.mail })) : null, fact(m.pu_project(), cut(r.project, 60)));
 		const talk = hc("a", "pz-talk", m.pu_talk());
 		aim(talk, sessionRoute(r));
-		talk.onclick = () => void (covered() && close());
+		talk.onclick = () => void (covered() && close(), toTalk?.());
 		const words = l ? [h("h4", null, m.pu_last()), h("p", { class: "pz-answer" }, l.answer ? cut(l.answer, 2000) : m.board_away_silent()),
 			...(l.todos.length ? [h("h4", null, m.pu_todos()), h("ul", { class: "pz-todos" }, ...l.todos.map((t) => h("li", { "data-done": String(t.status === "completed") }, `#${t.id} ${cut(t.subject)}`)))] : [])] : [h("p", { class: "pz-answer", role: "status" }, got?.error ?? m.board_away_reading())];
 		swap(read, [h("h3", { class: "pz-title", tabindex: "-1" }, cut(r.name, 120)), state, ...command(r), card, facts, talk, ...words]);
