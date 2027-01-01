@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -8,7 +9,7 @@ import { birthOf } from "../src/procs/birth.ts";
 import { heavyOf } from "../src/heavy.ts";
 import { openTable, slotsInForce } from "../src/heavyslots.ts";
 import { type Line, lineOf } from "../src/lines.ts";
-import { stop as stopTurn } from "../src/lineops.ts";
+import { pause as pauseLine, stop as stopTurn } from "../src/lineops.ts";
 import { ownTodo, SESSION_PID, SESSION_PROJECT, TURN_BOSS, TURN_TODO, turnMark } from "../src/turnmark.ts";
 import { sendSignal } from "../src/procs/kill.ts";
 import { run } from "../src/server/cli.ts";
@@ -74,6 +75,41 @@ test("turn run exits with the program's code, 127 for a program that is not foun
 	for (const file of ["gate.sh", "bin/gate"]) (writeFileSync(join(w.base, file), "#!/bin/sh\nexit 5\n"), chmodSync(join(w.base, file), 0o755));
 	for (const path of ["./gate.sh", "bin/gate"]) assert.equal(await w.turn("relative", "", { program: [path] }).code, 5, `${path} is meant from the folder turn run is in (review F002)`);
 	assert.equal(await runTurn(["leap"], { stateDir: w.state, env: w.env, out: () => {}, err: () => {} }), 2);
+});
+
+test("a waiter on a paused line, or far back in one, reads the whole line every 15 s; near the front every 2 s", { skip: SKIP }, async (t) => {
+	const w = world(t);
+	/** The whole looks that `what` makes in a minute of its own sleeps, while everybody else in the line stands still. */
+	async function looks(what: string) {
+		let slept = 0, count = 0, over = false;
+		const real = fs.readdirSync, wait = join("lines", "box2", "wait");
+		const a = w.turn(what, "true", { io: { sleep: async (ms: number) => { if (slept < 60_000) slept += ms; else over = true; await sleep(over ? 20 : 1); } } });
+		w.ends.push(() => a.stop());
+		await until(() => a.progress().length > 0, `the place of ${what}`);
+		slept = 0;
+		fs.readdirSync = ((...args: Parameters<typeof real>) => { if (!over && String(args[0]).endsWith(wait)) count++; return real(...args); }) as typeof real;
+		syncBuiltinESMExports();
+		try { await until(() => over, `a minute of ${what}`); } finally { fs.readdirSync = real; syncBuiltinESMExports(); }
+		a.stop();
+		await a.code;
+		return count;
+	}
+	const still = { sleep: () => new Promise<void>(() => {}) }, others: ReturnType<typeof w.turn>[] = [];
+	const hold = w.turn("hold", "while [ ! -e go ]; do sleep 0.05; done");
+	w.ends.push(() => { for (const x of [hold, ...others]) x.stop(); }); // a failed count leaves nobody waiting
+	await until(() => hold.progress().some((m) => m.includes("runs")), "the turn of hold");
+	const near = await looks("near");
+	assert.ok(near >= 20 && near <= 32, `next in line: ${near} looks`);
+	for (let i = 0; i < 3; i++) { const o = w.turn(`other${i}`, "true", { io: still }); others.push(o); await until(() => o.progress().length > 0, `other${i}`); }
+	const far = await looks("far");
+	assert.ok(far >= 3 && far <= 6, `fourth in line: ${far} looks`);
+	for (const o of others) o.stop();
+	await Promise.all(others.map((o) => o.code));
+	assert.ok(w.line().change((l) => pauseLine(l, "box2", { why: "a repair", at: Date.now() })));
+	const paused = await looks("paused");
+	assert.ok(paused >= 3 && paused <= 6, `on a paused line: ${paused} looks`);
+	writeFileSync(join(w.base, "go"), "");
+	assert.equal(await hold.code, 0);
 });
 
 test("the next program starts within 5 s of the end of the one before, on the real 2 s looks, and says its place and forecast while it waits", { skip: SKIP }, async (t) => {
