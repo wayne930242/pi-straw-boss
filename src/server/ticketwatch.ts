@@ -14,6 +14,7 @@ import { landedLine } from "./linkends.ts";
 import { changeTicket, ticketClaims, type TicketClaim } from "../pool/tickets.ts";
 import { idOfFile } from "../stragglerscan.ts";
 import { readTickets } from "../ticketindex.ts";
+import { putAway } from "../waitparking.ts";
 import type { PoolWatchDeps } from "./poolwatch.ts";
 
 const START_MS = 10 * 60_000;
@@ -44,7 +45,7 @@ async function givenUp(d: PoolWatchDeps, c: TicketClaim, head: string, items: re
 	} catch { return false; }
 }
 
-/** `holds`: the lineage lives, or its work for the ticket rides in a car: a sender may go once its car is received (docs/specs/2026-12-23-car-settle.md). `back`: that car came home to a lineage that closed, which the tower was told with the rework. Only the claim file changes. A return or close can occur between two looks; an older end can also predate a fresh start on a reopened ticket. */
+/** `holds`: the lineage lives, sb put its head away until a wait ends, or its work for the ticket rides in a car: a sender may go once its car is received (docs/specs/2026-12-23-car-settle.md). `back`: that car came home to a lineage that closed, which the tower was told with the rework. Only the claim file changes. A return or close can occur between two looks; an older end can also predate a fresh start on a reopened ticket. */
 function reconcile(c: TicketClaim, r: WorkRecord, head: string, holds: boolean, back: boolean, now: number, change: (next?: TicketClaim) => boolean): Notice | undefined {
 	const l = r.local;
 	if (l.state !== "claimed") {
@@ -81,12 +82,13 @@ export async function ticketLook(d: PoolWatchDeps, key: string, project: string,
 		const change = (next?: TicketClaim) => changeTicket(d.stateDir, key, claim, next);
 		const uid = claim.uid ?? (snapshot ??= store.list()).records.find(r => inProject(r, claim))?.uid;
 		const closed = !memo.records.some(x => idOfFile(x.record.file) === head) && !memo.closeouts.some(x => x.record.main.session === head);
+		const away = putAway(memo.records.find(x => idOfFile(x.record.file) === head)?.record, now) !== undefined;
 		const holder = boxRecord(d.stateDir).owner(), orphan = claim.giveSeed && (!live || holder !== undefined && holder !== head);
 		let notice: Notice | undefined, found = false, ended = false;
 		if (uid) store.transact(uid, "pool", r => {
 			if (inProject(r, claim)) {
 				found = true;
-				if (!orphan || r.local.state !== 'claimed') notice = reconcile(claim, r, head, live || inFlight(where), closed && where?.is === "back", now, next => {
+				if (!orphan || r.local.state !== 'claimed') notice = reconcile(claim, r, head, live || away || inFlight(where), closed && where?.is === "back", now, next => {
 					if (!next) ended = true;
 					return change(next);
 				});
