@@ -6,7 +6,7 @@ import { draftOf, joinDraft, liftDraft } from "./composer.ts";
 import { h } from "./dom.ts";
 import type { Answer } from "./post.ts";
 import { m } from "./sentences.ts";
-import { refusalText } from "./termwords.ts";
+import { pauseSays } from "./pausewords.ts";
 
 // A main sb put away, or a tab that closed by itself (docs/specs/2026-12-26-wait-parking.md, "The list"), on ADE's page: its conversation is read as any that ended, and where the message box would stand its foot says what it waits for and wakes it.
 
@@ -27,12 +27,14 @@ const waking = (p: Put, told = asked.get(idOf(p))) => (told === "" ? !(p.kind ==
 export function wake(p: Put, text: string, send: (path: string, body: Record<string, unknown>) => Promise<Answer> = post): Promise<Answer> {
 	const id = idOf(p);
 	asked.set(id, "");
-	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then((r) => (r.ok || asked.set(id, refusalText(r)), r));
+	return send("board/wake", { session: p.session, ...(text ? { text } : {}) }).catch((): Answer => ({ ok: false, status: 0, body: {} })).then(async (r) => (r.ok || asked.set(id, await refusal(r)), r));
 }
+/** Why a press did not go, in the pane's words, which load with the first refusal. */
+const refusal = async (r: Answer) => (await import("./pauserefusal.ts")).pauseRefusal(r);
 /** The foot's button as the list's menu offers it, with no words; nothing where the button is off. */
 export function wakeAct(net: Net | undefined, session: string, live: boolean): { say: string; press(): void } | undefined {
 	const p = putAway(net, session);
-	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => void (r.ok || choose(refusalText(r), []))) } : undefined;
+	return p && live && !waking(p) ? { say: p.kind === "closed" ? m.board_away_again() : m.board_wake(), press: () => void wake(p, "").then((r) => void (r.ok || refusal(r).then((words) => choose(words, [])))) } : undefined;
 }
 /** The same element for as long as he is on it, so a snapshot takes neither his words nor the focus. */
 export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: string, body: Record<string, unknown>): Promise<Answer> }): HTMLElement {
@@ -51,8 +53,9 @@ export function wakeFoot(p: Put, d: { live: boolean; at: number; post(path: stri
 	}
 	const { say, go, el } = shown!, told = asked.get(id), going = waking(p, told);
 	const put = (on: HTMLElement, text: string) => void (on.textContent !== text && (on.textContent = text));
-	put(say, told || (stateOf(putFacts(p), new Map(), d.at).full ?? ""));
+	put(say, told || (p.kind === "closed" ? (stateOf(putFacts(p), new Map(), d.at).full ?? "") : pauseSays(p, d.at)));
 	put(go, going ? m.board_waking() : p.kind === "closed" ? m.board_away_again() : m.board_wake());
 	go.disabled = going || !d.live;
+	go.hidden = p.kind === "parked" && Boolean(p.hold?.stopping); // it is on its way down: nothing to continue yet
 	return el;
 }
