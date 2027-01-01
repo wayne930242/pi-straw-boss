@@ -214,7 +214,7 @@ function target(c: Ctx, key: string): Piece | undefined {
 		title(name), hold ? pilled("stopped", word(SHIP_WORDS.held.words), span(c.now - hold.since)) : states(s.tone ?? (t.now ? "done" : "idle"), s.word ?? at, s.word ? at : s.why),
 		...paras(prose(hold && (hold.his ? m.sh_held_his() : m.sh_held_text({ why: word(WHY_WORDS[hold.why.is]) })), hold?.why.text && cut(hold.why.text, 400), hold && now && line(m.sh_held_now, { name, version: now }), !hold && s.word && !s.raw && s.why)), hold?.why.raw && !hold.run && raw(hold.why.raw), !hold && s.raw && raw(t.notNow?.line ?? s.why!),
 		facts([m.sh_new_versions(), (t.kind === "ask" ? m.sh_by_yes : m.sh_by_itself)()], [word(SHIP_WORDS.failed.words), bad.length > 0 && some(bad.map(({ x }) => x.name))], [m.sh_told(), hold?.told && cut(hold.told.name, 80)], [m.sh_next(), hold && nextOf(hold, c.now)]),
-		agent(hold?.told), c.note("piece"),
+		agent(t.agent), agent(hold?.told), c.note("piece"),
 		hc("div", "sh-acts", hold ? c.act(m.sh_go(), { do: "go", body: { on: key, since: hold.since } }, "sh-solid") : c.act(m.sh_hold(), { do: "hold", body: { on: key } }), h("small", null, hold ? m.sh_go_place() : m.sh_hold_place())),
 		log(c, hold?.run ?? bad[0]?.f.run, hold?.why.raw),
 	] };

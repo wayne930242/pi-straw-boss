@@ -37,8 +37,8 @@ export function todoOpens(lang: Lang, e: Entry, session: string): string {
 export function wayOnTarget(lang: Lang, why: Why, target: string, base: string, ci: boolean): string {
 	const say = sayIn(lang), go = `ship {"do":"go","on":"${target}"}`;
 	switch (why.is) {
-		case "not-now": return say("sb 每 15 分鐘會自己再試一次。", "sb tries again by itself every 15 minutes.");
-		case "by-hand": return say(`要換成最新的版本，用 ${go}。如果那裡正在跑的東西 ${base} 沒有，先把它合進 ${base} 並用 ship 交。`, `${go} puts the newest version there. If ${base} lacks what runs there now, merge that into ${base} and ship it first.`);
+		case "not-now": case "offline": return say("sb 每 15 分鐘會自己再試一次。", "sb tries again by itself every 15 minutes.");
+		case "by-hand": case "lacks": return say(`要換成最新的版本，用 ${go}。如果那裡正在跑的東西 ${base} 沒有，先把它合進 ${base} 並用 ship 交。`, `${go} puts the newest version there. If ${base} lacks what runs there now, merge that into ${base} and ship it first.`);
 		default: return ci ? say("新版本出現在那裡後，這裡會自己繼續。", "It goes on by itself once the new version is there.") : say(`看過那裡的狀況並修好後，用 ${go} 再試最新的版本。`, `See what state it is in and repair the fault, then ${go} tries the newest version again.`);
 	}
 }

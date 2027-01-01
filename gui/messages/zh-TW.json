@@ -2560,7 +2560,7 @@
 	"sh_is_owner": "負責這一件",
 	"sh_is_reader": "負責審查",
 	"sh_is_joiner": "負責合併",
-	"sh_is_deployer": "負責部署",
+	"sh_is_deployer": "找部署失敗的原因",
 	"sh_is_lead": "這個專案的負責人",
 	"sh_is_tower": "這個專案的塔台",
 	"sh_back_text": "{why}，所以沒有合併。",

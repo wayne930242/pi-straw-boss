@@ -58,7 +58,7 @@ const VERSION: Says<ShipVersionView> = {
 const TARGET: Says<ShipTargetView> = {
 	target: "its name stands for it", name: [{ name: "Harbor" }, "Harbor", "Harbor"], kind: "it shows by what it waits for", after: "said where it waits",
 	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
-	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"],
+	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"], agent: [{ agent: { session: "s", name: "deployer" } }, "agent 正在找失敗的原因", "an agent looks into the failure"],
 	yes: [{ yes: { id: "y", why: { is: "first" }, command: "x", since: AT } }, "等你", "Waits for you"], planAt: [{ planAt: AT + 3 * 60 * MIN }, "3 小時後問你", "asks you in 3 h"],
 };
 for (const [lang, n] of LANGS) for (const [name, says, row] of [
@@ -77,6 +77,7 @@ test("a version with a tag is known by its id: it deploys under its name, and ev
 test("each version says where it is, and each target what answers there", () => {
 	const lines = printShip(FULL, "en").split("\n");
 	assert.equal(lines.find((l) => l.startsWith("Latest")), "Latest v4 #4, Deploying, Being tested again · v3 #3, Live, No tests · v2 #2, Merged, Green on the second run, Deploy failed Harbor");
+	assert.match(printShip(view({ versions: [version(4)], targets: [target("test", { now: { failed: "v4", commit: "a", at: AT - MIN } })] }), "en"), /test · v4 Deploy failed 1 min$/);
 	assert.deepEqual(lines.slice(-4), ["  test · v3 Live 20 min · Deploying v4 1 min", "  Harbor · Not read back · Held Two versions in a row failed · next v4", "  shop · Waits for you First deploy", "  desk · Not now closed until 18:00"]);
 });
 

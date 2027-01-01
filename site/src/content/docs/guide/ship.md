@@ -15,7 +15,8 @@ A project that uses [merge trains](/pi-straw-boss/docs/guide/merge-train/) stays
 In any other repository the first `ship` only says what will happen: the base, the test command and where sb pushes.
 If sb cannot tell the test command, it asks for [`gate`](#settings) instead.
 The second one turns it on and registers the branch.
-You can also type `/boss ship on`, and `/boss ship off` to stop.
+You can also type `/boss ship on`, and `/boss ship off` to stop merging.
+What is merged by then still goes to its [targets](/pi-straw-boss/docs/guide/ship-deploy/); `/boss ship hold <target>` stops that.
 The computer that runs the sb server needs git 2.38 or newer.
 
 ## What the agent does

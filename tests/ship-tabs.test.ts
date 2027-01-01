@@ -245,6 +245,21 @@ test("one that calls tools lives on, however long, and a night asleep is no sile
 	assert.equal(x.started.length, 1);
 });
 
+test("a deployer that goes on and on ends after an hour in all, since its target waits for it", async () => {
+	x = new Tabs();
+	const { head } = await x.joined(), gate = Object.values(x.w.state.runs).find((r) => r.kind === "gate")!, ask: Ask = { kind: "deployer", of: gate.run, head, step: "a failed deploy" };
+	x.ask(ask);
+	for (const n of [1, 2]) {
+		await x.until(() => x.started.length === n);
+		await x.still();
+		for (let i = 0; i < 29; i++) { x.w.now += 2 * MIN; utimesSync(join(x.started[n - 1]!.run, HERE), i, i); await x.w.ship.look(); }
+		assert.equal(x.started.length, n);
+		for (let i = 0; i < 2; i++) { x.w.now += 2 * MIN; utimesSync(join(x.started[n - 1]!.run, HERE), 99 + i, 99 + i); await x.w.ship.look(); }
+	}
+	assert.equal(cameOf(x.w.state, ask), "nobody");
+	assert.match(x.w.state.runs[x.started.at(-1)!.run.split("/").at(-1)!]!.end!.line!, /no answer within 60 minutes/);
+});
+
 test("Herdr that does not answer ends nobody, and a tab that does not close is closed later", async () => {
 	x = new Tabs();
 	const ask = await x.joined(), [run] = x.ask(ask);

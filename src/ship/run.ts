@@ -17,7 +17,8 @@ import { TURNS } from "./words.ts";
 // The commands of a lane (docs/specs/2027-01-01-ship-registry.md, "How commands run", "Crash of the server"). Each runs detached under a wrapper of its own, `cli.mjs ship exec --id <registry>/<run>`, so a server that goes
 // does not take it along: the wrapper keeps the log and the time limit and writes `exit.json`, by which the next server knows how it ended. A guard or gate step runs inside `heavy run`; `merge` holds no slot.
 
-export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string }
+export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string;
+	/** It takes its turn on a resource line (deploy.ts), so what it was started on may be long past by then (seen.ts). `saw`: what was read there, missing for an undo. `read`, `version`: how it was read. */ turn?: { saw?: string; read?: string; version?: string } }
 export interface Exit { /** `null`: a signal ended it, so nobody knows how it would have ended. */ code: number | null; /** It was told to end. */ stopped?: true; /** It ran into its limit. */ late?: true; at: number }
 export interface Runner {
 	start(run: string, c: Command, env: NodeJS.ProcessEnv): void;
@@ -57,10 +58,14 @@ export function createRunner(o: { dir: string; id: string; cli: string; ended():
 
 const SH = "/bin/sh", LOOK_MS = 5000, GRACE_MS = 6000, /** How long what a command left behind may take to end, and its pipes to close. */ LEFT_MS = 2000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
 export interface ExecIo { stateDir: string; env: NodeJS.ProcessEnv; err(text: string): void; cli?: string; lookMs?: number; signals?(leave: () => void): void; /** Whether the command waits in a line of sb now (`inLine`). */ waits?(): Promise<boolean> }
+/** The registry's folder and the run that `ship <verb> --id <registry>/<run>` names. */
+export function runAt(argv: readonly string[], verb: string, stateDir: string): { dir: string; run: string } | undefined {
+	const [, id, run] = /^([\w.-]+-[0-9a-f]{8})\/(r[0-9a-f]{12})$/.exec(argv[0] === verb && argv[1] === "--id" ? argv[2] ?? "" : "") ?? [];
+	return id && run ? { dir: join(shipDir(stateDir), id), run } : undefined;
+}
 /** `cli.mjs ship exec --id <registry>/<run>`: runs the command the server wrote down, and says how it ended. */
 export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
-	const [, id, run] = /^([\w.-]+-[0-9a-f]{8})\/(r[0-9a-f]{12})$/.exec(argv[0] === "exec" && argv[1] === "--id" ? argv[2] ?? "" : "") ?? [];
-	const dir = id && run ? runDir(join(shipDir(io.stateDir), id), run) : "", c = dir ? json<Command>(join(dir, "command.json")) : undefined;
+	const named = runAt(argv, "exec", io.stateDir), run = named?.run, dir = named ? runDir(named.dir, named.run) : "", c = dir ? json<Command>(join(dir, "command.json")) : undefined;
 	if (!c) return (io.err("usage: cli.mjs ship exec --id REGISTRY/RUN   (the sb server starts it; nobody else does)\n"), 2);
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((s) => process.on(s, leave))))(() => stop({ stopped: true })); // heard before anything is started
 	const log = openSync(join(dir, "out.log"), "a", 0o600), slot = join(dir, "slot.json"), args = ["-c", c.command];

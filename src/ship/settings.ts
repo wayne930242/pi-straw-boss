@@ -30,7 +30,7 @@ function targetsOf(raw: unknown): Record<string, Target> | { wrong: string } {
 	if (!object(raw)) return { wrong: "targets has to be an object" };
 	const out: Record<string, Target> = {};
 	for (const [key, t] of Object.entries(raw)) for (const name of key.split(/\s+/).filter(Boolean)) {
-		if (!object(t) || !NAME.test(name) || name === "lane" || name === "wrong") return { wrong: `targets: ${JSON.stringify(key).slice(0, 80)} is no target` };
+		if (!object(t) || !NAME.test(name) || ["lane", "settings", "wrong"].includes(name)) return { wrong: `targets: ${JSON.stringify(key).slice(0, 80)} is no target` };
 		const said = (k: string) => { const v = t[k]; return v === undefined || text(v) ? (v as string | undefined)?.replaceAll("$SHIP_TARGET", name) : null; };
 		const [label, deploy, read, after] = [said("name"), said("deploy"), said("read"), said("after")], ask = t.ask === true ? "mon wed fri 17:00" : t.ask;
 		if (label === null || deploy === null || read === null || after === null || !(ask === undefined || text(ask))) return { wrong: `targets.${name}: deploy, read, after, ask and name are texts` };

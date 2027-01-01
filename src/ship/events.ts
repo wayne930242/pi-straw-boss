@@ -53,8 +53,8 @@ export interface Bodies {
 	back: { entry: string; why: Why; run?: string };
 	/** The targets on the base are others than those in force: from now on these are. */
 	settings: { settings: Settings };
-	/** A read-back that differs from the last one. `version`: what the commit stands for. `foreign`: it stands for none. `upto`: the newest version it contains; the base only moves forward, so each one before is in it too. `label`: the first tag with that version that is in it. */
-	running: { target: string; commit: string; version?: string; foreign?: true; upto?: string; label?: string };
+	/** A read-back that differs from the last one. `version`: what the commit stands for. `foreign`: it stands for none. `upto`: the newest version it contains; a base that is not reset only moves forward, so each one before is in it too. `label`: the first tag with that version that is in it. `failed`: it is this version, whose deploy failed there: `upto` stays as it was, and nothing of it is live. */
+	running: { target: string; commit: string; version?: string; foreign?: true; failed?: string; upto?: string; label?: string };
 	/** A deploy or its read-back failed, and what sb did about it is over. `undone`: what runs there again. `run`: the deploy. `read`: its last read-back. */
 	failed: { target: string; version: string; why: Why; run: string; read?: string; undone?: string };
 	/** The deployer named the entry at fault. */

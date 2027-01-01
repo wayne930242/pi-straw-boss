@@ -13,7 +13,7 @@ import { runDir } from "../src/ship/store.ts";
 
 // A small repository "web" with a bare remote, and the ship registry over it: real git, a clock of its own, and a runner that runs each command at once, holds it, or says how it ended.
 
-const CLI = fileURLToPath(new URL("../src/server/cli.ts", import.meta.url));
+export const CLI = fileURLToPath(new URL("../src/server/cli.ts", import.meta.url));
 export const HOUR = 3600_000, MIN = 60_000;
 const GIT = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" };
 export const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, env: GIT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

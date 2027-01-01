@@ -48,7 +48,7 @@ export function createTell(d: PartDeps): Part {
 		const lang = d.lang(), say = sayIn(lang), base = s.base!;
 		if (stop && o.on !== undefined && o.on !== "lane" && o.on !== "settings") {
 			const log = s.holds[o.on]?.run ? logLines(d.store.dir, s.holds[o.on]!.run!, 20) : [], runs = place(s, o.on).now;
-			return { what: `${say(`${d.name} 的 ${o.on} 暫停部署了`, `Deploys of ${d.name} to ${o.on} are held`)}${say("。", ". ")}${whyLine(lang, stop)}${runs ? say(`。最後讀到那裡是 ${runs.version ?? short(runs.commit)}`, `. Last read there: ${runs.version ?? short(runs.commit)}`) : ""}`, log: quoted(log, say), way: wayOnTarget(lang, stop, o.on, base, !targetsOf(s)[o.on]?.deploy) };
+			return { what: `${say(`${d.name} 的 ${o.on} 暫停部署了`, `Deploys of ${d.name} to ${o.on} are held`)}${say("。", ". ")}${whyLine(lang, stop)}${runs ? say(`。最後讀到那裡是 ${runs.version ?? runs.failed ?? short(runs.commit)}`, `. Last read there: ${runs.version ?? runs.failed ?? short(runs.commit)}`) : ""}`, log: quoted(log, say), way: wayOnTarget(lang, stop, o.on, base, !targetsOf(s)[o.on]?.deploy) };
 		}
 		if (stop) {
 			const what = o.on === "settings" ? say(`${d.name} 的上線設定有錯`, `The ship settings of ${d.name} are wrong`) : say(`${d.name} 的上線清單停住了`, `The ship list of ${d.name} stopped`);

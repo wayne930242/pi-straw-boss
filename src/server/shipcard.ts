@@ -26,7 +26,7 @@ export function shipCard(q: ShipAsk, lang: Lang): Card | undefined {
 }
 
 interface Kept { workspace: string; entry: Entry & { shipAsk: ShipCardAsk } }
-export function createShipCards(d: { slot: Slot; now(): number; lang(): Lang; asks(): ShipAsk[]; log(event: string, facts: Record<string, string | number | boolean>): void }) {
+export function createShipCards(d: { slot: Slot; now(): number; lang(): Lang; /** Undefined where no repository ever used ship: then no tower is read for it. */ asks(): ShipAsk[] | undefined; log(event: string, facts: Record<string, string | number | boolean>): void }) {
 	const { slot } = d, cards = (): Kept[] => [HEAD_KEY, ...towerKeys(slot)].flatMap((workspace) => readMemory(slot, workspace, d.now()).memory.entries.flatMap((entry) => (entry.shipAsk ? [{ workspace, entry: entry as Kept["entry"] }] : [])));
 	const close = ({ workspace, entry }: Kept) => void updateMemory(slot, workspace, d.now(), (m) => { delete resolveWait(m, entry.id, undefined, d.now()).shipAsk; }); // without its question: should that be asked again, it gets a card of its own
 	const held = (workspace: string) => Boolean(workspace === HEAD_KEY ? readHeadService(slot) : readService(slot, workspace));
@@ -34,7 +34,9 @@ export function createShipCards(d: { slot: Slot; now(): number; lang(): Lang; as
 		/** One card he can press for each question, and none for a question that is over. One he put off, or that an agent closed, does not come back while the tower remembers it, a day: the list asks on. */
 		sync(): void {
 			try {
-				const asks = d.asks(), now = d.now(), all = cards();
+				const asks = d.asks();
+				if (!asks) return;
+				const now = d.now(), all = cards();
 				if (!asks.length && !all.length) return;
 				const open = all.filter((c) => c.entry.state !== "resolved"), ours = (c: Kept, q: ShipAsk) => c.entry.shipAsk.repo === q.repo && c.entry.shipAsk.id === q.id, good = open.filter((c) => asks.some((q) => ours(c, q)) && ["open", "answered"].includes(c.entry.state!) && !lapsed(c.entry, now) && held(c.workspace));
 				for (const c of open) if (!good.includes(c)) close(c);

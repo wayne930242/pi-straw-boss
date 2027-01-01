@@ -18,7 +18,7 @@ export interface Try {
 }
 export interface Failure extends Omit<Bodies["failed"], "target"> { at: number; /** What the step started from. */ since?: string }
 export interface Place {
-	/** What the last good read named, and since when; the newest version it contains. */ now?: Ran & { foreign?: true; at: number }; upto?: string;
+	/** What the last good read named, and since when; the newest version it contains. */ now?: Ran & { foreign?: true; failed?: string; at: number }; upto?: string;
 	/** Since when it contains at least that version, oldest first. */ since: { upto: string; at: number }[];
 	/** The last version that was live there, as the commit it ran as. */ good?: Ran;
 	/** Stable cuts sb's own deploys put there, by their commit. */ cuts: Record<string, string>;
@@ -26,18 +26,20 @@ export interface Place {
 	/** It asked him each time, and he has not said since that it need not. */ asked?: true;
 	/** Since when this command waits for his yes. */ wants?: { command: string; at: number };
 	failed: Failure[];
+	/** The versions whose deploy failed there and that no deploy brought since: a read that names one proves nothing. */ broken: string[];
 	/** The last failure: only a version merged after it is tried. */ bar?: number;
 	/** The versions that failed one after another. */ row: string[];
 	/** The version a second try was asked for, by the deployer. */ again?: string;
 	/** A deployer looks into it. */ look?: Failure;
 	/** Its deploy broke off without a word, so often: the target is read before anything else. */ lost?: { times: number; run: string; version: string };
 	/** Reads that broke off one after another. */ blind: number;
-	/** The last read since a command changed the target. */ read?: { at: number; ok: boolean };
+	/** The last read since a command changed the target. `n`: the event it began with. `said`: it ended well and named no commit git knows. `failed`: how many failed one after another. */ read?: { n: number; at: number; ok: boolean; said?: string; failed: number };
+	/** What a read said that sb held the target for: once somebody lets it go on, a version may go over that. */ over?: string;
 	/** Awake time a target that something else deploys to is behind. */ behind: number;
 	/** Its command said "not now", and nothing else since. */ notNow?: { since: number; at: number; line: string; run: string; kind: Run["kind"] };
 	tries?: Try;
 }
-const NONE: Place = { since: [], cuts: {}, failed: [], row: [], blind: 0, behind: 0 };
+const NONE: Place = { since: [], cuts: {}, failed: [], broken: [], row: [], blind: 0, behind: 0 };
 /** Between two reads no more than this counts as awake: the computer slept, or nobody asked. */
 const STEP_MS = 150_000, KEPT = 50, FAILURES = 20;
 
@@ -99,18 +101,18 @@ export function foldTargets(s: State, e: ShipEvent): void {
 		case "run": return started(s, e, put);
 		case "end": return finished(s, e, put);
 		case "running": {
-			// What is read while sb goes back is told only once it is what sb went back to (deploy.ts), so a broken version that still answers is never live.
+			// What is read while sb goes back is told only once it is what sb went back to, and what is left of a failed deploy comes without `upto` of its own (deploy.ts), so a broken version that still answers is never live.
 			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && rank(e.upto) >= Math.max(...[p.tries?.version, p.lost?.version, p.failed.at(-1)?.version].map(rank)), kept = p.since.filter((x) => rank(x.upto) <= rank(e.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === e.version);
 			put(e.target, {
-				now: { ...ran, ...(e.foreign ? { foreign: true } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at }] : [])].slice(-KEPT),
-				...(e.upto ? { upto: e.upto } : {}), ...(e.version ? { good: ran } : {}), ...(own && own.commit !== e.commit ? { cuts: Object.fromEntries([...Object.entries(p.cuts).filter(([c]) => c !== e.commit), [e.commit, own.version]].slice(-KEPT)) } : {}), ...(on ? { row: [] } : {}), ...(up ? { behind: 0 } : {}),
+				now: { ...ran, ...(e.foreign ? { foreign: true } : {}), ...(e.failed ? { failed: e.failed } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at }] : [])].slice(-KEPT),
+				...(e.upto ? { upto: e.upto } : {}), ...(e.version ? { good: ran } : {}), ...(own && own.commit !== e.commit ? { cuts: Object.fromEntries([...Object.entries(p.cuts).filter(([c]) => c !== e.commit), [e.commit, own.version]].slice(-KEPT)) } : {}), broken: p.broken.filter((v) => rank(v) > rank(e.upto)), ...(on ? { row: [] } : {}), ...(up ? { behind: 0 } : {}),
 			}, ...(on ? (["tries", "bar", "lost", "again", "look"] as const) : []), ...(e.upto ? [] : (["upto"] as const)));
 			if (e.label) s.versions = s.versions.map((v) => (v.version === e.upto ? { ...v, label: e.label! } : v));
 			break;
 		}
 		case "failed": {
 			const p = place(s, e.target), { v: _v, n: _n, ev: _ev, by: _by, target, ...what } = e, one: Failure = { ...what, ...(p.tries?.since ? { since: p.tries.since } : {}) };
-			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one }, "tries", "lost", "notNow");
+			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one, broken: [...p.broken.filter((v) => v !== e.version), ...(e.why.is === "deploy" ? [e.version] : [])] }, "tries", "lost", "notNow", ...(p.good?.version === e.version ? (["good"] as const) : []));
 			break;
 		}
 		case "blame": {
@@ -119,7 +121,7 @@ export function foldTargets(s: State, e: ShipEvent): void {
 			if (look) put(e.target!, {}, "look");
 			return;
 		}
-		case "hold": if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, {}, "look"); return;
+		case "hold": if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, e.why.is === "lacks" && e.why.raw ? { over: e.why.raw } : {}, "look"); return;
 		case "go": // what only lifted his pause over another stop, or what sb lifts itself, begins nothing anew
 			if (e.by !== "sb" && !s.holds[e.on] && s.targets?.[e.on]) put(e.on, { row: [], blind: 0, behind: 0 }, "bar", "look", "lost", "again", "notNow");
 			return;
@@ -139,7 +141,7 @@ function started(s: State, e: Extract<ShipEvent, { ev: "run" }>, put: Put): void
 		const bad = Object.values(s.runs).findLast((r) => r.kind === "readback" && r.of === e.of && r.end && r.n > (s.runs[p.tries?.run ?? ""]?.n ?? 0))?.run;
 		if (p.tries) put(e.of, { tries: { ...p.tries, undo: e.run, spent: 0, ...(p.tries.undo || !bad ? {} : { bad }) } }, "read");
 	} else {
-		const v = s.versions.findLast((x) => x.commit === e.head), from = p.read?.ok && p.now ? p.now : p.good, read = targetsOf(s)[e.of]?.read;
+		const v = s.versions.findLast((x) => x.commit === e.head), from = p.read?.ok && p.now && !p.now.failed ? p.now : p.good, read = targetsOf(s)[e.of]?.read;
 		if (v) put(e.of, { tries: { run: e.run, version: v.version, commit: v.commit, command: e.step, ...(read ? { read } : {}), ...(from ? { from: { commit: from.commit, ...(from.version ? { version: from.version } : {}) } } : {}), ...(p.upto ? { since: p.upto } : {}), spent: 0, broke: 0 } }, "read");
 	}
 }
@@ -162,10 +164,10 @@ function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): voi
 	} else if (e.result === "lost") put(r.of, { blind: p.blind + 1 });
 	else if (e.result !== "stopped") {
 		const asked = s.runs[p.tries?.undo ?? p.tries?.run ?? ""]?.end?.at, gap = Math.min(Math.max(0, e.at - (p.read?.at ?? asked ?? e.at)), STEP_MS), late = ahead(s, r.of).length > 0;
-		put(r.of, { blind: 0, read: { at: e.at, ok: e.result === "ok" }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + gap } } : {}) });
+		put(r.of, { blind: 0, read: { n: r.n, at: e.at, ok: e.result === "ok", ...(e.result === "red" && e.exit === 0 ? { said: e.line ?? "" } : {}), failed: e.result === "red" && e.exit !== 0 ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + gap } } : {}) }, ...(e.result === "ok" ? (["over"] as const) : []));
 	}
 }
-/** The settings in force. A target that asks him is remembered as such, a command he has not said yes to waits from now on, and a stop goes with its target. */
+/** The settings in force. A target that asks him is remembered as such, a command he has not said yes to waits from now on, and a stop goes with its target, but not his pause: the target may come back. */
 function take(s: State, settings: Settings, at: number): void {
 	s.settings = settings;
 	for (const [k, t] of Object.entries(settings.targets)) {
@@ -173,7 +175,7 @@ function take(s: State, settings: Settings, at: number): void {
 		s.targets = { ...s.targets, [k]: now };
 	}
 	const stays = (on: string | undefined) => on === undefined || on === "lane" || on === "settings" || settings.targets[on] !== undefined;
-	s.holds = Object.fromEntries(Object.entries(s.holds).filter(([on]) => stays(on)));
+	s.holds = Object.fromEntries(Object.entries(s.holds).filter(([on, h]) => stays(on) || h.by === "boss"));
 	s.owed = s.owed.filter((o) => stays(o.on));
 }
 /** What is over now, and what is no longer: worked out again with each event that may change it. Who has tickets hears of its end, once. */

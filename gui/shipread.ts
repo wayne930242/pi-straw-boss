@@ -208,7 +208,7 @@ function live(c: Ctx): Kid {
 }
 
 /** What runs at a place now, and since when. */
-export const nowAt = (t: ShipTargetView, now: number): string => (!t.now ? m.sh_no_version() : t.now.foreign || t.now.version === undefined ? m.sh_foreign({ commit: t.now.commit.slice(0, 7) }) : t.kind === "ask" ? t.now.version : m.sh_at({ version: t.now.version, time: when(t.now.at, now) }));
+export const nowAt = (t: ShipTargetView, now: number): string => (!t.now ? m.sh_no_version() : t.now.failed ? m.sh_at({ version: t.now.failed, time: word(SHIP_WORDS.failed.words) }) : t.now.foreign || t.now.version === undefined ? m.sh_foreign({ commit: t.now.commit.slice(0, 7) }) : t.kind === "ask" ? t.now.version : m.sh_at({ version: t.now.version, time: when(t.now.at, now) }));
 interface At { tone?: Icon; word?: string; why?: string; raw?: boolean }
 /** How a place stands: the first thing that holds. */
 export function stateAt(c: Ctx, t: ShipTargetView): At {
@@ -216,6 +216,7 @@ export function stateAt(c: Ctx, t: ShipTargetView): At {
 	if (t.yes) return { tone: "need", word: m.sh_asks_why({ word: word(SHIP_WORDS.asks.words), why: word(WHY_WORDS[t.yes.why.is]) }), why: cut(code(t.yes.command)), raw: true };
 	if (t.hold) return { tone: isHis(t.hold) ? "need" : "stopped", word: word(SHIP_WORDS.held.words), why: t.hold.his ? [m.sh_his(), t.hold.next.is === "until" && m.sh_goes_at({ time: when(t.hold.next.at, now) })].filter(Boolean).join(m.sh_dot()) : whyText(t.hold.why) };
 	if (t.running) return { tone: "busy", word: word(ENTRY_WORDS.shipping.words), why: (t.running.undo ? m.sh_undoing : m.sh_since)({ version: t.running.version, time: span(now - t.running.since) }) };
+	if (t.agent) return { tone: "busy", word: m.sh_is_deployer() };
 	if (t.notNow) return { tone: "wait", word: word(SHIP_WORDS.notNow.words), why: cut(code(t.notNow.line)), raw: true };
 	if (t.waits && t.next) return { tone: "wait", word: line(m.sh_wait_for, { place: cut(v.targets.find((x) => x.target === t.after)?.name ?? t.after ?? "", 40) }), why: m.sh_wait_for_more({ version: t.next }) };
 	if (t.unread) return { tone: "unknown", word: word(SHIP_WORDS.unread.words), why: m.sh_unread() };

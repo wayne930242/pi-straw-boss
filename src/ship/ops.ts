@@ -269,7 +269,7 @@ export function createShip(d: ShipDeps) {
 		if (hold?.by !== "boss") {
 			if (yesFor(s, on, t)) no(a.say(`${on} 在等老闆同意它的部署指令，go 代替不了。`, `${on} waits for the boss's yes to its deploy command: go does not stand for it.`));
 			if (!hold && place(s, on).bar === undefined) return { ok: true, text: a.say(`${on} 沒有暫停。`, `${on} is not held.`) };
-			if (t.deploy && !t.ask && (await nextFor(s, on, t)).lacks) { const now = short(place(s, on).now!.commit); no(a.say(`新的版本都不包含 ${on} 上正在跑的 ${now}，換上去會蓋掉它。先把 ${now} 合進 ${s.base} 並用 ship 交，再用 go。`, `No newer version contains ${now}, which runs on ${on}, so a deploy would take it away. Merge ${now} into ${s.base} and ship that, then go.`)); }
+			if (t.deploy && !t.ask && place(s, on).read?.said === undefined && (await nextFor(s, on, t)).lacks) { const now = short(place(s, on).now!.commit); no(a.say(`新的版本都不包含 ${on} 上正在跑的 ${now}，換上去會蓋掉它。先把 ${now} 合進 ${s.base} 並用 ship 交，再用 go。`, `No newer version contains ${now}, which runs on ${on}, so a deploy would take it away. Merge ${now} into ${s.base} and ship that, then go.`)); }
 		}
 		if (h.store.state.holds[on]?.n !== hold?.n) { if (a.mark) throw new Changed(); no(a.say(`${on} 剛剛變了，再看一次清單。`, `${on} changed just now: look at the list again.`)); }
 		h.store.append(a.by, { ev: "go", on, ...a.mark });
@@ -334,7 +334,9 @@ export function createShip(d: ShipDeps) {
 			return { ok: true, text: [a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`), ...(rows.length ? [a.say("合併後會用這些指令部署：", "What is merged is deployed by these commands:"), ...rows] : [])].join("\n") };
 		}
 		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo.name} 沒有打開 ship。`, `ship is not on in ${repo.name}.`) };
-		return (h.store.append("boss", { ev: "off", why: "/boss ship off" }), { ok: true, text: a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`) });
+		h.store.append("boss", { ev: "off", why: "/boss ship off" });
+		const on = Object.entries(targetsOf(h.store.state)).filter(([k, t]) => t.deploy && !t.ask && !yesFor(h.store.state, k, t)).map(([k]) => k); // what is merged still goes there
+		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : [])].join("\n") };
 	}
 	/** `/boss ship hold`, and 暫停 on the page. */
 	async function hold(a: Asked): Promise<ShipReply> {
@@ -345,7 +347,7 @@ export function createShip(d: ShipDeps) {
 		const words = text(a.r.until), until = typeof a.r.until === "number" ? a.r.until : words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
 		if (on !== "lane") targetIn(a, s, on);
 		if (s.holds[on]?.by !== "boss" || s.holds[on].until !== until) h.store.append("boss", { ev: "hold", on, why: { is: "hold" }, ...(until === undefined ? {} : { until }), ...a.mark });
-		if (on !== "lane") return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，不再開始新的。`, `${on} is paused: a running deploy ends, and no new one starts.`) };
+		if (on !== "lane") return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，還在排隊的會退出，不再開始新的。`, `${on} is paused: a running deploy ends, one that waits in a line leaves it, and no new one starts.`) };
 		return { ok: true, text: a.say("暫停了：正在合併的會做完，不再開始新的。", "Paused: a running join ends, and no new one starts.") };
 	}
 
@@ -393,7 +395,7 @@ export function createShip(d: ShipDeps) {
 	}
 	/** Where the page shows a repository that ever used ship, the one rule for it: in the list while it is on, and while a join or a stop of it is still open; else among the yards if an app of its own goes by the merge train; else in the list. What is in
 	 * the list leaves the yards (`apps`, shippage.ts), so it is in one of them always and never in both. */
-	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.unknown) || Object.keys(s.holds).some((on) => on !== "settings") || Object.values(s.targets ?? {}).some((p) => p.tries)));
+	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.unknown) || Object.keys(s.holds).some((on) => on === "lane" || Object.hasOwn(targetsOf(s), on)) || Object.values(s.targets ?? {}).some((p) => p.tries)));
 	/** A view that says what the page has already stays the one the page has: time alone makes no new snapshot. */
 	const drawn = (h: Home): ShipView => { const now = view(h), was = h.shown; return (h.shown = was && JSON.stringify({ ...now, readAt: was.readAt }) === JSON.stringify(was) ? was : now); };
 	/** A run that the events name: also one whose own record is gone, and its log with it. */
@@ -407,8 +409,8 @@ export function createShip(d: ShipDeps) {
 			for (const h of homes.values()) void h.lane.look();
 			return out;
 		},
-		/** What he is asked before anything is deployed, of every repository that is on (server/shipcard.ts). */
-		asks: (): (Question & { repo: string; name: string })[] => [...homes.values()].filter((h) => h.store.state.on === "on").flatMap((h) => questions(h.store.state).map((q) => ({ ...q, repo: h.id, name: h.store.state.name! }))),
+		/** What he is asked before anything is deployed, of every repository that is on (server/shipcard.ts); undefined where no repository ever used ship. */
+		asks: (): (Question & { repo: string; name: string })[] | undefined => (!homes.size ? undefined : [...homes.values()].filter((h) => h.store.state.on === "on").flatMap((h) => questions(h.store.state).map((q) => ({ ...q, repo: h.id, name: h.store.state.name! })))),
 		/** His press on a card: a yes to that very question, or a throw where it is no longer asked. */
 		allow(repo: string, id: string): void {
 			const h = homes.get(repo), q = h && questions(h.store.state).find((x) => x.id === id);

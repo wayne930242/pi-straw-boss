@@ -60,7 +60,8 @@ The command runs with `sh -c` in a clean worktree of the version, which starts w
 - **It has to be safe to repeat.** sb runs the same command with the older version to go back.
 - **Exit 75 means "not now"**: closed hours, or a lock that somebody holds. sb asks again every 15 minutes, shows the command's last line, and tells somebody after a day.
 - **Any other code but 0 is a failure.** A deploy that takes over an hour is stopped and counts as failed.
-- **A machine that other work uses too** can have a line of its own (`/boss line`). If the line has the target's name, the deploy waits for its turn there.
+- **A machine that other work uses too** can have a line of its own (`/boss line`). If the line has the target's name, the deploy waits for its turn there, and sb reads the target once more when the turn comes.
+- **A deploy over ssh needs a lock on the other side.** When the connection drops, the command here has ended and sb starts to go back, while the script on the server may still run. Have that script hold a lock on the target, or use `ssh -tt`, so that it ends with the connection.
 
 ## Write `read`
 
@@ -68,6 +69,9 @@ The command runs with `sh -c` in a clean worktree of the version, which starts w
 It exits with 0 only when the target is healthy, and prints the running commit in 7 to 40 hex digits.
 sb takes the first such word that names a commit of the repository.
 A date, a version number or a page that merely answers proves nothing.
+If `read` exits with 0 and names no commit that git knows, something unknown runs there: sb deploys nothing over it, holds the target and quotes what was printed.
+After you have looked, Go on lets the next version take its place.
+So for a program that cannot name its commit yet, expect that question before the first deploy.
 
 The simplest way is to write the commit into the build and print it from the running program:
 
@@ -82,6 +86,7 @@ version=$(curl -fsS "https://test.example/version") && git rev-list -n 1 "v$vers
 ```
 
 One `read` may take two minutes.
+Before a deploy, one that fails is made again 20 seconds later, as the program may just restart. If it fails twice, sb takes the target for broken and deploys the newer version.
 After a deploy sb asks every 20 seconds, for at most ten minutes; otherwise it asks every 15 minutes.
 
 A version counts as live when the running commit contains it.
@@ -94,18 +99,24 @@ The same holds for a release commit that `deploy` makes on top of the version, a
 2. It opens an agent that reads the log and decides: try once more, name the change at fault, or hold the target.
 3. The owner of the change at fault hears of it. The next version that is merged is tried.
 
+The list shows that agent at the target, and it has an hour at most.
+A version whose deploy failed is never called live, even if it still answers, until a later deploy of it passes.
+
 Merging goes on meanwhile. sb holds the target, and tells the project's lead or the tower, when:
 
 - two versions in a row fail,
 - going back fails too, or nothing is known to go back to,
 - the version was shipped with `alone`, since nothing undoes it,
 - somebody put an older version there by hand,
-- what runs there is missing from the newer versions, such as a hotfix that was not merged back,
-- a command broke off twice and nobody knows how it ended.
+- what runs there is missing from the newer versions, such as a hotfix that was not merged back, or a version that was taken off the base again,
+- `read` names no commit that git knows,
+- a command broke off twice and nobody knows how it ended,
+- git fails for that target for half an hour. sb tries on, and goes on by itself once it works.
 
 After a repair, `ship` with `go` and the target's name tries the newest version again; you can press Go on, or type `/boss ship go test`.
 For a hotfix, merge it back and ship that first.
-`/boss ship hold test` pauses a target, with `until 14:00` or `until 2h` if you like. A deploy that runs ends first.
+`/boss ship hold test` pauses a target, with `until 14:00` or `until 2h` if you like. A deploy that runs ends first; one that still waits in a line leaves it.
+After `/boss ship off`, what is merged still goes to its targets. Hold each target you want to stop.
 
 ## When CI deploys
 

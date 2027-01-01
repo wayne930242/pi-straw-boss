@@ -16,7 +16,8 @@ import { runDir, type Store } from "./store.ts";
 
 export const AGAIN_MS = 15 * 60_000, TELL_MS = 2 * 3600_000, GATE_MS = 3 * 3600_000;
 /** How long git may fail before somebody hears of it, and how often a red base is looked at. */
-const FAILING_MS = 30 * 60_000, BASE_MS = 5 * 60_000, MOVES = 3;
+export const FAILING_MS = 30 * 60_000;
+const BASE_MS = 5 * 60_000, MOVES = 3;
 export interface LaneDeps {
 	id: string; name: string; store: Store; runner: Runner; parts: readonly Part[];
 	/** `~/.herdr/worktrees`. */ worktrees: string;
@@ -302,4 +303,4 @@ export function createLane(d: LaneDeps) {
 }
 export type Lane = ReturnType<typeof createLane>;
 /** What git said against a push, in one line. */
-const refusal = (said: string): string => (said.split("\n").map((l) => l.replace(/^(remote|error|fatal):\s*/, "").trim()).find((l) => l && !/^(To|hint:|Everything)/.test(l)) ?? said).slice(0, 300);
+export const refusal = (said: string): string => (said.split("\n").map((l) => l.replace(/^(remote|error|fatal):\s*/, "").trim()).find((l) => l && !/^(To|hint:|Everything)/.test(l)) ?? said).slice(0, 300);

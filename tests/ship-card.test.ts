@@ -27,6 +27,17 @@ const events: string[] = [], press = (id: string, option: number, act = "choose"
 	shipPress: (ask: ShipCardAsk) => { if (gone) throw new Error("It changed meanwhile, so nothing was done."); yes.push(ask); },
 } as never, "wA", { op: "press", id, act, option }, "gui");
 
+test("where no repository ever used ship no tower is read: a card stays as it is", () => {
+	tower();
+	sync();
+	asks = undefined as never;
+	sync();
+	assert.deepEqual([open().length, failures], [1, []]);
+	asks = [];
+	sync();
+	assert.equal(open().length, 0);
+});
+
 test("one card a question, however often it is looked at; his press on the first option is the yes", async () => {
 	sync();
 	assert.equal(all().length, 0, "no tower holds cards: the list asks alone");

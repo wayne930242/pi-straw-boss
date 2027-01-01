@@ -368,6 +368,13 @@ test("how each place stands: running, waiting for another, not now with its own 
 	assert.ok(said("test").includes(word(ENTRY_WORDS.shipping.words)) && said("test").includes("v42"));
 	assert.ok(said("trial").includes(m.sh_wait_for({ place: w.web().targets[0]!.name })));
 	assert.ok(said("show").includes(word(SHIP_WORDS.notNow.words)) && said("show").includes("demo in use until 16:00"));
+	const broken = await world(t, { state: "held" }), at = broken.web().targets[0]!;
+	delete at.hold;
+	Object.assign(at, { now: { commit: "abcdef1", failed: "v42", at: 0 }, agent: { session: "ship-deployer-1", name: "deployer", is: "deployer" } });
+	await broken.snap();
+	for (const words of ["v42", word(SHIP_WORDS.failed.words), m.sh_is_deployer()]) assert.ok(broken.one("row:target:test").textContent.includes(words), words);
+	await broken.go("target:test");
+	assert.ok(broken.text(".sh-piece").includes("deployer"), "the agent is at its target");
 	const blog = await world(t, { state: "unread" });
 	assert.ok(blog.one("row:target:live").textContent.includes(word(SHIP_WORDS.unread.words)));
 	assert.ok(blog.text(".sh-page").includes(m.sh_unread_more()) && blog.text(".sh-page").includes(m.sh_untested_more()));

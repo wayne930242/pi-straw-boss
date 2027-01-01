@@ -16,8 +16,8 @@ export function printShip(v: ShipView, lang: Lang): string {
 	].filter(Boolean).join(", ");
 	const nameOf = (key: string) => line(v.targets.find((t) => t.target === key)?.name ?? key, 80);
 	const target = (t: ShipTargetView) => [
-		nameOf(t.target), t.now ? `${t.now.version ? called(t.now.version) : t.now.commit.slice(0, 7)}${t.now.foreign ? say("（不是從這裡上線的）", " (not shipped from here)") : ""} ${state("live")} ${ago(t.now.at)}` : "", t.unread ? w("unread") : "", t.running ? `${t.running.undo ? say("換回", "back to") : state("shipping")} ${called(t.running.version)} ${ago(t.running.since)}` : "",
-		t.hold ? `${w("held")} ${whyLine(lang, t.hold.why)}` : "", t.yes ? `${w("asks")} ${whyLine(lang, t.yes.why)}` : "", t.notNow ? `${w("notNow")} ${line(t.notNow.line)}` : "", t.next ? say(`下一版 ${called(t.next)}`, `next ${called(t.next)}`) : "", t.waits && t.after ? waits([nameOf(t.after)]) : "",
+		nameOf(t.target), t.now ? `${t.now.version ?? t.now.failed ? called((t.now.version ?? t.now.failed)!) : t.now.commit.slice(0, 7)}${t.now.foreign ? say("（不是從這裡上線的）", " (not shipped from here)") : ""} ${t.now.failed ? w("failed") : state("live")} ${ago(t.now.at)}` : "", t.unread ? w("unread") : "", t.running ? `${t.running.undo ? say("換回", "back to") : state("shipping")} ${called(t.running.version)} ${ago(t.running.since)}` : "",
+		t.hold ? `${w("held")} ${whyLine(lang, t.hold.why)}` : "", t.agent ? say("agent 正在找失敗的原因", "an agent looks into the failure") : "", t.yes ? `${w("asks")} ${whyLine(lang, t.yes.why)}` : "", t.notNow ? `${w("notNow")} ${line(t.notNow.line)}` : "", t.next ? say(`下一版 ${called(t.next)}`, `next ${called(t.next)}`) : "", t.waits && t.after ? waits([nameOf(t.after)]) : "",
 		t.planAt === undefined ? "" : say(`${since(lang, t.planAt - v.readAt)}後問你`, `asks you in ${since(lang, t.planAt - v.readAt)}`),
 	].filter(Boolean).join(" · ");
 	const out = [`${w("list")} · ${v.repo} · ${v.base}${v.on === "on" ? "" : say(v.on === "off" ? "（關著）" : "（還沒開始）", v.on === "off" ? " (off)" : " (not started)")}`], { join, stop } = v.lane;
