@@ -21,8 +21,8 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	const next = random(seed), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [];
 	const merge = seed % 3 === 0 ? 'git push -q origin "$SHIP_COMMIT:refs/heads/main"' : undefined, gate = ["check", "test"];
 	/** A red is often followed by another: the base is red too, or the second run is. */
-	let red = false, holds = false;
-	const play = (command: string): Play => { const how: Play = holds ? (command === "test" ? "held" : command === merge ? "real" : { code: 0 }) : command === merge ? one(["real", "real", "held", { code: 75 }]) : red && next() < 0.4 ? { code: 1 } : one([...OFTEN, "held", "held", "held", "held", "lost", { code: 1 }, { code: 1 }, { code: 75 }]); red = typeof how === "object" && how.code === 1; return how; };
+	let red = false, forced: ((command: string) => Play) | undefined;
+	const play = (command: string): Play => { const how: Play = forced ? forced(command) : command === merge ? one(["real", "real", "held", { code: 75 }]) : red && next() < 0.4 ? { code: 1 } : one([...OFTEN, "held", "held", "held", "held", "lost", { code: 1 }, { code: 1 }, { code: 75 }]); red = typeof how === "object" && how.code === 1; return how; };
 	w = new ShipWorld({ ship: { gate, ...(merge ? { merge } : {}) }, remote: seed % 4 !== 0, play });
 	const world = w, tips = [world.tip()], branches = new Map<string, string>();
 	await world.on();
@@ -39,6 +39,19 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		["push under a gate", async () => { if (!await gated()) return; world.push({ [`f${files++}.txt`]: "direct\n" }); free({ code: 0 }); }],
 		...[1, 2].map((): [string, () => Promise<void>] => ["release under a gate", async () => { if (!await gated()) return; world.push({ "CHANGELOG.md": `# Changes\n\n${files++}\n` }); free({ code: 0 }); }]),
 		["urgent under a gate", async () => { if (!await gated()) return; const name = `fix/${branches.size}`; branches.set(name, (await world.entry(name, { [`f${files++}.txt`]: "x\n" }, { urgent: "now" })).dir); }],
+		...(merge ? [1, 2] : []).map((): [string, () => Promise<void>] => ["a guard lost twice under a merge", async () => {
+			if (!await gated()) return;
+			forced = (c) => (c === merge ? "held" : { code: 0 });
+			free({ code: 0 });
+			await world.settle();
+			if (world.running.includes(merge!)) {
+				forced = (c) => (c === "check" ? "lost" : "held");
+				await calls[0]![1]();
+				await world.settle();
+				if (world.running.includes(merge!) && world.kinds().endsWith("run:guard end:lost run:guard end:lost")) met("a guard lost twice under a merge");
+			}
+			forced = undefined;
+		}]),
 		["pause", async () => void (next() < 0.5 && await world.call({ do: "hold", role: "boss", on: "lane", until: "1h" }))],
 		...Array.from({ length: 4 }, (): [string, () => Promise<void>] => ["let run", async () => free(one([{ code: 0 }, { code: 0 }, { code: 0 }, { code: 0 }, { code: 1 }, "lost"]))]),
 		["time", async () => void (world.now += one([MIN, 16 * MIN, 3 * HOUR]))],
@@ -47,7 +60,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	];
 	/** A join whose last gate step runs, a new one if need be. False where the lane stands or its server is dead. */
 	const gated = async (): Promise<boolean> => {
-		if (!world.state.join || !world.running.length) { holds = true; await calls[0]![1](); await world.settle(); holds = false; }
+		if (!world.state.join || !world.running.length) { forced = (c) => (c === "test" ? "held" : c === merge ? "real" : { code: 0 }); await calls[0]![1](); await world.settle(); forced = undefined; }
 		return world.state.join !== undefined && world.running.length > 0;
 	};
 	const free = (play: Exclude<Play, "held">) => { for (const command of world.running) world.release(command, command === merge ? "real" : play); };
@@ -120,6 +133,6 @@ async function read(world: ShipWorld, m: Extract<ShipEvent, { ev: "merged" }>, e
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:behind": 2, "back:read": 1 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:behind": 2, "back:read": 1, "a guard lost twice under a merge": 1 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });
