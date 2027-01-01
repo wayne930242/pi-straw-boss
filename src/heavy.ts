@@ -70,13 +70,14 @@ export function scriptCall(prog: string, rest: readonly string[]): ScriptCall | 
 const WATCH = /^--watch(?:All|-all)?(?:=(?!(?:false|0)$).*)?$/, SERVE_SCRIPT = /^(?:dev|start|serve|preview)(?:$|[:._-])|watch/;
 const composeUp = (w: readonly string[]) => (w.includes("up") || w.includes("watch")) && !w.some((r) => r === "-d" || r === "--detach");
 /** Whether a segment's program serves, watches, or waits on a person (review F002): a dev or preview server, a watcher, an interactive UI. It runs until someone stops it, so no command that holds one is heavy. */
-function serves(words: readonly string[], visible: string): boolean {
+function serves(words: readonly string[], visible: string, own?: boolean): boolean {
 	const [first, ...rest] = words;
 	if (!first) return false;
 	const prog = nameOf(first), has = (...flags: string[]) => rest.some((r) => flags.includes(r)), sub = rest.find((r) => !r.startsWith("-"));
 	if (has("--version", "--help")) return false;
 	if (prog === "bun" && has("--hot")) return true;
 	if (rest.some((r) => (WATCH.test(r) || /^--ui(?:=|$)/.test(r)) && (visible.split(" ").includes(r) || match(words)))) return true;
+	if (own) return false; // a function of the script: its flags speak, its name is no program
 	switch (prog) {
 		case "vitest": return rest[0] === "watch" || rest[0] === "dev" || has("-w");
 		case "mocha": case "tsc": case "vue-tsc": return has("-w");
@@ -126,7 +127,7 @@ const namesCli = (word: string, command: string) => {
 	const name = /^\$\{?(\w+)\}?$/.exec(word)?.[1];
 	return CLI.test(word) || (name !== undefined && [...command.matchAll(new RegExp(`(?:^|[\\s;&|(])${name}=("[^"]*"|'[^']*'|[^\\s;&|)]*)`, "g"))].some((m) => CLI.test(m[1]!.replace(/["']/g, ""))));
 };
-const inLine = (argv: readonly string[], command: string) => { const at = argv.findIndex((w) => namesCli(w, command)); return at >= 0 && at <= 3 && argv[at + 1] === "turn" && argv[at + 2] === "run"; };
+const inLine = (argv: readonly string[], command: string) => { const at = argv.slice(0, 4).findIndex((w) => namesCli(w, command)); return at >= 0 && argv[at + 1] === "turn" && argv[at + 2] === "run"; };
 
 const compile = (list: readonly string[] | undefined) => (list ?? []).slice(0, 50).flatMap((source) => {
 	try { return typeof source === "string" && source.length <= 500 ? [new RegExp(source)] : []; } catch { return []; } // a regex that does not compile is left out
@@ -157,9 +158,9 @@ export function runners(command: string, rules: HeavyRules = {}, cwd?: string, t
 	// A script that starts itself again as the program of a turn (`turn run … -- bash "$0" build`) waits in that line first: holding a slot meanwhile would stop everybody. That second run takes one itself (server/turncli.ts).
 	const again = (c: Call) => c.disk !== undefined && inLine(c.argv, source) && c.argv.some(w => /^\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?$/.test(w) || nameOf(w) === nameOf(c.disk!));
 	const lines = new Set(turned ? [] : calls.filter(again).map(c => c.disk));
-	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text)) ? [] : calls.flatMap(({ argv, text, disk }): Heavy[] => {
+	const hits = calls.some(c => !c.hitOnly && serves(c.argv, c.text, c.own)) ? [] : calls.flatMap(({ argv, text, disk, own }): Heavy[] => {
 		if (!argv[0] || (disk !== undefined && lines.has(disk)) || inLine(argv, source) || skip.some(r => r.test(text))) return [];
-		const hit = match(argv), rule = !hit && add.find(r => r.test(text));
+		const hit = own ? undefined : match(argv), rule = !hit && add.find(r => r.test(text)); // a rule of config.json is about the words, whatever answers them
 		return hit ? [hit] : rule ? [{ class: "build", program: nameIn(rule, nameOf(argv[0])), pattern: rule.source }] : [];
 	});
 	return { hits, assignments: calls.flatMap(c => c.assignments), readScript };

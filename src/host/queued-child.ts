@@ -3,12 +3,12 @@ import { projectLifecycle } from "@weihung1017/maestro/core/lifecycle";
 import { normalizeStatusName } from "@weihung1017/maestro/core/status";
 import type { RunningSubagent } from "@weihung1017/maestro/pi/subagents/state";
 import type { Observation } from "@weihung1017/maestro/pi/subagents/observation";
-import { type HeavyWait, QUEUE_WARM_MS, waitNotice } from "../heavy/waits.ts";
+import { type HeavyWait, waitNotice } from "../heavy/waits.ts";
 import { sessionHeader } from "../revive.ts";
 
-// On the adopted run row, not the controller: a host reload can't repeat a warm wake or forget the end of the wait.
+// On the adopted run row, not the controller: a host reload can't forget the end of the wait.
 const STATE = Symbol.for("pi-straw-boss/queued-child/v1");
-interface QueueState { session?: string; wait?: HeavyWait; ticketAt?: number; lastWarm?: number; ended?: number }
+interface QueueState { session?: string; wait?: HeavyWait; ended?: number }
 type Row = RunningSubagent & { [STATE]?: QueueState };
 export const queueState = (row: Row) => row[STATE];
 export function observeQueue(row: Row, waits: ReadonlyMap<string, HeavyWait>, now: number) {
@@ -21,16 +21,13 @@ export function observeQueue(row: Row, waits: ReadonlyMap<string, HeavyWait>, no
 	}
 	const w = (s.session && waits.get(s.session)) || waits.get(row.id);
 	if (w) {
-		const entered = !s.wait, priorTicket = s.ticketAt ?? s.wait?.queuedAt;
-		// A stale heartbeat may return after sleep. Only a different ticket starts a fresh 50-minute clock.
-		s.lastWarm = priorTicket === w.queuedAt ? Math.max(s.lastWarm ?? w.queuedAt, w.queuedAt) : w.queuedAt;
-		s.ticketAt = w.queuedAt;
+		const entered = !s.wait;
 		s.wait = w;
 		delete row.noProgressEpisode;
 		delete row.lastProjectedKind;
-		return { entered, notice: !row.interactive && now - s.lastWarm >= QUEUE_WARM_MS ? waitNotice(encodeHostValue(normalizeStatusName(row.name)), w, now) : undefined };
+		return { entered, notice: row.interactive ? undefined : waitNotice(encodeHostValue(normalizeStatusName(row.name)), w, now) };
 	}
-	if (s.wait) { s.ticketAt = s.wait.queuedAt; delete s.wait; s.ended = now; }
+	if (s.wait) { delete s.wait; s.ended = now; }
 }
 
 /** Post-queue reminder clocks are views, not writes to Maestro's observations. A failed pane read needs a fresh minute to become a stall; a waiting turn starts a new nudge stretch. */

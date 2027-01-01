@@ -700,17 +700,17 @@ test("F009: the store outlives a reload: the next load has the notices not yet c
 
 type LoopT = { mock: { timers: { enable(o: unknown): void; tick(ms: number): void } }; after(f: () => void): void };
 
-function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string } = {}) {
+function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string; advisory?: string; kinds?: Record<string, string>; branch?: unknown[] } = {}) {
 	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 100 * MIN });
 	const d = dir();
 	const make = (id: string) => ({ id, name: `w-${id}`, sessionFile: join(d, `${id}.jsonl`), interactive: false, startTime: 0, lifecycle: { process: { kind: "running", startedAt: 0, confirmedAt: 0 }, turn: { kind: "waiting", startedAt: 0 }, activityHealth: { kind: "unseen" }, activityDetail: null, pane: { kind: "unknown" }, hasWorked: true, lastActivitySequence: null, delivery: "pending" } });
 	const parent = { idle: false };
-	const runtime = { runningSubagents: new Map((opts.runs ?? ["r1", "r2"]).map((id) => [id, make(id)])), latestCtx: { isIdle: () => parent.idle } };
+	const runtime = { runningSubagents: new Map((opts.runs ?? ["r1", "r2"]).map((id) => [id, make(id)])), latestCtx: { isIdle: () => parent.idle, sessionManager: { getBranch: () => opts.branch ?? [] } } };
 	const messages: { message: { customType: string; content: string; display: boolean; details: { nudgeNotices?: string[] } }; options: unknown }[] = [];
-	const started: ((event: unknown) => void)[] = [];
+	const started: ((event: unknown) => void)[] = [], runs: (() => void)[] = [];
 	let fail = opts.failFirst ?? false;
 	const pi = {
-		on: (event: string, handler: (event: unknown) => void) => void (event === "message_start" && started.push(handler)),
+		on: (event: string, handler: (event: unknown) => void) => void (event === "message_start" ? started.push(handler) : event === "agent_start" && runs.push(handler as () => void)),
 		sendMessage: (message: (typeof messages)[number]["message"], options: unknown) => {
 			if (fail) {
 				fail = false;
@@ -720,17 +720,18 @@ function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: 
 		},
 	};
 	/** Pi starts the message in the parent's session, the way sendCustomMessage builds it. */
-	const start = (i: number) => {
-		for (const h of started) h({ type: "message_start", message: { role: "custom", ...messages[i].message, timestamp: 0 } });
-	};
+	const hear = (message: unknown) => { for (const h of started) h({ type: "message_start", message }); };
+	/** A turn starts with this message. */
+	const turn = (message: unknown) => { for (const h of runs) h(); hear({ role: "system" }); hear(message); }; // a changed prompt or tool set comes first
+	const start = (i: number) => turn({ role: "custom", ...messages[i].message, timestamp: 0 });
 	const controller = createWidgetController(
-		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : () => ({ notify: true, kind: "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
+		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : (run: { id: string }) => ({ notify: !opts.kinds || run.id in opts.kinds, kind: opts.kinds?.[run.id] ?? opts.advisory ?? "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
 		undefined,
 		nudger as never,
 		opts.stateDir,
 	);
 	t.after(() => controller.stopRefresh());
-	return { runtime, messages, start, parent, pi, controller, content: (i: number) => messages[i].message.content };
+	return { runtime, messages, start, hear, turn, reply: () => hear({ role: "assistant" }), parent, pi, controller, content: (i: number) => messages[i].message.content };
 }
 
 /** A real nudger on its own store whose looks and prunes are recorded; `onLook` may queue a notice. */
@@ -853,7 +854,7 @@ test("F009: resumeNotices with nothing unconfirmed starts nothing", (t) => {
 	assert.equal(l.messages.length, 0);
 });
 
-test("a heavy waiter wakes its parent only at 50-minute intervals; holding starts new stall, advisory and nudge clocks", (t) => {
+test("a heavy waiter wakes its resting parent 50 minutes after the last reply; holding starts new stall, advisory and nudge clocks", (t) => {
 	const stateDir = dir(), s = spied(), projections: LifecycleProjection[] = [];
 	const l = loop(t, 10, { ...s.nudger, look(run: { id: string }, p: LifecycleProjection) { projections.push(p); s.nudger.look(run, p); } }, { runs: ["r1"], stateDir });
 	const child = l.runtime.runningSubagents.get("r1")!, start = Date.now();
@@ -871,9 +872,10 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 		t.mock.timers.tick(1000);
 	};
 	ahead.try(); ticket.try(); l.controller.startStatusRefresh(l.pi as never);
+	l.reply(); l.parent.idle = true;
 	tick(15, true); Object.assign(child.lifecycle, { pane: { kind: "unknown" } }); tick(49, true);
 	assert.deepEqual([l.messages.length, s.looked.length], [0, 0], "no stalled transition or nudge while actually queued");
-	tick(50, true); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
+	tick(50, true); l.start(0); l.reply(); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
 	tick(99, true); tick(100, true);
 	assert.deepEqual(l.messages.map((_, i) => l.content(i).split("• ")[1]), ["w-r1 still queued for a heavy slot, 2nd, 50 min; no action needed", "w-r1 still queued for a heavy slot, 2nd, 100 min; no action needed"]);
 	ahead.leave(); held.release(); const mine = ticket.try().held!; t.after(() => mine.release());
@@ -885,6 +887,69 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 	Object.assign(child.lifecycle, { turn: { kind: "waiting", startedAt: 0 } }); tick(118, false);
 	assert.deepEqual(projections.at(-1), waiting(start + 101 * MIN), "the done nudge counts from release, not from before queuing");
 	assert.ok(s.looked.length > 0, "holding is not waiting");
+});
+
+test("queued children wake their parent once together, only when it rests and its cache is about to expire, and three times in a row at most", (t) => {
+	const stateDir = dir(), l = loop(t, 10, spied().nudger, { runs: ["r1", "r2"], stateDir });
+	let now = Date.now(); const start = now; t.mock.method(Date, "now", () => now);
+	const table = openTable({ dir: heavyDirOf(lockDirOf(stateDir)), slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "other", name: "worker", label: "test", class: "test", tier: "normal", head: "npm test" } as const;
+	const holder = table.ticket(req).try().held!, tickets = ["r1", "r2"].map((session) => table.ticket({ ...req, session }));
+	t.after(() => { holder.release(); for (const x of tickets) x.leave(); rmSync(stateDir, { recursive: true, force: true }); });
+	const tick = (min: number) => { now = start + min * MIN; holder.beat(); for (const x of tickets) x.try(); t.mock.timers.tick(1000); return l.messages.length; };
+	l.parent.idle = true; l.controller.startStatusRefresh(l.pi as never);
+	tick(40); now = start + 40 * MIN; l.reply();
+	assert.equal(tick(60), 0, "the children wait an hour, but the parent replied 20 minutes ago");
+	l.parent.idle = false; assert.equal(tick(91), 0, "a parent at work keeps its own cache");
+	l.parent.idle = true; assert.equal(tick(92), 1);
+	assert.match(l.content(0), /w-r1 still queued.*\n.*w-r2 still queued/, "one wake names them all");
+	const look = () => { l.hear({ role: "custom", customType: "sb-rules" }); l.reply(); l.hear({ role: "toolResult" }); l.reply(); };
+	l.start(0); look();
+	assert.equal(tick(141), 1); assert.equal(tick(142), 2); l.start(1); look();
+	assert.equal(tick(192), 3); l.start(2); look(); l.hear({ role: "custom", customType: "stored without a turn" });
+	assert.equal(tick(242), 3, "what the turn of a wake itself brings, and a line nobody answers, start no new row");
+	l.turn({ role: "custom", customType: "subagent_result" }); l.reply(); assert.deepEqual([tick(291), tick(292)], [3, 4], "news does");
+	l.start(3); l.reply(); l.hear({ role: "user" }); const answered = (min: number) => { const n = tick(min); l.start(n - 1); l.reply(); return n; };
+	assert.deepEqual([answered(342), answered(392), answered(442), tick(492)], [5, 6, 7, 7], "and so does the boss's word, also in the turn of a wake");
+});
+
+test("a parent whose cache has run out is not woken for it; the clock starts at the session's last reply that read it", (t) => {
+	const stateDir = dir(), at = 100 * MIN, reply = (min: number, over = {}) => ({ type: "message", message: { role: "assistant", stopReason: "stop", timestamp: at + min * MIN, ...over } });
+	const l = loop(t, 10, spied().nudger, { runs: ["r1"], stateDir, branch: [reply(-90), reply(-20), reply(-5, { stopReason: "error" }), { type: "message", message: { role: "user", timestamp: at } }] });
+	let now = at; t.mock.method(Date, "now", () => now);
+	const table = openTable({ dir: heavyDirOf(lockDirOf(stateDir)), slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "other", name: "worker", label: "test", class: "test", tier: "normal", head: "npm test" } as const;
+	const holder = table.ticket(req).try().held!, ticket = table.ticket({ ...req, session: "r1" });
+	t.after(() => { holder.release(); ticket.leave(); rmSync(stateDir, { recursive: true, force: true }); });
+	const tick = (min: number) => { now = at + min * MIN; holder.beat(); ticket.try(); t.mock.timers.tick(1000); return l.messages.length; };
+	const ctx = l.runtime.latestCtx, lost = () => { throw new Error("stale"); };
+	l.controller.startStatusRefresh(l.pi as never);
+	l.runtime.latestCtx = { isIdle: lost, sessionManager: { getBranch: lost } }; tick(0); l.runtime.latestCtx = undefined as never; tick(0); l.runtime.latestCtx = ctx; l.parent.idle = true; // nothing to read yet: asked again
+	assert.deepEqual([tick(1), tick(29), tick(30)], [0, 0, 1], "50 minutes after the reply before the reload");
+	l.start(0); l.reply(); now = at + 60 * MIN; l.hear({ role: "assistant", stopReason: "error" });
+	assert.equal(tick(80), 2, "a turn that failed read no cache");
+	l.start(1); l.reply(); l.parent.idle = false; tick(139); l.parent.idle = true;
+	assert.equal(tick(140), 2, "an hour after the last reply there is nothing left to keep");
+	l.turn({ role: "user" }); l.reply(); assert.equal(tick(190), 3);
+	l.start(2); l.hear({ role: "assistant", stopReason: "error" }); assert.deepEqual([tick(191), tick(240), tick(300)], [3, 3, 3], "a wake whose turn failed kept nothing, so none follows it");
+});
+
+test("a warning and a stall start a turn, alone and beside a child that goes on by itself", (t) => {
+	const kinds: Record<string, string> = { r1: "advisory" }, s = spied();
+	const l = loop(t, 10, s.nudger, { runs: ["r1", "r2"], kinds });
+	l.controller.startStatusRefresh(l.pi as never); t.mock.timers.tick(1000);
+	kinds.r2 = "recovered"; t.mock.timers.tick(1000);
+	delete kinds.r1; t.mock.timers.tick(1000);
+	const r2 = l.runtime.runningSubagents.get("r2")!; delete kinds.r2;
+	for (const pane of [{ kind: "read-error", firstFailedAt: 0 }, { kind: "unknown" }]) { Object.assign(r2.lifecycle, { pane }); t.mock.timers.tick(1000); }
+	assert.deepEqual(l.messages.map((m, i) => [/(warning|advisory|stalled|recovered)(?!.*(warning|advisory|stalled|recovered))/s.exec(l.content(i))?.[1], (m.options as { triggerTurn: boolean }).triggerTurn]), [["advisory", true], ["recovered", true], ["recovered", false], ["stalled", true], ["recovered", false]]);
+});
+
+test("a child that goes on by itself is told without a turn", (t) => {
+	const l = loop(t, 10, spied().nudger, { runs: ["r1"], advisory: "recovered" });
+	l.controller.startStatusRefresh(l.pi as never); t.mock.timers.tick(1000);
+	assert.match(l.content(0), /recovered/);
+	assert.deepEqual(l.messages[0].options, { triggerTurn: false, deliverAs: "steer" });
 });
 
 test("one heavy queue snapshot serves five one-second status ticks, including an empty snapshot", (t) => {

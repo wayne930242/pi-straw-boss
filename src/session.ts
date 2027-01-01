@@ -484,7 +484,7 @@ export function registerSession(kit: Kit, { mainDuty, runMode, briefing, roles, 
 	});
 
 	registerStandingHint(pi, () => (role() === "main" && !runMode.active() ? mainDuty.now() : undefined)); // a coordinator that starts a watch is told of `standing` once (D8)
-	registerPlanHint(pi, () => (role() === "main" && !runMode.active() ? mainDuty.now() : undefined), cfg.promptDir); // a plan with no graph: planning.md §1-§2 on that todo result (planhint.ts)
+	registerPlanHint(pi, () => (role() === "main" && !runMode.active() ? mainDuty.now() : undefined), cfg.promptDir); // the coordinating skill on the first hand-out, and planning.md §1-§2 for a plan with no graph (planhint.ts)
 	registerCarOff(pi, () => role() === "main" && !runMode.active() && !mainDuty.integrationOn()); // a car slip that reaches a main with integration off: how to answer it (carslip.ts)
 	pi.on("session_shutdown", async (event, ctx) => {
 		// Runs and unjoined panes belong to the server, including at shutdown (RV7-F002).

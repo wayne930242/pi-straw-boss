@@ -165,6 +165,37 @@ test("data without a shell consumer remains light", () => {
 	for (const cmd of ["cat > x.sh <<'EOF'\nnpm test\nEOF", "sh x.sh", "echo 'npm test' | cat", "cat <<'EOF' | bash -c ':'\nnpm test\nEOF", "cat <<'EOF' | bash </dev/null\nnpm test\nEOF", "cat > r.md <<'EOF'\n$(npm test)\nEOF", "f() { npm test; }; true", "command -v npm test"]) assert.equal(heavyOf(cmd), undefined, cmd);
 });
 
+// A function named `make` held the only heavy slot of a busy machine at 0.0 cores while 17 waited: a name the command or script defines as a function is not the program of that name.
+test("a name defined as a function is not that program; its body, and the program past the function, still count", () => {
+	for (const cmd of ['make() { echo "$1"; }; x=$(make a)', "function make { :; }; make", "make() ( cd x ); make -j4 | tail", 'make() { :; }; X=1 time make; "make"; ! make', "jest() { :; }; jest", "vitest() { :; }; (vitest run)", "make() { make; }; make", 'make() { curl "$@"; }; make a b', "make() { :; }; if make; then make || make; fi"]) assert.equal(heavyOf(cmd), undefined, cmd);
+	for (const cmd of ["make() { :; }; command make", "make() { :; }; \\make", "make() { :; }; /usr/bin/make", 'make() { command make "$@"; }; make', "make() { :; }; env make", "make() { :; }; sudo make", "make() { :; }; echo a | xargs make", "make; make() { :; }", "make() { :; }; bash -c make", "make() { :; }; make\necho 'unterminated"]) assert.equal(classOf(cmd), "build", cmd);
+	assert.equal(heavyOf("make() { vitest run; }; make")?.program, "vitest");
+	for (const [name, args] of [["cargo", "build"], ["dotnet", "test"], ["npm", "test"], ["npm", "run build"], ["go", "test ./..."], ["docker", "build ."], ["pnpm", "test"], ["node", "--test"]]) {
+		const bare = heavyOf(`${name} ${args}`);
+		assert.ok(bare, `${name} ${args}`);
+		for (const words of ['"$@"', "$@", "${@}", "$*", ...(args!.includes(" ") ? [] : ['"$1"'])]) assert.deepEqual(heavyOf(`${name}() { command ${name} ${words}; }; ${name} ${args}`), bare, `what the call gave goes with it: ${name} ${args}, ${words}`);
+		for (const maybe of [`command -v ${name} >/dev/null || ${name}() { echo no; }`, `if [ -n "$DRY" ]; then ${name}() { echo no; }; fi`, `case $x in a) ${name}() { :; };; esac`, `( ${name}() { :; } )`, `x=$(${name}() { :; })`, `${name}() { :; } | cat`, `${name}() { :; }; unset -f ${name}`]) assert.equal(classOf(`${maybe}; ${name} ${args}`), bare.class, `perhaps never defined: ${maybe}`);
+	}
+	for (const cmd of ['pnpm() { corepack pnpm "$@"; }; pnpm build', 'docker() { command docker --context ci "$@"; }; docker build .', 'npm() { mise exec -- npm "$@"; }; npm test', 'cargo() { command cargo +nightly "$@"; }; cargo build', 'npm() { bash -lc "npm $*"; }; npm test', 'npm() { corepack npm@10 "${@:1}"; }; npm test', 'docker() { /usr/local/bin/docker --context ci "$@"; }; docker build .']) assert.ok(heavyOf(cmd), `through another tool, or behind an option: ${cmd}`);
+	for (const cmd of ['make() { echo make "$@"; }; make a', 'make() { curl https://x.test/make "$@"; }; make a', 'pnpm() { corepack pnpm "$@"; }; pnpm build && pnpm preview', 'vite() { npx vite@6 "$@"; }; vite dev']) assert.equal(heavyOf(cmd), undefined, cmd);
+	assert.equal(heavyOf("vite() { command vite build; }; vite")?.program, heavyOf("vite build")?.program, "the name alone is no dev server");
+	let puts = 0;
+	shellCalls(`f() { ${'echo "$@"; '.repeat(400)} }; f ${"word ".repeat(100)}`, (w) => { if (w[0] === "echo" && w.length > 1) puts++; return w; }, () => [], 10_000);
+	assert.ok(puts > 0 && puts < 20, `words put in spend the budget: ${puts} of 400`);
+	assert.equal(heavyOf('a() { b "$@"; }; b() { docker compose "$@"; }; a build')?.class, "build", "through two functions");
+	assert.equal(heavyOf('if x; then npm() { vitest run; }; fi; npm install')?.program, "vitest", "a body that may run is read");
+	assert.equal(classOf("vite() { :; }; vite; npm test"), "test", "a function is no dev server");
+	assert.equal(classOf('run() { vitest "$@"; }; run --watch'), undefined, "its flags still say it watches");
+});
+test("a script's own functions are no programs either", t => {
+	const dir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "script-")), run = (body: string) => (writeFileSync(join(dir, "look.sh"), body), heavyOf("bash look.sh", {}, dir)?.program);
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const look = '#!/bin/bash\nset -e\nmake() {\n  printf \'{"id":"%s"}\' "$1"\n}\nfunction build_all { make all; }\nbody=$(make one)\nbuild_all\nssh box2 "run-look $body"\n';
+	assert.equal(run(look), undefined);
+	assert.equal(run(`${look}command make\n`), "make");
+	assert.equal(run(`${look}vitest run\n`), "vitest");
+});
+
 const made = "cat > run.sh <<'EOF'\nnpm test\nEOF\n";
 for (const check of ["bash -n run.sh", "bash -en run.sh", "bash -o noexec run.sh"]) test(`syntax check only: ${check}`, () => {
 	assert.equal(heavyOf(`${made}chmod +x run.sh && ${check} && echo ok`), undefined);
