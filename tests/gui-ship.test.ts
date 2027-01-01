@@ -756,6 +756,12 @@ test("no fixed sentence speaks of customers or a test site: a project may have a
 
 // ---------- the sheets ----------
 const css = (name: string) => readFileSync(new URL(`../gui/${name}`, import.meta.url), "utf8");
+test("the door 「掛起」 and its pane have their room on this page too, and a card under a title keeps its distance", () => {
+	const has = (name: string, selector: RegExp, body: RegExp) => assert.ok(scopedRulesOf(css(name)).some((r) => selector.test(r.selector) && body.test(r.body)), `${name}: ${selector}`);
+	has("ade.css", /\.sh-page > header/, /padding-right: 148px/);
+	has("paused.css", /data-pane.*\.sh-page/, /padding-right: 400px/);
+	has("ship.css", /h2 \+ .*\.sh-card/, /margin-top: 12px/);
+});
 test("the page's sheets reach nothing else, draw no new colour, and keep a phone's targets", () => {
 	for (const r of rulesOf(css("ship.css"))) for (const part of r.parts) assert.match(part, /\.sh-|^&|^button\.sh-|^a\.sh-|^div\.sh-/, part);
 	for (const name of ["ship.css", "shiplines.css"]) for (const r of rulesOf(css(name))) for (const [property, value] of declarations(r.body)) assert.doesNotMatch(value.replace(/#0000\b|#000\b/g, ""), /#[0-9a-f]{3,8}\b|\brgba?\(/i, `${name} ${r.selector} ${property}`);
@@ -830,6 +836,18 @@ test("no 暫停 on a list that is off: no new join starts there anyway", async (
 	await w.snap();
 	assert.equal(held(), 0);
 	assert.ok(w.text(".sh-piece").includes("v42"), "what is being joined still stands there");
+});
+test("a stop on a list that is off promises no new merge: 繼續 only ends it", async (t) => {
+	for (const state of ["stopped", "mine"] as const) {
+		const w = await world(t, { state });
+		for (const [on, text, next] of [["on", state === "mine" ? m.sh_lane_his_text() : m.sh_stop_text(), m.sh_next_press()], ["off", m.sh_stop_off(), m.sh_next_end()]] as const) {
+			Object.assign(w.web(), { on });
+			Object.assign(w.web().lane.stop!, { next: { is: "press" } });
+			await w.snap();
+			const said = w.text(".sh-list .sh-card");
+			assert.ok(said.includes(text) && said.includes(next), `${state}, ${on}: ${said}`);
+		}
+	}
 });
 test("繼續 on his pause over a stop of sb says sb's answer: the stop that the net shows then is another one", async (t) => {
 	const w = await world(t, { state: "mine" }), since = w.web().lane.stop!.since, SAID = "Your pause is over, but the lane is stopped.";

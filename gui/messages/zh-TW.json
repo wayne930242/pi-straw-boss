@@ -2532,6 +2532,8 @@
 	"sh_next_repair": "修好的那一件會先進來試，過了就自己繼續",
 	"sh_next_until": "{time} 自己再試一次",
 	"sh_next_press": "要有人按「繼續」才會再開始",
+	"sh_next_end": "按「繼續」只會結束這次停住，不會再合併新的",
+	"sh_stop_off": "這份清單停用了，不會再合併新的。",
 	"sh_hold": "暫停",
 	"sh_go": "繼續",
 	"sh_hold_lane": "先不再開始新的合併",

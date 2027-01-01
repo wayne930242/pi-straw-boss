@@ -2777,6 +2777,8 @@
 	"sh_next_repair": "The repair is tried first; if it passes, this goes on by itself",
 	"sh_next_until": "Tries again by itself {time}",
 	"sh_next_press": "Somebody has to press Go on",
+	"sh_next_end": "Go on only ends this stop; nothing new is merged",
+	"sh_stop_off": "This list is off, so nothing new is merged.",
 	"sh_hold": "Hold",
 	"sh_go": "Go on",
 	"sh_hold_lane": "Starts no new merge for now",
