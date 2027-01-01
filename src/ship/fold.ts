@@ -27,7 +27,7 @@ export interface Hold extends Of<"hold"> { n: number; since: number; by: string;
 export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
-export interface Owed { n: number; at: number; is: "back" | "off" | "hold" | "unknown"; entry?: string; on?: string }
+export interface Owed { n: number; at: number; is: "back" | "off" | "merged" | "hold" | "unknown"; entry?: string; on?: string }
 export interface State {
 	n: number;
 	/** Missing before the first call. */
@@ -99,6 +99,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			if (old) put(old.id, { state: "gone", since: e.at, replaced: id });
 			s.entries = { ...s.entries, [id]: { ...facts, id, place, first: place, state: "ready", since: e.at } };
 			s.places = Math.max(s.places, place);
+			s.owed = s.owed.filter((o) => o.is === "merged" || o.entry === undefined || s.entries[o.entry]?.branch !== e.branch); // who ships it again need not hear why it got off before
 			return s;
 		}
 		case "set": { const { v: _v, n: _n, at: _at, ev: _ev, by: _by, entry, ...said } = e; put(entry, said); return s; }
@@ -136,13 +137,13 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			const newer = waiting(s).find((x) => x.branch === mine.branch && x.id !== mine.id);
 			if (newer) put(newer.id, { place: mine.place });
 			put(e.entry, { state: "back", since: e.at, why: e.why, ...(e.run ? { run: e.run } : {}), ...(newer ? { replaced: newer.id } : {}), ...(j ? { left: { join: j.id, others: j.entries.length - 1 } } : {}) });
-			owe({ is: "back", entry: e.entry });
+			if (!newer) owe({ is: "back", entry: e.entry }); // else its work goes on in the newer one
 			return s;
 		}
 		case "merged": {
 			const { v: _v, n: _n, ev: _ev, by: _by, ...version } = e;
 			const places = e.entries.flatMap((id) => (s.entries[id] ? [{ id, place: s.entries[id].place, title: s.entries[id].title }] : []));
-			for (const id of e.entries) put(id, { state: "merged", since: e.at, version: e.version });
+			for (const id of e.entries) { put(id, { state: "merged", since: e.at, version: e.version }); if (s.entries[id]?.tickets.length) owe({ is: "merged", entry: id }); }
 			for (const x of Object.values(s.entries)) if (x.left?.join === e.join) put(x.id, { left: { ...x.left, version: e.version } });
 			const has = s.versions.find((x) => x.version === e.version); // the version that carried them already, tested
 			if (has) return { ...s, versions: s.versions.map((x) => (x === has ? { ...x, entries: [...x.entries, ...e.entries], places: [...x.places, ...places] } : x)) };
@@ -167,7 +168,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			s.owed = s.owed.filter((o) => o.on !== e.on || o.n === under?.n); // nobody need hear of a stop that is over
 			return s;
 		}
-		case "told": return { ...s, owed: s.owed.filter((o) => o.n !== e.of), told: { ...s.told, [e.of]: { session: e.session, name: e.name, as: e.as, at: e.at } } };
+		case "told": return { ...s, owed: s.owed.filter((o) => o.n !== e.of || (e.entry !== undefined && o.entry !== e.entry)), told: { ...s.told, [e.of]: { session: e.session, name: e.name, as: e.as, at: e.at } } };
 	}
 }
 const without = <T>(all: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key));

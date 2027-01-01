@@ -19,6 +19,7 @@ import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
 import type { TellDeps } from "./tell.ts";
+import { type Held, todoMoves } from "./todos.ts";
 import { type NameOf, viewOf } from "./view.ts";
 import { langOf, line, type Say, sayIn, short, since, whyLine, word } from "./words.ts";
 
@@ -282,6 +283,8 @@ export function createShip(d: ShipDeps) {
 		async request(r: ShipRequest): Promise<ShipReply> {
 			try {
 				const a = asked(r), verb = text(r.do) ?? "ready", job = { ready, withdraw, go, verdict, list, on: (x: Asked) => boss(x, "on"), off: (x: Asked) => boss(x, "off"), hold: (x: Asked) => boss(x, "hold") }[verb], own = r.role === "tab" ? (x: Asked) => answered(x, verb) : undefined;
+				// What a session's own look asks every 15 seconds (src/shiprows.ts): only the one that has the work now moves a todo.
+				if (!own && verb === "todos") return { ok: true, text: "", ...(lineageHead(d.stateDir, a.session) === a.session && Array.isArray(r.held) ? todoMoves([...homes.values()].map((h) => ({ id: h.id, s: h.store.state })), r.held as Held[], a.lang) : { moves: [], rows: [] }) };
 				if (!own && !job) return { ok: false, error: `ship: no verb ${line(verb, 40)}` };
 				if (!own && verb === "list") return await list(a);
 				const done = await turn("all", () => (own ?? job!)(a));

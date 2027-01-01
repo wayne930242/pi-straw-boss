@@ -133,7 +133,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `failed` | `target, version, why, run, undone?` | a deploy or its read-back failed |
 | `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
 | `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
-| `told` | `of, session, name, as` | somebody took the message about the event `of`; until then sb sends it again |
+| `told` | `of, entry?, session, name, as` | somebody took the message about the event `of`, for that entry where the event has several; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
 | `answer` | `plan, yes` | the boss pressed |
 | `allow` | `targets[] {target, deploy}` | his yes to a target |
@@ -459,7 +459,9 @@ A gate command that waits for CI is an ordinary gate: the head is on `ship/<vers
 
 **The todo.** `ready` hands the todo over to `car:<head>`, with `todo:hand-over` as today. `back` and `blame` send `todo:reopen`, an end sends `todo:settle` ([car settle](2026-12-23-car-settle.md)). When a version with a numeric label is live, sb also records `release:<name>/<target>@<label>`, so waits on a release go on by themselves.
 
-**An owner who has closed.** The entry goes on without it. A `back`, or the line that closes tickets, goes to its successor (`src/pool/lineage.ts`); a session that was put away is woken; else to the lead, else to the tower, with the branch and the reason. Each notice is kept until it was taken, and is sent again after a restart.
+**An owner who has closed.** The entry goes on without it. A `back`, or the line that closes tickets, goes to its successor (`src/pool/lineage.ts`); a session that was put away is woken; else to the lead, else to the tower, with the branch and the reason. Each notice is kept until it was taken, and is sent again after a restart. An owner whose tab is there but not connected is waited for 10 minutes, one that another wake opens until it is there. No `back` is told where a newer head of the branch is registered: the todo and the old link follow that one.
+
+**The moves.** A session asks every 15 seconds which of its todos have to move (`ship` with `do: todos`), and only the one that has the work now gets an answer. What is due is the difference between the registry and the todo, so no event records it. A `car:` link that no car has is looked up in the registries, at the one place where a car is looked up on the disk.
 
 ## Other machines
 
@@ -614,7 +616,7 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **5. The owner.** About 350 lines. After 1.
 
-- Files: `src/ship/tell.ts`, `src/shiprows.ts`, `src/server/{waitresolve,waitwatch,ticketwatch,todoseek}.ts`, `src/owner/ship.ts`.
+- Files: `src/ship/{tell,todos,fate}.ts`, `src/shiprows.ts`, `src/server/{shiphost,carfate,waitresolve,claimops,capops}.ts`, `src/owner/ship.ts`. `waitwatch`, `ticketwatch` and `todoseek` ask `carfate` and the slips of `capops`, so they stay as they are.
 - Tests first: `tests/ship-owner.test.ts` (hand-over, reopen, settle; one line for an entry with tickets, none without; replaced, and its old link; owner closed, put away, handed on; a notice survives a restart; `car:` waits read the registry as well as the car book).
 
 **6. What he sees.** About 650 lines. After 1, against `src/contracts/ship.ts` and sample data.

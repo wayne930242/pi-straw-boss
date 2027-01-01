@@ -42,6 +42,10 @@ export class ShipWorld {
 	now = Date.UTC(2027, 0, 4, 9);
 	/** Every message sent, by who took it. */
 	readonly told: { to: string; text: string }[] = [];
+	/** The ids the broker has: a message it took before is answered as then, and not sent again. */
+	readonly #taken = new Set<string>();
+	/** So many messages arrive while the server dies before it hears of it. */
+	lose = 0;
 	/** The live sessions, and who leads. */
 	live = ["main-1", "main-2", "lead-1"];
 	lead: string | undefined = "lead-1";
@@ -77,8 +81,8 @@ export class ShipWorld {
 			stateDir: this.stateDir, sessionsDir: this.sessions, worktrees: this.worktrees, cli: this.real ? CLI : "/sb/cli.mjs", env: { PATH: process.env.PATH, HOME: this.dir, PI_CODING_AGENT_DIR: join(this.dir, "agent") }, now: () => (this.real ? Date.now() : this.now), log: (event, facts) => void this.log.push(`${event} ${JSON.stringify(facts)}`),
 			nameOf: (session) => (this.live.includes(session) ? { name: session, live: true } : undefined),
 			tell: {
-				lang: () => "en", heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
-				send: async (to, text) => { this.told.push({ to, text }); return "delivered"; }, tower: () => undefined,
+				lang: () => "en", absent: async () => undefined, heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
+				send: async (to, text, id) => { if (!this.#taken.has(id)) (this.#taken.add(id), this.told.push({ to, text })); if (this.lose-- > 0) world.ship.close(); return "delivered"; }, tower: () => undefined,
 			},
 			tabs: this.tabs,
 			wrote: (e) => { if (!world.killAt?.(e)) return; world.killAt = undefined; world.ship?.close(); throw new Error("killed"); },

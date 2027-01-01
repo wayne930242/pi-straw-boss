@@ -51,6 +51,23 @@ The model comes from your settings for subagents.
 
 This version can open them, and the steps that ask for one come next.
 
+## What the owner hears
+
+The todo of a shipped branch closes, and its line shows where the branch is.
+Once the branch is merged, whatever waited for that todo goes on.
+If the branch comes back, the todo opens again with the reason, and its main gets one message with the end of the log.
+
+Other messages are rare.
+A merged branch whose title, name or commits mention a ticket gets one line with the ticket and the version, so that the main can close it.
+A merged branch without a ticket sends nothing.
+
+The main can close its tab after `ship`.
+If it handed its work on, its successor gets the message, and a main that sb put away is opened again.
+If nobody has the work any more, the project's lead hears of it, or the tower.
+
+Another main can wait for the branch with `waitsOn: "car:<commit>"`, as it does for a car of a merge train.
+If a newer commit takes the branch's place, the wait follows it.
+
 ## Tests start in an empty folder
 
 The test commands run in a worktree of sb's own, not in yours.

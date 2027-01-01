@@ -40,6 +40,16 @@ test("an entry that comes back names the others of its join, and the version the
 	assert.equal(fold(s, { v: 1, n: s.n + 1, at: 9, by: "sb", ev: "told", of: s.owed[0]!.n, session: "main-1", name: "web", as: "owner" }).owed.length, 0, "once told, nobody is owed");
 });
 
+test("who has to hear is owed for each entry: one merged with tickets, and nobody where a newer head has the work", () => {
+	const owed = (s: State) => s.owed.map((o) => [o.is, o.entry]), told = (s: State, entry?: string) => fold(s, { v: 1, n: s.n + 1, at: 9, by: "sb", ev: "told", of: s.owed[0]!.n, ...(entry ? { entry } : {}), session: "main-1", name: "web", as: "owner" });
+	const both = state(on, ready("ea", "fix/a", HEAD("a"), { tickets: ["APP-1"] }), ready("eb", "fix/b", HEAD("c"), { tickets: ["APP-2"] }), ready("ec", "fix/c", HEAD("f")), join("j1", ["ea", "eb", "ec"]), merged("j1", ["ea", "eb", "ec"]));
+	assert.deepEqual(owed(both), [["merged", "ea"], ["merged", "eb"]]);
+	assert.deepEqual(owed(told(both, "ea")), [["merged", "eb"]], "one of two that the same event ended");
+	const joined = [on, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"])] as const, back: Body = { ev: "back", entry: "ea", why: { is: "red" } };
+	assert.deepEqual(owed(state(...joined, ready("eb", "fix/a", HEAD("c")), back)), []);
+	assert.deepEqual([owed(state(...joined, back)), owed(state(...joined, back, ready("eb", "fix/a", HEAD("c"))))], [[["back", "ea"]], []], "who ships it again need not hear of it");
+});
+
 test("a newer head of a branch takes the place of the one that waits, in one event", () => {
 	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), ready("ec", "fix/a", HEAD("d")));
 	assert.deepEqual(waiting(s).map((e) => [e.id, e.place]), [["ec", 1], ["eb", 2]]);
