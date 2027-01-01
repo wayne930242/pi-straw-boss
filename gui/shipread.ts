@@ -122,12 +122,14 @@ function waiting(c: Ctx, w: Waiting): Kid {
 }
 /** What comes next for what stopped. */
 export const nextOf = (s: ShipStop, now: number): string => (s.next.is === "repair" ? m.sh_next_repair() : s.next.is === "until" ? (s.his ? ((x) => x[0]!.toUpperCase() + x.slice(1))(m.sh_goes_at({ time: when(s.next.at, now) })) : m.sh_next_until({ time: when(s.next.at, now) })) : m.sh_next_press());
+/** On a list that is off a press ends the stop, and nothing new is merged after it. */
+const ends = (c: Ctx, s: ShipStop) => c.v.on === "off" && s.next.is === "press";
 /** A stopped lane: yellow while an agent has it, orange and his when none could be told. */
 function stopped(c: Ctx, s: ShipStop): Kid {
 	const his: boolean = isHis(s), why = whyText(s.why), go = c.act(m.sh_go(), { do: "go", body: { on: "lane", since: s.since } }, his ? "" : "sh-solid"), card = h("section", { class: "sh-card", "data-tone": his ? "need" : "stopped" },
 		h("header", null, his ? pill("need", word(SHIP_WORDS.asks.words)) : pill("stopped", word(SHIP_WORDS.stopped.words)), h("small", null, span(c.now - s.since))),
-		h("h3", null, his ? m.sh_nobody_title() : s.his ? m.sh_lane_his() : why), say(his ? prose(m.sh_nobody_text({ why: word(WHY_WORDS[s.why.is]) }), s.why.text && cut(s.why.text)) : s.his ? m.sh_lane_his_text() : s.why.is === "base-red" ? m.sh_stop_text() : m.sh_stop_any()), s.why.raw && hc("p", "sh-mono", cut(code(s.why.raw))),
-		facts([m.sh_told(), s.told && cut(s.told.name, 80)], [m.sh_can(), his && m.sh_nobody_do()], [m.sh_next(), nextOf(s, c.now)]),
+		h("h3", null, his ? m.sh_nobody_title() : s.his ? m.sh_lane_his() : why), say(his ? prose(m.sh_nobody_text({ why: word(WHY_WORDS[s.why.is]) }), s.why.text && cut(s.why.text)) : ends(c, s) ? m.sh_stop_off() : s.his ? m.sh_lane_his_text() : s.why.is === "base-red" ? m.sh_stop_text() : m.sh_stop_any()), s.why.raw && hc("p", "sh-mono", cut(code(s.why.raw))),
+		facts([m.sh_told(), s.told && cut(s.told.name, 80)], [m.sh_can(), his && m.sh_nobody_do()], [m.sh_next(), ends(c, s) ? m.sh_next_end() : nextOf(s, c.now)]),
 		hc("div", "sh-acts", his && c.opener("sh-solid"), go), c.note("stop"));
 	return card;
 }

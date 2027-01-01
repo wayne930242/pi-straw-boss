@@ -99,7 +99,7 @@ button.sh-head[aria-expanded]::after, .sh-more::before { transform: rotate(90deg
 .sh-state > small { margin-left: 6px; }
 .sh-ends > small { margin-left: auto; }
 .sh-page .sh-piece > h2 + * { margin-top: 4px; }
-.sh-page .sh-piece > h2 + .sh-note { margin-top: 12px; }
+.sh-page .sh-piece > h2 + :is(.sh-note, .sh-card) { margin-top: 12px; }
 .sh-page .sh-piece > .sh-label { margin-top: 16px; font-size: var(--sh-l, 13px); }
 .sh-page .sh-piece > .sh-label + * { margin-top: 2px; }
 .sh-piece > :is(.sh-row, .sh-group, .sh-rows), .sh-steps { margin-inline: -12px; }
