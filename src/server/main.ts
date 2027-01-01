@@ -82,7 +82,7 @@ import { addExpect, readNotes } from "./towerrunstore.ts";
 import { addEntry } from "./logbook.ts";
 import { createTowers } from "./towers.ts";
 import type { Towers, TowersOptions } from "./towertypes.ts";
-import { headCommand, markWaitAnswered } from "./headcmds.ts";
+import { headCommand, holdSheetReply, markWaitAnswered } from "./headcmds.ts";
 import { requesterFrom } from "../autostate.ts";
 import { rotations } from "../rotationmarks.ts";
 import { createAutoMode } from "./automode.ts";
@@ -552,7 +552,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if (request.answers !== undefined && !answers) return Promise.resolve({ ok: false, error: "answers names a wait: W and its number" });
 				const refusal = request.cmd === "head-event" ? notAnAnswer(answers, text(request.text, 16_384)) : undefined;
 				if (refusal) return Promise.resolve(refusal);
-				return answer((t) => headCommand(t, request.cmd, text(request.text, 16_384), { asker: text(request.asker, 128), ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}), ...(answers ? { answers } : {}), ...(text(request.id, 64) ? { id: text(request.id, 64)! } : {}) }));
+				return answer((t) => headCommand(t, request.cmd, text(request.text, 16_384), { asker: text(request.asker, 128), ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}), ...(answers ? { answers } : {}), ...(text(request.id, 64) ? { id: text(request.id, 64)! } : {}), sheetDigest: request.sheetDigest }));
 			}
 			case "close-tower":
 				return workspace ? answer((t) => t.close(workspace)) : Promise.resolve({ ok: false, error: "close-tower needs a workspace" });
@@ -597,7 +597,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 				if (request.answers !== undefined && !answers) return Promise.resolve({ ok: false, error: "answers names a wait: W and its number" });
 				const refusal = notAnAnswer(answers, body);
 				if (refusal) return Promise.resolve(refusal);
-				return workspace && body ? answer(async (t) => ({ queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers, body, undefined, text(request.asker, 128)) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
+				return workspace && body ? answer(async (t) => (await holdSheetReply(t, workspace, answers, body, request.sheetDigest), { queued: t.runs.boss(workspace, body, "the boss", { present: request.present === true, ...(bossDoor(request.door) ? { door: bossDoor(request.door)! } : {}), ...(requesterFrom(request) ? { requester: requesterFrom(request)! } : {}) }).id, ...(answers ? { answered: await markWaitAnswered(t, workspace, answers, body, undefined, text(request.asker, 128), request.sheetDigest) } : {}) })) : Promise.resolve({ ok: false, error: "tower-event needs a workspace and text" });
 			}
 			// The tower prompt in the standing pane (towerprompt/, standing.ts): it polls for the state it shows and for the order to leave, says Ctrl+D, and says it is gone. It starts nothing and holds no run token;
 			// its requests are a session's or a shell's, as the CLI's, and a server that is still loading tells it to wait.

@@ -29,7 +29,7 @@ import { localeOf } from "../locale.ts";
 import { pressRule } from "./ruleops.ts";
 import { lateNotice, pressRequest } from "./waitpress.ts";
 import { commandSettle, reopenRequest, settleRequest } from "./waitsettle.ts";
-import { noteWaitAnswer, waitReply } from "./waitanswer.ts";
+import { noteWaitAnswer, sheetReplyCheck, waitReply } from "./waitanswer.ts";
 import { type Entry, memoryRequest } from "./towermemory.ts";
 import { readTowerRuns } from "./towerruns.ts";
 import { createGate } from "./towergate.ts";
@@ -237,6 +237,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 		memory: (workspace, json, via) => {
 			// The head's constant key reaches head/ whether or not a head service stands (towerstore.ts `HEAD_KEY`).
 			if (workspace !== HEAD_KEY && !services.has(workspace)) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
+			if (json.op === "sheet-reply") return sheetReplyCheck({ slot, now, autoOn: () => core.o.auto?.view().on === true }, workspace, json);
 			if (json.op === "wait-noted" && via === "ask") return noteWaitAnswer(slot, workspace, now(), json);
 			if (json.op === "settle" && json.command !== true) return settleRequest({ slot, now, log, successor: (id) => rotatedTo(slot.stateDir, id), away: autoView }, workspace, json, via);
 			if (json.op === "press" || json.op === "wait-notice" || json.op === "reopen" || json.op === "settle" || json.op === "reply") {

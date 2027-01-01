@@ -19,7 +19,8 @@ interface Row {
 }
 export interface Mark {
 	name: string; digest: string; answerId: string; label: string;
-	answer: { replies: [Reply] } | { cancel: true } | { workspace: string; press: Record<string, unknown> };
+	/** `wait`: own words on a wait card, which go as its reply (waitcmd.ts) and not as a need card's answer. */
+	answer: { replies: [Reply]; wait?: { workspace: string; id: string; head?: true } } | { cancel: true } | { workspace: string; press: Record<string, unknown> };
 }
 export type Marks = Map<string, Mark>;
 const reply = (m?: Mark) => m && "replies" in m.answer ? m.answer.replies[0] : undefined;
@@ -29,6 +30,8 @@ const risk = { production: "正式區", delete: "刪除", access: "權限", mone
 const english = { production: "production", delete: "delete", access: "access", money: "money", outside: "external" };
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, " ");
 const project = (r: AskRecord) => r.asker.workspaceLabel || r.asker.workspace || r.asker.name;
+/** A wait card he still has to answer. One he replied to is its tower's to resolve, as `/boss wait` passes it by. */
+const waiting = (w: Listed["rows"][number]["wait"]) => pending(w) && (w.state !== "answered" || !!w.press);
 function rows(s: Snapshot, zh: boolean): Row[] {
 	const groups = new Map<string, Row[]>();
 	for (const c of s.cards) {
@@ -40,14 +43,14 @@ function rows(s: Snapshot, zh: boolean): Row[] {
 	const result = [...groups.values()].flat();
 	for (const row of s.waits.rows) {
 		const { wait, tower } = row;
-		if (!pending(wait)) continue;
+		if (!waiting(wait)) continue;
 		// Bind the press to the server's exact row, before the terminal's second cleaning pass.
 		const digest = digestOf([tower.waits.find(w => w.id === wait.id)]);
 		result.push({ key: `wait:${tower.workspace}/${wait.id}`, digest, name: `${wait.id} [${tower.label}]`, question: wait.card?.do ?? wait.text, wait: row, group: "wait", label: zh ? "原有等待卡" : "Wait cards" });
 	}
 	return result;
 }
-export const openCount = (s: Snapshot) => s.cards.filter(c => c.state === "open").length + s.waits.rows.filter(r => pending(r.wait)).length;
+export const openCount = (s: Snapshot) => s.cards.filter(c => c.state === "open").length + s.waits.rows.filter(r => waiting(r.wait)).length;
 export function sheetTitle(s: Snapshot, zh: boolean, status = false): string {
 	const current = s.round?.state === "collecting", target = current && s.round?.until, count = openCount(s);
 	return [zh ? "今晚" : "Tonight", ...(!status && target ? [`${zh ? "做到" : "until"} ${clock(target)}`] : []), ...(current ? [`${s.reported ?? 0}/${s.asked ?? 0} ${zh ? "已回" : "reported"}`] : []), zh ? `${count} 張待決` : `${count} open`, ...(status ? ["/boss auto ask"] : [])].join(" · ");
@@ -72,16 +75,22 @@ interface Screen {
 export interface End { batch?: Marks; reason?: string; changed: string[] }
 const quiet = 10 * 60_000;
 const versions = (items: Row[]) => items.map(r => `${r.key} ${r.digest}`).join("\n");
+/** What the own-words field of a secret card is for: the secret itself is entered by the card's own steps. */
+const secretNote = (r: Row, zh: boolean) => r.wait?.wait.card?.type !== "secret" ? undefined : zh ? "只寫訊息，不要貼密鑰" : "A message only. Do not paste the secret";
 function choices(r: Row, lang: Locale): Option[] {
 	const zh = lang === "zh-TW";
 	if (r.wait) {
 		const { wait, tower } = r.wait;
-		return actsOf(lang, false, tower, wait, { ask: true }).flatMap<Option>(({ label, act }) => {
+		const presses = actsOf(lang, false, tower, wait, { ask: true }).flatMap<Option>(({ label, act }) => {
 			const press = act.kind === "press" ? act.json : act.kind === "skip" ? { op: "press", id: wait.id, act: "decline" } : undefined;
 			if (!press) return [];
 			const choice = press.act === "choose" ? wait.card?.options?.[Number(press.option)] : undefined;
 			return [{ label: choice?.label ?? label, description: choice?.then, answer: { workspace: tower.workspace, press } }];
 		});
+		// His own words stand before the decline, as on a need card.
+		const decline = presses.findIndex(o => o.answer && "press" in o.answer && o.answer.press.act === "decline");
+		presses.splice(decline < 0 ? presses.length : decline, 0, { label: typeLabel(lang), description: secretNote(r, zh) });
+		return presses;
 	}
 	const c = r.card!, n = c.need!, options = c.questions![0].options;
 	const order = [n.recommend, ...options.map((_, i) => i).filter(i => i !== n.recommend)];
@@ -348,7 +357,8 @@ export async function drawSheet(d: Screen): Promise<End> {
 						if (enter && !canPress(index)) return;
 						if (field === "text") {
 							const prior = reply(marks.get(r.key)), note = prior?.text ? prior.note : undefined;
-							mark(r, text, { replies: [{ text, ...(note ? { note } : {}) }] }, "text"); edit = undefined; return advance();
+							const w = r.wait, wait = w && { workspace: w.tower.workspace, id: w.wait.id, ...(w.tower.head ? { head: true as const } : {}) };
+							mark(r, text, { replies: [{ text, ...(note ? { note } : {}) }], ...(wait ? { wait } : {}) }, "text"); edit = undefined; return advance();
 						}
 						const prior = marks.get(r.key), saved = reply(prior);
 						if (prior && saved && selected(r, optionsOf(r)[index])) {
@@ -383,12 +393,17 @@ export async function drawSheet(d: Screen): Promise<End> {
 					if (!options[index].answer && !options[index].clear) begin("text");
 					return;
 				}
-				const note = matchesKey(data, "n");
-				if (!enter && !note && !options[digit] || (digit < 0 && index < 0)) return;
+				if (matchesKey(data, "n")) {
+					// Always a field, on the first press: the row's note where it takes one, else the card's own words. Only the answer's Enter asks for the card's text to have been read.
+					if (!page.fits) return;
+					const o = options[index];
+					if (r.card && o && (o.index !== undefined || selected(r, o))) return begin("note");
+					index = options.findIndex(o => !o.answer && !o.clear); return begin("text");
+				}
+				if (!enter && !options[digit] || (digit < 0 && index < 0)) return;
 				if (!canPress(digit >= 0 ? digit : index)) return;
 				if (digit >= 0) index = digit;
 				const o = options[index];
-				if (note) { if (r.card && (o.index !== undefined || selected(r, o))) begin("note"); return; }
 				if (o.clear) { lose(r.key); marks.delete(r.key); visit(at); return; }
 				if (!o.answer) return begin("text");
 				pick(r, o); advance();
@@ -470,11 +485,13 @@ export async function drawSheet(d: Screen): Promise<End> {
 					const prior = reply(marks.get(r.key)), draft = drafts.get(`text:${r.key}`)?.text;
 					const options = optionsOf(r).map(o => ({ label: plain(!o.answer && !o.clear ? draft ?? prior?.text ?? o.label : o.label),
 						description: o.description && plain(o.description), confirmed: selected(r, o) && !(!o.answer && draft && draft !== prior?.text) }));
-					const noteDraft = drafts.get(draftId(r, "note"));
+					const noteDraft = drafts.get(draftId(r, "note")), row = optionsOf(r)[index], secret = secretNote(r, zh);
+					const noted = !!r.card && !!row && (row.index !== undefined || selected(r, row));
 					if (edit) warnings.push(edit.editor.status());
+					if (edit?.field === "text" && secret) warnings.push(secret);
 					if (edit?.closed) warnings.push(zh ? "這張卡已回答或撤回，未送出。可複製文字 · Esc 返回" : "Already answered or withdrawn. Not sent. Copy your text · Esc back");
 					const lines = drawAsk(theme, width, height, page, { ...common, question: plain(`${r.label} · ${r.name}${r.card ? ` · ${r.card.asker.name}` : ""}　${r.question}`),
-						context: context(r, lang).map(plain), options, notes: !!r.card, note: prior?.note,
+						context: context(r, lang).map(plain), options, notes: noted || "own", note: prior?.note,
 						noteDraft: noteDraft && plain(noteDraft.text),
 						input: edit?.field === "text" ? edit.editor.view : undefined, noteEditor: edit?.field === "note" ? edit.editor.view : undefined });
 					drawn = page.fits;

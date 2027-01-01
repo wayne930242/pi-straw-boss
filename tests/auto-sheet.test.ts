@@ -25,7 +25,7 @@ afterEach(async () => { for (const world of worlds.splice(0)) await world.stopAl
 async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(), id = "boss") {
 	if (!worlds.includes(world)) worlds.push(world);
 	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), due = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
-	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, typed: false, settle: undefined as { ok: boolean; [key: string]: unknown } | undefined, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[] };
+	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, typed: false, settle: undefined as { ok: boolean; [key: string]: unknown } | undefined, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[], headWaits: [] as Record<string, unknown>[], reply: undefined as { ok: boolean; [key: string]: unknown } | undefined };
 	const ask = async (r: Record<string, unknown>) => {
 		requests.push(r);
 		if (r.cmd === "gui-lan-face" && r.typed) return { ok: true, typed: state.typed };
@@ -34,10 +34,11 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 		if (r.cmd === "auto-alert") { state.round.words.push({ text: String(r.words) }); return { ok: true, amended: true, telling: ["Alice", "Bob"], round: state.round, cli: "node cli.mjs" }; }
 		if (r.cmd === "auto-round") return state.lost ? { ok: false, error: "no server" } : { ok: true, round: structuredClone(state.round), cards: structuredClone(cards), asked: 36, reported: 23, open: cards.length };
 		if (r.cmd === "boss-waits" && state.late) { state.now += state.late; state.late = 0; }
-		if (r.cmd === "boss-waits") return { ok: true, auto: { on: state.auto }, towers: [{ workspace: "wA", label: "Alpha", waits: state.waits }] };
+		if (r.cmd === "boss-waits") return { ok: true, auto: { on: state.auto }, towers: [...(state.headWaits.length ? [{ workspace: "head", label: "head tower", head: true, waits: state.headWaits }] : []), { workspace: "wA", label: "Alpha", waits: state.waits }] };
 		if (r.cmd === "auto-answer") await state.hold;
 		if (r.cmd === "auto-answer") return { ok: true, results: (r.answers as AskRecord[]).map(({ id }) => id === state.fail ? { id, status: 409, reason: "answered elsewhere" } : { id, status: 200, outcome: "accepted" }) };
 		if (r.cmd === "tower-memory") return { ok: true, status: 200, body: {} };
+		if (r.cmd === "tower-event" || r.cmd === "head-event") return state.reply ?? { ok: true, queued: "e1", answered: r.answers };
 		return { ok: true };
 	};
 	const a = world.agent({ id, pane: "wA:p1", tab: "wA:t1", env: { LC_ALL: locale }, ui: true, deps: { ask, now: () => state.now, face: { every: (fn, ms) => (ticks.set(fn, ms), due.set(fn, state.now + ms), () => void ticks.delete(fn)) } } });
@@ -79,7 +80,7 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 			}
 		},
 		notes: () => a.notices.map(n => n.text).join("\n"),
-		sends: () => requests.filter(r => r.cmd === "auto-answer" || r.cmd === "tower-memory"),
+		sends: () => requests.filter(r => ["auto-answer", "tower-memory", "tower-event", "head-event"].includes(String(r.cmd))),
 		answers: () => requests.find(r => r.cmd === "auto-answer")?.answers as { id: string; digest: string; answerId: string; replies?: unknown[]; cancel?: boolean }[],
 	};
 }
@@ -422,7 +423,7 @@ test("a revised question keeps the cursor on the option he was on, or on none wh
 	const t = await terminal(2), { done } = await t.open(); t.key(down); assert.match(t.draw(), /❯ 2\. 原樣/);
 	t.cards[0]!.digest = "new"; t.cards[0]!.need!.recommend = 0; await t.tick(); assert.match(t.draw(), /❯ 1\. 原樣（建議）/);
 	t.cards[0]!.digest = "newer"; t.cards[0]!.questions![0]!.options[0] = "照舊"; await t.tick(); assert.doesNotMatch(t.draw(), /❯/);
-	t.key(enter, "n"); assert.doesNotMatch(t.draw(), /■|備註：/); t.key(down); assert.match(t.draw(), /❯ 1\. 照舊/); t.key(enter); assert.match(t.draw(), /■ Q1 /);
+	t.key(enter); assert.doesNotMatch(t.draw(), /■|備註：/); t.key(down); assert.match(t.draw(), /❯ 1\. 照舊/); t.key(enter); assert.match(t.draw(), /■ Q1 /);
 	t.key(esc); await done;
 });
 
@@ -682,11 +683,11 @@ test("a digit first reveals its distant row, then pages through any missing cont
 });
 
 test("even after reading every option, a hidden sheet row needs a fresh press after it is drawn", async () => {
-	for (const key of [enter, "1", "n"]) {
+	for (const key of [enter, "1"]) {
 		const t = await terminal(1); t.cards[0].questions![0].options = Array.from({ length: 8 }, (_, i) => `${i}` + "選".repeat(65));
 		const { done } = await t.open(); t.key(pg, pg, pg, pg); assert.doesNotMatch(t.draw(), /❯\s+1\./);
 		t.key(key); assert.doesNotMatch(t.draw(), /■|備註：/); assert.match(t.draw(), /❯\s+1\./);
-		t.key(key); if (key === "n") { assert.match(t.draw(), /備註：/); t.key(esc); assert.doesNotMatch(t.draw(), /備註：/); } else assert.match(t.draw(), /■ Q1/);
+		t.key(key); assert.match(t.draw(), /■ Q1/);
 		t.key(esc); await done;
 	}
 });
@@ -1046,4 +1047,109 @@ test("a sheet that his phone typed into sends the answers and keeps back the car
 		assert.deepEqual(t.sends().map((r) => r.cmd), typed ? ["auto-answer"] : ["auto-answer", "tower-memory"]);
 		if (typed) assert.match(t.a.notices.at(-1)!.text, /電腦前輸入機密.*手機操作過/); else assert.equal((t.sends()[1]!.json as { act: string }).act, "secret");
 	}
+});
+
+// Own words on every card (#269): a wait card takes them too, and `n` always opens a text field.
+const waitCard = (id: string, over: Record<string, unknown> = {}) => ({ id, state: "open", text: "等候", at: "2026-12-25", card: { type: "choice", do: "選哪個？", options: [{ label: "東", then: "往東" }, { label: "西", then: "往西" }] }, ...over });
+const own = "自行輸入。", noteHint = /按 n 新增備註/, typeHint = /按 n 自行輸入/;
+
+test("a wait card of a workspace tower and of the head tower takes own words; they go by the reply's own request, only after the confirmation", async () => {
+	const t = await terminal(1); t.state.waits.push(waitCard("W1")); t.state.headWaits.push(waitCard("W42"));
+	const { done } = await t.open(); t.key(tab); assert.match(t.draw(), /W42 \[head tower\]/); assert.ok(t.draw().includes(own)); assert.match(t.draw(), typeHint);
+	t.key("n", "先等一下", enter); assert.match(t.draw(), /W1 \[Alpha\]/); assert.ok(t.draw().includes(own));
+	t.key("3", "改成週五", enter); assert.match(t.draw(), /要改第1頁嗎/, "the open question comes next"); t.key(prev); assert.match(t.draw(), /送出 2 張 · 1 張未答/); assert.match(t.draw(), /→ 先等一下[\s\S]*→ 改成週五/); assert.equal(t.sends().length, 0);
+	t.key(send); await done;
+	const [head, tower] = t.sends();
+	assert.deepEqual([head!.cmd, head!.text, head!.answers, head!.workspace, head!.sheetDigest], ["head-event", "先等一下", "W42", undefined, digestOf([t.state.headWaits[0]])]);
+	assert.deepEqual([tower!.cmd, tower!.workspace, tower!.text, tower!.answers, tower!.present, tower!.sheetDigest, tower!.asker], ["tower-event", "wA", "改成週五", "W1", true, digestOf([t.state.waits[0]]), undefined]);
+	assert.deepEqual([head!.session, tower!.session, t.sends().length], ["boss", "boss", 2]); assert.match(t.notes(), /已送出 2 張/);
+});
+
+test("the own-words row of a wait card opens by its number and by the arrows, like a question's", async () => {
+	for (const keys of [["3"], [down, down]]) {
+		const t = await terminal(0); t.state.waits.push(waitCard("W1")); const { done } = await t.open();
+		t.key(...keys, "好", enter, send); await done; assert.deepEqual([t.sends()[0]!.cmd, t.sends()[0]!.text], ["tower-event", "好"]);
+	}
+});
+
+test("n on every kind of row opens a text field, and the footer says which", async () => {
+	for (const [lang, note, type] of [["zh_TW.UTF-8", noteHint, typeHint], ["en_US.UTF-8", /n to add notes/, /n to type your own/]] as const) {
+		// A need card: both options take a note; the rows after the own-words row lead to the card's own words.
+		for (const [keys, noted] of [[[], true], [[down], true], [[down, down, down], false]] as const) {
+			const t = await terminal(1, lang), { done } = await t.open(); t.key(...keys);
+			assert.match(t.draw(), noted ? note : type); assert.doesNotMatch(t.draw(), noted ? type : note);
+			t.key("n", "甲");
+			if (noted) assert.match(t.draw(), /(備註：|Notes:)[\s\S]*甲/); else assert.match(t.draw(), /❯ 3\. 甲/);
+			t.key(esc); if (t.component) t.key(esc); await done;
+		}
+		// A marked card: the Decline row, then "Clear answer".
+		for (const row of [1, 2]) {
+			const t = await terminal(1, lang), { done } = await t.open(); t.key("1", tab, ...Array(row === 1 ? 3 : 4).fill(down));
+			assert.match(t.draw(), /❯ (4|5)\. /); assert.match(t.draw(), type); t.key("n", "乙"); assert.match(t.draw(), /❯ 3\. 乙/); t.key(esc); await done;
+		}
+		// A wait card: a press, its skip (the decline), and the empty own-words row's neighbour.
+		for (const keys of [[], [down], [down, down, down]]) {
+			const t = await terminal(0, lang); t.state.waits.push(waitCard("W1")); const { done } = await t.open(); t.key(...keys);
+			assert.match(t.draw(), type); assert.doesNotMatch(t.draw(), note); t.key("n", "丙"); assert.match(t.draw(), /❯ 3\. 丙/); t.key(esc); await done;
+		}
+		// His own words marked: the row takes a note, as before.
+		const t = await terminal(1, lang), { done } = await t.open(); t.key("3", "丁", enter, prev);
+		assert.match(t.draw(), note); t.key("n", "戊"); assert.match(t.draw(), /(備註：|Notes:)[\s\S]*戊/); t.key(esc); if (t.component) t.key(esc); await done;
+	}
+});
+
+const longWait = () => waitCard("W1", { card: { type: "action", do: "請" + "確認".repeat(120), happened: "發生".repeat(200), after: "之後".repeat(200) } });
+test("n opens its field on the first press on a long card in 24 rows; an answer still needs the card seen at Enter", async () => {
+	for (const [kind, keys, field] of [["note", [], /備註：[\s\S]*字/], ["decline", [down, down, down], /❯ 3\. 字/], ["wait", [], /❯ 2\. 字/]] as const) {
+		const t = await terminal(kind === "wait" ? 0 : 1); if (kind === "wait") t.state.waits.push(longWait()); else Object.assign(t.cards[0]!.need!, LONG_CARD);
+		const { done } = await t.open(); t.key(...keys);
+		t.component!.handleInput!("n"); t.pause(50); t.key("字"); assert.match(t.draw(), field, kind);
+		if (kind !== "note") {
+			t.key(enter); assert.doesNotMatch(t.draw(), /■|檢查你的答案/, "the card is not all seen yet");
+			for (let i = 0; i < 20 && !/檢查你的答案/.test(t.draw()); i++) t.key(enter);
+			assert.match(t.draw(), /檢查你的答案/); t.key(pg, pg, pg); assert.match(t.draw(), /→ 字/, "a long question pushes his words below the review's first screen");
+		}
+		t.key(esc); if (t.component) t.key(esc); await done; assert.equal(t.sends().length, 0);
+	}
+});
+const LONG_CARD = { why: "因".repeat(500), because: "果".repeat(500), without: "停".repeat(500) };
+
+test("own words the server did not mark the wait answered by are not sent: the card stays, the words are shown to copy", async () => {
+	for (const [reply, kept, line] of [[{ ok: true, queued: "e1", answered: false }, false, /W1 \[Alpha\]: .*沒有標為回覆/], [{ ok: false, error: "W1 changed or closed after it was shown; read it again" }, true, /W1 \[Alpha\]: W1 changed/]] as const) {
+		const t = await terminal(0); t.state.waits.push(waitCard("W1")); t.state.reply = reply;
+		const { done } = await t.open(); t.key("n", "原本的話", enter, send); await done;
+		assert.match(t.notes(), /已送出 0 張/); assert.match(t.notes(), line); assert.match(t.notes(), /請複製：\n原本的話/);
+		const again = await t.open(); if (kept) assert.match(t.draw(), /■ W1/); else assert.match(t.draw(), /□ W1/); t.key(esc); await again.done;
+	}
+});
+
+test("a wait card that changed since he wrote is not answered with the old words, marked or still in the editor", async () => {
+	for (const where of ["mark", "editor", "last look"]) {
+		const t = await terminal(0); t.state.waits.push(waitCard("W1")); const { done } = await t.open();
+		t.key("n", "舊的話"); if (where !== "editor") t.key(enter);
+		t.state.waits[0] = waitCard("W1", { card: { type: "choice", do: "換了個問題？", options: [{ label: "北", then: "往北" }] } });
+		if (where !== "last look") await t.tick();
+		if (where === "editor") { assert.match(t.draw(), /已回答或撤回.*未送出/); t.key(enter); assert.equal(t.sends().length, 0); t.key(esc); }
+		else if (where === "mark") { assert.match(t.draw(), /W1 \[Alpha\]: 已變更或關閉/); assert.match(t.notes(), /舊的話/); }
+		else { t.key(send); await settle(); assert.doesNotMatch(t.draw(), /檢查你的答案/); assert.match(t.notes(), /舊的話/); }
+		assert.equal(t.sends().length, 0); if (t.component) t.key(esc); await done;
+		if (where === "editor") assert.match(t.notes(), /舊的話/);
+	}
+});
+
+test("own words on a wait card in a sheet his phone typed into wait for the ↓ like every send", async () => {
+	const t = await terminal(0); t.state.waits.push(waitCard("W1")); t.state.typed = true;
+	const { done } = await t.open(); t.key("n", "好", enter); t.pause(1100); t.key(enter); await settle(); assert.equal(t.sends().length, 0);
+	t.pause(1100); t.key(send); await done; assert.deepEqual(t.sends().map(r => r.cmd), ["tower-event"]);
+});
+
+test("a wait card he already replied to is not asked again", async () => {
+	const t = await terminal(1); t.state.waits.push(waitCard("W1", { state: "answered", answered: "2026-12-26" }));
+	const { done } = await t.open(); assert.match(t.draw(), /1 張待決/); assert.doesNotMatch(t.draw(), /W1/); t.key(esc); await done;
+});
+
+test("a secret card's field says it is for a message, not for the secret, and its words can still be sent", async () => {
+	const t = await terminal(0); t.state.waits.push(waitCard("W1", { card: { type: "secret", do: "輸入部署權杖", secret: { name: "DEPLOY" } } }));
+	const { done } = await t.open(); assert.match(t.draw(), /只寫訊息，不要貼密鑰/); t.key("n"); assert.match(t.draw(), /只寫訊息，不要貼密鑰/);
+	t.key("晚點弄", enter, send); await done; assert.equal(t.sends()[0]!.text, "晚點弄");
 });

@@ -7,9 +7,14 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { createControl, type ControlDeps, type Reply, type TowerPanel } from "../src/control.ts";
 import { HEAD_KEY } from "../src/headkey.ts";
+import { digestOf } from "../src/owners.ts";
+import { UNATTENDED } from "../src/server/autoops.ts";
+import { askRefused } from "../src/server/waitpress.ts";
+import { callControl } from "../src/server/socket.ts";
 import type { Found } from "../src/net.ts";
 import type { Slot } from "../src/server/record.ts";
 import { addWait, emptyMemory, memoryRequest, memorySection, memorySummary, readMemory, updateMemory } from "../src/server/towermemory.ts";
+import { TowerWorld } from "./tower-world.ts";
 
 // The boss answers a wait the tower recorded on them (docs/specs/2026-10-26-sb-backend.md, Tower memory, Waits): the message names the wait it answers (`answers: "W3"` on the session's `input`), the server marks that wait
 // `answered` once the tower took the message, the snapshot carries it (`bossWaits[].answered`) so no view raises it again, and the tower's brief says the boss replied.
@@ -132,4 +137,41 @@ test("an answered wait does not count toward the cap of 12 open waits: the boss'
 test("both run prompts tell the run what a wait row that says `answered by the boss` asks of it", async () => {
 	const { readFileSync } = await import("node:fs");
 	for (const file of ["tower-run.md", "head-run.md"]) assert.match(readFileSync(new URL(`../prompts/${file}`, import.meta.url), "utf8"), /`answered by the boss`.*resolve the wait, or restate it as a new wait/s, file);
+});
+
+// The decision sheet's reply (#269) is bound to the row it showed, as its press is: a wait that changed since is answered by nobody, and nothing is queued for the tower.
+test("a reply bound to the shown card (`sheetDigest`) is refused before it is queued when the card changed, auto mode is on or it looks like a key; else it is queued and marks the wait", async (t) => {
+	const world = new TowerWorld(); world.setFlag(true); world.env.LANG = "en_US.UTF-8"; world.runTimers = { hold: 120 };
+	t.after(() => world.close());
+	const s = await world.start(); await s.handle.ready;
+	const ask = async (cmd: Record<string, unknown>) => (await callControl(s.handle.endpoint, world.record()!.secret, cmd as { cmd: string })).reply as Record<string, unknown> & { ok: boolean; error?: string };
+	assert.equal((await ask({ cmd: "ensure-tower", workspace: "wA" })).ok, true);
+	const head = await world.expose!.head.ensure();
+	for (const key of ["wA", HEAD_KEY]) updateMemory(world.slot, key, Date.now(), (m) => void m.entries.push({ kind: "wait", id: "W1", text: "Deploy?", by: "run", via: "run", at: ISO(Date.now()), run: "r1", for: "boss", state: "open", card: { type: "choice", lang: "en", happened: "The build passed.", do: "Deploy?", options: [{ label: "Yes", then: "go" }, { label: "No", then: "stop" }] } }));
+	const digest = async (key: string) => {
+		const got = await ask({ cmd: "boss-waits", ask: true });
+		return digestOf([(got.towers as { workspace: string; waits: { id: string }[] }[]).find((x) => x.workspace === key)!.waits.find((w) => w.id === "W1")]);
+	};
+	const state = (key: string) => readMemory(world.slot, key, Date.now()).memory.entries.find((e) => e.id === "W1")!;
+	for (const [cmd, key, extra] of [["tower-event", "wA", { workspace: "wA", present: true }], ["head-event", HEAD_KEY, {}]] as const) {
+		const say = (text: string, sheetDigest: string) => ask({ cmd, ...extra, text, answers: "W1", sheetDigest });
+		const old = await digest(key);
+		updateMemory(world.slot, key, Date.now(), (m) => { m.entries.find((e) => e.id === "W1")!.card!.do = "Deploy now?"; });
+		const stale = await say("yes, go", old);
+		assert.equal(stale.ok, false); assert.match(stale.error!, /changed or closed/); assert.equal(stale.queued, undefined);
+		const keyed = await say("token ghp_0123456789abcdefghijklmnopqrstuvwxyz", await digest(key));
+		assert.equal(keyed.ok, false); assert.match(keyed.error!, /secret|key/); assert.equal(state(key).state, "open");
+		const sent = await say("yes, go", await digest(key));
+		assert.deepEqual([sent.ok, sent.answered], [true, "W1"], JSON.stringify(sent));
+		assert.deepEqual([state(key).state, state(key).response?.text], ["answered", "yes, go"]);
+	}
+	assert.ok(head.workspace);
+});
+
+test("the server's rules of an `ask` read and press hold for a sheet's reply: refused on a device with no boss at it", () => {
+	for (const cmd of ["tower-event", "head-event"]) {
+		assert.equal(askRefused({ cmd, sheetDigest: "d" }, () => true), UNATTENDED);
+		assert.equal(askRefused({ cmd, sheetDigest: "d" }, () => false), undefined);
+		assert.equal(askRefused({ cmd }, () => true), undefined, "the boss's typed message keeps its way in");
+	}
 });

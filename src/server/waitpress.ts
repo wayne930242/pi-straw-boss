@@ -31,11 +31,11 @@ const byOf = (via: PressDoor): AnsweredBy => (via === "gui" || via === "phone" |
 /** The doors a control request may name (main.ts): the GUI's is its own route's, never a client's word. */
 export const doorOf = (via: unknown): PressDoor => (via === "prompt" || via === "run-pane" || via === "ask" ? via : "pi");
 /**
- * `boss_wait_ask` on a device with no boss at it (autoops.ts `UNATTENDED`): its read of the list (`boss-waits` with `ask: true`) and its press (`tower-memory` with `via: "ask"`) are refused, so no card is drawn there.
+ * `boss_wait_ask` on a device with no boss at it (autoops.ts `UNATTENDED`): its read of the list (`boss-waits` with `ask: true`), its press (`tower-memory` with `via: "ask"`) and the decision sheet's reply (an event with `sheetDigest`) are refused, so no card is drawn there.
  * The list and the memory themselves stay as they are: `/boss wait` and the prompt's picker are a controller's own doors.
  */
 export const askRefused = (request: Record<string, unknown>, unattended: () => boolean): string | undefined =>
-	((request.cmd === "boss-waits" && request.ask === true) || (request.cmd === "tower-memory" && request.via === "ask")) && unattended() ? UNATTENDED : undefined;
+	((request.cmd === "boss-waits" && request.ask === true) || (request.cmd === "tower-memory" && request.via === "ask") || ((request.cmd === "tower-event" || request.cmd === "head-event") && request.sheetDigest !== undefined)) && unattended() ? UNATTENDED : undefined;
 export interface PressDeps {
 	slot: Slot;
 	now(): number;
@@ -84,6 +84,12 @@ interface Plan { entry: Entry; card?: Card; act: Act; notice?: string; event(del
 const quoted = (reason: string | undefined) => (reason ? `: "${reason}"` : "");
 const trimStop = (text: string) => text.replace(/[.。]+$/u, "");
 
+/** The decision sheet's answer, a press or a reply, is bound to the row it showed: a wait that changed or closed since takes neither. */
+export function seenRow(m: Memory, now: number, id: unknown, sheetDigest: unknown): void {
+	const seen = rowsFromMemory(m, now).find(row => row.id === id);
+	if (!seen || digestOf([seen]) !== sheetDigest) throw new Refused(`${String(id)} changed or closed after it was shown; read it again`);
+}
+
 /**
  * The memory change of one press. Refusals (a wait that is gone, a second press, the wrong act for the card's type) are `Refused` (409); a request that is wrong (an unknown act, an option that is no number, a reason too long) is an error (400).
  * The caller runs it inside `updateMemory`, so a refusal writes nothing.
@@ -93,10 +99,7 @@ export function pressWait(m: Memory, now: number, json: Record<string, unknown>,
 	if (!act) throw new Error(`act is ${ACTS.join(", ")}`);
 	const e = findWait(m, json.id), id = e.id;
 	if (e.for !== "boss") throw new Refused(`${id} waits for a session, not for the boss`);
-	if (json.sheetDigest !== undefined) {
-		const seen = rowsFromMemory(m, now).find(row => row.id === id);
-		if (!seen || digestOf([seen]) !== json.sheetDigest) throw new Refused(`${id} changed or closed after it was shown; read it again`);
-	}
+	if (json.sheetDigest !== undefined) seenRow(m, now, id, json.sheetDigest);
 	let reason: string | undefined;
 	if (json.reason !== undefined && json.reason !== "") {
 		if (act !== "decline") throw new Error("only a decline takes a reason");

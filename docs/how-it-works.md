@@ -1582,9 +1582,16 @@ The heading names the project and shows the full question; PgUp and PgDn scroll 
 On a need card the recommended choice comes first, followed by the alternatives, **Type something.** and **Decline**.
 Use ↑ and ↓ and press Enter, or type a row number from 1 to 9.
 The text row opens as soon as it has focus; Shift+Enter adds a line and Ctrl+U clears the draft.
+A wait card has its presses, **Type something.** and its skip. His own words there are sent as `/boss wait`'s reply to that card (`tower-event` or `head-event` with `answers`), only after the confirmation.
+The reply carries the digest of the card he saw: the server queues nothing for a card that changed or closed since, under auto mode, on an unattended device, or for words that look like a key.
+It counts as sent only when the server marked that wait answered; else the card stays and his words are shown for copying.
+A wait card he already replied to is not listed: its tower has to resolve it.
+A secret card's field says it takes a message, not the secret.
 The Tab key does nothing while he types, but a tab in pasted text stays in it.
-On an option, `n` opens a note for that option only. Enter or Esc closes the note without choosing the option.
+`n` opens a text field on the first press, also on a long card; the footer names which one.
+On a need card's option it is a note for that option only. Enter or Esc closes the note without choosing the option.
 After writing his own answer, he can return to the card and press `n` to add a note to that answer.
+On any other row, and on every row of a wait card, `n` opens the card's own words.
 A decline sends no note. The review shows any unfinished draft separately and says it will not be sent.
 If the explanation, risks or options have not all appeared yet, Enter scrolls to the first unseen line before marking anything.
 Choosing an answer marks the tab and moves to the next unanswered card, or to **Submit** when all are marked.
