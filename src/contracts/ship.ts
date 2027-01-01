@@ -49,7 +49,7 @@ export type WhyCode =
 	// the lane stopped
 	| "base-red" | "refused" | "moved" | "merge-failed" | "another-tree" | "dirty"
 	// a target is held, or its deploy failed
-	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "last-good"
+	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "lacks" | "last-good"
 	// either
 	| "lost" | "hold" | "unknown-event" | "no-agent" | "not-now" | "offline";
 export const WHY_WORDS: Record<WhyCode, Words> = {
@@ -74,6 +74,7 @@ export const WHY_WORDS: Record<WhyCode, Words> = {
 	undo: ["換回前一版也沒有成功", "Going back failed too"],
 	alone: ["這一版不能換回去", "This version cannot be undone"],
 	"by-hand": ["有人直接換了那裡的版本", "Somebody changed the version there by hand"],
+	lacks: ["新的版本都沒有那裡正在跑的內容", "No newer version holds what runs there"],
 	"last-good": ["不知道該換回哪一版", "No version is known to go back to"],
 	lost: ["中斷了兩次", "It broke off twice"],
 	hold: ["有人按了暫停", "Somebody paused it"],
@@ -149,8 +150,8 @@ export interface ShipTargetView {
 	/** `first`: takes what is merged. `after`: takes what is live on another target. `ask`: a customer's, only with his yes. */
 	kind: "first" | "after" | "ask";
 	after?: string;
-	/** What answers there now. `foreign`: a commit that stands for no version. */
-	now?: { version?: string; commit: string; at: number; foreign?: true };
+	/** What answers there now. `foreign`: a commit that stands for no version. `failed`: it is this version, whose deploy failed there, so it is not live; `version` is missing then. */
+	now?: { version?: string; commit: string; at: number; foreign?: true; failed?: string };
 	unread?: true;
 	/** The version it takes next. */
 	next?: string;
@@ -160,6 +161,8 @@ export interface ShipTargetView {
 	/** The command answered "not now", with its last line. */
 	notNow?: { line: string; since: number; again: number };
 	hold?: ShipStop;
+	/** It looks into the last failure there; no deploy starts before it has answered. */
+	agent?: ShipAgent;
 	/** It waits for his one yes to this very command. The row opens it: the whole commands of all targets with the same `yes.id`, then the button 可以上線. A target that no longer asks has an id of its own. */
 	yes?: ShipYes;
 	/** The next plan for a target with `ask`. */
