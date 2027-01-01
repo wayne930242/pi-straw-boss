@@ -130,8 +130,8 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 	const left = (from: Net): Net => ({ ...from, plain: from.plain?.flatMap((p) => (gone.has(p.id) ? [] : notes.get(`x:${p.id}`)?.state === "closing" ? { ...p, idle: undefined } : p)) });
 	const turn = (l: Line) => {
 		// One he shuts for the one on the page does not open again behind him; one he opens by hand is open for each in it, also those he shut it for.
-		for (const f of [...flips.get()]) if (l.turn ? f === l.id : l.fold === "shut" && f.startsWith(`${l.id}@`)) flips.flip(f);
-		flips.flip(l.turn ?? l.id);
+		for (const f of [...flips.get()]) if (l.fold === "shut" ? f.startsWith(`${l.id}@`) : l.turn && f === l.id) flips.flip(f);
+		if (l.fold !== "shut" || !l.turn) flips.flip(l.turn ?? l.id);
 		redraw(true);
 	};
 	const make = (l: Line) => {
