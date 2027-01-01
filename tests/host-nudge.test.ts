@@ -700,7 +700,7 @@ test("F009: the store outlives a reload: the next load has the notices not yet c
 
 type LoopT = { mock: { timers: { enable(o: unknown): void; tick(ms: number): void } }; after(f: () => void): void };
 
-function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string } = {}) {
+function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: boolean; runs?: string[]; stateDir?: string; advisory?: string } = {}) {
 	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: 100 * MIN });
 	const d = dir();
 	const make = (id: string) => ({ id, name: `w-${id}`, sessionFile: join(d, `${id}.jsonl`), interactive: false, startTime: 0, lifecycle: { process: { kind: "running", startedAt: 0, confirmedAt: 0 }, turn: { kind: "waiting", startedAt: 0 }, activityHealth: { kind: "unseen" }, activityDetail: null, pane: { kind: "unknown" }, hasWorked: true, lastActivitySequence: null, delivery: "pending" } });
@@ -720,17 +720,16 @@ function loop(t: LoopT, lineLimit: number, nudger: unknown, opts: { failFirst?: 
 		},
 	};
 	/** Pi starts the message in the parent's session, the way sendCustomMessage builds it. */
-	const start = (i: number) => {
-		for (const h of started) h({ type: "message_start", message: { role: "custom", ...messages[i].message, timestamp: 0 } });
-	};
+	const hear = (message: unknown) => { for (const h of started) h({ type: "message_start", message }); };
+	const start = (i: number) => hear({ role: "custom", ...messages[i].message, timestamp: 0 });
 	const controller = createWidgetController(
-		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : () => ({ notify: true, kind: "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
+		{ runtime, statusConfig: { enabled: true, lineLimit }, supervisionConfig: { hangWarningMinutes: 15 }, observeRunningSubagent() {}, evaluateNoProgressAdvisory: opts.stateDir ? createObservation(runtime as never).evaluateNoProgressAdvisory : () => ({ notify: true, kind: opts.advisory ?? "advisory", classification: "generic", idleMs: MIN, lastEntryKind: "assistant" }) } as never,
 		undefined,
 		nudger as never,
 		opts.stateDir,
 	);
 	t.after(() => controller.stopRefresh());
-	return { runtime, messages, start, parent, pi, controller, content: (i: number) => messages[i].message.content };
+	return { runtime, messages, start, hear, reply: () => hear({ role: "assistant" }), parent, pi, controller, content: (i: number) => messages[i].message.content };
 }
 
 /** A real nudger on its own store whose looks and prunes are recorded; `onLook` may queue a notice. */
@@ -853,7 +852,7 @@ test("F009: resumeNotices with nothing unconfirmed starts nothing", (t) => {
 	assert.equal(l.messages.length, 0);
 });
 
-test("a heavy waiter wakes its parent only at 50-minute intervals; holding starts new stall, advisory and nudge clocks", (t) => {
+test("a heavy waiter wakes its resting parent 50 minutes after the last reply; holding starts new stall, advisory and nudge clocks", (t) => {
 	const stateDir = dir(), s = spied(), projections: LifecycleProjection[] = [];
 	const l = loop(t, 10, { ...s.nudger, look(run: { id: string }, p: LifecycleProjection) { projections.push(p); s.nudger.look(run, p); } }, { runs: ["r1"], stateDir });
 	const child = l.runtime.runningSubagents.get("r1")!, start = Date.now();
@@ -871,6 +870,7 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 		t.mock.timers.tick(1000);
 	};
 	ahead.try(); ticket.try(); l.controller.startStatusRefresh(l.pi as never);
+	l.parent.idle = true;
 	tick(15, true); Object.assign(child.lifecycle, { pane: { kind: "unknown" } }); tick(49, true);
 	assert.deepEqual([l.messages.length, s.looked.length], [0, 0], "no stalled transition or nudge while actually queued");
 	tick(50, true); tick(54, false); tick(55, true); // stalled heartbeat, then the very same ticket reappears
@@ -885,6 +885,32 @@ test("a heavy waiter wakes its parent only at 50-minute intervals; holding start
 	Object.assign(child.lifecycle, { turn: { kind: "waiting", startedAt: 0 } }); tick(118, false);
 	assert.deepEqual(projections.at(-1), waiting(start + 101 * MIN), "the done nudge counts from release, not from before queuing");
 	assert.ok(s.looked.length > 0, "holding is not waiting");
+});
+
+test("queued children wake their parent once together, only when it rests and its cache is about to expire, and three times in a row at most", (t) => {
+	const stateDir = dir(), l = loop(t, 10, spied().nudger, { runs: ["r1", "r2"], stateDir });
+	let now = Date.now(); const start = now; t.mock.method(Date, "now", () => now);
+	const table = openTable({ dir: heavyDirOf(lockDirOf(stateDir)), slots: () => ({ total: 1, inForce: 1, level: "green" }) });
+	const req = { session: "other", name: "worker", label: "test", class: "test", tier: "normal", head: "npm test" } as const;
+	const holder = table.ticket(req).try().held!, tickets = ["r1", "r2"].map((session) => table.ticket({ ...req, session }));
+	t.after(() => { holder.release(); for (const x of tickets) x.leave(); rmSync(stateDir, { recursive: true, force: true }); });
+	const tick = (min: number) => { now = start + min * MIN; holder.beat(); for (const x of tickets) x.try(); t.mock.timers.tick(1000); return l.messages.length; };
+	l.parent.idle = true; l.controller.startStatusRefresh(l.pi as never);
+	tick(40); now = start + 40 * MIN; l.reply();
+	assert.equal(tick(60), 0, "the children wait an hour, but the parent replied 20 minutes ago");
+	l.parent.idle = false; assert.equal(tick(91), 0, "a parent at work keeps its own cache");
+	l.parent.idle = true; assert.equal(tick(92), 1);
+	assert.match(l.content(0), /w-r1 still queued.*\n.*w-r2 still queued/, "one wake names them all");
+	l.start(0); l.reply();
+	assert.deepEqual([tick(141), tick(142), tick(192), tick(242), tick(400)], [1, 2, 3, 3, 3]);
+	l.hear({ role: "user" }); l.reply(); assert.deepEqual([tick(449), tick(450)], [3, 4], "the boss's word starts a new row");
+});
+
+test("a child that goes on by itself is told without a turn", (t) => {
+	const l = loop(t, 10, spied().nudger, { runs: ["r1"], advisory: "recovered" });
+	l.controller.startStatusRefresh(l.pi as never); t.mock.timers.tick(1000);
+	assert.match(l.content(0), /recovered/);
+	assert.deepEqual(l.messages[0].options, { triggerTurn: false, deliverAs: "steer" });
 });
 
 test("one heavy queue snapshot serves five one-second status ticks, including an empty snapshot", (t) => {

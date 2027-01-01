@@ -5,6 +5,7 @@ import { rollupOf, rollupText } from "./rollup.ts";
 import { cachedWaits, waitDetail } from "../heavy/waits.ts";
 import { queueWaits } from "../queued.ts";
 import { childAdvisory, childProjection, observeQueue, queueState } from "./queued-child.ts";
+import { warmClock } from "./warm.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { SupervisionConfig } from "@weihung1017/maestro/core/config/supervision-config";
@@ -287,7 +288,8 @@ export function createWidgetController(
 		);
 	}
 
-	/** The APIs whose `message_start` confirms the done nudge's notices (F009). */
+	const warmth = warmClock(Date.now());
+	/** The APIs whose `message_start` confirms the done nudge's notices (F009) and tells when this session last replied. */
 	const watched = new WeakSet<object>();
 
 	function stopStatusRefresh() {
@@ -305,25 +307,31 @@ export function createWidgetController(
 
 		// sb: pi's sendMessage returns before pi takes the message and reports a failure only to its own UI, so a notice leaves the nudger's queue
 		// when the message that carries it starts in this session (docs/specs/2026-11-28-done-nudge.md).
-		if (nudger && !watched.has(pi)) {
+		if (!watched.has(pi)) {
 			try {
-				pi.on("message_start", (event) => nudger.accepted((event as { message?: unknown }).message));
+				pi.on("message_start", (event) => {
+					const message = (event as { message?: unknown }).message;
+					warmth.heard(message, Date.now());
+					nudger?.accepted(message);
+				});
 				watched.add(pi);
 			} catch {
 				// An API pi already retired: the next start, from a live one, listens.
 			}
 		}
 
-		// sb: the done nudge's notices go first and outside the line cap; a notice pi has not confirmed goes again while this session is idle.
-		const send = (lines: string[], now: number, warm: string[] = []) => {
-			let idle = false;
+		const resting = () => {
 			try {
-				idle = runtime.latestCtx?.isIdle() === true;
+				return runtime.latestCtx?.isIdle() === true;
 			} catch {
-				// A context gone stale holds no turn we know of: wait for the next one.
+				return false; // a context gone stale holds no turn we know of: wait for the next one
 			}
+		};
+		// sb: the done nudge's notices go first and outside the line cap; a notice pi has not confirmed goes again while this session is idle. `quiet` lines ask nothing, so alone they start no turn.
+		const send = (lines: string[], now: number, warm: string[] = [], quiet: string[] = []) => {
+			const idle = resting();
 			const notices = nudger ? nudger.outbox(now, idle) : [];
-			const all = [...notices.map((n) => n.text), ...warm, ...lines];
+			const all = [...notices.map((n) => n.text), ...warm, ...lines, ...quiet];
 			if (all.length === 0) return;
 			const limit = statusConfig.lineLimit + notices.length + warm.length;
 			const capped = capStatusLines(all, limit);
@@ -334,9 +342,9 @@ export function createWidgetController(
 						customType: "subagent_status",
 						content: formatStatusAggregate(all, limit),
 						display: true,
-						details: { lines: capped.visibleLines, overflow: capped.overflow, ...(ids.length ? { nudgeNotices: ids } : {}) },
+						details: { lines: capped.visibleLines, overflow: capped.overflow, ...(ids.length ? { nudgeNotices: ids } : {}), ...(warm.length ? { warm: true } : {}) },
 					},
-					{ triggerTurn: true, deliverAs: "steer" },
+					{ triggerTurn: all.length > quiet.length, deliverAs: "steer" },
 				);
 			} catch (error) {
 				nudger?.unsent(ids);
@@ -354,8 +362,7 @@ export function createWidgetController(
 				return;
 			}
 
-			const transitionLines: string[] = [], warmLines: string[] = [];
-			const warmed: RunningSubagent[] = [];
+			const transitionLines: string[] = [], quietLines: string[] = [], warmLines: string[] = [];
 			const waits = queueSnapshot?.(now) ?? new Map(); // shared by all children, never read in render
 			let shouldRefreshWidget = false;
 
@@ -365,7 +372,7 @@ export function createWidgetController(
 				const queued = observeQueue(running, waits, now);
 				if (queued) {
 					if (queued.entered) nudger?.pause(running.id, now);
-					if (queued.notice) { warmLines.push(queued.notice); warmed.push(running); }
+					if (queued.notice) warmLines.push(queued.notice);
 					continue;
 				}
 				const projection = childProjection(running, now);
@@ -383,7 +390,7 @@ export function createWidgetController(
 				// working in the subagent's pane, and a steer message here would burn an
 				// orchestrator turn on a no-op "still waiting" ping. Widget still updates.
 				if (transition && !running.interactive) {
-					transitionLines.push(
+					(transition === "recovered" ? quietLines : transitionLines).push(
 						formatLifecycleTransitionLine(
 							normalizeStatusName(running.name),
 							projection,
@@ -402,7 +409,7 @@ export function createWidgetController(
 					supervisionConfig.hangWarningMinutes,
 				);
 				if (noProgress?.notify) {
-					transitionLines.push(
+					(noProgress.kind === "recovered" ? quietLines : transitionLines).push(
 						formatNoProgressAdvisoryLine(running, noProgress),
 					);
 				}
@@ -413,8 +420,9 @@ export function createWidgetController(
 
 			if (shouldRefreshWidget) updateWidget();
 
-			send(transitionLines, now, warmLines);
-			for (const run of warmed) queueState(run)!.lastWarm = now;
+			const warm = warmLines.length > 0 && warmth.due(resting(), now);
+			send(transitionLines, now, warm ? warmLines : [], quietLines);
+			if (warm) warmth.sent(now);
 		};
 
 		statusInterval = setInterval(() => {
