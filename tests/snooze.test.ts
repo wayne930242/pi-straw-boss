@@ -124,24 +124,26 @@ async function run(watch: ReturnType<typeof createCapWatch>, clk: ReturnType<typ
 }
 const kinds = (told: CapEvent[]) => told.map((e) => [e.kind, e.mainOnly ? "main only" : "all"]);
 
-test("the notice names the unanswered todos and how long the board line stayed unchanged; it comes back to the main alone each interval while nothing moves, across a restart", async () => {
+test("the notice names the unanswered todos and how long the main has rested; it comes to the main alone, an interval later to all, then to the main alone each interval while nothing moves, across a restart", async () => {
 	const { w, make } = world(false, { attendedMs: 30 * MIN, unattendedMs: 30 * MIN });
 	w.cap();
 	const watch = make();
-	await run(watch, w.clock, 32);
-	assert.deepEqual(kinds(w.told), [["stale", "all"]]);
-	assert.match(w.told[0]!.text, /^capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · work board line unchanged for 3\d min · state of the device: capacity 0 pts · load 0\.2 \/ 8 cores · ready 0$/);
+	await run(watch, w.clock, 17);
+	assert.deepEqual(kinds(w.told), [["stale", "main only"]]);
+	assert.match(w.told[0]!.text, /^capacity stale · main "api" · 2 open todos unanswered: #3 "deploy the api", #5 "review the docs" · no recorded session or board activity for 16 min · state of the device: capacity 0 pts · load 0\.2 \/ 8 cores · ready 0$/);
 	assert.equal(w.told[0]!.main, "s-a");
 	await run(watch, w.clock, 29);
 	assert.equal(w.told.length, 1, "inside the interval: once");
 	await run(watch, w.clock, 2);
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "main only"]], "an interval after the last notice: the main alone again");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "all"]], "an interval after the last notice: it slept through its wake, so all hear");
 	assert.equal(w.told[1]!.main, "s-a");
+	await run(watch, w.clock, 30);
+	assert.deepEqual(kinds(w.told).slice(2), [["stale", "main only"]], "and from then on the main alone");
 	await make().tick();
-	assert.equal(w.told.length, 2, "a restart neither repeats it nor drops the clock");
+	assert.equal(w.told.length, 3, "a restart neither repeats it nor drops the clock");
 	w.mains[0]!.entryUpdated = w.clock.now(); // it answered on its board
-	await run(make(), w.clock, 29);
-	assert.equal(w.told.length, 2, "a move ends the episode");
+	await run(make(), w.clock, 16);
+	assert.equal(w.told.length, 3, "a move ends the episode");
 });
 
 test("a snooze holds the reminder; when it ends with nothing moved, the main is reminded at the next look, naming the snooze", async () => {
@@ -157,7 +159,7 @@ test("a snooze holds the reminder; when it ends with nothing moved, the main is 
 	assert.equal(w.told.length, 1, "snoozed");
 	assert.equal(readDevice(w.dir, w.clock.now())?.mains[0]?.snoozes?.[0]?.why, "CI runs", "the device row shows the snooze");
 	await run(watch, w.clock, 1);
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "all"]], "ended, inside the 30 minutes: reminded at once");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "main only"]], "ended, inside the 30 minutes: reminded at once");
 	assert.match(w.told[1]!.text, new RegExp(`^capacity stale · main "api" · its snooze ended at ${clock(at + 10 * MIN, w.clock.now())} \\("CI runs"\\) · 2 open todos unanswered: `));
 });
 
@@ -190,7 +192,7 @@ test("the main's own stale copy offers the snooze in the same line; the tower's 
 });
 
 // Review snooze-review F001: the snooze's end was taken from the watch's latest line, so each line (and then its time) started a new episode told to everyone.
-test("one snooze wakes the reminder once: its first end holds across later lines, its time, and a restart; then the main alone each interval", async () => {
+test("one snooze wakes the reminder once: its first end holds across later lines, its time, and a restart; then the episode goes on each interval", async () => {
 	const { w, make } = world(true);
 	const at = w.clock.now();
 	w.mains[0] = { ...w.mains[0]!, fileMtime: at, entryUpdated: at, watches: [{ key: "train-a", added: at - 5 * MIN, toldAt: at - MIN }] };
@@ -202,12 +204,14 @@ test("one snooze wakes the reminder once: its first end holds across later lines
 	await run(watch, w.clock, 2);
 	line();
 	await run(watch, w.clock, 2);
-	assert.deepEqual(kinds(w.told), [["stale", "all"]], "the first line woke it; the second is no new wake");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"]], "the first line woke it; the second is no new wake");
 	await make().tick();
 	await run(make(), w.clock, 20);
-	assert.deepEqual(kinds(w.told), [["stale", "all"]], "nor its time, nor a restart");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"]], "nor its time, nor a restart");
 	await run(watch, w.clock, 12);
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "main only"]], "an interval after the wake: the main alone");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "all"]], "an interval after the wake: all, once");
+	await run(watch, w.clock, 30);
+	assert.deepEqual(kinds(w.told).slice(2), [["stale", "main only"]], "then the main alone");
 });
 
 // F002: a watch that ended dropped out of the facts, and its snooze was taken to have ended when it was set, before the main's last move.
@@ -221,7 +225,7 @@ test("a snooze on a watch that ended ends when the watch ended, so a main unmove
 
 // F005, r2-F003: the delivery of a notice writes the main's session file. Only that write and the main's text-only answer to it are discounted (server/worked.ts gives `worked`, the main's own last
 // move); a time window around the notice also hid real work, and the pane's working state is a guard of its own, never bookkeeping.
-test("the delivery's own writes keep the episode: the repeats stay the main's alone; real work right after a notice resets the clock, and a working pane is never reminded", async () => {
+test("the delivery's own writes keep the episode: the repeat is the one that goes to all; real work right after a notice resets the clock, and a working pane is never reminded", async () => {
 	const { w, make } = world(true);
 	w.cap();
 	const watch = make(), t0 = w.clock.now();
@@ -234,7 +238,7 @@ test("the delivery's own writes keep the episode: the repeats stay the main's al
 		else if (w.mains[0]!.paneStatus) w.mains[0] = { ...w.mains[0]!, paneStatus: "idle" };
 		w.clock.advance(MIN);
 	}
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "main only"]], "the first to all, the repeat an interval later to the main alone");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "all"]], "the first to the main alone, the repeat an interval later to all");
 	// Real work a minute after the notice, while the main's todo snooze runs out: its pane works, so nothing is told, and the work resets the clock.
 	const at = w.clock.now();
 	w.cap({ snoozes: [{ at: at - 10 * MIN, why: "after the build", until: at + 5 * MIN, todo: 3 }] });
@@ -242,28 +246,28 @@ test("the delivery's own writes keep the episode: the repeats stay the main's al
 	await run(watch, w.clock, 10);
 	assert.equal(w.told.length, 2, "a working pane is not reminded, a snooze's end or not");
 	w.mains[0] = { ...w.mains[0]!, worked: at + 9 * MIN, fileMtime: at + 9 * MIN, paneStatus: "idle" }; // its last tool call, after the snooze ended
-	await run(watch, w.clock, 29);
+	await run(watch, w.clock, 15);
 	assert.equal(w.told.length, 2, "the work reset the clock");
 	await run(watch, w.clock, 2);
-	assert.deepEqual(kinds(w.told).slice(2), [["stale", "all"]], "an interval after the work: a new episode, told to all");
+	assert.deepEqual(kinds(w.told).slice(2), [["stale", "main only"]], "15 minutes after the work: a new episode, and its wake");
 });
 
 // r2-F002: a retained wake mark brought the wake's routing back for a new episode of a main that had not moved, so the same notice went to everyone again, after a restart too.
-test("a wake told once routes no later notice: an unchanged main gets its repeats alone, after a tick it was not stale and after a restart", async () => {
+test("a wake told once routes no later notice: an unchanged main goes on with its episode, after a tick it was not stale and after a restart", async () => {
 	const { w, make } = world(true);
 	const t0 = w.clock.now();
 	w.mains[0] = { ...w.mains[0]!, worked: t0 };
 	w.cap({ snoozes: [{ at: t0, why: "CI runs", until: t0 + 10 * MIN }] });
 	await run(make(), w.clock, 11);
-	assert.deepEqual(kinds(w.told), [["stale", "all"]], "the snooze's end woke it");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"]], "the snooze's end woke it");
 	await run(make(), w.clock, 31);
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "main only"]], "an interval later, the main alone");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "all"]], "an interval later, all");
 	w.mains[0] = { ...w.mains[0]!, background: true }; // a monitor ran in its pane for a minute: one look sees no stale main, and nothing moved
 	await run(make(), w.clock, 1);
 	w.mains[0] = { ...w.mains[0]!, background: false };
 	await run(make(), w.clock, 15);
 	await run(make(), w.clock, 15);
-	assert.deepEqual(kinds(w.told), [["stale", "all"], ["stale", "main only"], ["stale", "main only"]], "the throttle past, nothing moved: the main's alone again, across restarts");
+	assert.deepEqual(kinds(w.told), [["stale", "main only"], ["stale", "all"], ["stale", "main only"]], "the throttle past, nothing moved: the main's alone, across restarts");
 });
 
 // F006: the capacity file held the first 100 open todos, so a 101st unanswered todo made nothing stale.

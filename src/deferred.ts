@@ -6,9 +6,9 @@ import { fieldsOf, stampedBody } from './headerfields.ts';
 import { serverId, slotOf } from './server/record.ts';
 
 const gates = new WeakMap<ExtensionAPI, Map<string, () => boolean>>();
-const names = new Set(['find_past', 'link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor', 'ship']);
-// Every local brief names the history search for discovery, not as a request to load it; "ship" is also an ordinary word.
-const mentioned = new RegExp(`\\b(?:${[...names].filter(name => !['find_past', 'ship'].includes(name)).join('|')})\\b`, 'g');
+const names = new Set(['link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor', 'ship']);
+// "ship" is also an ordinary word, so its name alone asks for no load.
+const mentioned = new RegExp(`\\b(?:${[...names].filter(name => name !== 'ship').join('|')})\\b`, 'g');
 const search = 'tool_search';
 
 /** Keep pi's order and selections, including tools it restored on /reload. Never register a missing tool. */
@@ -19,23 +19,24 @@ function add(pi: ExtensionAPI, wanted: string[]) {
 	return extra;
 }
 
-/** A role gate withdraws the tool from search as well as the active set. The execution guard stays in the tool. */
-export function roleTool<P extends TSchema>(pi: ExtensionAPI, eligible: () => boolean, tool: ToolDefinition<P>) {
+/** A role gate withdraws the tool from search as well as the active set. The execution guard stays in the tool. `always`: a role that may call it sees it from its first turn, not only once it searched. */
+export function roleTool<P extends TSchema>(pi: ExtensionAPI, eligible: () => boolean, tool: ToolDefinition<P>, always = false) {
+	const shown = always ? { exposure: 'direct', defaultActive: false } as const : { exposure: 'deferred' } as const;
 	// A rejoining main may still look like a chatter at registration. Let pi restore its
 	// selection first; apply the role at the start of the run, once membership has settled.
 	if (!gates.has(pi)) gates.set(pi, new Map());
 	gates.get(pi)!.set(tool.name, eligible);
-	pi.registerTool({ ...tool, exposure: 'deferred' });
+	pi.registerTool({ ...tool, ...shown });
 	let visible = true;
 	return () => {
 		const allowed = eligible();
 		if (allowed !== visible) {
 			visible = allowed;
-			pi.registerTool({ ...tool, exposure: allowed ? 'deferred' : 'hidden' });
+			pi.registerTool({ ...tool, ...(allowed ? shown : { exposure: 'hidden' }) });
 		}
 		const active = pi.getActiveTools();
 		if (!allowed && active.includes(tool.name)) pi.setActiveTools(active.filter(n => n !== tool.name));
-		// Older pi ignores exposure. Preserve the previous defaultActive:false role gate there.
+		// An older pi ignores exposure, and has the role gate of defaultActive:false: as for `always`, the tool is added here.
 		if (allowed && !active.includes(tool.name) && !pi.getAllTools().some(t => t.name === tool.name && t.exposure === 'deferred')) add(pi, [tool.name]);
 	};
 }

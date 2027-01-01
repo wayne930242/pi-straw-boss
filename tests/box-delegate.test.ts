@@ -38,7 +38,7 @@ test("five mains at rest and eight finished ones, in Chinese: the standing main 
 	w.mains = [w.main("s-st", { name: "standing", duty: "standing" })];
 	for (let i = 1; i <= 5; i++) (w.mains.push(w.main(`b${i}`, { name: `pilot-build-${i}`, worked: old, fileMtime: old })), w.cap(`b${i}`, [1, 2, 3, 4].map((n) => ({ id: n, subject: `${n} ${long}` }))));
 	for (let i = 1; i <= 8; i++) (w.mains.push(w.main(`01a2a7b1-3ce1-4eee-8fff-00000000000${i}`, { name: `pilot-done-${i}`, worked: old, fileMtime: old })), w.cap(`01a2a7b1-3ce1-4eee-8fff-00000000000${i}`, []));
-	await pass(make(), 5);
+	await pass(make(), 35); // the finished ones at once, the others when they slept through their own wake
 	const shown: string[] = [];
 	for (const m of link.sent) shown.push(await read(m.text, m.what));
 	assert.deepEqual(shown, link.sent.map((m) => m.text), "nothing of a message is cut at the receiver");
@@ -71,7 +71,7 @@ test("a main counts as told only once its part went: what did not go stays, and 
 	for (let i = 1; i <= 8; i++) (w.mains.push(w.main(`b${i}`, { name: `pilot-build-${i}`, worked: old, fileMtime: old })), w.cap(`b${i}`, [1, 2, 3].map((n) => ({ id: n, subject: `${n} ${long}` }))));
 	link.room = 1;
 	const watch = make();
-	await pass(watch, 2);
+	await pass(watch, 34); // three mains a look
 	const first = names(link.sent[0]!.text);
 	assert.ok(first.length > 1 && first.length < 8);
 	assert.deepEqual(pending(w).map((p) => p.name).sort(), Array.from({ length: 8 }, (_, i) => `pilot-build-${i + 1}`).filter((n) => !first.includes(n)));
@@ -110,16 +110,28 @@ async function reminded(answer: [name: string, args: Record<string, unknown>] | 
 	});
 	return { w, out };
 }
-for (const [how, answer] of [["words alone", undefined], ["todo list", ["todo", { action: "list" }]], ["git status", ["bash", { command: "git status" }]]] as const)
-	for (const budget of [undefined, 4]) test(`a reminder answered with ${how} starts no new episode${budget ? ", with a worker cap set" : ""}: a day brings one notice to the delegate, the tower and the standing mains`, async () => {
+for (const [how, answer] of [["words alone", undefined], ["todo list", ["todo", { action: "list" }]], ["git status", ["bash", { command: "git status" }]], ["an act that leaves the list as it was", ["todo", { action: "update", id: 1 }]]] as const)
+	for (const budget of [undefined, 4]) test(`a reminder answered with ${how} begins nothing new${budget ? ", with a worker cap set" : ""}: a day brings one notice to the delegate, the tower and the standing mains`, async () => {
 		const { w, out } = await reminded(answer as Parameters<typeof reminded>[0], budget);
 		assert.equal(out.filter((o) => /capacity stale/.test(o.text)).length, 1);
 		assert.equal(w.of("m1").filter((e) => !e.mainOnly).length, 1);
 		assert.ok(w.of("m1").length >= 40, "the main itself is told each interval, as before");
 	});
-test("a reminder answered with an act starts a new episode", async () => {
-	const { out } = await reminded(["todo", { action: "update", id: 1 }]);
-	assert.ok(out.length > 10);
+test("a notice the delegate never got, because the main moved first, comes again while the main rests on the same todos (AN-F001)", async () => {
+	const { w, make, pass, link } = box(), watch = make();
+	w.cap("s-a", [{ id: 7, subject: "Write the notes" }]);
+	link.up = false;
+	await pass(watch, 47);
+	assert.deepEqual(pending(w).map((p) => p.kind), ["stale"]);
+	w.mains[0]!.worked = w.clock.now();
+	await pass(watch, 5);
+	assert.deepEqual(pending(w), [], "it moved");
+	link.up = true;
+	await pass(watch, 60);
+	assert.equal(link.sent.length, 1);
+	w.mains[0]!.worked = w.clock.now();
+	await pass(watch, 120);
+	assert.equal(link.sent.length, 1, "heard once of these todos");
 });
 
 const T = Date.parse("2026-12-24T02:00:00Z"), stamp = (min: number) => new Date(T + min * MIN).toISOString();
@@ -257,7 +269,7 @@ test("after nine hours offline only what is still true goes: a main that moved, 
 	assert.equal(link.sent.length, 1);
 	assert.equal(link.sent[0]!.what, "3 mains of this unattended device: 1 stale, 1 waits, 1 finished, 1 idle");
 	assert.deepEqual(["still", "moved", "finished", "closed", "waits", "linked", "rests", "busy"].filter((n) => link.sent[0]!.text.includes(`"${n}"`)), ["still", "waits", "rests"]);
-	await pass(watch, 31);
+	await pass(watch, 46);
 	assert.equal(link.sent.length, 2, "the one that moved rests again: a new notice");
 	assert.match(link.sent[1]!.text, /main "moved"/);
 	assert.ok(old);
@@ -267,7 +279,7 @@ test("a main the server does not see for a while is not reported, and is again w
 	const { w, make, pass, link } = box(), watch = make();
 	w.cap("s-a", [{ id: 7, subject: "Write the notes" }]);
 	link.up = false;
-	await pass(watch, 40);
+	await pass(watch, 47);
 	const all = w.mains;
 	w.mains = [];
 	link.up = true;
@@ -277,8 +289,8 @@ test("a main the server does not see for a while is not reported, and is again w
 	await pass(watch, 1);
 	assert.equal(link.sent.length, 1);
 	link.up = false;
-	all[0]!.worked = w.clock.now();
-	await pass(watch, 40);
+	all[0]!.worked = w.clock.now(); w.cap("s-a", [{ id: 8, subject: "Send the notes" }]);
+	await pass(watch, 47);
 	w.mains = [];
 	link.up = true;
 	await pass(watch, 25 * 60);
@@ -327,7 +339,7 @@ test("a main that turns out to be another device's, or a delegate that changes, 
 	const { w, make, pass, link } = box({ hears: () => hears }), watch = make();
 	w.cap("s-a", [{ id: 7, subject: "Write the notes" }]);
 	link.up = false;
-	await pass(watch, 40);
+	await pass(watch, 47);
 	assert.equal(pending(w).length, 1, "no delegate can be told now: kept");
 	[hears, link.up] = [false, true];
 	await pass(watch, 5);

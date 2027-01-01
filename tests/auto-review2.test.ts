@@ -240,12 +240,12 @@ test("F008: words with /boss auto on that came after the target ask the session 
 	assert.equal((await check(s, "boss")).night?.retarget, undefined, "no new words: the target stands");
 });
 
-test("F008: the notice names the old target and the command, and wakes an idle session that has had a turn", async (t) => {
+test("F008: the notice names the old target and the command in one clause, and wakes an idle session that has had a turn", async (t) => {
 	const until0 = new Date(2026, 11, 25, 11, 0).toISOString(), x = await session(t, () => ({ until: until0, words: "睡到十點", collector: "boss-main", retarget: true }));
 	await x.a.fire("agent_start", {});
 	x.auto.switchOn(boss());
 	await until(() => x.texts().length === 1, "the notice");
-	assert.match(x.texts()[0]!, /the target is still 11:00\. If they name another time, set it now: `[^`]* auto until 10:00`/);
+	assert.match(x.texts()[0]!, /The target is 11:00; if his words mean another time: `auto until 10:00`\.$/);
 	assert.equal(x.a.sent.find((m) => m.customType === "straw-auto")!.triggerTurn, true);
 });
 
@@ -267,9 +267,9 @@ test("F009: a session told without his words asks again until it has them, and t
 	const x = await session(t, (i) => (i < 3 ? {} : { words: "睡到十一點", collector: "boss-main" }));
 	x.auto.switchOn(boss());
 	await until(() => x.texts().length === 2, "his words");
-	assert.match(x.texts()[0]!, /He rests now\.[^]*auto ask/);
+	assert.match(x.texts()[0]!, /the boss is away\.[^]*auto ask/);
 	assert.doesNotMatch(x.texts()[0]!, /His words|undefined/);
-	assert.match(x.texts()[1]!, /^sb: of this night: boss-main collects it\. His words: 「睡到十一點」/);
+	assert.match(x.texts()[1]!, /^sb: the boss is away\. His words: 「睡到十一點」$/);
 	const asked = x.asked();
 	await settle();
 	await new Promise((done) => setTimeout(done, 60));

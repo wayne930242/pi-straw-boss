@@ -69,8 +69,8 @@ export function checkFlights(bus: Bus | undefined, stateDir: string, now: () => 
 		if (p.lease) { running.set(monitorId, p.lease); p.monitor = monitorId; }
 	});
 	bus?.on("monitor:finished", raw => {
-		const id = (raw as { monitorId?: unknown } | null)?.monitorId;
-		if (typeof id === "string") finish(id);
+		const { monitorId: id, reason } = (raw ?? {}) as { monitorId?: unknown; reason?: unknown };
+		if (typeof id === "string" && reason !== "displaced") finish(id); // displaced: another pi watches it now, and it may still run
 	});
 	function end(id: string, failed = false) {
 		announced.delete(id);

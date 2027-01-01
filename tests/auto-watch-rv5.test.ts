@@ -46,7 +46,7 @@ test("RV5-F001: a head notice that is not the watch's stays out of the told ledg
 test("RV5-F002: a reading whose net read ends after the watch stopped queues no notice", async () => {
 	let now = Date.parse("2026-11-12T22:00:00.000Z"), stopped = false, state: WatchState | undefined, release!: (f: Facts) => void;
 	const since = new Date(now).toISOString(), woke: string[] = [];
-	const facts: Facts = { at: 0, workspaces: [{ id: "wA", label: "Alpha", worked: false, finished: false, waits: [], open: [], parked: [], idle: [], tower: ["held"], trains: [], forwards: [], stalls: [], lines: 0, landed: [], cars: 0, keys: [{ key: "tower:wA:held", line: '"Alpha": its tower: held' }], said: {} } as never], elsewhere: { waits: [], trains: [], stalls: [], keys: [], said: {} } as never, headParked: 0 };
+	const facts: Facts = { at: 0, workspaces: [{ id: "wA", label: "Alpha", worked: false, finished: false, waits: [], open: [], parked: [], tower: ["held"], trains: [], forwards: [], stalls: [], lines: 0, landed: [], cars: 0, keys: [{ key: "tower:wA:held", line: '"Alpha": its tower: held' }], said: {} } as never], elsewhere: { waits: [], trains: [], stalls: [], keys: [], said: {} } as never, headParked: 0 };
 	const watch = createAutoWatch({
 		now: () => now, log: () => {}, asks: () => [], head: () => ({ workspace: "head" }), stopped: () => stopped,
 		auto: { view: () => ({ on: true, since }), period: () => ({ notes: [] }), watch: () => state ?? freshWatch(), setWatch: (x) => void (state = x) },

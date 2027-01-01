@@ -98,7 +98,7 @@ export function startAutoWatch(o: StartWatch): (() => void) | undefined {
 		strays: async () => { if (o.attended?.() !== false) await strays.look(); },
 		// The head tower is woken where the server stands in for it; a service that is held starts no run, so its notices would only pile up.
 		head: () => ((row) => (row ? { workspace: row.workspace, ...(row.service?.state === "held" ? { held: true } : {}) } : undefined))(o.towers()?.head.status()),
-		// The panes are read beside the net: a main whose Herdr pane is working is no idle main (boss 2026-11-26).
+		// The panes are read beside the net: a main whose Herdr pane is working is not at rest (boss 2026-11-26).
 		facts: async (input) => ((([n, ss, ps]) => factsOf(n, { ...input, stalls: o.stalls(), working: workingOf(ss, ps) }))(await Promise.all([net.read(), o.sessions(), panes(o.run)]))),
 		asks: () => asksOf(o.slot, o.now),
 		waiting: (workspace) => o.towers()?.runs.noticeWaits(workspace, WATCH_KEY) ?? false,

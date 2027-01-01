@@ -49,18 +49,18 @@ test("at night any act elsewhere waits, though its card claims no exception and 
 	assert.deepEqual(w.at.log.filter(([e]) => e === "auto-card").map(([, f]) => f.where), ["own,elsewhere", "own"]);
 });
 
-test("every text that asks an agent for a card explains the four places and the form of an undo, one line each", async () => {
+test("every text that asks an agent for a card explains the four places and the form of an undo, one line each; the notice of auto mode leaves that to `auto ask`", async () => {
 	const w = world([busy("m1")]), s = w.server();
 	await s.alert("晚安");
 	const night = { words: "晚安", collector: "boss-main" };
-	for (const [name, text] of Object.entries({ alert: w.to("m1")[0]!.text, notice: onNotice("2026-12-25T00:00:00Z", "main", night), usage: AUTO_USAGE, refusal: refusedText("2026-12-25T00:00:00Z", "ask_user_question", "main") })) assert.ok(text.includes(`${WHERE_TEXT}\n${UNDO_TEXT}`), name);
+	for (const [name, text] of Object.entries({ alert: w.to("m1")[0]!.text, usage: AUTO_USAGE, refusal: refusedText("2026-12-25T00:00:00Z", "ask_user_question", "main") })) assert.ok(text.includes(`${WHERE_TEXT}\n${UNDO_TEXT}`), name);
 	assert.equal(CARD_TEXT, `${WHERE_TEXT}\n${UNDO_TEXT}`);
 	assert.equal(UNDO_TEXT, "`undo`: begin with what one does, such as `git revert <commit>` or 還原 <file>; false when there is no way back.");
 	for (const line of ["- own: files only your own work uses, and your own unmerged branches, here or remote.", "- ticket: a ticket only your own team reads, its text or its state.", "such as any shared branch,"]) assert.ok(WHERE_TEXT.includes(line), line);
 	assert.ok((await s.ask("auto-ask", { session: "m1", need: card({ undo: "" }) })).error!.includes(UNDO_TEXT), "one without an undo is refused with its form");
 	assert.equal(WHERE_TEXT.split("\n").length, PLACES.length + 2);
-	assert.match(w.to("m1")[0]!.text, /"where": \["elsewhere"\][^]*It waits when it changes something elsewhere/);
-	for (const text of [onNotice("2026-12-25T00:00:00Z", "train", night), refusedText("2026-12-25T00:00:00Z", "ask_user_question", "train")]) assert.doesNotMatch(text, /`where`/, "who posts no card hears nothing of it");
+	assert.match(w.to("m1")[0]!.text, /"where": \["elsewhere"\][^]*waits for the morning when it changes something elsewhere/);
+	for (const text of [onNotice("2026-12-25T00:00:00Z", "main", night), onNotice("2026-12-25T00:00:00Z", "train", night), refusedText("2026-12-25T00:00:00Z", "ask_user_question", "train")]) assert.doesNotMatch(text, /`where`/, "nor who posts no card");
 });
 
 test("the confirm counts the open cards by place, in both languages; an older server's says nothing of it", async () => {

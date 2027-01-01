@@ -119,6 +119,8 @@ test("stale: only the owner gets permission directions, only for due work, once 
 	assert.equal(w.messages.length, 1);
 	const text = w.messages[0]!;
 	online(text); assert.match(text, /#3 "review".*boss_snooze/); assert.doesNotMatch(text, /#1 "publish"/);
+	assert.equal(w.copies.length, 0, "the wake is the main's own");
+	await w.tick(120); assert.equal(w.messages.length, 2);
 	assert.equal(w.copies.length, 1); assert.doesNotMatch(w.copies[0]!, /ask_user_question|boss_snooze/);
 });
 
@@ -143,9 +145,9 @@ test("stale: an open dialog suppresses a duplicate wake even on an unattended de
 	await w.tick(1); assert.equal(w.messages.length, 1);
 });
 
-test("stale and under on the same look wake the main once, retaining the stale todo list and both observer notices", async t => {
+test("stale and under on the same look wake the main once, retaining the stale todo list; the observers hear of under", async t => {
 	const w = stale(t, { budget: 4 }); w.list(free);
-	await w.tick(111); await w.tick(10); await w.tick(1);
+	await w.tick(6); await w.tick(10); await w.tick(1);
 	assert.equal(w.messages.length, 1); assert.match(w.messages[0]!, /^capacity stale .*#3 "review"/);
-	assert.equal(w.copies.length, 2);
+	assert.deepEqual(w.copies.map((text) => text.split(" ")[1]), ["under"]);
 });

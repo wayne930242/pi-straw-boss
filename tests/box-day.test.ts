@@ -77,13 +77,13 @@ test("each notice of an idle box comes once, at its time, to the main, this devi
 	const idle = delegate.filter((d) => /1 idle/.test(d.what)).map((d) => d.min - acted);
 	assert.equal(idle[0], 30, "what is left waits: named after 30 minutes");
 	assert.ok(idle.slice(1).every((at, i) => at - idle[i]! === 4 * 60), "and every 4 hours");
-	assert.deepEqual(delegate.filter((d) => !/1 idle$/.test(d.what)).map((d) => [d.min, d.what.replace("1 main of this unattended device: ", "")]), [[31, "1 stale"], [41, "1 under-30m"], [120, "1 finished"], [acted + 24 * 60 + 1, "1 waits"], [acted + 48 * 60 + 1, "1 waits"]]);
-	assert.match(delegate[0]!.text, /capacity stale · main "coordinator" · 1 open todo unanswered: #1 "Write the notes"/);
+	assert.deepEqual(delegate.filter((d) => !/1 idle$/.test(d.what)).map((d) => [d.min, d.what.replace("1 main of this unattended device: ", "")]), [[41, "1 under-30m"], [46, "1 stale"], [120, "1 finished"], [acted + 24 * 60 + 1, "1 waits"], [acted + 48 * 60 + 1, "1 waits"]]);
+	assert.match(delegate[1]!.text, /capacity stale · main "coordinator" · 1 open todo unanswered: #1 "Write the notes"/);
 	assert.match(delegate[2]!.text, /finished, can be closed: .*"export" \(session m2\)/);
 	assert.match(delegate.find((d) => /waits/.test(d.what))!.text, /#2 "Part 2" waits for "acme's answer", #3 "Part 3" waits for "the duty main on the Mac", #4 .*, \+9 more/);
 	const here = (kind: string) => w.told.filter((e) => e.kind === kind && e.key === "m1"), at = (kind: string) => here(kind).map((e) => (e.at - t0) / MIN);
-	assert.deepEqual(at("stale"), [31, 61, 91, 121, 151, 181, 211, 241, 271], "the main each interval, as before, until it moved");
-	assert.deepEqual(here("stale").map((e) => e.mainOnly === true), [false, ...Array.from({ length: 8 }, () => true)], "its tower and the standing main once per episode");
+	assert.deepEqual(at("stale"), [16, 46, 76, 106, 136, 166, 196, 226, 256, 286], "the main after 15 minutes and then each interval, until it moved");
+	assert.deepEqual(here("stale").map((e) => e.mainOnly === true), [true, false, ...Array.from({ length: 8 }, () => true)], "its tower and the standing main once per episode, when it slept through its wake");
 	assert.deepEqual(at("waits"), [acted + 24 * 60 + 1, acted + 48 * 60 + 1]);
 	assert.deepEqual(here("waits").map((e) => [e.main, e.standing]), [["m1", "st"], ["m1", "st"]]);
 	assert.deepEqual([...new Set(w.told.map((e) => `${e.kind} ${e.key}`))].sort(), ["stale m1", "under m1", "under-30m m1", "waits m1"], "and nothing else");

@@ -222,10 +222,10 @@ const busyNet = (now: number): Net => ({
 	] },
 });
 
-test("the facts of a wake are read from the net and the period: waits, parked cards, idle mains with open work, the tower, trains, the head's forwards, stalls, and output since the last wake", () => {
+test("the facts of a wake are read from the net and the period: waits, parked cards, the tower, trains, the head's forwards, stalls, and output since the last wake", () => {
 	const now = T0 + 3 * 3600_000, since = now - WATCH_MS;
 	const facts = factsOf(busyNet(now), {
-		now, since, idleBefore: new Set(["m1"]),
+		now, since,
 		notes: [
 			{ session: "m1", tool: "ask_user_question", kind: "refused", gist: "Which database?", at: new Date(now - MIN).toISOString() },
 			{ session: "m1", tool: "ask_user_question", kind: "refused", gist: "Which database?", at: new Date(now - 2 * MIN).toISOString() },
@@ -239,7 +239,6 @@ test("the facts of a wake are read from the net and the period: waits, parked ca
 	assert.deepEqual(a.waits, [{ who: "docs-main", tool: "ask_user_question", kind: "refused", count: 2, gist: "Which database?" }], "the notes since the last wake, by session and tool; the older one is not told again");
 	assert.deepEqual(a.open, [{ who: "asker", tool: "robot_hand" }]);
 	assert.deepEqual(a.parked, [{ id: "W3", text: "Deploy to production?", from: "docs-main" }]);
-	assert.deepEqual(a.idle, [{ session: "m1", who: "docs-main", open: 2, now: "wire the route", stale: true, again: true }]);
 	assert.deepEqual(a.tower, ["held (it starts no run), 2 events waiting", 'notice: "The tower\'s runs crashed three times"', "1 wait the boss answered and it has not resolved (W1)"]);
 	assert.deepEqual(a.forwards.map((x) => [x.id, x.state]), [["H7", "not taken by its tower"]], "an ask older than 30 minutes with no act; a fresh one is not stuck");
 	assert.equal(a.lines, 0);
@@ -247,23 +246,19 @@ test("the facts of a wake are read from the net and the period: waits, parked ca
 	assert.deepEqual(b.landed, ["MP-1 on 1112a"]);
 	assert.equal(b.lines, 1, "a board line written since the last wake is output");
 	assert.deepEqual(b.stalls, ['"api-main" (pane p9): cpu+silent']);
-	assert.deepEqual([c.waits.length, c.idle.length, c.tower.length, c.lines], [0, 0, 0, 1]);
+	assert.deepEqual([c.waits.length, c.tower.length, c.lines], [0, 0, 1]);
 	assert.deepEqual(facts.elsewhere.trains, ['train "1111z" ("acme"): its writer is gone and it has not ended'], "a train with no live unit is in no workspace");
 	assert.deepEqual(facts.elsewhere.waits.map((w) => [w.who, w.tool]), [["gone-1", "secret_drop"]]);
 	assert.deepEqual(facts.elsewhere.stalls, ['"lost" (pane p1): missing']);
 	assert.ok(STUCK_MS === 30 * MIN && WATCH_MS === 15 * MIN && QUIET_MS === 2 * 3600_000, "the constants the docs name");
 });
 
-test("a main whose Herdr pane is working, or that runs a monitor, is not an idle main, whatever its board line says (boss 2026-11-26 「herdr state 還在 working 的 agent 不必被詢問」); the notice says a main it does not list is not to be asked", () => {
-	const now = T0 + 3 * 3600_000, since = now - WATCH_MS, input = { now, since, notes: [], stalls: [], idleBefore: new Set(["m1"]) };
-	assert.deepEqual(factsOf(busyNet(now), input).workspaces[0]!.idle.map((m) => m.session), ["m1"], "its pane idle: listed");
-	const working = factsOf(busyNet(now), { ...input, working: new Set(["m1"]) }), [a] = working.workspaces;
-	assert.deepEqual([a!.idle, a!.keys.filter((k) => k.startsWith("idle:"))], [[], []], "its pane working: no idle main, no finding");
-	assert.equal(a!.finished, false, "a working main is not done");
-	const net = busyNet(now);
-	net.bases[0]!.tabs[0]!.units[0]!.monitors = [{ id: "1", what: "ci", status: "running", lines: 0, at: now }];
-	assert.deepEqual(factsOf(net, input).workspaces[0]!.idle, [], "a running monitor of its own");
-	assert.match(WATCH_RUNBOOK, /A main not listed idle is working or runs something: ask it nothing\./);
+test("an idle main with open work is the server's own to wake (idle-work.test.ts): no finding and no word to the head; a main counts as done only at rest with nothing open and nothing running", () => {
+	const now = T0 + 3 * 3600_000, since = now - WATCH_MS, input = { now, since, notes: [], stalls: [] };
+	const facts = factsOf(busyNet(now), input), text = watchText(facts, { n: 1, since: new Date(since).toISOString(), out: {}, shown: [] });
+	assert.doesNotMatch(`${JSON.stringify(facts)}\n${text}`.replace(/nudge docs-main/g, ""), /idle|nudge/i);
+	const done = (over: Partial<Unit>, working: string[] = []) => factsOf({ bases: [base("wA", "Alpha", [unit("m1", "docs-main", { mark: "idle", ...over })])], board: [{ session: "m1", workspace: "Alpha", tab: "work", main: "docs-main", state: "idle", items: [{ t: "a", done: true }] }] }, { ...input, working: new Set(working) }).workspaces[0]!.finished;
+	assert.deepEqual([done({}), done({}, ["m1"]), done({ monitors: [{ id: "1", what: "ci", status: "running", lines: 0, at: now }] })], [true, false, false]);
 });
 test("workingOf: the sessions whose Herdr pane shows agent_status working", () => {
 	const ps = [{ pane_id: "p1", agent_status: "working" }, { pane_id: "p2", agent_status: "idle" }, { pane_id: "p3", agent_status: "blocked" }] as never;
@@ -285,18 +280,17 @@ test("the notice says what to look at per workspace, names the others in one lin
 	assert.match(text, /\n"Alpha" \(wA\):\n/);
 	assert.match(text, /- waiting on a dialog now \(1\): "asker" "robot_hand"\n/);
 	assert.match(text, /- parked for the boss \(1\): W3 "Deploy to production\?" from "docs-main"\n/);
-	assert.match(text, /- mains idle with open work \(1\): "docs-main" first seen idle now, 2 open, line not updated for over 2 hours, now: "wire the route"\n/);
 	assert.match(text, /- its tower: held \(it starts no run\), 2 events waiting; notice: "/);
 	assert.match(text, /- your forwards with no answer \(1\): H7 not taken by its tower, sent 40m ago: "nudge docs-main"\n/);
 	assert.match(text, /\n"Beta" \(wB\):\n- trains \(1\): train "1112a" \("acme"\): no step moved for 50m\n- output since the last wake: 1 board line written, 1 car landed \(MP-1 on 1112a\)\n/);
 	assert.match(text, /\nIn no workspace the server could name:\n- trains \(1\): train "1111z"/);
-	// the same main idle at the next reading is a finding of its own, and the forward told once is left out
+	// something new at the next reading: the forward told once is left out
 	shown = busyNet(clock.now() + WATCH_MS);
 	shown.board = shown.board!.filter((r) => r.session !== "m2");
 	shown.yards = { projects: [] };
+	shown.bases[0]!.tower!.service!.parked = [{ id: "e1" }] as never;
 	await s.run(WATCH_MS);
 	assert.equal(s.sent.length, 2);
-	assert.match(s.sent[1]!.text, /"docs-main" idle at the last reading too, 2 open/);
 	assert.match(s.sent[1]!.text, /\n"Alpha" \(wA\):[^]*?- output since the last wake: none; none seen for 45m\n/, "Alpha showed nothing since it was first seen");
 	assert.doesNotMatch(s.sent[1]!.text, /H7/);
 	const { head: _asks, ...rest } = shown;
@@ -309,7 +303,7 @@ test("the notice is bounded: three items of a kind, ten workspaces, 6,000 charac
 	const many = Array.from({ length: 30 }, (_, i) => base(`w${i}`, `${evil} ${i}`, Array.from({ length: 8 }, (_, j) => unit(`m${i}-${j}`, `${evil} ${j}`, { mark: "idle" })), { state: "held", queued: 9 }));
 	const board = many.flatMap((b) => b.tabs[0]!.units.map((u) => ({ session: u.key, workspace: b.label, tab: "work", main: u.name, state: "idle", now: evil, items: [{ t: evil, done: false }], updated: now - 5 * 3600_000 })));
 	const notes = Array.from({ length: 400 }, (_, i) => ({ session: `m${i % 30}-${i % 8}`, tool: `tool-${i % 5}`, kind: "refused" as const, gist: "sk-live-0123456789abcdef0123456789abcdef", at: new Date(now - MIN).toISOString() }));
-	const facts = factsOf({ bases: many, board }, { now, since: now - WATCH_MS, notes, stalls: [], idleBefore: new Set() });
+	const facts = factsOf({ bases: many, board }, { now, since: now - WATCH_MS, notes, stalls: [] });
 	const text = watchText(facts, { n: 12, since: new Date(now - 4 * 3600_000).toISOString(), out: {}, shown: [] });
 	assert.ok(text.length <= WATCH_TEXT, `the notice has ${text.length} characters`);
 	assert.ok(text.endsWith(WATCH_RUNBOOK), "the runbook is whole");
@@ -318,13 +312,13 @@ test("the notice is bounded: three items of a kind, ten workspaces, 6,000 charac
 	assert.ok(!text.includes("[straw net") && !text.includes("`rm"), "a session's words cannot open a header line or a code span");
 	assert.ok(!text.includes("sk-live-"), "a gist that looks like a secret is withheld");
 	// with short words the caps of the lists show: three of a kind, ten workspaces
-	const plain = Array.from({ length: 14 }, (_, i) => base(`w${i}`, `ws${i}`, Array.from({ length: 5 }, (_, j) => unit(`m${i}-${j}`, `main${j}`, { mark: "idle" }))));
+	const plain = Array.from({ length: 14 }, (_, i) => base(`w${i}`, `ws${i}`, Array.from({ length: 5 }, (_, j) => unit(`m${i}-${j}`, `main${j}`, { mark: "waiting" }))));
 	const rows = plain.flatMap((b) => b.tabs[0]!.units.map((u) => ({ session: u.key, workspace: b.label, tab: "work", main: u.name, state: "idle", items: [{ t: "todo", done: false }] })));
-	const short = watchText(factsOf({ bases: plain, board: rows }, { now, since: now - WATCH_MS, notes: [], stalls: [], idleBefore: new Set(rows.map((r) => r.session)) }), { n: 1, since: new Date(now).toISOString(), out: {}, shown: [] });
+	const short = watchText(factsOf({ bases: plain, board: rows }, { now, since: now - WATCH_MS, notes: [], stalls: [] }), { n: 1, since: new Date(now).toISOString(), out: {}, shown: [] });
 	assert.ok(short.length <= WATCH_TEXT);
 	assert.equal((short.match(/^"ws\d+" \(w\d+\):$/gm) ?? []).length, WATCH_WORKSPACES);
 	assert.match(short, /\(\+4 more workspaces to look at: "ws10", "ws11", "ws12", "ws13"; board_read and tower_list show them\)/);
-	assert.match(short, new RegExp(`- mains idle with open work \\(5\\): ${Array.from({ length: WATCH_TOP }, (_, j) => `"main${j}" idle at the last reading too, 1 open`).join("; ")} \\(\\+2 more\\)\\n`));
+	assert.match(short, new RegExp(`- waiting on a dialog now \\(5\\): ${Array.from({ length: WATCH_TOP }, (_, j) => `"main${j}"`).join("; ")} \\(\\+2 more\\)\\n`));
 });
 
 // --- the morning --------------------------------------------------------------------------------------------------------------------------------------------------
@@ -425,7 +419,7 @@ test('a forming train only runs late after the app lane is free, even between st
   const net=busyNet(now), yard=net.yards!.projects[0]!, live=yard.trains[0]!;
   yard.forming.push({code:'next',app:'web',status:'forming',cars:[],departs:{maxCars:4,maxWaitMin:wait,oldest:new Date(T0).toISOString()}});
   live.steps=[{kind:'assemble',name:'assemble',waits:[],round:1,id:1,status:'completed',outcome:'passed'},{kind:'full-check',name:'gate',waits:[],round:1,id:2,status:'pending'}];
-  const late=()=>JSON.stringify(factsOf(net,{now,since:now-WATCH_MS,notes:[],stalls:[],idleBefore:new Set()})).includes('past its departure wait');
+  const late=()=>JSON.stringify(factsOf(net,{now,since:now-WATCH_MS,notes:[],stalls:[]})).includes('past its departure wait');
   assert.equal(late(),false); live.steps[1]!.status='completed'; live.steps[1]!.outcome='passed'; assert.equal(late(),true);
  }
 });

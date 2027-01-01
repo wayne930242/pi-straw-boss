@@ -88,13 +88,13 @@ export async function runAuto(argv: string[], io: AutoIo): Promise<number> {
 	let body: unknown;
 	try {
 		const text = await io.input();
-		if (text === undefined) return usage(`auto ${verb} takes its JSON on stdin`);
+		if (!text?.trim()) return usage(`auto ${verb} takes its JSON on stdin`);
 		body = JSON.parse(text);
 	} catch (error) {
 		// The parser's own words quote the text it was given.
 		if (!(error instanceof SyntaxError)) return fail((error as Error).message);
 		const where = /position \d+/.exec(error.message)?.[0];
-		return (io.err(`the input is not JSON${where ? ` (at ${where})` : ""}\n`), 2);
+		return usage(`the input is not JSON${where ? ` (at ${where})` : ""}`);
 	}
 	if (verb === "ask") {
 		const r = await io.ask({ cmd: "auto-ask", session, need: body });
