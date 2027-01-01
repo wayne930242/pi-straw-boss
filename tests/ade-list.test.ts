@@ -228,6 +228,13 @@ test("a fold that stands open for the one he is on shuts when he presses it, and
 	turn();
 	other.list.draw(net, "tests");
 	assert.deepEqual(other.texts(), ["HARBOR", "billing", "tests", "docs"], "once he opens it himself it is open for that one too");
+	turn();
+	other.list.draw(net, "docs");
+	turn();
+	assert.deepEqual(other.texts(), ["HARBOR", "billing"], "shut for both");
+	turn();
+	other.list.draw(net, "tests");
+	assert.deepEqual(other.texts(), ["HARBOR", "billing", "tests", "docs"], "opened while he is on one of its rows, it is open for the other too");
 	const gone = { session: "gone", name: "Old check", workspace: "harbor", project: "harbor", kind: "closed", at: 0 }, away = { needs: [], rows: [], closed: [gone], room: 0 } as unknown as Net["away"];
 	const w = drawn(known({ bases: [base("harbor", [unit("billing")])], away }), { here: "gone" });
 	assert.equal(w.texts().at(-1), "Old check");
