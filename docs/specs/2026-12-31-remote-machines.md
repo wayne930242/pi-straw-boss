@@ -14,7 +14,7 @@ The frames are approved (`~/.pi/agent/scratch/skylink/frames/review.md`, `png/`)
 - **Only unattended machines** keep the records and gates of sections 1 to 3. Work on the Mac itself does not change.
 - **Never a guess.** A fact that no record holds is shown as missing.
 - **No new relay kind.** Requests are new ops of the pool codec (`src/link/pool.ts`), which ride the queued `tower` kind. They carry `round`: `sendPool` refuses an op without it while any teammate's caps are older than 2 hours, so a colleague's sleeping computer would block a pause. Today's `cancel` has that fault.
-- **Two caps,** `machine.v1` and `handoff.v1`. `CAPS_FEATURES` holds 27 of 32 places, 28 with `hello`, so later abilities get none: the list says what its machine can do, `can: ["intake","pause","finish","force"]`. `handoff.v1` is not a word in `can`, because a list goes only to a granted device while anyone at `dispatch` may post: the two machines post to each other without that grant, so a cap is all their sender can read.
+- **Two caps,** `machine.v1` and `handoff.v1`. `CAPS_FEATURES` holds 27 of 32 places, 28 with `hello`, so later abilities get none: the list says what its machine can do, `can: ["intake","pause","finish"]`, and `force` with [slice 6 of one pause](2027-01-01-one-pause.md#12-slices). `handoff.v1` is not a word in `can`, because a list goes only to a granted device while anyone at `dispatch` may post: the two machines post to each other without that grant, so a cap is all their sender can read.
 
 ## 1. The list
 ### A piece of work
@@ -111,7 +111,7 @@ The boss, 2027-01-01: 「「收回」應該改成「掛起」，那就要連他�
 | asked | `<state>/remote/<device>/requests.json` on the Mac: request, piece, when, who | 已要求掛起 06:41; unreachable: 「連不上，連上後立刻執行」 and 「取消」 |
 | taken, under way | the park record of its main; `pause.at` in the piece's row is the time of his press | 正在掛起 |
 | paused | the same record (`away`); the piece stays open | 掛起, with his time or 等你繼續; 繼續 and 結束 |
-| did not stop | the same record (`stuck`): the reason and what is left | 沒有停下來, the reason in one sentence, 「強制關掉」 beside each program that is left, in the opened piece only, and 繼續 |
+| did not stop | the same record (`stuck`): a pi or a helper did not quit | 沒有停下來, the reason in one sentence, and 繼續 |
 
 - **Kept until done.** Each request, `intake` too, has a random id. The list carries in `seen` the ids the machine has taken (the last 50 a device), and the Mac sends an unanswered request again whenever a list comes without its id. It has no age limit, and an id that arrives twice changes nothing. That is safe because it names a piece, not a main: if the piece has ended, the answer is when and how, and nothing is touched. `unit-stop` keeps its 15 minutes, because its handle names a main that may do other work by then.
 - **A piece without a file** is answered `unknown`: an open piece never loses its file, so no session works under that id. The page: 「那台機器已經沒有這件工作的紀錄」.
@@ -123,32 +123,36 @@ Today `closemain.ts` refuses while a turn runs, a helper works, a monitor runs, 
 A main goes through the steps of one pause. A piece that holds no conversation (ally run, job, script) has 結束 only, by `endPiece` in `src/server/endwork.ts` under the piece's lock:
 1. Mark the piece `ending`; `admit` then refuses every new session of it. A server that starts goes on here with every such piece.
 2. Cancel a job the job's own way; abort the run, and its helpers' turns.
-3. After at most 60 seconds look at what is left. Nothing left ends the piece; else it is `held`, with the reason.
+3. After at most 60 seconds look whether its run, job and helpers are gone. Then the piece ends; else it is `held`, with the reason, and looked at again.
 
-**Force** is offered only after that look found something: SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check), first to the piece's pi processes, then to what `left` finds and proves. It never signals a pi whose open piece is another, nor what `killSet` protects: Herdr, sb, the broker, another live owner.
+**A program that is left** holds up neither a pause nor an end. The opened piece, and the row of an ended one, name it under 「還在跑的程式」. Before slice 6 of one pause nothing signals it.
+**Force** comes with [slice 6 of one pause](2027-01-01-one-pause.md#12-slices) as the op `force {piece, program: Ref}`. It acts on one program, never on a piece: the one beside whose name he pressed, if a fresh look still proves it. SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check). It never signals a pi, nor what `killSet` protects: Herdr, sb, the broker, another live owner.
 **Ended work does not come back.** An item it held is dropped, a given one goes home with the reason (`from.ending`), its ticket stays claimed and In Progress until it is closed at the source, and `claimwatch.ts` refuses `team_work` `start` and `pickup` for that ticket. `pickup` only reads, but it hands a tower all it needs to go on.
 **What stays:** branch, commits and files. Neither pause nor end removes a worktree, not even a clean one.
 
 ### The proof
-掛起 and the end of a piece need `left` to find nothing it can see. It uses the owner registry (`src/server/procs.ts`, `killset.ts`).
+This part is built with [slice 6 of one pause](2027-01-01-one-pause.md#12-slices). It says which program may be signalled; a pause and an end do not wait for it. Until then the list is that of one pause, by descent and owner marker. It uses the owner registry (`src/server/procs.ts`, `killset.ts`).
 Today every pi with a pane puts `STRAW_BOSS_OWNER=pi-<pid>` into its environment (`hygiene.ts`), and what it starts carries it, detached or not; Linux shows it in `/proc/<pid>/environ`. That names a process, not a piece: a pid comes again after a reboot, and one main does many pieces.
 So there is a second marker, `SB_WORK=<piece id>`, read by the same code (`src/procs/marker.ts`). A pi can change its environment for what it starts later, as a train does now (`hygiene.ts:264`): it sets the marker when its piece opens, before the first tool runs, and takes it out when the piece ends. A helper gets the piece in the answer to its `procs-hello`, and its first tool call waits for that; ally runs and jobs get it at the start (`runkids.ts`, `jobrun.ts`). If the server does not answer, the call goes on and the piece is marked as not fully seen. What serves everybody does not carry it: `SB_WORK` joins `IDENTITY` in `src/server/client.ts`, and `left` skips the shared services that `killSet` protects (the sb server, the intercom broker), which a pi may have started during a piece.
 On a machine a main registers as an owner too, with `role: "main"`, so that the tick keeps its descendants, also those init adopted. When a main ends by itself, this owner is not reaped: its long-running programs live on as now.
 `left` joins the processes with the piece's marker and, for every id in `owners`, the descendants, the last snapshot and orphans in the linked worktrees, but none that carries another piece's marker. So it finds the server that a main started before it handed over.
-**What may be signalled** is proven to be the piece's: it carries the piece's marker, whose id never comes again, or [one pause](2027-01-01-one-pause.md#4-pausing-step-by-step) proves it for a pi in `owners` (seen below it with the same start, or its `pi-<pid>` marker and begun while that pi lived). An orphan found by its folder alone is named in the row (`unsure`), never signalled, by force neither, and holds nothing up.
+**What may be signalled** is proven to be the piece's: it carries the piece's marker, whose id never comes again, or [slice 6 of one pause](2027-01-01-one-pause.md#12-slices) proves it for a pi in `owners` (seen below it with the same start, or its `pi-<pid>` marker and begun while that pi lived). An orphan found by its folder alone is named without a button.
 **Where it cannot know** it answers `{ known: false, why }`, and the row says so under 掛起 or the end:
 - the piece began before the update or is not fully seen, or the process table could not be read;
 - a program was used whose work runs outside tree and environment. `src/heavy/outside.ts` knows them (`worksOutside`: docker, podman, gradle's java, bazel, sccache, dotnet and more); a second set there, `LEAVES`, adds `systemd-run`, `systemctl`, `at`, `crontab`, `ssh`, `tmux`, `screen` and `herdr`. The gate notes such a name in a command, and each tick looks for one among the owner's descendants, so `make up` that calls docker is noted as well. The page: 「它開的程式都停了。它用過 docker，那裡面還有沒有東西在跑，這裡看不到。」
 
-Neither holds a pause or an end up, since force cannot help there and the main comes back to what it left. An unread process table is read again at the next look, before `away` is written.
+An unread process table is read again at the next look.
 **What it can miss:** a launcher inside a script that comes and goes between two ticks (10 seconds, 30 on a slow machine), and a program that clears its environment, detaches between two ticks and works outside the worktree. So the page says 「看得到的程式都停了」 only where one of those outside programs was used. A core that keeps a closed group for each session (below) finds the program that detaches, clears its environment or comes and goes between two ticks. It does not find what docker, `systemd-run`, `at`, `crontab` or `ssh` runs elsewhere: there `known: false` stays. The guide says so.
 
 ### One interface for the new core
 ```ts
 /** One for each place a piece lies in: core's sessions, sb's own children (ally runs, jobs), panes. */
 interface WorkEnder {
-  /** Asked, not done: `left` tells whether it is done. Rejects with a code: `unreachable`, `refused`, `timeout`. */
-  end(piece: Piece, how: "end" | "force", signal: AbortSignal): Promise<void>;
+  /** Asked, not done: `gone` tells whether its sessions, runs and jobs are. Rejects with a code: `unreachable`, `refused`, `timeout`. */
+  end(piece: Piece, signal: AbortSignal): Promise<void>;
+  gone(piece: Piece, signal: AbortSignal): Promise<boolean>;
+  /** With slice 6 of one pause. */
+  force(piece: Piece, program: Ref, signal: AbortSignal): Promise<void>;
   left(piece: Piece, signal: AbortSignal): Promise<{ known: true; rows: Left[] } | { known: false; why: LeftUnknown }>;
 }
 interface Left { pid: number; startedAt: string; program: string; session?: string; piece?: string }
@@ -156,8 +160,8 @@ interface Left { pid: number; startedAt: string; program: string; session?: stri
 `LeftUnknown` is a code with its values, as every reason here; a place that does not answer in time is `known: false` with `unreachable`. A piece is `known` only when every place it lies in answers so, and the rows are joined.
 The new core brings its own `WorkEnder` for the sessions it holds. Records, requests, list and page do not change. What it has to respect:
 - **The group belongs to the session**, chosen when its program starts, and one session does many pieces. So `left` asks core for the members and reads `SB_WORK` as well: one with another piece's marker is not left over from this piece and is never signalled for it. One without a marker counts as left, named with its session.
-- **A session is ended only by core's `end`,** never by a signal: core takes a signal for a crash and brings the session back. That holds for force, and for a session that dies instead of quitting during the 60 seconds: `end` is sent as soon as it is found lost, so that it stays away.
-- **What outlives the session** in its group is ended by sb, after the identity check of `src/procs/kill.ts`. Core only lists the members, each with its start time, since a pid can be used again, and without its own holder process.
+- **A session is ended only by core's `end`,** never by a signal: core takes a signal for a crash and brings the session back. That holds also for a session that dies instead of quitting during the 60 seconds: `end` is sent as soon as it is found lost, so that it stays away.
+- **What outlives the session** in its group is signalled by sb, with slice 6, after the identity check of `src/procs/kill.ts`. Core only lists the members, each with its start time, since a pid can be used again, and without its own holder process.
 - **After a reboot** core restores its sessions without asking `admit`. For one that is being paused, the gate refuses every tool and the pause goes on. For a request still on its way, the session comes back and is ended after `sync`.
 - A session of an earlier boot is answered `known: true` with no rows: nothing outlives a reboot.
 - `known: false` for a session opened before groups existed, on macOS, and where the service may not make groups.
@@ -219,7 +223,7 @@ Routes in `src/server/machinespage.ts`, contract `src/contracts/machines.ts`, sc
 |---|---|
 | `GET machines` | heads, lists, requests, sent rows without text, events |
 | `GET machines/<device>/sent/<id>`, `…/file/<n>` | one record in full; a file as a download, never drawn |
-| `POST machines/<device>/…` | `intake {open}`, `pause {pieces, until?, why?, force?, intake?}`, `resume {piece, text?}`, `finish {piece}` or `{id}`, `seen`, `share {on}`, `retry` |
+| `POST machines/<device>/…` | `intake {open}`, `pause {pieces, until?, why?, intake?}`, with slice 6 of one pause `force {piece, program}`, `resume {piece, text?}`, `finish {piece}` or `{id}`, `seen`, `share {on}`, `retry` |
 
 A paired phone may use all of them, through the Mac. An operate session may not: `machines/**` is `refused` in `operateroutes.ts`.
 `/boss remote [<machine>] [pause|resume|finish|intake on|off]` gives the same as text. On the machine, `/boss remote intake on` opens its own switch, for the day the Mac is lost.
@@ -233,7 +237,7 @@ A paired phone may use all of them, through the Mac. An operate session may not:
 The boss sees these with slice 1, as pictures of the built page or as text; each later one again with its slice.
 1. 「對方收下了，還沒開始」, a state of a sent item, and 「等機器收到」 at the switch.
 2. 「機器回報，已經沒有東西在跑」 in frame 4 goes: it promises more than the machine can see.
-3. The docker sentence of section 3. The frames of [one pause](2027-01-01-one-pause.md) show 掛起, 繼續 and 結束 in place of 停下 and 收回.
+3. The docker sentence of section 3, with slice 6 of one pause. Until then a program that is left has no 「強制關掉」 and puts nothing into 要你處理. The frames of [one pause](2027-01-01-one-pause.md) show 掛起, 繼續 and 結束 in place of 停下 and 收回.
 4. A piece whose session is gone: 「它的分頁已經不在了，原因不明；它開的程式可能還在跑」 with 「掛起」; and one that ended as lost: 「中斷了，不會自己接著做」.
 5. Groups in 全部掛起: 「這台機器自己的」 instead of 「這台機器自己接的票」, 「直接在那台機器上開的」, a group for the other machine, and 「來源不明」.
 6. The question before 結束, also when other work stops with it, his own or that of others.
@@ -269,8 +273,9 @@ Each is useful and released alone. Each runs `npm run check:fast` and its named 
 - Files: `src/{intake,workgate,boxstart,opener,spawn,reviver,childrevive}.ts`, the callers of `draining`, `src/server/{runstart,opentower,movehost}.ts`, `src/link/{pool,holdinbox,holder,holdsend}.ts`, `gui/machines.ts`.
 - Check: `tests/intake-gate.test.ts`, one case a row of section 2, closed for 5 hours and over a restart; an item queued before the closing request does not start after a reconnection, and without an answer own tickets go on after 2 minutes; an older `intake` does not undo a newer one; `!` in an idle main is refused; one case reads the source and names every `startPi`, `pane run` and `pane restore` that starts a pi without `admit`. Real machine: closed overnight with tickets waiting; the running piece finishes, nothing starts, also after a reboot.
 
-**3. Pause and end.** One, all, force, withdraw, 要你處理, the colleague's notice. It is slice 5 of [one pause](2027-01-01-one-pause.md#12-slices), which names its files and tests, and needs slices 2 and 4 there. Of its cases these come from here:
-- Check: `tests/pause-piece.test.ts`, a request 16 minutes old is carried out, also with a teammate's caps stale; one for an ended piece leaves the main's next piece alone; a pause whose `resume` the answer to `sync` overtook stops nothing, and without an answer one already read is carried out; after `/new` in the same pi, or with a pid used again, the other piece is not touched; a server started before a handover is found; `docker` is named, also inside a script; an ended ticket is still claimed 31 minutes later, and `start` and `pickup` are refused. Real machine, Linux: a piece with a helper, a monitor and a `setsid` child, and a pause asked while the network is off. Processes are checked over ssh, not on the page.
+**3. Pause and end.** One, all, withdraw, 要你處理, the colleague's notice. It is slice 5 of [one pause](2027-01-01-one-pause.md#12-slices), which names its files and tests, and needs slices 2 and 4 there. Of its cases these come from here:
+- Check: `tests/pause-piece.test.ts`, a request 16 minutes old is carried out, also with a teammate's caps stale; one for an ended piece leaves the main's next piece alone; a pause whose `resume` the answer to `sync` overtook stops nothing, and without an answer one already read is carried out; after `/new` in the same pi, or with a pid used again, the other piece is not touched; an ended ticket is still claimed 31 minutes later, and `start` and `pickup` are refused. Real machine, Linux: a piece with a helper and a monitor, and a pause asked while the network is off. Processes are checked over ssh, not on the page.
+- Later, with slice 6 there: force and the proof of section 3. A server started before a handover is found; `docker` is named, also inside a script; a `setsid` child is forced.
 
 **4. Sent record.**
 - Files: `src/server/{sentrecord,remotefiles,jobask,poolbox}.ts`, `src/pool/{away,drop,post}.ts`, `src/link/holdsend.ts`, `gui/machines.ts`.
