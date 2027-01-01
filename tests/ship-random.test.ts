@@ -92,6 +92,7 @@ async function check(world: ShipWorld, tips: string[], where: string): Promise<v
 		const round = events.findLast((e) => e.ev === "round" && e.join === v.join) as Extract<ShipEvent, { ev: "round" }>;
 		assert.ok(round.tree === v.tree || await onlyRelease(world.root, round.tree, v.tree), `4: what was merged is what passed, ${where}`);
 	}
+	for (const e of events) if (e.ev === "end" && e.result === "stopped") assert.notEqual(events.find((r) => r.ev === "run" && r.run === e.run && r.kind === "merge")?.ev, "run", `a merge that runs is watched, never ended, ${where}`);
 	const cut = Math.floor(events.length / 2), kept = JSON.parse(JSON.stringify(foldAll(events.slice(0, cut)))) as State;
 	assert.deepEqual(foldAll(events, kept), foldAll(events), `9: folded again from a cut, ${where}`);
 	assert.deepEqual(world.log.filter((l) => /ship-part-failed|ship-unread|ship-request-failed/.test(l) && !/killed|is leaving/.test(l)), [], where);

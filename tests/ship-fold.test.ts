@@ -120,6 +120,15 @@ test("what stops the lane beneath his pause is owed at once, and stands when he 
 	assert.deepEqual([state(on, pause, refused, go, go).holds, state(on, pause, refused, go, go).owed], [{}, []]);
 });
 
+test("his pause over a stop of sb keeps that stop beneath, but not one that lifts by itself; a repaired base ends it there too", () => {
+	const pause: Body & { by: string } = { ev: "hold", on: "lane", why: { is: "hold" }, by: "boss" }, go: Body = { ev: "go", on: "lane" }, stop = (is: "another-tree" | "not-now" | "base-red", until?: number): Body => ({ ev: "hold", on: "lane", why: { is }, ...(until ? { until } : {}) });
+	const paused = state(on, stop("another-tree"), { ...pause, until: 9 });
+	assert.deepEqual([paused.holds.lane!.why.is, paused.holds.lane!.until, paused.holds.lane!.under?.why.is, paused.owed.map((o) => o.n)], ["hold", 9, "another-tree", [2]]);
+	assert.equal(state(on, stop("another-tree"), pause, { ...pause, until: 9 }, go).holds.lane?.why.is, "another-tree", "also where he changed until when");
+	assert.deepEqual(state(on, stop("not-now", 9), pause, go).holds, {});
+	assert.deepEqual(state(on, ready("ea", "fix/a", HEAD("a")), stop("base-red"), join("j1", ["ea"]), pause, merged("j1", ["ea"]), go).holds, {});
+});
+
 test("an entry that a version carries already is added to it, and repairs no red base", () => {
 	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), merged("j1", ["ea"]), { ev: "hold", on: "lane", why: { is: "base-red" } }, join("j2", ["eb"], "v2"), merged("j1", ["eb"]));
 	assert.deepEqual([s.versions.map((v) => [v.version, v.entries, v.places.map((p) => p.place)]), s.merged, s.entries.eb!.state, s.entries.eb!.version, s.holds.lane?.why.is], [[["v1", ["ea", "eb"], [1, 2]]], 1, "merged", "v1", "base-red"]);

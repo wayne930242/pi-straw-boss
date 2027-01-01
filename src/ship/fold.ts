@@ -145,12 +145,14 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			s.versions = [...s.versions, { ...version, places }];
 			s.merged++;
 			if (s.join?.id === e.join) (delete s.join, (s.last = { join: e.join, version: e.version }));
-			if (s.holds.lane?.why.is === "base-red") s.holds = without(s.holds, "lane"); // an urgent one repaired the base
+			const held = s.holds.lane; // an urgent one repaired the base
+			if (held?.why.is === "base-red") s.holds = without(s.holds, "lane");
+			else if (held?.under?.why.is === "base-red") { const { under: _under, ...his } = held; s.holds = { ...s.holds, lane: his }; }
 			return s;
 		}
 		case "hold": {
-			const { v: _v, at: _at, ev: _ev, ...hold } = e, was = s.holds[e.on], stop = { ...hold, since: e.at }, his = was?.by === "boss" ? was : undefined, under = e.by === "boss" ? his?.under : stop;
-			s.holds = { ...s.holds, [e.on]: his && under ? { ...(e.by === "boss" ? stop : his), under } : stop };
+			const { v: _v, at: _at, ev: _ev, ...hold } = e, was = s.holds[e.on], stop = { ...hold, since: e.at }, his = was?.by === "boss" ? was : undefined, under = his ? his.under : was?.until === undefined ? was : undefined; // one that lifts by itself is asked again anyway
+			s.holds = { ...s.holds, [e.on]: e.by === "boss" ? { ...stop, ...(under ? { under } : {}) } : his ? { ...his, under: stop } : stop };
 			if (e.by !== "boss") owe({ is: "hold", on: e.on });
 			return s;
 		}

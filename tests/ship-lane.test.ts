@@ -353,6 +353,73 @@ test("a command that says not now all night is told once", async () => {
 	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["merge-failed", 2], "what stops it then is told");
 });
 
+test("a 'not now' that is over no longer stands as the lane's stop while the next join runs, and git that fails then is told", async () => {
+	await open({ ship: { gate: "test", merge: BOT }, play: plays({ [BOT]: "held" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	for (let tries = 0; tries < 3; tries++) { w.release(BOT, { code: 75, out: "the window opens at nine\n" }); await w.settle(); await w.later(HOUR); }
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["not-now", 1]);
+	w.play = () => "held";
+	const { dir } = w.branch("fix/b", { "b.txt": "two\n" }, { from: "fix/a" }); // it holds the first one, so it need not catch up
+	await w.review(dir);
+	assert.ok((await w.call({ cwd: dir })).ok);
+	w.release(BOT);
+	await w.settle();
+	assert.deepEqual([entry(1).state, w.state.join?.version, w.running, w.state.holds, w.ship.views()[0]!.lane.state], ["merged", "v2", ["test"], {}, "joining"]);
+	renameSync(w.origin, `${w.origin}.away`);
+	w.release("test", { code: 0 });
+	await w.settle();
+	await w.later(40 * MIN);
+	assert.match(w.told.at(-1)!.text, /Git keeps failing/);
+});
+
+test("a guard step that says not now for hours is told once, also while another entry's guard runs", async () => {
+	await open({ play: plays({ check: { code: 75, out: "the box is busy\n" } }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	for (let tries = 0; tries < 3; tries++) await w.later(HOUR);
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length], ["not-now", 1]);
+	w.play = plays({ check: "held" });
+	await w.entry("fix/b", { "b.txt": "two\n" }, { urgent: "today" }); // its guard goes first
+	await w.settle();
+	await w.later(MIN);
+	assert.deepEqual([w.running, w.state.holds.lane?.why.is, w.told.length], [["check"], "not-now", 1]);
+});
+
+test("a guard step that breaks off twice does not end another entry's merge: the lane stops once that is on the base", async () => {
+	await open({ ship: { ...GATE, merge: BOT }, play: plays({ [BOT]: "held" }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	git(w.root, "push", "-q", "origin", `${w.state.join!.rounds[0]!.head}:refs/heads/main`); // it did its work and has not ended yet
+	w.play = plays({ check: "lost" });
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	await w.settle();
+	assert.deepEqual([w.running, w.state.join?.version, w.state.holds], [[BOT], "v1", {}]);
+	w.release(BOT, { code: 1 });
+	await w.settle();
+	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds.lane?.why.is], ["merged", w.tip(), undefined, "lost"]);
+});
+
+test("a gate whose end nobody can tell is no red: it runs again, and the base is not asked", async () => {
+	let runs = 0;
+	await open({ ship: { gate: "test" }, play: () => ({ code: runs++ ? 0 : null }) });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	assert.equal(w.kinds().split("round ")[1], "run:gate end:lost run:gate end:ok merged");
+	assert.equal(at(0).greenAfterRerun, undefined);
+});
+
+test("his pause over a lane that sb stopped leaves that stop: nothing starts when its time is up", async () => {
+	await open({ ship: { gate: "test" } });
+	hook(w.origin, "update", 'case "$1" in refs/heads/main) echo "protected branch" >&2; exit 1 ;; esac');
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.settle();
+	assert.ok((await w.call({ do: "hold", role: "boss", until: "1h" })).ok);
+	await w.later(30 * MIN);
+	assert.equal(w.state.holds.lane?.why.is, "hold");
+	await w.later(HOUR);
+	assert.deepEqual([w.state.holds.lane?.why.is, w.told.length, w.ran.length], ["refused", 1, 1]);
+});
+
 test("go starts a new join with the settings on the base, also where sb would try on by itself; a merge that runs is left alone", async () => {
 	await open({ ship: { ...GATE, merge: "bot" }, play: plays({ bot: { code: 75 } }) });
 	await w.entry("fix/a", { "a.txt": "two\n" });
@@ -467,13 +534,15 @@ test("a push refused during his pause is told at once, and the lane stands when 
 	assert.deepEqual([w.told.length, w.running, w.ran.length, w.state.holds.lane?.why.is], [1, [], 1, "refused"], "the gate is not run again for nothing");
 });
 
-test("the pin of an entry that is being registered is left alone", async () => {
+test("a pin with no entry is left alone at the first look, as it may be being registered, and goes at the second", async () => {
 	await open({ ship: { gate: "test" } });
-	const { head } = w.branch("fix/new", { "b.txt": "two\n" });
-	git(w.root, "update-ref", "refs/sb/ship/enew", head); // `ship` pins the commit, then writes the entry
-	await w.entry("fix/a", { "a.txt": "two\n" });
-	await w.settle();
-	assert.equal(git(w.root, "for-each-ref", "--format=%(refname)", "refs/sb/ship"), "refs/sb/ship/enew");
+	const { head } = w.branch("fix/new", { "b.txt": "two\n" }), pins = () => git(w.root, "for-each-ref", "--format=%(refname)", "refs/sb/ship");
+	git(w.root, "update-ref", "refs/sb/ship/enew", head); // `ship` pins the commit, then writes the entry: here the server was killed between the two
+	w.restart();
+	await w.ship.look();
+	assert.equal(pins(), "refs/sb/ship/enew");
+	await w.ship.look();
+	assert.equal(pins(), "");
 });
 
 test("an entry that breaks ship.json comes back; a wrong one on the base leaves the last good settings in force", async () => {

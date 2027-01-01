@@ -26,7 +26,7 @@ export function commit(dir: string, files: Record<string, string | undefined>, m
 	return git(dir, "rev-parse", "HEAD");
 }
 /** How a command of the fake runner ends: run for real, not at all yet, or as told. */
-export type Play = "real" | "held" | "lost" | { code: number; out?: string; late?: true };
+export type Play = "real" | "held" | "lost" | { /** `null`: the wrapper cannot say. */ code: number | null; out?: string; late?: true };
 export interface WorldOptions { /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play }
 
 export class ShipWorld {
