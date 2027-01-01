@@ -3390,6 +3390,49 @@ What you choose and type stays in the tab's session storage until it is sent.
 The page cannot decline a card or take one back; `/boss auto ask` can decline.
 The routes of a blocking question, `asks/<id>/answer` and the socket's `ask-answer`, still refuse need cards.
 
+#### The ship list on the page
+
+The snapshot carries the [ship list](https://wayne930242.github.io/pi-straw-boss/docs/guide/ship-list/) as `ship: { repos }`, one `ShipView` per repository that ever used `ship` (`src/contracts/ship.ts`).
+The server makes it from the registry in memory, so a reading of the net opens no file for it.
+Without such a repository the field is missing.
+It stands beside `yards`, and a repository is always in one of them and never in both.
+The one exception is a server that started while `apps.json` could not be read: until it reads, a repository on trains can be in both.
+It is in `ship` while it is on, and after `/boss ship off` until its join has ended and its lane is no longer stopped.
+On a list that is off only a pause with a time ends by itself: every other stop waits for 繼續, and one for wrong settings ends with the switch.
+Otherwise it is in `yards` if one of its own apps has `integration` in `apps.json`, and in `ship` if none has.
+The trains of a repository in `ship` are left out of `yards`, the old ones too.
+
+`readAt` is the time at which the server first saw the view as it is.
+A view that says the same keeps it, so time alone makes no new snapshot, and a page counts ages by its own clock.
+For a stop that sb tries again by itself, the time of the next try moves every 15 minutes.
+
+| Request | What it does |
+|---|---|
+| `GET /<token>/api/ship/<repo>/run/<run>` | The end of a command's log: at most 200 lines and 64 KB of plain text, without credentials. `gone` says that it is no longer kept. |
+| `POST /<token>/api/ship/<repo>/hold` | Pauses the lane, with `until` up to that time. |
+| `POST /<token>/api/ship/<repo>/go` | Lets it go on. `since` names the stop he saw. |
+| `POST /<token>/api/ship/<repo>/allow`, `ship/plan`, `ship/answer` | 422 `refused` until sb deploys to targets, as `hold` and `go` are for a target. |
+
+`repo` and `run` are looked up among the ids that sb gave, and no path is made of anything else.
+A press goes through the operation that `/boss ship` uses and is written down as the boss's, with its door, `gui` or `phone`.
+
+Each press has an id, `press`.
+The same id again gets the first answer and does nothing more: when two arrive at once, and for an hour afterwards, also after a restart of the server (`ship/presses.json` in the state folder).
+The event that a press writes carries the id too, for a day or longer, so a press whose answer was lost in a crash is known to be done.
+An id that another press had, for another act, another stop or another repository, is 400 `bad_request`, and nothing was done.
+If what a press named is no longer so, the answer is 409 `changed` with the list as it is now, and nothing was done.
+A 503 `unavailable` is not kept: the same press may try again.
+
+| Who asks | List | Logs | Presses |
+|---|---|---|---|
+| This computer's page | Yes | Yes | Yes, recorded as `gui` |
+| A paired device | Yes | Yes | Yes, recorded as `phone` |
+| An operate session | None | 403 `operate_refused` | 403 `operate_refused` |
+| Anyone on an unattended computer | None | 409 `unattended` | 409 `unattended` |
+| A remote browser that is not paired | 401 | 401 | 401 |
+
+The link and a remote turn get none of it.
+
 #### The ADE toolbox
 
 Opening **Toolbox** loads its own page chunk and leaves the conversation mounted, with its draft intact.
@@ -3872,6 +3915,11 @@ The list and what stands around the conversation are a chunk of their own (`gui/
 **The row's menu.** A right click, a long press (500 ms, on a touch screen) or the keyboard's menu key (or Shift+F10) on a row of the list opens what can be done to it: for an agent *Open the conversation*, *Terminal*, *Details*, *Copy name*, *Expand* or *Collapse* its subagents and, after a line, *End this agent*; a subagent has no terminal and no End, and *Dismiss* once it has ended; a plain terminal, a project, the folds and the put-away rows have their own acts. Only what the page offers elsewhere is there, and each act presses the same path, with its confirm. On a phone it is the shared sheet over the list. Shift with a right click gives the browser's own menu (`gui/ademenu.ts`, `gui/adeacts.ts`). Names leave out a leading `main · `, and say a leading `tower · ` in the page's words (`塔台 · `), in the list, the header, the menus and **See next** (`看下一位`); the search and *Copy name* use the whole name.
 
 **Why an agent rests.** An agent that does nothing says why at the end of its line: *Stopped*, *Watching*, *Back 15:00*, *No. 3 in line* or *Waits for* somebody. The server works this out by one rule (`src/rest.ts`), for mains, workers and subagents alike, from what the session's bridge tells it (`src/restfacts.ts`) and from its own watches and lines (`src/restnet.ts`). **Stopped** means that its last turn ended at least 5 minutes ago, it has a todo it could go on with, nothing of it runs, and nothing will wake it: no loop, no `boss_watch`, no place in a line, no quota pause with a known end. If one of these cannot be read, the line says that the state is not known. An agent that has just stopped or has nothing open says *Idle*; **Details** says which. A stopped subagent stands under **Needs you** by itself, folded or not.
+
+**The ship list.** A repository that ships by [`ship`](specs/2027-01-01-ship-registry.md) has a row **Ship list** (`上線清單`) under its project's mains, with at most two counts at its end, such as *Joining 2 · Waiting 1*. It stands where the repository's trains, integrator and releaser stood; a repository that is still on trains keeps those and has no such row, and one window can show both kinds. A repository where nothing came in for a week has no row, except on its first day. A main's row says where its newest entry is in the place of its time; *Live* goes once you have seen it. What waits for you stands in **Needs you**: a plan, a deploy command without your yes, and a stop that no agent could be told of. A stop that an agent has is not yours, and stays out of it.
+The row opens the page (`gui/ship.ts`, `gui/shipread.ts`, `gui/shippiece.ts`; a chunk of its own, and `gui/shiplines.ts` for what the list and the Dashboard show of it). It answers in this order: does something wait for you, what is on the way, what is live, what came back, and which version each place has. On a wide window what you open stands at the right; on a phone the page is a sheet, and each piece is one step of Back. The row of an entry on the way goes to its agent's conversation; what came back or failed opens its reason and the end of the log.
+Each press names what you saw. The answer stands at the button, and stays when what you had opened is gone. The page says that something is held, or goes on, only once sb's list shows it; if the list does not show it within ten seconds, the page says so and you can press again. After a lost reply the button sends the same press again, which sb does once; when anything there has changed since, it is a new press. When what it named has changed, nothing is done and the page shows what is so now. In a command, a reason, or a log, a character that hides or turns the letters beside it is shown as its escape, such as `\u202e`. What ships or allows something stands alone at the end of everything it does, and takes no press for half a second after it came up or changed, nor from Enter held down. While you point at the list no row moves; each says what became of it. Without a connection the page says of when it is, and its buttons are off.
+On the **Dashboard** the same counts are a chip on the base, or in the header for a project that has no base here, and open the page over the map. Demo: `?ade&ship=<state>` (`gui/demo-ship.ts`).
 
 **Details** says since when it rests, what it watches or waits for, which todos it can go on with and which not yet. **Ask it to go on** sends a stopped agent, a subagent included, the message that **Try again** sends, once for each rest; the button comes back when 5 minutes pass and no turn began. An agent of an older session says what it said before. One on another computer has no reason yet. If a main asked you something only in text, sb gives it a turn to ask by card before ADE lists it as **Stopped**. The same reminder tells a main that needs no answer to record what it waits for or go on with its work. ADE lists it only if it still qualifies after that turn or the reminder could not reach it. The same button stands on a card at the end of a stopped agent's conversation, with what it can go on with by name. **Got it** (`知道了`) on that card takes the agent out of **Needs you** until it next stops; only this browser keeps that, and the agent hears nothing.
 

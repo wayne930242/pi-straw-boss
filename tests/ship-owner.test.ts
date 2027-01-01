@@ -60,7 +60,7 @@ function host(live: string[]) {
 	const made = startShip({
 		slot: slotOf(w.stateDir, {}), env: { HOME: w.dir }, now: () => w.now, run: (async () => { throw new Error("no herdr"); }) as never, log: () => {},
 		client: () => ({ isConnected: () => true, listSessions: async () => live.map((id) => ({ id, name: id })), onBrokerMessage: (h: (m: object) => void) => (hears.add(h), () => hears.delete(h)), send: async (to: string, m: { text: string; messageId: string }) => (sent.push({ to, text: m.text }), hears.forEach((h) => h({ type: "message_receipt", receipt: { messageId: m.messageId }, from: { id: to } })), { id: m.messageId, delivered: true, delivery: "socket_delivered" }) }) as never,
-		towers: () => ({ status: () => [{ workspace: "w", label: "web" }], head: { status: () => undefined }, runs: { notice: (_ws: string, text: string) => (tower.push(text), true) } }) as never,
+		towers: () => ({ status: () => [{ workspace: "w", label: "web" }], head: { status: () => undefined }, runs: { notice: (_ws: string, text: string) => (tower.push(text), true) } }) as never, unattended: () => false,
 	})!;
 	return { look: made.look, close: made.close, sent, tower };
 }

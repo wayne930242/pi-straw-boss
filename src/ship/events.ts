@@ -28,6 +28,8 @@ export const shipTab = (session: string | undefined): { kind: TabKind; run: stri
 export const HERE = "here.json";
 /** What this pi was started as, where that is a tab of the ship list. */
 export const startedAs = (argv: readonly string[] = process.argv): ReturnType<typeof shipTab> => (argv.includes("--session-id") ? shipTab(argv[argv.indexOf("--session-id") + 1]) : undefined);
+/** His press on the page that wrote the event (press.ts): its id, and the door he came by, this computer's page or a paired device. Missing for what he typed and for sb's own. */
+export interface Pressed { press?: string; door?: "gui" | "phone" }
 
 export interface Bodies {
 	/** The first call: it told what will happen, and registered nothing. `root`: the main checkout sb works from. */
@@ -50,8 +52,8 @@ export interface Bodies {
 	back: { entry: string; why: Why; run?: string };
 	/** `unchecked`: the base's tree is not the one that passed. */
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
-	hold: { on: string; why: Why; until?: number; run?: string };
-	go: { on: string };
+	hold: { on: string; why: Why; until?: number; run?: string } & Pressed;
+	go: { on: string } & Pressed;
 	/** Somebody was told of the event `of`, for the entry named where the event has several: until then sb sends it again. */
 	told: { of: number; entry?: string; session: string; name: string; as: "owner" | "lead" | "tower" };
 }

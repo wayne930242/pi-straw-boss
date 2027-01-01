@@ -13,13 +13,16 @@ import { serverId, type Slot, towerId, towerName } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { tellOnce } from "./tellonce.ts";
 import type { Towers } from "./towertypes.ts";
+import { createShipPage, type ShipPage } from "./shippage.ts";
 import { serverCli } from "./version.ts";
 import { worktreeRoot } from "./worktreeprune.ts";
 
 // The ship registries in the sb server (docs/specs/2027-01-01-ship-registry.md, "The record"): the primary server alone keeps them and runs their lanes. Here they get what the server has: its intercom, the lead's seat, the towers.
 
-export interface ShipHostDeps { slot: Slot; env: NodeJS.ProcessEnv; now(): number; run: HerdrRun; log(event: string, facts: Record<string, string | number | boolean>): void; client(): IntercomLike | undefined; towers(): Towers | undefined }
-export function startShip({ slot, env, now, run, log, client, towers }: ShipHostDeps): Ship | undefined {
+export interface ShipHostDeps { slot: Slot; env: NodeJS.ProcessEnv; now(): number; run: HerdrRun; log(event: string, facts: Record<string, string | number | boolean>): void; client(): IntercomLike | undefined; towers(): Towers | undefined; /** Nobody is at this computer: no page gets the list, and no press counts. */ unattended(): boolean }
+/** `seen`: the sessions as the net was just read, so that the page names the owners that are there now. */
+export type ShipHost = Ship & { page: ShipPage; seen(sessions: Session[]): void };
+export function startShip({ slot, env, now, run, log, client, towers, unattended }: ShipHostDeps): ShipHost | undefined {
 	if (!slot.primary) return undefined;
 	let known: Session[] = [];
 	const live = async () => { const c = client(), there = c?.isConnected() ? await c.listSessions().catch(() => undefined) : undefined; return (known = there ?? known, there ?? []); };
@@ -45,7 +48,7 @@ export function startShip({ slot, env, now, run, log, client, towers }: ShipHost
 			},
 		},
 	});
-	return { ...ship, request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
+	return { ...ship, page: createShipPage(ship, { unattended }), seen: (sessions) => void (known = sessions), request: async (r) => (await live(), ship.request(r)) }; // the answer names the owners that are there now
 }
 /** The control socket's `ship`. */
 export function shipReply(ship: Ship | undefined, primary: boolean, request: Request): Promise<Reply> | undefined {

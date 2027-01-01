@@ -11,16 +11,21 @@ const DAY = 24 * 3600_000, VERSIONS = 10, TITLE = 200;
 export type NameOf = (session: string) => { name: string; live: boolean } | undefined;
 export interface ViewDeps { id: string; name: string; project?: string | undefined; now: number; nameOf: NameOf }
 
+/** When sb tries again by itself: every quarter of an hour from the stop's own time, so that the view stands still in between. */
+const nextTry = (until: number, now: number): number => (until > now ? until : until + (Math.floor((now - until) / AGAIN_MS) + 1) * AGAIN_MS);
+
 export function viewOf(s: State, d: ViewDeps): ShipView {
+	const guarding = new Set(openRuns(s).flatMap((r) => (r.kind === "guard" ? [r.of] : [])));
 	const agent = (session: string, is: ShipAgent["is"], known?: string): ShipAgent => { const at = d.nameOf(session); return { session, name: line(at?.name ?? known ?? session.slice(0, 8), 80), ...(is ? { is } : {}), ...(at?.live ? {} : { closed: true as const }) }; };
+	const rests = s.on === "off" && !s.join; // the lane tries nothing there: of its stops only his own time ends one by itself
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
-		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? Math.max(h.until, d.now + AGAIN_MS) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
+		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: rests && !(h.by === "boss" && h.until !== undefined) ? { is: "press" } : h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
 	};
 	const entry = (e: Entry): ShipEntryView => ({
 		id: e.id, place: e.place, title: line(e.title, TITLE), state: joining(s, e.id) ? "joining" : e.state, since: e.since, owner: agent(e.owner.session, "owner"),
 		...(e.alone ? { alone: true as const } : {}), ...(e.undo ? { undo: line(e.undo) } : {}), ...(e.note ? { note: line(e.note) } : {}), ...(e.urgent ? { urgent: line(e.urgent) } : {}),
-		...(openRuns(s).some((r) => r.kind === "guard" && r.of === e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
+		...(guarding.has(e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
 		...(e.left ? { left: { others: e.left.others, ...(e.left.version ? { version: e.left.version } : {}) } } : {}), ...(e.version ? { version: e.version } : {}),
 	});
 	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));

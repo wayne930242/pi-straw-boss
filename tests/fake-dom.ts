@@ -9,6 +9,9 @@ export class El {
 	attrs = new Map<string, string>();
 	kids: Kid[] = [];
 	parent: El | undefined;
+	get parentElement(): El | null {
+		return this.parent ?? null;
+	}
 	/** A view over the `data-*` attributes, as the DOM's: `dataset.fooBar` is `data-foo-bar`, a set stringifies, a delete removes the attribute. */
 	readonly dataset: Record<string, string | undefined> = new Proxy({} as Record<string, string | undefined>, {
 		get: (_, key) => (typeof key === "string" ? this.attrs.get(dataName(key)) : undefined),
@@ -258,6 +261,10 @@ export class El {
 	/** This element and its descendants that match, in document order. */
 	find(match: (el: El) => boolean): El[] {
 		return [...(match(this) ? [this] : []), ...this.all(match)];
+	}
+	/** The markup of what is inside, close enough to compare two of them. */
+	get innerHTML(): string {
+		return this.kids.map((kid) => (typeof kid === "string" ? kid : `<${kid.tagName}${[...kid.attrs].map(([name, value]) => ` ${name}="${value}"`).join("")}>${kid.innerHTML}</${kid.tagName}>`)).join("");
 	}
 	/** The element's text, attributes, and data, as one string: what a reader (or a screen reader) could find in it. */
 	dump(): string {

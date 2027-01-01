@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { projectOf } from "../src/lead.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
 import type { State } from "../src/ship/fold.ts";
 import { foldAll } from "../src/ship/fold.ts";
@@ -79,6 +80,7 @@ export class ShipWorld {
 		const world = this;
 		return createShip({
 			stateDir: this.stateDir, sessionsDir: this.sessions, worktrees: this.worktrees, cli: this.real ? CLI : "/sb/cli.mjs", env: { PATH: process.env.PATH, HOME: this.dir, PI_CODING_AGENT_DIR: join(this.dir, "agent") }, now: () => (this.real ? Date.now() : this.now), log: (event, facts) => void this.log.push(`${event} ${JSON.stringify(facts)}`),
+			project: projectOf,
 			nameOf: (session) => (this.live.includes(session) ? { name: session, live: true } : undefined),
 			tell: {
 				lang: () => "en", absent: async () => undefined, heir: async (session) => (this.live.includes(session) ? { session, name: session } : undefined), lead: async () => (this.lead && this.live.includes(this.lead) ? { session: this.lead, name: this.lead } : undefined),
@@ -123,7 +125,7 @@ export class ShipWorld {
 	get running(): string[] { return [...this.#held.values()].map((x) => x.command); }
 
 	/** The registry's folder, once there is one. */
-	get home(): string { const at = join(this.stateDir, "ship"), name = execFileSync("ls", [at], { encoding: "utf8" }).split("\n")[0]!; return join(at, name); }
+	get home(): string { const at = join(this.stateDir, "ship"), name = execFileSync("ls", [at], { encoding: "utf8" }).split("\n").find((n) => /-[0-9a-f]{8}$/.test(n))!; return join(at, name); }
 	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
 	get state(): State { return foldAll(this.events); }
 	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }

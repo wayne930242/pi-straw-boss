@@ -1,0 +1,19 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
+/* What 上線清單 shows outside its page (shiplines.ts): the plain word at the end of a row in ADE's list, and the Dashboard's chips. */
+html[data-mode="ade"] .ade-rows .ade-row[data-ship] .ade-word:not(:empty) { padding: 0; background: none; color: var(--dim); }
+html[data-mode="ade"] .ade-rows .ade-row[data-ship="done"] .ade-word:not(:empty) { color: var(--ok); }
+html[data-mode="ade"] .ade-rows .ade-row[data-ship="quiet-back"] .ade-word:not(:empty) { color: var(--text); }
+html[data-mode="ade"] .ade-row[data-kind="ship"] > .ade-line { max-width: 190px; }
+html[data-mode="ade"] .ade-top .ade-row[data-kind="ship"] > .ade-line { max-width: none; }
+.ship-chips { position: relative; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+.ship-chips[hidden], html[data-mode="ade"] body:not([data-route="settings"]) #ship-loose { display: none; }
+.title > .ship-chips { margin-top: 6px; }
+.pair-btn.ship-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0.02em; }
+.pair-btn.ship-chip[data-tone="need"] { border-color: color-mix(in srgb, var(--amber) 55%, transparent); color: var(--amber); }
+.pair-btn.ship-chip[data-tone="stopped"] { border-color: color-mix(in srgb, var(--gold) 55%, transparent); color: var(--gold); }
+@media (max-width: 640px) { .pair-btn.ship-chip { min-width: 44px; min-height: 44px; } }
+}
+}

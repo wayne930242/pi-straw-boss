@@ -143,8 +143,8 @@ export function createLane(d: LaneDeps) {
 	};
 	async function start(known: Settings | undefined) {
 		const s = st(), hold = s.holds.lane, red = hold?.why.is === "base-red", untested = !red && s.versions.at(-1)?.unchecked;
+		if (hold?.why.is === "hold" && hold.until !== undefined && now() >= hold.until) return add({ ev: "go", on: "lane" }); // his time holds on a list that is off, too
 		if (s.on !== "on") return;
-		if (hold?.why.is === "hold" && hold.until !== undefined && now() >= hold.until) return add({ ev: "go", on: "lane" });
 		if ((hold && !soft(hold) && !red) || d.parts.some((p) => p.mayStart?.(s)) || openRuns(s).some((r) => r.kind !== "guard")) return;
 		if (red) await baseAgain(hold!);
 		if (st().n !== s.n) return;

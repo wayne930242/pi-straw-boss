@@ -6,17 +6,18 @@ import { parseAt, parseSpan } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { tieChild, tieQuery } from "../server/childtie.ts";
 import { printShip } from "../shipprint.ts";
-import { type ShipView, STEP_WORDS } from "../contracts/ship.ts";
+import { type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contracts/ship.ts";
 import { entriesOf } from "./brief.ts";
 import { derive, subjects, ticketsIn } from "./derive.ts";
-import { type Body, type Finding, type Said, type ShipEvent, shipTab, type Word } from "./events.ts";
-import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, serious, waiting } from "./fold.ts";
+import { type Body, type Finding, type Pressed, type Said, type ShipEvent, shipTab, type Word } from "./events.ts";
+import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, pressedOn, serious, type State, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, onlyRelease, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
 import { createParts } from "./parts.ts";
-import { createRunner, type Runner } from "./run.ts";
+import { type Act, createPresses, endReads, NO_END, type Outcome, type Press, TAKEN } from "./press.ts";
+import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
-import { openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
+import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
 import type { TellDeps } from "./tell.ts";
 import { type Held, todoMoves } from "./todos.ts";
@@ -31,6 +32,8 @@ const DAY = 24 * 3600_000, FIELD = 200, FINDINGS = 40;
 export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
 export interface ShipRequest extends Record<string, unknown> { do?: unknown }
 export type ShipReply = { ok: true; text: string; [key: string]: unknown } | { ok: false; error: string };
+/** The apps of one repository in the list, and the project they are in. */
+export type ListedApps = Apps & { project: string };
 export interface ShipDeps {
 	stateDir: string; sessionsDir: string; worktrees: string; cli: string; env: NodeJS.ProcessEnv;
 	now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
@@ -39,7 +42,10 @@ export interface ShipDeps {
 }
 class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
-interface Home { id: string; store: Store; lane: Lane }
+/** What he named in a press is no longer so. */
+class Changed extends Error {}
+/** `project` and `apps`: what the project's files say of it, read once a minute and after each request, never as the page is drawn; `apps` is missing until its apps.json reads. `shown`: the view the page has. */
+interface Home { id: string; store: Store; lane: Lane; project?: string; apps?: Apps; shown?: ShipView }
 const untilOf = (words: string, now: number): number | undefined => { const at = parseAt(words, now), ms = parseSpan(words); return typeof at === "object" ? at.at : ms === undefined ? undefined : now + ms; };
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? line(v, FIELD) : undefined);
 
@@ -55,16 +61,21 @@ export function createShip(d: ShipDeps) {
 		const runner = d.runner?.({ dir, id, ended: look }) ?? createRunner({ dir, id, cli: d.cli, ended: look });
 		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, now: d.now, log: d.log }) };
 		homes.set(id, made);
+		learn(made);
 		return made;
+	}
+	function learn(h: Home): void {
+		const root = h.store.state.root;
+		if (root) try { const apps = appsOf(root); if (apps) Object.assign(h, { project: d.project?.(root), apps }); } catch (error) { d.log("ship-project-unread", { repo: h.id, error: (error as Error).message.slice(0, 300) }); } // what was known stays
 	}
 	for (const id of registries(d.stateDir)) try { home(id); } catch (error) { d.log("ship-unread", { repo: id, error: (error as Error).message.slice(0, 300) }); }
 	/** One change of a registry at a time, so the same call twice finds what the first one wrote. */
 	const turn = <T>(id: string, job: () => Promise<T>): Promise<T> => { const run = (queue.get(id) ?? Promise.resolve()).then(job, job); queue.set(id, run.catch(() => undefined)); return run; };
-	const view = (h: Home): ShipView => viewOf(h.store.state, { id: h.id, name: h.store.state.name ?? h.id.slice(0, -9), project: h.store.state.root && d.project?.(h.store.state.root), now: d.now(), nameOf: d.nameOf });
+	const view = (h: Home): ShipView => viewOf(h.store.state, { id: h.id, name: h.store.state.name ?? h.id.slice(0, -9), project: h.project, now: d.now(), nameOf: d.nameOf });
 	const mine = (session: string, e: Entry) => session !== "" && lineageHead(d.stateDir, e.owner.session) === lineageHead(d.stateDir, session);
 
 	// ---- who asks, and for what
-	interface Asked { say: Say; lang: "zh" | "en"; session: string; by: string; boss: boolean; lead: boolean; cwd: string; r: ShipRequest }
+	interface Asked { say: Say; lang: "zh" | "en"; session: string; by: string; boss: boolean; lead: boolean; cwd: string; r: ShipRequest; /** A press names its repository, and is written down with what it did. */ home?: Home; mark?: Pressed }
 	const asked = (r: ShipRequest): Asked => {
 		const lang = langOf(r.lang), session = text(r.session) ?? "", boss = r.role === "boss";
 		return { say: sayIn(lang), lang, session, by: boss ? "boss" : `session:${session}`, boss, lead: r.role === "lead" || r.role === "tower" || boss, cwd: typeof r.cwd === "string" && r.cwd ? r.cwd : no("ship: no folder was given"), r };
@@ -202,12 +213,12 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: a.say(`#${e.place} 撤回了。`, `#${e.place} is withdrawn.`), entry: e.id };
 	}
 	async function go(a: Asked): Promise<ShipReply> {
-		const h = homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane;
+		const h = a.home ?? homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane;
 		onLane(a);
 		if (!a.lead) no(a.say("只有負責人或塔台能讓停住的清單繼續。", "Only the lead or the tower starts a stopped lane again."));
 		if (s.unknown) no(a.say("紀錄裡有這版 sb 看不懂的內容。更新 sb 才能繼續。", "The record holds something this sb does not know. Update sb to go on."));
 		if (!hold) return { ok: true, text: s.holds.settings ? a.say(`修好 ${s.base} 上的 ${SHIP_JSON}，清單就會自己繼續。`, `Repair ${SHIP_JSON} on ${s.base}: the lane goes on by itself.`) : a.say("清單沒有停住。", "The lane is not stopped.") };
-		if (hold.by === "boss" && !a.boss) no(a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on."));
+		if (hold.by === "boss" && !a.boss) no(his(a));
 		const tipNow = async () => readBase(s.root!, s.base!, (await remoteOf(s.root!)) !== undefined), round = s.join?.rounds.at(-1);
 		if (hold.why.is === "another-tree") {
 			const tip = await tipNow();
@@ -216,11 +227,20 @@ export function createShip(d: ShipDeps) {
 		// What sb stopped goes on as a new join. His own pause stopped none; a join whose commit is on the base, or whose `merge` runs, is ended by the lane alone.
 		const landed = hold.by !== "boss" && round && s.join!.entries.length && gateGreen(s, s.join!, round) && await contains(s.root!, await tipNow(), round.head), { join: j, holds } = h.store.state;
 		const ends = j && hold.by !== "boss" && !landed && lastOf(mergeRuns(h.store.state, j.id, j.rounds.at(-1)?.head ?? "")) !== "open", under = holds.lane?.under;
-		h.store.append(a.by, { ev: "go", on: "lane" }, ...(ends ? [{ ev: "left" as const, join: j.id, why: "go" }] : []));
-		if (under) return { ok: true, text: a.say(`你的暫停結束了，但清單停著：${whyLine(a.lang, under.why)}。再用一次 go 讓它繼續。`, `Your pause is over, but the lane is stopped: ${whyLine(a.lang, under.why)}. Another go starts it again.`) };
+		if (holds.lane?.n !== hold.n) { // somebody or something else came while git was asked
+			if (a.mark) throw new Changed();
+			if (!holds.lane) return { ok: true, text: a.say("清單沒有停住。", "The lane is not stopped.") };
+			if (holds.lane.by === "boss" && !a.boss) no(his(a));
+			no(a.say(`清單剛剛因為別的原因停住了：${whyLine(a.lang, holds.lane.why)}。再用一次 go 讓它繼續。`, `The lane has stopped for another reason since: ${whyLine(a.lang, holds.lane.why)}. Another go starts it again.`));
+		}
+		h.store.append(a.by, { ev: "go", on: "lane", ...a.mark }, ...(ends ? [{ ev: "left" as const, join: j.id, why: "go" }] : []));
+		if (under) return { ok: true, text: a.say(`你的暫停結束了，但清單停著：${whyLine(a.lang, under.why)}。再用一次 go ${h.store.state.on === "off" ? "結束它" : "讓它繼續"}。`, `Your pause is over, but the lane is stopped: ${whyLine(a.lang, under.why)}. Another go ${h.store.state.on === "off" ? "ends that stop too" : "starts it again"}.`) };
+		if (h.store.state.on === "off") return { ok: true, text: a.say("停住結束了。這裡的 ship 已經關掉，不會再合併新的。", "The stop is over. ship is off here, so nothing new is joined.") };
 		return { ok: true, text: j && !ends ? a.say("清單繼續了。", "The lane goes on.") : a.say("清單繼續了，會重新開始合併。", "The lane goes on, with a new join.") };
 	}
-	const onLane = (a: Asked) => { const on = text(a.r.on); if (on && on !== "lane") no(a.say(`目標還不歸 sb 部署，現在只有 lane。`, `sb does not deploy to targets yet: only the lane can be named.`)); };
+	const his = (a: Asked): string => a.say("這是老闆按的暫停，只有他能繼續。", "The boss paused it himself: only he lets it go on.");
+	const later = (a: Asked): never => no(a.say("這一版的 sb 還不會部署到目標。", "This version of sb does not deploy to targets yet."));
+	const onLane = (a: Asked): void => { const on = text(a.r.on); if (on && on !== "lane") later(a); };
 	const findingsIn = (a: Asked): Finding[] => (Array.isArray(a.r.findings) ? a.r.findings : []).slice(0, FINDINGS).map((f: Partial<Finding>): Finding => ({ level: /^P[0-3]$/.test(String(f?.level)) ? f.level! : no("ship verdict: a finding has a level P0 to P3"), text: text(f?.text) ?? no("ship verdict: a finding has a text"), ...(text(f?.entry) ? { entry: text(f?.entry)! } : {}) }));
 	/** The one call of a tab that sb opened (tabs.ts). Its session is named by its run, so no other session's call counts for it. */
 	async function answered(a: Asked, verb: string): Promise<ShipReply> {
@@ -260,8 +280,8 @@ export function createShip(d: ShipDeps) {
 		const want = text(a.r.repo), at = want ? undefined : await repoOf(d.stateDir, a.cwd), all = [...homes.values()].filter((h) => h.store.state.on), some = want ? all.filter((h) => h.id === want || h.store.state.name === want) : at && homes.get(at.id)?.store.state.on ? [homes.get(at.id)!] : at ? [] : all;
 		return { ok: true, text: some.map((h) => printShip(view(h), a.lang)).join("\n\n") || a.say(`${want ?? at?.name ?? "這裡"}沒有上線清單。`, `${want ?? at?.name ?? "This folder"} has no ship list.`), repos: some.map(view) };
 	}
-	/** `/boss ship on`, `off` and `hold`: his own words. */
-	async function boss(a: Asked, verb: "on" | "off" | "hold"): Promise<ShipReply> {
+	/** `/boss ship on` and `off`: his own words. */
+	async function boss(a: Asked, verb: "on" | "off"): Promise<ShipReply> {
 		if (!a.boss) no("Only the boss switches ship: /boss ship on");
 		const repo = await here(a), h = homes.get(repo.id), s = h?.store.state;
 		if (verb === "on") {
@@ -272,23 +292,90 @@ export function createShip(d: ShipDeps) {
 			return { ok: true, text: a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`) };
 		}
 		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo.name} 沒有打開 ship。`, `ship is not on in ${repo.name}.`) };
-		if (verb === "off") return (h.store.append("boss", { ev: "off", why: "/boss ship off" }), { ok: true, text: a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`) });
+		return (h.store.append("boss", { ev: "off", why: "/boss ship off" }), { ok: true, text: a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`) });
+	}
+	/** `/boss ship hold`, and 暫停 on the page. */
+	async function hold(a: Asked): Promise<ShipReply> {
+		if (!a.boss) no("Only the boss pauses ship: /boss ship hold lane");
+		const repo = a.home ? undefined : await here(a), h = a.home ?? homes.get(repo!.id), s = h?.store.state;
+		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo?.name ?? s?.name} 沒有打開 ship。`, `ship is not on in ${repo?.name ?? s?.name}.`) };
 		onLane(a);
-		const words = text(a.r.until), until = words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
-		if (s.holds.lane?.by !== "boss" || s.holds.lane.until !== until) h.store.append("boss", { ev: "hold", on: "lane", why: { is: "hold" }, ...(until === undefined ? {} : { until }) });
+		const words = text(a.r.until), until = typeof a.r.until === "number" ? a.r.until : words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
+		if (s.holds.lane?.by !== "boss" || s.holds.lane.until !== until) h.store.append("boss", { ev: "hold", on: "lane", why: { is: "hold" }, ...(until === undefined ? {} : { until }), ...a.mark });
 		return { ok: true, text: a.say("暫停了：正在合併的會做完，不再開始新的。", "Paused: a running join ends, and no new one starts.") };
 	}
 
+	// ---- the page
+	/** What each press does, by the operations of `/boss ship`. Here the later slices put theirs in the place of `later`: `allow` with the deploys, `plan` and `answer` with the plans. A target in `hold` and `go` is refused by `onLane`. */
+	const acts: { [K in Act]: (p: Press<K>, a: Asked) => Promise<ShipReply> } = {
+		async hold(p, a) {
+			const { on, name } = a.home!.store.state;
+			if (on === "off") no(a.say(`${name} 沒有打開 ship。`, `ship is not on in ${name}.`));
+			return hold({ ...a, r: { on: p.on, until: p.until } });
+		},
+		async go(p, a) {
+			const asked = { ...a, r: { on: p.on } }, h = a.home!;
+			onLane(asked);
+			if (view(h).lane.stop?.since !== p.since) throw new Changed();
+			const done = await go(asked);
+			return wrote(h, p.press) ? done : no(textOf(done)); // the settings on the base are wrong: only their repair lets it go on
+		},
+		allow: async (_p, a) => later(a), plan: async (_p, a) => later(a), answer: async (_p, a) => later(a),
+	};
+	const textOf = (r: ShipReply): string => (r.ok ? r.text : no(r.error));
+	const presses = createPresses({ file: join(shipDir(d.stateDir), "presses.json"), now: d.now, log: d.log });
+	const wrote = (h: Home, press: string) => Object.hasOwn(h.store.state.pressed ?? {}, press);
+	async function pressed(p: Press, door: "gui" | "phone"): Promise<Outcome> {
+		const lang = d.tell.lang(), say = sayIn(lang), h = homes.get(p.repo), was = [...homes.values()].find((x) => wrote(x, p.press)), on = p.act === "hold" ? pressedOn("hold", p.on, p.until) : p.act === "go" ? pressedOn("go", p.on, p.since) : undefined;
+		if (p.repo && !h?.store.state.on) return { error: "not_found", reason: say("沒有這份上線清單。", "There is no such ship list.") };
+		const a: Asked = { say, lang, session: "", by: "boss", boss: true, lead: true, cwd: h?.store.state.root ?? "", r: {}, mark: { press: p.press, door }, ...(h ? { home: h } : {}) };
+		if (was) return was === h && was.store.state.pressed![p.press]!.on === on ? { text: say("已經照做了。", "It was done already.") } : TAKEN; // its answer is no longer kept, or the server went before it could answer
+		if (p.act === "hold" && !endReads(p.until, d.now())) return NO_END;
+		try {
+			return { text: textOf(await (acts[p.act] as (p: Press, a: Asked) => Promise<ShipReply>)(p, a)) };
+		} catch (error) {
+			if (error instanceof Changed) return { error: "changed", reason: say("這裡剛剛變了，所以什麼都沒有做。", "It changed meanwhile, so nothing was done.") };
+			if (error instanceof Refused) return { error: "refused", reason: error.message };
+			d.log("ship-press-failed", { act: p.act, error: (error as Error).message.slice(0, 300) });
+			return { error: "unavailable", reason: say("現在做不到，請再試一次。", "It did not work just now. Try again.") };
+		}
+	}
+	/** Where the page shows a repository that ever used ship, the one rule for it: in the list while it is on, and while a join or a stop of it is still open; else among the yards if an app of its own goes by the merge train; else in the list. What is in
+	 * the list leaves the yards (`apps`, shippage.ts), so it is in one of them always and never in both. */
+	const listed = ({ store: { state: s }, apps }: Home) => s.on === "on" || (s.on !== undefined && (!apps?.trains || Boolean(s.join ?? s.holds.lane ?? s.unknown)));
+	/** A view that says what the page has already stays the one the page has: time alone makes no new snapshot. */
+	const drawn = (h: Home): ShipView => { const now = view(h), was = h.shown; return (h.shown = was && JSON.stringify({ ...now, readAt: was.readAt }) === JSON.stringify(was) ? was : now); };
+	/** A run that the events name: also one whose own record is gone, and its log with it. */
+	const named = (s: State, run: string) => Object.values(s.entries).some((e) => e.run === run) || Object.values(s.holds).some((x) => x.run === run || x.under?.run === run);
+
 	return {
+		/** One press of his, once (press.ts). */
+		press: async (p: Press, door: "gui" | "phone"): Promise<Outcome> => {
+			const out = await presses.once(p, () => turn("all", () => pressed(p, door)));
+			d.log("ship-press", { repo: p.repo, act: p.act, door, done: "error" in out ? out.error : "ok" });
+			for (const h of homes.values()) void h.lane.look();
+			return out;
+		},
+		/** What the page shows, from memory. */
+		net(): ShipNet | undefined { const repos = [...homes.values()].filter(listed).map(drawn); return repos.length ? { repos } : undefined; },
+		/** The apps of the repositories in the list, as the trainboard names them: their trains are in no yard. */
+		apps: (): ListedApps[] => [...homes.values()].flatMap((h) => (listed(h) && h.project && h.apps ? [{ project: h.project, ...h.apps }] : [])),
+		/** The end of a run's log. `repo` and `run` are looked up among the ids sb gave; a path is made of those alone. */
+		log(repo: string, run: string): ShipLog | undefined {
+			const h = homes.get(repo), s = h?.store.state, r = s && Object.hasOwn(s.runs, run) ? s.runs[run] : undefined;
+			if (!h || !s?.on || !(r ?? named(s, run))) return undefined;
+			const lines = logTail(h.store.dir, run);
+			return { run, ...(r ? { command: line(r.step, 1000) } : {}), lines: lines ?? [], ...(lines || (r && !r.end) ? {} : { gone: true as const }) };
+		},
 		async request(r: ShipRequest): Promise<ShipReply> {
 			try {
-				const a = asked(r), verb = text(r.do) ?? "ready", job = { ready, withdraw, go, verdict, list, on: (x: Asked) => boss(x, "on"), off: (x: Asked) => boss(x, "off"), hold: (x: Asked) => boss(x, "hold") }[verb], own = r.role === "tab" ? (x: Asked) => answered(x, verb) : undefined;
+				const a = asked(r), verb = text(r.do) ?? "ready", job = { ready, withdraw, go, verdict, list, on: (x: Asked) => boss(x, "on"), off: (x: Asked) => boss(x, "off"), hold }[verb], own = r.role === "tab" ? (x: Asked) => answered(x, verb) : undefined;
 				// What a session's own look asks every 15 seconds (src/shiprows.ts): only the one that has the work now moves a todo.
 				if (!own && verb === "todos") return { ok: true, text: "", ...(lineageHead(d.stateDir, a.session) === a.session && Array.isArray(r.held) ? todoMoves([...homes.values()].map((h) => ({ id: h.id, s: h.store.state })), r.held as Held[], a.lang) : { moves: [], rows: [] }) };
 				if (!own && !job) return { ok: false, error: `ship: no verb ${line(verb, 40)}` };
 				if (!own && verb === "list") return await list(a);
 				const done = await turn("all", () => (own ?? job!)(a));
-				for (const h of homes.values()) void h.lane.look();
+				for (const h of homes.values()) (learn(h), void h.lane.look());
 				return done;
 			} catch (error) {
 				if (error instanceof Refused) return { ok: false, error: error.message };
@@ -297,7 +384,7 @@ export function createShip(d: ShipDeps) {
 			}
 		},
 		/** Every registry's lane looks once; resolves when all have. */
-		look: async (): Promise<void> => void (await Promise.all([...homes.values()].map((h) => h.lane.look()))),
+		look: async (): Promise<void> => void (await Promise.all([...homes.values()].map((h) => (learn(h), h.lane.look())))),
 		close: (): void => homes.forEach((h) => h.store.close()),
 		views: (): ShipView[] => [...homes.values()].filter((h) => h.store.state.on).map(view),
 	};

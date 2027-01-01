@@ -1,16 +1,18 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { writeJson } from "../capacity.ts";
 import { createProcs, type Look, type Procs, type Tracked } from "../jobs/proc.ts";
 import { readLines } from "../lineboard.ts";
+import { PRIVATE_KEY, redact } from "../past/line.ts";
 import { endGroup, endLeft } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { readTable } from "../procs/table.ts";
 import { awakeStep, type Stamp } from "../server/awake.ts";
 import { beganOf } from "../startof.ts";
 import { runDir, shipDir } from "./store.ts";
+import { TURNS } from "./words.ts";
 
 // The commands of a lane (docs/specs/2027-01-01-ship-registry.md, "How commands run", "Crash of the server"). Each runs detached under a wrapper of its own, `cli.mjs ship exec --id <registry>/<run>`, so a server that goes
 // does not take it along: the wrapper keeps the log and the time limit and writes `exit.json`, by which the next server knows how it ended. A guard or gate step runs inside `heavy run`; `merge` holds no slot.
@@ -111,20 +113,37 @@ async function inLine(io: Pick<ExecIo, "stateDir" | "env">, pid: number): Promis
 	} catch { return false; }
 }
 
-const TAIL = 256 << 10, LINE = 300, FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|✖|✗|✘|×/i;
-/** The end of a run's log, as lines of plain text. */
-export function logLines(dir: string, run: string, max = 200): string[] {
+/** How much of a log the page gets. */
+export const LOG_LINES = 200, LOG_BYTES = 64 << 10;
+const TAIL = 256 << 10, LINE = 300, /** What would act on a screen: control characters and line separators. */ CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|✖|✗|✘|×/i;
+/** A line as far as it is read for what may be shown: twice as long, and not ending within a word, so that no piece of a credential on the cut goes unknown. */
+const start = (l: string): string => (l.length > 2 * LINE ? l.slice(0, 2 * LINE).replace(/(?<=[^\w+/=-])[\w+/=-]{1,63}$/, "") : l);
+/** The end of a run's log as lines of plain text. */
+function tailOf(dir: string, run: string): string[] {
 	const file = join(runDir(dir, run), "out.log");
 	let fd: number | undefined;
 	try {
 		const size = statSync(file).size, buf = Buffer.alloc(Math.min(size, TAIL));
 		fd = openSync(file, "r");
 		readSync(fd, buf, 0, buf.length, size - buf.length);
-		return stripVTControlCharacters(buf.toString("utf8")).split(/\r?\n|\r/).map((l) => l.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trimEnd()).filter(Boolean).map((l) => l.slice(0, LINE)).slice(-max);
+		const text = stripVTControlCharacters(buf.toString("utf8")), rest = size > buf.length ? text.slice(text.search(/[\r\n]/) + 1) : text; // the first line of a tail is a piece of one; it stays where nothing comes after it
+		return (rest.trim() ? rest : text).replace(PRIVATE_KEY, "…").split(/\r?\n|\r/).map((l) => l.replace(CONTROLS, "").replace(TURNS, "").trimEnd()).filter(Boolean).map(start);
 	} catch { return []; } finally { if (fd !== undefined) closeSync(fd); }
+}
+/** A line as it may be read: by him, and by the agent who is told. Line by line, since `redact` takes seconds for a text that is full of hashes. */
+const shown = (l: string): string => redact(l).slice(0, LINE);
+/** The end of a run's log, as it may be read. */
+export const logLines = (dir: string, run: string, max = 200): string[] => tailOf(dir, run).slice(-max).map(shown);
+/** The end of a run's log for the page, within its lines and its bytes; undefined when there is no log. */
+export function logTail(dir: string, run: string): string[] | undefined {
+	if (!existsSync(join(runDir(dir, run), "out.log"))) return undefined;
+	const lines = logLines(dir, run, LOG_LINES);
+	let bytes = 0;
+	const from = lines.findLastIndex((l) => (bytes += Buffer.byteLength(l) + 1) > LOG_BYTES);
+	return lines.slice(from + 1);
 }
 /** The line of a log that says what failed, else its last one. A command that passed or said "not now" is known by its last. */
 export function wordOf(dir: string, run: string, failed: boolean): string | undefined {
-	const lines = logLines(dir, run, Infinity);
-	return (failed ? lines.find((l) => FAILS.test(l) && !/\b0 (errors?|fail)|\b(fail|errors?):? 0\b/i.test(l)) : undefined) ?? lines.at(-1);
+	const lines = tailOf(dir, run), said = (failed ? lines.find((l) => FAILS.test(l) && !/\b0 (errors?|fail)|\b(fail|errors?):? 0\b/i.test(l)) : undefined) ?? lines.at(-1);
+	return said && shown(said);
 }
