@@ -115,7 +115,7 @@ The boss, 2027-01-01: 「「收回」應該改成「掛起」，那就要連他�
 
 - **Kept until done.** Each request, `intake` too, has a random id. The list carries in `seen` the ids the machine has taken (the last 50 a device), and the Mac sends an unanswered request again whenever a list comes without its id. It has no age limit, and an id that arrives twice changes nothing. That is safe because it names a piece, not a main: if the piece has ended, the answer is when and how, and nothing is touched. `unit-stop` keeps its 15 minutes, because its handle names a main that may do other work by then.
 - **A piece without a file** is answered `unknown`: an open piece never loses its file, so no session works under that id. The page: 「那台機器已經沒有這件工作的紀錄」.
-- **Withdrawn** by a newer `resume`, also when the pause is under way. **Several** are one request a piece. If 「關掉接新工作」 is ticked, `intake` goes first. 「5 件，已掛起 3」 counts the pieces he ticked.
+- **Withdrawn** by a newer `resume` that is read first. Once the pause is under way it runs to its end, and the `resume` opens the work again. **Several** are one request a piece. If 「關掉接新工作」 is ticked, `intake` goes first. 「5 件，已掛起 3」 counts the pieces he ticked.
 - **Two granted devices:** the newest press counts for a piece, and for the switch the last to arrive; the page names who. On one Mac a newer `intake` replaces the older in `requests.json`, and the machine refuses an older one from the same Mac, as `boxnight.ts` does for the drain.
 
 ### What the machine does
