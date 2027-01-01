@@ -77,7 +77,7 @@ test("restarting while red keeps the gate closed before and after sampling; a re
 	for (let i = 0; i < 5; i++) assert.equal((await w.sample(1))?.pressure, "red");
 	assert.equal((await w.sample(1))?.pressure, "amber");
 	await w.sample(1);
-	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "recovered"]], "it rested with ready work since the start: not woken at red, and once by its end");
+	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "stale"], ["one", "recovered"]], "it rested with ready work since the start: woken at red as at any level, and once by its end");
 });
 
 test("a restart during rising load retains the hot sample count and when the red readings began", async t => {
@@ -136,22 +136,22 @@ test("a drop respects main and per-todo snoozes; a failed delivery retries only 
 	assert.deepEqual(w.messages.map(([s]) => s), ["wait", "retry"], "do not replay the drop after a snooze or a reply between looks");
 });
 
-test("a main that would be woken for the first time during a red is woken by its end, once", async t => {
+test("a main that falls due during a red is woken then, and once more by its end", async t => {
 	const w = world(t);
 	w.main("one", { entryUpdated: w.clock.now() - 14 * MIN });
 	for (let i = 0; i < 5; i++) await w.tick("red");
-	assert.equal(w.messages.length, 0);
+	assert.equal(w.messages.length, 1);
 	await w.tick("green"); await w.tick("green");
-	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "recovered"]]);
+	assert.deepEqual(w.messages.map(([s, text]) => [s, text.split(" ")[1]]), [["one", "stale"], ["one", "recovered"]]);
 });
 
 test("the end of a red wakes at most three mains a look, the longest idle first; the others keep their mark, across a restart too", async t => {
 	const w = world(t), told = () => w.messages.splice(0).map(([s, text]) => [s, text.split(" ")[1]]), of = (...names: string[]) => names.map(n => [n, "recovered"]);
-	for (const [i, ago] of [30, 70, 5, 20, 60, 40, 80].entries()) w.main(`m${i}`, { entryUpdated: w.clock.now() - ago * MIN });
+	for (const [i, ago] of [3, 7, 1, 2, 6, 4, 8].entries()) w.main(`m${i}`, { entryUpdated: w.clock.now() - ago * MIN });
 	await w.tick("red"); await w.tick("green");
 	assert.deepEqual(told(), of("m6", "m1", "m4"));
 	w.restart(); await w.tick("green");
-	assert.deepEqual(told(), of("m5", "m0", "m3"), "no `stale` beside them, though each has rested for 15 minutes");
+	assert.deepEqual(told(), of("m5", "m0", "m3"));
 	await w.tick("green");
 	assert.deepEqual(told(), of("m2"));
 	for (let i = 0; i < 5; i++) await w.tick("green");
