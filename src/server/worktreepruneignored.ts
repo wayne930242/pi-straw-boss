@@ -1,5 +1,6 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { TIDY_BOX } from "../buildnames.ts";
 
 // Directory names, not filename suffixes. A private file called `bin` is not build output.
 const rebuildable = new Set("node_modules dist build out .next .nuxt .svelte-kit .turbo .cache coverage target __pycache__ .pytest_cache .mypy_cache .ruff_cache .venv venv bin obj .gradle .parcel-cache playwright-report test-results".split(" "));
@@ -25,7 +26,7 @@ export async function inspectIgnored(root: string, status: string) {
 		const st = await lstat(join(root, path));
 		if (st.isDirectory()) directories.push(path);
 		if (parts.some(p => p.toLowerCase() === ".git")) sample(nested, path);
-		if (!(st.isDirectory() ? parts : parts.slice(0, -1)).some(p => rebuildable.has(p))) {
+		if (!(st.isDirectory() ? parts : parts.slice(0, -1)).some(p => rebuildable.has(p) || TIDY_BOX.test(p))) {
 			sample(ignored, path);
 			// Stat the entry Git reported, not every file below an ignored folder. Even after the sample fills,
 			// a sixth entry's mtime still counts toward the activity clock.

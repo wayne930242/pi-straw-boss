@@ -260,6 +260,7 @@ pi 自己的指令，例如 `/compact` 和 `/model`，在 session 的輸入框�
 | `cli.mjs status [--url]`、`cli.mjs logs` | server 的狀態與它的 log。`status` 不印出瀏覽器頁面的存取 token；`--url` 會加上含 token 的網址，所以不要把它放進 agent 的輸出。 |
 | `cli.mjs tower-inventory` | 列出 pi 預設工作階段目錄裡，這台 server 保留的塔台紀錄仍指向的檔案。輸出的 JSON 按檔案分組，可看出哪些執行共用一份檔案。不讀取對話內容，也不改動檔案。 |
 | `cli.mjs worktrees prune [--json] [--apply]` | 列出可清理的閒置 Git 工作樹及其他工作樹保留的原因。加上 `--apply` 才會重新檢查並刪除；Git 拒絕時回報原因，不強制移除工作樹或分支。 |
+| `cli.mjs tidy [--look] PATH…` | 刪除呼叫它的工作階段自己的建置資料夾，例如 `target`、`node_modules`，不必先問。每個資料夾都先檢查，沒通過的會留下並說明原因。檢查要一分鐘以上，所以呼叫時不要設太短的時限。加 `--look` 只說明會怎麼做，不刪除。 |
 | `cli.mjs queue --workspace ID (--dry-run \| --quarantine SNAPSHOT \| --restore SNAPSHOT)` | [檢查塔台佇列](/pi-straw-boss/docs/zh-tw/guide/tower-queue/)。先預覽。若指定 `--ids ID,ID`，預覽和隔離時要給同一組 ID。只有本機擁有者能在 server 停止後隔離或還原；還原後整批擱置，等人檢查。 |
 | `cli.mjs prune --dry-run` | 預先計算會清除多少過期角色紀錄、已結束火車檔和消失工作區的塔台資料夾。不寫入資料目錄。 |
 | `cli.mjs up`、`cli.mjs stop`、`cli.mjs restart` | 在 server 與 GUI 沒在跑時啟動它們；停止或重新啟動 server。有火車在跑時，`restart` 以及 `up` 的升級或桌面開關重啟都會被拒絕；帶 `--reason` 的 `--force` 照樣重啟。 |
