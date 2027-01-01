@@ -15,19 +15,23 @@ export interface Entry extends Omit<Bodies["ready"], "entry"> {
 	/** `gone` for a newer head of its branch: it is not shown. */
 	replaced?: string;
 	why?: Why; run?: string; version?: string;
+	/** Merged, and named as the one at fault since: the run that said so. */
+	blamed?: string;
+	/** The ones it needs that got off, each with the event by which its owner is told. */
+	lacks?: { n: number; need: string; name: string; why?: Why }[];
 	/** On `back` out of a join: how many others were in it, and the version they are merged as. */
 	left?: { join: string; others: number; version?: string };
-	/** The base's tip on which it left with a red base: it does not try again on that one. */
+	/** The base's tip on which it left with a base that has to be repaired: it does not try again on that one. */
 	redOn?: string;
 }
-export interface Round extends Omit<Bodies["round"], "join"> { at: number }
+export interface Round extends Omit<Bodies["round"], "join"> { n: number; at: number }
 export interface Join extends Omit<Bodies["join"], "join"> { id: string; at: number; rounds: Round[] }
 export interface Run extends Of<"run"> { n: number; at: number; end?: Omit<Bodies["end"], "run"> & { n: number; at: number } }
 export interface Hold extends Omit<Of<"hold">, keyof Pressed> { n: number; since: number; by: string; /** What stopped the lane beneath his pause: it stands when he lifts that. */ under?: Hold }
 export interface Version extends Of<"merged"> { at: number; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
-export interface Owed { n: number; at: number; is: "back" | "gone" | "off" | "merged" | "hold" | "unknown"; entry?: string; on?: string }
+export interface Owed { n: number; at: number; is: "back" | "gone" | "off" | "merged" | "hold" | "unknown" | "lacks" | "blame" | "note"; entry?: string; on?: string }
 export interface State {
 	n: number;
 	/** Missing before the first call. */
@@ -70,6 +74,13 @@ export const serious = (f: Finding): boolean => f.level === "P0" || f.level === 
 /** The runs of one step on one head, oldest first. */
 export const stepRuns = (s: State, of: string, head: string, step: string, on?: "base"): Run[] => Object.values(s.runs).filter((r) => r.of === of && r.head === head && r.step === step && r.on === on && r.kind !== "merge" && !isTab(r));
 export const mergeRuns = (s: State, of: string, head: string): Run[] => Object.values(s.runs).filter((r) => r.kind === "merge" && r.of === of && r.head === head);
+/** What the base holds that nobody tested or read as it is there: the entries merged since the last checked version, and the commit from which they are read. */
+export function unread(s: State): { from?: string; entries: Entry[] } | undefined {
+	const last = s.versions.findLastIndex((v) => !v.unchecked), entries = s.versions.slice(last + 1).flatMap((v) => v.entries).flatMap((id) => s.entries[id] ?? []), from = s.versions[last]?.commit ?? entries[0]?.base;
+	return last === s.versions.length - 1 ? undefined : { ...(from ? { from } : {}), entries };
+}
+/** What stops the lane until the base is repaired: meanwhile only an urgent entry or the repair may try. */
+export const broken = (h: Hold | undefined): boolean => h?.why.is === "base-red" || h?.why.is === "another-tree";
 /** How the last run of one ended; `open` while it runs, nothing before its first. */
 export const lastOf = (runs: readonly Run[]): Result | "open" | undefined => { const r = runs.at(-1); return r && (r.end?.result ?? "open"); };
 /** Every gate step passed on the round's head. Its read is the lane's to ask. */
@@ -119,7 +130,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 		}
 		case "round": {
 			if (s.join?.id !== e.join) return s;
-			const { v: _v, n: _n, ev: _ev, by: _by, join: _join, ...round } = e;
+			const { v: _v, ev: _ev, by: _by, join: _join, ...round } = e;
 			return { ...s, join: { ...s.join, rounds: [...s.join.rounds, round] } };
 		}
 		case "left": {
@@ -128,7 +139,7 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			const off = aboard(s).map((x) => x.id), tip = j.rounds.at(-1)?.base ?? j.base;
 			delete s.join;
 			s.last = { join: j.id, version: j.version };
-			for (const id of off) wait(id, { since: e.at, ...(e.why === "base-red" ? { redOn: tip } : {}) });
+			for (const id of off) wait(id, { since: e.at, ...(e.why === "base-red" || e.why === "another-tree" ? { redOn: tip } : {}) });
 			return s;
 		}
 		case "run": { const { v: _v, ev: _ev, by: _by, ...run } = e; return { ...s, runs: { ...s.runs, [e.run]: run } }; }
@@ -138,7 +149,13 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			const { v: _v, ev: _ev, by: _by, run: _run, ...end } = e;
 			return { ...s, runs: { ...s.runs, [e.run]: { ...was, end } } };
 		}
-		case "verdict": { const { v: _v, ev: _ev, ...verdict } = e; return { ...s, verdicts: [...s.verdicts, verdict].slice(-VERDICTS) }; }
+		case "verdict": {
+			const { v: _v, ev: _ev, ...verdict } = e;
+			for (const id of new Set(e.run ? e.findings.map((f) => f.entry) : [])) if (id && s.entries[id] && !e.findings.some((f) => f.entry === id && serious(f))) owe({ is: "note", entry: id }); // who gets off hears of all of it then
+			return { ...s, verdicts: [...s.verdicts, verdict].slice(-VERDICTS) };
+		}
+		case "lacks": put(e.entry, { lacks: [...s.entries[e.entry]?.lacks ?? [], { n: e.n, need: e.need, name: e.name, ...(e.why ? { why: e.why } : {}) }] }); owe({ is: "lacks", entry: e.entry }); return s;
+		case "blame": put(e.entry, { why: e.why, blamed: e.run ?? "", ...(e.run ? { run: e.run } : {}) }); owe({ is: "blame", entry: e.entry }); return s;
 		case "back": {
 			const mine = s.entries[e.entry], j = s.join?.entries.includes(e.entry) ? s.join : undefined;
 			if (mine?.state !== "ready") return s;
@@ -157,10 +174,16 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 			if (has) return { ...s, versions: s.versions.map((x) => (x === has ? { ...x, entries: [...x.entries, ...e.entries], places: [...x.places, ...places] } : x)) };
 			s.versions = [...s.versions, { ...version, places }];
 			s.merged++;
-			if (s.join?.id === e.join) (delete s.join, (s.last = { join: e.join, version: e.version }));
+			const j = s.join?.id === e.join ? s.join : undefined;
+			if (j) {
+				delete s.join;
+				s.last = { join: e.join, version: e.version };
+				for (const id of j.entries) if (!e.entries.includes(id)) wait(id, { since: e.at }); // somebody merged one of them by hand: the others wait again
+			}
 			const held = s.holds.lane; // an urgent one repaired the base
-			if (held?.why.is === "base-red") s.holds = without(s.holds, "lane");
-			else if (held?.under?.why.is === "base-red") { const { under: _under, ...his } = held; s.holds = { ...s.holds, lane: his }; }
+			if (e.unchecked) return s;
+			if (broken(held)) s.holds = without(s.holds, "lane");
+			else if (broken(held?.under) && held) { const { under: _under, ...his } = held; s.holds = { ...s.holds, lane: his }; }
 			return s;
 		}
 		case "hold": {

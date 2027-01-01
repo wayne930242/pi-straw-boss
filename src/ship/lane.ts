@@ -4,12 +4,13 @@ import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { serial } from "../jobs/serial.ts";
 import type { Body, RunKind, Settings } from "./events.ts";
-import { aboard, type Entry, gateGreen, goodVerdict, type Hold, type Join, lastOf, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, waiting } from "./fold.ts";
+import { aboard, broken, type Entry, gateGreen, type Hold, type Join, lastOf, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, waiting } from "./fold.ts";
 import { changedIn, checkoutAt, checkoutOfBranch, commitMerge, contains, defaultBase, git, landingOf, mergeTrees, onlyRelease, pins, pushBase, pushCopy, readBase, remoteOf, shaOf, statusOf, treeOf, unpin, baseRef } from "./git.ts";
-import type { Part } from "./parts.ts";
+import type { Out, Part, Repair } from "./parts.ts";
 import { commandEnv, type Exit, type Runner, wordOf } from "./run.ts";
 import { brokeSettings, settingsAt } from "./settings.ts";
 import { runDir, type Store } from "./store.ts";
+import { joinerThere } from "./tabs.ts";
 
 // The lane of one repository (docs/specs/2027-01-01-ship-registry.md, "The lane"): it joins what waits, has it tested, moves the base and reads it back. One pass at a time, and each step is worked out from the events and from
 // what git and the processes say now, never from what this server remembers; so a new server goes on where the old one was killed. What is on the base has passed: `land` alone moves it, and only a round whose gate and read are green.
@@ -56,7 +57,8 @@ export function createLane(d: LaneDeps) {
 		await checkoutAt(above, at, base ? await readBase(above, base, far) : (await shaOf(above, "HEAD"))!);
 		return at;
 	}
-	const begin = (kind: RunKind, of: string, head: string, step: string, on?: "base") => {
+	const begin = async (kind: RunKind, of: string, head: string, step: string, on?: "base") => {
+		if (kind !== "guard" && joinerThere(store, now())) return; // its tab closes first: both work in one folder
 		const run = `r${randomBytes(6).toString("hex")}`;
 		add({ ev: "run", run, kind, of, head, step, ...(on ? { on } : {}) });
 		return launch(st().runs[run]!);
@@ -65,7 +67,7 @@ export function createLane(d: LaneDeps) {
 		if (r.kind === "guard") return s.entries[r.of]?.state === "ready";
 		if (r.of === "base") return !s.join && s.holds.lane?.why.is === "base-red";
 		const round = s.join?.id === r.of ? s.join.rounds.at(-1) : undefined;
-		return round !== undefined && (r.on === "base" ? round.base : round.head) === r.head;
+		return round !== undefined && (r.on === "base" ? round.base : round.head) === r.head && (r.kind === "merge" || round.entries.every((id) => s.entries[id]?.state === "ready")); // once one got off, nothing of that round counts
 	};
 	const finish = async (r: Run, exit: Exit) => {
 		const mine = wanted(st(), r), changed = exit.code === 0 && r.kind !== "merge" ? await changedIn(dirOf(r.kind), r.head) : [];
@@ -142,26 +144,27 @@ export function createLane(d: LaneDeps) {
 		return on;
 	};
 	async function start(known: Settings | undefined) {
-		const s = st(), hold = s.holds.lane, red = hold?.why.is === "base-red", untested = !red && s.versions.at(-1)?.unchecked;
+		const s = st(), hold = s.holds.lane, red = broken(hold), untested = !red && s.versions.at(-1)?.unchecked;
 		if (hold?.why.is === "hold" && hold.until !== undefined && now() >= hold.until) return add({ ev: "go", on: "lane" }); // his time holds on a list that is off, too
 		if (s.on !== "on") return;
 		if ((hold && !soft(hold) && !red) || d.parts.some((p) => p.mayStart?.(s)) || openRuns(s).some((r) => r.kind !== "guard")) return;
 		if (red) await baseAgain(hold!);
 		if (st().n !== s.n) return;
-		/** While the base is red only an urgent one tries, and each tip once. */
-		const free = (tip?: string) => (e: Entry) => !red || (Boolean(e.urgent) && (!tip || e.redOn !== tip));
+		/** While the base has to be repaired only an urgent one and the repair try, and each tip once. */
+		const free = (tip?: string) => (e: Entry) => !red || (Boolean(e.urgent || e.after?.some((id) => s.entries[id]?.blamed !== undefined)) && (!tip || e.redOn !== tip));
 		if (!untested && (known ? !board(s, known.gate, free()).length : !waiting(s).length)) return;
 		const tip = await tipNow(), fresh = await settings(tip);
 		if (!fresh || (st().holds.lane && st().holds.lane !== hold)) return;
-		if (untested && !goodVerdict(st(), tip)) return halt({ is: "another-tree" });
+		// After another tree the tip itself is next, without entries: green and read, it is a version of its own.
 		const on = untested ? [] : board(st(), fresh.gate, free(tip));
 		if (untested || on.length) add({ ev: "join", join: `j${randomBytes(6).toString("hex")}`, version: `v${st().merged + 1}`, base: tip, entries: on.map((e) => e.id), settings: fresh });
 	}
-	/** The lane stopped for a red base: once the base moved and the step passes on it, it goes on. */
+	/** The lane stopped for a base that has to be repaired: once it moved, and for a red one the step passes on it, it goes on. */
 	async function baseAgain(hold: Hold) {
 		const step = st().runs[hold.run ?? ""], fresh = now() - basedAt >= BASE_MS, tip = fresh ? await tipNow() : await shaOf(root(), baseRef(st().base!, await remote()));
 		if (fresh) basedAt = now();
-		if (!step || !tip || tip === step.head || st().holds.lane !== hold) return; // git took its time: his pause may lie over it by now
+		if (!step || !tip || await contains(root(), step.head, tip) || st().holds.lane !== hold) return; // git took its time: his pause may lie over it by now
+		if (hold.why.is === "another-tree") return add({ ev: "go", on: "lane" });
 		const is = due(stepRuns(st(), "base", tip, step.step, "base"));
 		if (is === "ok") add({ ev: "go", on: "lane" });
 		else if (is === "run") await begin("gate", "base", tip, step.step, "base");
@@ -169,9 +172,9 @@ export function createLane(d: LaneDeps) {
 
 	// ---- one join
 	async function newRound(j: Join, moved = false): Promise<void> {
-		const tip = await tipNow(), before = j.rounds, on = aboard(st());
+		const before = j.rounds, on = aboard(st()), tip = moved ? await tipNow() : before.at(-1)?.base ?? j.base; // from what is known to what follows from it, so that a later pass makes the same heads while a joiner works; a base that moved is seen before the push
 		if (moved && before.slice(-MOVES).length === MOVES && before.slice(1 - MOVES).every((r) => r.moved)) return halt({ is: "moved", raw: await git(root(), ["log", "-1", "--format=%an: %s", tip]) });
-		const fix = (head: string, tree: string) => add({ ev: "round", join: j.id, round: before.length + 1, base: tip, head, tree, entries: on.map((e) => e.id), resolved: [], ...(moved ? { moved: true as const } : {}) });
+		const resolved: string[] = [], fix = (head: string, tree: string) => add({ ev: "round", join: j.id, round: before.length + 1, base: tip, head, tree, entries: on.map((e) => e.id), resolved, ...(moved ? { moved: true as const } : {}) });
 		if (!j.entries.length) return fix(tip, await treeOf(root(), tip));
 		for (const e of on) if (await contains(root(), tip, e.head)) {
 			for (const { version, join, commit, tree, unchecked } of st().versions) if (!unchecked && await contains(root(), commit, e.head)) return add({ ev: "merged", version, join, commit, tree, entries: [e.id] }); // sb's own version carried it
@@ -180,27 +183,43 @@ export function createLane(d: LaneDeps) {
 		let head = tip, tree = "";
 		for (const e of on) {
 			const both = await mergeTrees(root(), head, e.head);
-			if ("conflicts" in both) return await repair({ is: "conflict", join: j, entry: e, files: both.conflicts }) ? undefined : add({ ev: "back", entry: e.id, why: { is: "conflict", raw: both.conflicts.slice(0, 5).join(", ") } });
-			const wrong = await brokeSettings(root(), head, tree = both.tree); // as it is joined: a fault its branch only inherited is gone by then
+			tree = both.tree;
+			if (both.conflicts) {
+				const came = await repair({ is: "conflict", join: j, entry: e, head });
+				if (came === "working") return;
+				if (came === "nobody") return add({ ev: "back", entry: e.id, why: { is: "conflict", raw: both.conflicts.slice(0, 5).join(", ") } });
+				if (!("head" in came)) return off(came);
+				tree = await treeOf(root(), came.head); // the files alone are the joiner's: the commit is sb's own, of the heads it knows
+				resolved.push(e.id);
+			}
+			const wrong = await brokeSettings(root(), head, tree); // as it is joined: a fault its branch only inherited is gone by then
 			if (wrong) return add({ ev: "back", entry: e.id, why: { is: "settings", raw: wrong } });
-			head = await commitMerge(root(), tree, [head, e.head], `Merge ${e.branch} (${j.version})\n\n${e.title}`);
+			head = await commitMerge(root(), tree, [head, e.head], `Merge ${e.branch} (${j.version})\n\n${e.title}`, j.at);
 		}
 		fix(head, tree);
 	}
-	const repair = async (trouble: Parameters<NonNullable<Part["repair"]>>[0]) => { for (const p of d.parts) if (p.repair) return p.repair(trouble, st()); return false; };
+	const repair = async (trouble: Parameters<NonNullable<Part["repair"]>>[0]): Promise<Repair> => { if (openRuns(st()).some((x) => x.kind !== "guard")) return "working"; for (const p of d.parts) if (p.repair) return p.repair(trouble, st()); return "nobody"; };
+	/** Who is at fault gets off. What is on the base already cannot: that stops the lane, and is written down before anybody leaves, so a server killed in between finds the same again. */
+	const off = ({ off: outs = [], blame = [], stop: why, run }: Out) => {
+		const backs = outs.map((x) => ({ ev: "back" as const, ...x })), blames = blame.filter((x) => st().entries[x.entry]?.blamed !== x.run).map((x) => ({ ev: "blame" as const, ...x }));
+		if (!why) return add(...blames, ...backs);
+		add(...blames);
+		halt(why, run);
+		add(...backs);
+	};
 	const read = async (j: Join, r: Round) => { for (const p of d.parts) if (p.read) return p.read(j, r, st()); return { stop: { is: "no-agent" as const } }; };
 	async function advance(j: Join, known: Settings | undefined): Promise<void> {
 		const s = st(), on = aboard(s), r = j.rounds.at(-1);
 		if (r && lastOf(mergeRuns(s, j.id, r.head)) === "open") return; // whatever is said or moves meanwhile: a `merge` that runs is neither ended nor doubled
 		if (j.entries.length && !on.length) return add({ ev: "left", join: j.id, why: "empty" });
-		if (!r || r.entries.join() !== on.map((e) => e.id).join()) return newRound(j);
 		// An urgent one takes the lane before the gate is green, never after, and not while he has it paused: nothing would start in its place.
-		if (known && (!s.holds.lane || soft(s.holds.lane)) && !gateGreen(s, j, r) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
+		if (known && (!s.holds.lane || soft(s.holds.lane)) && !(r && gateGreen(s, j, r)) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
+		if (!r || r.entries.join() !== on.map((e) => e.id).join()) return newRound(j);
 		if (copied !== r.head && await remote()) { await pushCopy(root(), j.version, r.head); copied = r.head; }
 		const seen = await read(j, r);
 		if (typeof seen === "object") {
-			if (r.head !== r.base && gateGreen(st(), j, r)) { const tip = await tipNow(); if (await contains(root(), tip, r.head)) return landed(j, r, tip); } // it reached the base before that was said
-			return "stop" in seen ? halt(seen.stop) : add(...seen.off.map((x) => ({ ev: "back" as const, ...x })));
+			if (r.head !== r.base && gateGreen(st(), j, r)) { const tip = await tipNow(); if (await contains(root(), tip, r.head)) return landed(j, st().verdicts.some((v) => v.run && v.head === r.head && !v.ok) ? { head: r.head, base: r.base, entries: r.entries } : r, tip); } // it reached the base before that was said; one that no reader passed is not the version that counts
+			return off(seen);
 		}
 		for (const step of j.settings.gate) {
 			const runs = stepRuns(st(), j.id, r.head, step), is = due(runs);
@@ -221,7 +240,9 @@ export function createLane(d: LaneDeps) {
 		if (is === "run") return openRuns(st()).some((x) => x.kind !== "guard") ? undefined : begin("gate", j.id, r.base, step, "base");
 		if (is !== "ok") return halt(is === "lost" ? { is, raw: step } : { is: "base-red", ...lineOf(base.at(-1)) }, base.at(-1)!.run);
 		if (r.entries.length === 1) return secondRun(st(), j) ? add({ ev: "back", entry: r.entries[0]!, why: { is: "red", ...lineOf(last), ...(runs.filter((x) => x.end?.result === "red").length > 1 ? { twice: true as const } : {}) }, run: last.run }) : once();
-		if (!await repair({ is: "red", join: j, round: r, step, run: last.run })) halt({ is: "no-agent", ...lineOf(last) }, last.run);
+		const came = await repair({ is: "red", join: j, round: r, step, run: last.run });
+		if (came === "nobody") halt({ is: "no-agent", ...lineOf(last) }, last.run);
+		else if (came !== "working") return "head" in came ? once() : off(came);
 	}
 
 	// ---- the base
@@ -239,7 +260,7 @@ export function createLane(d: LaneDeps) {
 		let commit = r.head;
 		if (tip !== r.base) { // only release files moved: the round keeps its gate and its read
 			const both = await mergeTrees(root(), tip, r.head);
-			if ("conflicts" in both || !await onlyRelease(root(), r.tree, both.tree)) return newRound(j, true);
+			if (both.conflicts || !await onlyRelease(root(), r.tree, both.tree)) return newRound(j, true);
 			commit = await commitMerge(root(), both.tree, [tip, r.head], `Merge ${j.version}`);
 		}
 		const open = far ? undefined : await checkoutOfBranch(root(), st().base!);
@@ -256,8 +277,7 @@ export function createLane(d: LaneDeps) {
 	/** Without a `tree` nothing of it passed. */
 	async function landed(j: Join, r: Pick<Round, "head" | "base" | "entries"> & { tree?: string }, tip: string) {
 		const commit = r.head === r.base ? r.head : await landingOf(root(), r.base, tip, r.head), tree = await treeOf(root(), commit), same = r.tree !== undefined && (tree === r.tree || await onlyRelease(root(), r.tree, tree));
-		add({ ev: "merged", version: j.version, join: j.id, commit, tree, entries: r.entries, ...(same ? {} : { unchecked: true as const }), ...(j.settings.gate.length ? {} : { noTests: true as const }), ...(secondRun(st(), j)?.end?.result === "ok" ? { greenAfterRerun: true as const } : {}) },
-			...(same ? [] : stop({ is: "another-tree" })));
+		add({ ev: "merged", version: j.version, join: j.id, commit, tree, entries: r.entries, ...(same ? {} : { unchecked: true as const }), ...(j.settings.gate.length ? {} : { noTests: true as const }), ...(secondRun(st(), j)?.end?.result === "ok" ? { greenAfterRerun: true as const } : {}) });
 	}
 
 	// ---- the pass

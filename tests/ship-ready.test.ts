@@ -99,8 +99,6 @@ test("a refusal names one thing to do", async () => {
 	open();
 	await w.on();
 	const { dir, head } = w.branch("fix/a", { "a.txt": "two\n" }), at = (over: object = {}) => w.call({ cwd: dir, ...over }).then(text), sha = head.slice(0, 7);
-	assert.match(await at(), new RegExp(`^The first version joins reviewed heads only\\. It needs a review of ${sha} by another session`));
-	await w.review(dir);
 
 	write(dir, { "a.txt": "dirty\n", "b.txt": "dirty\n", "loose.txt": "x" });
 	assert.equal(await at(), "Not committed: a.txt, b.txt. Commit or stash them, then call ship again.");
@@ -111,7 +109,7 @@ test("a refusal names one thing to do", async () => {
 	assert.match(await check({ verdict: "seen on the page" }), /"seen on the page" is not recorded\. Record it\. If only the live version can show it, move it to a todo that waits for #7\./);
 	assert.match(await check({ shown: true, head: "f".repeat(40) }), /check is not shown on/, "shown on another head");
 
-	assert.equal(await at({ needs: ["#3"] }), "needs comes with a later version of sb. Wait until what it needs is merged, then call ship.");
+	assert.equal(await at({ needs: ["#3"] }), "There is no #3.");
 	assert.equal(await w.call({ todos: [w.todo({ id: 1, branch: "fix/a", worktree: dir }), w.todo({ id: 2, branch: "fix/b" })] }).then(text), "2 branches fit: fix/a, fix/b. Call ship with branch.");
 	assert.match(await w.call({ branch: "fix/none" }).then(text), /web has no branch fix\/none/);
 	assert.match(await w.call({}).then(text), /^main holds nothing that main does not have\.$/);
@@ -141,13 +139,13 @@ test("something that cannot be undone is proposed as alone, and taking that back
 test("no review counts but the newest good one of that very head, by a reviewer child", async () => {
 	open();
 	await w.on();
-	const { dir, head } = w.branch("fix/a", { "a.txt": "two\n" }), refused = async (why: string) => assert.match(text(await w.call({ cwd: dir })), /needs a review/, why);
+	const { dir, head } = w.branch("fix/a", { "auth.ts": "two\n" }), refused = async (why: string) => assert.match(text(await w.call({ cwd: dir })), /needs a review|found something to repair/, why);
 	await w.review(dir, { ok: true, findings: [{ level: "P1", text: "It rounds down" }] });
 	await refused("ok with a P1 is no yes");
 	await w.review(dir, { ok: true });
 	await w.review(dir, { ok: false });
 	await refused("the older good one");
-	const next = commit(dir, { "a.txt": "three\n" });
+	const next = commit(dir, { "auth.ts": "three\n" });
 	await w.review(dir, { head, ok: true });
 	await refused("a commit made while it read");
 	assert.match(text(await w.review(dir, { agent: "worker" })), /Only a reviewer/);

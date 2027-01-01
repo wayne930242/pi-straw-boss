@@ -16,14 +16,16 @@ export function current(s: State, e: Entry): Entry {
 	const next = e.replaced ? s.entries[e.replaced] : later.find((x) => x.state === "merged") ?? later.at(-1);
 	return next ? current(s, next) : e;
 }
-/** Off the list without a merge. */
-export const off = (e: Entry): boolean => e.state === "back" || e.state === "gone";
+/** Off the list without a merge, or named as the one at fault after it: its owner has the work again. */
+export const off = (e: Entry): boolean => e.state === "back" || e.state === "gone" || e.blamed !== undefined;
+/** Merged, and what is on the base with it was tested and read as it stands there: in its own version, or in one after it. */
+export const tested = (s: State, e: Entry): boolean => { const at = s.versions.findIndex((v) => v.version === e.version); return e.state === "merged" && (at < 0 || s.versions.slice(at).some((v) => !v.unchecked)); };
 /** Why, for a todo list and a waiter: both keep it in English beside the car's own words. */
 export const offWhy = (s: State, e: Entry): string => (e.why ? whyLine("en", e.why) : s.on === "off" && e.since >= s.onAt! ? "ship was switched off" : "withdrawn");
 
 function fileOf(id: string, s: State, e: Entry): CarFile {
 	const now = current(s, e), at = iso(now.since), by = { role: "main" as const, name: "sb", session: "sb" };
-	const end: StateEntry[] = now.state === "merged" ? [{ state: "landed", at, by, version: now.version, commit: s.versions.find((v) => v.version === now.version)?.commit ?? now.head }] : off(now) ? [{ state: "returned", at, by, reason: offWhy(s, now) }] : [];
+	const end: StateEntry[] = !off(now) && tested(s, now) ? [{ state: "landed", at, by, version: now.version, commit: s.versions.find((v) => v.version === now.version)?.commit ?? now.head }] : off(now) ? [{ state: "returned", at, by, reason: offWhy(s, now) }] : [];
 	return { ...emptyCar({ project: id, app: s.name ?? id.slice(0, -9), tickets: e.tickets, branch: now.branch, head: e.head, coordinator: now.owner.session, ...(now.owner.todo?.uid ? { todo: now.owner.todo.uid } : {}), sent: iso(now.at) }), states: [{ state: "received", at: iso(now.at), by }, ...end] };
 }
 const kept = new Map<string, { key: string; slips: Slip[] }>();

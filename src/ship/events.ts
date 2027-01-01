@@ -10,7 +10,7 @@ export interface Settings { gate: string[]; merge?: string; targets: Record<stri
 
 export type Tier = "strict" | "normal" | "light";
 export interface Owner { session: string; workspace?: string; todo?: { id: number; uid?: string }; device?: string }
-/** What only the agent can say of its entry. */
+/** What only the agent can say of its entry. `needs`: kept as sb found them, see needs.ts. */
 export interface Said { undo?: string; alone?: boolean; needs?: string[]; note?: string; urgent?: string }
 export type RunKind = "guard" | "gate" | "merge" | "read" | "joiner" | "deploy" | "readback" | "undo" | "deployer";
 /** What an agent in a tab of its own works on (tabs.ts); every other kind is a command. */
@@ -37,10 +37,12 @@ export interface Bodies {
 	on: { why: string; root: string; name: string; base: string; gate: string[]; targets: string[] };
 	off: { why: string };
 	/** `after`: the entries of its branch whose work this one goes on with (ops.ts). One of them that waits gives it its place: the fold does that, so no crash leaves two. */
-	ready: { entry: string; after?: string[]; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string } } & Said;
+	ready: { entry: string; after?: string[]; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string; /** The review was of this head; it was repaired since, by so many lines. */ of?: string; lines?: number } } & Said;
 	set: { entry: string } & Said;
 	/** `other`: not its owner took it off, so he has to hear. */
 	gone: { entry: string; other?: true };
+	/** What this entry needs came back or was withdrawn: its owner has to hear, once for each. `need`: the one that got off, `name` as it is shown. */
+	lacks: { entry: string; need: string; name: string; why?: Why };
 	join: { join: string; version: string; base: string; entries: string[]; settings: Settings };
 	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };
@@ -51,6 +53,8 @@ export interface Bodies {
 	end: { run: string; result: Result; exit?: number; line?: string; word?: Word };
 	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
 	back: { entry: string; why: Why; run?: string };
+	/** It is on the base already and has to be repaired: a reader found it after another tree. `run`: that reader. */
+	blame: { entry: string; target?: string; why: Why; run?: string };
 	/** `unchecked`: the base's tree is not the one that passed. */
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
 	hold: { on: string; why: Why; until?: number; run?: string } & Pressed;
@@ -63,7 +67,7 @@ export type Body = { [K in Kind]: { ev: K } & Bodies[K] }[Kind];
 /** `by`: `session:<id>`, `boss` or `sb`. */
 export type ShipEvent = { v: 1; n: number; at: number; by: string } & Body;
 
-const KINDS = new Set<string>(["asked", "on", "off", "ready", "set", "gone", "join", "round", "left", "run", "end", "verdict", "back", "merged", "hold", "go", "told"] satisfies Kind[]);
+const KINDS = new Set<string>(["asked", "on", "off", "ready", "set", "gone", "join", "round", "left", "run", "end", "verdict", "back", "lacks", "blame", "merged", "hold", "go", "told"] satisfies Kind[]);
 /** What stands in a line this version does not know: it stops the lane and the targets. */
 export interface Unknown { unknown: string; n?: number; at?: number }
 /** One line of `events.jsonl`. */

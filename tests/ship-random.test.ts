@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { foldAll, type State } from "../src/ship/fold.ts";
-import { onlyRelease } from "../src/ship/git.ts";
-import { commit, git, HOUR, MIN, type Play, ShipWorld } from "./ship-world.ts";
+import { changedFiles, mergeTrees, onlyRelease } from "../src/ship/git.ts";
+import { entryOf, unmet } from "../src/ship/needs.ts";
+import { type Act, commit, git, HOUR, MIN, type Play, ShipWorld, type Tab } from "./ship-world.ts";
 
 // The invariants (docs/specs/2027-01-01-ship-registry.md, "Invariants"), over random calls, results, pushes by others and crashes. Each seed is one repository; a failure names its seed and its steps.
 
@@ -23,13 +24,38 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	/** A red is often followed by another: the base is red too, or the second run is. */
 	let red = false, forced: ((command: string) => Play) | undefined;
 	const play = (command: string): Play => { const how: Play = forced ? forced(command) : command === merge ? one(["real", "real", "held", { code: 75 }]) : red && next() < 0.4 ? { code: 1 } : one([...OFTEN, "held", "held", "held", "held", "lost", { code: 1 }, { code: 1 }, { code: 75 }]); red = typeof how === "object" && how.code === 1; return how; };
-	w = new ShipWorld({ ship: { gate, ...(merge ? { merge } : {}) }, remote: seed % 4 !== 0, play });
+	/** What an agent does, by a generator of its own: it is asked as often as the tabs take. */
+	const fate = random(seed * 1000), pick = <T>(of: readonly T[]): T => of[Math.floor(fate() * of.length)]!, OK: Act = { do: "verdict", ok: true };
+	let sure = false;
+	const agent = ({ kind, step, cwd, head, run }: Tab): Act => {
+		const s = world.state, of = s.join?.id === s.runs[run]?.of ? s.join!.entries.flatMap((id) => s.entries[id]!).filter((e) => e.state === "ready") : [], one = of.length ? `#${pick(of).place}` : "#0", last = `#${/^a conflict of #(\d+)/.exec(step)?.[1]}`;
+		if (kind === "read") return sure ? OK : pick<Act>([OK, OK, OK, OK, OK, OK, OK, { do: "verdict", ok: true, findings: [{ level: "P3", text: "a name", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, "held", "gone"]);
+		if (last === "#undefined") return sure ? { do: "back", entry: one, why: "it is that one" } : pick<Act>([{ do: "gate" }, { do: "back", entry: one, why: "it is that one" }, { do: "back", entry: one, why: "it is that one" }, { do: "stop", why: "no idea" }, "held", "gone"]);
+		const how = sure ? "right" : pick(["right", "right", "right", "right", "too much", "back", "stop", "held", "gone"]);
+		if (how === "held" || how === "gone") return how;
+		if (how === "back" || how === "stop") return { do: how, why: "they differ", ...(how === "back" ? { entry: last } : {}) };
+		git(cwd, "reset", "-q", "--hard", head);
+		try { git(cwd, "merge", "-q", "--no-edit", /git merge ([0-9a-f]{40})/.exec(step)![1]!); } catch { /* it conflicts */ }
+		commit(cwd, { "s.txt": "both\n", ...(how === "right" ? {} : { "a.txt": "repaired on the way\n" }) }, "resolved");
+		return { do: "gate" };
+	};
+	w = new ShipWorld({ ship: { gate, ...(merge ? { merge } : {}) }, remote: seed % 4 !== 0, play, agent });
 	const world = w, tips = [world.tip()], branches = new Map<string, string>();
 	await world.on();
 	let files = 0;
 	const calls: [string, () => Promise<unknown>][] = [
-		["ship", async () => { const name = `fix/${branches.size}`, r = await world.entry(name, { [`f${files++}.txt`]: "x\n" }, next() < 0.2 ? { urgent: "now" } : {}); branches.set(name, r.dir); }],
-		["ship", async () => { const name = `fix/${branches.size}`, r = await world.entry(name, { [`f${files++}.txt`]: "x\n" }); branches.set(name, r.dir); }],
+		...[0.2, 0].map((urgent): [string, () => Promise<void>] => ["ship", async () => { const name = `fix/${branches.size}`, r = await world.entry(name, { [`f${files++}.txt`]: "x\n" }, next() < urgent ? { urgent: "now" } : {}); branches.set(name, r.dir); }]),
+		...[1, 2, 3].map((): [string, () => Promise<void>] => ["ship more", async () => {
+			const name = `fix/${branches.size}`, { dir } = world.branch(name, { [`f${files++}.txt`]: "x\n", ...(next() < 0.4 ? { "s.txt": `${files}\n` } : {}) }), all = Object.values(world.state.entries), other = one(all.slice(-4));
+			branches.set(name, dir);
+			await world.call({ cwd: dir, ...(next() < 0.15 ? { alone: true } : {}), ...(other && next() < 0.3 ? { needs: [`#${other.place}`] } : {}) });
+		}]),
+		...[1, 2].map((): [string, () => Promise<void>] => ["a busload", async () => {
+			await world.call({ do: "hold", role: "boss" });
+			for (const shared of [true, true, false]) { const name = `fix/${branches.size}`, { dir } = world.branch(name, { [`f${files++}.txt`]: "x\n", ...(shared ? { "s.txt": `${files}\n` } : {}) }); branches.set(name, dir); await world.call({ cwd: dir }); }
+			await world.call({ do: "go", role: "boss" });
+		}]),
+		["needs", async () => { const all = Object.values(world.state.entries).filter((x) => x.state === "ready"), e = one(all), other = one(all); if (e) await world.call({ cwd: branches.get(e.branch)!, needs: next() < 0.5 ? [] : [`#${other!.place}`] }); }],
 		["newer head", async () => { const dir = one([...branches.values()]); if (!dir) return; if (world.remote) git(dir, "fetch", "-q", "origin"); try { git(dir, "merge", "-q", world.remote ? "origin/main" : "main"); } catch { return; } commit(dir, { [`f${files++}.txt`]: "y\n" }); await world.review(dir, one([{}, {}, {}, { ok: false }, { findings: [{ level: "P1", text: "wrong" }] }])); await world.call({ cwd: dir }); }],
 		["the same call", async () => { const dir = one([...branches.values()]); if (!dir) return; await world.call({ cwd: dir }); const n = world.events.filter((e) => e.ev === "ready").length; await world.call({ cwd: dir }); assert.ok(world.events.filter((e) => e.ev === "ready").length <= n + 1); }],
 		["second thoughts", async () => { const e = one(Object.values(world.state.entries).filter((x) => x.state === "ready")); if (!e) return; await world.review(branches.get(e.branch)!, { head: e.head, ok: false, child: "rev2" }); met("a review that turned bad"); }],
@@ -56,6 +82,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		world.killAt = undefined;
 		world.restart();
 		await world.call({ do: "go", role: "boss" });
+		sure = true;
 		if (!await gated()) return;
 		steps.push("a guard lost twice under a merge");
 		forced = (c) => (c === merge ? "held" : { code: 0 });
@@ -81,16 +108,20 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	if (merge) await lostUnderMerge();
 	// Whatever happened, once commands pass and time goes on every accepted entry reaches an end, or stands under a stop somebody was told of.
 	world.killAt = undefined;
+	sure = true;
 	world.play = (command) => (command === merge ? "real" : { code: 0 });
 	world.restart();
 	for (let i = 0; i < 6; i++) { free({ code: 0 }); await world.later(20 * MIN); }
 	await check(world, tips, `seed ${seed}, at the end: ${steps.join(", ")}`);
 	const s = world.state, stopped = s.holds.lane;
 	for (const kind of world.kinds().split(" ")) met(kind);
-	for (const e of world.events) if (e.ev === "round" && e.moved) met("joined again on a moved base");
+	for (const e of world.events) if (e.ev === "round") { if (e.moved) met("joined again on a moved base"); if (e.resolved.length) met("a conflict resolved"); }
+	for (const e of world.events) if (e.ev === "merged" && e.entries.length > 1) met("several in one version");
+	for (const e of Object.values(s.entries)) if (e.state === "merged" && e.needs?.length) met("merged after what it needs");
+	for (const why of world.refused) met(/^Only files that conflict/.test(why) ? "a joiner refused" : "another refusal");
 	for (const v of s.versions) { const r = world.events.findLast((e) => e.ev === "round" && e.join === v.join) as Extract<ShipEvent, { ev: "round" }>; if (v.commit !== r.head) met("merged over a release"); }
 	if (stopped) assert.ok(s.told[stopped.n], `seed ${seed}: somebody was told why it stands`);
-	else assert.deepEqual(Object.values(s.entries).filter((e) => e.state === "ready").map((e) => e.id), [], `seed ${seed}: ${world.kinds()}`);
+	else assert.deepEqual(Object.values(s.entries).filter((e) => e.state === "ready" && !unmet(e.needs, "", () => s, new Set()).some((n) => ["back", "gone"].includes(entryOf(n, () => s)!.e.state))).map((e) => e.id), [], `seed ${seed}: ${world.kinds()}`);
 });
 
 async function check(world: ShipWorld, tips: string[], where: string): Promise<void> {
@@ -99,7 +130,7 @@ async function check(world: ShipWorld, tips: string[], where: string): Promise<v
 	for (const e of events) {
 		if (e.ev === "join") { assert.equal(open, undefined, `1: two joins at once, ${where}`); assert.equal(new Set(e.entries).size, e.entries.length); open = e.join; }
 		if ((e.ev === "left" || e.ev === "merged") && e.join === open) open = undefined;
-		if (e.ev === "merged") { await read(world, e, events, where); assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
+		if (e.ev === "merged") { await read(world, e, events, where); await plain(world, e, events, where); order(e, events, where); assert.ok(!e.unchecked, `4: nobody merges by hand here, so ${e.version} is a tree sb moved the base to untested, ${where}`); passed(e, events, where); }
 	}
 	const s = world.state, ready = Object.values(s.entries).filter((e) => e.state === "ready" && !s.join?.entries.includes(e.id)).map((e) => e.branch);
 	assert.equal(new Set(ready).size, ready.length, `3: a branch waits once, ${where}`);
@@ -116,7 +147,7 @@ async function check(world: ShipWorld, tips: string[], where: string): Promise<v
 	assert.deepEqual(foldAll(events, kept), foldAll(events), `9: folded again from a cut, ${where}`);
 	assert.deepEqual(world.log.filter((l) => /ship-part-failed|ship-unread|ship-request-failed/.test(l) && !/killed|is leaving/.test(l)), [], where);
 }
-/** 4 and 6: every gate step ended well on the very head of the last round, by a process of sb's, and the entry has a good review of its own head. */
+/** 4 and 6: every gate step ended well on the very head of the last round, by a process of sb's, and no entry has a newest review that says no. */
 function passed(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[], where: string): void {
 	const before = events.filter((e) => e.n < m.n), join = before.findLast((e) => e.ev === "join" && e.join === m.join) as Extract<ShipEvent, { ev: "join" }>, round = before.findLast((e) => e.ev === "round" && e.join === m.join) as Extract<ShipEvent, { ev: "round" }>;
 	for (const step of join.settings.gate) {
@@ -126,19 +157,46 @@ function passed(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEv
 	for (const id of m.entries) {
 		const entry = before.find((e) => e.ev === "ready" && e.entry === id) as Extract<ShipEvent, { ev: "ready" }>;
 		const read = before.findLast((e) => e.ev === "verdict" && e.head === entry.head && e.n < round.n) as Extract<ShipEvent, { ev: "verdict" }> | undefined;
-		assert.ok(read?.ok && !read.findings.some((f) => f.level < "P2"), `4: ${id} was not reviewed, ${where}`);
+		assert.ok(!read || (read.ok && !read.findings.some((f) => f.level < "P2")), `4: the review of ${id} says no, ${where}`);
 	}
 }
 
-/** 4, its other half: what was joined was read as it stands on its base, so the head of a lone entry holds that base, release files aside. */
+type Round = Extract<ShipEvent, { ev: "round" }>;
+const roundOf = (m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[]) => events.findLast((e) => e.ev === "round" && e.join === m.join && e.n < m.n) as Round, readyOf = (id: string, events: readonly ShipEvent[]) => events.find((e) => e.ev === "ready" && e.entry === id) as Extract<ShipEvent, { ev: "ready" }>;
+/** 4, its other half: a reader of sb's passed that very head and nothing it found in this join is on board; or it is a lone entry, reviewed as it is, whose head holds the base, release files aside. */
 async function read(world: ShipWorld, m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[], where: string): Promise<void> {
-	const round = events.findLast((e) => e.ev === "round" && e.join === m.join) as Extract<ShipEvent, { ev: "round" }>, heads = m.entries.map((id) => (events.find((e) => e.ev === "ready" && e.entry === id) as Extract<ShipEvent, { ev: "ready" }>).head);
-	assert.equal(heads.length, 1, `one entry at a time, ${where}`);
-	const from = git(world.root, "merge-base", heads[0]!, round.base);
+	const before = events.filter((e) => e.n < m.n), round = roundOf(m, events), mine = new Set(before.flatMap((e) => (e.ev === "run" && e.kind === "read" && e.of === m.join ? [e.run] : []))), said = before.flatMap((e) => (e.ev === "verdict" && e.run && mine.has(e.run) ? [e] : []));
+	for (const f of said.flatMap((v) => v.findings)) assert.ok(f.level > "P1" || !m.entries.includes(f.entry!), `4: ${f.entry} was merged with a fault its reader found, ${where}`);
+	if (said.some((v) => v.ok && v.head === round.head)) return met("read by a reader");
+	assert.equal(m.entries.length, 1, `4: ${m.version} holds several and nobody read them together, ${where}`);
+	const { head } = readyOf(m.entries[0]!, events), from = git(world.root, "merge-base", head, round.base);
+	assert.ok(before.some((e) => e.ev === "verdict" && !e.run && e.head === head && e.ok), `4: nobody read ${m.version}, ${where}`);
 	assert.ok(from === round.base || await onlyRelease(world.root, from, round.base), `4: ${m.version} joined a head with a base nobody read it on, ${where}`);
+}
+/** The joined head is the plain merge of its entries, in their order, but for the files that conflicted: no joiner changed anything else. */
+async function plain(world: ShipWorld, m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[], where: string): Promise<void> {
+	const round = roundOf(m, events);
+	let at = round.head;
+	for (const id of round.entries.toReversed()) {
+		const [ours, theirs, more] = git(world.root, "log", "-1", "--format=%P", at).split(" ");
+		assert.deepEqual([theirs, more], [readyOf(id, events).head, undefined], `the head of ${id} was moved, ${where}`);
+		const both = await mergeTrees(world.root, ours!, theirs!);
+		assert.equal(both.conflicts !== undefined, round.resolved.includes(id));
+		assert.deepEqual((await changedFiles(world.root, both.tree, at)).filter((f) => !both.conflicts?.includes(f)), [], where);
+		at = ours!;
+	}
+	assert.equal(at, round.base, where);
+}
+/** Nobody is merged before what he needs, and what nothing undoes is merged by itself. */
+function order(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEvent[], where: string): void {
+	const join = events.find((e) => e.ev === "join" && e.join === m.join) as Extract<ShipEvent, { ev: "join" }>, s = foldAll(events.filter((e) => e.n < join.n));
+	for (const id of join.entries) {
+		assert.deepEqual(unmet(s.entries[id]!.needs, "", () => s, new Set()), [], `${id} got on before what it needs, ${where}`);
+		assert.ok(!s.entries[id]!.alone || join.entries.length === 1, `${id} goes by itself, ${where}`);
+	}
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:behind": 2, "back:read": 1, "a guard lost twice under a merge": 1 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });

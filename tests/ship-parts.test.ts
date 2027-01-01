@@ -151,7 +151,7 @@ test("a base that moved since sb read it refuses the push, with a remote and wit
 test("a conflict names its files, also those in other letters", async () => {
 	w = new ShipWorld({ files: { "文件.md": "one\n" } });
 	const a = w.branch("c/a", { "文件.md": "two\n", "b.txt": "two\n" }), b = w.branch("c/b", { "文件.md": "three\n" });
-	assert.deepEqual(await mergeTrees(w.root, a.head, b.head), { conflicts: ["文件.md"] });
+	assert.deepEqual((await mergeTrees(w.root, a.head, b.head)).conflicts, ["文件.md"]);
 });
 
 test("sb's worktree is as the commit has it, ignored files stay, and a lock a crash left goes", async () => {
