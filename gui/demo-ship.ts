@@ -4,10 +4,10 @@ import type { Rest } from "../src/rest.ts";
 import { getLocale } from "./paraglide/runtime.js";
 
 // 上線清單 in the demo (`?ade&ship=<state>`, or without `ade` for the Dashboard's chips): an invented web shop, its api and its warehouse, and a server's answers to his presses and his look at a log (src/contracts/ship.ts), which tests/gui-ship.test.ts plays too. `&piece=<key>` opens a piece of the page, as `plan`, `lane`, `entry:e9`, `version:v41`, `target:test`.
-// `page` (also with no state): a usual day. The plan: `plan`, `plan-changed` (another takes its place, 4 s after the start), `plan-running`, `plan-waiting`, `plan-half`, `plan-command`. What stopped: `stopped`, `held`, `nobody`, `mine`. His yes: `allow`, `allow-free`. Then `shipping`, `back`, `raw`, `failed`, `places-wait`, `first`, `asked`, `none`, `offline`, `no-target`, `unread`, `long`, `customers`, `closed`, `retest`, `later`.
+// `page` (also with no state): a usual day. The plan: `plan`, `plan-changed` (another takes its place, 4 s after the start), `plan-running`, `plan-waiting`, `plan-half`, `plan-command`. What stopped: `stopped`, `held`, `nobody`, `mine`. His yes: `allow`, `allow-free`. Then `shipping`, `back`, `raw`, `failed`, `places-wait`, `first`, `asked`, `none`, `offline`, `no-target`, `unread`, `long`, `customers`, `closed`, `retest`, `later`, `tags` (versions named by their tags, and entries over #1000).
 // Presses: `lost` (the first is done and its answer never comes), `changed` (the plan is another by then), `refused`. `trains`: this project is off and on trains.
 
-export const SHIP_STATES = ["page", "plan", "plan-changed", "plan-running", "plan-waiting", "plan-half", "plan-command", "stopped", "held", "nobody", "mine", "allow", "allow-free", "shipping", "back", "raw", "failed", "places-wait", "first", "asked", "none", "offline", "no-target", "unread", "long", "customers", "closed", "retest", "later", "lost", "changed", "refused", "trains"] as const;
+export const SHIP_STATES = ["page", "plan", "plan-changed", "plan-running", "plan-waiting", "plan-half", "plan-command", "stopped", "held", "nobody", "mine", "allow", "allow-free", "shipping", "back", "raw", "failed", "places-wait", "first", "asked", "none", "offline", "no-target", "unread", "long", "customers", "closed", "retest", "later", "tags", "lost", "changed", "refused", "trains"] as const;
 export type ShipState = (typeof SHIP_STATES)[number];
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const said = (zh: string, en: string) => (getLocale() === "zh-TW" ? zh : en);
@@ -146,6 +146,15 @@ export function demoShip(state: ShipState, now: number): ShipNet {
 			web.entries = [...joining.map((e) => ({ ...e, state: "merged" as const, version: "v42" })), ...ready, back];
 			Object.assign(web, { targetsLater: true, lane: { state: "idle" }, versions: [version(42, 3, [[11, T.round], [10, T.login]], { live: [] })], older: 0 });
 			break;
+		case "tags": {
+			const named = (v: ShipVersionView, name: string): ShipVersionView => ({ ...v, id: name, name, entries: v.entries.map((e) => ({ ...e, place: e.place + 990 })), ...(v.inside ? { inside: "v1.24.0" } : {}) });
+			for (const e of web.entries) e.place += 990;
+			web.versions = [named(v41, "v1.24.0"), named(v40, "web@1.4.0"), named(v39, "v1.23.9"), named(v38, "v1.23.8")];
+			for (const t of web.targets) t.now!.version = t.kind === "ask" ? "v1.23.8" : "v1.24.0";
+			live.version = back.left!.version = "v1.24.0";
+			web.lane.join!.version = "v1.25.0";
+			break;
+		}
 		case "trains": Object.assign(web, { on: "off", entries: [], versions: [], targets: [] }); break;
 	}
 	return structuredClone(ship);
@@ -207,7 +216,8 @@ export function shipServer(state: ShipState, now: () => number, changed: (ship: 
 		if (same) return same;
 		if (state === "refused") return { status: 422, body: { error: "refused", reason: said("這版 sb 還不會部署到這些地方。", "This sb does not deploy to these places yet.") } };
 		if (trick && state === "changed" && ship.plan) (trick = false), (ship.plan = newerPlan(ship.plan, now()));
-		const reply = act(path, body);
+		const reply = act(path, body), home = ship.repos.find((r) => r.id === path.split("/")[1]);
+		if (reply.status === 200 && home) home.readAt = now();
 		kept.set(press, structuredClone(reply));
 		changed(ship);
 		if (trick && state === "lost") return void (trick = false);

@@ -259,6 +259,10 @@ export class El {
 	find(match: (el: El) => boolean): El[] {
 		return [...(match(this) ? [this] : []), ...this.all(match)];
 	}
+	/** The markup of what is inside, close enough to compare two of them. */
+	get innerHTML(): string {
+		return this.kids.map((kid) => (typeof kid === "string" ? kid : `<${kid.tagName}${[...kid.attrs].map(([name, value]) => ` ${name}="${value}"`).join("")}>${kid.innerHTML}</${kid.tagName}>`)).join("");
+	}
 	/** The element's text, attributes, and data, as one string: what a reader (or a screen reader) could find in it. */
 	dump(): string {
 		return [...this.attrs.values(), ...this.kids.map((kid) => (typeof kid === "string" ? kid : kid.dump()))].join(" ");

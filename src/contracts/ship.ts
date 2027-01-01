@@ -88,7 +88,7 @@ export interface ShipAgent { session: string; name: string; is?: "owner" | "read
 /** Why, since when, who was told (missing: nobody could be), and what comes next: `until` a time, `repair` an urgent entry or a repair may still try, `press` somebody has to let it go on. */
 export interface ShipStop { why: Why; since: number; told?: ShipAgent; next: { is: "until"; at: number } | { is: "repair" } | { is: "press" }; /** The boss paused it himself. */ his?: true; run?: string }
 export interface ShipStepView { is: LaneStep | "deploy"; state: "todo" | "doing" | "done" | "failed" | "skipped"; at?: number; end?: number; target?: string }
-/** The end of a command's log, asked for by `run`: `GET api/ship/<repo>/run/<run>`. Kept 14 days; `gone` afterwards. */
+/** The end of a command's log, asked for by `run`: `GET api/ship/<repo>/run/<run>`. At most 200 lines and 64 KB, as plain text. Kept 14 days; `gone` afterwards. */
 export interface ShipLog { run: string; command?: string; lines: string[]; gone?: true }
 
 export interface ShipEntryView {
@@ -184,7 +184,7 @@ export interface ShipPlanBrings { id: string; repo: string; from?: string; to: s
 /** The customer plan of this home; a newer version writes a new plan, so a press is always to the one he saw. `instead`: the plan it took the place of. */
 export interface ShipPlanView { id: string; at: number; state: PlanState; steps: ShipPlanStep[]; brings: ShipPlanBrings[]; instead?: string; /** The next day it asks. */ next?: number; /** The card, where a tower holds one. */ card?: string }
 
-/** `Net.ship`: the repositories, and beside them the one plan of the home. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
+/** `Net.ship`: the repositories, and beside them the one plan of the home. Missing where no repository ever used ship. One that is off and whose project is on trains is among the yards alone, one that is on is here alone. The boss's own page and his paired devices get all of it; an operate session, a teammate, the link and a remote turn never do. */
 export interface ShipNet { repos: ShipView[]; plan?: ShipPlanView }
 
 /**
@@ -204,6 +204,13 @@ export interface ShipPresses {
 	/** `id`: `ShipPlanView.id`. */
 	answer: { press: string; id: string; yes: boolean };
 }
+/** A press that counts: 200, with what was done in one sentence. The `text` and `reason` of a press are in sb's language. */
+export interface ShipPressed { text: string }
+/**
+ * Every other answer: nothing was done. `changed` (409): what he named is no longer so, and `ship` is the present net. `refused` (422): it cannot be done, `reason` says why in one sentence. `unavailable` (503): it did not work just now,
+ * and the same `press` may try again. `unattended` (409): nobody is at this computer. `not_found` (404): no such repository. `bad_request` (400): the press itself does not read.
+ */
+export interface ShipRefused { error: "changed" | "refused" | "unavailable" | "unattended" | "not_found" | "bad_request"; reason: string; ship?: ShipNet }
 
 /** One repository. */
 export interface ShipView {
@@ -223,7 +230,7 @@ export interface ShipView {
 	targetsLater?: true;
 	/** The last ten, the newest first; `older` counts the others. */
 	versions: ShipVersionView[]; older: number;
-	/** When the server read this. */
+	/** When the server first read it as it is here, by its own clock. A view that says the same keeps it, so time alone makes no new snapshot: how long ago something was is by the clock of who shows it. */
 	readAt: number;
 }
 

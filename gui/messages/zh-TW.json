@@ -2655,5 +2655,13 @@
 	"sh_taken": "收到了。",
 	"sh_unsure": "沒有收到 sb 的回覆，不確定有沒有送到。可以再按一次，不會重複做。",
 	"sh_moved": "剛剛有了變化，所以這次沒有做。下面是最新的內容，看過再按。",
-	"sh_refused": "這次沒有做。"
+	"sh_refused": "這次沒有做。",
+	"sh_wait_net": "sb 收到了，清單更新後會顯示在這裡。",
+	"sh_not_seen": "sb 收到了，但清單上沒有看到變化。先看現在的狀態，需要的話再按一次。",
+	"sh_stop_any": "先不合併，排隊的先等著。",
+	"sh_plan_new_check": "請看過再按。",
+	"sh_plan_unsaid": "沒有寫這裡會更新什麼。先問 agent 再決定。",
+	"sh_places_1": "1 個地方",
+	"sh_is_done": "做好了",
+	"sh_is_doing": "正在做"
 }

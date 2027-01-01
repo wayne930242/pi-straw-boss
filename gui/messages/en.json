@@ -2900,5 +2900,13 @@
 	"sh_taken": "Taken.",
 	"sh_unsure": "No reply from sb, so it is not known whether it arrived. Press again; it is not done twice.",
 	"sh_moved": "It has just changed, so nothing was done. This is how it is now; read it before you press.",
-	"sh_refused": "Nothing was done."
+	"sh_refused": "Nothing was done.",
+	"sh_wait_net": "sb has it. The list shows it here once it is up to date.",
+	"sh_not_seen": "sb took it, but the list does not show it. Look at how it stands now, and press again if it is needed.",
+	"sh_stop_any": "Nothing is merged for now; what waits in line stays there.",
+	"sh_plan_new_check": "Read it before you press.",
+	"sh_plan_unsaid": "What this brings is not listed. Ask an agent before you decide.",
+	"sh_places_1": "1 place",
+	"sh_is_done": "Done",
+	"sh_is_doing": "Under way"
 }
