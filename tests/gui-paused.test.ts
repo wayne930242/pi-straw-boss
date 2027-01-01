@@ -29,8 +29,8 @@ Object.assign(page, { documentElement: root, createComment: () => new El("#comme
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r)); };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-type Width = "full" | "wide" | "middle" | "phone";
-const WIDE = { full: 1600, wide: 1440, middle: 900, phone: 390 };
+type Width = "full" | "near" | "wide" | "middle" | "phone";
+const WIDE = { full: 1500, near: 1499, wide: 1440, middle: 900, phone: 390 };
 type Call = { path: string; body?: Record<string, unknown> };
 type Reply = { status: number; body: Record<string, unknown> };
 
@@ -42,6 +42,13 @@ const lookOf = (away: Away, session: string): AwayLook => {
 	return { ...row, file: "/home/acme/sessions/sample.jsonl", folder: "/home/acme/web", waits: [], todos: [] };
 };
 const hiddenIn = (el: El) => { for (let x: El | undefined = el; x; x = x.parent) if (x.hidden || x.hasAttribute("hidden")) return true; return false; };
+
+/** A page of the list's with nothing in it. */
+const standIn = (cls: string) => ({ stand, gone }: { stand(page: HTMLElement): void; gone(): void }) => {
+	const el = Object.assign(new El("section"), { className: `${cls} ade-sheet` }), leave = (): undefined => { el.remove(); gone(); };
+	stand(el as never);
+	return { el: el as never, leave, away: leave, unfold: () => undefined, changed: () => undefined, escape: () => (leave(), true) };
+};
 
 interface Setup { away?: Away | null; width?: Width; stored?: Record<string, string> }
 /** ADE as main.ts drives it, with the pane's own loader and a server of the test's: `reply` stands before it, and `null` never comes. */
@@ -75,11 +82,7 @@ async function world(t: TestContext, { away = pauseAway(at.now), width = "wide",
 	const ade = mountAde({
 		...NO_PAGES, shell: shell as never, store: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) }, go: (r) => ((it.route = r), draw()),
 		embed: async () => () => {}, info: { open: () => false, close() {} }, now: () => at.now,
-		loadRules: async () => ({ stand, gone }) => {
-			const el = Object.assign(new El("section"), { className: "ru-page ade-sheet" }), leave = (): undefined => { el.remove(); gone(); };
-			stand(el as never);
-			return { el: el as never, leave, away: leave, unfold: () => undefined, escape: () => false };
-		},
+		loadRules: async () => standIn("ru-page"), loadMachines: async () => standIn("mx-page"), loadTools: async () => () => ({ close() {}, back: () => false }) as never,
 		loadPaused: async () => { loads++; const { mountPaused } = await import("../gui/paused.ts"); return (deps) => mountPaused({ ...deps, post: ask, now: () => at.now }); },
 	});
 	const draw = (on = true) => ade.draw(on, net, it.route, it.route.view === "session" ? it.route : { view: "session", ws: "wA", key: "home" });
@@ -677,22 +680,50 @@ test("where the pane covers the conversation, 看對話 and a press in the list 
 	assert.equal(wide.shown(), true);
 });
 
-test("a page of two columns has no room beside the pane under 1500 px: the one he opens last is on top, and the page comes back with the pane shut", async (t) => {
-	for (const width of ["wide", "full"] as const) {
-		const w = await world(t, { width }), beside = width === "full", rules = async () => { w.part(".ade-rule").click(); await tick(); };
-		Object.assign(w.net, { rules: { rev: 1, inForce: 1, unseen: 0 } });
-		await w.snap();
+/** What stands in the middle and needs 1500 px beside the pane, each with the way in. */
+const TWO_COLUMNS = { ".ru-page": ".ade-rule", ".mx-page": ".ade-machines", ".toolbox": undefined };
+async function withPage(t: TestContext, width: Width, name: keyof typeof TWO_COLUMNS) {
+	const w = await world(t, { width }), door = TWO_COLUMNS[name];
+	Object.assign(w.net, { rules: { rev: 1, inForce: 1, unseen: 0 }, machines: { rev: 1, running: 1, stuck: 0 } });
+	await w.snap();
+	return { ...w, enter: async () => { door ? w.part(door).click() : await w.ade.openTools(); await tick(); assert.equal(w.all(name).length, 1, name); }, there: () => w.all(name).length === 1 };
+}
+
+test("a page of two columns, and the toolbox, have no room beside the pane under 1500 px: the one he opens last is on top, and a press on what is under it brings that back", async (t) => {
+	for (const width of ["near", "full"] as const) for (const name of Object.keys(TWO_COLUMNS) as (keyof typeof TWO_COLUMNS)[]) {
+		const w = await withPage(t, width, name), beside = width === "full";
 		await w.open();
-		await rules();
-		assert.equal(w.all(".ru-page").length, 1);
-		assert.equal(w.shown(), beside, `${width}: the page over the pane`);
+		await w.enter();
+		assert.equal(w.shown(), beside, `${width} ${name}: over the pane`);
 		if (!w.shown()) await w.open();
 		assert.equal(w.shown(), true, "the door opens it over the page");
-		w.part(".ru-page").bubble("click");
-		assert.equal(w.shown(), beside, `${width}: a press on what is seen of the page`);
-		if (!w.shown()) await w.open();
-		await w.ade.openTools();
-		assert.equal(w.shown(), beside, `${width}: the toolbox`);
+		w.part(name).bubble("click");
+		assert.equal(w.shown(), beside, `${width} ${name}: a press on what is seen of it`);
+		assert.equal(w.there(), true);
+	}
+});
+
+test("Escape shuts the pane that stands over a page or the toolbox first, wherever the focus is; beside it, the page", async (t) => {
+	for (const width of ["near", "full"] as const) for (const name of Object.keys(TWO_COLUMNS) as (keyof typeof TWO_COLUMNS)[]) {
+		const w = await withPage(t, width, name), over = width === "near";
+		await w.enter();
+		await w.open();
+		page.focused = undefined;
+		assert.equal(w.ade.escape(), true);
+		assert.deepEqual([w.shown(), w.there()], [!over, over], `${width} ${name}`);
+	}
+});
+
+test("看對話 shows the conversation though its address is there already and a page or the toolbox is over it", async (t) => {
+	for (const width of ["middle", "near", "full"] as const) for (const name of Object.keys(TWO_COLUMNS) as (keyof typeof TWO_COLUMNS)[]) {
+		const w = await withPage(t, width, name), row = w.rowOf("sample-his");
+		w.it.route = { view: "session", ws: row.workspace, key: row.session };
+		await w.snap();
+		await w.enter();
+		await w.opened("sample-his");
+		w.part(".pz-talk").click();
+		await w.snap();
+		assert.deepEqual([w.shown(), w.there()], [width === "full", false], `${width} ${name}`);
 	}
 });
 
@@ -797,7 +828,7 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	of("ade.css")(/\.ade-wake:has\(> \.ade-act:not\(\[hidden\]\)\) > textarea/, /flex-basis: 100% !important/, /max-width/); // with two buttons a phone's box has its own line
 	of("paused.css")(/\.pz-talk ~ h4/, /margin-top: 18px/);
 	of("paused.css")(/data-pane.*\.comms-in/, /padding-right: 400px/, /min-width: 1180px/);
-	of("paused.css")(/data-pane.*\.ru-page/, /padding-right: 400px/, /min-width: 1500px/); // two columns beside it
-	of("paused.css")(/\.ru-page.* > \.pz/, /left: var\(--ade-w\)/, /max-width: 1499px/);
+	for (const page of [/data-pane.*\.ru-page/, /data-pane.*\.mx-page/, /data-pane.*\.toolbox/]) of("paused.css")(page, /padding-right: 400px/, /min-width: 1500px/); // two columns beside it
+	for (const page of [/\.ru-page.* > \.pz/, /\.mx-page.* > \.pz/]) of("paused.css")(page, /left: var\(--ade-w\)/, /max-width: 1499px/);
 	of("paused.css")(/data-tools\] > \.pz/, /top: 84px; left: 240px/, /max-width: 1499px/); // under the toolbox's head, beside its list of groups
 });
