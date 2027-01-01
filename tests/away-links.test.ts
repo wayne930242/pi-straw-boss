@@ -177,7 +177,7 @@ test('a wake that never opened the tab does not count as told: opened by hand, t
 		const r = rig(), link = how === 'landed' ? `todo:${U}` : 'todo:t_mmmmmmmmmm'; r.data.red = true;
 		r.main(owner, [work()]); r.main(waiter, [waits(link)]); await r.minute(); r.park(waiter); if (how === 'landed') r.main(owner, [work('completed')]);
 		await r.minute(HOUR + MIN); await r.minute(); assert.ok(r.record()?.ends?.length, how); r.change((p) => ({ ...p, failed: 'launcher down', told: true }));
-		assert.match(wakeAway(r.dir, waiter, { by: BOSS }, r.clock.now)!.text, /Wake requested/); r.data.red = false; await r.minutes(4);
+		assert.match(wakeAway(r.dir, waiter, { by: BOSS }, r.clock.now)!.text, /^Continuing /); r.data.red = false; await r.minutes(4);
 		assert.deepEqual([r.opened, r.said().length], [[waiter], 2], how); assert.match(r.said()[0]!, /opened it by hand\./); assert.match(r.said()[1]!, new RegExp(`#698 waits on ${link}`));
 	}
 });

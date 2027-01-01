@@ -159,9 +159,9 @@ test('a parked row uses the page language and local time for the wait, recovery 
 	};
 	assert.match(render('en', { ...parked, status: 'waiting', need: 'File path' }), /waits for you.*File path/i);
 	assert.match(render('zh-TW', { ...parked, status: 'waiting', need: '檔案路徑' }), /等你.*檔案路徑/);
-	assert.match(render('en', parked), /Wake requested.*24/i);
+	assert.match(render('en', parked), /Continuing.*24/i);
 	assert.match(render('en', { ...parked, status: 'failed', unserved: true, command: 'pi --session demo' }), /workspace\. Check/);
-	assert.match(render('zh-TW', parked), /已要求喚醒.*24 小時.*重啟/);
+	assert.match(render('zh-TW', parked), /正在繼續.*24 小時.*重啟/);
 	assert.match(render('zh-TW', { ...parked, status: 'red' }), /紅燈/);
 	assert.match(render('en', { ...parked, status: 'waiting', overdue: NOW }), /CI Overdue: it should have reopened at/); assert.doesNotMatch(render('en', { ...parked, status: 'waiting', overdue: NOW }), /until/);
 	assert.match(render('zh-TW', { ...parked, status: 'red', overdue: NOW, critical: true }), /已逾時.*記憶體嚴重不足/);
@@ -176,7 +176,7 @@ test('a parked row wakes its own session, never sending a progress question', as
 	const b = box();
 	fillBoard(b as never, { bases: [], board: [row({ session: 'sleeping', state: 'parked', now: 'Build' })] } as never);
 	const btn = rowEl(b, 'sleeping').querySelector('.board-wake') as El;
-	assert.equal(btn.textContent, 'Wake now');
+	assert.equal(btn.textContent, 'Continue');
 	btn.click(); await until(() => posts.length, 'wake requested');
 	assert.deepEqual(posts, [['board/wake', { session: 'sleeping' }]]);
 });
@@ -190,7 +190,7 @@ test('put-away mains are one folded line at the end of the board; opened by proj
 	const plain = box(), b = box(), kids = (x: El) => x.querySelector('.board-rows')!.querySelectorAll('.board-items').length;
 	fillBoard(plain as never, net()); fillBoard(b as never, { ...net(), away } as never);
 	assert.equal(kids(b), kids(plain) + 1); const fold = () => b.querySelector('[data-away="away"]') as El;
-	assert.match(fold().textContent, /^Put away: 30 · next .* · 2 waiting for room \(device red\)$/);
+	assert.match(fold().textContent, /^Paused: 30 · next .* · 2 waiting for room \(device red\)$/);
 	const open = (el: El) => { el.setAttribute('open', ''); el.dispatchEvent({ type: 'toggle' }); };
 	open(fold()); assert.deepEqual(fold().querySelectorAll('h4').map(x => x.textContent), ['api (29)', 'web (1)']); assert.match(fold().textContent, /Closed by themselves: 1$/); assert.doesNotMatch(fold().textContent, /done one/);
 	assert.deepEqual(posts, []); open(b.querySelector('[data-away="p1"]') as El);

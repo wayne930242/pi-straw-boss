@@ -35,7 +35,7 @@ export interface AdeDeps {
 	embed(key: string, name: string, host: HTMLElement, end: () => void): Promise<() => void>;
 	/** The sheet with an agent's facts (the dossier). */
 	info: { open(): boolean; show?(): void; close(): void; /** One step out of a document it shows; false when it shows none. */ back?(): boolean };
-	/** 立即喚醒 of one put away, as its foot has it. */
+	/** 繼續 of one put away, as its foot has it. */
 	away?: Wake;
 	/** Shows the terminal of the session the page is on, or is going to. */
 	terminal?(key: string): void;

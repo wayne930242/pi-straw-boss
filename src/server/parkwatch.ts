@@ -8,8 +8,8 @@ import { missingPlace, type PlaceSnapshot } from '../queued.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
-import { BY_HAND, DAY, type Check, type Parked, putAway, ROOM_MS } from '../waitparking.ts';
-import { endText, type Fact, type TodoFate, parkResolver } from './waitresolve.ts';
+import { ADVICE, BOSS, BY_HAND, DAY, type Check, mayWake, meet, type Parked, putAway, ROOM_MS, standing, wakeWords } from '../waitparking.ts';
+import { endText, type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
 export async function sendWake(client: IntercomLike, to: string, text: string, messageId: string) {
@@ -64,15 +64,6 @@ async function run(check: Check) {
 }
 const failureLine = (p: Parked, file: string) => `Parked main ${p.name} (${p.session}): ${recovery(p.failed!, openCommand(file))}`;
 
-/** What to do about an end, once for each kind: the look at waits says no more of it. */
-const ADVICE: Record<Exclude<Fact['state'], 'open'> | 'time', string> = {
-	landed: 'Clear that link from the todos that wait on it, and take those that then wait for nothing.',
-	dropped: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
-	returned: 'The todos that wait on it stay blocked: wait on what replaces it or, if nobody does that work, take it and clear waitsOn.',
-	ambiguous: 'The todos that wait on it stay blocked until their link names one thing.',
-	time: 'A date is no answer: if a todo waits for anything besides it, look where that stands first; then go on or set a new wait.',
-};
-
 /** Two slots for the whole server. No backlog: choose the oldest due checks on each fresh look. */
 export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (cause: Error) => void) {
 	const running = new Map<string, Promise<void>>();
@@ -106,10 +97,10 @@ export function parkChecks(d: Dependencies, wake: () => Promise<void>, error: (c
 	};
 }
 
-/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. What the boss pressed open himself waits for no turn and takes none (`Parked.pressed`). `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
+/** Who may open on a red device in one sweep: a wake that has waited ten minutes, since its time can be a customer's update window. One tab a sweep, the longest due first, whatever its workspace. What the boss pressed open himself waits for no turn and takes none (`Parked.pressed`), and nothing under his pause does: it opens by his press or his time, which counts as one. `live`: open now, so there is nothing to open; one that joined and closed again has its turn like any other. */
 export function redRoom(d: Pick<Dependencies, 'stateDir' | 'now' | 'parking'>, live: ReadonlySet<string> = new Set()) {
 	const now = d.now(), dueAt = (p: Parked) => p.wakeAt ?? p.until;
-	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.pressed && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
+	const next = parkedRoles(d.stateDir).map(r => r.park).filter(p => !p.failed && !p.pressed && !p.byBoss && !live.has(p.session) && now - dueAt(p) >= ROOM_MS).sort((a, b) => dueAt(a) - dueAt(b))[0]?.session;
 	let critical: Promise<boolean> | undefined;
 	return { next, critical: () => critical ??= d.parking?.critical?.() ?? Promise.resolve(false) };
 }
@@ -142,6 +133,12 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 		if (r.verdict.state === 'live') {
 			// A hand start may not be main. Only the original pane can still be draining its quit.
 			if (r.originalPane && !p.joined && r.record.at <= since) continue;
+			// Somebody opened what he has paused: that is his 繼續. `away` comes with it, or the welcome would wait for ever.
+			if (mayWake(p, d.now()) === 'held') {
+				const back = edit(x => ({ ...x, pressed: true, hand: true, away: x.away ?? d.now(), wake: x.pressed ? x.wake : undefined, ends: undefined }));
+				if (!back) continue;
+				p = back;
+			}
 			let release: () => void;
 			try { release = takeLock(dir, file, d.now()); } catch { continue; }
 			try {
@@ -152,6 +149,20 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				if (changed) announce(changed);
 			} finally { release(); }
 			continue;
+		}
+		if (p.byBoss && (standing(p) || !p.pressed)) {
+			if (r.verdict.state === 'restoring') continue;
+			try {
+				const current = await underHis(r, p, since);
+				if (!current) continue;
+				p = current;
+			} catch { continue; } // a file or a lock that could not be read: the next look asks again
+			if (p.failed || mayWake(p, d.now()) === 'held') { announce(p); continue; }
+			if (!p.pressed) { // his time
+				const now = d.now(), due = edit(x => ({ ...x, pressed: true, hand: true, wake: 'The time the boss had set for it has come.', wakeAt: now }));
+				if (!due) continue;
+				p = due;
+			}
 		}
 		if (!p.failed) {
 			try {
@@ -201,5 +212,23 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 			}
 		}
 		announce(p);
+	}
+	/** His pause stands, or has just ended: what would have opened it is noted and opens nothing, no check runs, and the first look that finds no pi says so. */
+	async function underHis({ file, session, record }: DeadRow, p: Parked, since: number) {
+		const now = d.now(), { since: from = since, due } = p.byBoss!, met = p.pressed ? [] : [...wakeWords(p)]; // a wake that an older sb wrote
+		const lost = p.places && missingPlace(dir, session, p.places, now, shot);
+		if (lost) met.push(lost);
+		if (due !== undefined && now >= due) met.push('time');
+		if (readLedger(dir, file, session).missed.some(m => m.at >= from && m.from !== BOSS)) met.push('message');
+		if (host!.answered(record.workspace, session, from, p.boss?.card)) met.push('answer');
+		for (const link of p.links) {
+			resolve ??= parkResolver(dir, now, host!.cars?.() ?? [], host!.todoFate);
+			const { state } = await resolve(link);
+			if (state !== 'open') met.push(`${link} ${state}`);
+		}
+		return changePark(dir, file, since, x => {
+			const noted = meet(x, met, now);
+			return noted === x && x.away && (x.pressed || !x.wake) ? x : { ...noted, away: x.away ?? now, ...(!x.pressed && { wake: undefined, wakeAt: undefined, ends: undefined, advice: undefined, unmet: undefined }) };
+		});
 	}
 }

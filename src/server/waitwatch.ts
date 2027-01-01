@@ -135,8 +135,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		const owner = blockerOwners(d.stateDir, snapshot, pool, now, lineage);
 		/** Who has the work though its own date is still ahead: nobody is reminded of it then, but somebody has it. */
 		const holder = blockerOwners(d.stateDir, snapshot, pool, NO_RETURN, lineage);
-		/** A parked owner is not reminded, and its waiter not told that nobody answers: its todos all wait, so it could do nothing for being woken, and the end of its own wait or its date opens it. One that could not be reopened will not come by itself. */
-		const resting = (session: string) => { const r = away.get(headOf(session)); return !!r && !r.park.failed; };
+		/** A parked owner is not reminded, and its waiter not told that nobody answers: its todos all wait, so it could do nothing for being woken, and the end of its own wait or its date opens it. One that could not be reopened will not come by itself, and one the boss paused comes when he continues it. */
+		const resting = (session: string) => { const r = away.get(headOf(session)); return !!r && (!r.park.failed || !!r.park.byBoss); };
 		/** A ticket on the list of a parked main: its capacity file, which would say so, went with the tab. */
 		const carried = (l: string) => l.startsWith('ticket:') && [...away.values()].some(r => r.park.tickets.some(t => sameTicket(t, l.slice(7))));
 		let delivery: WaitDelivery | undefined, dirty = false;

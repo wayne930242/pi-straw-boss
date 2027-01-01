@@ -20,7 +20,7 @@ import { addRoute, answeredAsks, dropAsk, type Peer, openedFor, routedAsk } from
 import { gatherDead, idOfName, noteMissed, sessionsDir } from "../revive.ts";
 import { movingNow } from "../dead.ts";
 import { readRecords, wakeParked } from '../roles.ts';
-import { putAway } from '../waitparking.ts';
+import { KEPT_FOR_HIM, putAway, standing } from '../waitparking.ts';
 import type { LinkWaits } from "./linkwaits.ts";
 import { kindOfPane } from "./unitstop.ts";
 import { addExpect } from "./towerrunstore.ts";
@@ -135,7 +135,8 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					if (movingNow(row.record, now())) return retryMove;
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
 					if (putAway(row.record)) {
-						wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
+						const asked = wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
+						if (asked && standing(asked)) return `Message kept for ${row.session}. ${KEPT_FOR_HIM}`;
 						return `Message kept for ${row.session}; the server will wake this parked main.`;
 					}
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;

@@ -259,7 +259,7 @@ test('a main whose todos all wait parks after ten idle minutes: no turn, no comp
 	assert.equal(park?.until, w.now + 4 * hour); assert.equal(park?.why, 'Build window'); assert.equal(park?.auto, true);
 	assert.deepEqual(w.a.sent.filter(m => m.customType === WRAP_MESSAGE), []); assert.equal(compacted, 0);
 	assert.equal(readItems(w.dir, poolKey(w.cwd).key).length, 0);
-	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing put away/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Wake requested/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
+	assert.match(awayCommand(w.dir, 'wake', 'nobody', w.now), /Nothing paused/); assert.match(awayCommand(w.dir, 'wake', 'Release watch', w.now), /Continuing Release watch/); assert.match(loadRecord(w.role)?.park?.wake ?? '', /boss/);
 });
 test('thirty minutes since the boss wrote, a question to him, his draft, a queued message and an open card each keep the idle tab', async () => {
 	const say = (message: object) => ({ type: 'message', message });
