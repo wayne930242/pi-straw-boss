@@ -90,7 +90,7 @@ A **first target** below is one with neither `after` nor `ask`. A key with sever
 - **Where it is read:** at the tip of the base, never the entry's own copy, so an entry cannot change the gate it is judged by. Where the base has no such file, the untracked one in the repository's main checkout counts; for a submodule that is its folder in the umbrella.
 - **`base` is fixed** when the repository is switched on. Changing it takes `/boss ship on` again.
 - **A wrong file:** each joined head's `ship.json` is checked before the gate, and the entry that broke it comes back. If the base has a wrong one all the same, the last valid settings stay in force and the lead is told, so its repair can ship.
-- **His yes to a target.** A target without `ask` is held until the boss presses yes once, on a card with its name and its command, when: sb has never deployed there, its `deploy` changed, or it had `ask` before. One card holds the new and the changed targets of a repository. A target that had `ask` gets a card of its own, since that yes lets versions reach a customer without him from then on. `/boss ship on`, typed by him, shows them all and counts as that yes, but for a target that had `ask`.
+- **His yes to a target.** A target without `ask` is held until the boss presses yes once, on a card with its name and its command, when: sb has never deployed there, its `deploy` changed, or it had `ask` before. One card holds the new and the changed targets of a repository. A target that had `ask` gets a card of its own, since that yes lets versions reach a customer without him from then on. `/boss ship on`, typed by him, shows them all and counts as that yes, but for a target that had `ask` and was not set to ship by itself in the draft.
 - **How commands run:** `sh -c`, in a clean worktree of the version, with `SHIP_REPO`, `SHIP_TARGET`, `SHIP_VERSION`, `SHIP_COMMIT`, `SHIP_PREVIOUS` (what ran before), `SHIP_CLI` (sb's own `cli.mjs`) and `SHIP_ROOT`. A gate and `merge` also get `SHIP_BRANCH` (`ship/<version>`), which goes when the join ends. `SHIP_VERSION` is empty when an undo asks for a commit that stands for no version. `SHIP_ROOT` is a clean worktree of the umbrella at the tip of its default branch, one per command's worktree, which sb fetches and refreshes before each run; a shared main checkout can be far behind. Without an umbrella it is the command's own worktree.
 - **Exit 75** is "not now": closed hours, a lock held elsewhere. sb asks again every 15 minutes, calls it no failure, and tells the lead after 2 hours for a gate or `merge` and 24 for a target. The list and the plan show the command's last line, so that is also how a target says that another app has to be newer there first, or that a version is barred at one customer. Any other status but 0 failed.
 - **A gate on a shared machine** takes its turn inside the command: `node "$SHIP_CLI" turn run --line box --what gate --est 20-40m -- scripts/gate`.
@@ -389,7 +389,9 @@ A held target goes on with `go`, or by itself at the time given with the hold. `
 
 ## Customers
 
-A target with `ask` gets nothing without his yes.
+A target with `ask` gets nothing without his yes. `ask` is his wish and never sb's: one yes to a target is enough for every later version (the boss, 2027-01-01: 「上線沒有一定要問，只要有授權過就可以部署」), and only a target he wants to be asked about has it.
+
+"Customers" is this document's word for these targets. A card, a page and a terminal line name them by their `name`, else their key, or count them (「5 個地方」, "5 places"), so the sentence fits a project without customers.
 
 - **Checked,** for each target, is the newest version live on its `after`; without `after`, the newest live on every first target, else the newest merged. So one closed staging holds up its own customer only.
 - On the days and at the time of `ask`, sb writes one plan for all repositories where a checked version is newer than what customers run. A day with nothing new brings no card. `/boss ship plan` brings it now.
@@ -398,6 +400,7 @@ A target with `ask` gets nothing without his yes.
 - When a newer version is checked, sb closes the card and writes a new one, so his press is always to what he saw. A card lapses after 24 hours; sb renews it until the next plan day.
 - Without a tower to hold the card, the list says 等你 with the same two buttons, and `/boss ship plan` asks in the terminal.
 - After his yes the plan is fixed. The steps run one after another, with the read-back and the way back as above. A step that answers 75 shows its line, holds up only the steps that need it, and moves to the next plan after 24 hours. A step that fails ends the plan; he is told what is live and what is not, and the customers not reached are in the plan of the next day.
+- **His plain words count as the press.** When he tells an agent 「全部上線」 or names targets, its main passes them on with `ship` and the quote; sb checks the quote against what he typed, as `boss_wait_ask` does, and takes it as his yes to the plan that is open then, or to those steps of it. With no plan open it writes one of what is checked at that moment and takes the words for it. The list shows the quote beside the plan.
 - In auto mode the card is parked like others.
 
 A longer stop is `/boss ship hold <target> until <time>`.
@@ -513,15 +516,15 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 
 | Place | What |
 |---|---|
-| ADE list | one row under the project's mains, 上線清單 with what counts (合併中 2 · 等合併 2), in the place of the integrator, the trains and the releaser. No row for a repository without entries or versions in the last 7 days, except on the first day after it was switched on or asked. A stopped lane or a held target puts the row in 要你處理 only when no agent could be told |
+| ADE list | one row under the project's mains, 上線清單 with what counts (合併中 2 · 等合併 2), in the place of the integrator, the trains and the releaser of that repository. A repository still on trains keeps its train rows, yard and releaser as they are until it is switched. No row for a repository without entries or versions in the last 7 days, except on the first day after it was switched on or asked. A stopped lane or a held target puts the row in 要你處理 only when no agent could be told |
 | ADE and page, a main's row | the state word of its newest entry |
 | The three tabs | no rows of their own; the list names them, and a press opens them |
-| Dashboard | the base's chip and the header's chip carry the counts and open the list, where the yard was |
+| Dashboard | the base's chip and the header's chip carry the counts and open the list, where the yard was; a repository still on trains keeps its yard |
 | Zen | the plan's card, like every card |
 | Terminal | the state word at the todo, by the row event the ledger draws already (`straw-boss:car-rows:v1`); `/boss ship` prints the list |
 | Phone, 360 px | the list as one column: state, number and title on one line, time and reason under it; targets as rows of 44 px; reached from the project's row. No sideways scrolling |
 
-`Net.ship: { repos, plan? }` takes the place of `yards`: one `ShipView` per repository, and beside them the plan of the home. His own page and his paired devices get it; an operate session, a teammate, the link and a remote turn do not. His presses have routes of their own (`ShipPresses`). Each names what he saw; if that is no longer so, nothing is done and the answer is 409 with the present view. The same press sent twice counts once.
+`Net.ship: { repos, plan? }` takes the place of `yards` for a repository that is on (both are sent while any project is on trains): one `ShipView` per repository, and beside them the plan of the home. His own page and his paired devices get it; an operate session, a teammate, the link and a remote turn do not. His presses have routes of their own (`ShipPresses`). Each names what he saw; if that is no longer so, nothing is done and the answer is 409 with the present view. The same press sent twice counts once.
 
 ### Commands
 
@@ -536,11 +539,11 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 ## Switching a project, and back
 
 - A repository whose project has no `integration` in `apps.json` is on from its second `ship`: the first one only says which base, gate and targets it found. Nothing is guarded or merged before that. The project is found with `projectAppsDir`, else `enclosingAppsDir` (`src/train/appsconfig.ts`), so a submodule finds its umbrella's.
-- A project with `integration` stays on trains until `/boss ship on`, or until its main runs it on his word. The command first shows a draft of `ship.json` made from `apps.json`: base, gate from the full check, targets, `ask` for those that needed approval. `read` stays empty, since `apps.json` yields a version where `read` needs a commit. The main completes it, commits it, then runs the command again.
+- A project with `integration` stays on trains until `/boss ship on`, or until its main runs it on his word. The command first shows a draft of `ship.json` made from `apps.json`: base, gate from the full check, targets, `ask` for those that needed approval. It lists the targets that would ask, with one choice for each and one for all: ask each time, or ship by itself from now on; the second drops `ask` and counts as his yes to that target. `read` stays empty, since `apps.json` yields a version where `read` needs a commit. The main completes it, commits it, then runs the command again.
 - **On:** new slips are refused with the way to `ship`. Trains that have departed end as they are, with their cars. A car that has not departed goes back to its owner with "call ship". The lane starts when the last train has ended, so both never push at once.
 - **Off:** `ready` is refused. A join that runs ends; entries that wait go back to their owners with "send a slip". Versions still go to their targets, until these are held. Then trains may depart again.
 - The switch is an event of the registry, so both ways are shown with their time.
-- **The release with this spec** still has the old flow, for trains under way and for the way back. The next release removes it, with the switch, once `times` shows two weeks without a project on trains.
+- **The release with this spec** still has the old flow, for trains under way and for the way back. The next release removes it, with the switch and the train views, once `times` shows two weeks without a project on trains.
 
 ## What anchorloop says afterwards
 
