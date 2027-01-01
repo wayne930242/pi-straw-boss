@@ -2,7 +2,7 @@
 
 A local coordinator whose unfinished todos all wait on something sb can check is parked by sb itself, without a turn of its model, once it has been idle for ten minutes and the boss last wrote thirty minutes ago.
 No wait or time loop may end within the hour.
-The boss can also put a main away himself and hold it: [one pause](2027-01-01-one-pause.md). While his hold stands, nothing below wakes it but his press, his own typing or the time he picked.
+The boss can also put a main away himself and hold it: [one pause](2027-01-01-one-pause.md). While his hold stands, nothing below wakes it, or removes or replaces its record, but his press, his own typing or the time he picked.
 If a check refuses, sb tries again after ten minutes. The idle reminder at 30 minutes then names what holds the tab.
 A main waiting for a decision, test, file, login or customer's reply through the boss stays open unless it delegates that wait to a [command center that can ask for it](2026-12-26-command-center.md#4-parked-tabs-after-wait-parking).
 The reminder names waits it cannot verify. For words that name work sb can follow, it and the refusal of `boss_wrap` give [the link the todo tool would give](2026-12-29-wait-links.md#7-a-main-that-sb-put-away).
@@ -19,7 +19,7 @@ Automatic parking also requires ten minutes idle and thirty minutes since the bo
 The same checks apply immediately before quitting.
 An open boss card blocks ordinary wrap. To park, the main must name that card in `park.boss.card` and cover every outstanding question in `need`.
 Ready work, an unclear wait, a lead or another duty, queued input, a command waiting or running in a line, a live offer or grant, an event loop or anything else the wrap probe finds running rules out parking. So does a draft when nobody asked for the close; one that the main asked for [waits for it](#typing-while-it-closes).
-An open wait with a teammate's device keeps the tab too, if this main raised it, took it or was the only open main told of it. The server's sweep withdraws or hands on such a wait once its main is gone, and a parked main is gone to it. A report has its own `wait:` link and can be waited for while parked.
+An open wait with a teammate's device keeps the tab too, if this main raised it, took it or was the only open main told of it. The server's sweep withdraws or hands on such a wait once its main is gone, and a parked main is gone to it, unless the boss holds it: he can pause a main with such a wait, and the wait stands. A report has its own `wait:` link and can be waited for while parked.
 A joined place or a held launch follows its owner through a pause and covers the todo it names. Its turn or removal wakes the owner. The window to accept starts on return, not while the device holds the wake back.
 Uncommitted files do not: the same session comes back in the same folder, and nothing there is deleted. The worktree cleanup, the one thing that could remove that folder, keeps the folder of a parked main.
 The coordinator must be able to reach the server, with tower runs enabled, and the existing revive checks must accept the session file in this workspace.

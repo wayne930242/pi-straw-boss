@@ -109,7 +109,7 @@ The boss, 2027-01-01: 「「收回」應該改成「掛起」，那就要連他�
 | Step | Held where | The page |
 |---|---|---|
 | asked | `<state>/remote/<device>/requests.json` on the Mac: request, piece, when, who | 已要求掛起 06:41; unreachable: 「連不上，連上後立刻執行」 and 「取消」 |
-| taken, under way | the park record of its main; the piece's row names the request | 正在掛起 |
+| taken, under way | the park record of its main; `pause.at` in the piece's row is the time of his press | 正在掛起 |
 | paused | the same record (`away`); the piece stays open | 已掛起 06:41, with 繼續 and 結束 |
 | did not stop | the same record (`stuck`): the reason and what is left | 沒有停下來, the reason in one sentence, 「強制結束」 |
 
@@ -125,8 +125,8 @@ A main goes through the steps of one pause. A piece that holds no conversation (
 2. Cancel a job the job's own way; abort the run, and its helpers' turns.
 3. After at most 60 seconds look at what is left. Nothing left ends the piece; else it is `held`, with the reason.
 
-**Force** is offered only after that look found something: SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check), first to the piece's pi processes, then to what `left` finds. It never signals a pi whose open piece is another, nor what `killSet` protects: Herdr, sb, the broker, another live owner.
-**Ended work does not come back.** An item it held is dropped, its ticket stays claimed and In Progress until it is closed at the source, and `claimwatch.ts` refuses `team_work` `start` and `pickup` for that ticket. `pickup` only reads, but it hands a tower all it needs to go on.
+**Force** is offered only after that look found something: SIGTERM, 10 seconds, SIGKILL (`src/procs/kill.ts`, each after its identity check), first to the piece's pi processes, then to what `left` finds and proves. It never signals a pi whose open piece is another, nor what `killSet` protects: Herdr, sb, the broker, another live owner.
+**Ended work does not come back.** An item it held is dropped, a given one goes home with the reason (`from.ending`), its ticket stays claimed and In Progress until it is closed at the source, and `claimwatch.ts` refuses `team_work` `start` and `pickup` for that ticket. `pickup` only reads, but it hands a tower all it needs to go on.
 **What stays:** branch, commits and files. Neither pause nor end removes a worktree, not even a clean one.
 
 ### The proof
@@ -135,6 +135,7 @@ Today every pi with a pane puts `STRAW_BOSS_OWNER=pi-<pid>` into its environment
 So there is a second marker, `SB_WORK=<piece id>`, read by the same code (`src/procs/marker.ts`). A pi can change its environment for what it starts later, as a train does now (`hygiene.ts:264`): it sets the marker when its piece opens, before the first tool runs, and takes it out when the piece ends. A helper gets the piece in the answer to its `procs-hello`, and its first tool call waits for that; ally runs and jobs get it at the start (`runkids.ts`, `jobrun.ts`). If the server does not answer, the call goes on and the piece is marked as not fully seen. What serves everybody does not carry it: `SB_WORK` joins `IDENTITY` in `src/server/client.ts`, and `left` skips the shared services that `killSet` protects (the sb server, the intercom broker), which a pi may have started during a piece.
 On a machine a main registers as an owner too, with `role: "main"`, so that the tick keeps its descendants, also those init adopted. When a main ends by itself, this owner is not reaped: its long-running programs live on as now.
 `left` joins the processes with the piece's marker and, for every id in `owners`, the descendants, the last snapshot and orphans in the linked worktrees, but none that carries another piece's marker. So it finds the server that a main started before it handed over.
+**What may be signalled** is proven to be the piece's: it carries the piece's marker, whose id never comes again, or [one pause](2027-01-01-one-pause.md#4-pausing-step-by-step) proves it for a pi in `owners` (seen below it with the same start, or its `pi-<pid>` marker and begun while that pi lived). An orphan found by its folder alone is named in the row (`unsure`), never signalled, by force neither, and holds nothing up.
 **Where it cannot know** it answers `{ known: false, why }`, and the row says so under 已掛起 or the end:
 - the piece began before the update or is not fully seen, or the process table could not be read;
 - a program was used whose work runs outside tree and environment. `src/heavy/outside.ts` knows them (`worksOutside`: docker, podman, gradle's java, bazel, sccache, dotnet and more); a second set there, `LEAVES`, adds `systemd-run`, `systemctl`, `at`, `crontab`, `ssh`, `tmux`, `screen` and `herdr`. The gate notes such a name in a command, and each tick looks for one among the owner's descendants, so `make up` that calls docker is noted as well. The page: 「它開的程式都停了。它用過 docker，那裡面還有沒有東西在跑，這裡看不到。」
