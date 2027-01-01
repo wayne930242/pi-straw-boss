@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { ParkLine } from './board.ts';
+import type { Away, AwayLook, AwayRow, ClosedRow } from './contracts/pause.ts';
 import { capDir, readCaps } from './capacity.ts';
 import { fromTail, todoSnapshot } from './peertargets.ts';
 import { devicePool } from './pool/store.ts';
@@ -14,12 +14,7 @@ import { BOSS, BY_HAND, DAY, OVERDUE_MS, putAway, ROOM_MS } from './waitparking.
 
 // The mains sb put away (docs/specs/2026-12-26-wait-parking.md, "The list"): one folded line, the list behind it, a look into one without opening it, and the wake by hand. The terminal, the page, `board_read` and the towers' tools all read it here.
 
-/** `why` is what it waits for in words, `until` its next wake; `state` says whether somebody has to act. `agent`: whose session it is (server/agents.ts), on the page's snapshot. */
-export interface AwayRow extends ParkLine { kind: 'parked'; state: 'waits' | 'failed' | 'unmet' | 'overdue' | 'boss'; session: string; agent?: string; name: string; project: string; workspace: string; since: number }
-/** A tab that wrapped by itself, `at` that time. */
-export interface ClosedRow { kind: 'closed'; agent?: string; session: string; name: string; project: string; workspace: string; why: string; at: number }
-/** `rows`: behind the fold, soonest first. `needs`: those somebody has to act on; they stand in the ordinary list instead. `room`: how many of `rows` wait for the device to leave red. */
-export interface Away { rows: AwayRow[]; needs: AwayRow[]; closed: ClosedRow[]; next?: number; room: number }
+export type { Away, AwayLook, AwayRow, ClosedRow };
 
 export const openCommand = (file: string) => `pi --session '${file.replaceAll("'", "'\\''")}'`;
 export const recovery = (failed: string, command: string) => `Reopen failed: ${failed}. Check the file before recovery: ${command}`;
@@ -38,7 +33,7 @@ function rowOf({ park: p, workspace, file, ended }: Sleeping, now: number): Away
 	const status = p.failed ? 'failed' : p.red ? 'red' : p.wake ? 'wake' : 'waiting';
 	const need = status === 'waiting' && p.boss ? [p.boss.card, p.boss.need].filter(Boolean).join(' · ') : '';
 	const unmet = p.unmet && p.wake, due = p.wakeAt ?? p.until, late = !!p.critical || now - due >= OVERDUE_MS, overdue = !p.failed && due <= now && (late || status === 'waiting') ? due : undefined; // a wake just asked for is on its way
-	return { kind: 'parked', state: p.failed ? 'failed' : unmet ? 'unmet' : overdue !== undefined && late ? 'overdue' : need ? 'boss' : 'waits', session: p.session, name: p.name, project: projectOf(p.cwd, workspace), workspace, since: ended.at, why: p.why, until: p.until, status, ...(need && { need }), ...(unmet && { unmet }), ...(overdue !== undefined && { overdue }), ...(p.critical && { critical: true as const }),
+	return { kind: 'parked', state: p.failed ? 'failed' : unmet ? 'unmet' : overdue !== undefined && late ? 'overdue' : need ? 'boss' : 'waits', by: p.auto ? 'sb' : p.byHim ? 'tab' : 'main', session: p.session, name: p.name, project: projectOf(p.cwd, workspace), workspace, since: ended.at, why: p.why, until: p.until, status, ...(need && { need }), ...(unmet && { unmet }), ...(overdue !== undefined && { overdue }), ...(p.critical && { critical: true as const }),
 		...(p.failed && { error: p.failed, command: openCommand(file), unserved: p.failed === `No tower serves workspace ${workspace}` }) };
 }
 const closedRow = (c: ClosedTab): ClosedRow => ({ kind: 'closed', session: c.session, name: c.name, project: projectOf(c.cwd, c.role.workspace), workspace: c.role.workspace, why: c.why, at: c.at });
@@ -103,7 +98,6 @@ function named(dir: string, links: readonly string[], now: number) {
 		return link;
 	});
 }
-export interface AwayLook extends Partial<ParkLine> { kind: 'parked' | 'closed'; state?: AwayRow['state']; session: string; name: string; project: string; workspace: string; why: string; since: number; folder?: string; file: string; waits: string[]; wake?: string; answer?: string; todos: { id: number; subject: string; status: string; waitsOn?: string; until?: string }[] }
 /** What it last said, its todos, its waits and its file, read without starting or changing anything. */
 export function lookAway(dir: string, who: string, now: number, workspace?: string): AwayLook | undefined {
 	const hit = find(dir, who, now, workspace);
