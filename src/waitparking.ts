@@ -33,7 +33,7 @@ export interface Parked {
 	byBoss?: BossPause;
 	/** Noted under his pause, each `what` once, at most 20. */ met?: Met[];
 	/** Links whose end the last look under his pause could not see: the welcome does not call them open. */ unread?: string[];
-	/** Intercom alone has a message, for a day: one from a tab with an older sb, or a handover. `perhaps`: a wake stood already, over which an older sb writes nothing. */ unkept?: true | 'perhaps';
+	/** Intercom alone has a message, for a day: one from a tab with an older sb, or a handover. `perhaps`: the wake of another message stood already, over which an older sb writes nothing. */ unkept?: true | 'perhaps';
 	/** When a look last found that no pi runs it. Until then his pause is on its way, and nothing opens it. */ away?: number;
 	/** Queue identities at publication, before the session's capacity file goes. */ places?: ParkPlace[];
 	boss?: BossWait;

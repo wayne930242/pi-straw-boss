@@ -10,7 +10,7 @@ import { changePark, holdRole, parkedRoles, readRecords, reopenRole, type Sleepi
 import { closedTabs, type ClosedTab, forgetClosed } from './selfwrap.ts';
 import { redNow } from './server/loadstate.ts';
 import { repoAt } from './topic.ts';
-import { BOSS, BY_HAND, conditionOf, DAY, HIS_PAUSE, IN_BROKER, OVERDUE_MS, type Parked, putAway, QUEUED_HERE, ROOM_MS, standing } from './waitparking.ts';
+import { BOSS, BY_HAND, conditionOf, DAY, HIS_PAUSE, IN_BROKER, OVERDUE_MS, type Parked, putAway, ROOM_MS, standing, wakeWords } from './waitparking.ts';
 
 // Paused work (docs/specs/2026-12-26-wait-parking.md, "The list"; docs/specs/2027-01-01-one-pause.md): one folded line, the list behind it, a look into one without opening it, his pause over it, and the wake by hand. The terminal, the page, `board_read`
 // and the towers' tools all read it here, in the words of src/contracts/pause.ts.
@@ -164,7 +164,7 @@ export function holdAway(dir: string, who: string, o: { until?: number; why?: st
 	let release: () => void;
 	try { release = takeLock(dir, file, now); } catch (error) { throw error instanceof ReviveBusy ? busy() : error; }
 	try {
-		const unkept = park.wake === IN_BROKER || park.wake === QUEUED_HERE && 'perhaps' as const; // an older sb leaves the text with the broker alone
+		const unkept = park.wake === IN_BROKER || wakeWords(park).includes('message') && 'perhaps' as const; // an older sb leaves the text with the broker alone
 		const held = holdRole(dir, file, ended.at, now, { until: o.until, why: o.why && line(o.why.trim()), ...(unkept && { unkept }) });
 		if (!held) throw busy();
 		return { session: park.session, name: park.name, hold: holdOf(held)! };

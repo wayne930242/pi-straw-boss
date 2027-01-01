@@ -173,8 +173,8 @@ test('of a handover sb has no text: the sender reads that and how to send it, an
 	}
 });
 test('a message of an older tab is named also when a new tab wrote in the same minute before the press', async () => {
-	for (const first of ['old', 'new']) {
-		const w = pauseRig(); if (first === 'old') oldWrite(w, { wake: IN_BROKER, wakeAt: w.at }); await queued(w, 'The release is at 5'); // over a wake that stands, an older tab writes nothing
+	for (const first of ['old', 'new', 'server']) {
+		const w = pauseRig(); if (first === 'old') oldWrite(w, { wake: IN_BROKER, wakeAt: w.at }); if (first === 'server') { noteMissed(w.dir, w.file, w.clock.now, 'server', 'The release is at 5', undefined, false, { id: 'k-1' }); wakeParked(w.dir, id, 'A message arrived through the sb server.'); } else await queued(w, 'The release is at 5'); // over a wake that stands, an older tab writes nothing
 		pause(w); await w.look(2 * DAY); resume(w); await w.look();
 		assert.match(w.told[0]!, first === 'old' ? /kept below; and one that only intercom had[^]*The release is at 5/ : /kept below; if a tab with an older sb wrote just then too, only intercom had that one[^]*The release is at 5/, first);
 	}
