@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { type TestContext, test } from "node:test";
 import { GRAPHS } from "../src/duty.ts";
 import { PLAN_HINT_END, planHint, registerPlanHint } from "../src/planhint.ts";
 
@@ -111,4 +113,148 @@ test("missing coordinating warns once for a main, including a late promotion, wi
 		const present = world(kind, ["coordinating"]); present.start(); present.turn(); assert.deepEqual(present.warnings, []);
 		const missing = world(kind); missing.start(); missing.turn(); assert.equal(missing.warnings.length, 1);
 	}
+});
+
+// The `coordinating` skill on the first result that starts or hands out work (boss 1/1 「交接、壓縮 以後這種狀況會比較明顯」): the order to run it stood in the system prompt, and 52 of 98 launching sessions never read it.
+const SKILL = "---\nname: coordinating\ndescription: d\n---\n\n# Coordinating\n\nPlace checkpoints.\n";
+const HEAD = "sb: this is the whole `coordinating` skill";
+type Call = { tool: string; input?: Record<string, unknown>; isError?: boolean; details?: unknown; parent?: string };
+const launch: Call = { tool: "subagent", input: { name: "a" } };
+const starts: Call = { tool: "todo", input: { action: "update", id: 1, status: "in_progress" }, details: { tasks: [{ ...graphed(1), status: "in_progress" }], nextId: 2 } };
+
+/** A session with its branch: each turn stores one assistant message, runs the result hooks of all its calls, then stores the results, as pi does. */
+function desk(t: TestContext, kind: string | null = "coordinator") {
+	const dir = mkdtempSync(join(homedir(), "desk-")), file = join(dir, "skills", "coordinating", "SKILL.md");
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, SKILL);
+	const branch: Record<string, unknown>[] = [], skill = { path: file as string | undefined };
+	let n = 0;
+	const add = (entry: Record<string, unknown>) => void branch.push({ id: `e${++n}`, ...entry });
+	const say = (role: string, content: unknown, extra?: Record<string, unknown>) => add({ type: "message", message: { role, content, ...extra } });
+	const ctx = { cwd: dir, ui: { notify() {} }, sessionManager: { getBranch: () => branch } };
+	/** The extension loaded anew over the same branch, as `/reload` or a new process has it. */
+	const load = () => {
+		const handlers = new Map<string, Handler[]>();
+		const pi = { getCommands: () => (skill.path ? [{ source: "skill", name: "skill:coordinating", sourceInfo: { path: skill.path } }] : []), on: (type: string, h: Handler) => void handlers.set(type, [...(handlers.get(type) ?? []), h]) };
+		registerPlanHint(pi as never, () => kind ?? undefined, () => PLANNING);
+		handlers.get("session_start")?.forEach((h) => h({}, ctx));
+		return handlers;
+	};
+	let handlers = load();
+	/** What sb added to each call's result. */
+	const turn = (...calls: Call[]) => {
+		const ids = calls.map((_, i) => `c${n}-${i}`);
+		say("assistant", calls.map((c, i) => ({ type: "toolCall", id: ids[i], name: c.tool, arguments: c.input ?? {} })));
+		const results = calls.map((c, i) => {
+			if (c.tool === "todo") add({ type: "custom", customType: "rpiv-todo-state", data: c.details }); // the list as the tool stored it while it ran
+			const event = { type: "tool_result", toolName: c.tool, toolCallId: ids[i]!, ...(c.parent ? { parentToolCallId: c.parent } : {}), input: c.input ?? {}, content: [{ type: "text", text: "ok" }], details: c.details ?? {}, isError: c.isError ?? false };
+			const out = (handlers.get("tool_result") ?? []).map((h) => h(event, ctx)).find((x) => x !== undefined) as { content: { type: string; text: string }[] } | undefined;
+			return { event, content: out?.content ?? event.content };
+		});
+		for (const { event, content } of results) say("toolResult", content, { toolCallId: event.toolCallId, toolName: event.toolName, details: event.details, isError: event.isError });
+		return results.map((r) => r.content.slice(1).map((c) => c.text));
+	};
+	/** How many of the calls' results carry the skill. */
+	const carried = (...calls: Call[]) => turn(...calls).flat().filter((text) => text.startsWith(HEAD)).length;
+	return { dir, file, branch, skill, add, say, turn, carried, reload: () => void (handlers = load()) };
+}
+
+test("the first result of a coordinator or standing main that starts or hands out work carries the whole coordinating skill, once", (t) => {
+	const first: Call[] = [launch, { tool: "subagent_resume" }, { tool: "boss_pair" }, { tool: "todo", input: create, details: { tasks: [graphed(1)], nextId: 2 } }, { tool: "todo", input: { action: "create", tasks: [{ subject: "a" }] } }, { tool: "todo", input: { action: "import" } }, starts];
+	for (const kind of ["coordinator", "standing"]) for (const call of first) {
+		const d = desk(t, kind), block = d.turn(call)[0]!.find((text) => text.startsWith(HEAD))!;
+		const [line, blank, ...body] = block.split("\n");
+		assert.ok(line!.includes(d.file) && /holds from now on/.test(line!) && /need not (be )?open/.test(line!), line);
+		assert.equal(blank, "");
+		assert.equal(body.join("\n"), "# Coordinating\n\nPlace checkpoints.", "the file's text, without its frontmatter");
+		assert.equal(d.carried(launch), 0, `${kind} ${call.tool}`);
+	}
+	const idle: Call[] = [{ tool: "todo", input: { action: "update", id: 1, status: "completed" } }, { tool: "todo", input: { action: "list" } }, { tool: "bash", input: { command: "ls" } }, { tool: "subagent_steer" }, { tool: "subagents_list" }];
+	assert.equal(desk(t).carried(...idle), 0);
+	for (const kind of [null, "worker", "integrator", "releaser"]) assert.equal(desk(t, kind).carried(launch, starts), 0, String(kind)); // null: a member, a train, a tower
+});
+
+test("after a compaction it comes once more", (t) => {
+	const d = desk(t);
+	assert.equal(d.carried(launch), 1);
+	d.add({ type: "compaction", summary: "s", firstKeptEntryId: "e1" });
+	assert.equal(d.carried(launch), 1);
+	assert.equal(d.carried(launch), 0);
+});
+
+test("a takeover's session gets it once in all: a todo set in progress, then a launch; one that holds the text already gets nothing", (t) => {
+	const d = desk(t);
+	d.add({ type: "custom", customType: "straw-boss", data: { rotation: { from: "old" } } });
+	d.say("user", "Straw Boss: Docs (session old) started this session in the same pane with boss_rotate");
+	assert.equal(d.carried(starts), 1);
+	assert.equal(d.carried(launch), 0);
+	const held = desk(t);
+	held.turn({ tool: "read", input: { path: held.file } }); // carried along into the successor's branch
+	held.add({ type: "custom", customType: "straw-boss", data: { rotation: { from: "old" } } });
+	assert.equal(held.carried(starts, launch), 0);
+});
+
+test("a new session start with nothing read brings it; /reload does not while it is in view", (t) => {
+	const d = desk(t);
+	assert.equal(d.carried(launch), 1);
+	d.reload();
+	assert.equal(d.carried(launch), 0);
+	d.branch.length = 0; d.reload(); // /new
+	assert.equal(d.carried(launch), 1);
+});
+
+test("a read or bash call on the file, or /skill:coordinating, since the last compaction counts as read", (t) => {
+	const seen: ((d: ReturnType<typeof desk>) => void)[] = [
+		(d) => d.turn({ tool: "read", input: { path: d.file } }),
+		(d) => d.turn({ tool: "read", input: { path: relative(d.dir, d.file), offset: 1 } }),
+		(d) => d.turn({ tool: "read", input: { path: `~/${relative(homedir(), d.file)}` } }),
+		(d) => d.turn({ tool: "bash", input: { command: `sed -n 1,80p ${d.file}` } }),
+		(d) => d.turn({ tool: "bash", input: { command: `cat ~/${relative(homedir(), d.file)}` } }),
+		(d) => d.say("user", [{ type: "text", text: `<skill name="coordinating" location="${d.file}">\nbody\n</skill>\n\ngo on` }]),
+	];
+	for (const [i, read] of seen.entries()) { const d = desk(t); read(d); assert.equal(d.carried(launch), 0, String(i)); }
+	const unseen: ((d: ReturnType<typeof desk>) => void)[] = [
+		(d) => d.turn({ tool: "read", input: { path: d.file }, isError: true }),
+		(d) => d.turn({ tool: "read", input: { path: join(d.dir, "skills", "coding", "SKILL.md") } }),
+		(d) => d.turn({ tool: "bash", input: { command: "grep -r coordinating src" } }),
+		(d) => d.say("user", "run coordinating"),
+		(d) => (d.turn({ tool: "read", input: { path: d.file } }), d.add({ type: "compaction" })),
+	];
+	for (const [i, read] of unseen.entries()) { const d = desk(t); read(d); assert.equal(d.carried(launch), 1, String(i)); }
+});
+
+test("a failed launch, or one a script makes (the model sees no result of it), carries nothing and does not use it up", (t) => {
+	const d = desk(t);
+	assert.equal(d.carried({ ...launch, isError: true }), 0);
+	assert.equal(d.carried({ ...launch, details: { error: "herdr not available" } }), 0);
+	assert.equal(d.carried({ ...launch, parent: "c0/1" }), 0);
+	assert.equal(d.carried(launch), 1);
+});
+
+test("the calls of one message get it once between them", (t) => {
+	assert.deepEqual(desk(t).turn(launch, launch, starts).map((added) => added.length), [1, 0, 0]);
+});
+
+test("a skill that is not loaded or cannot be read adds nothing", (t) => {
+	const d = desk(t);
+	d.skill.path = undefined;
+	assert.equal(d.carried(launch), 0);
+	d.skill.path = join(d.dir, "gone", "SKILL.md");
+	assert.deepEqual(d.turn(launch), [[]]);
+});
+
+test("beside the skill, planning.md's graph block keeps its todo fields alone: no rule stands in both", (t) => {
+	const plainTodo: Call = { tool: "todo", input: create, details: { tasks: [plain(1)], nextId: 2 } };
+	const [skill, hint, ...rest] = desk(t).turn(plainTodo)[0]!;
+	assert.ok(skill!.startsWith(HEAD));
+	assert.deepEqual(rest, []);
+	assert.ok(hint!.endsWith(PLAN_HINT_END));
+	for (const field of ["`subject`", "`owner`", "`description`", "`blockedBy`", "`graph`", "`check`", "`points`", "`metadata.checkpoint`"]) assert.ok(hint!.includes(field), `names ${field}`);
+	for (const rule of [/promised outcome/, /required output/, /artifact path/, /`visual` verdict/, /checkpoint todo ID/, /one todo per task/]) assert.doesNotMatch(hint!, rule);
+	const [launched, beside] = desk(t).turn(launch, plainTodo);
+	assert.ok(launched![0]!.startsWith(HEAD));
+	assert.deepEqual(beside, [hint], "the skill on another result of the same message counts too");
+	const read = desk(t);
+	read.turn({ tool: "read", input: { path: read.file } });
+	assert.deepEqual(read.turn(plainTodo)[0], [planHint(PLANNING)], "with the skill read, the block stands as it was");
 });
