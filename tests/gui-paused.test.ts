@@ -5,7 +5,7 @@ import type { Away, AwayLook, AwayRow } from "../src/contracts/pause.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { wakeFoot } from "../gui/adeaway.ts";
-import { STATES } from "../gui/adestate.ts";
+import { putFacts, STATES, stateOf } from "../gui/adestate.ts";
 import { popped } from "../gui/backstack.ts";
 import { m } from "../gui/paraglide/messages.js";
 import { shutSheets } from "../gui/psheet.ts";
@@ -29,7 +29,8 @@ Object.assign(page, { documentElement: root, createComment: () => new El("#comme
 const tick = async () => { for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r)); };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-type Width = "wide" | "phone";
+type Width = "wide" | "middle" | "phone";
+const WIDE = { wide: 1440, middle: 900, phone: 390 };
 type Call = { path: string; body?: Record<string, unknown> };
 type Reply = { status: number; body: Record<string, unknown> };
 
@@ -51,7 +52,7 @@ async function world(t: TestContext, { away = pauseAway(at.now), width = "wide",
 	root.dataset.mode = "ade";
 	delete page.body.dataset.stale;
 	const turned = new Set<() => void>(), w = { width }, listeners = { addEventListener: (_: string, f: () => void) => turned.add(f), removeEventListener: (_: string, f: () => void) => turned.delete(f) };
-	Object.assign(globalThis, { matchMedia: (q: string) => ({ get matches() { return w.width === "phone" && /max-width/.test(q); }, ...listeners }) });
+	Object.assign(globalThis, { matchMedia: (q: string) => ({ get matches() { return WIDE[w.width] <= Number(/max-width: (\d+)px/.exec(q)?.[1] ?? 0); }, ...listeners }) });
 	const shell = new El("div"), stage = Object.assign(new El("div"), { id: "stage" }), head = Object.assign(new El("header"), { className: "comms-head" }), info = Object.assign(new El("button"), { className: "head-info" });
 	let informed = 0, loads = 0;
 	info.onclick = () => void informed++;
@@ -357,7 +358,7 @@ test("a refusal stands where he pressed, by why, and an answer that never came s
 	const w = await world(t);
 	await w.open();
 	const note = (session: string) => w.row(session).querySelector(".pz-note")?.textContent ?? "";
-	for (const [why, words] of [["busy", m.pu_no_busy()], ["gone", m.pu_no_gone()], ["running", m.pu_no_running()], ["closed", m.pu_no_closed()], ["open", m.pu_no_open()]] as const) {
+	for (const [why, words] of [["busy", m.pu_no_busy()], ["gone", m.pu_no_gone()], ["running", m.pu_no_awake()], ["closed", m.pu_no_closed()], ["open", m.pu_no_open()]] as const) {
 		w.it.reply = () => ({ status: 409, body: { error: "refused", reason: "english", why } });
 		await w.press(m.pu_go(), w.row("sample-his"));
 		assert.equal(note("sample-his"), words, why);
@@ -445,6 +446,174 @@ test("Escape and Back go one level up, then shut the pane; × shuts it at once",
 	await w.press("×");
 	assert.equal(w.shown(), false);
 	assert.equal(page.focused, w.door(), "the focus returns to the door");
+});
+
+// ---------- what the review found ----------
+test("繼續 on a row neither sends nor deletes the words he typed for it, and a row opened again has the newest", async (t) => {
+	const w = await world(t), draft = () => kept.get("sb-draft:sample-link"), box = () => w.part(".pz-foot").querySelector("textarea")!;
+	await w.opened("sample-link");
+	box().type("start with the old files");
+	await w.press(`‹ ${m.pu_door()}`);
+	const foot = (wakeFoot(w.rowOf("sample-link"), { live: true, at: at.now, post: async () => ({ ok: true, status: 200, body: {} }) }) as unknown as El).querySelector("textarea")!;
+	foot.type("start with the old files, then the index");
+	await w.opened("sample-link");
+	assert.equal(box().value, "start with the old files, then the index");
+	await w.press(`‹ ${m.pu_door()}`);
+	await w.press(m.pu_go(), w.row("sample-link"));
+	assert.deepEqual(w.acts(), [{ path: "board/wake", body: { session: "sample-link" } }]);
+	assert.equal(draft(), "start with the old files, then the index");
+});
+
+test("words he types while 繼續 is on its way stay, in the pane and in the conversation's foot", async (t) => {
+	const w = await world(t);
+	let answer!: (r: Reply) => void;
+	w.it.reply = (c) => (c.path === "board/wake" ? new Promise<Reply>((done) => (answer = done)) : undefined);
+	await w.opened("sample-link");
+	const box = w.part(".pz-foot").querySelector("textarea")!;
+	box.type("the old files");
+	await w.press(m.pu_go(), ".pz-foot");
+	box.type("the old files and the index");
+	answer({ status: 200, body: { accepted: true, status: "asked" } });
+	await tick();
+	assert.equal(kept.get("sb-draft:sample-link"), "the old files and the index");
+	const row = pauseSamples(at.now).his;
+	let done!: () => void;
+	const el = wakeFoot(row, { live: true, at: at.now, post: () => new Promise((ok) => (done = () => ok({ ok: true, status: 200, body: {} }))) }) as unknown as El, words = el.querySelector("textarea")!;
+	words.type("one");
+	el.querySelector("button")!.click();
+	words.type("one and two");
+	done();
+	await tick();
+	assert.equal(kept.get("sb-draft:sample-his"), "one and two");
+});
+
+test("one that waits for room says so, and that its time came only when it has", async (t) => {
+	const s = pauseSamples(at.now), pressed: AwayRow = { ...s.his, state: "overdue", status: "red", critical: true, overdue: at.now - 1000 }, mailed: AwayRow = { ...s.clock, status: "red" }, work: AwayRow = { ...s.link, status: "red" };
+	const w = await world(t, { away: { needs: [pressed], rows: [mailed, work, s.room], closed: [], room: 3 } });
+	await w.open();
+	const line = (session: string) => w.row(session).querySelector(".pz-line")?.textContent;
+	assert.equal(line("sample-his"), `${m.pu_ready()} ${m.board_park_critical()}`);
+	assert.equal(line("sample-clock"), m.pu_ready());
+	assert.equal(line("sample-link"), m.pu_ready());
+	assert.equal(line("sample-room"), m.pu_due({ time: "14:16" }));
+	await w.opened("sample-his");
+	assert.ok(!w.part(".pz-state").textContent.includes(m.pu_wait()), "it does not wait for him any more");
+});
+
+test("when the opened one leaves, the focus stays in the message box he writes in; from inside the pane it goes to the list", async (t) => {
+	for (const inside of [false, true]) {
+		const w = await world(t), composer = new El("textarea");
+		w.part("#stage").append(composer);
+		await w.opened("sample-link");
+		if (!inside) composer.focus();
+		w.net.away!.rows = w.net.away!.rows.filter((r) => r.session !== "sample-link");
+		await w.snap();
+		assert.equal(page.focused === composer, !inside);
+		if (inside) assert.ok(w.part(".pz-list").contains(page.focused) || w.part(".pz > header").contains(page.focused));
+	}
+});
+
+test("the header of a paused conversation says a word or its time; the sentence is its title", () => {
+	const s = pauseSamples(at.now), long = { ...s.link, condition: { ...s.link.condition!, on: ["Move the old export tool to the new pipeline, and sort out what it needs"] } };
+	const of = (row: AwayRow) => stateOf(putFacts(row), new Map(), at.now);
+	assert.equal(of(long).say, m.pu_door());
+	assert.match(of(long).full!, /Move the old export tool/);
+	assert.equal(of({ ...s.clock, status: "red" }).say, m.pu_door());
+	assert.equal(of(s.clock).say, of(s.clock).full);
+	assert.deepEqual([of(s.his).say, of(s.stopping).say, of(s.waking).say], [m.pu_wait(), m.pu_pausing(), m.board_waking()]);
+});
+
+test("a note goes once the snapshot shows what it speaks of", async (t) => {
+	const w = await world(t), foot = () => w.part(".pz-foot").textContent;
+	w.it.reply = (c) => (c.path === "board/look" ? undefined : null);
+	await w.opened("sample-link");
+	await w.press(m.pu_go(), ".pz-foot");
+	assert.ok(foot().includes(m.pu_unsure()));
+	await w.snap();
+	assert.ok(foot().includes(m.pu_unsure()), "nothing has changed yet");
+	w.rowOf("sample-link").status = "wake";
+	await w.snap();
+	assert.ok(!foot().includes(m.pu_unsure()));
+	await w.press(`‹ ${m.pu_door()}`);
+	await w.opened("sample-long");
+	await w.press(m.pu_keep(), ".pz-foot");
+	w.rowOf("sample-long").state = "waits";
+	await w.snap();
+	assert.ok(!foot().includes(m.pu_unsure()));
+});
+
+test("a reading that failed says so, and is asked for again when sb is back; one opened again is read again", async (t) => {
+	const w = await world(t), looks = () => w.calls.filter((c) => c.path === "board/look").length;
+	w.it.reply = (c) => (c.path === "board/look" ? null : undefined);
+	await w.opened("sample-link");
+	assert.equal(w.part(".pz-answer").textContent, m.pu_unread());
+	w.it.reply = undefined;
+	await w.stale(true);
+	await w.stale(false);
+	assert.equal(looks(), 2);
+	assert.notEqual(w.part(".pz-answer").textContent, m.pu_unread());
+	await w.press(`‹ ${m.pu_door()}`);
+	await w.opened("sample-link");
+	assert.equal(looks(), 3);
+});
+
+test("a time that passed while the menu stood is not sent; Escape in the date field shuts the menu alone", async (t) => {
+	t.after(() => void (at.now = START));
+	at.now = new Date(2027, 0, 14, 17, 59, 50).getTime();
+	const w = await world(t);
+	await w.opened("sample-link");
+	await w.press(m.pu_until());
+	const today = w.part(".pz-menu").querySelectorAll("button").find((b) => b.textContent === m.pu_until_today())!;
+	at.now += 20_000;
+	today.click();
+	await tick();
+	assert.deepEqual(w.acts(), []);
+	assert.ok(w.part(".pz-foot").textContent.includes(m.pu_until_bad()));
+	await w.press(m.pu_until_other());
+	const menu = w.part(".pz-menu"), real = menu.querySelector.bind(menu), asked: string[] = [];
+	(menu as { querySelector: unknown }).querySelector = (q: string) => (asked.push(q), real(q));
+	real("input")!.focus();
+	w.ade.escape();
+	assert.ok(!asked.includes("."), "a selector a browser throws on");
+	assert.equal(hiddenIn(w.part(".pz-menu")), true);
+	assert.equal(w.shown(), true);
+});
+
+test("where the pane covers the conversation, 看對話 and a press in the list at the left shut it; a fold does not", async (t) => {
+	const w = await world(t, { width: "middle" });
+	await w.opened("sample-link");
+	w.part(".pz-talk").click();
+	await tick();
+	assert.equal(w.shown(), false);
+	await w.open();
+	w.part('.ade-rows [data-kind="project"] .ade-go').bubble("click");
+	assert.equal(w.shown(), true);
+	w.part('.ade-rows [data-kind="agent"] .ade-go').bubble("click");
+	assert.equal(w.shown(), false);
+	const wide = await world(t);
+	await wide.opened("sample-link");
+	wide.part(".pz-talk").click();
+	wide.part('.ade-rows [data-kind="agent"] .ade-go').bubble("click");
+	assert.equal(wide.shown(), true);
+});
+
+test("the foot of one that waited 7 days has 先放著 beside 繼續, and says why it did not go", async () => {
+	const s = pauseSamples(at.now), posted: unknown[] = [];
+	let ok = false;
+	const foot = (row: AwayRow) => wakeFoot(row, { live: true, at: at.now, post: async (path, body) => (posted.push([path, body]), { ok, status: ok ? 200 : 409, body: ok ? {} : { why: "busy" } }) }) as unknown as El;
+	const long = { ...s.long, session: "seven" }, keep = () => foot(long).querySelectorAll("button")[1]!;
+	assert.equal(keep().textContent, m.pu_keep());
+	assert.equal(keep().hidden, false);
+	keep().click();
+	await tick();
+	assert.deepEqual(posted, [["board/keep", { session: "seven" }]]);
+	assert.equal(foot(long).querySelector("span")!.textContent, m.pu_no_busy());
+	ok = true;
+	keep().click();
+	await tick();
+	assert.equal(foot({ ...long, state: "waits" }).querySelector("span")!.textContent, m.pu_wait());
+	assert.equal(keep().hidden, false);
+	assert.equal(foot({ ...long, state: "waits" }).querySelectorAll("button")[1]!.hidden, true);
 });
 
 // ---------- the phone, the foot, the words ----------
