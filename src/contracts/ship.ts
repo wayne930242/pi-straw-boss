@@ -104,6 +104,8 @@ export interface ShipEntryView {
 	seen?: true;
 	/** What it waits for: `#3`, `api #4`, `web@1.4.0`. */
 	waits?: string[];
+	/** So many lines were changed after its review, and nobody reviewed them by themselves. */
+	repaired?: number;
 	/** Nothing undoes it: it ships in a version of its own. */
 	alone?: true;
 	undo?: string; note?: string;
