@@ -7,6 +7,7 @@ import { type CarFile, endOf } from "../train/cars.ts";
 import { waitFolders } from "./boxwaits.ts";
 import { isOpen, type LinkWait, readWaits } from "./linkwaits.ts";
 import { parkedRoles } from "../roles.ts";
+import { shipFate, shipSlips } from "../ship/fate.ts";
 import { diskFate } from "./carfate.ts";
 import { inFlight, type Slip, todoPlace, whereOf } from "./carplace.ts";
 import type { Slot } from "./record.ts";
@@ -27,7 +28,7 @@ export async function linkFacts(stateDir: string, cars: readonly CarFile[], link
 		const f = await resolve(link);
 		if (f.state === "open") return [link, { state: f.knownOpen || (!f.unknown && !link.startsWith("todo:")) ? "open" : "unknown" }];
 		if (f.state === "ambiguous") return [link, { state: "unknown" }];
-		const end = link.startsWith("car:") ? cars.flatMap((c) => (c.car.head.startsWith(link.slice(4)) ? Date.parse(endOf(c)?.at ?? "") : [])).find(Number.isFinite) : undefined;
+		const end = link.startsWith("car:") ? cars.flatMap((c) => (c.car.head.startsWith(link.slice(4)) ? Date.parse(endOf(c)?.at ?? "") : [])).find(Number.isFinite) ?? shipFate(stateDir, link)?.at : undefined;
 		return [link, { state: "ended", ...(link.startsWith('wait:') && {outcome:f.detail?.slice(2)}), ...(end !== undefined && { at: end }) }];
 	})));
 }
@@ -100,5 +101,6 @@ export function claimsReply(o: ClaimOps, request: Request): Promise<Reply> | und
 			if (end === undefined || end <= since!) return `${link} already settled (${fact.state})`;
 		})).then(problems => ({ ok: true, bossWait: true, ...(strict && {box:true}), refusal: problems.find(Boolean) }));
 	}
-	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars(cars, mine), ...((slips) => slips && { flying: flyingWork(slips, mine) })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));
+	const ships = shipSlips(o.slot.stateDir);
+	return linkFacts(o.slot.stateDir, cars, links as string[]).then((facts) => ({ ok: true, links: facts, taken: takenWaits(o, sessions as string[]), ended: endedCars([...cars, ...ships.map((s) => s.life!.file)], mine), ...((slips) => slips && { flying: [...flyingWork(slips, mine), ...flyingWork(ships, mine)] })(o.slips?.()) }), (error: Error) => ({ ok: false, error: error.message }));
 }

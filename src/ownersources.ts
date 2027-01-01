@@ -14,6 +14,7 @@ import { putAway } from "./waitparking.ts";
 import { readTickets } from "./ticketindex.ts";
 import { bookHits, type CarRead, reconcile, resendHint } from "./owner/rides.ts";
 import { trainHits } from "./owner/trains.ts";
+import { shipHits } from "./owner/ship.ts";
 
 // On-demand owner lookup (docs/specs/2026-12-09-owner-lookup.md §1, §6). server/ownerops.ts adds the car book and net look; boardowner.ts falls back to files alone. Cuts at FILES or DEADLINE_MS are partial.
 export type Source = "capacity" | "owed" | "closeouts" | "pool" | "trainboard" | "jobs" | "cars";
@@ -122,6 +123,7 @@ export async function lookupOwners(q: { ticket: string; key: string }, d: OwnerD
 		hits.push({ kind: 'main', relation: 'waiting', match: 'ticket', state: 'parked', session: p.session, name: p.name, workspace: record.workspace, at: record.ended?.at, evidence: [{ source: 'parked' }] });
 	}
 	const resend = resendHint(q.ticket, hits, !d.cars || partial.includes("cars") || partial.includes("trainboard"));
+	if (!d.includePool) hits.push(...shipHits(s, q.key));
 	const answer = ownersOf({ ticket: q.ticket, at: d.now, hits, lineage: (x) => lineage.get(x) ?? (lineage.set(x, lineageOf(s, x, memo ?? { records: [], closeouts: [], heirs: new Map() })), lineage.get(x)!), ...(d.live ? { live: d.live } : {}) });
 	return { ...answer, ...(resend ? { resend } : {}), ...(partial.length ? { partial } : {}), ...(d.cars ? {} : { cars: `unknown (${d.carsWhy ?? "sb server not running"})` }), ...(d.live ? {} : { net: `unknown (${d.netWhy ?? "no recent look of the net"}): no main is said live or dead` }) };
 }

@@ -51,6 +51,7 @@ import { createTower } from "./tower.ts";
 import { registerTrainGuard, registerTrainSigns, type TrainGuard } from "./trainguard.ts";
 import { carLink, trainCarTool } from "./traincar.ts";
 import { carRowsOf } from "./carrows.ts";
+import { shipRowsOf } from "./shiprows.ts";
 import { hasIntegrationApp } from "./train/appsconfig.ts";
 import { registerRunTrust } from "./trust/runtrust.ts";
 import { createWrapUp } from "./wrapup.ts";
@@ -149,6 +150,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		// A join adds the tools of a joined session, and the tools promote through the membership: each is built with the other's hook.
 		// The cars' way to the sb server (traincar.ts): the integrator's and the trains' `train_car` tool, added at the join, and the guard's source for notices.
 		const cars = carLink(kit), carRows = carRowsOf(kit, cars.enabled); // and where each car of this session is (carrows.ts): the todo panel's probe and /boss cars
+		shipRowsOf(kit); // and its ship entries, with their todos
 		pi.on("session_start", () => void (kit.s.toolSet ??= { link: link.inUse() && link.attended(), cars: cars.enabled(), carApp: hasIntegrationApp(cfg.cwd()) }));
 		let trainGuard: TrainGuard | undefined;
 		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)

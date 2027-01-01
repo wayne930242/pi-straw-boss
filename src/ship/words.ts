@@ -24,6 +24,11 @@ export function repairOf(lang: Lang, e: Entry, base: string): string {
 		default: return say(`在 ${e.branch} 上修好，請人審過新的版本，再呼叫 ship。`, `Repair it on ${e.branch}, have the new head reviewed, then call ship again.`);
 	}
 }
+/** What becomes of the todo of an entry that got off, for the session that has it. */
+export function todoOpens(lang: Lang, e: Entry, session: string): string {
+	const say = sayIn(lang), todo = e.owner.todo;
+	return !todo?.uid ? "" : session === e.owner.session ? say(`Todo #${todo.id} 會重新打開。`, `Todo #${todo.id} opens again.`) : say("它的 todo 會重新打開。", "Its todo opens again.");
+}
 /** How a stopped lane goes on. `known`: settings that were good are in force. */
 export function wayOn(lang: Lang, why: Why, base: string, known: boolean): string {
 	const say = sayIn(lang), go = say('修好後用 ship {"do":"go","on":"lane"} 繼續。', 'Then start it again with ship {"do":"go","on":"lane"}.');

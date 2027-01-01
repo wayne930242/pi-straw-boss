@@ -33,7 +33,7 @@ export interface CarTodosDeps {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-function tasksOf(snapshot: unknown): Task[] {
+export function tasksOf(snapshot: unknown): Task[] {
 	const tasks = isObject(snapshot) && Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
 	return tasks.flatMap((t): Task[] => (isObject(t) && Number.isSafeInteger(t.id) && typeof t.subject === "string" ? [{
 		id: t.id as number, subject: t.subject, status: String(t.status), ...(typeof t.uid === "string" ? { uid: t.uid } : {}),

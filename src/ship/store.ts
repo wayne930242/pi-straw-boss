@@ -87,6 +87,11 @@ function load(file: string, kept: string): State {
 	if (end < bytes.length) cut(file, end);
 	return foldAll(bytes.subarray(0, end).toString("utf8").split("\n").filter(Boolean).map((line): ShipEvent | Unknown => parse(line)), from);
 }
+/** The state as another process reads it: nothing is cut, and the lines are read first, so a rotation in between loses none. */
+export function readState(dir: string): State {
+	const text = (name: string): string => { try { return readFileSync(join(dir, name), "utf8"); } catch { return ""; } }, lines = text("events.jsonl").split("\n").slice(0, -1), kept = text("base.json");
+	return foldAll(lines.filter(Boolean).map(parse), kept ? (JSON.parse(kept) as State) : EMPTY);
+}
 /** The logs of 14 days stay, and the old lines of 180. */
 export function prune(dir: string, now: number): void {
 	for (const [sub, days] of [["runs", RUN_DAYS], ["old", OLD_DAYS]] as const) for (const name of list(join(dir, sub))) {

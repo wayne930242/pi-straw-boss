@@ -17,6 +17,7 @@ import { nameOf, netMembers } from "../reach.ts";
 import { type AllySeen, type CapDeps, type CapEvent, createCapWatch, loadOf } from "./capwatch.ts";
 import { startLoadSampler } from "./loadsampler.ts";
 import { noticeTower, stallTarget } from "./stallops.ts";
+import { shipSlips } from "../ship/fate.ts";
 import { diskFate } from "./carfate.ts";
 import { promotionWorkspace } from "./promotewatch.ts";
 import { createPoolWatch } from "./poolwatch.ts";
@@ -136,7 +137,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 	let known: (KnownSession & { id: string })[] = []; // the sessions of the last reading with their folders, the red notice's owners
 	const tellHead = async (text: string, key: string) => { const t = o.towers(), to = t?.head.status()?.workspace; return to !== undefined && t!.runs.notice(to, text, key); };
 	// The work pool's look rides on the same minute (poolwatch.ts): the sessions alive and their folders come from the reading the mains were made of.
-	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), slips: () => o.cars!.book.slips(), fate: (link: string) => o.cars!.book.fate(link) ?? diskFate(o.stateDir, link), todoFate: (ref: string) => o.cars!.book.todoFate(ref), settles: (session: string) => o.cars!.todos?.settles(session) ?? false, waitDelivery: o.cars.waitDelivery }), unread: () => o.cars?.book.unread !== undefined, stateDir: o.stateDir, now: o.now, log: o.log, autoOn: o.autoOn, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
+	const pool = createPoolWatch({ ...(o.cars?.waitDelivery && { waitCars: () => o.cars!.book.waitCars(), slips: () => [...o.cars!.book.slips(), ...shipSlips(o.stateDir)], fate: (link: string) => o.cars!.book.fate(link) ?? diskFate(o.stateDir, link), todoFate: (ref: string) => o.cars!.book.todoFate(ref), settles: (session: string) => o.cars!.todos?.settles(session) ?? false, waitDelivery: o.cars.waitDelivery }), unread: () => o.cars?.book.unread !== undefined, stateDir: o.stateDir, now: o.now, log: o.log, autoOn: o.autoOn, tell: (to, text) => o.tellSession(to, text).then((r) => r === "delivered" || r === "queued", () => false), budget: () => readBudget(o.stateDir), live: () => new Set(cwds.keys()), cwdOf: (id) => cwds.get(id) || undefined,
 		tellTower: async (workspace, text, key, promoteKey) => {
 			const t = o.towers();
 			if (!t) return false;
@@ -159,7 +160,7 @@ export function startCap(o: StartCap): (() => void) | undefined {
 		load: (slept) => loadOf(sampler?.latest(), o.now(), () => ({ load1: loadavg()[0] ?? 0, cores: availableParallelism() }), process.platform, performance.now(), slept), holds: () => readHolds(join(o.stateDir, "link"), o.now()),
 		reportOn:o.reportOn, ...(o.toDelegate && { toDelegate: o.toDelegate }), ...(o.delegateHears && { delegateHears: o.delegateHears }), leftOpen: (session) => wrapHeld(o.stateDir, session),
 		// A slip that has not ended, also one a restart holds without its answer: its main waits for a car.
-		cars: () => new Set(o.cars?.book.slips().flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from])) ?? []),
+		cars: () => new Set([...(o.cars?.book.slips() ?? []), ...shipSlips(o.stateDir)].flatMap((s) => (s.life && endOf(s.life.file) ? [] : [s.from]))),
 		mains: async () => {
 			const sessions = await o.sessions(), panes = await herdrPanes(o.run), monitors = o.monitorPanes(), now = o.now(), files = new Map(readCaps(capDir(boardDir), now, true).map((c) => [c.session, c])), within = readStale(o.stateDir).attendedMs;
 			cwds.clear();

@@ -39,8 +39,8 @@ export interface Bodies {
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
 	hold: { on: string; why: Why; until?: number; run?: string };
 	go: { on: string };
-	/** Somebody was told of the event `of`: until then sb sends it again. */
-	told: { of: number; session: string; name: string; as: "owner" | "lead" | "tower" };
+	/** Somebody was told of the event `of`, for the entry named where the event has several: until then sb sends it again. */
+	told: { of: number; entry?: string; session: string; name: string; as: "owner" | "lead" | "tower" };
 }
 export type Kind = keyof Bodies;
 export type Body = { [K in Kind]: { ev: K } & Bodies[K] }[Kind];

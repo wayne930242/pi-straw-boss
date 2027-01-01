@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { archivedCar, archiveDir, archiveIndex, readArchived } from "../train/archive.ts";
 import { trainboardDir } from "../train/board.ts";
 import { carFileName, type CarFile, endOf } from "../train/cars.ts";
+import { shipFate } from "../ship/fate.ts";
 import { isName } from "../train/spec.ts";
 import { slipsOfFiles, type Where, whereIs } from "./carplace.ts";
 import { carsFolderOk, readCar } from "../trainboard.ts";
@@ -30,10 +31,10 @@ function carsOnDisk(stateDir: string, link: string): CarFile[] {
 	}
 	return [...found.values()];
 }
-/** Of one head only: a link two heads share says nothing. */
+/** Of one head only: a link two heads share says nothing. A head no car has may be a ship entry's. */
 export function diskFate(stateDir: string, link: string): Where | undefined {
 	const slips = slipsOfFiles(carsOnDisk(stateDir, link));
-	return new Set(slips.map((s) => s.head)).size === 1 ? whereIs(slips, slips) : undefined;
+	return new Set(slips.map((s) => s.head)).size === 1 ? whereIs(slips, slips) : slips.length ? undefined : shipFate(stateDir, link);
 }
 /** Every folder was read and none names this head. A file that is there and does not read, a head two cars share, or a folder that is out of reach is no such answer. */
 export function carNowhere(stateDir: string, link: string): boolean {
