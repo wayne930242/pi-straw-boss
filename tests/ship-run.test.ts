@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -34,6 +34,26 @@ test("a command over its limit is ended with all it started, and time in a line 
 	const waited = await exec("while [ ! -e go ]; do sleep 0.05; done", { limitMs: 60, waits: async (dir) => { if (++looks === 10) writeFileSync(join(dir, "go"), ""); return true; } });
 	assert.deepEqual([waited.exit.code, waited.exit.late], [0, undefined]);
 	assert.ok(looks >= 10);
+});
+
+test("a command that hears no signal is told of its limit once", async () => {
+	const { exit, log } = await exec("trap '' TERM; i=0; while [ $i -lt 10 ]; do sleep 0.1; i=$((i + 1)); done", { limitMs: 60 });
+	assert.deepEqual([exit.late, log.filter((l) => /^sb: stopped after/.test(l)).length], [true, 1]);
+});
+
+const lives = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+for (const heavy of [undefined, "ship web: gate"]) test(`a command ends with its shell: what it left running is ended, and holds nothing up${heavy ? ", in a heavy slot too" : ""}`, async () => {
+	const { dir } = place(), env = { ...process.env, PI_CODING_AGENT_DIR: join(dir, "agent") }, home = join(dir, "agent", "straw-boss", "ship", ID), runner = createRunner({ dir: home, id: ID, cli: CLI, ended() {} });
+	runner.start(RUN, { command: "(sleep 30 && touch slept) & echo $!; exit 0", cwd: dir, limitMs: 60_000, ...(heavy ? { heavy } : {}) }, env);
+	await until(() => runner.exit(RUN) !== undefined, "its end", 50_000);
+	const left = Number(logLines(home, RUN).find((l) => /^\d+$/.test(l)));
+	assert.ok(left > 1);
+	assert.deepEqual([runner.exit(RUN)!.code, runner.exit(RUN)!.late, existsSync(join(dir, "slept")), lives(left)], [0, undefined, false, false]);
+});
+test("a server that went into a group of its own is not ended, but the run does not wait for it", async () => {
+	const server = `const c = require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: "inherit" }); console.log(c.pid); c.unref();`, { exit, log } = await exec(`'${process.execPath}' -e '${server}'`), pid = Number(log[0]);
+	assert.deepEqual([exit.code, lives(pid)], [0, true]);
+	process.kill(pid, "SIGKILL");
 });
 
 test("a command that is told to end says so", async () => {

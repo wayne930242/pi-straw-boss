@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { writeJson } from "../capacity.ts";
 import { createProcs, type Look, type Procs, type Tracked } from "../jobs/proc.ts";
 import { readLines } from "../lineboard.ts";
-import { endGroup } from "../procs/group.ts";
+import { endGroup, endLeft } from "../procs/group.ts";
 import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { readTable } from "../procs/table.ts";
 import { awakeStep, type Stamp } from "../server/awake.ts";
@@ -51,7 +51,7 @@ export function createRunner(o: { dir: string; id: string; cli: string; ended():
 	};
 }
 
-const SH = "/bin/sh", LOOK_MS = 5000, GRACE_MS = 6000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
+const SH = "/bin/sh", LOOK_MS = 5000, GRACE_MS = 6000, /** How long what a command left behind may take to end, and its pipes to close. */ LEFT_MS = 2000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
 export interface ExecIo { stateDir: string; env: NodeJS.ProcessEnv; err(text: string): void; cli?: string; lookMs?: number; signals?(leave: () => void): void; /** Whether the command waits in a line of sb now (`inLine`). */ waits?(): Promise<boolean> }
 /** `cli.mjs ship exec --id <registry>/<run>`: runs the command the server wrote down, and says how it ended. */
 export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
@@ -69,9 +69,9 @@ export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
 	for (const out of [child.stdout, child.stderr]) out.setEncoding("utf8");
 	child.stderr.on("data", write);
 	child.stdout.on("data", (chunk: string) => { const lines = (carry + chunk).split("\n"); carry = lines.pop()!; for (const l of lines) if (!PROGRESS.test(l)) write(`${l}\n`); }); // heavy run's own progress is no word of the command
-	const ended = new Promise<number | null>((done) => { child.once("close", done).once("error", (error) => (write(`sb: ${error.message}\n`), done(127))); });
-	let how: Pick<Exit, "stopped" | "late"> = {};
-	const stop = (why: typeof how) => { if (!how.stopped && !how.late) (how = why, void endGroup(child, { group: true, graceMs: GRACE_MS })); }; // heavy run ends its program's own group
+	const ended = new Promise<number | null>((done) => { child.once("exit", done).once("error", (error) => (write(`sb: ${error.message}\n`), done(127))); }), closed = new Promise<void>((done) => child.once("close", () => done()));
+	let how: Pick<Exit, "stopped" | "late"> = {}, over = false;
+	const stop = (why: typeof how) => { if (!over && !how.stopped && !how.late) (how = why, void endGroup(child, { group: true, graceMs: GRACE_MS })); }; // heavy run ends its program's own group
 	const every = io.lookMs ?? LOOK_MS, stamp = (): Stamp => ({ wall: Date.now(), mono: performance.now() }), waits = io.waits ?? (() => inLine(io, process.pid));
 	let used = 0, last = stamp(), looking = false;
 	const timer = setInterval(() => void (async () => {
@@ -82,12 +82,17 @@ export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
 			last = now;
 			if ((c.heavy !== undefined && !json(slot)) || await waits()) return; // it waits for a slot, or its turn on a line
 			used += step;
-			if (used > c.limitMs) (write(`\nsb: stopped after ${Math.round(c.limitMs / 60_000)} minutes, the limit\n`), stop({ late: true }));
+			if (used > c.limitMs && !how.late && !over) (write(`\nsb: stopped after ${Math.round(c.limitMs / 60_000)} minutes, the limit\n`), stop({ late: true }));
 		} finally { looking = false; }
 	})(), every);
 	const code = await ended;
-	if (child.pid !== undefined) forgetOwned(child.pid);
+	over = true;
 	clearInterval(timer);
+	if (child.pid !== undefined) forgetOwned(child.pid);
+	// Its shell's end is the command's: a server it left running holds the pipes and would hold the lane. What is in its group ends; what went into a group of its own only loses the log.
+	const group = c.heavy === undefined ? child.pid : json<{ pid?: number }>(slot)?.pid;
+	await Promise.all([group === undefined ? undefined : endLeft(group, LEFT_MS).catch((error: Error) => write(`sb: what it left running was not ended: ${error.message}\n`)), new Promise<void>((done) => { const wait = setTimeout(done, LEFT_MS); void closed.then(() => (clearTimeout(wait), done())); })]);
+	for (const out of [child.stdout, child.stderr]) out.destroy();
 	if (carry && !PROGRESS.test(carry)) write(carry);
 	closeSync(log);
 	writeJson(dir, "exit.json", { code, ...how, at: Date.now() } satisfies Exit);

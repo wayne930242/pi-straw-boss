@@ -997,6 +997,6 @@ test("heavy run prints only its waiting lines, as before link jobs; with SB_HEAV
 	assert.deepEqual(out, [], "no line when no wait");
 	assert.equal(await runHeavy(["run", "--class", "test", "--tier", "normal", "--session", "s-n", "--name", "t", "--label", "t", "--", "sh", "-c", `echo "x$SB_HEAVY_SLOT_FILE" > '${seen}'`], { ...io, env: { ...io.env, SB_HEAVY_SLOT_FILE: slot } }), 0);
 	assert.deepEqual(out, []);
-	assert.equal(typeof JSON.parse(readFileSync(slot, "utf8")).at, "number");
+	assert.deepEqual(Object.entries(JSON.parse(readFileSync(slot, "utf8"))).map(([k, v]) => [k, typeof v]), [["at", "number"], ["held", "boolean"], ["pid", "number"]], "and the program that runs then");
 	assert.equal(readFileSync(seen, "utf8"), "x\n", "the program does not inherit it");
 });
