@@ -314,7 +314,8 @@ export function holdRole(dir: string, file: string, seen: number, now: number, h
 		const r = putAway(loadRecord(recordPath(dir, file)));
 		if (r?.file !== file || r.ended.at !== seen) return;
 		const { pressed, hand, wake, wakeAt, unmet, advice, ends, joined, joinedAt, red, critical, failures, failed, told, unservedAt, away, ...rest } = r.park, at = Math.max(now, seen + 1);
-		const park: Parked = { ...(wake && !pressed ? meet(rest, wakeWords({ wake, ends }), now) : rest), until: his.until ?? at + 30 * DAY, ...(his.unkept && { unkept: true as const }),
+		const unkept = rest.unkept ?? his.unkept, due = [...(wake && !pressed ? wakeWords({ wake, ends }) : []), ...(unkept ? ['message'] : [])];
+		const park: Parked = { ...meet(rest, due, now), until: his.until ?? at + 30 * DAY, ...(unkept && { unkept }),
 			byBoss: { at, since: rest.byBoss?.since ?? seen, due: rest.byBoss?.due ?? rest.until, ...(his.until !== undefined && { until: his.until }), ...(his.why && { why: his.why }) } };
 		if (!validPark(park, at)) throw new Error('This pause cannot be written');
 		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });

@@ -131,9 +131,9 @@ export const deathKey = (file: string): string | undefined => {
 
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
-export interface Missed { at: number; from: string; text: string; dlv?: string; /** The broker took it as well, under this message id: it brings it when the session opens within a day. */ broker?: { id?: string } }
+export interface Missed { at: number; from: string; text: string; dlv?: string; /** The broker took it as well, under this message id: it brings it when the session opens within a day. `back`: sb took it back, unless the session had it by then. */ broker?: { id?: string; back?: true } }
 /** What sb has to tell a put-away main itself. What the broker has as well counts only under his pause, which can outlast the broker's day; without one the broker alone brings it. */
-export const ownMail = (missed: Missed[], park?: Pick<Parked, 'byBoss'>) => park?.byBoss ? missed : missed.filter(m => !m.broker);
+export const ownMail = (missed: Missed[], park?: Pick<Parked, 'byBoss'>) => park?.byBoss ? missed : missed.filter(m => !m.broker || m.broker.back);
 export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; /** `joinedAt` of the pi the text was written for. */ opened?: number; batches: number; pending?: { text: string; count: number }; /** When the last batch arrived, and the ends the wake named (waitparking.ts `Parked.ends`). */ at?: number; ends?: string[] }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
 
 export function readLedger(stateDir: string, file: string, session = idOfName(file) ?? ""): Ledger {
@@ -169,11 +169,14 @@ export const failedIn = (l: Ledger, now: number) => l.attempts.filter((a) => a.o
 /** `whole`: the full text, also of a session that is not put away yet. */
 export function noteMissed(stateDir: string, file: string, now: number, from: string, text: string, dlv?: string, whole = false, broker?: Missed['broker']): void {
 	const parked = putAway(loadRecord(recordPath(stateDir, file)));
-	updateLedger(stateDir, file, now, (l) => void l.missed.push({ at: now, from: from.slice(0, 80), text: parked || whole ? text : text.slice(0, 2000), ...(dlv && { dlv }), ...(broker && { broker }) }));
+	updateLedger(stateDir, file, now, (l) => {
+		if (broker?.id && l.missed.some(m => m.broker?.id === broker.id)) return; // another try of the same message
+		l.missed.push({ at: now, from: from.slice(0, 80), text: parked || whole ? text : text.slice(0, 2000), ...(dlv && { dlv }), ...(broker && { broker }) });
+	});
 }
-/** The text of a message that the broker took for a put-away main: his pause may come before it is opened. It is the broker's to bring, so a ledger that cannot be written is no failure of the message. */
-export function noteQueued(stateDir: string, file: string, now: number, from: string, text: string, id?: string): void {
-	try { noteMissed(stateDir, file, now, from, text, undefined, false, { ...(id && { id }) }); } catch { /* as before: the broker has it for a day */ }
+/** The text of a message that the broker took for a put-away main: his pause may come before it is opened. It is the broker's to bring, so a ledger that cannot be written is no failure of the message. True: sb has it. */
+export function noteQueued(stateDir: string, file: string, now: number, from: string, text: string, id?: string): boolean {
+	try { noteMissed(stateDir, file, now, from, text, undefined, false, { ...(id && { id }) }); return true; } catch { return false; /* as before: the broker has it for a day */ }
 }
 
 /** The lock that keeps a pi tower and the server's tower from reviving one file at once: created with `wx`, and taken over only when it is older than 5 minutes (a revive waits 60 s at most for its pi). */
@@ -362,7 +365,7 @@ export function roleRefusal(r: DeadRow, o: { reportDelegate?:string; integration
 
 export { REARM_TEXT }; // moments.ts
 /** A message that the broker may bring as well says so: it is then the same one. An hour more than the broker's day, for an opening that took its time. */
-const twice = (m: Missed, now: number) => m.broker && now - m.at < DAY_MS + HOUR ? ' (it may come through intercom as well, and is then the same message)' : '';
+const twice = (m: Missed, now: number) => m.broker && !m.broker.back && now - m.at < DAY_MS + HOUR ? ' (it may come through intercom as well, and is then the same message)' : '';
 export const keptText = (missed: Missed[], now = Date.now()) => missed.map(m => `Message from ${m.dlv ? `command center (${line(m.from)})` : line(m.from)}${twice(m, now)}: ${line(m.text)}`).join('\n');
 /** Each time loop of a reopened tab in one place, so that every round missed runs once: by the main where the package makes up none, by the package where it does (parkloops.ts `DatedLoop`). `opened`: a minute after it is no missed one. */
 function loopLines(loops: readonly DatedLoop[], opened: number) {
@@ -381,7 +384,7 @@ const MET: Record<string, string> = { answer: 'an answer to its card, which the 
 function pauseLines({ byBoss: b, met = [], unread = [], unkept }: Parked, missed: Missed[], now: number) {
 	if (!b) return [];
 	const kept = missed.some(m => m.from !== BOSS), lone = 'that only intercom had, which forgets it after a day (if none has come through it, ask those who write to you)';
-	const message = !kept ? `a message ${lone}` : `a message, kept below${unkept ? `; and one ${lone}` : ''}`, said = (what: string) => what === 'message' ? message : MET[what] ?? line(what);
+	const message = !kept ? `a message ${lone}` : `a message, kept below${unkept === 'perhaps' ? '; if a tab with an older sb wrote just then too, only intercom had that one, for a day' : unkept ? `; and one ${lone}` : ''}`, said = (what: string) => what === 'message' ? message : MET[what] ?? line(what);
 	const advice = new Set(met.flatMap(m => ADVICE[m.what.slice(m.what.lastIndexOf(' ') + 1)] ?? [])), hours = Math.round((now - b.at) / HOUR);
 	return [`The boss had paused it since ${new Date(b.at).toISOString()} (${hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`})${b.why ? `: ${line(b.why)}` : ''}. ${met.length ? `Meanwhile, without waking you: ${met.map(m => `${said(m.what)} (${new Date(m.at).toISOString()})`).join('; ')}.` : unread.length ? '' : 'None of its waits ended meanwhile.'}`.trim(),
 		...(unread.length ? [`sb could not see whether these ended: ${unread.map(line).join(', ')}. Look where that work is done.`] : []), ...advice];

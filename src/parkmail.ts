@@ -1,10 +1,10 @@
 import type { ToolResultEvent } from '@earendil-works/pi-coding-agent';
 import { idOfName, noteMissed, noteQueued, sessionNotes } from './revive.ts';
-import { parkedRoles, readRecords, type Sleeping, wakeParked } from './roles.ts';
+import { changePark, parkedRoles, readRecords, type Sleeping, wakeParked } from './roles.ts';
 import { line } from './safetext.ts';
 import { closedTabs } from './selfwrap.ts';
 import type { Kit } from './state.ts';
-import { HIS_PAUSE, IN_BROKER, KEPT_FOR_HIM, standing } from './waitparking.ts';
+import { HIS_PAUSE, IN_BROKER, KEPT_FOR_HIM, meet, QUEUED_HERE, standing } from './waitparking.ts';
 
 // What pi-intercom's own tool does with a message to a parked main (docs/specs/2026-12-26-wait-parking.md, "From the last turn to the next"). The broker knows only that the session is not connected, so sb wakes the main for
 // mail that waits for it, and tells the sender whom it wrote to and whether that wakes it. pi-intercom is a foreign package: this reads its result and changes nothing there.
@@ -42,29 +42,40 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 	const say = (text: string) => ({ content: [...e.content, { type: 'text' as const, text }] });
 	// Under his pause nothing wakes it. The broker forgets after a day, so sb keeps the text itself, whether or not the broker took it, and whatever the refusal says.
 	const mine = wakes(roles, raw), his = mine && standing(mine.park) ? mine : undefined;
+	// Of a handover sb sees the next task alone: pi-intercom writes the rest itself. Nor does sb keep attachments, so the text says that there were some.
+	const files = Array.isArray(input.attachments) ? input.attachments.length : 0;
+	const body = typeof input.message !== 'string' || input.action === 'handover' ? undefined : !files ? input.message
+		: `${input.message} (with ${files} attachment${files > 1 ? 's' : ''}, which ${queued ? 'went through intercom alone; it forgets them after a day' : 'did not arrive'})`;
+	const alone = (r: Sleeping) => changePark(guiDir, r.file, r.ended.at, p => ({ ...(p.byBoss ? meet(p, ['message'], cfg.now()) : p), unkept: true }));
 	const keep = (r: Sleeping) => {
 		const name = remote() ? r.park.session : label(rowOf(r));
-		if (typeof input.message !== 'string') return say(`sb: ${name}: ${HIS_PAUSE}. ${queued ? 'The broker keeps this for at most 24 hours, and sb has no text of it' : 'This did not reach it'}. Send it as a message: sb keeps that until he continues.`);
-		noteMissed(guiDir, r.file, cfg.now(), me(), input.message, undefined, false, queued ? { ...(details.messageId && { id: details.messageId }) } : undefined);
-		return say(`sb: ${name} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${input.attachments?.length ? ' sb keeps no attachments: send those once it is open.' : ''}`);
+		if (body === undefined) {
+			if (queued) alone(r);
+			return say(`sb: ${name}: ${HIS_PAUSE}. ${queued ? 'The broker keeps this for at most 24 hours' : 'This did not reach it'}, and sb has no text of it. Write all of it into the message of a send to its full id (intercom {action: "send", to: "${r.park.session}", message}): sb keeps that until he continues.`);
+		}
+		noteMissed(guiDir, r.file, cfg.now(), me(), body, undefined, false, queued ? { ...(details.messageId && { id: details.messageId }) } : undefined);
+		return say(`sb: ${name} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${files ? ' sb keeps no attachments: send those once it is open.' : ''}`);
 	};
-	// A name that several sessions have may have meant another one: below it is his only when sb knows no other.
-	if (his && (queued || !/^Multiple /.test(details.reason ?? ''))) return keep(his);
-	if (mine && !his && queued && typeof input.message === 'string') noteQueued(guiDir, mine.file, cfg.now(), me(), input.message, details.messageId); // his pause may come before the look that opens it
+	// A refusal by name may have come from another session of that name: below it is his only when sb knows no other.
+	if (his && (queued || details.reason === 'Session not found' || same(his.park.session, to))) return keep(his);
+	// His pause may come before the look that opens it.
+	const noted = !!mine && queued && body !== undefined && noteQueued(guiDir, mine.file, cfg.now(), me(), body, details.messageId);
+	if (mine && queued && !noted) alone(mine);
 	let woke = false;
-	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, IN_BROKER);
-	else if (owner && details.reason === 'Session not found' && input.action === 'send' && typeof input.message === 'string') {
-		noteMissed(guiDir, owner.file, cfg.now(), me(), input.message);
+	if (owner && queued) woke = !!wakeParked(guiDir, owner.park.session, noted ? QUEUED_HERE : IN_BROKER);
+	else if (owner && details.reason === 'Session not found' && input.action === 'send' && body !== undefined) {
+		noteMissed(guiDir, owner.file, cfg.now(), me(), body);
 		wakeParked(guiDir, owner.park.session, 'A local intercom message is waiting in sb.');
-		return { content: [{ type: 'text' as const, text: `sb kept the text for ${remote() ? owner.park.session : label(rowOf(owner))} and requested a wake.${input.attachments?.length ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
+		return { content: [{ type: 'text' as const, text: `sb kept the text for ${remote() ? owner.park.session : label(rowOf(owner))} and requested a wake.${files ? ' The broker did not accept the attachments; send those again when it is online.' : ''}` }] };
 	}
-	if (remote() || !matches(roles.map(rowOf), to).length) return;
+	if (remote() && !his || !matches(roles.map(rowOf), to).length) return;
 	// One he opened by hand keeps its record until it took its first message: the live list says that it is open.
 	const open = (await s.c?.listSessions().catch(() => undefined))?.map(x => ({ session: x.id, name: x.name ?? x.id })), live = new Set(open?.map(x => x.session));
 	const asleep = roles.filter(r => (open ? !live.has(r.park.session) : !r.park.joined)).map(rowOf);
 	const all = known(guiDir, to, open ?? [], asleep, cfg.now()), one = all[0];
 	if (!one || !all.some(r => r.parked !== undefined)) return;
 	if (his && all.length === 1) return keep(his);
+	if (remote()) return;
 	const paused = matches(roles.filter(r => standing(r.park)).map(rowOf), to);
 	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}${paused.length ? ` Not so ${paused.map(label).join('; ')}: ${HIS_PAUSE}, and sb keeps what is sent to its full id.` : ''}`);
 	const head = `sb: ${label(one)} is a parked main: its tab is closed until its wait ends.`;
