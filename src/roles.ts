@@ -309,12 +309,12 @@ export function changePark(dir: string, file: string, at: number, change: (p: Pa
 	}, 500);
 }
 /** His press over a main that is put away, or another time for one he has paused. Each press writes a new `ended.at`, so whoever read the record before finds another one, and it drops what an earlier opening left. Undefined: the record is not the one he saw. */
-export function holdRole(dir: string, file: string, seen: number, now: number, his: Pick<BossPause, 'until' | 'why'>): Parked | undefined {
+export function holdRole(dir: string, file: string, seen: number, now: number, his: Pick<BossPause, 'until' | 'why'> & Pick<Parked, 'unkept'>): Parked | undefined {
 	return sideLock(rolesDir(dir), keyOf(file), () => {
 		const r = putAway(loadRecord(recordPath(dir, file)));
 		if (r?.file !== file || r.ended.at !== seen) return;
 		const { pressed, hand, wake, wakeAt, unmet, advice, ends, joined, joinedAt, red, critical, failures, failed, told, unservedAt, away, ...rest } = r.park, at = Math.max(now, seen + 1);
-		const park: Parked = { ...(wake && !pressed ? meet(rest, wakeWords({ wake, ends }), now) : rest), until: his.until ?? at + 30 * DAY,
+		const park: Parked = { ...(wake && !pressed ? meet(rest, wakeWords({ wake, ends }), now) : rest), until: his.until ?? at + 30 * DAY, ...(his.unkept && { unkept: true as const }),
 			byBoss: { at, since: rest.byBoss?.since ?? seen, due: rest.byBoss?.due ?? rest.until, ...(his.until !== undefined && { until: his.until }), ...(his.why && { why: his.why }) } };
 		if (!validPark(park, at)) throw new Error('This pause cannot be written');
 		patchRecord(dir, file, { ended: { reason: 'parked', at }, park });

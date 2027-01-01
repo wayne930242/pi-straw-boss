@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { awayOf, holdAway, keepHeld, lookAway, PauseRefusal, wakeAway } from '../src/away.ts';
@@ -15,6 +15,7 @@ import { noteMissed, readLedger, takeLock } from '../src/revive.ts';
 import { reviveMain } from '../src/reviver.ts';
 import { changePark, loadRecord, unpark, wakeParked } from '../src/roles.ts';
 import { redRoom } from '../src/server/parkwatch.ts';
+import { createDeadWatch } from '../src/server/deadwatch.ts';
 import { directRoute } from '../src/server/towerdirect.ts';
 import { topicsDir, writeTopic } from '../src/topic.ts';
 import { BOSS, conditionOf, DAY, HOUR, mayWake } from '../src/waitparking.ts';
@@ -84,9 +85,11 @@ test('he is asked once, after 7 days, not with a picked time and not after 先�
 	const w = pauseRig(); pause(w); await w.look();
 	const at = (ms: number) => { w.clock.now = w.at + ms; const a = awayOf(w.dir, w.clock.now); return [a.needs.map(r => r.state), a.rows.map(r => r.state)]; };
 	assert.deepEqual(at(7 * DAY), [[], ['waits']], 'it was pressed a moment later'); assert.deepEqual(at(7 * DAY + 1), [['long'], []]);
-	keepHeld(w.dir, id, w.clock.now); assert.deepEqual(at(7 * DAY + 2), [[], ['waits']]);
+	keepHeld(w.dir, id, w.clock.now); keepHeld(w.dir, id, w.clock.now); assert.deepEqual(at(7 * DAY + 2), [[], ['waits']]);
 	await w.look(24 * DAY); await w.look(); assert.deepEqual(at(32 * DAY), [[], ['waits']]); assert.equal(w.calls.length, 0); assert.equal(awayOf(w.dir, w.clock.now).rows[0]!.overdue, undefined);
 	resume(w); await w.look(); assert.equal(w.calls.length, 1);
+	const early = pauseRig(); pause(early); await early.look(); assert.throws(() => keepHeld(early.dir, id, early.at + 6 * DAY), /not asked about it yet/); early.clock.now = early.at + 8 * DAY; assert.equal(early.read()?.byBoss?.kept, undefined);
+	assert.deepEqual(awayOf(early.dir, early.clock.now).needs.map(r => r.state), ['long'], 'an answer before the question is none');
 	const own = pauseRig(); assert.throws(() => keepHeld(own.dir, id, own.at), shut('open'), 'what he did not pause has nothing to keep');
 });
 
@@ -98,13 +101,113 @@ function oldValidPark(p: any, at: number) {
 	if (p.cwd !== undefined && (typeof p.cwd !== 'string' || !isAbsolute(p.cwd)) || ![p.links, p.tickets].every(strings)) return false;
 	return (p.wake === undefined || typeof p.wake === 'string') && (p.output === undefined || typeof p.output === 'string');
 }
-test('a tab of 0.210.2 takes the record, and a wake it writes is only noted', async () => {
+/** What a tab of 0.210.2 writes: its own fields over the record, past every rule of today. */
+const oldWrite = (w: PauseRig, more: object) => { const r = JSON.parse(JSON.stringify(loadRecord(w.path))); writeFileSync(w.path, JSON.stringify({ ...r, park: { ...r.park, ...more } })); return r; };
+const IN_BROKER = 'A local intercom message is waiting in the broker mailbox.';
+test('a tab of 0.210.2 takes the record, and a wake it writes is only noted; the welcome does not promise a text that only intercom had', async () => {
 	for (const until of [undefined, 3 * DAY, 30 * DAY]) {
 		const w = pauseRig(); pause(w, until === undefined ? {} : { until: w.at + until });
-		const r = JSON.parse(JSON.stringify(loadRecord(w.path))); assert.ok(oldValidPark(r.park, r.ended.at));
-		writeFileSync(w.path, JSON.stringify({ ...r, park: { ...r.park, wake: 'A local intercom message is waiting in the broker mailbox.', wakeAt: w.at } }));
+		const r = oldWrite(w, { wake: IN_BROKER, wakeAt: w.at }); assert.ok(oldValidPark(r.park, r.ended.at));
 		await w.look(); assert.deepEqual([w.calls.length, w.met(), w.read()?.wake], [0, ['message'], undefined]);
+		await w.look(2 * DAY); resume(w); await w.look(); assert.equal(w.told.length, 1);
+		assert.match(w.told[0]!, /a message that only intercom had, which forgets it after a day[^]*ask those who write to you/); assert.doesNotMatch(w.told[0]!, /kept below/);
 	}
+});
+test('a text that sb keeps does not hide that another one was with intercom alone', async () => {
+	for (const order of ['pause first', 'message first']) {
+		const w = pauseRig(); if (order === 'pause first') { pause(w); await w.look(); }
+		oldWrite(w, { wake: IN_BROKER, wakeAt: w.at }); if (order === 'message first') pause(w);
+		await w.look(); noteMissed(w.dir, w.file, w.clock.now, 'tower', 'Build is red'); await w.look(2 * DAY); resume(w); await w.look();
+		assert.match(w.told[0]!, /a message, kept below; and one that only intercom had[^]*Build is red/, order);
+	}
+});
+const mailKit = (w: PauseRig) => ({ s: {}, cfg: { now: () => w.clock.now }, guiDir: w.dir, me: () => 'sender' }) as never;
+/** pi-intercom's tool result for a message to the main, as sb reads it. */
+const mail = async (w: PauseRig, details: object, input: object) => JSON.stringify(await parkedMail(mailKit(w), { content: [], details, input: { to: id, action: 'send', ...input } } as never, () => false) ?? null);
+const queued = (w: PauseRig, message: string, messageId = 'm-1', more: object = {}) => mail(w, { delivered: true, delivery: 'queued', messageId }, { message, ...more });
+/** What pi-intercom leaves in the conversation once the broker has brought a message. */
+const brings = (w: PauseRig, messageId: string, text: string) => appendFileSync(w.file, `${JSON.stringify({ type: 'custom_message', customType: 'intercom_message', details: { from: { id: 'sender' }, message: { id: messageId, content: { text } } } })}\n`);
+test('a message the broker took just before the press is kept by sb: told after a day, with a mark within it, and once when it has come already', async () => {
+	for (const [after, comes] of [[2 * DAY, false], [HOUR, false], [HOUR, true]] as const) {
+		const w = pauseRig(); await queued(w, 'The release is at 5'); pause(w); await w.look(); assert.deepEqual([w.calls.length, w.met()], [0, ['message']]);
+		await w.look(after); if (comes) brings(w, 'm-1', 'The release is at 5');
+		resume(w); await w.look(); assert.equal(w.told.length, 1); assert.equal(w.read(), undefined); assert.deepEqual(readLedger(w.dir, w.file).missed, []);
+		if (comes) assert.doesNotMatch(w.told[0]!, /The release is at 5|kept below/);
+		else assert.match(w.told[0]!, after > DAY ? /a message, kept below[^]*\nMessage from sender: The release is at 5/ : /a message, kept below[^]*\nMessage from sender \(it may come through intercom as well[^)]*\): The release is at 5/);
+	}
+});
+test('without his pause a message the broker holds is not told by sb, wakes nothing by itself and is no kept mail', async () => {
+	const w = pauseRig(); await queued(w, 'For your information', 'm-1', { noWake: true });
+	assert.equal(w.read()?.wake, undefined); await w.look(); assert.equal(w.calls.length, 0); assert.equal(lookAway(w.dir, id, w.clock.now)?.mail, undefined);
+	await queued(w, 'The release is at 5', 'm-2'); assert.equal(w.read()?.wake, IN_BROKER); await w.look();
+	assert.equal(w.calls.length, 1); assert.equal(w.told.length, 1); assert.doesNotMatch(w.told[0]!, /Message from|For your information|release is at 5/);
+	assert.equal(w.read(), undefined); assert.deepEqual(readLedger(w.dir, w.file).missed, []);
+});
+test('whatever way a message to a paused main is refused, sb keeps it and says so', async () => {
+	const w = pauseRig(); pause(w); await w.look();
+	for (const [n, reason] of ['Target session is not currently connected; blocking asks are not queued', 'Session not found', 'Recipient went away'].entries()) {
+		const got = await mail(w, { error: true, messageId: `a-${n}`, delivered: false, reason }, { action: 'ask', message: `Which port ${n}?` });
+		assert.match(got, /is paused, and sb kept this message\. The boss paused it: it reads this when he continues\. Do not send it again, and expect no answer before that/, reason); assert.doesNotMatch(got, /boss_revive_main|until its wait ends/);
+	}
+	assert.match(await mail(w, { delivered: false, reason: 'Session not found' }, { action: 'handover' }), /only he continues it/);
+	const named = await mail(w, { delivered: false, reason: 'Multiple sessions named "Build" are connected. Use the session ID instead.' }, { to: 'Build', message: 'For one of them' }); assert.match(named, /sb kept this message/, 'sb knows one of that name');
+	assert.deepEqual(readLedger(w.dir, w.file).missed.map(m => m.text), ['Which port 0?', 'Which port 1?', 'Which port 2?', 'For one of them']);
+	await w.look(); resume(w); await w.look(); assert.equal(w.calls.length, 1); assert.doesNotMatch(w.told[0]!, /as well/, 'the broker took none of them');
+});
+test('「Wake now」 in /boss wait of a tab of 0.210.2 is his press', async () => {
+	for (const open of [false, true]) {
+		const w = pauseRig({ links: [link] }); pause(w); await w.look(); oldWrite(w, { wake: 'The boss requested a wake in /boss wait.' });
+		if (open) w.data.live = { pane: 'p9' };
+		await w.look(); await w.look(); assert.deepEqual([w.calls.length, w.told.length, w.read()], [open ? 0 : 1, 1, undefined]); assert.match(w.told[0]!, /The boss opened it by hand\./); assert.doesNotMatch(w.told[0]!, /Meanwhile/);
+	}
+});
+
+/** One look at `at`. A loop that never awaits would hold the whole process, so the clock itself ends it. */
+async function bounded(w: PauseRig, at: number, more: object = {}) {
+	let reads = 0; w.clock.now = at;
+	const d = { ...w.d, now: () => { if (++reads > 500) throw new Error('the look does not end'); return at; }, ...more };
+	await createDeadWatch(d as never).sweep(); assert.ok(reads <= 500, 'the look ends');
+}
+test('a pause with a time that he opens by hand around it: one welcome, and the look ends', { timeout: 20_000 }, async () => {
+	for (const how of ['30 seconds before', 'before, the server recovering', 'days after', 'after 繼續']) {
+		const w = pauseRig(), until = w.at + HOUR; pause(w, { until }); await w.look();
+		if (how === 'after 繼續') resume(w);
+		w.data.live = { pane: 'p9' }; if (how === 'before, the server recovering') await bounded(w, until - 5 * 60_000, { recovering: () => true });
+		await bounded(w, how === 'days after' ? until + 2 * DAY : until + 20_000);
+		assert.deepEqual([w.calls.length, w.told.length, w.read()], [0, 1, undefined], how);
+	}
+});
+test('a delivery ends when the record comes back and no mail is left', { timeout: 20_000 }, async () => {
+	const w = pauseRig(), until = w.at + HOUR; pause(w, { until }); await w.look(); let reads = 0;
+	await deliverPark(w.dir, w.row(), w.send, () => { if (++reads > 500) throw new Error('the delivery does not end'); return until + 1; });
+	assert.equal(w.told.length, 1); assert.ok(w.read()?.byBoss, 'his time is no press yet: the next look makes it one'); await w.look(0);
+});
+test('a link that ended since the last look is told at 繼續, and one that cannot be read is not called open', async () => {
+	for (const how of ['繼續', 'by hand', 'his time']) {
+		const w = pauseRig({ links: [link] }); pause(w, how === 'his time' ? { until: w.at + HOUR } : {}); await w.look(); w.land();
+		if (how === '繼續') resume(w); else if (how === 'by hand') w.data.live = { pane: 'p9' }; else w.clock.now = w.at + HOUR;
+		if (how === '繼續') await createDeadWatch(w.d).sweep('press'); else await w.look();
+		assert.equal(w.told.length, 1, how); assert.match(w.told[0]!, new RegExp(`Meanwhile, without waking you: ${link} landed`), how); assert.ok(readLedger(w.dir, w.file).parkedDelivery?.ends?.includes(`${link} landed`));
+	}
+	const w = pauseRig({ links: [link] }); pause(w); await w.look(); w.d.parking!.todoFate = () => { throw new Error('the car book cannot be read'); };
+	resume(w); await w.look(); assert.equal(w.told.length, 1, 'his press is not held up by it'); assert.match(w.told[0]!, new RegExp(`sb could not see whether these ended: ${link}`)); assert.doesNotMatch(w.told[0]!, /None of its waits ended/);
+	const open = pauseRig(); pause(open); await open.look(); resume(open); await open.look(); assert.match(open.told[0]!, /None of its waits ended meanwhile/);
+});
+test('opened by hand and closed before its welcome: his pause stands again as he had set it', async () => {
+	for (const until of [undefined, DAY]) for (const tries of [1, 3]) {
+		const w = pauseRig({ links: [link] }); pause(w, { ...(until && { until: w.at + until }) }); await w.look();
+		const { deliver } = w.d.parking!; w.data.live = { pane: 'p9' }; w.d.parking!.deliver = async () => { throw new Error('The parked conversation disconnected before delivery'); };
+		for (let n = 0; n < tries; n++) await w.look();
+		w.data.live = undefined; w.d.parking!.deliver = deliver; await w.look(); const p = w.read()!; assert.deepEqual([p.pressed, p.hand, p.failed, p.failures, p.wake], [undefined, undefined, undefined, undefined, undefined]);
+		w.land(); noteMissed(w.dir, w.file, w.clock.now, 'tower', 'Build is red'); await w.look(); await w.look();
+		assert.deepEqual([w.calls.length, w.told.length, w.met()], [0, 0, ['message', `${link} landed`]]);
+		if (until) await w.look(until); else { resume(w); await w.look(); }
+		assert.equal(w.calls.length, 1); assert.equal(w.told.length, 1); assert.equal(w.read(), undefined); assert.match(w.told[0]!, /Build is red/);
+	}
+});
+test('his reason reaches no terminal with control characters', async () => {
+	const w = pauseRig(); assert.equal(pause(w, { why: ' a\u001b[2Jb\u202e ' }).why, 'a\\x1b[2Jb\\u202e'); await w.look();
+	assert.doesNotMatch(awayText(w.dir, w.clock.now, new Set()), /[\u001b\u202e]/); assert.equal(pause(w, { why: '  ' }).why, undefined);
 });
 
 test('a press while Herdr still lists the old pane holds', async () => {

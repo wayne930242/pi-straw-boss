@@ -5,12 +5,12 @@ import { capDir, readCaps } from './capacity.ts';
 import { fromTail, todoSnapshot } from './peertargets.ts';
 import { devicePool } from './pool/store.ts';
 import { line } from './safetext.ts';
-import { type DeadRow, goesBy, idOfName, noteMissed, readLedger, ReviveBusy, ReviveRefused, takeLock } from './revive.ts';
+import { type DeadRow, goesBy, idOfName, noteMissed, ownMail, readLedger, ReviveBusy, ReviveRefused, takeLock } from './revive.ts';
 import { changePark, holdRole, parkedRoles, readRecords, reopenRole, type Sleeping } from './roles.ts';
 import { closedTabs, type ClosedTab, forgetClosed } from './selfwrap.ts';
 import { redNow } from './server/loadstate.ts';
 import { repoAt } from './topic.ts';
-import { BOSS, BY_HAND, conditionOf, DAY, HIS_PAUSE, OVERDUE_MS, type Parked, putAway, ROOM_MS, standing } from './waitparking.ts';
+import { BOSS, BY_HAND, conditionOf, DAY, HIS_PAUSE, IN_BROKER, OVERDUE_MS, type Parked, putAway, ROOM_MS, standing } from './waitparking.ts';
 
 // Paused work (docs/specs/2026-12-26-wait-parking.md, "The list"; docs/specs/2027-01-01-one-pause.md): one folded line, the list behind it, a look into one without opening it, his pause over it, and the wake by hand. The terminal, the page, `board_read`
 // and the towers' tools all read it here, in the words of src/contracts/pause.ts.
@@ -140,7 +140,7 @@ export function lookAway(dir: string, who: string, now: number, workspace?: stri
 	const todos = tasks.filter(t => t.status !== 'deleted').map(({ id, subject, status, metadata: m }) => ({ id, subject, status, ...(text(m?.waitsOn) && { waitsOn: text(m?.waitsOn) }), ...(text(m?.until) && { until: text(m?.until) }) }));
 	const answer = lastAnswer(file)?.slice(0, 4000), more = { ...(folder && { folder }), file, ...(answer && { answer }), todos };
 	if ('closed' in hit) { const { at, ...row } = closedRow(hit.closed); return { ...row, since: at, waits: [], ...more }; }
-	const { park } = hit.parked, row = rowOf(dir, hit.parked, now), mail = readLedger(dir, file, park.session).missed.length;
+	const { park } = hit.parked, row = rowOf(dir, hit.parked, now), mail = ownMail(readLedger(dir, file, park.session).missed, park).length;
 	const links = [...new Set([...park.links, ...(park.met ?? []).map(m => linkIn(m.what))])], subject = (link: string) => behind(dir, links, now).get(link)?.subject;
 	if (row.hold?.met) row.hold = { ...row.hold, met: row.hold.met.map(m => ((name) => (name ? { ...m, name } : m))(subject(linkIn(m.what)))) };
 	return { ...row, waits: named(dir, park.links, now), ...(park.links.length && { waitsFor: park.links.map(link => ({ link, ...(subject(link) && { name: subject(link) }) })) }), ...(mail && { mail }), ...(park.wake && { wake: park.wake }), ...more };
@@ -164,15 +164,17 @@ export function holdAway(dir: string, who: string, o: { until?: number; why?: st
 	let release: () => void;
 	try { release = takeLock(dir, file, now); } catch (error) { throw error instanceof ReviveBusy ? busy() : error; }
 	try {
-		const held = holdRole(dir, file, ended.at, now, { until: o.until, why: o.why?.trim() });
+		const unkept = park.wake === IN_BROKER && !readLedger(dir, file, park.session).missed.some(m => m.broker); // an older sb left the text with the broker alone
+		const held = holdRole(dir, file, ended.at, now, { until: o.until, why: o.why && line(o.why.trim()), ...(unkept && { unkept }) });
 		if (!held) throw busy();
 		return { session: park.session, name: park.name, hold: holdOf(held)! };
 	} finally { release(); }
 }
-/** 先放著: the question after 7 days is answered, and not asked again in this pause. */
+/** 先放著: the question after 7 days is answered, and not asked again in this pause. Before it is asked there is nothing to answer. */
 export function keepHeld(dir: string, who: string, now: number): { session: string; name: string } {
-	const { file, ended, park } = pausable(dir, who, now, () => false);
+	const hit = pausable(dir, who, now, () => false), { file, ended, park } = hit;
 	if (!park.byBoss) throw new PauseRefusal(`${line(park.name)} waits for its own condition: there is nothing to keep.`, 'open');
+	if (!park.byBoss.kept && rowOf(dir, hit, now).state !== 'long') throw new ReviveRefused(`${line(park.name)}: the boss is not asked about it yet, so there is nothing to keep.`);
 	changePark(dir, file, ended.at, p => p.byBoss && !p.byBoss.kept ? { ...p, byBoss: { ...p.byBoss, kept: now } } : p);
 	return { session: park.session, name: park.name };
 }
@@ -186,7 +188,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 	const hit = find(dir, who, now, o.workspace);
 	if (!hit) return;
 	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, his = o.by === BOSS && o.why === undefined, reason = o.why ?? (his ? BY_HAND : `${line(o.by)} opened it by hand.`), pressed = his ? true as const : undefined;
-	const note = (file: string) => { if (words && !readLedger(dir, file, session).missed.some(m => m.from === o.by.slice(0, 80) && m.text === words)) noteMissed(dir, file, now, o.by, words); };
+	const note = (file: string) => { if (words && !readLedger(dir, file, session).missed.some(m => !m.broker && m.from === o.by.slice(0, 80) && m.text === words)) noteMissed(dir, file, now, o.by, words); };
 	let already = false, critical = false, free = his, barred = false;
 	if ('parked' in hit) {
 		const { file, ended } = hit.parked;

@@ -35,6 +35,8 @@ test('board/pause, board/keep and board/wake: 掛起, 先放著 and 繼續', asy
 	const done = await post('pause', { session: id, until, why: 'after the demo' });
 	assert.deepEqual([done.status, done.body.accepted, done.body.hold.until, done.body.hold.why, done.body.hold.stopping, done.body.hold.due], [200, true, until, 'after the demo', true, w.at + 10 * DAY]);
 	assert.equal((await post('pause', { session: id })).body.hold.until, undefined, 'another press, without a time'); assert.equal(w.read()?.byBoss?.until, undefined);
+	assert.deepEqual(((r) => [r.status, r.body.error, r.body.why])(await post('keep', { session: id })), [409, 'refused', undefined], 'nobody asked yet'); assert.equal(w.read()?.byBoss?.kept, undefined);
+	changePark(w.dir, w.file, loadRecord(w.path)!.ended!.at, p => ({ ...p, byBoss: { ...p.byBoss!, at: Date.now() - 8 * DAY } }));
 	assert.deepEqual((await post('keep', { session: id })).body, { accepted: true }); const { kept } = w.read()!.byBoss!; assert.ok(kept); await post('keep', { session: id }); assert.equal(w.read()!.byBoss!.kept, kept);
 	assert.equal(kicks(), 0);
 	assert.deepEqual((await post('wake', { session: id, text: 'Go on' })).body, { accepted: true, status: 'asked' }); assert.equal(kicks(), 1);
