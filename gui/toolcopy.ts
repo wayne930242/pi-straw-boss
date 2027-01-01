@@ -42,6 +42,7 @@ export const roles = new Map<string, Role>([
 	["reader", { tasks: ["docs"], zh: ["試讀", "第一次讀的人看懂了什麼", "第一次讀你的文章，回報看懂了什麼、哪裡讀不懂，不改原稿。"], en: ["Read a draft", "Reports what a first-time reader understood.", "Reads the draft without editing and tells you what was clear and what was confusing."] }],
 	["visual-tester", { tasks: ["qa"], zh: ["檢查畫面", "打開做好的畫面，回報看到的問題", "打開做好的畫面，照著操作一遍，回報看到的問題。"], en: ["Check screens", "Opens the finished page and reports problems.", "Tries the finished interface and reports what it sees for you to judge."] }],
 	["media-tester", { tasks: ["qa"], zh: ["聽看錄影", "檢查影片和錄音，標出時間點", "檢查影片和錄音，把問題和出現的時間一併告訴你。"], en: ["Check recordings", "Marks issues in audio and video by time.", "Watches or listens to a recording and reports when each issue occurs."] }],
+	["deployer", { tasks: [], zh: ["查部署失敗", "部署失敗時找出原因", "上線清單部署失敗時，讀紀錄和改動，判斷要再試一次、是哪個改動造成的，或先暫停。"], en: ["Look into a failed deploy", "Finds out why a deploy failed.", "Reads the log and the changes when a deploy of the ship list fails, then says whether to try again, which change is at fault, or to hold."] }],
 ]);
 export function roleText(name: string) {
 	const role = roles.get(name);

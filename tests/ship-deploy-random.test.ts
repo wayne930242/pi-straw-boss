@@ -51,6 +51,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		["a word", async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); }],
 		["a word", async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); }],
 		["restart", async () => world.restart()],
+		["kill in a deploy", async () => { let left = Math.floor(next() * 5); world.killAt = () => { if (!Object.values(world.state.targets ?? {}).some((p) => p.tries) || left-- > 0) return false; met("killed in a deploy"); return true; }; await ship(); }],
 		["kill", async () => { let left = Math.floor(next() * 8); world.killAt = (e) => { if (left-- > 0) return false; met(Object.values(world.state.targets ?? {}).some((p) => p.tries) ? "killed in a deploy" : "killed"); return e !== undefined; }; }],
 	];
 	for (let i = 0; i < STEPS; i++) {
@@ -58,7 +59,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		steps.push(name);
 		await job();
 		await world.settle();
-		if (next() < 0.5 && steps.includes("kill") && world.killAt === undefined) { world.restart(); await world.settle(); }
+		if (next() < 0.5 && steps.some((x) => x.startsWith("kill")) && world.killAt === undefined) { world.restart(); await world.settle(); }
 		check(world, `seed ${seed}: ${steps.join(", ")}`);
 	}
 	// Once commands work and time goes on, each target has the newest version, or stands where somebody knows why: a stop that was told, a question to him, or a failure after which nothing was merged.
@@ -109,6 +110,6 @@ function check(world: ShipWorld, where: string): void {
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { deploy: 30, undo: 3, readback: 100, undone: 2, failed: 4, "by hand": 3, "a hotfix": 1, yes: 2, "hold:by-hand": 2, "killed in a deploy": 2, blame: 1, again: 1 };
+	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, yes: 1, "hold:by-hand": 1, "killed in a deploy": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
 });

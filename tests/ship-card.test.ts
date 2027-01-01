@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const tower = () => writeService(slot, { workspace: "wA", label: "Alpha", id: "sb-tower-wa", name: "tower", pane: "wA:p0", tab: "wA:t0", created: new Date(now).toISOString(), seq: 1 });
 const failures: string[] = [], sync = () => createShipCards({ slot, now: () => now, lang: () => "en", asks: () => asks, log: (event, facts) => void failures.push(`${event} ${JSON.stringify(facts)}`) }).sync();
-const all = () => loadMemory(slot, "wA").memory.entries, open = () => all().filter((e) => e.state === "open" && e.ship);
+const all = () => loadMemory(slot, "wA").memory.entries, open = () => all().filter((e) => e.state === "open" && e.shipAsk);
 const events: string[] = [], press = (id: string, option: number, act = "choose") => pressRequest({
 	slot, now: () => now, log: { line() {}, hide() {} }, locale: "en", live: async () => true, send: async () => ({ status: "delivered" }), boss: (text: string) => void events.push(text),
 	shipPress: (ask: ShipCardAsk) => { if (gone) throw new Error("It changed meanwhile, so nothing was done."); yes.push(ask); },
@@ -59,7 +59,7 @@ test("a question that changed closes its card, and a press on it does nothing", 
 	assert.equal(open().length, 0);
 	asks = [Q("y1")];
 	sync();
-	assert.equal(open()[0]?.ship?.id, "y1", "asked again, it has a card again");
+	assert.equal(open()[0]?.shipAsk?.id, "y1", "asked again, it has a card again");
 });
 
 test("not yet is no yes, and it does not come back at once; an agent that closes the card says nothing for him", async () => {
@@ -74,7 +74,6 @@ test("not yet is no yes, and it does not come back at once; an agent that closes
 	sync();
 	assert.deepEqual([yes, open().length], [[], 0]);
 	now += 3 * DAY;
-	updateMemory(slot, "wA", now, () => undefined); // what ended a day ago is forgotten as the tower writes
 	sync();
 	assert.deepEqual([yes, open().length], [[], 1], "later it is asked again");
 });

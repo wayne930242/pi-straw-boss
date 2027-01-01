@@ -246,9 +246,9 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now); // first: when it is refused, the rule is untouched
 				d.rulePress?.(next.entry.rule, p.option!, via, next.card?.from?.id, `card:${workspace}:${next.entry.id}`);
 			}
-			if (next.entry.ship && p.act === "choose") {
+			if (next.entry.shipAsk && p.act === "choose") {
 				resolveWait(m, next.entry.id, next.card!.options![p.option!]!.label, now);
-				if (p.option === DEPLOY) try { if (!d.shipPress) throw new Error("the ship list is not kept here"); d.shipPress(next.entry.ship); } catch (error) { throw new Refused((error as Error).message); }
+				if (p.option === DEPLOY) try { if (!d.shipPress) throw new Error("the ship list is not kept here"); d.shipPress(next.entry.shipAsk); } catch (error) { throw new Refused((error as Error).message); }
 			}
 			return next;
 		}, undefined, byOf(via)).value;
@@ -275,7 +275,7 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 		} catch { /* the wait was resolved or dropped meanwhile: the event below still goes */ }
 	}
 	const text = plan.event(status ?? "");
-	if (!plan.entry.rule && !plan.entry.ship) d.boss(text); // the rule itself says what holds now: nothing is left for a tower to do
+	if (!plan.entry.rule && !plan.entry.shipAsk) d.boss(text); // the rule itself says what holds now: nothing is left for a tower to do
 	d.log.line("tower-memory", { workspace, op: "press", act: plan.act, id: plan.entry.id, by: "boss", via, ...(status ? { delivery: status } : {}) });
 	const kept = updateMemory(d.slot, workspace, d.now(), () => undefined).memory;
 	return { status: 200, body: { ...memoryView(kept), id: plan.entry.id, ...(kept.entries.find((x) => x.id === plan.entry.id)?.press ? { press: kept.entries.find((x) => x.id === plan.entry.id)!.press } : {}) } };

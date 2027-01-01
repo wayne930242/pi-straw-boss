@@ -4,7 +4,7 @@ import { HEAD_KEY } from "../headkey.ts";
 import type { Question } from "../ship/allow.ts";
 import { type Lang, line, plain, sayIn, word } from "../ship/words.ts";
 import type { Slot } from "./record.ts";
-import { addCardWait, type Entry, lapsed, loadMemory, resolveWait, type ShipCardAsk, updateMemory } from "./towermemory.ts";
+import { addCardWait, type Entry, lapsed, readMemory, resolveWait, type ShipCardAsk, updateMemory } from "./towermemory.ts";
 import { listServices, readHeadService, readService, towerKeys } from "./towerstore.ts";
 import type { Card } from "./waitcard.ts";
 
@@ -25,10 +25,10 @@ export function shipCard(q: ShipAsk, lang: Lang): Card | undefined {
 	return card.happened.length + card.do.length > CARD_MAX ? undefined : card;
 }
 
-interface Kept { workspace: string; entry: Entry & { ship: ShipCardAsk } }
+interface Kept { workspace: string; entry: Entry & { shipAsk: ShipCardAsk } }
 export function createShipCards(d: { slot: Slot; now(): number; lang(): Lang; asks(): ShipAsk[]; log(event: string, facts: Record<string, string | number | boolean>): void }) {
-	const { slot } = d, cards = (): Kept[] => [HEAD_KEY, ...towerKeys(slot)].flatMap((workspace) => loadMemory(slot, workspace).memory.entries.flatMap((entry) => (entry.ship ? [{ workspace, entry: entry as Kept["entry"] }] : [])));
-	const close = ({ workspace, entry }: Kept) => void updateMemory(slot, workspace, d.now(), (m) => { delete resolveWait(m, entry.id, undefined, d.now()).ship; }); // without its question: should that be asked again, it gets a card of its own
+	const { slot } = d, cards = (): Kept[] => [HEAD_KEY, ...towerKeys(slot)].flatMap((workspace) => readMemory(slot, workspace, d.now()).memory.entries.flatMap((entry) => (entry.shipAsk ? [{ workspace, entry: entry as Kept["entry"] }] : [])));
+	const close = ({ workspace, entry }: Kept) => void updateMemory(slot, workspace, d.now(), (m) => { delete resolveWait(m, entry.id, undefined, d.now()).shipAsk; }); // without its question: should that be asked again, it gets a card of its own
 	const held = (workspace: string) => Boolean(workspace === HEAD_KEY ? readHeadService(slot) : readService(slot, workspace));
 	return {
 		/** One card he can press for each question, and none for a question that is over. One he put off, or that an agent closed, does not come back while the tower remembers it, a day: the list asks on. */
@@ -36,13 +36,13 @@ export function createShipCards(d: { slot: Slot; now(): number; lang(): Lang; as
 			try {
 				const asks = d.asks(), now = d.now(), all = cards();
 				if (!asks.length && !all.length) return;
-				const open = all.filter((c) => c.entry.state !== "resolved"), ours = (c: Kept, q: ShipAsk) => c.entry.ship.repo === q.repo && c.entry.ship.id === q.id, good = open.filter((c) => asks.some((q) => ours(c, q)) && ["open", "answered"].includes(c.entry.state!) && !lapsed(c.entry, now) && held(c.workspace));
+				const open = all.filter((c) => c.entry.state !== "resolved"), ours = (c: Kept, q: ShipAsk) => c.entry.shipAsk.repo === q.repo && c.entry.shipAsk.id === q.id, good = open.filter((c) => asks.some((q) => ours(c, q)) && ["open", "answered"].includes(c.entry.state!) && !lapsed(c.entry, now) && held(c.workspace));
 				for (const c of open) if (!good.includes(c)) close(c);
 				const workspace = readHeadService(slot) ? HEAD_KEY : listServices(slot)[0]?.workspace;
 				for (const q of workspace ? asks : []) {
 					if (good.some((c) => ours(c, q)) || all.some((c) => ours(c, q) && (c.entry.press || c.entry.state === "resolved"))) continue;
 					const card = shipCard(q, d.lang()), auto = readAuto(slot.stateDir);
-					if (card) updateMemory(slot, workspace!, now, (m) => { addCardWait(m, now, "ship", { ok: true, card, from: "self" }, undefined, auto.kind === "ok" && auto.state.on).ship = { repo: q.repo, id: q.id }; });
+					if (card) updateMemory(slot, workspace!, now, (m) => { addCardWait(m, now, "ship", { ok: true, card, from: "self" }, undefined, auto.kind === "ok" && auto.state.on).shipAsk = { repo: q.repo, id: q.id }; });
 				}
 			} catch (error) { d.log("ship-card-failed", { error: (error as Error).message.slice(0, 300) }); } // the list asks all the same
 		},

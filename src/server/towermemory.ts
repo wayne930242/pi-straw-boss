@@ -81,7 +81,7 @@ export interface Entry {
 	/** sb's own card about a rule of the boss (rulecard.ts): a press on it ends, keeps or eases that rule, by the option's place. */
 	rule?: RuleAsk;
 	/** sb's own card for his yes to a target (shipcard.ts): a press on its first option is that yes. */
-	ship?: ShipCardAsk;
+	shipAsk?: ShipCardAsk;
 }
 /** What the ship list's card asks: the question of this id in this registry. */
 export interface ShipCardAsk { repo: string; id: string }
