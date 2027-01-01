@@ -344,7 +344,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 				const got = await ensureHead();
 				const sent = !answers && await routeCommand(slot.stateDir, headLive()?.client, text, now);
 				if (sent) return { workspace: got.workspace, ...sent };
-				return { workspace: got.workspace, id: runs.boss(got.workspace, text, "the boss", { present: true, ...(door ? { door } : {}), ...(requester ? { requester } : {}) }).id };
+				return { workspace: got.workspace, id: runs.boss(got.workspace, text, "the boss", { present: true, ...(door ? { door } : {}), ...(requester ? { requester } : {}), ...(answers ? { answers: { key: HEAD_KEY, id: answers } } : {}) }).id };
 			},
 			close: async () => {
 				const l = headLive();

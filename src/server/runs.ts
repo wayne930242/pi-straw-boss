@@ -24,6 +24,7 @@ import { createRunConv } from "./runconv.ts";
 import { createRunEnd } from "./runend.ts";
 import { createRunStart } from "./runstart.ts";
 import { createRunCalls } from "./runcalls.ts";
+import { answerNote } from "./towermemory.ts";
 
 // The runs of the tower service (docs/specs/2026-10-26-sb-backend.md, The wake protocol, Crash and timeout, Queueing and concurrency). An event wakes a run: a new pi started in the tower tab's standing pane
 // with `--sb-run <run id>`. The run claims itself over the control socket (a run token, kept in memory only), gets the brief, takes its events one at a time when it is idle, and ends with `tower_done`
@@ -237,11 +238,11 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 			if (!c.n.pendingTakeovers) c.n.herdrLostAt = undefined;
 		},
 		/** The boss writes to the tower (the GUI's composer, `/boss tower <prompt>`, the tower prompt): an event ahead of the rest; a held service wakes again. */
-		boss(workspace: string, text: string, from = "the boss", opts: { present?: boolean; press?: true; door?: "pane" | "viewer" | "page"; requester?: Requester } = {}): QueuedEvent {
+		boss(workspace: string, text: string, from = "the boss", opts: { present?: boolean; press?: true; door?: "pane" | "viewer" | "page"; requester?: Requester; /** The wait his words answer, and whose memory holds it. */ answers?: { key: string; id: string } } = {}): QueuedEvent {
 			const svc = services.get(workspace);
 			if (!svc) throw new Error(`The sb server stands in for no tower of workspace ${workspace}`);
 			if (!recoverQueue(c, svc, "release")) throw new Error("This tower's queue cannot be released yet");
-			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
+			const written = append(slot, svc.ref.record(), { kind: "boss", from: { id: "boss", name: from }, ...(opts.answers ? { note: answerNote(slot, opts.answers.key, opts.answers.id, now()) } : {}), text, at: iso(now()), ...(opts.press ? { press: true as const } : {}), ...(opts.door ? { door: opts.door } : {}), ...(opts.requester ? { requester: opts.requester } : {}) });
 			releaseRecovery(svc);
 			if (svc.state === "held") (svc.state = svc.run ? "running" : "standing", (svc.crashes = []), (svc.paneBusy = undefined), (svc.notices = svc.notices.filter((n) => n.id !== "loop" && n.id !== "start")));
 			// A new message of the boss's lifts the backoff under way, once (runinfra.ts); the failures in a row still count, and one already queued lifts none.

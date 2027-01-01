@@ -25,7 +25,7 @@ afterEach(async () => { for (const world of worlds.splice(0)) await world.stopAl
 async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(), id = "boss") {
 	if (!worlds.includes(world)) worlds.push(world);
 	const requests: Record<string, unknown>[] = [], ticks = new Map<() => void, number>(), due = new Map<() => void, number>(), cards = Array.from({ length: count }, (_, i) => card(i + 1, i < 6 ? "甲專案" : "乙專案"));
-	const state = { rows: 24, now: Date.now(), auto: false, lost: false, face: false, typed: false, settle: undefined as { ok: boolean; [key: string]: unknown } | undefined, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[], headWaits: [] as Record<string, unknown>[], reply: undefined as { ok: boolean; [key: string]: unknown } | undefined };
+	const state = { /** The waits of a second workspace that is called Alpha too. */ namesake: undefined as unknown[] | undefined, rows: 24, now: Date.now(), auto: false, lost: false, face: false, typed: false, settle: undefined as { ok: boolean; [key: string]: unknown } | undefined, fail: "", late: 0, hold: undefined as Promise<void> | undefined, round: { id: "r", state: "collecting", words: [{ text: "睡到十一點" }], collector: { session: "boss" }, until: new Date(2026, 11, 26, 11).toISOString() }, waits: [] as Record<string, unknown>[], headWaits: [] as Record<string, unknown>[], reply: undefined as { ok: boolean; [key: string]: unknown } | undefined };
 	const ask = async (r: Record<string, unknown>) => {
 		requests.push(r);
 		if (r.cmd === "gui-lan-face" && r.typed) return { ok: true, typed: state.typed };
@@ -34,7 +34,7 @@ async function terminal(count = 14, locale = "zh_TW.UTF-8", world = new World(),
 		if (r.cmd === "auto-alert") { state.round.words.push({ text: String(r.words) }); return { ok: true, amended: true, telling: ["Alice", "Bob"], round: state.round, cli: "node cli.mjs" }; }
 		if (r.cmd === "auto-round") return state.lost ? { ok: false, error: "no server" } : { ok: true, round: structuredClone(state.round), cards: structuredClone(cards), asked: 36, reported: 23, open: cards.length };
 		if (r.cmd === "boss-waits" && state.late) { state.now += state.late; state.late = 0; }
-		if (r.cmd === "boss-waits") return { ok: true, auto: { on: state.auto }, towers: [...(state.headWaits.length ? [{ workspace: "head", label: "head tower", head: true, waits: state.headWaits }] : []), { workspace: "wA", label: "Alpha", waits: state.waits }] };
+		if (r.cmd === "boss-waits") return { ok: true, auto: { on: state.auto }, towers: [...(state.headWaits.length ? [{ workspace: "head", label: "head tower", head: true, waits: state.headWaits }] : []), { workspace: "wA", label: "Alpha", waits: state.waits }, ...(state.namesake ? [{ workspace: "wB", label: "Alpha", waits: state.namesake }] : [])] };
 		if (r.cmd === "auto-answer") await state.hold;
 		if (r.cmd === "auto-answer") return { ok: true, results: (r.answers as AskRecord[]).map(({ id }) => id === state.fail ? { id, status: 409, reason: "answered elsewhere" } : { id, status: 200, outcome: "accepted" }) };
 		if (r.cmd === "tower-memory") return { ok: true, status: 200, body: {} };
@@ -1120,6 +1120,25 @@ test("n opens its field on the first press on a long card in 24 rows; an answer 
 	}
 });
 const LONG_CARD = { why: "因".repeat(500), because: "果".repeat(500), without: "停".repeat(500) };
+
+test("own words whose receipt was lost may have arrived: he is told to check, and the sheet does not send them again", async () => {
+	const t = await terminal(0); t.state.waits.push(waitCard("W1")); t.state.reply = { ok: false, unconfirmed: true, error: "the connection closed" };
+	const { done } = await t.open(); t.key("n", "原本的話", enter, send); await done;
+	assert.match(t.notes(), /不確定有沒有送到，先用 \/boss wait 核對。你寫的內容：\n原本的話/); assert.doesNotMatch(t.notes(), /沒有標為回覆/);
+	const again = await t.open(); assert.match(t.draw(), /□ W1/); t.key(esc); await again.done; assert.equal(t.sends().length, 1);
+});
+
+test("two cards of one name, in two workspaces: the words on both are given back when the session ends", async () => {
+	const t = await terminal(0); t.state.waits.push(waitCard("W1")); t.state.namesake = [waitCard("W1")];
+	const { done } = await t.open(); t.key("n", "第一段話", enter, "n", "第二段話", enter, esc); await done; await t.a.stop("new");
+	const notes = (await nextSession(t)).notes(); assert.match(notes, /第一段話/); assert.match(notes, /第二段話/);
+});
+
+test("own words on a wait card that look like a key are not sent, whatever the server's version", async () => {
+	const t = await terminal(0), words = "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"; t.state.waits.push(waitCard("W1"));
+	const { done } = await t.open(); t.key("n", words, enter, send); await done;
+	assert.equal(t.sends().length, 0); assert.match(t.notes(), /看起來像密鑰，沒有送出/);
+});
 
 test("own words the server did not mark the wait answered by are not sent: the card stays, the words are shown to copy", async () => {
 	for (const [reply, kept, line] of [[{ ok: true, queued: "e1", answered: false }, false, /W1 \[Alpha\]: .*沒有標為回覆/], [{ ok: false, error: "W1 changed or closed after it was shown; read it again" }, true, /W1 \[Alpha\]: W1 changed/]] as const) {

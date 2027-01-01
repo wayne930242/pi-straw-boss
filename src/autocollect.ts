@@ -7,6 +7,7 @@ import type { Ask } from "./host.ts";
 import { every } from "./lanface.ts";
 import { localeOf } from "./locale.ts";
 import { ANSWERS_MAX } from "./server/autoanswer.ts";
+import { secretShaped } from "./server/waitcard.ts";
 import { readRound, type Round } from "./server/autoround.ts";
 import { listen, say } from "./sheetwords.ts";
 import type { Kit } from "./state.ts";
@@ -103,9 +104,9 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 			processState[KEPT] = { dir: guiDir, session: ctx.sessionManager.getSessionId(), memory: { marks: new Map(marks), draft: memory.draft, drafts: new Map(drafts) } };
 			say(kept());
 		} else {
-			const words = new Map([...marks.values()].map(m => [m.name, wordsOf(m)]));
-			for (const draft of [memory.draft, ...drafts.values()]) if (draft && words.get(draft.name) !== draft.text) showDraft(draft.name, draft.text);
-			for (const [name, text] of words) if (text) showDraft(name, text);
+			const words = new Map([...marks].map(([key, m]) => [key, { name: m.name, text: wordsOf(m) }])); // by key: two workspaces of one name may each have a W1
+			for (const draft of [memory.draft, ...drafts.values()]) if (draft && words.get(draft.key)?.text !== draft.text) showDraft(draft.name, draft.text);
+			for (const { name, text } of words.values()) if (text) showDraft(name, text);
 			if (marks.size) say(zh ? `${marks.size} 張勾選未保留。` : `${marks.size} marks not kept.`);
 		}
 		marks.clear(); drafts.clear(); memory.draft = undefined;
@@ -162,8 +163,15 @@ export function createAutoCollect({ pi, cfg, s, guiDir, me, tell }: Kit, d: Deps
 					check();
 					// `/boss wait`'s reply (waitcmd.ts), bound to the card he saw; no `asker`, as for a press below.
 					const { workspace, id, head } = m.answer.wait;
+					// The server refuses this too, but one older than this sheet would queue it.
+					if (secretShaped(wordsOf(m))) { refused(key, zh ? "內容看起來像密鑰，沒有送出。請拿掉後重寫。" : "Your words look like a secret or a key, so they were not sent. Write them again without it."); continue; }
 					const r = await ask({ ...(head ? { cmd: "head-event" } : { cmd: "tower-event", workspace, present: true }), text: wordsOf(m), answers: id, sheetDigest: m.digest, session: me(), pane: where(cfg.env).sbPane, pid: process.pid });
 					if (r.ok && r.answered === id) { accepted(key); sent++; }
+					else if (r.unconfirmed === true) {
+						// It may have arrived: sending the mark again could post his words twice.
+						failures.push(`${m.name}: ${zh ? "沒有收到回條，不確定有沒有送到" : "No receipt, so it may or may not have arrived"} (${String(r.error)})`); left.delete(key); failed.set(key, String(r.error));
+						showWords(zh ? `${m.name}：不確定有沒有送到，先用 /boss wait 核對。你寫的內容：` : `${m.name}: it may have arrived. Check with /boss wait first. Your words:`, wordsOf(m)); marks.delete(key);
+					}
 					else if (!r.ok) refused(key, String(r.error ?? "No receipt"));
 					else {
 						// The tower has the words already: sending the mark again would post them twice.

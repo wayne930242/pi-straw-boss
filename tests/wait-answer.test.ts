@@ -14,6 +14,7 @@ import { callControl } from "../src/server/socket.ts";
 import type { Found } from "../src/net.ts";
 import type { Slot } from "../src/server/record.ts";
 import { addWait, emptyMemory, memoryRequest, memorySection, memorySummary, readMemory, updateMemory } from "../src/server/towermemory.ts";
+import { readQueue } from "../src/server/towerstore.ts";
 import { TowerWorld } from "./tower-world.ts";
 
 // The boss answers a wait the tower recorded on them (docs/specs/2026-10-26-sb-backend.md, Tower memory, Waits): the message names the wait it answers (`answers: "W3"` on the session's `input`), the server marks that wait
@@ -153,17 +154,30 @@ test("a reply bound to the shown card (`sheetDigest`) is refused before it is qu
 		return digestOf([(got.towers as { workspace: string; waits: { id: string }[] }[]).find((x) => x.workspace === key)!.waits.find((w) => w.id === "W1")]);
 	};
 	const state = (key: string) => readMemory(world.slot, key, Date.now()).memory.entries.find((e) => e.id === "W1")!;
-	for (const [cmd, key, extra] of [["tower-event", "wA", { workspace: "wA", present: true }], ["head-event", HEAD_KEY, {}]] as const) {
+	const doors = [["tower-event", "wA", { workspace: "wA", present: true }], ["head-event", HEAD_KEY, {}]] as const, said = (key: string) => readQueue(world.slot, key).filter((e) => e.kind === "boss");
+	for (const [cmd, key, extra] of doors) {
 		const say = (text: string, sheetDigest: string) => ask({ cmd, ...extra, text, answers: "W1", sheetDigest });
 		const old = await digest(key);
 		updateMemory(world.slot, key, Date.now(), (m) => { m.entries.find((e) => e.id === "W1")!.card!.do = "Deploy now?"; });
-		const stale = await say("yes, go", old);
+		const before = said(key).length, stale = await say("yes, go", old);
 		assert.equal(stale.ok, false); assert.match(stale.error!, /changed or closed/); assert.equal(stale.queued, undefined);
 		const keyed = await say("token ghp_0123456789abcdefghijklmnopqrstuvwxyz", await digest(key));
 		assert.equal(keyed.ok, false); assert.match(keyed.error!, /secret|key/); assert.equal(state(key).state, "open");
+		assert.equal(said(key).length, before, "neither was queued");
 		const sent = await say("yes, go", await digest(key));
 		assert.deepEqual([sent.ok, sent.answered], [true, "W1"], JSON.stringify(sent));
 		assert.deepEqual([state(key).state, state(key).response?.text], ["answered", "yes, go"]);
+		// A second card answered in the same sheet: each of his words says which card it is for, and stays his own.
+		updateMemory(world.slot, key, Date.now(), (m) => void m.entries.push({ kind: "wait", id: "W2", text: "Delete?", by: "run", via: "run", at: ISO(Date.now()), run: "r1", for: "boss", state: "open" }));
+		assert.equal((await ask({ cmd, ...extra, text: "no, leave it", answers: "W2" })).answered, "W2");
+		assert.deepEqual(said(key).slice(before).map((e) => [e.note, e.text]), [["The boss's answer to wait W1 (Deploy now?):", "yes, go"], ["The boss's answer to wait W2 (Delete?):", "no, leave it"]]);
+		assert.equal((await ask({ cmd, ...extra, text: "good morning" })).ok, true); assert.equal(said(key).at(-1)!.note, undefined, "words that answer no card are sent as they are");
+	}
+	const who = { name: "a pi", session: "sess-1", pane: "p1", pid: 42 }, staged = await ask({ cmd: "auto-on", ...who });
+	assert.equal((await ask({ cmd: "auto-confirm", id: (staged.pending as { id: string }).id, ...who })).ok, true);
+	for (const [cmd, key, extra] of doors) {
+		const before = said(key).length, no = await ask({ cmd, ...extra, text: "yes, go", answers: "W1", sheetDigest: "d" });
+		assert.equal(no.ok, false); assert.match(no.error!, /auto mode/); assert.equal(said(key).length, before);
 	}
 	assert.ok(head.workspace);
 });
