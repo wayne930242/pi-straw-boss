@@ -4,7 +4,7 @@ import { covered } from "./adelimits.ts";
 import { shortSpan, whenOf } from "./aderest.ts";
 import { drawState, iconSlot, type State } from "./adestate.ts";
 import { sheet } from "./backstack.ts";
-import { draftOf, joinDraft, liftDraft } from "./composer.ts";
+import { draftBox, wentOff } from "./composer.ts";
 import { copyText } from "./copy.ts";
 import { h, hc, type Kid, put, tap } from "./dom.ts";
 import { pauseRefusal } from "./pauserefusal.ts";
@@ -27,8 +27,6 @@ export interface PausedDeps {
 export type Paused = ReturnType<typeof mountPaused>;
 
 const DAY = 86_400_000;
-/** The words in its session's box: what stands there is replaced. */
-const keep = (key: string, words: string) => (liftDraft(key), words && joinDraft(key, words));
 /** What he was told after a press, and of which pause: its session and `at`, so that a note about an older one goes. `is`: what the snapshot says itself once it is here. */
 interface Note { at: number; text: string; is?: "asked" | "held"; /** What its row was when it did not go, or was not sure to: once that changes the note is done. */ of?: string }
 const sign = (r: AwayRow) => JSON.stringify([r.state, r.status, r.hold?.stopping]);
@@ -200,14 +198,13 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 	function footOf(session: string) {
 		const box = h("textarea", { rows: "1", maxlength: "2000", placeholder: m.board_away_words(), "aria-label": m.board_away_words() }), acts = hc("div", "pz-acts"), whens = hc("div", "pz-menu"), note = h("p", { class: "pz-note", role: "status" });
 		const when = h("input", { class: "pz-date", type: "datetime-local", "aria-label": m.pu_until_other() });
-		box.oninput = () => keep(session, box.value);
 		foot.replaceChildren(box, acts, whens, note);
-		return { session, box, acts, whens, note, when, drawn: "" };
+		return { session, box, take: draftBox(session, box), acts, whens, note, when, drawn: "" };
 	}
 	function drawFoot(r: AwayRow) {
 		const mine = bar?.session === r.session ? bar : (bar = footOf(r.session)), busy = Boolean(r.hold?.stopping) || r.status === "wake", note = notes.get(r.session)?.text;
 		mine.box.hidden = busy;
-		if (document.activeElement !== mine.box && mine.box.value !== draftOf(r.session)) mine.box.value = draftOf(r.session); // its conversation writes the same draft
+		mine.take(); // its conversation writes the same draft
 		if (mine.note.textContent !== (note ?? "")) {
 			mine.note.textContent = note ?? "";
 			if (note) mine.note.scrollIntoView({ block: "nearest" });
@@ -255,10 +252,7 @@ export function mountPaused({ shut, post: send = post, now = Date.now }: PausedD
 		if (!a.ok) [text, of] = [pauseRefusal(a, path === "board/pause"), sign((a.status && find(r.session)) || r)];
 		else if (path === "board/wake") {
 			[text, is] = [a.body.status === "waiting for room" ? m.pu_room() : a.body.status === "already asked" ? m.pu_already() : m.pu_asked(), "asked"];
-			if (body.text && draftOf(r.session).trim() === body.text) {
-				keep(r.session, ""); // what went; anything else he wrote for it stays
-				if (bar?.session === r.session) bar.box.value = "";
-			}
+			if (body.text) wentOff(r.session, String(body.text));
 		} else if (path === "board/pause") [text, is, at] = [m.pu_held_ok(), "held", (a.body as { hold?: { at: number } }).hold?.at ?? at];
 		else text = m.pu_kept_ok();
 		notes.set(r.session, { at, text, is, of });
