@@ -39,10 +39,12 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	const ship = async (over: object = {}) => void (await world.entry(`fix/${files}`, { [`f${files++}.txt`]: "x\n" }, over as Record<string, unknown>));
 	const free = () => { for (const command of world.running) world.release(command, act(command, world.ran.findLast((r) => r.command === command)!.env.SHIP_COMMIT!)); };
 	const known = () => world.state.versions.map((v) => v.commit);
+	const word = async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); };
 	const calls: [string, () => Promise<unknown>][] = [
 		["ship", ship], ["ship", ship], ["ship", ship],
 		["ship alone", () => ship({ alone: true, undo: "by hand" })],
 		["a bad one", async () => { bad = "next"; await ship(); }],
+		["a bad one that stays", async () => { bad = "next"; await ship({ alone: true, undo: "by hand" }); await world.settle(); await world.later(20_000); free(); await world.settle(); await word(); }], // nothing takes it back, so it answers on
 		["let run", async () => free()], ["let run", async () => free()],
 		["time", async () => void (world.now += one([20_000, MIN, 11 * MIN, 16 * MIN, 3 * HOUR]))], ["time", async () => { for (let i = 0; i < 32; i++) await world.later(20_000); }],
 		["by hand", async () => { const all = known(); if (all.length) (writeFileSync(file(one(["one", "two"])), `${one(all)}\n`), met("by hand")); }],
@@ -57,8 +59,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
 		["pause", async () => void (next() < 0.5 && await world.call({ do: "hold", role: "boss", on: one(["one", "two"]), until: "1h" }))],
 		...Array.from({ length: 3 }, (): [string, () => Promise<unknown>] => ["go", async () => { const role = one(["lead", "boss", "boss"]); for (const on of ["one", "two"]) await world.call({ do: "go", role, on }); }]),
-		["a word", async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); }],
-		["a word", async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); }],
+		["a word", word], ["a word", word],
 		["restart", async () => world.restart()],
 		["kill in a deploy", async () => { let left = Math.floor(next() * 5); world.killAt = () => { if (!Object.values(world.state.targets ?? {}).some((p) => p.tries) || left-- > 0) return false; met("killed in a deploy"); return true; }; await ship(); }],
 		["kill", async () => { let left = Math.floor(next() * 8); world.killAt = (e) => { if (left-- > 0) return false; met(Object.values(world.state.targets ?? {}).some((p) => p.tries) ? "killed in a deploy" : "killed"); return e !== undefined; }; }],
@@ -79,7 +80,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	for (let i = 0; i < 8; i++) { free(); await world.later(16 * MIN); }
 	check(world, `seed ${seed}, at the end: ${steps.join(", ")}`);
 	const s = world.state, newest = s.versions.at(-1);
-	for (const e of world.events) { if (e.ev === "run" || e.ev === "failed" || e.ev === "running") met(e.ev === "run" ? e.kind : e.ev); if (e.ev === "hold") met(`hold:${e.why.is}`); if (e.ev === "failed" && e.undone) met("undone"); }
+	for (const e of world.events) { if (e.ev === "run" || e.ev === "failed" || e.ev === "running") met(e.ev === "run" ? e.kind : e.ev); if (e.ev === "hold") met(`hold:${e.why.is}`); if (e.ev === "failed" && e.undone) met("undone"); if (e.ev === "running" && e.failed) met("a failed one answers"); }
 	for (const key of ["one", "two"]) {
 		const p = s.targets![key]!, h = s.holds[key];
 		if (h) { assert.ok(h.by === "boss" || s.told[h.n] || h.under, `seed ${seed}: ${key} is held and nobody knows`); continue; }
@@ -133,6 +134,6 @@ function check(world: ShipWorld, where: string): void {
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "killed in a deploy": 2 };
+	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "killed in a deploy": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
 });
