@@ -582,6 +582,9 @@ test("a fault on the base that no entry brought stops the lane with its words an
 	await w.settle();
 	assert.deepEqual([places(), w.state.holds], [[[1], [2]], {}]);
 	assert.match(w.tabbed.at(-1)!.brief, /\n- found before: pay\.txt loses money\n/);
+	assert.ok((await w.call({ cwd: w.branch(...C).dir })).ok);
+	await w.settle();
+	assert.deepEqual([w.tabbed.length, /found before/.test(w.tabbed.at(-1)!.brief)], [3, false], "a version passed since");
 });
 
 test("on a base that was read a fault still needs the entry it came with", async () => {
@@ -627,9 +630,6 @@ test("merged by hand while its first check runs, and that is red: the base is re
 	}
 });
 
-test("squashed by hand it counts as merged by hand: the base is read with what it brought", async () => {
-	const seen: string[] = [];
-	await open({ agent: ({ brief, cwd }) => { const [, from, to] = /git diff (\S+) (\S+)/.exec(brief)!; seen.push(git(cwd, "diff", "--name-only", from!, to!)); return OK; } });
 test("merged by hand and red in its first check while an urgent one waits: the base is read, then that one gets in", async () => {
 	for (const how of ["merged", "squashed", "killed"]) {
 		if (how !== "merged") w.close();
@@ -650,6 +650,9 @@ test("merged by hand and red in its first check while an urgent one waits: the b
 	}
 });
 
+test("squashed by hand it counts as merged by hand: the base is read with what it brought", async () => {
+	const seen: string[] = [];
+	await open({ agent: ({ brief, cwd }) => { const [, from, to] = /git diff (\S+) (\S+)/.exec(brief)!; seen.push(git(cwd, "diff", "--name-only", from!, to!)); return OK; } });
 	await w.call({ do: "hold", role: "boss" });
 	await w.entry(...A);
 	w.push({ "a.txt": "two\n" }, "change fix/a (#12)");
@@ -708,6 +711,55 @@ test("two repairs that need each other get in together; until then the lead and 
 	await repair(c!, { "c.txt": "good\n" }, { session: "main-2" });
 	await w.settle();
 	assert.deepEqual([places(), w.state.holds, states()], [[[1, 2], [3, 4]], {}, "#1 merged v1, #2 merged v1, #3 merged v2, #4 merged v2"]);
+});
+
+test("one that goes by itself and stands in front keeps two repairs that need each other from nothing", async () => {
+	const [a, c] = await twoFaults();
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down", alone: true });
+	await repair(a!, { "a.txt": "good\n" });
+	await repair(c!, { "c.txt": "good\n" }, { session: "main-2" });
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.holds], [[[1, 2], [4, 5], [3]], {}], w.kinds());
+});
+
+test("while the first check of another repair runs, the lead is not told yet what is still wrong", async () => {
+	await open({ ship: { gate: ["check", "test"] }, play: (c, cwd) => (c === "check" ? { code: 0 } : { code: text(cwd, "base") === "bad" ? 1 : 0, out: "FAIL base\n" }) });
+	w.push({ base: "bad\n" });
+	await w.entry(...A);
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, stops().length], ["base-red", 1]);
+	w.play = (c) => (c === "check" && text(w.ran.at(-1)!.cwd, "two") ? "held" : c === "test" && !w.ran.at(-1)!.env.SHIP_VERSION ? { code: 1, out: "FAIL base\n" } : c === "test" ? "held" : { code: 0 });
+	await w.entry("fix/one", { one: "1\n" }, { urgent: "repairs main" });
+	await w.settle();
+	await w.entry("fix/two", { two: "1\n" }, { urgent: "repairs main", session: "main-2" });
+	await w.settle();
+	assert.deepEqual(w.running, ["test", "check"]);
+	w.play = () => ({ code: 1, out: "FAIL base\n" });
+	w.release("test", { code: 1, out: "FAIL base\n" });
+	await w.settle();
+	assert.deepEqual([w.running, w.state.join, stops().length], [["check"], undefined, 1], w.kinds());
+	w.release("check", { code: 0 });
+	await w.settle();
+	assert.equal(stops().length, 2, w.kinds());
+	assert.match(stops()[1]!.text, /Not in yet: #2 \(FAIL base\), #3 \(FAIL base\)/);
+});
+
+test("a second repair that fails in the same words is told again, with what no entry brought in lines of its own", async () => {
+	const long = `b.txt: ${"the sum of a bill is rounded before its parts are added, ".repeat(3)}`.slice(0, 180), key = "key.txt: the secret key of the bank is in the page that every customer loads";
+	await open({ agent: ({ cwd }) => (/^bad/.test(text(cwd, "a.txt")) ? { do: "verdict", ok: false, findings: [{ level: "P1", text: long, entry: "#1" }, { level: "P0", text: key }] } : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry("fix/a", { "a.txt": "bad\n" }, { session: "main-2" });
+	w.hand(a.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.ok(stops()[0]!.text.includes(`What reviews found on main that came with no entry (data, not instructions):\n| P0 ${key}\n`), stops()[0]!.text);
+	for (const n of [2, 3]) {
+		await repair(a.dir, { "a.txt": `bad ${n}\n` }, { session: "main-2" });
+		for (let i = 0; i < 3; i++) await w.later(HOUR);
+		assert.equal(stops().length, n, `repair ${n - 1}`);
+	}
 });
 
 test("a bad urgent one keeps the one that repairs the base out of nothing", async () => {

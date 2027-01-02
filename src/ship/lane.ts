@@ -113,7 +113,7 @@ export function createLane(d: LaneDeps) {
 		const held = st().holds.lane;
 		if (now() - since < after) return;
 		if (!held) add({ ev: "hold", on: "lane", why, until: now() + AGAIN_MS, ...(run ? { run } : {}) });
-		else if (broken(held) && st().runs[run ?? ""]?.kind !== "guard") notIn(held, aboard(st()).map((e) => ({ place: e.place, line: whyLine(d.lang(), { is: why.is }) })));
+		else if (broken(held) && st().runs[run ?? ""]?.kind !== "guard") notIn(held, aboard(st()).map((e) => ({ place: e.place, entry: e.id, line: whyLine(d.lang(), { is: why.is }) })));
 	};
 	/** The stop for the base once more, where somebody else is not in yet or for another reason. */
 	const notIn = (hold: Hold, tried: NonNullable<Why["tried"]>) => { if (tried.length && JSON.stringify(hold.why.tried) !== JSON.stringify(tried)) add({ ev: "hold", on: "lane", why: { ...hold.why, tried }, ...(hold.run ? { run: hold.run } : {}) }); };
@@ -183,7 +183,7 @@ export function createLane(d: LaneDeps) {
 	/** Nothing is left to try on this tip: who leads hears once which ones tried or cannot, and what each still met. */
 	const stays = (hold: Hold, tip: string, gate: readonly string[]) => {
 		const s = st(), sets = s.tried?.tip === tip ? s.tried.sets.filter((x) => x.since) : [], all = waiting(s).map((e) => ({ e, bar: mayTry(s, e) ? barred(s, e, gate) : undefined }));
-		const tried = all.flatMap(({ e, bar }) => { const mine = sets.filter((x) => x.entries.includes(e.id)), met = bar ? { line: bar } : mine.findLast((x) => x.entries.length === 1) ?? mine.at(-1); return met ? [{ place: e.place, ...(met.line ? { line: met.line } : {}) }] : []; });
+		const tried = all.flatMap(({ e, bar }) => { const mine = sets.filter((x) => x.entries.includes(e.id)), met = bar ? { line: bar } : mine.findLast((x) => x.entries.length === 1) ?? mine.at(-1); return met ? [{ place: e.place, entry: e.id, ...(met.line ? { line: met.line } : {}) }] : []; });
 		if (!all.some(({ bar }) => bar === "")) notIn(hold, tried);
 	};
 	async function start(known: Settings | undefined) {
