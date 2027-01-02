@@ -89,13 +89,10 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), ...(state.unknown ? {} : { unknown: { what: e.unknown, at: e.at ?? 0 }, owed: [...state.owed, { n: e.n ?? -1, at: e.at ?? 0, is: "unknown" as const }] }) };
 	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
 	const s = folded({ ...state, n: e.n }, e);
-	foldTargets(s, e);
-	if (e.ev === "end") {
-		const r = s.runs[e.run], on = r?.of, failed = on && undoFrom(s, s.targets?.[on]?.tries);
-		// A failure that comes after the reply to his pause, or a turn lost before the undo began. Neither is a new stop to lift.
-		if (on && failed && (s.holds[on]?.by === "boss" ? !undoFrom(state, state.targets?.[on]?.tries) : r?.kind === "undo" && e.result === "stopped")) {
-			s.owed = [...s.owed, { n: e.n, at: e.at, is: "undo", on, version: failed }];
-		}
+	foldTargets(s, e, e.ev === "go" ? state.holds[e.on] : undefined);
+	if (e.ev === "end") { // a failure that comes after the reply to his pause: no new stop to lift, but he has to hear
+		const on = s.runs[e.run]?.of, failed = on && undoFrom(s, s.targets?.[on]?.tries);
+		if (on && failed && s.holds[on]?.by === "boss" && !undoFrom(state, state.targets?.[on]?.tries)) s.owed = [...s.owed, { n: e.n, at: e.at, is: "undo", on, version: failed }];
 	}
 	return s;
 }

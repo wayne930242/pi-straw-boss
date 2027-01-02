@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide } from "./decision.ts";
-import { git, remoteOf, shaOf } from "./git.ts";
+import { contains, git, remoteOf, shaOf } from "./git.ts";
 import { place, type Reading } from "./targets.ts";
 import { type Command, type ExecIo, hexWords, runAt, wordOf } from "./run.ts";
 import { readState } from "./store.ts";
@@ -28,7 +28,7 @@ export async function seenIn(root: string, dir: string, run: string, fetch = () 
 	return is ? { commit: is } : { said: `it names no commit${line ? `: ${line}` : ""}` };
 }
 
-/** `cli.mjs ship look --id <registry>/<run>`, inside the turn of a deploy or an undo, right before its command. It lets a deploy begin only while the target still says what it said when the deploy was decided, and his pause does not stand; else 75, and nothing ran. */
+/** `cli.mjs ship look --id <registry>/<run>`, inside the turn of a deploy or an undo, right before its command. It lets a deploy begin only while the target still says what it said when the deploy was decided, and his pause does not stand; else 75, and nothing ran. A newer version merged meanwhile takes the next turn: on a busy line none would begin otherwise. */
 export async function runShipLook(argv: string[], io: Pick<ExecIo, "stateDir" | "env" | "err">): Promise<number> {
 	const { dir, run } = runAt(argv, "look", io.stateDir) ?? {}, c = dir && run ? (JSON.parse(readFileSync(join(dir, "runs", run, "command.json"), "utf8")) as Command) : undefined;
 	if (!dir || !run || !c?.turn) return (io.err("usage: cli.mjs ship look --id REGISTRY/RUN   (a deploy inside its turn calls it; nobody else does)\n"), 2);
@@ -46,7 +46,7 @@ export async function runShipLook(argv: string[], io: Pick<ExecIo, "stateDir" | 
 	const s = readState(dir), r = s.runs[run], p = place(s, key), x = p.tries;
 	if (!r || r.end || !x || (x.undo ?? x.run) !== run || r.n < (p.resumed ?? 0)) return not("the run has ended");
 	const choice = await decide(s, key, answer, x.undo ? x : undefined, c.turn);
-	if (readState(dir).n !== s.n || (r.kind === "undo" ? choice.is !== "undo" || choice.head !== r.head : choice.is !== "deploy" || choice.next.commit !== r.head)) return not(`what runs on ${key} is no longer what was read before the wait, or the target is held`);
+	if (readState(dir).n !== s.n || (r.kind === "undo" ? choice.is !== "undo" || choice.head !== r.head : choice.is !== "deploy" || !await contains(s.root!, choice.next.commit, r.head))) return not(`what runs on ${key} is no longer what was read before the wait, or the target is held`);
 	writeFileSync(join(at, BEGUN), "", { mode: 0o600 });
 	return 0;
 }

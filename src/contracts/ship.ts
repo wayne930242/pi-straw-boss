@@ -158,7 +158,7 @@ export interface ShipTargetView {
 	/** `next` is not live on `after` yet, so the target waits for that one. */
 	waits?: true;
 	running?: { version: string; since: number; undo?: true; run: string };
-	/** This version failed and the way back has not finished, also while paused or waiting for a turn. */
+	/** This version failed and was not undone, or not yet: also while paused, held or waiting for a turn, until a read names a commit. `now` is missing then. */
 	undoFrom?: string;
 	/** The command answered "not now", with its last line. */
 	notNow?: { line: string; since: number; again: number };

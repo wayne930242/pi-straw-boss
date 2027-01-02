@@ -3,7 +3,7 @@ import { questions } from "./allow.ts";
 import { type Target, tabSession } from "./events.ts";
 import { aboard, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, type State, stepRuns, waiting } from "./fold.ts";
 import { AGAIN_MS, soft } from "./lane.ts";
-import { choose, covers, firsts, isLive, place, shipping, targetsOf, undoFrom } from "./targets.ts";
+import { choose, covers, failedOn, firsts, isLive, nowOn, place, shipping, targetsOf, undoFrom } from "./targets.ts";
 import { line, short } from "./words.ts";
 
 // One repository as the list shows it (src/contracts/ship.ts), from its state. What the later slices bring (customer plans) is missing here, never guessed.
@@ -41,11 +41,11 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	});
 	const failures = (v: string): NonNullable<ShipVersionView["failed"]> => Object.keys(targetsOf(s)).flatMap((target) => place(s, target).failed.filter((f) => f.version === v).slice(-1).map((f) => ({ target, at: f.at, why: f.why, run: f.read ?? f.run, ...(f.undone ? { undoneTo: f.undone } : {}) })));
 	const asked = questions(s), target = (key: string, t: Target): ShipTargetView => {
-		const p = place(s, key), x = p.tries, failed = undoFrom(s, x), h = s.holds[key], back = x?.undo ? x.from?.version ?? short(x.from?.commit ?? "") : undefined, { next, waits } = t.ask || h?.why.is === "by-hand" || h?.why.is === "lacks" ? {} : choose(s, key, t), q = asked.find((a) => a.asks.some((y) => y.target === key)), yes = q?.asks.find((y) => y.target === key), tab = openTabs(s).find((r) => r.kind === "deployer" && s.runs[r.of]?.of === key);
+		const p = place(s, key), x = p.tries, failed = failedOn(s, key), now = nowOn(s, key), h = s.holds[key], back = x?.undo ? x.from?.version ?? short(x.from?.commit ?? "") : undefined, { next, waits } = t.ask || h?.why.is === "by-hand" || h?.why.is === "lacks" ? {} : choose(s, key, t), q = asked.find((a) => a.asks.some((y) => y.target === key)), yes = q?.asks.find((y) => y.target === key), tab = openTabs(s).find((r) => r.kind === "deployer" && s.runs[r.of]?.of === key);
 		return {
-			target: key, name: line(t.name, 80), kind: kindOf(t), ...(t.after ? { after: t.after } : {}), ...(p.now && !failed ? { now: p.now } : {}), ...(failed ? { undoFrom: failed } : {}), ...(t.deploy && !t.read ? { unread: true as const } : {}),
+			target: key, name: line(t.name, 80), kind: kindOf(t), ...(t.after ? { after: t.after } : {}), ...(now ? { now } : {}), ...(failed ? { undoFrom: failed } : {}), ...(t.deploy && !t.read ? { unread: true as const } : {}),
 			...(next && next.version !== x?.version ? { next: next.version, ...(waits ? { waits } : {}) } : {}),
-			...(x && (!failed || (x.undo && !s.runs[x.undo]?.end)) ? { running: { version: back ?? x.version, since: s.runs[x.undo ?? x.run]?.at ?? d.now, ...(x.undo ? { undo: true as const } : {}), run: x.undo ?? x.run } } : {}),
+			...(x && (!undoFrom(s, x) || (x.undo && !s.runs[x.undo]?.end)) ? { running: { version: back ?? x.version, since: s.runs[x.undo ?? x.run]?.at ?? d.now, ...(x.undo ? { undo: true as const } : {}), run: x.undo ?? x.run } } : {}),
 			...(p.notNow ? { notNow: { line: p.notNow.line, since: p.notNow.since, again: p.notNow.at + AGAIN_MS } } : {}), ...(h ? { hold: stop(h) } : {}), ...(tab ? { agent: agent(tabSession(tab), "deployer", "deployer") } : {}),
 			...(q && yes ? { yes: { id: q.id, why: { is: yes.why }, command: yes.command, ...(yes.before === undefined ? {} : { before: yes.before }), since: yes.since } } : {}),
 		};

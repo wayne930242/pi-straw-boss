@@ -125,7 +125,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
 | `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
-| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?, commit?, ended?` | it ended. `commit`: what a read named, even when it cannot count as live. `ended`: when the wrapper saw the deploy end. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
+| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?, commit?, ended?` | it ended. `commit`: what a read named, even when it cannot count as live. `ended`, of every deploy: when its wrapper saw it end; of one that broke off, the last write of its `out.log`, and without a log its start. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
 | `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
@@ -363,8 +363,9 @@ A second run that is green counts once per join, and the version says 重跑後�
 
 After each merge, and every 15 minutes, sb looks at each target without `ask`. If it is free and not held, it takes the next version.
 
-**What runs there** is the commit `read` names. A stable cut can stand for the version sb sent only if the cut contains it and its committer date is no later than the end of the command, also when the deploy broke off.
-A later commit stands for itself, even if it contains the whole version.
+**What runs there** is the commit `read` names. A stable cut can stand for the version sb sent only if that version is the newest one in it and its committer date is no later than the end of the command, also when the deploy broke off or failed.
+One function (`cutOf`) says so for the record, both directions and the message.
+A later commit stands for itself, even if it contains the whole version. The message then names both times and this rule.
 
 **Next.** A version can be taken when it is not `unchecked`, contains what runs there, is live on the target's `after`, has not failed there, and was not merged before a failure there.
 Check each candidate separately: after a reset of the base, even the newest version may lack an earlier one.
@@ -374,7 +375,7 @@ Of these:
 2. After an `alone` version that failed, the newest version merged since then carries it: both are one step. So does the next one that can be taken after an `alone` version that cannot be (`unchecked`, or merged before a failure there); that one goes by itself.
 
 **Hold and tell** when newer versions exist but none contains what runs there (a hotfix not merged back or a base that was reset), when `read` ended well and named no known commit, or when the target went back without sb.
-One function (`decide`) answers deploy, undo, hold or wait from the target, the read and the versions, also inside a turn.
+One function (`decide`) answers deploy, undo, hold, read first or wait from the target, the read and the versions, also inside a turn.
 
 **One deploy:**
 
@@ -389,8 +390,9 @@ If a resource line has the target's name (`/boss line`), the deploy takes its tu
 The turn can come hours after step 1, so sb reads again inside it, right before the command (`cli.mjs ship look`).
 An undo goes to the front with `--urgent` and reads again too.
 A different commit, a different kind of answer or a different decision ends the turn with 75 before the command runs, and sb reads anew.
+A version merged while a deploy waits does not end its turn: it begins if the decision is still to deploy and the version chosen now contains its own. The newer one goes next.
 His pause stops either command until it has begun, also in a line.
-The reply and the list name a failed version that has not been rolled back. If the failure comes after the reply, sb sends word then.
+The reply, the list and every message name a failed version first that has not been rolled back (`failedOn`), from the failure until a read names a commit. Until then none of them calls another version live there: what was read before says nothing of now. If the failure comes after the reply to his pause, sb sends word then.
 When the pause ends, sb reads again before trying the undo.
 
 Git that fails for a target, or a worktree that cannot be cleaned, is told after half an hour, as for the lane. sb tries on, and the stop goes with the first pass that works.
@@ -404,14 +406,17 @@ A stop goes with its target when `ship.json` no longer names that. The boss's pa
    A stable cut is asked for by its version.
    If step 1 failed or the previous version itself failed, sb goes back to the last good version instead.
    With no `read` command, nothing good to go back to or an `alone` version crossed, sb holds the target.
+   Where `read` names no known commit, sb holds it too, and the undo stays pending: `go` takes it up again.
+   "Not now" from the command or from `read` is no failure of an undo, however often. A turn that was killed in the line is tried again and told to nobody.
 2. The version is marked as failed on that target. If it still answers, `read` says only that it runs there: it is live once a later deploy of it passes, or inside a newer version. Merging goes on.
 3. The deployer starts, in the target's worktree, so nothing else runs for that target until it has answered. The list shows it at the target, and its tab ends after an hour in all. It reads the logs and calls one verb: `again` for a fault of the network or the machine (once per version), `blame` for an entry, or `hold`.
 4. The blamed entry's owner is told and repairs it with a new entry. The next version merged after the failure is tried.
 5. Two versions in a row that fail hold the target.
 
 A held target goes on with `go`, or by itself at the time given with the hold.
-An explicit `go` asks for a fresh read and lets the next deploy or undo go over words, even if they change.
-That permission ends when the command starts or a read names a known commit. If no candidate contains that commit, sb holds the target again.
+An explicit `go` asks for a fresh read.
+Only a `go` that lifts sb's own hold for words lets the next deploy or undo go over them, even if they change: that hold told what is there. The end of a pause, a `go` with nothing held and one on another hold do not; sb then holds for the words, and a second `go` is needed.
+The permission ends when a command starts and when a read names a known commit. sb holds for words only while a version or an undo waits, so it never outlives those. If no candidate contains that commit, sb holds the target again.
 Unless an undo is pending, `go` tries the newest eligible version, even one that failed there.
 On a target with `ask` it only lifts the hold; the version waits for the next plan.
 

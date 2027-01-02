@@ -1,6 +1,6 @@
 import type { Why } from "../contracts/ship.ts";
 import type { Bodies, Settings, ShipEvent, Target } from "./events.ts";
-import type { Entry, Run, State, Version } from "./fold.ts";
+import type { Entry, Hold, Run, State, Version } from "./fold.ts";
 
 // The targets of a repository as its events give them (docs/specs/2027-01-01-ship-registry.md, "Deploys"): what was read there, what he allowed, what runs or failed, and which version is next. Pure. What needs git is asked in deploy.ts.
 
@@ -12,6 +12,10 @@ export const BACK_MS = 10 * 60_000;
 export function undoFrom(s: State, x: Try | undefined): string | undefined {
 	return x && (x.undo || x.spent >= BACK_MS || s.runs[x.run]?.end?.result === "red") ? x.version : undefined;
 }
+/** The one answer to "which version failed there and stands unproven": for the list, the replies and the messages. */
+export const failedOn = (s: State, target: string): string | undefined => undoFrom(s, place(s, target).tries) ?? place(s, target).left;
+/** What is known to run there: nothing after a failure or an answer that no commit explains, as the last good read is older than that. */
+export const nowOn = (s: State, target: string): Place["now"] => { const { now, read } = place(s, target); return failedOn(s, target) || read?.said !== undefined || (read?.commit && read.commit !== now?.commit) ? undefined : now; };
 /** A deploy on its way: from its start until the version was read there, or what came of its failure is written. */
 export interface Try {
 	/** The run of the deploy. */ run: string;
@@ -43,7 +47,8 @@ export interface Place {
 	/** Its deploy broke off without a word, so often: the target is read before anything else. */ lost?: { times: number; run: string; version: string };
 	/** Reads that broke off one after another. */ blind: number;
 	/** The last read since a command changed the target. `n`: the event it began with. `said`: it ended well and named no commit git knows. `failed`: how many failed one after another. */ read?: Reading & { n: number; at: number; ok: boolean };
-	/** One explicit go, until a command starts or a read names a commit. */ over?: true;
+	/** What `read` answered names nothing git knows. `held`: sb held the target for it and quoted it. `let`: a go lifted that very hold, so the next command may go over it. Both end with that command and with a read that names a commit; sb holds only while something waits, so neither outlives that. */ words?: "held" | "let";
+	/** The version whose deploy failed and was not undone, until a read names a commit or another deploy passes: what was read before it says nothing of now. */ left?: string;
 	/** A read already in flight when the target resumed is too old, even if it ends later. */ resumed?: number;
 	/** Awake time a target that something else deploys to is behind. */ behind: number;
 	/** Its command said "not now", and nothing else since. */ notNow?: { since: number; at: number; line: string; run: string; kind: Run["kind"] };
@@ -103,8 +108,8 @@ export function choose(s: State, target: string, t: Target, fits?: ReadonlySet<s
 /** Whether a step passes a version that nothing undoes. */
 export const crossed = (s: State, x: Pick<Try, "since" | "version">): boolean => between(s, x.since, x.version).some((v) => v.alone);
 
-/** What an event says of the targets. The state given is a copy that may be changed, its parts are not. */
-export function foldTargets(s: State, e: ShipEvent): void {
+/** What an event says of the targets. `lifted`: the stop that a `go` was for. The state given is a copy that may be changed, its parts are not. */
+export function foldTargets(s: State, e: ShipEvent, lifted?: Hold): void {
 	const put = (target: string, over: Partial<Place>, ...gone: (keyof Place)[]) => { const p = { ...place(s, target), ...over }; for (const k of gone) delete p[k]; s.targets = { ...s.targets, [target]: p }; };
 	switch (e.ev) {
 		case "join": case "settings": take(s, e.settings, e.at); break;
@@ -113,18 +118,18 @@ export function foldTargets(s: State, e: ShipEvent): void {
 		case "end": return finished(s, e, put);
 		case "running": {
 			// What is read while sb goes back is told only once it is what sb went back to, and what is left of a failed deploy comes without `upto` of its own (deploy.ts), so a broken version that still answers is never live.
-			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && (p.tries ? covers(e, p.tries.version) : (!p.lost || covers(e, p.lost.version)) && rank(e.upto) >= rank(p.failed.at(-1)?.version)), kept = p.since.filter((x) => covers(e, x.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === e.version);
+			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && (p.tries ? covers(e, p.tries.version) : (!p.lost || covers(e, p.lost.version)) && rank(e.upto) >= rank(p.failed.at(-1)?.version)), kept = p.since.filter((x) => covers(e, x.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === (e.version ?? e.failed));
 			put(e.target, {
 				...(!p.tries && !p.lost && rank(e.upto) < rank(p.upto) ? { reverted: true as const } : {}),
 				now: { ...ran, ...(e.foreign ? { foreign: true } : {}), ...(e.failed ? { failed: e.failed } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at, ...(e.missing ? { missing: e.missing } : {}) }] : [])].slice(-KEPT),
 				...(e.upto ? { upto: e.upto } : {}), ...(e.missing ? { missing: e.missing } : {}), ...(e.version ? { good: ran } : {}), ...(own && own.commit !== e.commit ? { cuts: Object.fromEntries([...Object.entries(p.cuts).filter(([c]) => c !== e.commit), [e.commit, own.version]].slice(-KEPT)) } : {}), broken: p.broken.filter((v) => !covers(e, v)), ...(on ? { row: [] } : {}), ...(up ? { behind: 0 } : {}),
-			}, ...(on ? (["tries", "bar", "lost", "again", "look"] as const) : []), ...(e.upto ? [] : (["upto"] as const)), ...(e.missing ? [] : (["missing"] as const)));
+			}, "left", ...(on ? (["tries", "bar", "lost", "again", "look"] as const) : []), ...(e.upto ? [] : (["upto"] as const)), ...(e.missing ? [] : (["missing"] as const)));
 			if (e.label) s.versions = s.versions.map((v) => (v.version === e.upto ? { ...v, label: e.label! } : v));
 			break;
 		}
 		case "failed": {
 			const p = place(s, e.target), { v: _v, n: _n, ev: _ev, by: _by, target, ...what } = e, one: Failure = { ...what, ...(p.tries?.since ? { since: p.tries.since } : {}) };
-			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one, broken: [...p.broken.filter((v) => v !== e.version), ...(e.why.is === "deploy" ? [e.version] : [])] }, "tries", "lost", "notNow", ...(p.good?.version === e.version ? (["good"] as const) : []));
+			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one, broken: [...p.broken.filter((v) => v !== e.version), ...(e.why.is === "deploy" ? [e.version] : [])], ...(e.undone ? {} : { left: e.version }) }, "tries", "lost", "notNow", ...(p.good?.version === e.version ? (["good"] as const) : []));
 			break;
 		}
 		case "blame": {
@@ -133,11 +138,14 @@ export function foldTargets(s: State, e: ShipEvent): void {
 			if (look) put(e.target!, {}, "look");
 			return;
 		}
-		case "hold": if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, {}, "look"); return;
+		case "hold":
+			if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, e.why.is === "lacks" && place(s, e.on).read?.said !== undefined ? { words: "held" } : {}, "look");
+			return;
 		case "go": // what only lifted his pause over another stop, or what sb lifts itself, begins nothing anew
 			if (!s.holds[e.on] && s.targets?.[e.on]) {
-				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, over: true, resumed: e.n }, "bar", "look", "lost", "again", "notNow", "read", "reverted");
-				else if (place(s, e.on).tries) put(e.on, { resumed: e.n }, "read");
+				const p = place(s, e.on), told = lifted?.by !== "boss" && lifted?.why.is === "lacks" && p.words === "held";
+				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, resumed: e.n, ...(told ? { words: "let" } : {}) }, "bar", "look", "lost", "again", "notNow", "read", "reverted", ...(told ? [] : (["words"] as const)));
+				else put(e.on, p.tries ? { resumed: e.n } : {}, ...(p.tries ? (["read"] as const) : []), ...(lifted?.by === "boss" ? (["words"] as const) : []));
 			}
 			return;
 		case "merged": break;
@@ -154,10 +162,10 @@ function started(s: State, e: Extract<ShipEvent, { ev: "run" }>, put: Put): void
 		s.runs = Object.fromEntries(Object.entries(s.runs).filter(([k, r]) => r.kind !== "readback" || r.of !== e.of || !r.end || named.has(k)));
 	} else if (e.kind === "undo") {
 		const bad = Object.values(s.runs).findLast((r) => r.kind === "readback" && r.of === e.of && r.end && r.n > (s.runs[p.tries?.run ?? ""]?.n ?? 0))?.run;
-		if (p.tries) put(e.of, { tries: { ...p.tries, undo: e.run, spent: 0, ...(p.tries.undo || !bad ? {} : { bad }) } }, "read", "over");
+		if (p.tries) put(e.of, { tries: { ...p.tries, undo: e.run, spent: 0, ...(p.tries.undo || !bad ? {} : { bad }) } }, "read", "words");
 	} else {
 		const v = s.versions.findLast((x) => x.commit === e.head), from = p.read?.said !== undefined ? undefined : p.read?.ok && p.now && !p.now.failed ? p.now : p.good, read = targetsOf(s)[e.of]?.read;
-		if (v) put(e.of, { tries: { run: e.run, version: v.version, commit: v.commit, command: e.step, ...(read ? { read } : {}), ...(p.read?.commit ? { previous: p.read.commit } : {}), ...(from ? { from: { commit: from.commit, ...(from.version ? { version: from.version } : {}) } } : {}), ...(p.upto ? { since: p.upto } : {}), spent: 0, broke: 0 } }, "read", "over");
+		if (v) put(e.of, { tries: { run: e.run, version: v.version, commit: v.commit, command: e.step, ...(read ? { read } : {}), ...(p.read?.commit ? { previous: p.read.commit } : {}), ...(from ? { from: { commit: from.commit, ...(from.version ? { version: from.version } : {}) } } : {}), ...(p.upto ? { since: p.upto } : {}), spent: 0, broke: 0 } }, "read", "words");
 	}
 }
 function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): void {
@@ -178,8 +186,8 @@ function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): voi
 		if (p.tries && e.result !== "stopped") put(r.of, { tries: { ...p.tries, broke: e.result === "lost" ? p.tries.broke + 1 : 0 } });
 	} else if (e.result === "lost") put(r.of, { blind: p.blind + 1 });
 	else if (e.result !== "stopped") {
-		const asked = s.runs[p.tries?.undo ?? p.tries?.run ?? ""]?.end?.at, gap = Math.min(Math.max(0, e.at - (p.read?.at ?? asked ?? e.at)), STEP_MS), late = ahead(s, r.of).length > 0;
-		put(r.of, { blind: 0, read: { n: r.n, at: e.at, ok: e.result === "ok", ...(e.commit ? { commit: e.commit } : {}), ...(e.result === "red" && e.exit === 0 ? { said: e.line ?? "" } : {}), failed: e.result === "red" && e.exit !== 0 ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + gap } } : {}) }, ...(e.result === "ok" ? (["over"] as const) : []));
+		const asked = s.runs[p.tries?.undo ?? p.tries?.run ?? ""]?.end?.at, gap = Math.min(Math.max(0, e.at - (p.read?.at ?? asked ?? e.at)), STEP_MS), idle = e.result === "notnow" && p.tries?.undo !== undefined, late = ahead(s, r.of).length > 0;
+		put(r.of, { blind: 0, read: { n: r.n, at: e.at, ok: e.result === "ok", ...(e.commit ? { commit: e.commit } : {}), ...(e.result === "red" && e.exit === 0 ? { said: e.line ?? "" } : {}), failed: e.result === "red" && e.exit !== 0 ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + (idle ? 0 : gap) } } : {}) }, ...(e.commit ? (["left", "words"] as const) : []));
 	}
 }
 /** The settings in force. A target that asks him is remembered as such, a command he has not said yes to waits from now on, and a stop goes with its target, but not his pause: the target may come back. */

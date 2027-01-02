@@ -20,7 +20,7 @@ import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
-import { place, targetsOf, undoFrom, yesFor } from "./targets.ts";
+import { failedOn, place, targetsOf, undoFrom, yesFor } from "./targets.ts";
 import type { TellDeps } from "./tell.ts";
 import { type Held, todoMoves } from "./todos.ts";
 import { type NameOf, viewOf } from "./view.ts";
@@ -346,8 +346,8 @@ export function createShip(d: ShipDeps) {
 		if (on !== "lane") targetIn(a, s, on);
 		if (s.holds[on]?.by !== "boss" || s.holds[on].until !== until) h.store.append("boss", { ev: "hold", on, why: { is: "hold" }, ...(until === undefined ? {} : { until }), ...a.mark });
 		if (on !== "lane") {
-			const x = place(s, on).tries, failed = undoFrom(s, x);
-			const what = failed ? a.say(`${failed} 部署失敗，還沒換回去。`, ` ${failed} failed and is not yet rolled back.`) : x ? a.say(`如果 ${x.version} 失敗，暫停期間不會換回去。`, ` If ${x.version} fails, no undo starts during the pause.`) : "";
+			const x = place(s, on).tries, failed = failedOn(s, on);
+			const what = (failed ? a.say(`${failed} 部署失敗，還沒換回去。`, ` ${failed} failed and is not yet rolled back.`) : "") + (x && !undoFrom(s, x) ? a.say(`如果 ${x.version} 失敗，暫停期間不會換回去。`, ` If ${x.version} fails, no undo starts during the pause.`) : "");
 			return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，還在排隊的會退出，不再開始新的。`, `${on} is paused: a running deploy ends, one that waits in a line leaves it, and no new one starts.`) + what };
 		}
 		return { ok: true, text: a.say("暫停了：正在合併的會做完，不再開始新的。", "Paused: a running join ends, and no new one starts.") };

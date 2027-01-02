@@ -60,7 +60,7 @@ The command runs with `sh -c` in a clean worktree of the version, which starts w
 - **It has to be safe to repeat.** sb runs the same command with the older version to go back.
 - **Exit 75 means "not now"**: closed hours, or a lock that somebody holds. sb asks again every 15 minutes and shows the command's last line. It tells the lead or tower after a day for a deploy, at once for an undo.
 - **Any other code but 0 is a failure.** A deploy that takes over an hour is stopped and counts as failed.
-- **A machine that other work uses too** can have a line of its own (`/boss line`). If the line has the target's name, the deploy waits for its turn there, and sb reads the target once more when the turn comes.
+- **A machine that other work uses too** can have a line of its own (`/boss line`). If the line has the target's name, the deploy waits for its turn there, and sb reads the target once more when the turn comes. A version merged meanwhile goes in the next turn.
 - **A deploy over ssh needs a lock on the other side.** When the connection drops, the command here has ended and sb starts to go back, while the script on the server may still run. Have that script hold a lock on the target, or use `ssh -tt`, so that it ends with the connection.
 
 ## Write `read`
@@ -72,8 +72,12 @@ A full 40-digit id ends the search, even when git does not know it.
 A date, a version number or a page that merely answers proves nothing.
 If `read` exits with 0 and names no commit that git knows, something unknown runs there: sb deploys nothing over it, holds the target and quotes what was printed.
 After you have looked, Go on lets the next deploy or undo take its place once, even if the program prints a different uptime each time.
+Only Go on for this very stop does that. Ending your own pause, or going on after another stop, does not: sb first tells you what is there, and asks again.
 If a new read names a known commit, that permission ends and sb checks the commit instead.
-So for a program that cannot name its commit yet, expect that question before the first deploy.
+
+If the program cannot name its commit at all, leave `read` out.
+Deploys then need no Go on, and the exit code of `deploy` counts.
+A version that fails stays there, though, and the target is held until you press Go on, since sb cannot check what it would go back over.
 
 The simplest way is to write the commit into the build and print it from the running program:
 
@@ -94,13 +98,16 @@ After a deploy sb asks every 20 seconds, for at most ten minutes; otherwise it a
 A version counts as live when the running commit contains it.
 If you reset the base, a version missing from the new history does not count as live.
 Before each deploy, sb checks that the version it picked contains what runs there.
-A release commit made on top of the version can stand for it if its committer date is no later than the end of `deploy`.
-Make it once and reuse it. A later hotfix is a change of its own.
+A release commit made on top of the version can stand for it if its committer date is no later than the end of `deploy`, also when that deploy failed.
+Make it once and reuse it. A later hotfix is a change of its own: sb holds the target and names both times.
+So a `deploy` that only starts a build has to wait until that build has made its release commit.
+The date is all sb has to go by. A fix that somebody commits on top of a version while its `deploy` still runs, and puts there by hand, counts as that version, and the next one goes over it.
 
 ## When a deploy fails
 
 1. Before every attempt to go back, sb reads the target after the last command has ended, and again when its turn comes.
    If the commit is neither the failed one nor what ran before, sb stops and tells the lead or tower instead of overwriting it.
+   If `read` names no commit that git knows, sb stops as well, and Go on lets it go back.
    Otherwise sb runs `deploy` with the previous good version and reads until exactly that commit answers.
 2. It opens an agent that reads the log and decides: try once more, name the change at fault, or hold the target.
 3. The owner of the change at fault hears of it. The next version that is merged is tried.
@@ -123,7 +130,7 @@ After a repair, `ship` with `go` and the target's name tries the newest version 
 sb reads again. If no version contains a hotfix that still runs there, the target stops again: merge the fix back and ship it first.
 `/boss ship hold test` pauses a target, with `until 14:00` or `until 2h` if you like.
 A deploy or undo already running finishes. One still waiting in a line leaves it.
-If a version failed and has not been rolled back, the reply and the list name it.
+If a version failed and has not been rolled back, the reply, the list and every message name it first, until a read says what runs there.
 Go on resumes the undo after a fresh read.
 After `/boss ship off`, what is merged still goes to its targets. Hold each target you want to stop.
 

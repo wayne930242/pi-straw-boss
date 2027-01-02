@@ -131,11 +131,11 @@ function check(world: ShipWorld, where: string): void {
 			}
 		}
 		if (e.ev === "end") for (const [key, run] of open) if (run === e.run) { open.delete(key); if (s.runs[run]!.kind === "readback" && (e.result === "ok" || e.result === "red")) {
-			// A commit, words that somebody let go, or the second failure in a row.
+			// A commit, words that somebody let go after sb held the target for them, or the second failure in a row.
 			if (e.result === "ok") waived.delete(key);
 			if (e.result === "red" && e.exit === 0) { down.set(key, 0); fresh.set(key, waived.has(key)); } else { down.set(key, e.result === "ok" ? 0 : (down.get(key) ?? 0) + 1); fresh.set(key, down.get(key) !== 1); }
 		} }
-		if (e.ev === "go" && e.by !== "sb" && !s.holds[e.on]?.under) { waived.add(e.on); fresh.delete(e.on); down.delete(e.on); }
+		if (e.ev === "go" && e.by !== "sb" && !s.holds[e.on]?.under) { const h = s.holds[e.on]; if (h && h.by !== "boss" && h.why.is === "lacks") (waived.add(e.on), met("a go for what is there")); else waived.delete(e.on); fresh.delete(e.on); down.delete(e.on); }
 		if (e.ev === "failed") { assert.ok(!e.undone || !broken.get(e.target)?.has(e.undone), `it went back to a version that failed, ${where}`); if (e.why.is === "deploy") broken.set(e.target, new Set([...broken.get(e.target) ?? [], e.version])); }
 		if (e.ev === "running") { const last = Object.values(s.runs).filter((r) => r.kind === "readback" && r.of === e.target).at(-1)!; assert.ok(world.ran.some((r) => r.run === last.run), where); assert.equal(s.runs[last.run]!.end?.result, "ok", `6: what runs there is not from a read, ${where}`);
 			const bad = broken.get(e.target), x = s.targets![e.target]!.tries;
@@ -154,6 +154,6 @@ function check(world: ShipWorld, where: string): void {
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "killed in a deploy": 2 };
+	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "a go for what is there": 1, "killed in a deploy": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
 });

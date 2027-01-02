@@ -33,9 +33,10 @@ export function todoOpens(lang: Lang, e: Entry, session: string): string {
 	const say = sayIn(lang), todo = e.owner.todo;
 	return !todo?.uid ? "" : session === e.owner.session ? say(`Todo #${todo.id} 會重新打開。`, `Todo #${todo.id} opens again.`) : say("它的 todo 會重新打開。", "Its todo opens again.");
 }
-/** How a held target goes on. `ci`: something else deploys there. */
-export function wayOnTarget(lang: Lang, why: Why, target: string, base: string, ci: boolean): string {
+/** How a held target goes on. `ci`: something else deploys there. `back`: it waits to go back. */
+export function wayOnTarget(lang: Lang, why: Why, target: string, base: string, ci: boolean, back = false): string {
 	const say = sayIn(lang), go = `ship {"do":"go","on":"${target}"}`;
+	if (back && why.is === "lacks") return say(`看過那裡在跑什麼以後，用 ${go} 換回前一版，那裡的東西會被蓋掉。`, `See what runs there. ${go} then puts the version before over it.`);
 	switch (why.is) {
 		case "not-now": case "offline": return say("sb 每 15 分鐘會自己再試一次。", "sb tries again by itself every 15 minutes.");
 		case "by-hand": case "lacks": return say(`要換成最新的版本，用 ${go}。如果那裡正在跑的東西 ${base} 沒有，先把它合進 ${base} 並用 ship 交。`, `${go} puts the newest version there. If ${base} lacks what runs there now, merge that into ${base} and ship it first.`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
@@ -452,6 +452,8 @@ test("a whole id git does not know counts before a known one that comes after it
 	assert.match(view().hold!.why.raw!, /cccccccc/);
 });
 
+/** A commit on top of a version, of that moment. */
+const on = (v: string, ms: number): string => execFileSync("git", ["commit-tree", `${commitOf(v)}^{tree}`, "-p", commitOf(v), "-m", "later"], { cwd: w.root, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: new Date(ms).toISOString() } }).trim();
 /** A commit on top of a version that nobody merged back. */
 function hotfix(on: string): string {
 	git(w.root, "checkout", "-q", "--detach", commitOf(on));
@@ -460,6 +462,131 @@ function hotfix(on: string): string {
 	return fix;
 }
 
+const text = async (): Promise<string> => ((await w.call({ do: "list" })) as { text: string }).text.split("\n").find((l) => l.startsWith("  test"))!;
+/** v2 stands there and its deploy failed; what then goes back says `undo`. */
+const broken = (undo: Play) => { w.play = (c) => (c !== deployOf("test") ? "real" : given() === "v2" ? (put("test", w.ran.at(-1)!.env.SHIP_COMMIT!), { code: 1, out: "error: smoke\n" }) : undo); };
+
+for (const way of ["a deploy", "an undo"]) test(`ending his pause is no go for words nobody told him of (${way})`, async () => {
+	await open({ test: T }); await ship();
+	if (way === "an undo") { broken({ code: 75, out: "closed\n" }); await ship(); }
+	await w.call({ do: "hold", on: "test", role: "boss" });
+	put("test", "1.4.1-hotfix"); w.play = () => "real"; await w.later(16 * MIN);
+	if (way === "a deploy") await ship();
+	await go("test", "boss"); await w.settle();
+	assert.deepEqual([at(), view().hold?.why.is], ["1.4.1-hotfix", "lacks"]);
+	assert.ok(w.told.some((t) => t.text.includes("1.4.1-hotfix")));
+	await go(); await w.settle();
+	assert.equal(at(), commitOf(way === "an undo" ? "v1" : "v2"), "told, and let go");
+});
+
+test("a go with nothing held is none for what is put there afterwards", async () => {
+	await open({ test: T }); await ship();
+	failing(["v2"]); await ship(); await endDeployer("blame");
+	w.play = (c) => (c === deployOf("test") ? "held" : "real"); await ship();
+	await go();
+	put("test", "1.4.1-hotfix"); w.release(deployOf("test"), { code: 1 }); w.play = () => "real"; await w.settle();
+	assert.deepEqual([at(), view().hold?.why.is], ["1.4.1-hotfix", "lacks"]);
+});
+
+test("a go for words ends when a read names a commit", async () => {
+	await open({ test: T }); await ship();
+	put("test", "1.4.1-hotfix"); await ship();
+	assert.equal(view().hold?.why.is, "lacks");
+	w.play = (c) => (c === readOf("test") ? { code: 75 } : "real"); await go(); await w.settle();
+	assert.equal(w.state.targets!.test!.words, "let");
+	put("test", commitOf("v2")); w.play = () => "real"; await w.later(16 * MIN);
+	put("test", "2.0.0-other"); await ship();
+	assert.deepEqual([at(), view().hold?.why.is], ["2.0.0-other", "lacks"]);
+});
+
+for (const log of [false, true]) test(`a hotfix on top of a version stays when the computer went down in that deploy (${log ? "with" : "without"} a log)`, async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => (c === deployOf("test") ? "held" : "real"); await ship();
+	const run = runs("deploy").at(-1)!.run, out = join(runDir(w.home, run), "out.log");
+	w.ship.close(); w.release(deployOf("test"), "lost");
+	if (log) { writeFileSync(out, "copying\n"); utimesSync(out, (w.now + 10 * MIN) / 1000, (w.now + 10 * MIN) / 1000); }
+	w.now += 30 * MIN; const fix = on("v2", w.now); put("test", fix); w.now += 30 * MIN;
+	w.play = () => "real"; w.restart(); await w.settle();
+	assert.deepEqual([of("end").find((e) => e.run === run)!.ended, view().now?.foreign], [w.now - (log ? 50 : 60) * MIN, true]);
+	await ship();
+	assert.deepEqual([at(), view().hold?.why.is], [fix, "by-hand"]);
+});
+
+test("a deploy that made its cut and then failed is undone; where its cut stays it is no change by hand, and the repair may go over it", async () => {
+	const cut = `v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; }; echo "$v" > "$HOME/test"; test "$SHIP_VERSION" != v2`, tag = (v: string) => git(w.root, "rev-parse", `cut/${v}`);
+	await open({ test: { deploy: cut, read: READ } }); await ship(); await ship();
+	assert.deepEqual([at(), of("failed")[0]!.undone, view().hold], [tag("v1"), "v1", undefined]);
+	await endDeployer("blame"); w.play = (c) => (c === cut && given() === "v1" ? { code: 1, out: "disk full\n" } : "real");
+	await go(); await w.settle();
+	assert.deepEqual([at(), view().hold?.why.is, view().undoFrom], [tag("v2"), "undo", "v2"]);
+	await endDeployer("blame"); await w.later(16 * MIN);
+	assert.deepEqual([view().now?.failed, view().now?.version], ["v2", undefined]);
+	await ship(); await go(); await w.settle();
+	assert.deepEqual([at(), view().now?.version, view().hold], [tag("v3"), "v3", undefined]);
+});
+
+test("a version merged while a deploy waits for its turn does not keep that deploy from starting", async () => {
+	await open({ test: T }); await ship();
+	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	w.play = (c) => (isTurn(c) ? "held" : "real");
+	await ship(); await w.later(40 * MIN); await ship();
+	assert.equal(await look(runs("deploy").at(-1)!.run), 0);
+	put("test", commitOf("v2")); w.release(w.running[0]!, { code: 0 }); await w.settle();
+	assert.deepEqual([view().now?.version, view().running?.version], ["v2", "v3"]);
+});
+
+test("after an undo that failed, list and message begin with the failed version and call none live until a read names one", async () => {
+	await open({ test: T }); await ship();
+	broken({ code: 1, out: "error: disk full\n" }); await ship();
+	assert.deepEqual([view().undoFrom, view().now, view().hold?.why.is], ["v2", undefined, "undo"]);
+	assert.match(await text(), /^ +test · v2 failed(?!.*v1)/);
+	assert.match(w.told[0]!.text, /^web on test: v2 failed(?![^]*Last read there)/);
+	assert.match((await w.call({ do: "hold", on: "test", role: "boss" }) as { text: string }).text, /v2 failed/);
+	await endDeployer("blame"); await w.later(16 * MIN);
+	assert.deepEqual([view().undoFrom, view().now?.failed], [undefined, "v2"]);
+});
+
+test("a failed deploy that left words there is held with its name, and go takes up the undo", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => (c === deployOf("test") && given() === "v2" ? (put("test", "down for maintenance"), { code: 1, out: "error: migration\n" }) : "real");
+	await ship();
+	assert.deepEqual([view().hold?.why.is, of("failed").length, view().undoFrom], ["lacks", 0, "v2"]);
+	assert.match(w.told[0]!.text, /^web on test: v2 failed.*down for maintenance[^]*puts the version before over it/);
+	const reads = runs("readback").length; await w.later(HOUR);
+	assert.equal(runs("readback").length, reads, "it waits for him");
+	await go(); await w.settle();
+	assert.deepEqual([at(), deploys(), of("failed").map((f) => f.undone), view().hold], [commitOf("v1"), ["v1", "v2", "v1"], ["v1"], undefined]);
+});
+
+test("a cut dated after the end of its command is held with the rule and both times", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => (c === deployOf("test") ? (put("test", on(given(), w.now + 30 * SEC)), { code: 0 }) : "real");
+	await ship(); w.play = () => "real"; await ship();
+	const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+	assert.equal(view().hold?.why.is, "by-hand");
+	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} was made at ${utc(w.now + 30 * SEC)} UTC. Only a commit made before the deploy of v2 ended, at ${utc(w.now)} UTC, counts as v2`), w.told[0]!.text);
+});
+
+test("not now is no failure of an undo, however often its command and its read say it", async () => {
+	await open({ test: T }); await ship();
+	let asked = 0;
+	w.play = (c) => (c === deployOf("test") ? (given() === "v2" ? (put("test", w.ran.at(-1)!.env.SHIP_COMMIT!), { code: 1, out: "error: smoke\n" }) : asked++ ? "real" : { code: 75, out: "closed\n" }) : asked ? { code: 75, out: "closed\n" } : "real");
+	await ship(); for (let i = 0; i < 6; i++) await w.later(16 * MIN);
+	assert.deepEqual([of("failed").length, view().hold?.why.is, w.told.length], [0, "not-now", 1]);
+	w.play = () => "real"; await w.later(16 * MIN);
+	assert.deepEqual([at(), of("failed")[0]?.undone, view().hold], [commitOf("v1"), "v1", undefined]);
+});
+
+test("an undo whose turn is killed in the line tries again and tells nobody", async () => {
+	await open({ test: T }); await ship();
+	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	w.play = (c) => (isTurn(c) ? "held" : "real"); await ship();
+	assert.equal(await look(runs("deploy").at(-1)!.run), 0);
+	put("test", commitOf("v2")); w.release(w.running[0]!, { code: 1 }); await w.settle();
+	for (let i = 0; i < 2; i++) { w.release(w.running[0]!, "lost"); await w.settle(); }
+	assert.deepEqual([runs("undo").length, w.told], [3, []]);
+});
+
 test("a hold for words is no go when its target leaves the settings and comes back", async () => {
 	await open({ test: T });
 	await ship(); put("test", "1.4.1-hotfix"); await ship();
@@ -467,11 +594,13 @@ test("a hold for words is no go when its target leaves the settings and comes ba
 	assert.deepEqual([at(), view().hold?.why.is, of("go").length], ["1.4.1-hotfix", "lacks", 0]);
 });
 
-test("one go after a failed undo lets the deploy go over words, with no invented previous commit", async () => {
+test("a go on another hold is none for words sb did not tell of; the next one is, with no invented previous commit", async () => {
 	await open({ test: T });
 	await ship(); failing(["v1", "v2"]); await ship(); await endDeployer("blame");
 	put("test", "unidentified"); await w.later(16 * MIN);
 	w.play = () => "real"; await go(); await w.settle();
+	assert.deepEqual([at(), view().hold?.why.is], ["unidentified", "lacks"]);
+	await go(); await w.settle();
 	assert.deepEqual([deploys(), w.ran.findLast((r) => r.command === deployOf("test"))!.env.SHIP_PREVIOUS], [["v1", "v2", "v1", "v2"], ""]);
 });
 
@@ -609,8 +738,8 @@ test("after an alone version the lane merges nothing until CI's target runs it",
 test("without a read there is no way to check an undo", async () => {
 	await open({ test: { deploy: T.deploy } });
 	await ship(); failing(["v2"]); await ship();
-	assert.deepEqual([runs("undo").length, view().hold?.why.is], [0, "undo"]);
-	assert.match(w.told[0]?.text ?? "", /no read/);
+	assert.deepEqual([runs("undo").length, view().hold?.why.is, view().undoFrom, view().now], [0, "deploy", "v2", undefined]);
+	assert.match(w.told[0]?.text ?? "", /v2 failed and was not rolled back.*no read/);
 });
 
 test("without `read` the exit counts, and the target says so", async () => {
