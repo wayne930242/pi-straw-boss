@@ -229,6 +229,14 @@ test('idle again is news for a unit that shows neither todos nor a train, for on
 	}
 });
 
+test('a unit idle again after a question or an error that was told is news, at the same todo too', async () => {
+	for (const between of ['waiting', 'error'] as const) {
+		const w = world(), at = (mark: Unit['mark']) => netOf([unit({ mark, todo: { done: 1, total: 4 } })]); await w.add({ everyChange: undefined });
+		for (const mark of ['idle', 'working', between, 'working', 'idle'] as const) await w.beat(at(mark), RATE_MS);
+		assert.equal(w.sent.length, 3, between); assert.match(w.sent[2]!.text, /mark idle/); w.watches.stopAll();
+	}
+});
+
 const marks = ["waiting", "error", "working"] as const;
 const two = (a: Unit["mark"], b: Unit["mark"]) => netOf([unit({ mark: a }), unit({ id: "u2", key: "u2", name: "api", mark: b })]);
 /** Two watches, u1 and u2, and `n` messages of u1 `ms` apart: the hour's bucket starts at the first. Each reading comes 2 s after the clock moved, so watch-read's own reading of a long gap (of the state before) has landed first. */

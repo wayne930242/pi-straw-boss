@@ -12,7 +12,7 @@ import type { Kit } from "./state.ts";
 // follow-up) or starts a turn when the main is idle; it never steers. The channel registers at the first `boss_watch` and at each join that finds a watch of this session on the server, so a /reload keeps receiving.
 
 export const WATCH_MESSAGE = "straw-boss-watch";
-export const WATCH_DESCRIPTION = "Main/train: watch one net unit; don't poll. Wakes for blocks, stalls, idle, offline, endings and failures. Progress comes with the next wake or list. Max 1/min/watch and 12/hour, after any busy turn.";
+export const WATCH_DESCRIPTION = "Main/train: watch one net unit; don't poll. Wakes for blocks, stalls, idle (again only on news), offline, ends, failures. Progress: next wake or list. Max 1/min/watch, 12/hour, after any busy turn.";
 const MIN_MS = 60_000, MAX_MS = 48 * 3_600_000;
 
 /** A length: `90s`, `20m`, `2h`, or plain milliseconds. */

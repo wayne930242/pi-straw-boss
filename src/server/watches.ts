@@ -238,6 +238,7 @@ export function createWatches(d: WatchesDeps) {
 				save(); return flush(w);
 			}
 			if (tellsIdle(current)) current.idled = current.stands;
+			else delete current.idled; // a question or an error told since makes its next idle news
 		}
 		// A `changed` that carries the facts told last is no change (a state that came and went, or a restarted server's first verdict); after a restart a repeat of the last state is none either.
 		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) {
