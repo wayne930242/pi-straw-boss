@@ -95,6 +95,17 @@ test("an entry that came back or was withdrawn is made anew by the same head", a
 	assert.ok(again.ok && again.entry !== reply.ok && again.place === 2, text(again));
 });
 
+test("a main hands over a branch of another repository by its folder or name; a branch the base holds is no choice", async () => {
+	open();
+	await w.on();
+	const { dir, head } = w.branch("fix/a", { "a.txt": "two\n" }), shown = { shown: true, bound: true, head }, elsewhere = w.stateDir, todos = [w.todo({ id: 1, uid: "u1", branch: "fix/old", merged: true }), w.todo({ id: 2, uid: "u2", branch: "fix/a", worktree: dir, check: shown })];
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: "/no/such" }).then(text), /Give repo as the full path of its folder/);
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: w.root, todos }).then(text), /^#1 /);
+	assert.equal(Object.values(w.state.entries)[0]!.owner.todo?.uid, "u2", "its todo follows it");
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: "web" }).then(text), /^#1 /, "a known list by its name");
+	assert.match(await w.call({ todos }).then(text), /^#1 /, "of two todos only one has something to hand over");
+});
+
 test("a refusal names one thing to do", async () => {
 	open();
 	await w.on();

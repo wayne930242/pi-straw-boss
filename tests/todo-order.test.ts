@@ -127,3 +127,10 @@ test("the todo entries read ahead at once stay under about 4 MB, and one larger 
 	assert.equal(sizes.length, 12);
 	assert.equal(Math.max(...sizes), 6 * MB, "two at once: the second one passes the bound, no third is added");
 });
+
+test("in a list of more than 200 what is open stays, and of what is done the newest", () => {
+	const tasks = Array.from({ length: 267 }, (_, i) => ({ id: i + 1, subject: `t${i + 1}`, status: i === 3 || i >= 260 ? "in_progress" : "completed" })), rows = todosOf({ nextId: 268, tasks })!;
+	assert.equal(rows.length, 200);
+	assert.deepEqual(rows.filter((t) => t.status === "in_progress").map((t) => t.id), [4, 261, 262, 263, 264, 265, 266, 267]);
+	assert.deepEqual([rows[0]!.id, rows[1]!.id], [4, 69], "in their order");
+});

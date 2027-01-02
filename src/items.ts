@@ -51,10 +51,17 @@ export function stepInfo(metadata: unknown): StepInfo | undefined {
 /** Capacity points: a number from 0 to 10, else none. */
 const pointsOf = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 10 ? v : undefined);
 /** Records keep their old bounds and open blockers first. Ordered views need the whole graph before applying their own display cuts. */
+const ROWS_MAX = 200, isOpen = (t: Json) => t?.status === "pending" || t?.status === "in_progress";
+/** At most 200 in their order: in a longer list all that is open comes before what is done, and the newest of that. A new todo stands last, so the first 200 would leave out just what the session works on. */
+function within(tasks: Json[]): Json[] {
+	if (tasks.length <= ROWS_MAX) return tasks;
+	const open = tasks.filter(isOpen).slice(-ROWS_MAX), room = ROWS_MAX - open.length, rest = room ? tasks.filter((t) => !isOpen(t) && t?.status !== "deleted").slice(-room) : [], kept = new Set([...open, ...rest]);
+	return tasks.filter((t) => kept.has(t));
+}
 export function todosOf(snapshot: unknown, mode: "records" | "board" | "history" = "records"): Todo[] | undefined {
 	const s = snapshot as { tasks?: unknown; nextId?: unknown } | undefined;
 	if (!s || !Array.isArray(s.tasks) || typeof s.nextId !== "number") return undefined;
-	const full = mode !== "records" && s.tasks.some(hasPosition), tasks: Json[] = full ? s.tasks : s.tasks.slice(0, 200), open = new Set(tasks.flatMap((t) => (typeof t?.id === "number" && (t.status === "pending" || t.status === "in_progress") ? [t.id] : [])));
+	const full = mode !== "records" && s.tasks.some(hasPosition), tasks: Json[] = full ? s.tasks : within(s.tasks), open = new Set(tasks.flatMap((t) => (typeof t?.id === "number" && (t.status === "pending" || t.status === "in_progress") ? [t.id] : [])));
 	const rows: Todo[] = tasks.flatMap((t) => {
 		if (!(typeof t?.id === "number" && typeof t.subject === "string" && STATUSES.has(t.status))) return [];
 		const sb = stepInfo(t.metadata), graph = isGraph(t.graph) ? t.graph : obj(t.metadata) ? graphOf(t.metadata.graph) : undefined, points = pointsOf(obj(t.metadata) ? t.metadata.points : undefined) ?? pointsOf(t.points);

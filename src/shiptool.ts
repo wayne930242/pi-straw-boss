@@ -21,12 +21,12 @@ import { askBranches, askPhases } from "./todocontract.ts";
 export const SHIP_TOOL = "ship";
 /** A first call may ask the remote for its default branch and fetch it. */
 const WAIT_MS = 120_000;
-export const SHIP_DESCRIPTION = "Hand over a finished branch: sb tests it on the newest base, merges it and moves the base. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane, or the target `on`.";
+export const SHIP_DESCRIPTION = "Hand over a finished branch: sb tests it on the newest base and merges it. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane, or the target `on`.";
 const one = (description?: string) => Type.Optional(Type.String(description ? { description } : {}));
 export const shipParameters = () => Type.Object({
 	do: Type.Optional(Type.String({ enum: ["ready", "list", "withdraw", "go"] })), branch: one(),
-	undo: one("if going back to the version before is not enough"), alone: Type.Optional(Type.Boolean({ description: "nothing undoes it" })),
-	needs: Type.Optional(Type.Array(Type.String(), { description: "#12, web, web@1.4.0" })), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one(),
+	undo: one("if going back a version is not enough"), alone: Type.Optional(Type.Boolean({ description: "nothing undoes it" })),
+	needs: Type.Optional(Type.Array(Type.String(), { description: "#12, web, web@1.4.0" })), note: one(), urgent: one("why"), entry: one("#12"), repo: one("another folder"), on: one(),
 });
 export const VERDICT_DESCRIPTION = "Report your review of one commit for ship, once, at the end. head: the commit you read, noted before reading. ok: no P0 or P1 is left.";
 const findings = () => Type.Optional(Type.Array(Type.Object({ level: Type.String({ enum: ["P0", "P1", "P2", "P3"] }), text: Type.String(), entry: one() })));
@@ -47,7 +47,7 @@ async function todosHere(pi: ExtensionAPI, session: string, ctx: ExtensionContex
 	return open.map((t): TodoFacts => {
 		const at = branches?.find((b) => b.session === session && b.id === t.id), p = t.uid ? phases?.[t.uid] : undefined;
 		const check = p && p.phase !== "none" ? { shown: p.phase === "shown", bound: p.bound, ...(p.head ? { head: p.head } : {}), ...(p.missing.commands[0] ? { command: p.missing.commands[0] } : {}), ...(p.missing.red[0] ? { red: p.missing.red[0] } : {}), ...(p.missing.verdicts[0] ? { verdict: p.missing.verdicts[0].text } : {}) } : undefined;
-		return { id: t.id, ...(t.uid ? { uid: t.uid } : {}), subject: t.subject, ...(at ? { branch: at.ref, repo: at.repo, ...(at.worktree ? { worktree: at.worktree } : {}) } : {}), ...(check ? { check } : {}) };
+		return { id: t.id, ...(t.uid ? { uid: t.uid } : {}), subject: t.subject, ...(at ? { branch: at.ref, ...(at.state === "merged" ? { merged: true as const } : {}), repo: at.repo, ...(at.worktree ? { worktree: at.worktree } : {}) } : {}), ...(check ? { check } : {}) };
 	});
 }
 const said = (reply: Extract<ShipReply, { ok: true }>) => { const { ok: _ok, text, ...details } = reply; return { content: [{ type: "text" as const, text }], details }; };

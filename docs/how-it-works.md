@@ -871,6 +871,7 @@ By default, `now` is `<name>: <task in progress>` (its `activeForm`, else its su
 When an open todo has a finite numeric `order`, the checklist and plan follow pi-todo-ledger’s saved order, breaking ties by ID and putting todos without a position last by ID.
 Before each todo, sb lists its unfinished prerequisites in that same order, once each, including their own prerequisites.
 It does this before taking the first 200 rows for the session, 20 open todos for the plan or 8 items for the board.
+Where the saved order is not asked for, a list of more than 200 todos keeps all that are open and the newest of those that are done.
 The headline still names work in progress.
 Otherwise `next` names the first pending todo with no open prerequisite, no `waitsOn` and no future `until`, even beyond those limits.
 If work remains but none can start, the line says `waiting`.

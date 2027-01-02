@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { launchScripts } from "../netdata.ts";
 import { checkoutOf } from "../procs/worktree.ts";
 import { parseAt, parseSpan } from "../linetext.ts";
@@ -34,7 +34,7 @@ import { langOf, line, plain, type Say, sayIn, short, since, whyLine, word } fro
 
 const DAY = 24 * 3600_000, FIELD = 200, FINDINGS = 40;
 /** A todo in progress of the caller, as its ledger tells it (src/shiptool.ts). `check`: what `todo:phase` says of it, missing where it has none. */
-export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
+export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; /** Its base holds the branch: nothing of it is to be handed over. */ merged?: true; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
 export interface ShipRequest extends Record<string, unknown> { do?: unknown }
 export type ShipReply = { ok: true; text: string; [key: string]: unknown } | { ok: false; error: string };
 /** The apps of one repository in the list, and the project they are in. */
@@ -89,13 +89,19 @@ export function createShip(d: ShipDeps) {
 
 	/** Which branch, in which checkout, with which todo. */
 	async function pick(a: Asked): Promise<{ dir: string; branch: string; todo?: TodoFacts }> {
-		const todos = (Array.isArray(a.r.todos) ? a.r.todos : []) as TodoFacts[], bound = todos.filter((t) => t.branch), named = text(a.r.branch);
+		const todos = (Array.isArray(a.r.todos) ? a.r.todos : []) as TodoFacts[], bound = todos.filter((t) => t.branch), named = text(a.r.branch), want = text(a.r.repo);
 		const dirOf = (t: TodoFacts) => [t.worktree, t.repo?.replace(/\/\.git\/?$/, "")].find((x) => x && existsSync(x)) ?? a.cwd;
+		if (want) { // a main may hand over the branch of another repository than its folder's
+			const dir = [...homes.values()].find((h) => h.id === want || h.store.state.name === want)?.store.state.root ?? (isAbsolute(want) && existsSync(want) ? want : no(a.say(`找不到 ${want}。repo 要給那個專案的完整路徑。`, `${want} was not found. Give repo as the full path of its folder.`)));
+			const own = named ?? await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined) ?? no(a.say("那裡沒有停在分支上。用 branch 指名。", "No branch is checked out there. Call ship with branch.")), id = (await here(a, dir)).id;
+			for (const todo of bound) if (todo.branch === own && (await repoOf(d.stateDir, dirOf(todo)).catch(() => undefined))?.id === id) return { dir: dirOf(todo), branch: own, todo };
+			return { dir, branch: own };
+		}
 		const own = checkoutOf(a.cwd).kind === "none" ? undefined : await git(a.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined);
 		if (named) { const todo = bound.find((t) => t.branch === named) ?? free(todos); return { dir: todo?.branch ? dirOf(todo) : a.cwd, branch: named, ...(todo ? { todo } : {}) }; }
-		const todo = bound.length > 1 ? bound.find((t) => t.branch === own) : bound[0];
+		const fit = bound.filter((t) => !t.merged || t.branch === own), todo = fit.length > 1 ? fit.find((t) => t.branch === own) : fit[0];
 		if (todo) return { dir: dirOf(todo), branch: todo.branch!, todo };
-		if (bound.length) no(a.say(`有 ${bound.length} 個分支都符合：${bound.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${bound.length} branches fit: ${bound.map((t) => t.branch).join(", ")}. Call ship with branch.`));
+		if (fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
 		const loose = free(todos);
 		return { dir: a.cwd, branch: own ?? (await here(a), no(a.say("這裡沒有停在分支上。切到分支，或用 branch 指名。", "No branch is checked out here. Check one out, or call ship with branch."))), ...(loose ? { todo: loose } : {}) };
 	}
