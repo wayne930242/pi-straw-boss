@@ -328,8 +328,8 @@ function banner(next: Status) {
 function report(next: Status) {
 	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
 	settings.live(next.state === "live");
-	if (next.state === "live" && linkNow.state !== "live") phoneNotices.live();
 	core.status(next);
+	if (next.state === "live" && linkNow.state !== "live") phoneNotices.live();
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
 	const turned = (document.body.dataset.stale ?? "false") !== String(stale);
 	document.body.dataset.stale = el("stage").dataset.stale = String(stale);
