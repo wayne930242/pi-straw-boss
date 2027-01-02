@@ -221,7 +221,7 @@ The four fields only the agent can know:
 |---|---|
 | `undo` | one line, when going back to the version before is not enough |
 | `alone` | nothing undoes this; it gets a version of its own. `false` corrects sb's proposal and needs `undo` |
-| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is looked up once, at the call: one that the base holds is met; else it is the entry on the list that brings it, as its head or in its history; one that the shipped head itself brings is left out; any other is refused. So each need is an entry, which is followed to its repair and whose return is told, or a tag, which may still come, or is met already |
+| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is looked up once, at the call: the head of a merged entry is that entry, since its base may hold it untested, or squashed; any other that the base holds is met; else it is the entry on the list that brings it, as its head or in its history; one that the shipped head itself brings is left out; any other is refused. So each need is an entry, which is followed to its repair and whose return is told, or a tag, which may still come, or is met already |
 | `urgent` | the reason, in one line |
 
 `note` is one line for the list and the plan.

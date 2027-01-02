@@ -200,8 +200,9 @@ export function createShip(d: ShipDeps) {
 		const h = name ? [...homes.values()].find((x) => x.store.state.on === "on" && (x.id === name || x.store.state.name === name)) ?? no(say(`這台電腦上沒有 ${name} 的上線清單。`, `There is no ship list of ${name} on this computer.`)) : own, s = h.store.state;
 		if (h !== own && Object.values(s.settings?.targets ?? {}).some((t) => !t.after && !t.ask)) no(say(`sb 還不會部署 ${name}，看不出它什麼時候上線。等它上線後再呼叫 ship。`, `sb does not deploy ${name} yet, so it cannot tell when that is live. Call ship once it is.`));
 		const all = Object.values(s.entries), kept = `${h.id}@${rev}`;
-		if (rev !== undefined && (!isCommit(rev) || await inBase(kept, stateOf))) return kept;
-		const by = rev === undefined ? undefined : await bringer(h, rev, h === own ? now.branch : undefined);
+		const merged = rev !== undefined && isCommit(rev) ? all.findLast((e) => e.state === "merged" && e.head.startsWith(rev) && !(h === own && e.branch === now.branch)) : undefined; // asked before the base, which may hold it untested, or squashed
+		if (rev !== undefined && !merged && (!isCommit(rev) || await inBase(kept, stateOf))) return kept;
+		const by = merged ?? (rev === undefined ? undefined : await bringer(h, rev, h === own ? now.branch : undefined));
 		if (rev !== undefined && !by) {
 			const sha = h === own ? await shaOf(s.root!, rev) : undefined, app = s.name ?? h.id.slice(0, -9);
 			return sha && await contains(s.root!, now.head, sha) ? undefined : no(say(`${app} 的清單上沒有帶著 ${short(rev)} 的，它的主線也還沒有。先把它交出去，再寫進 needs。`, `No entry of ${app} brings ${short(rev)}, and its base does not hold it. Ship that first, then name it.`));

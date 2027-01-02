@@ -429,6 +429,35 @@ test("a commit of the base is met, also where one that waits is built on it, and
 	assert.match(said(await w.call({ cwd: a.dir, needs: ["web@2.0.0"] })), /it waits for web@2\.0\.0/);
 });
 
+test("a need by commit on a merged entry is that entry: it holds another repository while nobody tested the base it lies on", async () => {
+	await open({ agent: ({ cwd }) => (text(cwd, "b.txt") === "bad" ? P1(1, "b.txt is bad") : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const dir = await api(), b = w.branch(B[0], { "b.txt": "bad\n" });
+	assert.ok((await w.call({ cwd: b.dir })).ok);
+	w.hand(b.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.equal(w.state.holds.lane?.why.is, "another-tree");
+	assert.match(said(await w.call({ cwd: dir, needs: [`web@${b.head.slice(0, 9)}`] })), /it waits for web #1/);
+	commit(b.dir, { "b.txt": "good\n" });
+	const r = await w.call({ cwd: b.dir, needs: [`@${b.head.slice(0, 9)}`] });
+	assert.ok(r.ok, `its repair does not wait for it: ${said(r)}`);
+});
+
+test("a need on a commit that was squashed by hand is met by its entry, also while a branch built on it waits", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A), b = w.branch(B[0], B[1], { from: a.head }), c = w.branch(...C);
+	assert.ok((await w.call({ cwd: a.dir })).ok);
+	w.push(A[1], "change fix/a (#1)");
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.equal(entry(1).state, "merged");
+	await w.call({ do: "hold", role: "boss" });
+	assert.ok((await w.call({ cwd: b.dir })).ok);
+	assert.doesNotMatch(said(await w.call({ cwd: c.dir, session: "main-2", needs: [`@${a.head.slice(0, 9)}`] })), /waits for #/);
+});
+
 test("a commit that the head brings itself is left out of what it needs", async () => {
 	await open();
 	const a = w.branch(...A), b = w.branch(B[0], B[1], { from: a.head }), r = await w.call({ cwd: b.dir, needs: [a, b].map((x) => `@${x.head.slice(0, 9)}`) });
