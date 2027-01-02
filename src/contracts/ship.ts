@@ -47,7 +47,7 @@ export interface Why { is: WhyCode; text?: string; raw?: string; /** The command
 /** What a `deploy` runs to name the release commit it made. */
 const CUT_LINE = 'echo "ship-cut: $(git rev-parse HEAD)"';
 /** Why a commit on top of a version does not count as that version, and what would make it count. */
-export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 sb 不認得它是 ${w.on} 的發行 commit。如果是 deploy 做的，請讓 deploy 先執行：${CUT_LINE}`, `${w.raw} is on top of ${w.on}, and sb does not know it as a release commit of ${w.on}. If deploy makes it, have deploy run this first: ${CUT_LINE}`]);
+export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 sb 不認得它是 ${w.on} 的發行 commit。CI 做的請看說明；deploy 做的，請讓 deploy 一做好就執行：${CUT_LINE}`, `${w.raw} is on top of ${w.on}, and sb does not know it as its release commit. If CI made it, see the guide; if deploy did, let it run this right after: ${CUT_LINE}`]);
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"

@@ -597,7 +597,7 @@ test("a cut that its deploy does not name is held, and the message says what to 
 	w.play = (c) => (c === deployOf("test") ? (put("test", on(given(), w.now)), { code: 0 }) : "real");
 	await ship(); w.play = () => "real"; await ship();
 	assert.deepEqual([at(), view().hold?.why], [at(), { is: "by-hand", raw: at()!.slice(0, 7), on: "v2" }]);
-	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} is on top of v2, and sb does not know it as a release commit of v2. If deploy makes it, have deploy run this first: echo "ship-cut: $(git rev-parse HEAD)"`), w.told[0]!.text);
+	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} is on top of v2, and sb does not know it as its release commit. If CI made it, see the guide; if deploy did, let it run this right after: echo "ship-cut: $(git rev-parse HEAD)"`), w.told[0]!.text);
 });
 
 test("not now is no failure of an undo, however often its command and its read say it", async () => {
