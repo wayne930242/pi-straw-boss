@@ -27,14 +27,15 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	const play = (command: string): Play => { const how: Play = forced ? forced(command) : command === merge ? one(["real", "real", "held", { code: 75 }]) : red && next() < 0.4 ? { code: 1 } : one([...OFTEN, "held", "held", "held", "held", "lost", { code: 1 }, { code: 1 }, { code: 75 }]); red = typeof how === "object" && how.code === 1; return how; };
 	/** What an agent does, by a generator of its own: it is asked as often as the tabs take. */
 	const fate = random(seed * 1000), pick = <T>(of: readonly T[]): T => of[Math.floor(fate() * of.length)]!, OK: Act = { do: "verdict", ok: true };
-	let sure = false;
+	let sure = false, blames = false;
 	const agent = ({ kind, step, cwd, head, run }: Tab): Act => {
 		const s = world.state, of = s.join?.id === s.runs[run]?.of ? s.join!.entries.flatMap((id) => s.entries[id]!).filter((e) => e.state === "ready") : [], last = `#${/^a conflict of #(\d+)/.exec(step)?.[1]}`;
 		let one = of.length ? `#${pick(of).place}` : "#0";
 		if (kind === "read") { const all = entriesOf(s, s.runs[run]!); if (all.length) one = `#${pick(all).place}`; } // also one that lies on the base unread
+		if (kind === "read" && blames) return of.length ? { do: "verdict", ok: false, findings: entriesOf(s, s.runs[run]!).map((e) => ({ level: "P1", text: "wrong", entry: `#${e.place}` })) } : "held";
 		if (kind === "read") return sure ? OK : pick<Act>([OK, OK, OK, OK, OK, OK, OK, { do: "verdict", ok: true, findings: [{ level: "P3", text: "a name", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, "held", "gone"]);
 		if (last === "#undefined") return sure ? { do: "back", entry: one, why: "it is that one" } : pick<Act>([{ do: "gate" }, { do: "back", entry: one, why: "it is that one" }, { do: "back", entry: one, why: "it is that one" }, { do: "stop", why: "no idea" }, "held", "gone"]);
-		const how = sure ? "right" : pick(["right", "right", "right", "right", "too much", "back", "stop", "held", "gone"]);
+		const how = sure ? "right" : pick(["right", "right", "right", "right", "too much", "back", "back", "stop", "held", "gone"]);
 		if (how === "held" || how === "gone") return how;
 		if (how === "back" || how === "stop") return { do: how, why: "they differ", ...(how === "back" ? { entry: last } : {}) };
 		git(cwd, "reset", "-q", "--hard", head);
@@ -102,6 +103,33 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		}
 		forced = undefined;
 	};
+	/** The base is red with one that somebody merged by hand, and the reader of an urgent one names both: that one gets off beside a blame, and the server is killed somewhere in it. */
+	const besideBlame = async (): Promise<void> => {
+		world.killAt = undefined;
+		world.restart();
+		forced = () => ({ code: 0 });
+		sure = true;
+		await world.call({ do: "go", role: "boss" });
+		for (let i = 0; i < 4; i++) { free({ code: 0 }); await world.later(20 * MIN); }
+		forced = undefined;
+		if (world.state.holds.lane || world.state.join) return;
+		steps.push("one gets off beside a blame");
+		await world.call({ do: "hold", role: "boss" });
+		const { head } = await world.entry("fix/by-hand", { [`f${files++}.txt`]: "x\n" });
+		if (!world.hand(head)) return;
+		hands.push(world.tip());
+		blames = true;
+		forced = () => ({ code: world.state.join?.entries.length === 0 ? 1 : 0 }); // the base's own tip
+		await world.call({ do: "go", role: "boss" });
+		await world.settle();
+		let left = Math.floor(next() * 14);
+		world.killAt = () => left-- === 0;
+		const { dir } = world.branch("fix/now", { [`f${files++}.txt`]: "x\n" });
+		await world.call({ cwd: dir, urgent: "now" });
+		for (let i = 0; i < 4; i++) { await world.settle(); if (world.dead) { world.restart(); met("killed beside a blame"); } world.now += MIN; }
+		blames = false;
+		forced = undefined;
+	};
 	for (let i = 0; i < STEPS; i++) {
 		const [name, act] = one(calls);
 		steps.push(name);
@@ -111,7 +139,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		if (next() < 0.5 && world.state.holds.lane) { steps.push("go"); await world.call({ do: "go", role: one(["lead", "boss"]) }); await world.settle(); }
 		await check(world, tips, hands, `seed ${seed}: ${steps.join(", ")}`);
 	}
-	if (merge) await lostUnderMerge();
+	if (merge) await lostUnderMerge(); else await besideBlame();
 	// Whatever happened, once commands pass and time goes on every accepted entry reaches an end, or stands under a stop somebody was told of.
 	world.killAt = undefined;
 	sure = true;
@@ -134,7 +162,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		if (!stopped) assert.ok(lacks(e).length || unmet(e.needs, "", () => s, new Set()).length, `${e.id} waits for nothing, ${where}`);
 		else if (broken(stopped) && mayTry(s, e) && !unmet(e.needs, "", () => s, new Set()).length) assert.ok(s.tried?.sets.some((x) => x.entries.includes(e.id) && (!x.since || stopped.why.tried?.some((t) => t.place === e.place))), `${e.id} was not tried, or nobody heard of it, ${where}`);
 	}
-	if (s.versions.some((v) => v.unchecked)) met(s.versions.at(-1)!.unchecked ? "ended with an unread base" : "an unread base that passed");
+	if (s.versions.some((v, i) => v.unchecked && s.versions.slice(i).some((x) => !x.unchecked))) met("an unread base that passed");
 	if (!stopped) assert.ok(!s.versions.at(-1)?.unchecked, `the base is left unread, ${where}`);
 	if (stopped?.why.tried) met("a stop that says what was tried");
 	for (const e of world.events) if (e.ev === "blame" && world.events.some((x) => x.ev === "back" && x.at === e.at && x.why.is === "read" && x.run === e.run)) met("one gets off beside a blame");
@@ -221,6 +249,6 @@ function order(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEve
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 1 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 2, "one gets off beside a blame": 2, "killed beside a blame": 1 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });
