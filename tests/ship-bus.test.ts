@@ -702,7 +702,7 @@ for (const at of ["blame", "hold", "left"]) test(`killed after a fault on the ba
 	for (let i = 0; i < 5; i++) { await w.settle(); if (w.dead) w.restart(); w.now += MIN; }
 	assert.deepEqual([killed, w.state.holds.lane?.why.is, w.state.join, w.events.filter((e) => e.ev === "blame").length, w.told.filter((t) => /^#.* has to be repaired/.test(t.text) && t.to === "main-1").length], [1, "another-tree", undefined, 1, 1], w.kinds());
 });
-for (const at of ["verdict", "left", "told"]) test(`killed while one gets off beside a fault on the base, the next server comes to the same: ${at}`, async () => {
+for (const at of ["ready", "join", "round", "run:gate", "run:read", "end:gate", "verdict", "end:read", "blame", "hold", "back:read", "left", "told"]) test(`killed while one gets off beside a fault on the base, the next server comes to the same: ${at}`, async () => {
 	await redWithFault();
 	w.agent = ({ cwd }) => ({ do: "verdict", ok: false, findings: [["a.txt", "#1"], ["n.txt", "#2"]].flatMap(([file, one]) => (text(cwd, file!) === "bad" ? [{ level: "P1", text: `${file} is bad`, entry: one! }] : [])) });
 	let killed = 0;

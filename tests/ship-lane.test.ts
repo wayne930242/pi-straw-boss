@@ -314,7 +314,8 @@ test("a bad review while merge runs neither ends it nor loses what it merged, an
 	assert.deepEqual(w.running, [BOT]);
 	w.release(BOT, { code: 1 });
 	await w.settle();
-	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds, w.state.join?.entries, w.kinds().endsWith("join round run:read run:gate end:ok")], ["merged", w.tip(), true, {}, [], true], w.kinds());
+	assert.deepEqual([entry(1).state, at(0).commit, w.state.versions.map((v) => v.unchecked), w.state.holds], ["merged", w.tip(), [true, undefined], {}], w.kinds());
+	assert.match(w.kinds(), /merged join round run:read run:gate end:ok verdict end:ok merged$/);
 });
 
 test("two submodule pointers that move side by side are joined", async () => {

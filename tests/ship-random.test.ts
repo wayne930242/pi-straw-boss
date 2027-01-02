@@ -125,7 +125,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	for (const e of world.events) if (e.ev === "merged" && e.entries.length > 1) met("several in one version");
 	for (const e of Object.values(s.entries)) if (e.state === "merged" && e.needs?.length) met("merged after what it needs");
 	for (const why of world.refused) met(/^Only files that conflict/.test(why) ? "a joiner refused" : "another refusal");
-	for (const v of s.versions) { const r = world.events.findLast((e) => e.ev === "round" && e.join === v.join) as Extract<ShipEvent, { ev: "round" }>; if (v.commit !== r.head) met("merged over a release"); }
+	for (const v of s.versions) { const r = world.events.findLast((e) => e.ev === "round" && e.join === v.join) as Round | undefined; if (r && !v.unchecked && v.commit !== r.head) met("merged over a release"); } // one that somebody merged by hand may have had no round
 	// Nobody waits without a word: each waits under a stop that was told, and one that may repair the base was tried there; or for one that got off, of which its owner was told.
 	const where = `seed ${seed}: ${steps.join(", ")}\n${world.kinds()}`, waits = Object.values(s.entries).filter((e) => e.state === "ready"), lacks = (e: Entry) => unmet(e.needs, "", () => s, new Set()).map((n) => entryOf(n, () => s)!.e).filter((x) => x.state === "back" || x.state === "gone");
 	if (stopped) assert.ok(s.told[stopped.n], `somebody was told why it stands, ${where}`);
