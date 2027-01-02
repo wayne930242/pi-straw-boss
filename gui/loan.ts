@@ -34,6 +34,9 @@ export interface LoanWords {
 	left?: string;
 }
 
+/** It ended well, and nothing that went wrong before may have left the computer untidy. */
+const clean = ({ how, untidy }: NonNullable<Loan["ended"]>) => !untidy && (how === "given-back" || how === "turns-done");
+
 /** What the line says of `loan` at `now`: every mode says it from here. */
 export function loanWords(loan: Loan, now: number): LoanWords {
 	const { ended, until, planned } = loan, at = (t: number) => whenOf(t, now), nameOf = (name: string) => bare(name).slice(0, 200);
@@ -44,8 +47,8 @@ export function loanWords(loan: Loan, now: number): LoanWords {
 	};
 	if (ended) {
 		const time = at(ended.at);
-		if (ended.next) return { state: "next", title: around(m.loan_next, ended.next.name), time: m.loan_since({ time }) };
-		if (ended.how === "given-back" || ended.how === "turns-done") return { state: "free", title: whole(m.loan_free({ time })), done: m.loan_done({ name: nameOf(loan.who.name) }) };
+		if (ended.next) return { state: "next", title: around(m.loan_next, ended.next.name), ...(ended.next.since === undefined ? {} : { time: m.loan_since({ time: at(ended.next.since) }) }) };
+		if (clean(ended)) return { state: "free", title: whole(m.loan_free({ time })), done: m.loan_done({ name: nameOf(loan.who.name) }) };
 		return { state: "early", title: whole(m.loan_early()), time, ...(ended.left ? { left: m.loan_left({ left: ended.left }) } : {}) };
 	}
 	const lent = around(m.loan_lent, loan.who.name);
@@ -93,7 +96,7 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 	/** An end he could have seen: nobody goes on, so the computer is his. */
 	const stands = () => {
 		const loan = net()?.loan, ended = loan?.ended;
-		return loan && ended && !ended.next ? { id: loan.id, at: ended.at, how: ended.how, key: `${loan.id}@${ended.at}` } : undefined;
+		return loan && ended && !ended.next ? { id: loan.id, at: ended.at, clean: clean(ended), key: `${loan.id}@${ended.at}` } : undefined;
 	};
 	type End = NonNullable<ReturnType<typeof stands>>;
 	let armed: { key: string; cancel(): void } | undefined, told: string | undefined, failed: string | undefined, shut: string | undefined, typed = -Infinity, over: Element | undefined;
@@ -126,7 +129,7 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 	function press() {
 		const end = stands();
 		// Any other end may have left the computer untidy: only × says he saw that.
-		if (!end || (end.how !== "given-back" && end.how !== "turns-done") || now() <= end.at || [told, shut, armed?.key].includes(end.key) || !inSight()) return;
+		if (!end?.clean || now() <= end.at || [told, shut, armed?.key].includes(end.key) || !inSight()) return;
 		disarm();
 		arm(end.key, end.key === failed ? 0 : SEEN_MS);
 	}
