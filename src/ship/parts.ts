@@ -37,7 +37,7 @@ export interface Part {
 	/** Without one, or with `nobody`, a conflict sends the later entry back and a red gate with several entries stops the lane. */
 	repair?(trouble: Trouble, state: State): Repair | Promise<Repair>;
 }
-export interface PartDeps extends TellDeps { tabs: TabHost; id: string; name: string; store: Store; runner: Runner; /** sb's own cli.mjs. */ cli: string; env: NodeJS.ProcessEnv; log(event: string, facts: Record<string, string | number | boolean>): void; now(): number; /** Has the lane look again. */ look(): void; /** Whether there is a remote. */ remote(): Promise<boolean>; /** The other registries of this home. */ other: StateOf; /** The versions somebody waits for that a base holds (needs.ts). */ found: Set<string> }
+export interface PartDeps extends TellDeps { tabs: TabHost; id: string; name: string; store: Store; runner: Runner; /** sb's own cli.mjs. */ cli: string; env: NodeJS.ProcessEnv; log(event: string, facts: Record<string, string | number | boolean>): void; now(): number; /** Has the lane look again. */ look(): void; /** The other registries of this home. */ other: StateOf; /** The versions somebody waits for that a base holds (needs.ts). */ found: Set<string> }
 
 /** `plan` and `link` come with the later slices. */
 export type PartName = "bus" | "reviewed" | "tabs" | "red" | "targets" | "tell" | "plan" | "link";

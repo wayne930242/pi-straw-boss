@@ -37,9 +37,7 @@ type Due = "ok" | "red" | "run" | "wait" | "lost";
 export function createLane(d: LaneDeps) {
 	const { store, runner, now } = d, st = () => store.state, add = (...bodies: Body[]) => void store.append("sb", ...bodies);
 	const dirOf = (kind: RunKind) => join(d.worktrees, d.id, kind === "guard" ? "guard" : "ship");
-	const root = () => st().root!, remote = () => (far ??= remoteOf(root()).then((x) => x !== undefined)), tipNow = async () => readBase(root(), st().base!, await remote());
-	/** Whether there is a remote, asked once in each pass. */
-	let far: Promise<boolean> | undefined;
+	const root = () => st().root!, remote = async () => (await remoteOf(root())) !== undefined, tipNow = async () => readBase(root(), st().base!, await remote());
 	/** A command of the lane runs; a guard step has a folder of its own. */
 	const busy = () => openRuns(st()).some((r) => r.kind !== "guard");
 	/** What only this process knows, all of it a saving: since when git fails, what this pass waits for, what is tidied, when the red base was looked at. */
@@ -382,12 +380,11 @@ export function createLane(d: LaneDeps) {
 		}
 	}
 	async function pass() {
-		far = undefined;
 		if (!st().root || (st().on !== "on" && st().on !== "off")) return;
 		if (!st().unknown) await work();
 		for (const p of d.parts) if (!st().unknown || p.tells) try { await p.tick?.(st(), now()); } catch (error) { d.log("ship-part-failed", { repo: d.id, error: (error as Error).message.slice(0, 300) }); }
 	}
-	return { remote, /** What waits and lies on the base already. */ there: async () => (await lying(await tipNow())).map((e) => e.id), look: serial(pass, (error) => d.log("ship-failed", { repo: d.id, error: error.message.slice(0, 300) })) };
+	return { /** What waits and lies on the base already. */ there: async () => (await lying(await tipNow())).map((e) => e.id), look: serial(pass, (error) => d.log("ship-failed", { repo: d.id, error: error.message.slice(0, 300) })) };
 }
 export type Lane = ReturnType<typeof createLane>;
 /** What git said against a push, in one line. */

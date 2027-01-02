@@ -63,7 +63,7 @@ export function createShip(d: ShipDeps) {
 		const dir = join(shipDir(d.stateDir), id), store = openStore(dir, { now: d.now, wrote: (e) => { d.wrote?.(e); for (const p of parts) void (async () => p.event?.(e, store.state))().catch((error: Error) => d.log("ship-part-failed", { repo: id, error: error.message.slice(0, 300) })); } });
 		const look = () => void made.lane.look(), name = () => store.state.name ?? id.slice(0, -9);
 		const runner = d.runner?.({ dir, id, ended: look }) ?? createRunner({ dir, id, cli: d.cli, ended: look });
-		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, runner, cli: d.cli, env: d.env, log: d.log, now: d.now, look, remote: () => made.lane.remote(), other: stateOf, found: seen });
+		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, runner, cli: d.cli, env: d.env, log: d.log, now: d.now, look, other: stateOf, found: seen });
 		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, lang: d.tell.lang, now: d.now, log: d.log }) };
 		homes.set(id, made);
 		learn(made);

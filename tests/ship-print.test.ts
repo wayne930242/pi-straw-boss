@@ -24,9 +24,9 @@ const FULL = view({
 const has = (text: string, words: Words, n: 0 | 1, what: string) => assert.ok(text.includes(words[n]), `${what}: "${words[n]}" is missing in\n${text}`);
 
 for (const [lang, n] of LANGS) test(`every state of the contract is said in its own words (${lang})`, () => {
-	const text = printShip(FULL, lang), later = printShip(view({ found: { gate: [], targets: ["test"] }, targetsLater: true }), lang);
+	const text = printShip(FULL, lang), later = printShip(view({ found: { gate: [], targets: ["test"] }, targetsLater: true }), lang), off = printShip(view({ on: "off", versions: FULL.versions }), lang);
 	for (const s of keys(ENTRY_WORDS)) has(text, ENTRY_WORDS[s].words, n, s);
-	for (const s of keys(SHIP_WORDS)) has(s === "targetsLater" ? later : text, SHIP_WORDS[s].words, n, s);
+	for (const s of keys(SHIP_WORDS)) has(s === "targetsLater" ? later : s === "untested" ? off : text, SHIP_WORDS[s].words, n, s);
 });
 
 for (const [lang, n] of LANGS) test(`every reason and every step of a join is said in its own words (${lang})`, () => {
