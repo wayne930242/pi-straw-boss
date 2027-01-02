@@ -44,10 +44,8 @@ export const STEP_WORDS: Record<LaneStep, Words> = {
  * `on`: of `by-hand`, the version that the commit in `raw` is on top of; `unnamed` has the sentence for it.
  */
 export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true; on?: string }
-/** What a `deploy` runs to name the release commit it made. */
-const CUT_LINE = 'echo "ship-cut: $(git rev-parse HEAD)"';
 /** Why a commit on top of a version does not count as that version, and what would make it count. */
-export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 sb 不認得它是 ${w.on} 的發行 commit。如果是 deploy 做的，請讓 deploy 先執行：${CUT_LINE}`, `${w.raw} is on top of ${w.on}, and sb does not know it as a release commit of ${w.on}. If deploy makes it, have deploy run this first: ${CUT_LINE}`]);
+export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 ${w.on} 的 deploy 沒有印出過它。如果是 deploy 自己做的，請讓它印出這個 commit`, `${w.raw} is on top of ${w.on}, and no deploy of ${w.on} named it. If deploy makes it, let it print the commit`]);
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"

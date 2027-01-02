@@ -78,7 +78,7 @@ export function createDeploys(d: PartDeps): Part {
 		const seen = reads ? (result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {}) : waited && !old() && d.runner.exit(own)?.code === 0 ? await seenIn(root(), store.dir, own, () => fetch(0)) : {};
 		if (reads && seen.said !== undefined) [result, line] = ["red", seen.said];
 		const then = reads && seen.commit ? await runs(key, seen.commit) : [], v = reads || waited ? undefined : st().versions.findLast((x) => x.commit === r.head);
-		const cuts = v ? await cutsIn(root(), store.dir, r.run, v.commit, st().versions, () => fetch(0)) : [];
+		const cuts = v ? await cutsIn(root(), store.dir, r.run, v.commit, st().versions.filter((x) => rank(x.version) > rank(v.version)).map((x) => x.commit), () => fetch(0)) : [];
 		if (reads && old()) return add({ ev: "end", run: r.run, result: "stopped" });
 		add({ ev: "end", run: r.run, result, ...seen, ...(cuts.length ? { cuts } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
 		if (waited && seen.commit) add(...await runs(key, seen.commit));

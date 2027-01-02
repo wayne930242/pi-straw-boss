@@ -1,6 +1,6 @@
 import type { Why } from "../contracts/ship.ts";
 import type { State, Version } from "./fold.ts";
-import { contains, newestIn, shaOf } from "./git.ts";
+import { contains, shaOf } from "./git.ts";
 import { soft } from "./lane.ts";
 import { ahead, choose, crossed, place, type Reading, targetsOf, type There, type Try, versionAt, yesFor } from "./targets.ts";
 
@@ -15,9 +15,10 @@ const hold = (is: Why["is"], raw?: string): Decision => ({ is: "hold", why: { is
 /** What the last read proves: the commit there, that it names none, or that the target is down. */
 export const proof = ({ there, read }: Seen): string | undefined => (read?.answered ? there?.commit ?? "words" : read && read.failed >= 2 ? "down" : undefined);
 
-/** Somebody put a commit there. One on top of a version is named with that one: it would count as the version if a deploy of it had named it as its cut. */
+/** Somebody put a commit there. One on top of a version is named with that one: it would count as the version if a deploy of it had named it. */
 async function byHand(s: State, commit: string): Promise<Decision> {
-	const on = versionAt(s, commit) ? undefined : (await newestIn(s.root!, s.versions, commit))?.version;
+	let on: string | undefined;
+	if (!versionAt(s, commit)) for (const v of s.versions.toReversed()) if (await contains(s.root!, commit, v.commit)) { on = v.version; break; }
 	return { is: "hold", why: { is: "by-hand", raw: commit.slice(0, 7), ...(on ? { on } : {}) } };
 }
 /** The one decision before a command, in either direction and again in its turn. A failed read needs a second failure; a successful one without a commit needs one explicit go, not a match on a changing log line. */
