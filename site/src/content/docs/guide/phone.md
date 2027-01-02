@@ -59,6 +59,7 @@ Rotate after a gap you do not trust.
 
 On a paired Android phone, open sb in Chrome, go to **Settings** and turn on **Phone notices**. The phone then tells you when the [Mac you lent to an agent](/pi-straw-boss/docs/guide/browser-view/#when-an-agent-borrows-your-mac) is free, will be back later, or ended early, also with the page closed.
 Press a notice to open sb at the line about your Mac. If the phone cannot reach your Mac, the notice stays and says what to check.
+If no notice comes although the switch is on, open the phone's settings and check that Chrome may show notifications.
 
 Notices go through Google. The text is encrypted, but Google sees when one was sent and about how long it is.
 Other browsers, and iPhones, cannot get them.
