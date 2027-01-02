@@ -10,7 +10,7 @@ import { checkLoan, SPAN_MAX } from "../loanask.ts";
 import { type Locale, localeOf } from "../locale.ts";
 import { lineageOf } from "../pool/lineage.ts";
 import { fileId } from "../peertargets.ts";
-import { parkedRoles, readRecords } from "../roles.ts";
+import { parkedRoles, readRecords, wakeParked } from "../roles.ts";
 import { mask } from "../rules/said.ts";
 import type { Began } from "../procs/proc.ts";
 import { sameLater } from "../startof.ts";
@@ -35,7 +35,7 @@ import { cliCommand } from "./version.ts";
 
 export const FREE_MS = 24 * 3600_000;
 /** How long a session whose process was never known may be missing from the broker before it counts as gone; how long until a message to a session, and a push, that did not go out is tried again; the push's doubles each time up to the last. */
-const MISSING_MS = 60_000, SLEPT_MS = 60_000, WORDS_MS = 3600_000, GREET_MS = 30_000, RETRY_MS = 60_000, RETRY_MAX_MS = 15 * 60_000, USED_MAX = 50;
+const MISSING_MS = 60_000, SLEPT_MS = 60_000, WORDS_MS = 3600_000, GREET_MS = 30_000, RETRY_MS = 60_000, RETRY_MAX_MS = 15 * 60_000, USED_MAX = 50, /** How long a borrower that was asleep as its loan began may take to wake. */ WAKES_MS = 30 * 60_000;
 export interface LoanDeps {
 	stateDir: string; now(): number; locale(): Locale; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The live sessions; it throws while the broker is away. */ sessions(): Promise<LiveSession[]>;
@@ -47,6 +47,7 @@ export interface LoanDeps {
 	/** The command that runs this package's CLI. */ cli: string;
 	/** Whether the paired phones are known now: the page's server is up. */ ready?(): boolean;
 	/** One message to a session; the same `id` for each try of it. */ tell?(session: string, text: string, id: string): Promise<boolean>;
+	/** Opens a main that sb has asleep, with this as its first message; false where nothing opens it. */ wake?(session: string, text: string): boolean;
 	/** To his paired phones, or those named: the ones it did not reach and may yet. */ push?(body: LoanPush, ttlMs: number, to?: readonly string[]): Promise<string[]>;
 }
 export interface Asker { session: string; name?: string }
@@ -68,15 +69,19 @@ const view = ({ from: _f, span: _s, yes: _y, words: _w, pid: _p, started: _st, b
 const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 const bare = (text: string) => plain(text).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 const cut = (text: string) => ((t) => (t.length > 200 ? `${t.slice(0, 199).join("")}…` : t.join("")))(Array.from(plain(text)));
-const MAC = /(?<![a-z])mac(?:book|s)?(?![a-z])|computer|laptop|screen|電腦|筆電|螢幕/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u, REFUSES = /^(?:不|別|先不|等一下|晚點|(?:no|not|don['’]?t|wait)(?![\p{L}\p{N}]))|不行|不可以|不能|不要|先別|沒辦法|(?<!\p{L})(?:not (?:now|yet)|can['’]?t|cannot)(?!\p{L})/iu;
-/** Why words that are all he said there lend nothing: they answered something else, or refuse. */
+/** What a question or his own words name, or ask for, when they are about the use of his computer; «screenshots» are not. */
+const MAC = /(?<![a-z])(?:mac(?:book|s)?|screens?)(?![a-z])|computer|laptop|電腦|筆電|螢幕(?!截圖)/iu, USE = /借|用|(?<![a-z])(?:us(?:e|ing)|borrow|lend|take|have|need)(?![a-z])/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u;
+/** His words lend only with a yes among them and nothing that may be a no, a wait or a condition. What they leave out is asked by a card. */
+const AGREES = /可以|好|行|同意|沒問題|用吧|借你|借給你|給你用|拿去|(?<!\p{L})(?:yes|yep|yeah|ok|okay|sure|fine|go ahead|take it|use it|you (?:can|may))(?!\p{L})/iu;
+const REFUSES = /[不別等]|稍後|晚點|改天|沒辦法|(?<!\p{L})(?:no|not|nope|never|later|wait|cannot|(?:do|does|did|ca|wo|is|would|should|could)n['’]?t)(?!\p{L})/iu;
+/** Why words that are all he said there lend nothing: they answered something else, refuse, or say no yes. */
 function whyNot({ via, mac, about, text }: Words): string | undefined {
 	if (via !== "typed" && !mac) return `that was his answer to a card that did not ask for his Mac${about ? `, «${cut(about)}»` : ""}`;
-	if (via === "typed" && about !== undefined && !MAC.test(about)) {
-		if (ASKS.test(about)) return `that was his answer to another question, «${cut(about)}»`;
+	if (via === "typed" && !(about !== undefined && MAC.test(about) && USE.test(about))) {
+		if (about !== undefined && ASKS.test(about)) return `that was his answer to another question, «${cut(about)}»`;
 		if (!MAC.test(text)) return "neither they nor what he answered names his Mac";
 	}
-	return REFUSES.test(bare(text)) ? "they refuse" : undefined;
+	return REFUSES.test(text) ? "they refuse, or set a condition" : AGREES.test(text) ? undefined : "they say no clear yes";
 }
 
 export function createLoans(d: LoanDeps) {
@@ -124,17 +129,17 @@ export function createLoans(d: LoanDeps) {
 		const ends = () => { d.log("loan-ended", { how: e.how }); missing.delete(l.id); }, then = [...s.then];
 		for (let heir = then.shift(); heir; heir = then.shift()) {
 			const now = await gone(heir, list);
-			if (now.gone) { d.log("loan-dropped", { why: "session-gone" }); continue; }
+			if (now.gone && d.head(heir.who.session) === heir.who.session) { d.log("loan-dropped", { why: "session-gone" }); continue; }
 			const since = Math.max(e.at, heir.since), until = since + heir.span;
 			ends();
 			greetAt = 0;
 			d.log("loan-opened", { how: "next" });
-			return save({ v: 1, loan: { ...now.l, since, until, planned: until, greet: true }, then });
+			return save({ v: 1, loan: { ...now.l, since, from: d.now(), until, planned: until, greet: true }, then });
 		}
 		const next = nextOf(rows, mineOf(l), wakes);
 		if (next === undefined && !rested) { if (s.then.length) save({ ...s, then: [] }); return; }
 		ends();
-		if (next === undefined) return free(l, endAfter(rows, e));
+		if (next === undefined) return free(l, endAfter(rows, e, l.from, mineOf(l)));
 		save({ v: 1, loan: { ...l, ended: { ...e, next: whoOf(next, list) } }, then: [] });
 	}
 	const wakes = (e: { session: string; to?: string }) => ((z) => z !== undefined && !z.held)(d.asleep(d.head(e.to ?? e.session)));
@@ -171,14 +176,14 @@ export function createLoans(d: LoanDeps) {
 			if (!rested) { found = undefined; return; } // it may run again: the page goes on naming it
 			if (!twice(`${l.id}:free`)) return;
 			const { next: _n, ...was } = l.ended;
-			return free(l, endAfter(rows, was));
+			return free(l, endAfter(rows, was, l.from, mineOf(l)));
 		}
 		const state = await gone(l, list);
 		if (state.gone !== undefined && state.gone !== (state.l.lost !== undefined)) state.l = { ...state.l, lost: state.gone ? at : undefined };
 		if (state.l !== l) save({ ...s, loan: state.l });
 		// With a successor announced, as a rotation does before the new session is there, it is not gone yet.
 		const k = state.l, goneAt = state.gone && (d.head(k.who.session) === k.who.session || at - k.lost! >= REST_MS) ? k.lost : undefined;
-		const end = endOf(k, rows, mineOf(k), { now: at, gone: goneAt, slept: state.slept !== undefined && state.slept > k.from ? state.slept : undefined, since: wokeAt, wakes });
+		const end = endOf(k, rows, mineOf(k), { now: at, gone: goneAt, slept: state.slept === undefined ? undefined : state.slept > k.from ? state.slept : at - Math.max(k.from, wokeAt) >= WAKES_MS ? at : undefined, since: wokeAt, wakes });
 		if (!end) { found = undefined; return; }
 		if (twice(`${l.id}:${end.how}:${rested}`)) await finish(k, end, rows, list, rested);
 	}
@@ -191,7 +196,8 @@ export function createLoans(d: LoanDeps) {
 		if (!l?.greet || l.ended || l.back !== undefined || !d.tell || greeting || d.now() < greetAt) return;
 		const text = say(`sb: the loan before yours is over, and yours begins now. ${borrowerText(s, l.who.session, d.now())}`);
 		greeting = true;
-		void d.tell(d.head(l.who.session), text, `loan-begins-${l.id}`).catch(() => false).then((ok) => serial(async () => {
+		const to = d.head(l.who.session), tell = d.tell;
+		void (async () => (d.asleep(to) ? d.wake?.(to, text) === true : await tell(to, text, `loan-begins-${l.id}`)))().catch(() => false).then((ok) => serial(async () => {
 			if (!ok) greetAt = d.now() + GREET_MS;
 			else if (s.loan?.id === l.id) { const { greet: _g, ...told } = s.loan; save({ ...s, loan: told }); }
 		})).catch((error: Error) => d.log("error", { code: "loan-tell", text: error.message.slice(0, 200) })).finally(() => { greeting = false; });
@@ -273,7 +279,7 @@ export function createLoans(d: LoanDeps) {
 		async tick(rows: readonly LineReading[] | undefined): Promise<void> {
 			if (busy || (!s.loan && !s.mac && !s.phone)) return;
 			busy = true;
-			try { await serial(async () => { if (rows) await look(rows); deliver(); }); } finally { busy = false; }
+			try { await serial(async () => { if (rows) { await look(rows); deliver(); } }); /* without a look nobody knows whether it is still free */ } finally { busy = false; }
 		},
 		open: (...a: Parameters<typeof open>) => serial(() => open(...a)).then(say),
 		/** What his pages show. */ view: (): Loan | undefined => s.loan && view(s.loan),
@@ -315,6 +321,6 @@ export const startLoans = ({ slot, env, sessions, ...o }: StartLoans & Partial<O
 	stateDir: slot.stateDir, locale: () => localeOf(env, slot.stateDir),
 	head: (id) => { const memo: { records?: ReturnType<typeof readRecords> } = {}, head = lineageOf(slot.stateDir, id, memo).at(-1)!; return heirOfRotation(slot.stateDir, memo.records?.find((r) => fileId(r.record.file) === head)?.record.file) ?? head; },
 	asleep: (id) => { const r = parkedRoles(slot.stateDir, o.now()).find((r) => r.park.session === id && (!r.park.failed || r.park.byBoss)); return r && { at: r.ended.at, ...(standing(r.park) ? { held: true as const } : {}) }; },
-	said: (id, now) => wordsOf(slot, id, now), banner: macBanner, cli: cliCommand(),
+	said: (id, now) => wordsOf(slot, id, now), wake: (id, text) => ((p) => !!p && (p.wake === text || standing(p)))(wakeParked(slot.stateDir, id, text)), banner: macBanner, cli: cliCommand(),
 	...o, sessions: async () => (await sessions()).map(liveOf),
 });

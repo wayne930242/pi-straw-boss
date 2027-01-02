@@ -53,10 +53,10 @@ export const runs = (rows: readonly LineReading[]): Entry | undefined => held(ro
 export const busy = (rows: readonly LineReading[]) => held(rows).some((h) => h.entry?.state !== "offered");
 /** Whether nobody has used the screen for so long that he may come back to it. `since`: the last look that saw it in use, or the wake of the computer. */
 export const quiet = (rows: readonly LineReading[], now: number, since = 0): boolean => ((last) => last === 0 || now - Math.max(last, since) >= REST_MS)(pasts(rows).at(-1)?.at ?? 0);
-/** An end once others used the screen after it: the time, how it ended and what was left are the last turn's, and a bad end before that one stays said. */
-export function endAfter(rows: readonly LineReading[], e: End): End {
-	const later = pasts(rows).filter((p) => p.at > e.at), last = later.at(-1);
-	if (!last) return e;
-	const how = howOf(last), bad = e.untidy || !tidy(e.how) || later.some((p) => !tidy(howOf(p)));
+/** An end once others used the screen too: after it, the time, how it ended and what was left are the last turn's. A bad end before that one stays said, also one of somebody else's while the loan stood (`from`). */
+export function endAfter(rows: readonly LineReading[], e: End, from: number, mine: Mine): End {
+	const all = pasts(rows), last = all.filter((p) => p.at > e.at).at(-1), bad = e.untidy || !tidy(e.how) || all.some((p) => p.at >= from && (p.at > e.at || !mine(p)) && !tidy(howOf(p)));
+	if (!last) return bad && tidy(e.how) ? { ...e, untidy: true } : e;
+	const how = howOf(last);
 	return { at: last.at, how, ...leftOf(last), ...(bad && tidy(how) ? { untidy: true as const } : {}) };
 }
