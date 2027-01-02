@@ -87,19 +87,28 @@ export function createShip(d: ShipDeps) {
 	};
 	const here = async (a: Asked, folder = a.cwd): Promise<Repo> => (await repoOf(d.stateDir, folder)) ?? no(a.say("這裡不是 git 專案，沒有東西可以交。", "This folder is in no git repository: nothing to ship."));
 
+	/** The folder a call is for: that of the list or path in `repo`, else the caller's. */
+	function folderOf(a: Asked): string {
+		const want = text(a.r.repo);
+		if (!want) return a.cwd;
+		const known = [...homes.values()].filter((h) => h.id === want || h.store.state.name === want);
+		if (known.length > 1) no(a.say(`有 ${known.length} 個專案叫 ${want}。repo 要給完整路徑。`, `${known.length} repositories are named ${want}. Give repo as the full path of its folder.`));
+		return known[0]?.store.state.root ?? (isAbsolute(want) && existsSync(want) ? want : no(a.say(`找不到 ${want}。repo 要給那個專案的完整路徑。`, `${want} was not found. Give repo as the full path of its folder.`)));
+	}
 	/** Which branch, in which checkout, with which todo. */
 	async function pick(a: Asked): Promise<{ dir: string; branch: string; todo?: TodoFacts }> {
 		const todos = (Array.isArray(a.r.todos) ? a.r.todos : []) as TodoFacts[], bound = todos.filter((t) => t.branch), named = text(a.r.branch), want = text(a.r.repo);
 		const dirOf = (t: TodoFacts) => [t.worktree, t.repo?.replace(/\/\.git\/?$/, "")].find((x) => x && existsSync(x)) ?? a.cwd;
 		if (want) { // a main may hand over the branch of another repository than its folder's
-			const dir = [...homes.values()].find((h) => h.id === want || h.store.state.name === want)?.store.state.root ?? (isAbsolute(want) && existsSync(want) ? want : no(a.say(`找不到 ${want}。repo 要給那個專案的完整路徑。`, `${want} was not found. Give repo as the full path of its folder.`)));
-			const own = named ?? await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined) ?? no(a.say("那裡沒有停在分支上。用 branch 指名。", "No branch is checked out there. Call ship with branch.")), id = (await here(a, dir)).id;
-			for (const todo of bound) if (todo.branch === own && (await repoOf(d.stateDir, dirOf(todo)).catch(() => undefined))?.id === id) return { dir: dirOf(todo), branch: own, todo };
-			return { dir, branch: own };
+			const dir = folderOf(a), id = (await here(a, dir)).id, there: TodoFacts[] = [];
+			for (const t of bound) if ((await repoOf(d.stateDir, dirOf(t)).catch(() => undefined))?.id === id) there.push(t);
+			const own = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined), fit = there.filter((t) => !t.merged), todo = there.find((t) => t.branch === (named ?? (fit.length === 1 ? fit[0]!.branch : own)));
+			if (!named && !todo && fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
+			return { dir: todo ? dirOf(todo) : dir, branch: named ?? todo?.branch ?? own ?? no(a.say("那裡沒有停在分支上。用 branch 指名。", "No branch is checked out there. Call ship with branch.")), ...(todo ? { todo } : {}) };
 		}
 		const own = checkoutOf(a.cwd).kind === "none" ? undefined : await git(a.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined);
 		if (named) { const todo = bound.find((t) => t.branch === named) ?? free(todos); return { dir: todo?.branch ? dirOf(todo) : a.cwd, branch: named, ...(todo ? { todo } : {}) }; }
-		const fit = bound.filter((t) => !t.merged || t.branch === own), todo = fit.length > 1 ? fit.find((t) => t.branch === own) : fit[0];
+		const fit = bound.filter((t) => !t.merged || t.branch === own), todo = fit.length > 1 ? fit.find((t) => t.branch === own) : fit[0] ?? (bound.length === 1 ? bound[0] : undefined);
 		if (todo) return { dir: dirOf(todo), branch: todo.branch!, todo };
 		if (fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
 		const loose = free(todos);
@@ -273,7 +282,7 @@ export function createShip(d: ShipDeps) {
 
 	// ---- the other verbs
 	async function withdraw(a: Asked): Promise<ShipReply> {
-		const h = homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, want = text(a.r.entry)?.replace(/^#/, "");
+		const h = homes.get((await here(a, folderOf(a))).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, want = text(a.r.entry)?.replace(/^#/, "");
 		const all = Object.values(s.entries), e = (want ? all.find((x) => x.id === want || String(x.place) === want && x.state === "ready") ?? all.findLast((x) => String(x.place) === want && !x.replaced) : all.findLast((x) => x.state === "ready" && mine(a.session, x))) ?? no(want ? a.say(`沒有 #${want}。`, `There is no #${want}.`) : a.say("你沒有等著合併的。", "Nothing of yours waits."));
 		if (!mine(a.session, e) && !a.lead) no(a.say(`#${e.place} 是別的 session 的。`, `#${e.place} is another session's.`));
 		if (e.state === "merged") no(a.say(`#${e.place} 已經合併成 ${e.version}。在分支上還原它，再用 ship 交。`, `#${e.place} is merged as ${e.version}. Revert it on a branch and call ship there.`));
@@ -283,7 +292,7 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: a.say(`#${e.place} 撤回了。`, `#${e.place} is withdrawn.`), entry: e.id };
 	}
 	async function go(a: Asked): Promise<ShipReply> {
-		const h = a.home ?? homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane, on = onOf(a);
+		const h = a.home ?? homes.get((await here(a, folderOf(a))).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane, on = onOf(a);
 		if (on !== "lane") return goTarget(a, h, on);
 		if (!a.lead) no(a.say("只有負責人或塔台能讓停住的清單繼續。", "Only the lead or the tower starts a stopped lane again."));
 		if (s.unknown) no(a.say("紀錄裡有這版 sb 看不懂的內容。更新 sb 才能繼續。", "The record holds something this sb does not know. Update sb to go on."));

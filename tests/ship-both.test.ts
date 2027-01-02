@@ -322,3 +322,17 @@ test("while its repair is on its way the same fault asks for no second one", asy
 	assert.equal(heard("main-1", 0, /its deploy failed/).length, 1);
 	assert.deepEqual((await todos(2))[0], "todo:hand-over", "the todo stays with the repair");
 });
+
+test("`withdraw` and `go` with `repo` are for that repository's list", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	const dir = await api();
+	await w.call({ do: "hold", role: "boss", cwd: dir });
+	assert.match(said(await w.call({ cwd: dir })), /^#1 /);
+	assert.match(said(await w.call({ do: "withdraw", cwd: dir, repo: "web", entry: "#1" })), /#1 is withdrawn/);
+	assert.deepEqual([entry(1).state, there()], ["gone", "#1 ready"]);
+	await w.call({ do: "go", cwd: dir, repo: "web", on: "lane", role: "boss" });
+	assert.equal(w.state.holds.lane, undefined);
+	assert.match(said(await w.call({ do: "withdraw", cwd: dir, repo: "/no/such", entry: "#1" })), /Give repo as the full path/);
+});

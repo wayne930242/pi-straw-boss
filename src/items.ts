@@ -51,11 +51,12 @@ export function stepInfo(metadata: unknown): StepInfo | undefined {
 /** Capacity points: a number from 0 to 10, else none. */
 const pointsOf = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 10 ? v : undefined);
 /** Records keep their old bounds and open blockers first. Ordered views need the whole graph before applying their own display cuts. */
-const ROWS_MAX = 200, isOpen = (t: Json) => t?.status === "pending" || t?.status === "in_progress";
-/** At most 200 in their order: in a longer list all that is open comes before what is done, and the newest of that. A new todo stands last, so the first 200 would leave out just what the session works on. */
+const ROWS_MAX = 200;
+/** At most 200 in their order: in a longer list what is in progress comes first, then what is pending, then what is done, the newest of each. A new todo stands last, so the first 200 would leave out just what the session works on. */
 function within(tasks: Json[]): Json[] {
 	if (tasks.length <= ROWS_MAX) return tasks;
-	const open = tasks.filter(isOpen).slice(-ROWS_MAX), room = ROWS_MAX - open.length, rest = room ? tasks.filter((t) => !isOpen(t) && t?.status !== "deleted").slice(-room) : [], kept = new Set([...open, ...rest]);
+	const kept = new Set<Json>();
+	for (const status of ["in_progress", "pending", "completed"]) for (const t of tasks.filter((x) => x?.status === status).slice(-ROWS_MAX).reverse()) if (kept.size < ROWS_MAX) kept.add(t);
 	return tasks.filter((t) => kept.has(t));
 }
 export function todosOf(snapshot: unknown, mode: "records" | "board" | "history" = "records"): Todo[] | undefined {

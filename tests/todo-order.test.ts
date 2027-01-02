@@ -133,4 +133,6 @@ test("in a list of more than 200 what is open stays, and of what is done the new
 	assert.equal(rows.length, 200);
 	assert.deepEqual(rows.filter((t) => t.status === "in_progress").map((t) => t.id), [4, 261, 262, 263, 264, 265, 266, 267]);
 	assert.deepEqual([rows[0]!.id, rows[1]!.id], [4, 69], "in their order");
+	const many = Array.from({ length: 250 }, (_, i) => ({ id: i + 1, subject: `t${i + 1}`, status: i === 0 ? "in_progress" : "pending" })), shown = todosOf({ nextId: 251, tasks: many })!;
+	assert.deepEqual([shown.length, shown[0]!.id, shown[1]!.id], [200, 1, 52], "work in progress never falls out");
 });
