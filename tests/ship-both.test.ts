@@ -23,8 +23,8 @@ const out = async () => { for (let i = 0; i < 3; i++) await w.later(20_000); };
 const entry = (place: number) => Object.values(w.state.entries).find((e) => e.place === place)!;
 const said = (r: { ok: boolean; text?: string; error?: string }): string => (r.ok ? r.text! : r.error!);
 /** A second repository "api" without targets, and a branch in it. */
-async function api(): Promise<string> {
-	const dir = join(w.dir, "api"), origin = join(w.dir, "api.git");
+async function api(dir = join(w.dir, "api")): Promise<string> {
+	const origin = `${dir}.git`;
 	git(w.dir, "clone", "-q", w.origin, dir);
 	for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"]]) git(dir, "config", k!, v!);
 	commit(dir, { ".straw-boss/ship.json": '{ "gate": ["check"] }' });
@@ -335,4 +335,17 @@ test("`withdraw` and `go` with `repo` are for that repository's list", async () 
 	await w.call({ do: "go", cwd: dir, repo: "web", on: "lane", role: "boss" });
 	assert.equal(w.state.holds.lane, undefined);
 	assert.match(said(await w.call({ do: "withdraw", cwd: dir, repo: "/no/such", entry: "#1" })), /Give repo as the full path/);
+});
+
+test("two lists of one name are never told apart by guessing: each verb and `needs` ask which", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	const dir = await api(join(w.dir, "two", "web")), third = await api(), ids = w.ship.views().filter((v) => v.repo === "web").length;
+	assert.equal(ids, 2);
+	for (const ask of [{ repo: "web" }, { do: "withdraw", repo: "web", entry: "#1" }, { do: "go", repo: "web", role: "boss", on: "lane" }]) assert.match(said(await w.call({ cwd: third, ...ask })), /^2 repositories are named web\. Give repo as the full path/);
+	const asked = said(await w.call({ cwd: third, needs: ["web"] }));
+	assert.match(asked, /^2 ship lists are named web\. In needs write one of web-[0-9a-f]{8}, web-[0-9a-f]{8}\./);
+	assert.match(said(await w.call({ cwd: dir, repo: w.root, do: "withdraw", entry: "#1" })), /#1 is withdrawn/);
+	assert.equal(entry(1).state, "gone");
 });

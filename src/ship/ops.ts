@@ -102,7 +102,7 @@ export function createShip(d: ShipDeps) {
 		if (want) { // a main may hand over the branch of another repository than its folder's
 			const dir = folderOf(a), id = (await here(a, dir)).id, there: TodoFacts[] = [];
 			for (const t of bound) if ((await repoOf(d.stateDir, dirOf(t)).catch(() => undefined))?.id === id) there.push(t);
-			const own = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined), fit = there.filter((t) => !t.merged), todo = there.find((t) => t.branch === (named ?? (fit.length === 1 ? fit[0]!.branch : own)));
+			const own = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined), fit = there.filter((t) => !t.merged), todo = there.find((t) => t.branch === (named ?? (fit.length === 1 ? fit[0]!.branch : there.length === 1 ? there[0]!.branch : own)));
 			if (!named && !todo && fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
 			return { dir: todo ? dirOf(todo) : dir, branch: named ?? todo?.branch ?? own ?? no(a.say("那裡沒有停在分支上。用 branch 指名。", "No branch is checked out there. Call ship with branch.")), ...(todo ? { todo } : {}) };
 		}
@@ -216,7 +216,9 @@ export function createShip(d: ShipDeps) {
 	/** One need as it is kept: an entry (`#12` here, `web #4` or `web`, the owner's newest, in another repository, or the one that brings a commit), a version, or a commit that the base holds now. Nothing for a commit that the head shipped `now` brings itself. */
 	async function needIn(a: Asked, own: Home, now: { head: string; after: readonly string[] }, word: string): Promise<string | undefined> {
 		const { say } = a, [, name, place, rev] = /^([\w.-]*?) ?(?:#(\d+)|@([\w.+/-]{1,100}))?$/.exec(word) ?? no(say(`看不懂 needs 裡的「${word}」。寫 #12、web 或 web@1.4.0。`, `needs: "${word}" is not read. Write #12, web or web@1.4.0.`));
-		const h = name ? [...homes.values()].find((x) => x.store.state.on === "on" && (x.id === name || x.store.state.name === name)) ?? no(say(`這台電腦上沒有 ${name} 的上線清單。`, `There is no ship list of ${name} on this computer.`)) : own, s = h.store.state;
+		const on = [...homes.values()].filter((x) => x.store.state.on === "on"), exact = on.filter((x) => x.id === name), fit = exact.length ? exact : on.filter((x) => x.store.state.name === name);
+		if (name && fit.length > 1) no(say(`有 ${fit.length} 份上線清單叫 ${name}。needs 用其中一個：${fit.map((x) => x.id).join("、")}。`, `${fit.length} ship lists are named ${name}. In needs write one of ${fit.map((x) => x.id).join(", ")}.`));
+		const h = name ? fit[0] ?? no(say(`這台電腦上沒有 ${name} 的上線清單。`, `There is no ship list of ${name} on this computer.`)) : own, s = h.store.state;
 		const all = Object.values(s.entries), kept = `${h.id}@${rev}`, after = h === own ? now.after : [];
 		const merged = rev !== undefined && isCommit(rev) ? all.findLast((e) => e.state === "merged" && e.head.startsWith(rev) && !after.includes(e.id)) : undefined; // asked before the base, which may hold it untested, or squashed
 		if (rev !== undefined && !merged && (!isCommit(rev) || await inBase(kept, stateOf))) return kept;
@@ -369,7 +371,7 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: good ? a.say(`${short(head)} 記為審過。`, `${short(head)} is recorded as reviewed.`) : a.say(`${short(head)} 記為還不能合併。`, `${short(head)} is recorded as not ready to merge.`), head };
 	}
 	async function list(a: Asked): Promise<ShipReply> {
-		const want = text(a.r.repo), at = want ? undefined : await repoOf(d.stateDir, a.cwd), all = [...homes.values()].filter((h) => h.store.state.on), some = want ? all.filter((h) => h.id === want || h.store.state.name === want) : at && homes.get(at.id)?.store.state.on ? [homes.get(at.id)!] : at ? [] : all;
+		const want = text(a.r.repo), at = want && !isAbsolute(want) ? undefined : await repoOf(d.stateDir, want ?? a.cwd), all = [...homes.values()].filter((h) => h.store.state.on), some = want && !at ? all.filter((h) => h.id === want || h.store.state.name === want) : at && homes.get(at.id)?.store.state.on ? [homes.get(at.id)!] : at ? [] : all;
 		return { ok: true, text: some.map((h) => printShip(view(h), a.lang)).join("\n\n") || a.say(`${want ?? at?.name ?? "這裡"}沒有上線清單。`, `${want ?? at?.name ?? "This folder"} has no ship list.`), repos: some.map(view) };
 	}
 	/** His own pause of the lane, which neither `on` nor `off` ends. */

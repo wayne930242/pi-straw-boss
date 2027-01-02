@@ -119,7 +119,9 @@ test("with `repo` the caller's own todo there decides, not the branch that folde
 	git(w.root, "branch", "-q", "fix/done", "main");
 	const done = w.todo({ id: 4, uid: "u4", branch: "fix/done", merged: true, repo: join(w.root, ".git") });
 	assert.match(await w.call({ cwd: w.root, todos: [done] }).then(text), /^fix\/done holds nothing that main does not have/);
+	assert.match(await w.call({ cwd: elsewhere, repo: "web", todos: [done] }).then(text), /^fix\/done holds nothing that main does not have/);
 	assert.equal(Object.keys(w.state.entries).length, 1);
+	assert.match(await w.call({ do: "list", cwd: elsewhere, repo: w.root }).then(text), /fix\/mine|Ship list · web/, "a path names a list too");
 });
 
 test("a refusal names one thing to do", async () => {
