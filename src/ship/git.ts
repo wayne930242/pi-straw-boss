@@ -25,9 +25,14 @@ export function git(cwd: string, args: string[], o: { ms?: number; env?: NodeJS.
 /** Whether a question git answers with 0 or 1 is a yes. Any other end is an error. */
 export const asks = (cwd: string, args: string[]): Promise<boolean> => git(cwd, args).then(() => true, (error: GitError) => { if (error.code === 1) return false; throw error; });
 const maybe = (p: Promise<string>): Promise<string | undefined> => p.then((x) => x || undefined, () => undefined);
-export const shaOf = (cwd: string, ref: string): Promise<string | undefined> => maybe(git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]));
+export const shaOf = (cwd: string, ref: string, env: NodeJS.ProcessEnv = {}): Promise<string | undefined> => maybe(git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }));
 export const treeOf = (cwd: string, commit: string): Promise<string> => git(cwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
 export const contains = (cwd: string, tip: string, commit: string): Promise<boolean> => asks(cwd, ["merge-base", "--is-ancestor", commit, tip]);
+/** The newest of `versions` that a commit holds. */
+export async function newestIn<V extends { commit: string }>(cwd: string, versions: readonly V[], commit: string): Promise<V | undefined> {
+	for (const v of versions.toReversed()) if (await contains(cwd, commit, v.commit)) return v;
+	return undefined;
+}
 /** A file as a commit has it; undefined where it has none. */
 export const fileAt = (cwd: string, commit: string, path: string): Promise<string | undefined> => git(cwd, ["cat-file", "blob", `${commit}:${path}`]).then((x) => x, (error: GitError) => { if (error.code === 128) return undefined; throw error; });
 
@@ -124,6 +129,14 @@ export async function checkoutAt(root: string, dir: string, head: string): Promi
 	mkdirSync(dirname(dir), { recursive: true });
 	await git(root, ["worktree", "prune"]);
 	await git(root, ["worktree", "add", "--quiet", "--force", "--detach", dir, head], { ms: NET_MS });
+}
+/** The clean worktree of the umbrella that goes with a command's worktree, at the tip of its default branch; without an umbrella the command's own. */
+export async function umbrellaAt(root: string, dir: string): Promise<string> {
+	const above = await git(root, ["rev-parse", "--show-superproject-working-tree"]);
+	if (!above) return dir;
+	const far = (await remoteOf(above)) !== undefined, base = await defaultBase(above, far), at = `${dir}-root`;
+	await checkoutAt(above, at, base ? await readBase(above, base, far) : (await shaOf(above, "HEAD"))!);
+	return at;
 }
 /** What a command changed in the checkout that git tracks: its files, or the head it moved. */
 export async function changedIn(dir: string, head: string): Promise<string[]> {

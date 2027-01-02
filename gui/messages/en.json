@@ -2804,7 +2804,7 @@
 	"sh_is_owner": "Made this",
 	"sh_is_reader": "Reviews it",
 	"sh_is_joiner": "Merges it",
-	"sh_is_deployer": "Deploys it",
+	"sh_is_deployer": "Looks into the failed deploy",
 	"sh_is_lead": "Leads this project",
 	"sh_is_tower": "This project’s tower",
 	"sh_back_text": "{why}, so it was not merged.",

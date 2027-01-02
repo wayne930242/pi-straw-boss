@@ -784,6 +784,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	towers = createTowers({
 		meter, ...(lines ? { lines: lines.reading } : {}),
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,
+		shipPress: (ask) => { if (!ship) throw new Error("the ship list is not kept here"); ship.allow(ask.repo, ask.id); },
 		slot, cfg, env, connect: () => mod.connect(), online: () => online(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
 		link: async (body, from) => (!slot.primary ? { ok: false, code: "no_link", error: NO_LINK } : link ? link.request(body, from, true) : { ok: false, code: "no_holder", error: "The link holder is not running in the sb server yet; ask again in a moment" }),
 		sessions: () => (client ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))),

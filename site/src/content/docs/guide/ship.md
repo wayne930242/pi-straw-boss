@@ -7,8 +7,7 @@ With `ship`, an agent that has finished a branch makes one call without argument
 sb tests the branch on the newest base, merges it, moves the base and reads it back.
 No agent merges by hand, and nobody waits for a train to open.
 
-This is the first part of the new flow: from a finished branch to a merged one.
-Deploying to targets comes later, and until then the list says so.
+If the project names the places it deploys to, sb also takes each version there and reads back what runs: see [Deploy with ship](/pi-straw-boss/docs/guide/ship-deploy/).
 
 ## Where it is used
 
@@ -16,7 +15,8 @@ A project that uses [merge trains](/pi-straw-boss/docs/guide/merge-train/) stays
 In any other repository the first `ship` only says what will happen: the base, the test command and where sb pushes.
 If sb cannot tell the test command, it asks for [`gate`](#settings) instead.
 The second one turns it on and registers the branch.
-You can also type `/boss ship on`, and `/boss ship off` to stop.
+You can also type `/boss ship on`, and `/boss ship off` to stop merging.
+What is merged by then still goes to its [targets](/pi-straw-boss/docs/guide/ship-deploy/); `/boss ship hold <target>` stops that.
 The computer that runs the sb server needs git 2.38 or newer.
 
 ## What the agent does
@@ -31,7 +31,7 @@ Everything that is ready leaves together.
 Two things change that:
 
 - `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
-- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later, but one of 7 or more digits alone reads like a commit and has to be there first. A circle is refused. `needs: []` takes it back.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. In another repository it waits until that one is live, where the repository has places to deploy to; for a version or commit that is merged already, the base is enough. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later, but one of 7 or more digits alone reads like a commit and has to be there first. A circle is refused. `needs: []` takes it back.
 
 ## What sb does
 
@@ -64,13 +64,13 @@ Without a reader nothing is merged. Without an agent for a conflict, the later b
 ## What the owner hears
 
 The todo of a shipped branch closes, and its line shows where the branch is.
-Once the branch is merged, whatever waited for that todo goes on.
+Once the branch is merged, or live where the project has targets, whatever waited for that todo goes on.
 If the branch comes back, the todo opens again with the reason, and its main gets one message with the end of the log or what the reader found.
 The owner of a branch that waits for it hears of it too.
 
 Other messages are rare.
-A merged branch whose title, name or commits mention a ticket gets one line with the ticket and the version, so that the main can close it.
-A merged branch without a ticket sends nothing.
+A branch that got there and whose title, name or commits mention a ticket gets one line with the ticket and the version, so that the main can close it.
+A branch without a ticket sends nothing.
 
 The main can close its tab after `ship`.
 If it handed its work on, its successor gets the message, and a main that sb put away is opened again.
@@ -111,6 +111,7 @@ Everything in `.straw-boss/ship.json` is optional. sb reads it on the base, so a
 | `base` | the remote's default branch, or `main` or `master` where there is no remote |
 | `gate` | `npm ci && npm test` with a `package-lock.json`, or `npm test` in a package without dependencies. Without a `package.json`, the first that exists: `cargo test`, `go test ./...`, `dotnet test` or `make test`. For another package manager, or where there is no test script, `ship` asks you to write it. `[]` means no tests |
 | `merge` | sb pushes to the base itself. Set a command where only a merge request or a bot may move it. The branch to merge is in `$SHIP_BRANCH`, and it must keep the commit: no squash and no rebase |
+| `targets` | sb deploys nowhere, and a branch is finished once it is merged. See [Deploy with ship](/pi-straw-boss/docs/guide/ship-deploy/) |
 
 A command that exits with 75 says "not now": sb asks again every 15 minutes and calls it no failure.
 

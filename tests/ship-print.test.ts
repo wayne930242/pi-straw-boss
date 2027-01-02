@@ -38,6 +38,12 @@ for (const [lang, n] of LANGS) test(`every reason and every step of a join is sa
 	for (const is of keys(STEP_WORDS) as LaneStep[]) has(printShip(view({ lane: { state: "joining", join: { version: "v1", since: AT, round: 1, entries: [], steps: [{ is, state: "doing" }], agents: [] } } }), lang), STEP_WORDS[is], n, is);
 });
 
+test("a commit on top of a version that is no known cut of it is said whole, with the line to print, in both languages", () => {
+	const at = (lang: "zh" | "en") => printShip(view({ targets: [target("test", { hold: { ...stop("by-hand"), why: { is: "by-hand", raw: "abc1234", on: "v2" } } })] }), lang);
+	assert.match(at("zh"), /有人直接換了那裡的版本：abc1234 做在 v2 上面，但 sb 不認得它是 v2 的發行 commit。CI 做的請看說明；deploy 做的，請讓 deploy 一做好就執行：echo "ship-cut: \$\(git rev-parse HEAD\)"$/m);
+	assert.match(at("en"), /Somebody changed the version there by hand: abc1234 is on top of v2, and sb does not know it as its release commit\. If CI made it, see the guide; if deploy did, let it run this right after: echo "ship-cut: \$\(git rev-parse HEAD\)"$/m);
+});
+
 // ---- each field of the contract
 
 /** The fields of an interface of the contract, read from its source: a new one is seen here before anybody uses it. */
@@ -57,8 +63,8 @@ const VERSION: Says<ShipVersionView> = {
 };
 const TARGET: Says<ShipTargetView> = {
 	target: "its name stands for it", name: [{ name: "Harbor" }, "Harbor", "Harbor"], kind: "it shows by what it waits for", after: "said where it waits",
-	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
-	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"],
+	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], said: [{ said: "it names no commit: up" }, "it names no commit: up", "it names no commit: up"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
+	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], undoFrom: [{ undoFrom: "v4" }, "v4 部署失敗，還沒換回去", "v4 failed and is not yet rolled back"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"], agent: [{ agent: { session: "s", name: "deployer" } }, "agent 正在找失敗的原因", "an agent looks into the failure"],
 	yes: [{ yes: { id: "y", why: { is: "first" }, command: "x", since: AT } }, "等你", "Waits for you"], planAt: [{ planAt: AT + 3 * 60 * MIN }, "3 小時後問你", "asks you in 3 h"],
 };
 for (const [lang, n] of LANGS) for (const [name, says, row] of [
@@ -77,6 +83,7 @@ test("a version with a tag is known by its id: it deploys under its name, and ev
 test("each version says where it is, and each target what answers there", () => {
 	const lines = printShip(FULL, "en").split("\n");
 	assert.equal(lines.find((l) => l.startsWith("Latest")), "Latest v4 #4, Deploying, Being tested again · v3 #3, Live, No tests · v2 #2, Merged, Green on the second run, Deploy failed Harbor");
+	assert.match(printShip(view({ versions: [version(4)], targets: [target("test", { now: { failed: "v4", commit: "a", at: AT - MIN } })] }), "en"), /test · v4 Deploy failed 1 min$/);
 	assert.deepEqual(lines.slice(-4), ["  test · v3 Live 20 min · Deploying v4 1 min", "  Harbor · Not read back · Held Two versions in a row failed · next v4", "  shop · Waits for you First deploy", "  desk · Not now closed until 18:00"]);
 });
 

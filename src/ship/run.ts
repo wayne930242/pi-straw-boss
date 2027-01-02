@@ -11,13 +11,15 @@ import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { readTable } from "../procs/table.ts";
 import { awakeStep, type Stamp } from "../server/awake.ts";
 import { beganOf } from "../startof.ts";
+import type { Turn } from "./decision.ts";
 import { runDir, shipDir } from "./store.ts";
 import { TURNS } from "./words.ts";
 
 // The commands of a lane (docs/specs/2027-01-01-ship-registry.md, "How commands run", "Crash of the server"). Each runs detached under a wrapper of its own, `cli.mjs ship exec --id <registry>/<run>`, so a server that goes
 // does not take it along: the wrapper keeps the log and the time limit and writes `exit.json`, by which the next server knows how it ended. A guard or gate step runs inside `heavy run`; `merge` holds no slot.
 
-export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string }
+export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string;
+	/** The turn may come hours later. `ship look` checks the decision again (seen.ts). */ turn?: Turn }
 export interface Exit { /** `null`: a signal ended it, so nobody knows how it would have ended. */ code: number | null; /** It was told to end. */ stopped?: true; /** It ran into its limit. */ late?: true; at: number }
 export interface Runner {
 	start(run: string, c: Command, env: NodeJS.ProcessEnv): void;
@@ -57,10 +59,14 @@ export function createRunner(o: { dir: string; id: string; cli: string; ended():
 
 const SH = "/bin/sh", LOOK_MS = 5000, GRACE_MS = 6000, /** How long what a command left behind may take to end, and its pipes to close. */ LEFT_MS = 2000, OUT_MAX = 64 << 20, PROGRESS = /^\{"progress":/;
 export interface ExecIo { stateDir: string; env: NodeJS.ProcessEnv; err(text: string): void; cli?: string; lookMs?: number; signals?(leave: () => void): void; /** Whether the command waits in a line of sb now (`inLine`). */ waits?(): Promise<boolean> }
+/** The registry's folder and the run that `ship <verb> --id <registry>/<run>` names. */
+export function runAt(argv: readonly string[], verb: string, stateDir: string): { dir: string; run: string } | undefined {
+	const [, id, run] = /^([\w.-]+-[0-9a-f]{8})\/(r[0-9a-f]{12})$/.exec(argv[0] === verb && argv[1] === "--id" ? argv[2] ?? "" : "") ?? [];
+	return id && run ? { dir: join(shipDir(stateDir), id), run } : undefined;
+}
 /** `cli.mjs ship exec --id <registry>/<run>`: runs the command the server wrote down, and says how it ended. */
 export async function runShipExec(argv: string[], io: ExecIo): Promise<number> {
-	const [, id, run] = /^([\w.-]+-[0-9a-f]{8})\/(r[0-9a-f]{12})$/.exec(argv[0] === "exec" && argv[1] === "--id" ? argv[2] ?? "" : "") ?? [];
-	const dir = id && run ? runDir(join(shipDir(io.stateDir), id), run) : "", c = dir ? json<Command>(join(dir, "command.json")) : undefined;
+	const named = runAt(argv, "exec", io.stateDir), run = named?.run, dir = named ? runDir(named.dir, named.run) : "", c = dir ? json<Command>(join(dir, "command.json")) : undefined;
 	if (!c) return (io.err("usage: cli.mjs ship exec --id REGISTRY/RUN   (the sb server starts it; nobody else does)\n"), 2);
 	(io.signals ?? ((leave) => (["SIGTERM", "SIGINT", "SIGHUP"] as const).forEach((s) => process.on(s, leave))))(() => stop({ stopped: true })); // heard before anything is started
 	const log = openSync(join(dir, "out.log"), "a", 0o600), slot = join(dir, "slot.json"), args = ["-c", c.command];
@@ -134,6 +140,15 @@ function tailOf(dir: string, run: string): string[] {
 const shown = (l: string): string => redact(l).slice(0, LINE);
 /** The end of a run's log, as it may be read. */
 export const logLines = (dir: string, run: string, max = 200): string[] => tailOf(dir, run).slice(-max).map(shown);
+function idsIn(dir: string, run: string, what: RegExp): string[] {
+	let text = "";
+	try { text = stripVTControlCharacters(readFileSync(join(runDir(dir, run), "out.log"), "utf8")); } catch { /* it printed nothing */ }
+	return [...new Set([...text.toLowerCase().matchAll(what)].map((m) => m[1]!))];
+}
+/** The words of a log that could be a commit: 7 to 40 hex digits, neither part of a longer word nor of an id with dashes. */
+export const hexWords = (dir: string, run: string): string[] => idsIn(dir, run, /(?<![\w-])([0-9a-f]{7,40})(?![\w-])/g);
+/** The ids a log names on purpose, each after `ship-cut:` on the same line. */
+export const cutWords = (dir: string, run: string): string[] => idsIn(dir, run, /ship-cut:[ \t]*([0-9a-f]{7,40})(?![\w-])/g);
 /** The end of a run's log for the page, within its lines and its bytes; undefined when there is no log. */
 export function logTail(dir: string, run: string): string[] | undefined {
 	if (!existsSync(join(runDir(dir, run), "out.log"))) return undefined;

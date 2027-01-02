@@ -21,12 +21,12 @@ import { askBranches, askPhases } from "./todocontract.ts";
 export const SHIP_TOOL = "ship";
 /** A first call may ask the remote for its default branch and fetch it. */
 const WAIT_MS = 120_000;
-export const SHIP_DESCRIPTION = "Hand over a finished branch: sb tests it on the newest base, merges it and moves the base. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane.";
+export const SHIP_DESCRIPTION = "Hand over a finished branch: sb tests it on the newest base, merges it and moves the base. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane, or the target in on.";
 const one = (description?: string) => Type.Optional(Type.String(description ? { description } : {}));
 export const shipParameters = () => Type.Object({
 	do: Type.Optional(Type.String({ enum: ["ready", "list", "withdraw", "go"] })), branch: one(),
 	undo: one("if going back to the version before is not enough"), alone: Type.Optional(Type.Boolean({ description: "nothing undoes it" })),
-	needs: Type.Optional(Type.Array(Type.String(), { description: "#12, web, web@1.4.0" })), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one("lane"),
+	needs: Type.Optional(Type.Array(Type.String(), { description: "#12, web, web@1.4.0" })), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one("lane or a target"),
 });
 export const VERDICT_DESCRIPTION = "Report your review of one commit for ship, once, at the end. head: the commit you read, noted before reading. ok: no P0 or P1 is left.";
 const findings = () => Type.Optional(Type.Array(Type.Object({ level: Type.String({ enum: ["P0", "P1", "P2", "P3"] }), text: Type.String(), entry: one() })));
@@ -98,7 +98,7 @@ export function registerShipTab(pi: ExtensionAPI, env: NodeJS.ProcessEnv, kind: 
 	});
 }
 
-const USAGE = { zh: "/boss ship：看清單。on、off：打開或關掉這個專案。hold lane [until 14:00|2h]、go lane：暫停和繼續合併。", en: "/boss ship prints the list. on, off: the switch for this repository. hold lane [until 14:00|2h], go lane: pause and go on." };
+const USAGE = { zh: "/boss ship：看清單。on、off：打開或關掉這個專案。hold lane [until 14:00|2h]、go lane：暫停和繼續合併；換成目標的名稱就是那裡的部署。", en: "/boss ship prints the list. on, off: the switch for this repository. hold lane [until 14:00|2h], go lane: pause and go on; with a target's name, its deploys." };
 /** `/boss ship …`: his own typed command, so the act itself is his word. */
 export async function runShipCommand(args: string, d: { call: ServerCall; stateDir: string; env: NodeJS.ProcessEnv; cwd: string; session: string; interactive: boolean; tell(text: string, level?: "info" | "warning" | "error"): void }): Promise<void> {
 	const lang = localeOf(d.env, d.stateDir), usage = USAGE[/^zh/i.test(lang) ? "zh" : "en"], [, verb = "list", on, until] = /^(?:(on|off|hold|go)(?:\s+(?!until\b)(\S+))?(?:\s+until\s+(\S+))?)?$/.exec(args.trim()) ?? [undefined, ""];

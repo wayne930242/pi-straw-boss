@@ -54,7 +54,7 @@ export interface TabHost {
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
 /** At most so many on a computer; the others wait for a place. */
-export const TABS = 3, QUIET_MS = 30 * 60_000;
+export const TABS = 3, QUIET_MS = 30 * 60_000, /** A target waits for its deployer, so that one ends after this long in all, however busy it is. */ DEPLOYER_MS = 3600_000;
 const LOOK_MS = 60_000, ROLE: Record<TabKind, string> = { read: "reviewer", joiner: "joiner", deployer: "deployer" }, NAME: Record<TabKind, string> = { read: "reader", joiner: "joiner", deployer: "deployer" };
 /** `tab.json`: this server means to open a tab, or did, and has not closed it. `here.json`: the pi in it is there, touched at each tool call (src/shiptool.ts). */
 interface Seat { pane?: string }
@@ -75,8 +75,8 @@ export function createTabs(d: PartDeps): Part {
 	/** A reader has a folder of its own: the lane puts the base into `ship` to see whether it is red too, while somebody reads. A deployer looks into a `deploy` run, whose `of` is the target. */
 	const dirOf = (r: Run) => join(host.worktrees, d.id, r.kind === "read" ? "read" : r.kind === "joiner" ? "ship" : `deploy-${store.state.runs[r.of]?.of}`);
 	const labelOf = (r: TabRun) => [NAME[r.kind], store.state.join?.id === r.of ? store.state.join.version : ""].filter(Boolean).join(" ");
-	/** Those this server opens, waits for or closes now, and since when the others call no tool. */
-	const busy = new Set<string>(), quiet = new Map<string, { mark: number; ms: number; last: Stamp }>();
+	/** Those this server opens, waits for or closes now, and since when the others call no tool and are there at all. */
+	const busy = new Set<string>(), quiet = new Map<string, { mark: number; ms: number; total: number; last: Stamp }>();
 
 	// ---- opening
 	function modelOf(r: TabRun): string | undefined {
@@ -128,8 +128,9 @@ export function createTabs(d: PartDeps): Part {
 		if (!alive(here.pid) || sameNow(here) === false) return "its pi is gone";
 		const all = await panes(host.run).catch(() => undefined);
 		if (all && !incomplete(all) && !paneOf(all, r, seat)) return "its tab is gone";
-		const mark = statSync(at(r, HERE)).mtimeMs, last = { wall: d.now(), mono: (host.mono ?? (() => performance.now()))() }, was = quiet.get(r.run), ms = was?.mark === mark ? was.ms + awakeStep(was.last, last, LOOK_MS) : 0;
-		quiet.set(r.run, { mark, ms, last });
+		const mark = statSync(at(r, HERE)).mtimeMs, last = { wall: d.now(), mono: (host.mono ?? (() => performance.now()))() }, was = quiet.get(r.run), step = was ? awakeStep(was.last, last, LOOK_MS) : 0, ms = was?.mark === mark ? was.ms + step : 0, total = (was?.total ?? 0) + step;
+		quiet.set(r.run, { mark, ms, total, last });
+		if (r.kind === "deployer" && total >= DEPLOYER_MS) return `it gave no answer within ${DEPLOYER_MS / 60_000} minutes`;
 		return ms >= QUIET_MS ? `no tool call for ${QUIET_MS / 60_000} minutes` : undefined;
 	}
 	const lost = (r: TabRun, why: string): void => { if (!store.closed && !store.state.runs[r.run]?.end) store.append("sb", { ev: "end", run: r.run, result: "lost", line: why.length > 300 ? `${why.slice(0, 120)} … ${why.slice(-177)}` : why }); }; // a command's error has its cause at the end

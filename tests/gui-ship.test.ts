@@ -5,7 +5,7 @@ import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import { declarations, rulesOf, scopedRulesOf } from "./css-rules.ts";
-import { ENTRY_WORDS, SHIP_WORDS, type ShipNet, type ShipView, WHY_WORDS } from "../src/contracts/ship.ts";
+import { ENTRY_WORDS, SHIP_WORDS, type ShipNet, type ShipView, unnamed, WHY_WORDS } from "../src/contracts/ship.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { popped } from "../gui/backstack.ts";
@@ -368,6 +368,17 @@ test("how each place stands: running, waiting for another, not now with its own 
 	assert.ok(said("test").includes(word(ENTRY_WORDS.shipping.words)) && said("test").includes("v42"));
 	assert.ok(said("trial").includes(m.sh_wait_for({ place: w.web().targets[0]!.name })));
 	assert.ok(said("show").includes(word(SHIP_WORDS.notNow.words)) && said("show").includes("demo in use until 16:00"));
+	const broken = await world(t, { state: "held" }), at = broken.web().targets[0]!;
+	delete at.hold;
+	Object.assign(at, { now: { commit: "abcdef1", failed: "v42", at: 0 }, agent: { session: "ship-deployer-1", name: "deployer", is: "deployer" } });
+	await broken.snap();
+	for (const words of ["v42", word(SHIP_WORDS.failed.words), m.sh_is_deployer()]) assert.ok(broken.one("row:target:test").textContent.includes(words), words);
+	for (const [over, words] of [[{ undoFrom: "v42" }, m.sh_at({ version: "v42", time: word(SHIP_WORDS.failed.words) })], [{ undoFrom: undefined, said: "it names no commit: up" }, "it names no commit: up"]] as const) {
+		delete at.now; Object.assign(at, over); await broken.snap();
+		assert.ok(broken.one("row:target:test").textContent.includes(words), words);
+	}
+	await broken.go("target:test");
+	assert.ok(broken.text(".sh-piece").includes("deployer"), "the agent is at its target");
 	const blog = await world(t, { state: "unread" });
 	assert.ok(blog.one("row:target:live").textContent.includes(word(SHIP_WORDS.unread.words)));
 	assert.ok(blog.text(".sh-page").includes(m.sh_unread_more()) && blog.text(".sh-page").includes(m.sh_untested_more()));
@@ -385,6 +396,11 @@ test("a line of a log never stands inside a sentence of sb's: it has a place of 
 	await held.go("target:test");
 	assert.ok(held.all(".sh-text").length > 0 && held.texts(".sh-text").every((x) => !x.includes(raw)));
 	assert.deepEqual(held.texts(".sh-log b"), [raw]);
+	const { run: _run, ...stop } = target.hold!, why = { is: "by-hand" as const, raw: "abc1234", on: "v40" };
+	target.hold = { ...stop, why };
+	await held.snap();
+	assert.ok(held.texts(".sh-text").some((x) => x.includes(word(unnamed(why)!))), "what sb says of a commit no deploy named is its own sentence");
+	assert.ok(!held.texts(".sh-raw").includes("abc1234"));
 	const lane = await world(t, { state: "stopped" });
 	lane.web().lane.stop!.why.raw = raw;
 	await lane.snap();

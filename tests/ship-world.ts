@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { projectOf } from "../src/lead.ts";
 import { HERE, type ShipEvent, type TabKind } from "../src/ship/events.ts";
-import { foldAll, isTab, openTabs, type Run, type State } from "../src/ship/fold.ts";
+import { EMPTY, foldAll, isTab, openTabs, type Run, type State, trim } from "../src/ship/fold.ts";
 import { createShip, type Ship, type ShipDeps, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
 import { createRunner, type Runner } from "../src/ship/run.ts";
 import { runDir } from "../src/ship/store.ts";
@@ -16,7 +16,7 @@ import { FakeHerdr } from "./fakes.ts";
 
 // A small repository "web" with a bare remote, and the ship registry over it: real git, a clock of its own, and a runner that runs each command at once, holds it, or says how it ended.
 
-const CLI = fileURLToPath(new URL("../src/server/cli.ts", import.meta.url));
+export const CLI = fileURLToPath(new URL("../src/server/cli.ts", import.meta.url));
 export const HOUR = 3600_000, MIN = 60_000;
 const GIT = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" };
 export const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, env: GIT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -67,6 +67,9 @@ export class ShipWorld {
 	killAt: ((e: ShipEvent) => boolean) | undefined;
 	readonly log: string[] = [];
 	ship: Ship;
+	/** What the record held before it was rotated: the state, and the lines. */
+	#base = EMPTY;
+	#old: ShipEvent[] = [];
 	#held = new Map<string, { command: string; cwd: string; env: NodeJS.ProcessEnv; dir: string }>();
 
 	constructor(o: WorldOptions = {}) {
@@ -154,7 +157,7 @@ export class ShipWorld {
 		};
 	}
 	#real(run: string, dir: string, c: { command: string; cwd: string; env: NodeJS.ProcessEnv }): void {
-		const done = spawnSync("sh", ["-c", c.command], { cwd: c.cwd, env: { ...GIT, ...c.env }, encoding: "utf8" });
+		const done = spawnSync("sh", ["-c", c.command], { cwd: c.cwd, env: { ...GIT, GIT_COMMITTER_DATE: new Date(this.now).toISOString(), ...c.env }, encoding: "utf8" });
 		appendFileSync(join(runDir(dir, run), "out.log"), `${done.stdout}${done.stderr}`);
 		writeFileSync(join(runDir(dir, run), "exit.json"), JSON.stringify({ code: done.status, at: this.now }));
 	}
@@ -170,8 +173,8 @@ export class ShipWorld {
 
 	/** The registry's folder, once there is one. */
 	get home(): string { const at = join(this.stateDir, "ship"), names = execFileSync("ls", [at], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((n) => /-[0-9a-f]{8}$/.test(n)); return join(at, names.find((n) => n.startsWith("web-")) ?? names[0]!); }
-	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
-	get state(): State { return foldAll(this.events); }
+	get events(): ShipEvent[] { try { return [...this.#old, ...readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent)]; } catch { return []; } }
+	get state(): State { return foldAll(this.events, this.#base); }
 	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }
 	tip(): string { return this.remote ? git(this.origin, "rev-parse", "main") : git(this.root, "rev-parse", "main"); }
 
@@ -222,5 +225,11 @@ export class ShipWorld {
 	async later(ms: number): Promise<void> { this.now += ms; await this.settle(); }
 	/** A new server in the place of the one that is gone. */
 	restart(): void { this.ship.close(); this.dead = false; this.ship = this.#open(); }
+	/** The record grew past its size (store.ts): the lines go, and the state stays as `trim` leaves it. */
+	rotate(): void {
+		this.ship.close(); this.#base = trim(this.state, this.now); this.#old = this.events;
+		writeFileSync(join(this.home, "base.json"), JSON.stringify(this.#base)); writeFileSync(join(this.home, "events.jsonl"), "");
+		this.ship = this.#open();
+	}
 	close(): void { this.ship.close(); rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 }); }
 }

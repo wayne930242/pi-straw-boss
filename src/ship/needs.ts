@@ -1,16 +1,18 @@
 import { contains, git, remoteOf, shaOf } from "./git.ts";
 import { current, off } from "./fate.ts";
 import { type Entry, type State, tested } from "./fold.ts";
+import { ended } from "./targets.ts";
 
-// What an entry needs to be there first (docs/specs/2027-01-01-ship-registry.md, "Who gets on"). Kept as `<registry>/<entry>`, or `<registry>@<version>` for a tag that may still come, or `<registry>@<commit>` for what the base held when it was named (ops.ts asks once). An entry is followed to the one that
+// What an entry needs to be there first (docs/specs/2027-01-01-ship-registry.md, "Who gets on"). Kept as `<registry>/<entry>`, with `+base` behind it where the base alone counts, or `<registry>@<version>` for a tag that may still come, or `<registry>@<commit>` for what the base held when it was named (ops.ts asks once). An entry is followed to the one that
 // has its work now, so a newer head inherits every need that named the old one. Two repositories never move as one step: a need only orders them, and a circle is refused.
 
 /** The state of a registry of this home. */
 export type StateOf = (repo: string) => State | undefined;
 /** Versions that were found in a base, as they are kept: a base only moves forward. */
 export type Found = ReadonlySet<string>;
-export const needOn = (repo: string, entry: string): string => `${repo}/${entry}`;
-const split = (need: string): { repo: string; entry?: string; rev?: string } => { const i = need.search(/[/@]/), rest = need.slice(i + 1); return { repo: need.slice(0, i), ...(need[i] === "/" ? { entry: rest } : { rev: rest }) }; };
+/** `base`: of another repository, met once the base holds it tested, live or not. */
+export const needOn = (repo: string, entry: string, base = false): string => `${repo}/${entry}${base ? "+base" : ""}`;
+const split = (need: string): { repo: string; entry?: string; base?: boolean; rev?: string } => { const i = need.search(/[/@]/), rest = need.slice(i + 1); return { repo: need.slice(0, i), ...(need[i] === "/" ? { entry: rest.replace(/\+base$/, ""), base: rest.endsWith("+base") } : { rev: rest }) }; };
 const nameOf = (repo: string, s: State | undefined): string => s?.name ?? repo.slice(0, -9);
 /** A commit, in 7 to 40 digits; else it is a version. */
 export const isCommit = (rev: string): boolean => /^[0-9a-f]{7,40}$/.test(rev);
@@ -24,11 +26,11 @@ export function needName(need: string, own: string, of: StateOf): string {
 	const { repo, rev } = split(need), at = entryOf(need, of), name = nameOf(repo, of(repo));
 	return rev !== undefined && !at ? `${name}@${rev}` : `${repo === own ? "" : `${name} `}#${at?.e.place ?? "?"}`;
 }
-/** Those that are not met yet. In the same repository an entry is once it is merged, in another once its version was tested as it stands on the base. One that is no longer kept ended long ago: its version says whether it was merged. */
+/** Those that are not met yet. In the same repository an entry is once it is merged, in another once it had its end there: tested as it stands on the base, and live where it has first targets. One that is no longer kept ended long ago: its version says whether it was merged. */
 export const unmet = (needs: readonly string[] | undefined, own: string, of: StateOf, found: Found): string[] => (needs ?? []).filter((need) => {
-	const { repo, entry, rev = "" } = split(need), at = entryOf(need, of);
+	const { repo, entry, base, rev = "" } = split(need), at = entryOf(need, of);
 	if (at?.e.state === "ready") return true;
-	if (at?.e.state === "merged") return repo !== own && !tested(at.s, at.e);
+	if (at?.e.state === "merged") return repo !== own && !(tested(at.s, at.e) && (base || ended(at.e)));
 	return entry === undefined ? !isCommit(rev) && !found.has(need) : at !== undefined || !of(repo)?.versions.some((v) => v.entries.includes(entry));
 });
 /** Those that got off and that nobody goes on with. */

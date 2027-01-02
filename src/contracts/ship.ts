@@ -41,15 +41,20 @@ export const STEP_WORDS: Record<LaneStep, Words> = {
 /**
  * Why something came back, failed, stopped or is held. `is` has its words in `WHY_WORDS`.
  * `text`: one plain line by the reader, the joiner, the deployer or the boss. `raw`: where none of them was asked, the line of the log that names the failure, else its last line.
+ * `on`: of `by-hand`, the version that the commit in `raw` is on top of; `unnamed` has the sentence for it.
  */
-export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true; /** On a stop for the base: the entries that tried to repair it since, with what each still met. `entry`: its id, as a newer head keeps its place. */ tried?: { place: number; entry?: string; line?: string }[] }
+export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true; /** On a stop for the base: the entries that tried to repair it since, with what each still met. `entry`: its id, as a newer head keeps its place. */ tried?: { place: number; entry?: string; line?: string }[]; on?: string }
+/** What a `deploy` runs to name the release commit it made. */
+const CUT_LINE = 'echo "ship-cut: $(git rev-parse HEAD)"';
+/** Why a commit on top of a version does not count as that version, and what would make it count. */
+export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 sb 不認得它是 ${w.on} 的發行 commit。CI 做的請看說明；deploy 做的，請讓 deploy 一做好就執行：${CUT_LINE}`, `${w.raw} is on top of ${w.on}, and sb does not know it as its release commit. If CI made it, see the guide; if deploy did, let it run this right after: ${CUT_LINE}`]);
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"
 	// the lane stopped
 	| "base-red" | "refused" | "moved" | "merge-failed" | "another-tree" | "dirty"
 	// a target is held, or its deploy failed
-	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "last-good"
+	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "lacks" | "last-good"
 	// either
 	| "lost" | "hold" | "unknown-event" | "no-agent" | "not-now" | "offline";
 export const WHY_WORDS: Record<WhyCode, Words> = {
@@ -74,6 +79,7 @@ export const WHY_WORDS: Record<WhyCode, Words> = {
 	undo: ["換回前一版也沒有成功", "Going back failed too"],
 	alone: ["這一版不能換回去", "This version cannot be undone"],
 	"by-hand": ["有人直接換了那裡的版本", "Somebody changed the version there by hand"],
+	lacks: ["新的版本都沒有那裡正在跑的內容", "No newer version holds what runs there"],
 	"last-good": ["不知道該換回哪一版", "No version is known to go back to"],
 	lost: ["中斷了兩次", "It broke off twice"],
 	hold: ["有人按了暫停", "Somebody paused it"],
@@ -151,17 +157,23 @@ export interface ShipTargetView {
 	/** `first`: takes what is merged. `after`: takes what is live on another target. `ask`: a customer's, only with his yes. */
 	kind: "first" | "after" | "ask";
 	after?: string;
-	/** What answers there now. `foreign`: a commit that stands for no version. */
-	now?: { version?: string; commit: string; at: number; foreign?: true };
+	/** What answers there now. `foreign`: a commit that stands for no version. `failed`: it is this version, whose deploy failed there, so it is not live; `version` is missing then. */
+	now?: { version?: string; commit: string; at: number; foreign?: true; failed?: string };
+	/** It answers, and names no commit that git knows: what it said. `now` is missing then. */
+	said?: string;
 	unread?: true;
 	/** The version it takes next. */
 	next?: string;
 	/** `next` is not live on `after` yet, so the target waits for that one. */
 	waits?: true;
 	running?: { version: string; since: number; undo?: true; run: string };
+	/** This version failed and was not undone, or not yet: also while paused, held or waiting for a turn, until a read names a commit. `now` is missing then. */
+	undoFrom?: string;
 	/** The command answered "not now", with its last line. */
 	notNow?: { line: string; since: number; again: number };
 	hold?: ShipStop;
+	/** It looks into the last failure there; no deploy starts before it has answered. */
+	agent?: ShipAgent;
 	/** It waits for his one yes to this very command. The row opens it: the whole commands of all targets with the same `yes.id`, then the button 可以上線. A target that no longer asks has an id of its own. */
 	yes?: ShipYes;
 	/** The next plan for a target with `ask`. */

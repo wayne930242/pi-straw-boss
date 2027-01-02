@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { addEntry } from '../server/logbook.ts';
 import { parseLinks } from './links.ts';
 
-interface Receipt { link: string; at: number; workspace: string; from: { id: string; name: string }; slot?: string }
+/** `workspace`: of the main that recorded it, for its tower's logbook; missing where the ship list did (src/ship/deploy.ts), whose own record it is. */
+interface Receipt { link: string; at: number; workspace?: string; from: { id: string; name: string }; slot?: string }
 const root = (dir: string) => join(dir, 'pool', '_releases');
 /** Beside the versions of a target, whose folder is named by a hash: `<app>/<env>` in words. No version is spelled so. */
 const TARGET = '_target';
@@ -22,12 +23,12 @@ export async function settleReleases(dir: string, now: number) {
 	for (const id of await readdir(pending).catch(() => [])) {
 		if (!/^[a-f0-9-]{36}$/.test(id)) continue;
 		const file = join(pending,id); let r: Receipt;
-		try { r=JSON.parse(await readFile(file,'utf8')); if(!r || typeof r.link!=='string' || !valid(r.link) || !Number.isFinite(r.at) || typeof r.workspace!=='string' || typeof r.from?.id!=='string' || typeof r.from.name!=='string') throw new Error('invalid release receipt'); }
+		try { r=JSON.parse(await readFile(file,'utf8')); if(!r || typeof r.link!=='string' || !valid(r.link) || !Number.isFinite(r.at) || (r.workspace!==undefined && typeof r.workspace!=='string') || typeof r.from?.id!=='string' || typeof r.from.name!=='string') throw new Error('invalid release receipt'); }
 		catch { // Preserve the unreadable receipt, but never let it hold other releases or unrelated wakes.
 			await rename(file,file+'.bad').catch(()=>{}); continue;
 		}
 		const [target, version] = parts(r.link), store = join(base, hash(target));
-		addEntry(r.slot && /^[0-9a-f]{16}$/.test(r.slot) ? join(dir,'servers',r.slot) : dir, { at: r.at, kind: 'milestone', workspace: r.workspace, label: r.workspace, from: r.from, text: r.link, msg: `release:${id}` }, now);
+		if (r.workspace !== undefined) addEntry(r.slot && /^[0-9a-f]{16}$/.test(r.slot) ? join(dir,'servers',r.slot) : dir, { at: r.at, kind: 'milestone', workspace: r.workspace, label: r.workspace, from: r.from, text: r.link, msg: `release:${id}` }, now);
 		await mkdir(store, { recursive: true, mode: 0o700 }); await writeFile(join(store, version), '', { mode: 0o600 }); await writeFile(join(store, TARGET), target.slice('release:'.length), { mode: 0o600 }); await unlink(file);
 	}
 }

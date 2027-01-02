@@ -48,14 +48,22 @@ export interface Bodies {
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };
 	/** `line`: what it met, where it left with a base that has to be repaired. */
 	left: { join: string; why: string; line?: string };
-	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. */
+	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. For a target's command `of` is the target and `head` the commit it is about. */
 	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
-	/** `word`: a tab's, but a reader's, which is a `verdict`. */
-	end: { run: string; result: Result; exit?: number; line?: string; word?: Word };
+	/** `word`: a tab's, but a reader's, which is a `verdict`. `commit`: what a read named, also when it cannot count as live; `said`: its words, where they name none git knows. Both also of a deploy or an undo that did not begin after the read in its turn. `cuts`: the commits on top of its version that the output of a deploy or an undo named, however it ended. */
+	end: { run: string; result: Result; exit?: number; line?: string; word?: Word; commit?: string; said?: string; cuts?: string[] };
 	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
 	back: { entry: string; why: Why; run?: string };
-	/** It is on the base already and has to be repaired: a reader found it after another tree. `run`: that reader. */
+	/** The targets on the base are others than those in force: from now on these are. */
+	settings: { settings: Settings };
+	/** A read-back that differs from the last one. `version`: what the commit stands for. `foreign`: it stands for none. `upto`: the newest live version. `missing`: versions below it that this commit does not contain. `label`: the first tag with that version that is in it. `failed`: it is this version, whose deploy failed there: `upto` stays as it was, and nothing of it is live. */
+	running: { target: string; commit: string; version?: string; foreign?: true; failed?: string; upto?: string; missing?: string[]; label?: string };
+	/** A deploy or its read-back failed, and what sb did about it is over. `undone`: what runs there again. `run`: the deploy. `read`: its last read-back. */
+	failed: { target: string; version: string; why: Why; run: string; read?: string; undone?: string };
+	/** It is on the base already and has to be repaired: a reader found it after another tree, or the deployer named it, then with the `target`. `run`: that reader, or the deploy that failed. */
 	blame: { entry: string; target?: string; why: Why; run?: string };
+	/** His yes to targets, each to this very command. `id`: the question he answered on the page. */
+	allow: { targets: { target: string; deploy: string }[]; id?: string } & Pressed;
 	/** `unchecked`: the base's tree is not the one that passed. */
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
 	hold: { on: string; why: Why; until?: number; run?: string } & Pressed;
@@ -68,7 +76,7 @@ export type Body = { [K in Kind]: { ev: K } & Bodies[K] }[Kind];
 /** `by`: `session:<id>`, `boss` or `sb`. */
 export type ShipEvent = { v: 1; n: number; at: number; by: string } & Body;
 
-const KINDS = new Set<string>(["asked", "on", "off", "ready", "set", "gone", "join", "round", "left", "run", "end", "verdict", "back", "lacks", "blame", "merged", "hold", "go", "told"] satisfies Kind[]);
+const KINDS = new Set<string>(["asked", "on", "off", "ready", "set", "gone", "join", "round", "left", "run", "end", "verdict", "back", "lacks", "merged", "settings", "running", "failed", "blame", "allow", "hold", "go", "told"] satisfies Kind[]);
 /** What stands in a line this version does not know: it stops the lane and the targets. */
 export interface Unknown { unknown: string; n?: number; at?: number }
 /** One line of `events.jsonl`. */

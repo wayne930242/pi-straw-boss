@@ -151,10 +151,10 @@ test("settings that are wrong on the base are let go by their repair alone: his 
 	assert.equal(mine().length, n);
 });
 
-test("targets, allow, plan and answer come later: one plain sentence, and nothing is written", async () => {
+test("plan and answer come later: one plain sentence, and nothing is written", async () => {
 	await open({ ship: { gate: [], targets: { test: { deploy: "true", read: "true" } } } });
 	const n = w.events.length, press = (p: object) => w.ship.press({ repo: repo(), press: id(), ...p } as Press, "gui");
-	for (const p of [{ act: "hold", on: "test" }, { act: "go", on: "test", since: w.now }, { act: "allow", id: "y1" }, { act: "plan", repo: "" }, { act: "answer", repo: "", id: "p1", yes: true }]) assert.deepEqual(await press(p), { error: "refused", reason: "This version of sb does not deploy to targets yet." }, JSON.stringify(p));
+	for (const p of [{ act: "plan", repo: "" }, { act: "answer", repo: "", id: "p1", yes: true }]) assert.deepEqual(await press(p), { error: "refused", reason: "This version of sb makes no customer plans yet." }, JSON.stringify(p));
 	assert.equal(w.events.length, n);
 });
 

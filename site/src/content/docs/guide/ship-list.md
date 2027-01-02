@@ -44,6 +44,8 @@ sb keeps these logs for 14 days, and replaces passwords and tokens it recognizes
 You can give it a time at which it goes on by itself.
 **Go on** ends your pause, or starts a list that sb stopped.
 They do the same as `/boss ship hold lane` and `/boss ship go lane`.
+A place has the two buttons as well, for its deploys alone; in the terminal, its name takes the place of `lane`.
+A paused place says **Held**. Go on there tries the newest version again, also one that failed.
 
 If sb stops the list for a reason of its own while you have it paused, the first Go on ends your pause and shows that reason.
 The second one starts the list.
@@ -57,7 +59,7 @@ If the list changed before your press arrived, sb does nothing and shows you the
 sb does not ask before it merges: the review and the tests decide that.
 
 It asks about places, which are the targets in `ship.json`: a test server, a live site, a package registry, whatever the project has.
-This version of sb does not deploy to them yet. The list says so, and the rest of this section describes what comes with it.
+[Deploy with ship](/pi-straw-boss/docs/guide/ship-deploy/) shows how a project names them. This version does not deploy to a place set to ask yet.
 
 | Place | Does sb ask? |
 | --- | --- |

@@ -1,10 +1,12 @@
 import type { Why } from "../contracts/ship.ts";
 import type { ShipEvent } from "./events.ts";
 import { createBus } from "./bus.ts";
+import { createDeploys } from "./deploy.ts";
 import type { Entry, Join, Round, State } from "./fold.ts";
 import type { StateOf } from "./needs.ts";
 import { createRead } from "./read.ts";
 import { createRed } from "./red.ts";
+import type { Runner } from "./run.ts";
 import type { Store } from "./store.ts";
 import { createTabs, type TabHost } from "./tabs.ts";
 import { createTell, type TellDeps } from "./tell.ts";
@@ -35,9 +37,9 @@ export interface Part {
 	/** Without one, or with `nobody`, a conflict sends the later entry back and a red gate with several entries stops the lane. */
 	repair?(trouble: Trouble, state: State): Repair | Promise<Repair>;
 }
-export interface PartDeps extends TellDeps { tabs: TabHost; id: string; name: string; store: Store; now(): number; /** Has the lane look again. */ look(): void; /** The other registries of this home. */ other: StateOf; /** The versions somebody waits for that a base holds (needs.ts). */ found: Set<string> }
+export interface PartDeps extends TellDeps { tabs: TabHost; id: string; name: string; store: Store; runner: Runner; /** sb's own cli.mjs. */ cli: string; env: NodeJS.ProcessEnv; log(event: string, facts: Record<string, string | number | boolean>): void; now(): number; /** Has the lane look again. */ look(): void; /** The other registries of this home. */ other: StateOf; /** The versions somebody waits for that a base holds (needs.ts). */ found: Set<string> }
 
-/** `targets`, `plan` and `link` come with the later slices. */
+/** `plan` and `link` come with the later slices. */
 export type PartName = "bus" | "reviewed" | "tabs" | "red" | "targets" | "tell" | "plan" | "link";
-const PARTS: Partial<Record<PartName, (d: PartDeps) => Part>> = { bus: createBus, reviewed: createRead, red: createRed, tabs: createTabs, tell: createTell };
+const PARTS: Partial<Record<PartName, (d: PartDeps) => Part>> = { bus: createBus, reviewed: createRead, red: createRed, tabs: createTabs, targets: createDeploys, tell: createTell };
 export const createParts = (d: PartDeps): Part[] => Object.values(PARTS).map((make) => make(d));

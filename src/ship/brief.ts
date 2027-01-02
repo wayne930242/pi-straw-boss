@@ -1,6 +1,7 @@
 import type { TabKind } from "./events.ts";
 import { aboard, type Entry, faults, type Run, type State, unread } from "./fold.ts";
 import { derive } from "./derive.ts";
+import { between, place } from "./targets.ts";
 import { line, short } from "./words.ts";
 
 // What an agent in a tab of its own is told (docs/specs/2027-01-01-ship-registry.md, "The three short tabs"): the facts of the registry, in at most 3,000 characters. How it works is in its role file. What others wrote (titles, notes, the
@@ -16,18 +17,27 @@ const ENDS: Record<TabKind, string> = {
 	deployer: 'End with one call of ship: {"do":"again"} where the network or the machine failed, {"do":"blame","entry":"#12","why":"…"}, or {"do":"hold","why":"…"}.',
 };
 
-/** The entries a tab is about: those on its join, with what the base holds unread, else those of the version that has its head. */
-export const entriesOf = (s: State, r: Pick<Run, "of" | "head">): Entry[] => (s.join?.id === r.of ? [...aboard(s), ...unread(s)?.entries ?? []] : (s.versions.findLast((v) => v.commit === r.head)?.entries ?? []).flatMap((id) => s.entries[id] ?? []));
+/** The failure a deployer looks into, by the deploy that failed. */
+const failureOf = (s: State, deploy: string) => place(s, s.runs[deploy]?.of ?? "").failed.find((f) => f.run === deploy);
+/** The entries a tab is about: those on its join, with what the base holds unread; for a deployer all that the deploy brought there; else those of the version that has its head. */
+export const entriesOf = (s: State, r: Pick<Run, "of" | "head">): Entry[] => {
+	if (s.join?.id === r.of) return [...aboard(s), ...unread(s)?.entries ?? []];
+	const f = failureOf(s, r.of), of = f ? between(s, f.since, f.version) : s.versions.filter((v) => v.commit === r.head).slice(-1);
+	return of.flatMap((v) => v.entries).flatMap((id) => s.entries[id] ?? []);
+};
 
 export async function briefOf(s: State, r: Run & { kind: TabKind }, d: BriefDeps): Promise<string> {
 	const j = s.join?.id === r.of ? s.join : undefined, round = j?.rounds.findLast((x) => x.head === r.head), on = entriesOf(s, r), place = (id?: string) => (id ? `#${s.entries[id]?.place ?? id}` : "");
 	const before = Object.values(s.runs).filter((x) => x.of === r.of && x.n < r.n), failed = s.runs[r.of] ?? before.findLast((x) => x.kind === "gate" && !x.on && x.head === r.head && x.end?.result === "red");
+	const fault = r.kind === "deployer" ? failureOf(s, r.of) : undefined, asked = fault?.read ? s.runs[fault.read] : undefined;
 	const facts = [
 		`${d.name}${j ? `, ${j.version}` : ""}: this folder is at ${r.head}${round ? `, joined on ${s.base} ${round.base}` : ""}. Work in this folder only.`,
 		...(r.kind === "read" && round ? await reading(s, r, round.base) : []),
 		...(r.kind === "read" ? ["Read only: change nothing. The tests run elsewhere meanwhile, so do not run them."] : [`You are here for: ${line(r.step)}`]),
 		...(j?.settings.gate.length ? [`The tests: ${line(j.settings.gate.join(" ; "), 400)}`] : []),
 		...(failed ? [`What failed: ${line(failed.step)}${failed.end?.exit === undefined ? "" : ` (exit ${failed.end.exit})`}. Its log: ${d.log(failed.run)}`] : []),
+		...(fault?.read ? [`What was read there afterwards: ${line(asked?.step ?? "its read command")}. Its log: ${d.log(fault.read)}`] : []),
+		...(fault ? [fault.undone ? `sb went back: ${line(fault.undone)} runs there again.` : "sb could not go back: what runs there is not known to be good."] : []),
 		...before.filter((x) => x.end?.word).slice(-4).map((x) => `Before you a ${x.kind} said ${x.end!.word!.do}${x.end!.word!.entry ? ` ${place(x.end!.word!.entry)}` : ""} on ${short(x.head)}.`),
 	];
 	/** The most that still fits: first the notes go, then the titles get short, then only the numbers are left. */

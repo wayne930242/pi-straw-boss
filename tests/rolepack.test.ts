@@ -10,7 +10,7 @@ import rolePack, { ROLE_DISCOVERY_EVENT, ROLES_DIR } from "../src/rolepack.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ROLES = ["adversarial-reviewer", "designer", "isolated", "media-tester", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]; // the watchdog was retired in 0.83.0 (boss_watch)
 /** What only a tab of the ship list is started as: no catalog lists it (src/ship/tabs.ts). */
-const TABS = ["tabs/joiner"];
+const TABS = ["tabs/deployer", "tabs/joiner"];
 const text = (name: string) => readFileSync(join(root, "roles", `${name}.md`), "utf8");
 
 /** A pi with an event bus and lifecycle handlers, as the role pack sees it. */
@@ -120,7 +120,7 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 // D7: concise role prompts. A sentence said twice in a file says nothing the first did not; each file stays at or under the length it had at the pack's first release (0.79.0; the watchdog's at its own, phase 3; RP3-F003's caller_ping line was dropped by RD3-F001: caller_ping ends a non-persistent child).
 // D, review threads (0.84.0, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.5; measured): reviewer 132 to 136 and worker 38 to 42, each a `## Review thread` section of one paragraph.
 // The ship registry (docs/specs/2027-01-01-ship-registry.md, 2027-01-01; measured): adversarial-reviewer 154 to 159, one paragraph on its verdict.
-const PINNED: Record<string, number> = { "adversarial-reviewer": 159, designer: 10, planner: 89, reviewer: 137, scout: 80, "media-tester": 10, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15, "tabs/joiner": 21 };
+const PINNED: Record<string, number> = { "adversarial-reviewer": 159, designer: 10, planner: 89, reviewer: 137, scout: 80, "media-tester": 10, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15, "tabs/deployer": 25, "tabs/joiner": 21 };
 test("the D7 role checks: no repeated sentence within a file, and each file at or under its pinned length", () => {
 	for (const role of [...ROLES, ...TABS]) {
 		const lines = text(role).trimEnd().split("\n").length;
