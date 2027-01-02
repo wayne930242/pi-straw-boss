@@ -1,7 +1,7 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
 import { askOf, LEND, lends, withLend } from "../loanask.ts";
-import { spanText } from "../linetext.ts";
+import { spanText } from "../span.ts";
 import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and

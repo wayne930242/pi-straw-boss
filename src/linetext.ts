@@ -3,9 +3,9 @@ import { heldBy } from "./heavyhold.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
 import { able, bookedAt, forecast, heldAt, listed } from "./lineforecast.ts";
 import type { Left } from "./procs/family.ts";
-import { parseSpan } from "./span.ts";
+import { parseSpan, spanText } from "./span.ts";
 export { forecast, ranOf } from "./lineforecast.ts";
-export { parseSpan };
+export { parseSpan, spanText };
 
 // The words of the resource lines (lines.ts): the times a person writes (`10-20m`, `30m`, `08:00`), the forecast of a turn, and the text of `turn list`. Pure.
 
@@ -57,11 +57,6 @@ export function parseAt(text: string, now: number): { at: number } | string {
 	return at > new Date(now).setDate(today.getDate() + 1) ? `${what} is more than a day away: book it within a day of its time, or wait for it with --after` : { at };
 }
 
-/** `45 s`, `22 min`, `1 h 40 min`. */
-export function spanText(ms: number): string {
-	const s = Math.round(ms / 1000), m = Math.round(s / 60), h = Math.floor(m / 60);
-	return s < 100 ? `${s} s` : m < 100 ? `${m} min` : m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-}
 /** `10–20 min`, `1–2 h`, `45 s – 5 min`, or one figure. */
 export function rangeText({ low, high }: Est): string {
 	const a = spanText(low), b = spanText(high), unit = (t: string) => /^\d+ (s|min|h)$/.exec(t)?.[1];
