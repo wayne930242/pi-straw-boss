@@ -347,5 +347,5 @@ test("two lists of one name are never told apart by guessing: each verb and `nee
 	const asked = said(await w.call({ cwd: third, needs: ["web"] }));
 	assert.match(asked, /^2 ship lists are named web\. In needs write one of web-[0-9a-f]{8}, web-[0-9a-f]{8}\./);
 	assert.match(said(await w.call({ cwd: dir, repo: w.root, do: "withdraw", entry: "#1" })), /#1 is withdrawn/);
-	assert.equal(entry(1).state, "gone");
+	assert.match(said(await w.call({ cwd: dir, do: "withdraw", entry: "#1" })), /There is no #1/, "the other list of that name never had one");
 });
