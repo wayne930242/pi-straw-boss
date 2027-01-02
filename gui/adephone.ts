@@ -84,8 +84,8 @@ export function mountPhone(shell: HTMLElement) {
 	// A press on the bar shuts what is open and does its own thing; the button of what was open only shuts it.
 	list.onclick = () => void (shutSheets().has("list") || document.dispatchEvent(new Event("sb-drawer")));
 	term.onclick = () => (shutSheets(), toTerminal());
-	// The door (pausedoor.ts) and the header's 資訊 are pressed for him.
-	paused.onclick = () => void (shutSheets().has("paused") || shell.querySelector<HTMLElement>(".pz-door")?.click());
+	// The door (adefoot.ts), in the list, and the header's 資訊 are pressed for him.
+	paused.onclick = () => void (shutSheets().has("paused") || document.querySelector<HTMLElement>(".pz-door")?.click());
 	facts.onclick = () => (close(), shell.querySelector<HTMLElement>(".head-info")?.click());
 	more.onclick = () => void (shutSheets().has("more") || open());
 	shutter.onclick = () => void close();

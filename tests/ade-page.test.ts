@@ -201,7 +201,7 @@ test("in ADE the button of the lines' roster stands in the list's foot and the h
 		if (state) alert.dataset.state = state;
 		pair.hidden = !pairs;
 		ade.draw(true, net, to, at);
-		return [more.hasAttribute("data-asks"), more.getAttribute("aria-label")];
+		return [more.hasAttribute("data-need"), more.getAttribute("aria-label")];
 	};
 	assert.deepEqual(asks(), [false, null]);
 	assert.deepEqual(asks("done"), [false, null], "news that asks nothing of him");

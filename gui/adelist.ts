@@ -128,7 +128,7 @@ export function mountList({ flips, plain, ship = async () => {}, away = () => un
 	const title = h("span", null), tally = hc("b", "ade-needs-count"), heading = hc("h3", "ade-needs-head", title, tally), top = hc("div", "ade-top"), quiet = hc("p", "ade-needs-none"), more = tap("ade-needs-more");
 	const needs = hc("section", "ade-needs", heading, top, quiet, more), settings = hc("a", "ade-set");
 	const tools = tap("ade-set ade-tools", m.tb_title());
-	const find = hc("div", "ade-find", box, add), el = hc("nav", "ade-list", find, none, needs, rows, tools, settings);
+	const find = hc("div", "ade-find", box, add), el = hc("nav", "ade-list", find, none, needs, rows);
 	let net: Net = { bases: [] }, seen = net, here: string | undefined, listing: Listing = { top: [], need: 0, more: 0, rows: [], known: [] }, clock: ReturnType<typeof setTimeout> | undefined;
 	/** The pointer is over the list; a newer arrangement waits for him to leave; every one of the group is shown; the agent whose row was brought into view, and whether the list had a height. */
 	let under = false, stale = false, all = false, scrolled: string | undefined, sized = false;
@@ -320,7 +320,7 @@ export function mountList({ flips, plain, ship = async () => {}, away = () => un
 	}).observe(rows);
 	aim(settings, { view: "settings" });
 	return {
-		el, tools, menu, /** Its foot: the way to the settings. */ settings,
+		el, tools, menu, /** The ways to the toolbox and the settings, which ade.ts puts under 更多. */ settings,
 		draw(next: Net, at: string | undefined) {
 			wantMenu();
 			[seen, net, here] = [next, left(next), at];

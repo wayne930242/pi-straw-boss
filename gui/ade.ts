@@ -8,7 +8,8 @@ import { mountPhone } from "./adephone.ts";
 import type { mountShip, ShipPage } from "./ship.ts";
 import type { NeedDoor, needDoor } from "./need.ts";
 import type { mountPaused, Paused } from "./paused.ts";
-import { pauseDoor } from "./pausedoor.ts";
+import { mountFoot } from "./adefoot.ts";
+import { moreDoor } from "./pausedoor.ts";
 import { type LoadMachines, type LoadRules, machineDoor, ruleDoor } from "./pagedoor.ts";
 import { followKeyboard } from "./composer.ts";
 import { psheet, refit } from "./psheet.ts";
@@ -73,21 +74,22 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	shell.append(phone.sheet, phone.bar); // and on a phone the bar last, where it stands
 	// The pane of paused work (paused.ts) is asked for when its door is first pressed, or when it was left open.
 	let pane: Paused | undefined, loading: Promise<unknown> | undefined, paused = prefs.get("adePaused"), failed = false;
-	const door = pauseDoor(() => turnPane(!paused), () => shell.querySelector<HTMLElement>(".head-info")?.click());
-	shell.querySelector("#stage")?.before(door.el);
+	const facts = moreDoor(() => shell.querySelector<HTMLElement>(".head-info")?.click()), foot = mountFoot(() => turnPane(!paused));
+	shell.querySelector("#stage")?.before(facts.el);
+	list.el.append(foot.el);
 	const live = () => document.body.dataset.stale !== "true";
 	/** `on`: ADE is on show. */
 	function drawPaused(on: boolean) {
 		const n = (net?.away?.needs.length ?? 0) + (net?.away?.rows.length ?? 0), open = on && paused;
-		door.el.hidden = !on;
-		door.draw(n, paused, failed ? m.ade_retry() : undefined);
+		facts.draw(on);
+		foot.draw(n, paused, failed ? m.ade_retry() : undefined);
 		phone.paused(n, failed ? m.ade_retry() : undefined);
 		shell.toggleAttribute("data-pane", open && Boolean(pane));
 		if (!open) return pane?.hide();
 		if (pane) return void (pane.el.hidden ? pane.show() : 0, pane.draw(net, live()));
 		loading ??= loadPaused().then(
 			(mount) => {
-				pane = mount({ shut: () => (turnPane(false), narrow() || door.door.focus()), talk: () => (leave(false), shut("away")) });
+				pane = mount({ shut: () => (turnPane(false), narrow() || foot.door.focus()), talk: () => (leave(false), shut("away")) });
 				phone.sheet.before(pane.el);
 				pane.draw(net, live());
 				drawPaused(!menu.hidden);
@@ -113,15 +115,16 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	};
 
 	phoned(list.el);
-	/** The notices of the header (a phone that asks to pair, a team's alert) stand in the foot's line, after the settings, where the Tab key finds them too; in the other modes they are back in the header, before its popovers. So does the button of the lines' roster, whose own place is behind auto mode's switch.
+	/** In the foot's line the button of the lines' roster stands after 掛起, and under 更多 are 工具箱, the notices of the header (a phone that asks to pair, a team's alert) and 設定. In the other modes the notices are back in the header, before its popovers, and the roster's button behind auto mode's switch.
 	    A phone has no foot: all of it, 工具箱 and 設定 too, stands in the sheet of 更多 (adephone.ts). */
 	const notices = shell.querySelector("#alert-row"), popovers = shell.querySelector("#done-pop"), roster = shell.querySelector("#roster-open"), auto = shell.querySelector("#auto-sw");
 	const footed = (on: boolean) => {
-		const home = on && narrow() ? phone.acts : list.el, mine = (el: Element) => list.el.contains(el) || phone.acts.contains(el);
-		if (!home.contains(list.tools)) home.append(list.tools, list.settings);
-		if (notices && popovers) on ? home.contains(notices) || home.append(notices) : mine(notices) && popovers.before(notices);
-		if (roster && auto) on ? home.contains(roster) || home.append(roster) : mine(roster) && auto.after(roster);
+		const low = on && narrow(), more = low ? phone.acts : foot.menu, mine = (el: Element) => list.el.contains(el) || phone.acts.contains(el);
+		if (!more.contains(list.tools)) more.append(list.tools, list.settings);
+		if (notices && popovers) on ? more.contains(notices) || (low ? more.append(notices) : list.settings.before(notices)) : mine(notices) && popovers.before(notices);
+		if (roster && auto) on ? (low ? more : foot.el).contains(roster) || (low ? more.append(roster) : foot.door.after(roster)) : mine(roster) && auto.after(roster);
 	};
+	if (notices) foot.watch(notices);
 	// A phone turned on its side is a wide screen: the list and its foot are in their place at once, not at the next snapshot, and what a wide screen does not show is shut, with its step of the history.
 	onNarrow(() => {
 		const on = !menu.hidden;
@@ -144,15 +147,15 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		tools.box?.close(); tools.el.remove(); tools = undefined;
 		stage?.removeAttribute("inert"); shell.removeAttribute("data-tools");
 		list.el.hidden = false; menu.onclick = drawer; menu.setAttribute("aria-label", m.ade_list());
-		if (focus) (list.el.closest(".drawer") ? phone.more : list.tools).focus();
+		if (focus) (list.el.closest(".drawer") ? phone.more : foot.more).focus();
 	}
 	list.tools.onclick = () => openTools();
 	/** A page of the list's takes the conversation's place, and that of another. */
-	const stand = (page: HTMLElement) => (shut("away"), shutList(), phone.close(), close(), info.close(), show(), menu.after(page), uncover(), page.addEventListener("click", uncover));
+	const stand = (page: HTMLElement) => (foot.menu.hidePopover?.(), shut("away"), shutList(), phone.close(), close(), info.close(), show(), menu.after(page), uncover(), page.addEventListener("click", uncover));
 	const rules = ruleDoor(loadRules, stand, () => (narrow() ? phone.more : rules.el).focus());
-	const remote = machineDoor(loadMachines, stand, () => (narrow() ? phone.more : remote.el).focus());
-	/** 遠端機器 first in the foot, then 規定. */
-	const doors = (snap: Net | undefined) => (rules.draw(snap?.rules, list.tools), remote.draw(snap?.machines, rules.el.isConnected ? rules.el : list.tools));
+	const remote = machineDoor(loadMachines, stand, () => (narrow() ? phone.more : foot.more).focus());
+	/** 規定 stands before 更多, and 遠端機器 first under it; on a phone both are in its sheet, 遠端機器 first. */
+	const doors = (snap: Net | undefined) => (rules.draw(snap?.rules, narrow() ? list.tools : foot.more), remote.draw(snap?.machines, narrow() && rules.el.isConnected ? rules.el : list.tools));
 	/** The questions kept for him (need.ts): their line comes with the first of them. */
 	let late: NeedDoor | undefined, coming: Promise<unknown> | undefined;
 	const kept = (need: Net["need"]) => (late ? late.draw(need) : need && (coming ??= loadNeed().then((door) => (late = door({ list: list.el, stand })).draw(net?.need)).catch(() => (coming = undefined)))); // the next snapshot tries again
@@ -169,6 +172,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	list.el.addEventListener("click", (e) => (e.target as Element).closest?.("a[data-route]") && shut("away")); // the agent under the page too, whose address is there already
 	async function openTools(target?: import("../src/contracts/loaded.ts").LoadedTarget) {
 		if (tools || list.el.hidden) return;
+		foot.menu.hidePopover?.(); // the list goes, and would bring it back
 		shut("leave");
 		phone.close();
 		shutList();
@@ -185,6 +189,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 		} catch {
 			if (tools !== current) return;
 			leave(); list.tools.textContent = `${m.tb_title()} · ${m.ade_retry()}`;
+			if (!narrow()) foot.menu.showPopover?.(); // where it says so
 		}
 	}
 	function close() {

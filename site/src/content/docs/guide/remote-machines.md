@@ -9,7 +9,7 @@ It is view only: it starts, stops and takes back nothing.
 ## Open it
 
 In the browser view, switch to ADE.
-**Remote machines** is the first button at the foot of the list, with the number of pieces that run on all machines; on a phone it is in **More**.
+**Machines** is under **More** at the foot of the list, with the number of pieces that run on all machines; on a phone it is **Remote machines** in the bar's **More**.
 The button is there once a team has an unattended machine.
 The page works from a paired phone too, through this computer.
 

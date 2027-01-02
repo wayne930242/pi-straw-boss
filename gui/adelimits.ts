@@ -37,3 +37,5 @@ export function onNarrow(turned: () => void): () => void {
 }
 /** The tokens in use, only when pi is near compacting (`at`, from the bridge); an unknown point says nothing. */
 export const nearCompact = (ctx?: number, at?: number) => (ctx && at && ctx >= COMPACT_NEAR * at ? ctx : undefined);
+/** A number in the list's foot, which has room for two digits. */
+export const few = (n: number) => (n > 99 ? "99+" : String(n));

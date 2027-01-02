@@ -189,6 +189,7 @@ Pick it with the switch at the start of the header. It has a view of its own, wh
 - **Terminal** opens the agent's terminal under the conversation. **Details** shows its folder, model and documents, and lets you end it.
 - Plain terminals, such as a dev server, are at the end of each project. Open one to watch it and to type into it, as in an agent's terminal; on a phone, **Ctrl+C** is under **More keys**. One where nothing runs has a cross: press it to close the terminal at once. **Close N idle** closes all such terminals of a project. A text typed there and not sent is lost. A terminal where something runs, also in the background, has no cross, and none is offered on Windows.
 - Right-click a row, press and hold it on a touch screen, or press the menu key (or Shift+F10) on it, for what you can do to it: open its conversation, terminal or details, copy its name, unfold it, or end it. Shift with a right click gives the browser's own menu.
+- The line at the foot of the list has **Paused** with the number of paused conversations, **Lines** (the queues of shared machines), **Rules**, and **More** with **Machines**, **Toolbox**, the notices and **Settings**. A dot on **More** means that something there needs you, such as a phone that asks to pair.
 
 On a phone, what you press most is in a bar at the bottom:
 
@@ -221,7 +222,7 @@ The button is missing when the sb server is too old to keep rules.
 
 ### Toolbox
 
-Open **Toolbox** above **Settings** in the agent list (on a phone, under **More**) to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
+Open **More → Toolbox** at the foot of the agent list (on a phone, **More** in the bar) to see what agents can do, which skills and rules they use, which models their roles use, and which packages have updates.
 **Back to chat** takes you back to your draft.
 
 Under **Use in**, choose **All projects** for personal settings or pick a project to edit its settings file, which your team may share.

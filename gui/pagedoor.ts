@@ -1,13 +1,13 @@
 import type { MachinesCount } from "../src/contracts/machines.ts";
 import type { RulesCount } from "../src/contracts/rules.ts";
-import { narrow } from "./adelimits.ts";
+import { few, narrow } from "./adelimits.ts";
 import { h, hc, put, tap } from "./dom.ts";
 import type { mountMachines } from "./machines.ts";
 import { shutSheets } from "./psheet.ts";
 import type { mountRules, PageDeps } from "./rules.ts";
 import { m } from "./sentences.ts";
 
-// The way into a page of the list's foot, each a chunk of its own: 遠端機器 (machines.ts), first there, then 規定和偏好 (rules.ts); on a phone both are in the sheet of 更多. A door is there while the snapshot counts what its page shows.
+// The way into a page of the list's foot, each a chunk of its own: 規定和偏好 (rules.ts) in its line, 遠端機器 (machines.ts) first under its 更多; on a phone both are in the sheet of 更多. A door is there while the snapshot counts what its page shows.
 // 規定's carries the number of the new ones alone; 遠端機器's how many pieces run on all machines.
 
 export type LoadRules = () => Promise<typeof mountRules>;
@@ -25,6 +25,7 @@ interface Face<C> {
 function door<C extends { rev: number }>(face: Face<C>, load: () => Promise<(deps: PageDeps) => Page>, stand: PageDeps["stand"], focus: () => void) {
 	const el = tap(`ade-set ade-tools ade-item ${face.cls}`);
 	el.style.justifyContent = "start"; // on a phone the number is beside the words
+	el.setAttribute("data-menu-keep", ""); // it says here that it is loading, or did not; `stand` shuts the menu
 	/** `known`: the rev he was shown by the time he left; `opened`: the one he has the page open since. */
 	let page: Page | undefined, note = "", count: C | undefined, known = -1, opened = -1, drawn = "";
 	function draw() {
@@ -64,7 +65,7 @@ export const ruleDoor = (load: LoadRules, stand: PageDeps["stand"], focus: () =>
 	names: (low) => [low ? m.ru_title() : m.ru_short(), m.ru_title()],
 	number(count, seen) {
 		const n = count.rev > seen ? count.unseen : 0;
-		return { words: n ? m.ru_unseen({ n }) : "", badge: n ? hc("b", "ade-needs-count", String(n)) : undefined };
+		return { words: n ? m.ru_unseen({ n }) : "", badge: n ? hc("b", "ade-needs-count", few(n)) : undefined };
 	},
 }, load, stand, focus);
 
