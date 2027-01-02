@@ -435,6 +435,17 @@ test("his own press applies at once, also while the pointer is there", () => {
 	assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests"]);
 });
 
+test("he goes on from a row that a shut fold showed for him alone: it keeps its place while the pointer is there, and only the new one is marked", () => {
+	const net = known({ bases: [base("harbor", [unit("billing"), unit("tests")]), base("web", [unit("login")])] }), w = drawn(net, { here: "tests", flips: ["p:harbor"] });
+	const marked = () => w.rows().filter((r) => r.querySelector(".ade-go")!.getAttribute("aria-current") === "page").map((r) => r.querySelector(".ade-go")!.textContent);
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "tests", "WEB", "login"], ["tests"]]);
+	w.el.dispatchEvent({ type: "pointerenter" });
+	w.list.draw(net, "login");
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "tests", "WEB", "login"], ["login"]]);
+	w.el.dispatchEvent({ type: "pointerleave" });
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "WEB", "login"], ["login"]]);
+});
+
 test("the open agent's row is scrolled into view when the agent changes, not with every snapshot", () => {
 	const net = () => known({ bases: [base("harbor", [unit("a"), unit("b")])] }), w = drawn(net()), seen: string[] = [];
 	const spy = () => { for (const r of w.rows()) r.scrollIntoView = () => void seen.push(r.querySelector(".ade-go")!.textContent); };
