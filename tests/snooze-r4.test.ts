@@ -3,6 +3,7 @@ import { mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
+import { finished } from "../src/board.ts";
 import { deriveBoard, moreOf } from "../src/boardauto.ts";
 import { capDir, capTasksOf, type MainCap, openOf, readCaps, staleFacts, writeCap } from "../src/capacity.ts";
 import { todosOf } from "../src/items.ts";
@@ -109,7 +110,8 @@ test("r4-F003: when every shown row is deleted, open work past them still makes 
 	const snap = { tasks: [...Array.from({ length: 200 }, (_, i) => ({ id: i + 1, subject: `t${i + 1}`, status: "deleted" })), { id: 201, subject: "the last one", status: "pending" }], nextId: 202 };
 	const d = deriveBoard({ name: "api", todos: todosOf(snap), more: moreOf(snap) });
 	assert.equal(d?.text.now, "api: next the last one");
-	assert.equal(d?.count, undefined, "no done count");
+	assert.deepEqual(d?.count, { done: 0, total: 1 }, "the open one is in view");
+	assert.equal(finished({ src: "todo", ...(d?.count ? { count: d.count } : {}) }), false);
 	assert.equal(deriveBoard({ name: "api", todos: [], more: undefined }), undefined, "no work: nothing");
 });
 

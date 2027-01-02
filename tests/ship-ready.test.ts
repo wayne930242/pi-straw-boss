@@ -95,6 +95,35 @@ test("an entry that came back or was withdrawn is made anew by the same head", a
 	assert.ok(again.ok && again.entry !== reply.ok && again.place === 2, text(again));
 });
 
+test("a main hands over a branch of another repository by its folder or name; a branch the base holds is no choice", async () => {
+	open();
+	await w.on();
+	const { dir, head } = w.branch("fix/a", { "a.txt": "two\n" }), shown = { shown: true, bound: true, head }, elsewhere = w.stateDir, todos = [w.todo({ id: 1, uid: "u1", branch: "fix/old", merged: true }), w.todo({ id: 2, uid: "u2", branch: "fix/a", worktree: dir, check: shown })];
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: "/no/such" }).then(text), /Give repo as the full path of its folder/);
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: w.root, todos }).then(text), /^#1 /);
+	assert.equal(Object.values(w.state.entries)[0]!.owner.todo?.uid, "u2", "its todo follows it");
+	assert.match(await w.call({ cwd: elsewhere, branch: "fix/a", repo: "web" }).then(text), /^#1 /, "a known list by its name");
+	assert.match(await w.call({ todos }).then(text), /^#1 /, "of two todos only one has something to hand over");
+});
+
+test("with `repo` the caller's own todo there decides, not the branch that folder is on; a merged one stays its own", async () => {
+	open();
+	await w.on();
+	const { dir, head } = w.branch("fix/mine", { "a.txt": "mine\n" }), mine = w.todo({ id: 2, uid: "u2", branch: "fix/mine", worktree: dir, check: { shown: true, bound: true, head } }), elsewhere = w.stateDir;
+	git(w.root, "checkout", "-q", "-b", "wip/theirs");
+	commit(w.root, { "theirs.txt": "half\n" });
+	assert.match(await w.call({ cwd: elsewhere, repo: w.root, todos: [mine] }).then(text), /^#1 .*fix\/mine/);
+	assert.deepEqual(Object.values(w.state.entries).map((e) => e.branch), ["fix/mine"]);
+	const other = w.todo({ id: 3, uid: "u3", branch: "fix/other", repo: join(w.root, ".git") });
+	assert.match(await w.call({ cwd: elsewhere, repo: "web", todos: [mine, other] }).then(text), /^2 branches fit: fix\/mine, fix\/other\./);
+	git(w.root, "branch", "-q", "fix/done", "main");
+	const done = w.todo({ id: 4, uid: "u4", branch: "fix/done", merged: true, repo: join(w.root, ".git") });
+	assert.match(await w.call({ cwd: w.root, todos: [done] }).then(text), /^fix\/done holds nothing that main does not have/);
+	assert.match(await w.call({ cwd: elsewhere, repo: "web", todos: [done] }).then(text), /^fix\/done holds nothing that main does not have/);
+	assert.equal(Object.keys(w.state.entries).length, 1);
+	assert.match(await w.call({ do: "list", cwd: elsewhere, repo: w.root }).then(text), /fix\/mine|Ship list · web/, "a path names a list too");
+});
+
 test("a refusal names one thing to do", async () => {
 	open();
 	await w.on();

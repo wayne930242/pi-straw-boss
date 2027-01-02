@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { launchScripts } from "../netdata.ts";
 import { checkoutOf } from "../procs/worktree.ts";
 import { parseAt, parseSpan } from "../linetext.ts";
@@ -22,7 +22,7 @@ import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
-import { failedOn, place, targetsOf, undoFrom, yesFor } from "./targets.ts";
+import { choose, failedOn, place, targetsOf, undoFrom, yesFor } from "./targets.ts";
 import type { TellDeps } from "./tell.ts";
 import { current, off } from "./fate.ts";
 import { type Held, todoMoves } from "./todos.ts";
@@ -34,7 +34,7 @@ import { langOf, line, plain, type Say, sayIn, short, since, whyLine, word } fro
 
 const DAY = 24 * 3600_000, FIELD = 200, FINDINGS = 40;
 /** A todo in progress of the caller, as its ledger tells it (src/shiptool.ts). `check`: what `todo:phase` says of it, missing where it has none. */
-export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
+export interface TodoFacts { id: number; uid?: string; subject: string; branch?: string; /** Its base holds the branch: nothing of it is to be handed over. */ merged?: true; repo?: string; worktree?: string; check?: { shown: boolean; bound: boolean; head?: string; command?: string; red?: string; verdict?: string } }
 export interface ShipRequest extends Record<string, unknown> { do?: unknown }
 export type ShipReply = { ok: true; text: string; [key: string]: unknown } | { ok: false; error: string };
 /** The apps of one repository in the list, and the project they are in. */
@@ -87,15 +87,30 @@ export function createShip(d: ShipDeps) {
 	};
 	const here = async (a: Asked, folder = a.cwd): Promise<Repo> => (await repoOf(d.stateDir, folder)) ?? no(a.say("這裡不是 git 專案，沒有東西可以交。", "This folder is in no git repository: nothing to ship."));
 
+	/** The folder a call is for: that of the list or path in `repo`, else the caller's. */
+	function folderOf(a: Asked): string {
+		const want = text(a.r.repo);
+		if (!want) return a.cwd;
+		const known = [...homes.values()].filter((h) => h.id === want || h.store.state.name === want);
+		if (known.length > 1) no(a.say(`有 ${known.length} 個專案叫 ${want}。repo 要給完整路徑。`, `${known.length} repositories are named ${want}. Give repo as the full path of its folder.`));
+		return known[0]?.store.state.root ?? (isAbsolute(want) && existsSync(want) ? want : no(a.say(`找不到 ${want}。repo 要給那個專案的完整路徑。`, `${want} was not found. Give repo as the full path of its folder.`)));
+	}
 	/** Which branch, in which checkout, with which todo. */
 	async function pick(a: Asked): Promise<{ dir: string; branch: string; todo?: TodoFacts }> {
-		const todos = (Array.isArray(a.r.todos) ? a.r.todos : []) as TodoFacts[], bound = todos.filter((t) => t.branch), named = text(a.r.branch);
+		const todos = (Array.isArray(a.r.todos) ? a.r.todos : []) as TodoFacts[], bound = todos.filter((t) => t.branch), named = text(a.r.branch), want = text(a.r.repo);
 		const dirOf = (t: TodoFacts) => [t.worktree, t.repo?.replace(/\/\.git\/?$/, "")].find((x) => x && existsSync(x)) ?? a.cwd;
+		if (want) { // a main may hand over the branch of another repository than its folder's
+			const dir = folderOf(a), id = (await here(a, dir)).id, there: TodoFacts[] = [];
+			for (const t of bound) if ((await repoOf(d.stateDir, dirOf(t)).catch(() => undefined))?.id === id) there.push(t);
+			const own = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined), fit = there.filter((t) => !t.merged), todo = there.find((t) => t.branch === (named ?? (fit.length === 1 ? fit[0]!.branch : there.length === 1 ? there[0]!.branch : own)));
+			if (!named && !todo && fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
+			return { dir: todo ? dirOf(todo) : dir, branch: named ?? todo?.branch ?? own ?? no(a.say("那裡沒有停在分支上。用 branch 指名。", "No branch is checked out there. Call ship with branch.")), ...(todo ? { todo } : {}) };
+		}
 		const own = checkoutOf(a.cwd).kind === "none" ? undefined : await git(a.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => undefined);
 		if (named) { const todo = bound.find((t) => t.branch === named) ?? free(todos); return { dir: todo?.branch ? dirOf(todo) : a.cwd, branch: named, ...(todo ? { todo } : {}) }; }
-		const todo = bound.length > 1 ? bound.find((t) => t.branch === own) : bound[0];
+		const fit = bound.filter((t) => !t.merged || t.branch === own), todo = fit.length > 1 ? fit.find((t) => t.branch === own) : fit[0] ?? (bound.length === 1 ? bound[0] : undefined);
 		if (todo) return { dir: dirOf(todo), branch: todo.branch!, todo };
-		if (bound.length) no(a.say(`有 ${bound.length} 個分支都符合：${bound.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${bound.length} branches fit: ${bound.map((t) => t.branch).join(", ")}. Call ship with branch.`));
+		if (fit.length) no(a.say(`有 ${fit.length} 個分支都符合：${fit.map((t) => t.branch).join("、")}。用 branch 指名一個。`, `${fit.length} branches fit: ${fit.map((t) => t.branch).join(", ")}. Call ship with branch.`));
 		const loose = free(todos);
 		return { dir: a.cwd, branch: own ?? (await here(a), no(a.say("這裡沒有停在分支上。切到分支，或用 branch 指名。", "No branch is checked out here. Check one out, or call ship with branch."))), ...(loose ? { todo: loose } : {}) };
 	}
@@ -201,7 +216,9 @@ export function createShip(d: ShipDeps) {
 	/** One need as it is kept: an entry (`#12` here, `web #4` or `web`, the owner's newest, in another repository, or the one that brings a commit), a version, or a commit that the base holds now. Nothing for a commit that the head shipped `now` brings itself. */
 	async function needIn(a: Asked, own: Home, now: { head: string; after: readonly string[] }, word: string): Promise<string | undefined> {
 		const { say } = a, [, name, place, rev] = /^([\w.-]*?) ?(?:#(\d+)|@([\w.+/-]{1,100}))?$/.exec(word) ?? no(say(`看不懂 needs 裡的「${word}」。寫 #12、web 或 web@1.4.0。`, `needs: "${word}" is not read. Write #12, web or web@1.4.0.`));
-		const h = name ? [...homes.values()].find((x) => x.store.state.on === "on" && (x.id === name || x.store.state.name === name)) ?? no(say(`這台電腦上沒有 ${name} 的上線清單。`, `There is no ship list of ${name} on this computer.`)) : own, s = h.store.state;
+		const on = [...homes.values()].filter((x) => x.store.state.on === "on"), exact = on.filter((x) => x.id === name), fit = exact.length ? exact : on.filter((x) => x.store.state.name === name);
+		if (name && fit.length > 1) no(say(`有 ${fit.length} 份上線清單叫 ${name}。needs 用其中一個：${fit.map((x) => x.id).join("、")}。`, `${fit.length} ship lists are named ${name}. In needs write one of ${fit.map((x) => x.id).join(", ")}.`));
+		const h = name ? fit[0] ?? no(say(`這台電腦上沒有 ${name} 的上線清單。`, `There is no ship list of ${name} on this computer.`)) : own, s = h.store.state;
 		const all = Object.values(s.entries), kept = `${h.id}@${rev}`, after = h === own ? now.after : [];
 		const merged = rev !== undefined && isCommit(rev) ? all.findLast((e) => e.state === "merged" && e.head.startsWith(rev) && !after.includes(e.id)) : undefined; // asked before the base, which may hold it untested, or squashed
 		if (rev !== undefined && !merged && (!isCommit(rev) || await inBase(kept, stateOf))) return kept;
@@ -267,7 +284,7 @@ export function createShip(d: ShipDeps) {
 
 	// ---- the other verbs
 	async function withdraw(a: Asked): Promise<ShipReply> {
-		const h = homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, want = text(a.r.entry)?.replace(/^#/, "");
+		const h = homes.get((await here(a, folderOf(a))).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, want = text(a.r.entry)?.replace(/^#/, "");
 		const all = Object.values(s.entries), e = (want ? all.find((x) => x.id === want || String(x.place) === want && x.state === "ready") ?? all.findLast((x) => String(x.place) === want && !x.replaced) : all.findLast((x) => x.state === "ready" && mine(a.session, x))) ?? no(want ? a.say(`沒有 #${want}。`, `There is no #${want}.`) : a.say("你沒有等著合併的。", "Nothing of yours waits."));
 		if (!mine(a.session, e) && !a.lead) no(a.say(`#${e.place} 是別的 session 的。`, `#${e.place} is another session's.`));
 		if (e.state === "merged") no(a.say(`#${e.place} 已經合併成 ${e.version}。在分支上還原它，再用 ship 交。`, `#${e.place} is merged as ${e.version}. Revert it on a branch and call ship there.`));
@@ -277,7 +294,7 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: a.say(`#${e.place} 撤回了。`, `#${e.place} is withdrawn.`), entry: e.id };
 	}
 	async function go(a: Asked): Promise<ShipReply> {
-		const h = a.home ?? homes.get((await here(a)).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane, on = onOf(a);
+		const h = a.home ?? homes.get((await here(a, folderOf(a))).id) ?? no(a.say("這裡沒有上線清單。", "No ship list here.")), s = h.store.state, hold = s.holds.lane, on = onOf(a);
 		if (on !== "lane") return goTarget(a, h, on);
 		if (!a.lead) no(a.say("只有負責人或塔台能讓停住的清單繼續。", "Only the lead or the tower starts a stopped lane again."));
 		if (s.unknown) no(a.say("紀錄裡有這版 sb 看不懂的內容。更新 sb 才能繼續。", "The record holds something this sb does not know. Update sb to go on."));
@@ -354,9 +371,11 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: good ? a.say(`${short(head)} 記為審過。`, `${short(head)} is recorded as reviewed.`) : a.say(`${short(head)} 記為還不能合併。`, `${short(head)} is recorded as not ready to merge.`), head };
 	}
 	async function list(a: Asked): Promise<ShipReply> {
-		const want = text(a.r.repo), at = want ? undefined : await repoOf(d.stateDir, a.cwd), all = [...homes.values()].filter((h) => h.store.state.on), some = want ? all.filter((h) => h.id === want || h.store.state.name === want) : at && homes.get(at.id)?.store.state.on ? [homes.get(at.id)!] : at ? [] : all;
+		const want = text(a.r.repo), at = want && !isAbsolute(want) ? undefined : await repoOf(d.stateDir, want ?? a.cwd), all = [...homes.values()].filter((h) => h.store.state.on), some = want && !at ? all.filter((h) => h.id === want || h.store.state.name === want) : at && homes.get(at.id)?.store.state.on ? [homes.get(at.id)!] : at ? [] : all;
 		return { ok: true, text: some.map((h) => printShip(view(h), a.lang)).join("\n\n") || a.say(`${want ?? at?.name ?? "這裡"}沒有上線清單。`, `${want ?? at?.name ?? "This folder"} has no ship list.`), repos: some.map(view) };
 	}
+	/** His own pause of the lane, which neither `on` nor `off` ends. */
+	const pause = (a: Asked, s: State, off = false): string[] => (s.holds.lane?.why.is !== "hold" ? [] : [off ? a.say("你的暫停還在，重新打開後也一樣。要結束它，用 /boss ship go lane。", "Your pause still stands, also once ship is on again: /boss ship go lane ends it.") : a.say("你的暫停還在：要繼續合併，用 /boss ship go lane。", "Your pause still stands: /boss ship go lane lets it join again.")]);
 	/** `/boss ship on` and `off`: his own words. */
 	async function boss(a: Asked, verb: "on" | "off"): Promise<ShipReply> {
 		if (!a.boss) no("Only the boss switches ship: /boss ship on");
@@ -373,14 +392,15 @@ export function createShip(d: ShipDeps) {
 				const note = yesFor(store.state, k, t) ? a.say("（以前每次都問你：在上線清單上按同意才會開始）", " (it asked you each time until now: it starts once you press yes on the ship list)") : t.ask ? a.say("（每次都會問你）", " (asks you each time)") : "";
 				return `  ${line(t.name, 80)}${a.say("：", ": ")}${t.deploy ? plain(t.deploy) : a.say("別的東西部署，sb 只讀回", "something else deploys it, sb only reads")}${t.deploy && t.after ? `${a.say("；", "; ")}${word(a.lang, orderWords(line(t.after, 80)))}` : ""}${note}`;
 			});
-			return { ok: true, text: [a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`), ...(rows.length ? [a.say("合併後會用這些指令部署：", "What is merged is deployed by these commands:"), ...rows] : [])].join("\n") };
+			return { ok: true, text: [a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`), ...(rows.length ? [a.say("合併後會用這些指令部署：", "What is merged is deployed by these commands:"), ...rows] : []), ...pause(a, store.state)].join("\n") };
 		}
 		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo.name} 沒有打開 ship。`, `ship is not on in ${repo.name}.`) };
 		const there = await h.lane.there().catch((): string[] => []), onBase = waiting(h.store.state).filter((e) => there.includes(e.id)); // git that does not answer keeps nothing on
 		h.store.append("boss", { ev: "off", why: "/boss ship off", ...(onBase.length ? { there: onBase.map((e) => e.id) } : {}) });
 		const untested = h.store.state.join ? [] : [...neverTested(h.store.state).map((v) => v.version), ...onBase.map((e) => `#${e.place}`)];
 		const on = Object.entries(targetsOf(h.store.state)).filter(([k, t]) => t.deploy && !t.ask && !yesFor(h.store.state, k, t)).map(([k]) => k); // what is merged still goes there
-		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(untested.length ? [a.say(`${untested.join("、")} 已經在 ${s.base} 上，但還沒測過。ship 關著就不會測，也不會部署；重新打開後會測。`, `On ${s.base} and not tested: ${untested.join(", ")}. With ship off sb neither tests nor deploys that; switched on again, it does.`)] : []), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : [])].join("\n") };
+		const now = h.store.state, asks = Object.entries(targetsOf(now)).flatMap(([k, t]) => { const c = now.holds[k] === undefined && place(now, k).wants !== undefined && yesFor(now, k, t) ? choose(now, k, t) : {}; return c.next && !c.waits ? [`${c.next.version} → ${k}`] : []; }); // his yes still starts these
+		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(untested.length ? [a.say(`${untested.join("、")} 已經在 ${s.base} 上，但還沒測過。ship 關著就不會測，也不會部署；重新打開後會測。`, `On ${s.base} and not tested: ${untested.join(", ")}. With ship off sb neither tests nor deploys that; switched on again, it does.`)] : []), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : []), ...(asks.length ? [a.say(`還在等你同意才會部署：${asks.join("、")}。ship 關著，你在上線清單上按同意一樣會開始。`, `Still waits for your yes: ${asks.join(", ")}. Your yes on the ship list starts it, also with ship off.`)] : []), ...pause(a, h.store.state, true)].join("\n") };
 	}
 	/** `/boss ship hold`, and 暫停 on the page. */
 	async function hold(a: Asked): Promise<ShipReply> {

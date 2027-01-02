@@ -121,7 +121,7 @@ async function inLine(io: Pick<ExecIo, "stateDir" | "env">, pid: number): Promis
 
 /** How much of a log the page gets. */
 export const LOG_LINES = 200, LOG_BYTES = 64 << 10;
-const TAIL = 256 << 10, LINE = 300, /** What would act on a screen: control characters and line separators. */ CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|✖|✗|✘|×/i;
+const TAIL = 256 << 10, LINE = 300, /** What would act on a screen: control characters and line separators. */ CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, /** A name such as `TypeError` counts only at the start of its line: tests that passed are named after errors too. */ FAILS = /\b(errors?|fail(ed|ure|s|ing)?|fatal|panic(ked)?|assert\w*|exception|not ok)\b|^\s*[\w.$]*(error|exception)(?=:| \[|$)|✖|✗|✘|×/i;
 /** A line as far as it is read for what may be shown: twice as long, and not ending within a word, so that no piece of a credential on the cut goes unknown. */
 const start = (l: string): string => (l.length > 2 * LINE ? l.slice(0, 2 * LINE).replace(/(?<=[^\w+/=-])[\w+/=-]{1,63}$/, "") : l);
 /** The end of a run's log as lines of plain text. */

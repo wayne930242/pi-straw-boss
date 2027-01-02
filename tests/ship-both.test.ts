@@ -23,8 +23,8 @@ const out = async () => { for (let i = 0; i < 3; i++) await w.later(20_000); };
 const entry = (place: number) => Object.values(w.state.entries).find((e) => e.place === place)!;
 const said = (r: { ok: boolean; text?: string; error?: string }): string => (r.ok ? r.text! : r.error!);
 /** A second repository "api" without targets, and a branch in it. */
-async function api(): Promise<string> {
-	const dir = join(w.dir, "api"), origin = join(w.dir, "api.git");
+async function api(dir = join(w.dir, "api")): Promise<string> {
+	const origin = `${dir}.git`;
 	git(w.dir, "clone", "-q", w.origin, dir);
 	for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"]]) git(dir, "config", k!, v!);
 	commit(dir, { ".straw-boss/ship.json": '{ "gate": ["check"] }' });
@@ -125,6 +125,89 @@ test("who needs one that stays merged and not live, as ship went off there, hear
 	await out();
 	await w.later(16 * MIN);
 	assert.equal(there(), "#1 merged");
+});
+
+test("who needs one whose deploy is being looked at, as ship went off there, hears nothing while it may still go live", async () => {
+	await open();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	deploys = "held";
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	const dir = await api();
+	await w.call({ cwd: dir, session: "main-2", needs: ["web #2"] });
+	await out();
+	const n = w.told.length;
+	await off();
+	w.agent = ({ kind }) => (kind === "deployer" ? "held" : { do: "verdict", ok: true }); // it looks, and has not answered yet
+	w.release(DEPLOY, { code: 1, out: "error\n" });
+	deploys = "real"; // the way back to v1
+	for (let i = 0; i < 3; i++) await out();
+	assert.ok(w.state.targets!.test!.look, w.kinds());
+	assert.deepEqual(heard("main-2", n, /no longer ships/), []);
+});
+
+test("who needs one that nobody undid, and whose deployer broke off twice as ship went off there, hears it once", async () => {
+	await open();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	deploys = "held";
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	const dir = await api();
+	await w.call({ cwd: dir, session: "main-2", needs: ["web #2"] });
+	await out();
+	const n = w.told.length;
+	await off();
+	w.agent = ({ kind }) => (kind === "deployer" ? "gone" : { do: "verdict", ok: true });
+	w.release(DEPLOY, { code: 1, out: "error\n" });
+	deploys = { code: 1, out: "error\n" }; // the way back fails too
+	for (let i = 0; i < 6; i++) await out();
+	for (let i = 0; i < 4; i++) await w.later(8 * HOUR);
+	assert.ok(w.state.targets!.test!.look, "nobody answered on it");
+	assert.equal(heard("main-2", n, /no longer ships web/).length, 1);
+});
+
+test("a join that was open as ship went off finds the base red: the word names no way that is shut", async () => {
+	let check: Play = "held";
+	w = new ShipWorld({ ship: { gate: ["check"] }, play: () => check });
+	await w.on();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	const n = w.told.length;
+	await off();
+	check = { code: 1, out: "error\n" };
+	w.release("check", check);
+	for (let i = 0; i < 4; i++) await out();
+	const told = w.told.slice(n).map((t) => t.text).join("|");
+	assert.match(told, /repair main's tests on main itself, or the boss switches it on with \/boss ship on/);
+});
+
+test("the answer to `off` names what still waits for his yes, and both answers name his pause", async () => {
+	w = new ShipWorld({ ship: { gate: ["check"], targets: { test: { deploy: DEPLOY, read: READ } } }, play: (c) => (c === "check" ? { code: 0 } : "real") });
+	const a = await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.call({ cwd: a.dir }); // the second call is the one that switches it on, without a yes of his
+	await out();
+	assert.match(await off(), /Still waits for your yes: v1 → test\./);
+	await w.call({ do: "on", role: "boss" });
+	assert.doesNotMatch(await off(), /your yes|Your pause/);
+	await w.call({ do: "on", role: "boss" });
+	await w.call({ do: "hold", role: "boss" });
+	assert.match(await off(), /Your pause still stands, also once ship is on again/);
+	assert.match(said(await w.call({ do: "on", role: "boss" })), /Your pause still stands/);
+});
+
+test("`off` names the version his yes would start, not a newer one that is not tested", async () => {
+	gate = { code: 0 };
+	w = new ShipWorld({ ship: { gate: ["check"], targets: { test: { deploy: DEPLOY, read: READ } } }, play: (c) => (c === "check" ? gate : "real") });
+	const a = await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.call({ cwd: a.dir });
+	await out();
+	gate = { code: 1, out: "red\n" };
+	const b = await w.entry("fix/b", { "b.txt": "two\n" });
+	assert.ok(w.hand(b.head));
+	git(w.root, "fetch", "-q");
+	await w.later(16 * MIN);
+	await out();
+	assert.match(await off(), /not tested: v2[^]*Still waits for your yes: v1 → test\./);
 });
 
 test("who needs one that is blamed for its deploy hears it once", async () => {
@@ -238,4 +321,31 @@ test("while its repair is on its way the same fault asks for no second one", asy
 	assert.equal(w.events.filter((e) => e.ev === "blame").length, 2, w.kinds());
 	assert.equal(heard("main-1", 0, /its deploy failed/).length, 1);
 	assert.deepEqual((await todos(2))[0], "todo:hand-over", "the todo stays with the repair");
+});
+
+test("`withdraw` and `go` with `repo` are for that repository's list", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	const dir = await api();
+	await w.call({ do: "hold", role: "boss", cwd: dir });
+	assert.match(said(await w.call({ cwd: dir })), /^#1 /);
+	assert.match(said(await w.call({ do: "withdraw", cwd: dir, repo: "web", entry: "#1" })), /#1 is withdrawn/);
+	assert.deepEqual([entry(1).state, there()], ["gone", "#1 ready"]);
+	await w.call({ do: "go", cwd: dir, repo: "web", on: "lane", role: "boss" });
+	assert.equal(w.state.holds.lane, undefined);
+	assert.match(said(await w.call({ do: "withdraw", cwd: dir, repo: "/no/such", entry: "#1" })), /Give repo as the full path/);
+});
+
+test("two lists of one name are never told apart by guessing: each verb and `needs` ask which", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	const dir = await api(join(w.dir, "two", "web")), third = await api(), ids = w.ship.views().filter((v) => v.repo === "web").length;
+	assert.equal(ids, 2);
+	for (const ask of [{ repo: "web" }, { do: "withdraw", repo: "web", entry: "#1" }, { do: "go", repo: "web", role: "boss", on: "lane" }]) assert.match(said(await w.call({ cwd: third, ...ask })), /^2 repositories are named web\. Give repo as the full path/);
+	const asked = said(await w.call({ cwd: third, needs: ["web"] }));
+	assert.match(asked, /^2 ship lists are named web\. In needs write one of web-[0-9a-f]{8}, web-[0-9a-f]{8}\./);
+	assert.match(said(await w.call({ cwd: dir, repo: w.root, do: "withdraw", entry: "#1" })), /#1 is withdrawn/);
+	assert.match(said(await w.call({ cwd: dir, do: "withdraw", entry: "#1" })), /There is no #1/, "the other list of that name never had one");
 });

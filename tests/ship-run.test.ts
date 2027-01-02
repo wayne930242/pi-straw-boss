@@ -26,6 +26,18 @@ test("the wrapper keeps the log and says how the command ended", async () => {
 	assert.deepEqual([...log].sort(), ["one", "three", "✖ two is wrong"].sort());
 	assert.equal(wordOf(registry, RUN, true), "✖ two is wrong");
 });
+test("a test that passed is not the reason, though it is named after an error", async () => {
+	for (const [passed, failed] of [["test parse::returns_error ... ok", "test save::keeps ... FAILED"], ["t.py::test_raises_value_error PASSED", "t.py::test_save FAILED"], ["=== RUN   TestReturnsError", "--- FAIL: TestSave"], ["✔ throws ValidationError on an empty name", "✖ saves the file"]]) {
+		const { registry } = await exec(`echo "${passed}"; echo "${failed}"; exit 1`);
+		assert.equal(wordOf(registry, RUN, true), failed);
+	}
+});
+test("a program that broke off gives its error as the reason, not its last line", async () => {
+	for (const word of ["TypeError: x is not a function", "ModuleNotFoundError: No module named 'x'", "java.lang.NullPointerException"]) {
+		const { registry } = await exec(`echo start; echo "${word}"; echo 'Node.js v24.22.1'; exit 1`);
+		assert.equal(wordOf(registry, RUN, true), word);
+	}
+});
 test("a command over its limit is ended with all it started, and time in a line does not count", async () => {
 	const { exit, log } = await exec("sleep 60 & wait", { limitMs: 60 });
 	assert.equal(exit.late, true);
