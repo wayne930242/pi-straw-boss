@@ -35,7 +35,8 @@ import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
 import { openChip, wantShip } from "./shipway.ts";
-import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } from "./router.ts";
+import { ownNotices, pushDoor, takeNotice } from "./pushdoor.ts";
+import { createRouter, depthOf, formatRoute, netOf, parseRoute, type Route, type Section } from "./router.ts";
 import { CONNECTING, createStream, type Source, type Status } from "./stream.ts";
 import { onStep } from "./terminalthen.ts";
 import { mountTimeline } from "./timeline.ts";
@@ -244,7 +245,9 @@ function navigate(next: Route, before: Route) {
 			title.focus({ preventScroll: true });
 		}
 		settings.show(next.section);
+		phoneNotices.visit();
 	} else if (before.view === "settings") settings.hide();
+	if (next.view !== "settings") phoneNotices.route(formatRoute(next));
 	panels?.turn();
 	showAde();
 	showLoan();
@@ -325,6 +328,7 @@ function banner(next: Status) {
 function report(next: Status) {
 	linkHome.status(next, connect); // move the focused entry across the modal before Zen redraws
 	settings.live(next.state === "live");
+	if (next.state === "live" && linkNow.state !== "live") phoneNotices.live();
 	core.status(next);
 	const stale = next.state === "reconnecting" || next.state === "offline" || next.state === "replaced";
 	const turned = (document.body.dataset.stale ?? "false") !== String(stale);
@@ -385,6 +389,9 @@ const api = (path: string) => fetch(`api/${path}`, { cache: "no-store" }).then((
 const history = (key: string, query = "") => api(`history/${encodeURIComponent(key)}${query}`);
 const fixture = __LIVE__ ? undefined : (await import("./fixture.ts")).createFixture({ resume: () => stream.resume() });
 if (fixture) void import("./box.ts").then(({ useRuns }) => useRuns(fixture.api)); // the demo answers a remote base's Earlier runs itself (demo-box.ts); the live page reads api/transcripts
+// The phone's notices of the lent Mac (手機通知, push.ts): a paired phone's row in the settings and its worker; this computer's own page, and one that can show a notice itself, have 提醒. A press on a notice leads to the line.
+const arrived = (loan: string) => (core.toLine(), inAde() && ade?.talk(), showLoan.came(loan)), pressed = takeNotice();
+const phoneNotices = pushDoor({ phone: __LIVE__ ? !allowed.server && !ownNotices() : Boolean(fixture?.push), load: async () => (await Promise.all([import("./push.ts"), import("./push.css")]))[0].mountPush, locale: getLocale, arrived });
 const data = (key: string): Data => fixture?.data(key) ?? { older: (before) => history(key, `?before=${encodeURIComponent(before)}`), latest: () => history(key), entry: (id) => api(`entry/${encodeURIComponent(key)}/${encodeURIComponent(id)}`).catch(() => undefined), pic: (id, n) => `api/image/${encodeURIComponent(key)}/${encodeURIComponent(id)}/${n}` };
 /** A session's newest entries, for what an alert's unit last said. */
 const recent = async (key: string) => (await (fixture ? fixture.data(key).latest() : history(key, "?limit=12"))).items;
@@ -477,5 +484,7 @@ for (const event of ["focus", "pageshow", "online"]) window.addEventListener(eve
 report(CONNECTING);
 core.route(router.route());
 core.sync(); // a page that opens in Zen
+if (pressed !== undefined) arrived(pressed);
+if (fixture?.push) router.go({ view: "settings" });
 stream.start();
 started = true;

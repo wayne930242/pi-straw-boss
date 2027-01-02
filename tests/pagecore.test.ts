@@ -319,6 +319,25 @@ test("Dashboard comes back where it was scrolled (zen-review-F002): only on the 
 	assert.deepEqual(scrolls(settings), ["scroll:900"], "the settings page Zen opened over it does not take its place");
 });
 
+test("from the phone's notice to the line: out of the settings to the page he had, and Dashboard at its head; Zen and ADE stay as they are", () => {
+	const w = world({ route: { view: "workspace", ws: "w1" } });
+	w.y = 700;
+	w.core.toLine();
+	assert.deepEqual([w.core.current, w.calls], [{ view: "workspace", ws: "w1" }, ["scroll:0"]]);
+	w.core.route({ view: "settings", section: "phone" });
+	w.calls.length = 0;
+	w.core.toLine();
+	assert.deepEqual([w.core.current, w.calls], [{ view: "workspace", ws: "w1" }, ['go:{"view":"workspace","ws":"w1"}', "scroll:0"]]);
+	const zen = world({ stored: "zen", route: { view: "settings" } });
+	zen.core.toLine();
+	assert.deepEqual([zen.core.zenOn(), zen.calls], [true, ['go:{"view":"map"}']]);
+	const ade = world();
+	ade.core.pickMode("ade");
+	ade.calls.length = 0;
+	ade.core.toLine();
+	assert.deepEqual(ade.calls, []);
+});
+
 test("whichever mode takes over from Zen's look, the page comes back as it was: the snapshot held back, the dialog's focus, the scroll (zen-review-2-F006)", () => {
 	const modes = MODES as Record<string, { own: boolean }>;
 	modes.fourth = { own: false };

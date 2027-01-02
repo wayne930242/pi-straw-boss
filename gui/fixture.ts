@@ -26,6 +26,7 @@ import { trainsFromUrl } from "./demo-trains.ts";
 import { linesFromUrl } from "./demo-lines.ts";
 import { machinesFromUrl } from "./demo-machines.ts";
 import { loanFromUrl } from "./demo-loan.ts";
+import { pushFromUrl } from "./demo-push.ts";
 import { pausedFromUrl } from "./demo-paused.ts";
 import { needFromUrl } from "./demo-need.ts";
 import { rulesFromUrl } from "./demo-rules.ts";
@@ -132,7 +133,7 @@ const zenState = (net: Net, extra: string | null) => {
 	return net;
 };
 
-export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: number }): { reading?: ReturnType<typeof demoReading>; open(watch: string | null): Source; data(key: string): Data; control: Control; trust(body: { id: string }): Promise<Answer>; api(path: string): Promise<unknown>; start(): { key: string; ws: string } | undefined } {
+export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: number }): { /** The page is a phone's (`?push`). */ push: boolean; reading?: ReturnType<typeof demoReading>; open(watch: string | null): Source; data(key: string): Data; control: Control; trust(body: { id: string }): Promise<Answer>; api(path: string): Promise<unknown>; start(): { key: string; ws: string } | undefined } {
 	const loaded = sampleOf(new URLSearchParams(location.search).get("loaded") ?? "list");
 	demoOpen(); // the opening tiles' folder picker and deploy, with no server
 	let towerNow: TowerState = "off", serverNow: string = "auto";
@@ -183,6 +184,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	pausedFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net)), () => control.drop()); // `?paused=<state>`: paused work and its pane, in ADE (demo-paused.ts)
 	needFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?need=<state>`: the questions kept until the morning, in ADE (demo-need.ts)
 	loanFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?loan=<state>`: his computer lent to an agent, in every mode (demo-loan.ts)
+	const push = pushFromUrl(location.search, () => document.getElementById("push")?.click()); // `?push=<state>`: the row 手機通知 of a phone's settings (demo-push.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)
@@ -347,7 +349,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	/** The page's `api/<path>` reads the demo answers itself: the music folder (`?music=<n>`). */
 	const tracks = Array.from({ length: Math.min(6, Number(new URLSearchParams(location.search).get("music")) || 0) }, (_, i) => ({ file: ["Morning ink.mp3", "Rain on the roof.mp3", "Slow tea.mp3", "Temple bell.mp3", "Late harbour.mp3", "Paper lantern.mp3"][i]!, size: 3_400_000 + i * 410_000 }));
 	const api = async (path: string) => (path === "music" ? { tracks } : (boxes.api(path) ?? Promise.reject(new Error("404"))));
-	return { open: (watch) => new FixtureSource(watch), data, control, trust, api, start: zenStart, ...(params.has("loaded") && { reading: demoReading(loaded) }) };
+	return { push, open: (watch) => new FixtureSource(watch), data, control, trust, api, start: zenStart, ...(params.has("loaded") && { reading: demoReading(loaded) }) };
 }
 
 function mountToolbar(control: Control) {

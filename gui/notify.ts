@@ -13,7 +13,7 @@ export interface Switch { on(): boolean; volume(): number; set(on: boolean): voi
 
 export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().standard.sounds!.waiting!): Notifier {
 	const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-	const remindBtn = $<HTMLButtonElement>("remind");
+	const remindBtn = $<HTMLButtonElement>("remind"), remindNote = $("remind-note"); // on a phone pushdoor.ts takes their place
 	let can = typeof Notification !== "undefined";
 	let remind = prefs.get("remind");
 	const draw = () => {
@@ -22,7 +22,7 @@ export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().
 		// On but not yet allowed: the next press asks the browser; refused: the browser's settings decide.
 		remindBtn.dataset.state = !remind ? "off" : perm === "granted" ? "on" : perm === "denied" ? "blocked" : "ask";
 		remindBtn.title = !can ? m.remind_unsupported() : !remind ? m.remind_off() : perm === "granted" ? m.remind_on() : perm === "denied" ? m.remind_blocked() : m.remind_ask();
-		$("remind-note").textContent = remindBtn.title; // a phone has no hover: the page says what the state means
+		remindNote.textContent = remindBtn.title; // a phone has no hover: the page says what the state means
 		// The state in a word (the button's text; the Standard view adds a dot, the Geek view brackets), never by colour alone.
 		remindBtn.textContent = { off: m.state_off, on: m.state_on, blocked: m.state_blocked, ask: m.state_ask }[remindBtn.dataset.state as "off"]();
 	};

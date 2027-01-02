@@ -507,6 +507,49 @@ test("pressed on ADE's settings page, a pane left open there does not stand over
 	assert.equal(w.part(".pz").hidden, true);
 });
 
+// ---------- from the phone's notice ----------
+const LOAN: Loan = loanSamples(START).later;
+test("he comes from a notice: the line is marked, so that no card of Zen's hides it, until he has seen it once; a press on the notice is not that", async (t) => {
+	const w = await world(t, { where: "zen", loan: LOAN }), came = () => w.line()!.hasAttribute("data-came");
+	assert.equal(came(), false);
+	w.draw.came(LOAN.id);
+	assert.equal(came(), true);
+	await w.pass(60_000);
+	assert.equal(came(), true, "the page that came to the front says nothing of him");
+	await w.press();
+	await w.pass(9_999);
+	assert.equal(came(), true);
+	await w.pass(1);
+	assert.equal(came(), false);
+	assert.deepEqual(w.calls, [], "the computer is not his yet: nothing is told");
+});
+test("the sheet: a card of Zen's hides the line, but for the one he came for, which has a band of its own", () => {
+	const sheet = readFileSync(new URL("../gui/loan.css", import.meta.url), "utf8");
+	assert.match(sheet, /:is\(\.zen-card, \.zen-company\):not\(\[data-gone\]\)\) > \.loan:not\(\[data-came\]\) \{ display: none; \}/);
+	assert.match(sheet, /#zen:has\(> \.loan\[data-came\]\) \{ --zen-band: \d+px !important; \}/);
+});
+test("from a notice of a loan that is over: marked until the line goes, and never for another loan", async (t) => {
+	const w = await world(t, { where: "zen", loan: { ...LOAN, ended: { at: START - MIN, how: "failed" } } }), came = () => w.line()!.hasAttribute("data-came");
+	w.draw.came(LOAN.id);
+	await w.press();
+	await w.pass(60_000);
+	assert.equal(came(), true, "maybe not tidy: it stands until ×");
+	await w.snap(null);
+	assert.equal(w.line(), null);
+	await w.snap({ ...LOAN, id: "another" });
+	assert.equal(came(), false);
+});
+test("the notice was pressed before the first snapshot, and did not say which loan: the line comes marked, and the next loan's does not", async (t) => {
+	const w = await world(t, { where: "zen" });
+	w.draw.came("");
+	assert.equal(w.line(), null);
+	await w.snap(LOAN);
+	assert.equal(w.line()!.hasAttribute("data-came"), true);
+	await w.snap(null);
+	await w.snap({ ...LOAN, id: "another" });
+	assert.equal(w.line()!.hasAttribute("data-came"), false);
+});
+
 test("main.ts decides by the mode, which the settings page sets aside: from Zen he comes to the conversation, not back to Zen", () => {
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
 	assert.match(main, /loanDoor\([^\n]*open: \(route\) => \(mode\.now\(\) === "zen" \? core\.leaveZen\(\{ route \}\) : router\.go\(route\)\)/);

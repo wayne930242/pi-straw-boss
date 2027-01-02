@@ -125,9 +125,18 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 			void tell(end);
 		}, ms) };
 	};
+	// ---------- from the phone's notice ----------
+	/** The loan whose notice he pressed (empty: a notice that did not say which). Until he has seen its line once, a card of Zen's does not hide it (loan.css). */
+	let notice: string | undefined, leaving: (() => void) | undefined;
+	const met = () => void (leaving = later(() => {
+		if (busy()) return met();
+		leaving = notice = undefined;
+		draw();
+	}, leaving ? AGAIN_MS : SEEN_MS));
 	/** A press, a key or a touch of his. A page that stands open says nothing of him, nor does what the pointer passes over. */
 	function press() {
 		const end = stands();
+		if (!end && el.hasAttribute("data-came") && !leaving && inSight()) met(); // the computer is not his yet: there is no end to see
 		// Any other end may have left the computer untidy: only × says he saw that.
 		if (!end?.clean || now() <= end.at || [told, shut, armed?.key].includes(end.key) || !inSight()) return;
 		disarm();
@@ -187,7 +196,11 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 		tick?.();
 		const loan = net()?.loan, end = stands();
 		if (armed && armed.key !== end?.key) disarm();
-		if (!loan || (end && end.key === shut)) return (el.remove(), say(""));
+		if (!loan || (end && end.key === shut)) {
+			if (el.hasAttribute("data-came")) (notice = undefined), el.removeAttribute("data-came");
+			return (el.remove(), say(""));
+		}
+		el.toggleAttribute("data-came", notice === "" || notice === loan.id);
 		const at = now(), w = loanWords(loan, at), turns = !loan.ended && loan.until !== undefined && at <= loan.until ? loan.until + 1 : Infinity;
 		tick = later(draw, Math.min(turns, new Date(at).setHours(24, 0, 0, 0)) - at);
 		el.dataset.state = w.state;
@@ -207,5 +220,5 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 	}
 	onNarrow(draw);
 	document.addEventListener("visibilitychange", () => void (document.hidden || draw())); // a hidden page's timers run late
-	return { draw };
+	return { draw, came: (loan: string) => ((notice = loan), draw()) };
 }

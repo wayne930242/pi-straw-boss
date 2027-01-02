@@ -94,5 +94,11 @@
     "raw": 10224,
     "gz": 4551,
     "sha": "09a1cd395d1f97f63a034b66fff14eb88acdf88f"
+  },
+  "push": {
+    "ceiling": 8000,
+    "raw": 6300,
+    "gz": 3100,
+    "sha": "14bca90fc33d2e5e840192e051ac0bba97285351"
   }
 }

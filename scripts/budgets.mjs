@@ -59,8 +59,10 @@ export function measureBudgets(dir) {
 	const paused = [...chunks, ...css].filter(name => /^paused-/.test(name));
 	// And the line of the lent Mac (gui/loan.ts), which loads with the first `net.loan`.
 	const loan = [...chunks, ...css].filter(name => /^loan-/.test(name));
-	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, ship, paused, loan].some(own => own.includes(name)));
-	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['ship', ship], ['paused', paused], ['loan', loan]]) {
+	// And the row of the phone's notices (gui/push.ts), which loads with the settings on a phone. The worker (`sw.js`) is no part of a page.
+	const push = [...chunks, ...css].filter(name => /^push-/.test(name));
+	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, ship, paused, loan, push].some(own => own.includes(name)));
+	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['ship', ship], ['paused', paused], ['loan', loan], ['push', push]]) {
 		assert.ok(!(name in rows), `theme name collides with page budget: ${name}`);
 		rows[name] = sizes(Array.from(files, file => join(assets, file)));
 	}

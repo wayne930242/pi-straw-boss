@@ -216,6 +216,11 @@ export function createPage(io: PageIo) {
 		hotkey: (hotkey: Hotkey) => (hotkey === "next" || hotkey === "zoom" ? io.panels()?.hotkey(hotkey) : io.zen()?.key(hotkey)) ?? false,
 		/** The newest snapshot: what Zen's companion and strip read (zenunits.ts), in the Zen chunk. */
 		newest: () => latest,
+		/** To where the line of the lent Mac stands (loan.ts), for a press on the phone's notice: out of the settings, to the page he had before them, and up to Dashboard's head. */
+		toLine() {
+			if (current.view === "settings") io.go(under, true);
+			if (!zenOn() && !inAde()) io.scroll(0);
+		},
 		/** The settings page, by its route. */
 		openSettings: () => io.go({ view: "settings" }),
 		/** The phone's quick-switch drawer is off in Zen. */

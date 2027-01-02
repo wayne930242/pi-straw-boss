@@ -38,9 +38,10 @@ html[data-mode="ade"] .ade-find > .loan { flex: 1 0 100%; margin: 6px 0 -6px; co
 #hud .loan-time { margin-left: 8px; }
 #hud .loan-done, #zen .loan-done { display: none; }
 
-/* Zen: one quiet line under the strip, in Zen's own colours, said as one sentence. A card or a companion's log has the page to itself. */
+/* Zen: one quiet line under the strip, in Zen's own colours, said as one sentence. A card or a companion's log has the page to itself, but for the line he came for from the phone's notice: that one has a band of its own over the card. */
 [data-view="zen"] #zen > .loan { position: fixed; z-index: 2; top: max(48px, calc(env(safe-area-inset-top) + 38px)); left: 50%; translate: -50% 0; width: max-content; max-width: max(18rem, calc(100vw - 660px)); color: var(--zen-ash); letter-spacing: 0.04em; }
-[data-view="zen"] #zen:has(.zen-stage > :is(.zen-card, .zen-company):not([data-gone])) > .loan { display: none; }
+[data-view="zen"] #zen:has(.zen-stage > :is(.zen-card, .zen-company):not([data-gone])) > .loan:not([data-came]) { display: none; }
+[data-view="zen"] #zen:has(> .loan[data-came]) { --zen-band: 76px !important; } /* zen.css, a later layer, has its own */
 [data-view="zen"] #zen > .loan:is([data-state="free"], [data-state="early"], [data-state="late"], [data-state="later"]) { color: var(--zen-paper); }
 #zen > .loan :is(.loan-ico, .loan-time, .loan-left) { color: inherit; }
 #zen > .loan .loan-title { font-weight: 400; }
@@ -71,6 +72,8 @@ html[data-mode="ade"] .ade-find > .loan { flex: 1 0 100%; margin: 6px 0 -6px; co
 	[data-view="zen"] #zen > .loan { top: calc(max(12px, env(safe-area-inset-top)) + 80px); left: max(4px, env(safe-area-inset-left)); translate: none; max-width: calc(100vw - 16px); font-size: 13px; }
 	#zen .loan-go { justify-content: start; }
 	#zen .loan-left { text-align: left; }
+	[data-view="zen"] #zen:has(> .loan[data-came]) { --zen-band: 128px !important; }
+	[data-view="zen"] #zen:has(> .loan[data-came] .loan-left:not(:empty)) { --zen-band: 146px !important; }
 }
 }
 }

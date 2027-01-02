@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <title>Straw Net</title>
-<!-- Installable as an app (no service worker: the server already answers every page from its own build). The manifest goes with credentials, since a paired device's cookie is what lets it in. -->
+<!-- Installable as an app. Its one service worker (sw.ts) shows the phone's notices and answers no request: the server answers every page from its own build. The manifest goes with credentials, since a paired device's cookie is what lets it in. -->
 <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <meta name="theme-color" content="#1a1b26">
