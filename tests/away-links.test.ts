@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { awayOf, holdAway, wakeAway } from '../src/away.ts';
 import { type MainCap, capDir, removeCap, writeCap } from '../src/capacity.ts';
+import { dropPost } from '../src/pool/drop.ts';
 import { claimItem, devicePool, poolKey, postItem, readItem, storeOf, updateItem } from '../src/pool/store.ts';
 import { readWaitIndex, waitIndexer } from '../src/pool/waitindex.ts';
 import { mirrorCopy } from '../src/pool/waitstore.ts';
@@ -322,6 +323,7 @@ test('a paused main’s copy of a pool item ends with the item, while its list s
 	for (const state of ['done', 'dropped'] as const) {
 		const r = rig(), { project, key } = poolKey(r.dir), it = postItem(r.dir, { project, by: 'boss', now: r.clock.now, task: { subject: 'shared work' } });
 		r.main(owner, [waits('timer', { until: r.iso(20 * HOUR), pool: { item: it.id, key, claim: 1 } }, 1, U)]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); r.park(owner); r.park(waiter); await r.minutes(2); assert.deepEqual(r.opened, []);
-		updateItem(r.dir, key, it.id, undefined, (x) => ({ ...x, state, last: { at: r.clock.now, outcome: state } })); await r.minutes(3); assert.deepEqual(r.opened, [waiter], state); assert.match(r.said()[0]!, state === 'done' ? /landed/ : /dropped, not done/);
+		if (state === 'dropped') dropPost(r.dir, key, it.id, { by: 'boss', now: r.clock.now, tower: true }); else updateItem(r.dir, key, it.id, undefined, (x) => ({ ...x, state, last: { at: r.clock.now, outcome: state } }));
+		await r.minutes(3); assert.deepEqual(r.opened, [waiter], state); assert.match(r.said()[0]!, state === 'done' ? /landed/ : /dropped, not done/);
 	}
 });

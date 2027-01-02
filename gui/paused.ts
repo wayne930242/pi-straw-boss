@@ -181,7 +181,7 @@ export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.
 		state.toggleAttribute("data-long", r.state === "long");
 		state.toggleAttribute("data-hollow", Boolean(r.hold?.stopping));
 		// What the work itself waits for: under his pause that is what it was waiting for.
-		const on = l?.waitsFor?.map(waitWords) ?? [], waits = on.length ? on : [cut(r.why)], latest = m.pu_latest({ time: whenOf(r.hold ? r.hold.due : (r.condition?.until ?? r.until), at) });
+		const on = [...new Set(l?.waitsFor?.map(waitWords))], waits = on.length ? on : [cut(r.why)], latest = m.pu_latest({ time: whenOf(r.hold ? r.hold.due : (r.condition?.until ?? r.until), at) });
 		const met = [...new Map((l?.hold?.met ?? r.hold?.met ?? []).map((x) => [x.what, x])).values()];
 		const card = hc("section", "pz-card", h("h4", null, r.hold ? m.pu_was() : m.pu_is()), ...waits.map((words) => mark(r.condition?.by === "time" && !r.hold ? "wake" : "wait", h("span", null, words), h("small", null, latest))),
 			met.length ? h("h4", null, m.pu_met()) : null, ...met.map((x) => mark("done", h("span", null, metWords(x)), h("small", null, whenOf(x.at, at)))));

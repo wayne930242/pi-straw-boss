@@ -135,7 +135,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		if (known.knownOpen) return known;
 		const s = await seek?.(ref);
 		const copied = typeof s === 'object' && s.paused !== undefined && s.item ? items.find(it => it.id === s.item) : undefined;
-		if (copied && (copied.state === 'done' || copied.state === 'dropped') && (copied.last?.at ?? 0) > (s as Sought).paused!) return ofItem(copied);
+		// A drop writes only its line of history, no `last`.
+		if (copied && (copied.state === 'done' || copied.state === 'dropped') && Math.max(copied.last?.at ?? 0, copied.history.findLast(h => h.what === copied.state)?.at ?? 0) > (s as Sought).paused!) return ofItem(copied);
 		if (known.state !== 'open') {
 			if (typeof s !== 'object') return known;
 			if (s.paused !== undefined && (known.state === 'returned' || fate!.where!.at <= s.paused)) return { state: 'open', knownOpen: true, owners: [s.session] };
