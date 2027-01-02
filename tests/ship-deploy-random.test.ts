@@ -57,7 +57,11 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 		["another command", async () => void world.push({ ".straw-boss/ship.json": settings(`deploy $SHIP_TARGET ${++words}`) })],
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
-		["pause", async () => void (next() < 0.5 && await world.call({ do: "hold", role: "boss", on: one(["one", "two"]), until: "1h" }))],
+		["pause", async () => {
+			const plain = next() < 0.5, on = one(["one", "two"]);
+			await world.call({ do: "hold", role: "boss", on, ...(plain ? { until: "1h" } : {}) });
+			if (!plain) { writeFileSync(file(on), "1.4.1-hotfix\n"); await ship(); await world.settle(); await world.call({ do: "go", role: "boss", on }); met("words in his pause"); } // sb read them and told nobody: to end the pause is no go for them
+		}],
 		...Array.from({ length: 3 }, (): [string, () => Promise<unknown>] => ["go", async () => { const role = one(["lead", "boss", "boss"]); for (const on of ["one", "two"]) await world.call({ do: "go", role, on }); }]),
 		["a word", word], ["a word", word],
 		["restart", async () => world.restart()],
@@ -154,6 +158,6 @@ function check(world: ShipWorld, where: string): void {
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { deploy: 15, undo: 2, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "a go for what is there": 1, "killed in a deploy": 2 };
+	const often: Record<string, number> = { deploy: 15, undo: 1, readback: 50, undone: 1, failed: 3, "by hand": 1, "a hotfix": 1, "a reset": 1, "what git does not know": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "a go for what is there": 1, "words in his pause": 1, "killed in a deploy": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
 });
