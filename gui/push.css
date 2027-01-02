@@ -4,6 +4,7 @@
 @layer standard {
 /* The row 手機通知 of the settings (gui/push.ts). The button and the notes are the page's own (style.css `.tog`, `.set-note`). */
 .push-none { color: var(--dim); font-size: 13px; }
+.push-none:empty { display: none; } /* else the row spaces it, and the button leaves the edge the others keep */
 .push-notes { display: grid; gap: 4px; margin: -2px 0 0; }
 .push-notes[data-tone="said"] .set-note { color: var(--text); }
 }
