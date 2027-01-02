@@ -1,5 +1,7 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
+import { askOf, LEND, lends, withLend } from "../loanask.ts";
+import { spanText } from "../span.ts";
 import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and
@@ -29,6 +31,8 @@ export interface Card {
 	after?: string;
 	options?: Option[];
 	secret?: { name: string };
+	/** The raiser asks for his computer: what for, and for how long (loan.ts). The first option, sb's own, lends it. */
+	mac?: { what: string; span: number };
 	/** Absent for `self`: the tower raised the wait itself. */
 	from?: Raiser;
 }
@@ -52,6 +56,7 @@ export function isCard(value: unknown): value is Card {
 	for (const key of ["url", "command", "after"] as const) if (c[key] !== undefined && !isText(c[key], 4000)) return false;
 	if (c.options !== undefined && (!Array.isArray(c.options) || !c.options.every((o) => typeof o === "object" && o !== null && isText((o as Option).label, 200) && isText((o as Option).then, 4000)))) return false;
 	if (c.secret !== undefined && !(typeof c.secret === "object" && c.secret !== null && isText(c.secret.name, 400))) return false;
+	if (c.mac !== undefined && !(typeof c.mac === "object" && c.mac !== null && isText(c.mac.what, 400) && Number.isFinite(c.mac.span))) return false;
 	if (c.type === "choice" && !(c.options && c.options.length >= 2)) return false;
 	if (c.type === "secret" && !c.secret) return false;
 	const f = c.from as Partial<Raiser> | undefined;
@@ -161,8 +166,8 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 
 	let options: Option[] | undefined;
 	if (type === "choice") {
-		const raw = args.options;
-		if (!Array.isArray(raw) || raw.length < CARD.optionsMin || raw.length > CARD.optionsMax) fail("options", `a choice has ${CARD.optionsMin} to ${CARD.optionsMax} options, each { label, then }`);
+		const mac = args.mac !== undefined, given = mac ? args.options ?? [] : args.options, raw = mac && Array.isArray(given) ? given.filter((o) => !lends((o as { label?: string } | null)?.label)) : given; // sb adds its own (below)
+		if (!Array.isArray(raw) || raw.length < (mac ? 0 : CARD.optionsMin) || raw.length > CARD.optionsMax - (mac ? 1 : 0)) fail("options", mac ? `a card that borrows his Mac has at most ${CARD.optionsMax - 1} options of yours, each { label, then }` : `a choice has ${CARD.optionsMin} to ${CARD.optionsMax} options, each { label, then }`);
 		else {
 			const got: Option[] = [], before = lines.length;
 			raw.forEach((o, i) => {
@@ -216,6 +221,18 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	} else if (!ctx.senders.has(given)) fail("from", `${clean(given, 80)} sent you nothing in this run. Name the session id from the [intercom from …] line of the message that raised it, or "self" when you raised it yourself`);
 	else from = { id: given };
 
+	let mac: Card["mac"];
+	if (args.mac !== undefined) {
+		const ask = askOf(args.mac);
+		if (typeof ask === "string") fail("mac", ask);
+		else if (type !== "choice") fail("mac", "goes with type choice: one option lends his Mac");
+		else if (from === "self" || (typeof from === "object" && !("none" in from) && ("id" in from ? from.id : from.carried.id).startsWith("link:"))) fail("mac", "names no session of this computer: from is the one that borrows his Mac");
+		else {
+			const lang = ctx.lang ?? "en", { yes, no } = LEND[lang], zh = lang === "zh-TW", span = spanText(ask.span);
+			mac = ask;
+			if (options) options = withLend(options, (o) => o.label, { yes: { label: yes, then: zh ? `電腦借出約 ${span}，用完 sb 會說。` : `His Mac is lent for about ${span}, and sb says when it is free.` }, no: { label: no, then: zh ? "電腦不借出。" : "His Mac is not lent." } });
+		}
+	}
 	let item: WaitItem | undefined;
 	if (args.item !== undefined) {
 		const i = args.item as Partial<WaitItem> | null;
@@ -234,7 +251,7 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	if (lines.length) return { ok: false, lines };
 	return {
 		ok: true, from: from!, ...(item && { item }), ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
-		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}) },
+		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}), ...(mac ? { mac } : {}) },
 	};
 }
 

@@ -17,7 +17,7 @@ export type WaiterView = Omit<Waiter, "entry"> & { entry: EntryView };
 export type PastView = Pick<Past, "id" | "what" | "est" | "end" | "ms" | "at">;
 /** Two waiting entries one run could serve: the same job of one repository, or what they both name (`names`). */
 export interface PairView { a: string; b: string; names?: string[] }
-export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause" | "holds"> { pause?: Pick<Pause, "why" | "until" | "at" | "boss">; holders: HolderView[]; waiters: WaiterView[]; related: PairView[]; /** The last ended ones, newest first. */ past: PastView[] }
+export interface LineView extends Omit<LineLook, "holders" | "waiters" | "pause" | "holds" | "lent"> { pause?: Pick<Pause, "why" | "until" | "at" | "boss">; holders: HolderView[]; waiters: WaiterView[]; related: PairView[]; /** The last ended ones, newest first. */ past: PastView[] }
 /** A job in the heavy slots, which has no estimate and no cap; `since`: when it got its slot, or came into line. `asleep`: it has used no CPU since then, and whether its slot is lent. */
 export interface HeavyJob { id: string; session: string; name?: string; label: string; since: number; asleep?: { since: number; lent: boolean } }
 /** A hold on heavy work: whose, why, and when it ends at the latest. */
@@ -27,7 +27,7 @@ export interface LinesView { lines: LineView[]; heavy?: { inForce: number; holde
 const PAST = 3;
 const pick = <T extends object, K extends keyof T>(from: T, keys: readonly K[]) => Object.fromEntries(keys.flatMap((k) => (from[k] === undefined ? [] : [[k, from[k]]]))) as Pick<T, K>;
 const entryOf = (e: Entry): EntryView => pick(e, SHOWN);
-function lineView({ look: { holders, waiters, pause, holds: _h, ...look }, past }: LineReading): LineView {
+function lineView({ look: { holders, waiters, pause, holds: _h, lent: _l, ...look }, past }: LineReading): LineView {
 	return {
 		...look, ...(pause ? { pause: pick(pause, ["why", "until", "at", "boss"]) } : {}),
 		holders: holders.map(({ entry, barred: _b, ...h }) => ({ ...h, ...(entry ? { entry: entryOf(entry) } : {}) })), waiters: waiters.map((w) => ({ ...w, entry: entryOf(w.entry) })),

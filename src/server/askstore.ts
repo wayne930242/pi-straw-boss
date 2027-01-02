@@ -35,9 +35,11 @@ export interface AskRecord {
 	told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number };
 	/** When his answer to a need card that covers an act ended (autoround.ts `standing`): with the night it was given for, or a day after it. */
 	over?: number;
+	/** He is asked for his computer: what for, and for how long (loan.ts). The first option, sb's own, lends it. */
+	mac?: { what: string; span: number };
 }
 /** A question the store owns (`ask-open`). */
-export interface OpenInput { kind: "boss"; asker: Asker; subject: string; questions: AskQuestion[]; toolCallId?: string; item?: AskItem }
+export interface OpenInput { kind: "boss"; asker: Asker; subject: string; questions: AskQuestion[]; toolCallId?: string; item?: AskItem; mac?: AskRecord["mac"] }
 /** A question its owner holds, as one reading of the net sees it (askmirror.ts). */
 export interface MirrorEntry { mirror: string; kind: Exclude<AskKind, "boss">; asker: Asker; subject: string; since: number; item?: AskItem }
 export interface AnswerIn { answerId: unknown; digest: unknown; replies?: unknown; cancel?: unknown; by: Exclude<AnswerBy, "owner">; /** A need card: the submit it came in, whose answers its asker hears in one message. */ batch?: string }
@@ -89,7 +91,7 @@ export function createAskStore(dir: string, now: () => number = Date.now) {
 		list: ({ open = false } = {}) => [...asks.values()].filter((r) => !open || r.state === "open").sort((a, b) => a.n - b.n),
 		open(input: OpenInput): AskRecord {
 			const questions = input.questions.map((q) => ({ question: oneLine(q.question, 500), options: q.options.map((o) => oneLine(o, 120)) }));
-			return create({ kind: input.kind, blocking: true, asker: input.asker, subject: oneLine(input.subject) || questions[0]?.question || "?", questions, digest: questionsDigest(asQuestions(questions)), ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}), ...(input.item ? { item: input.item } : {}), since: now() });
+			return create({ kind: input.kind, blocking: true, asker: input.asker, subject: oneLine(input.subject) || questions[0]?.question || "?", questions, digest: questionsDigest(asQuestions(questions)), ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}), ...(input.item ? { item: input.item } : {}), ...(input.mac ? { mac: input.mac } : {}), since: now() });
 		},
 		/** A need card as its check left it (needcard.ts `checkNeed`): stored word for word. */
 		openNeed: ({ asker, card, round }: { asker: Asker; card: NeedCard; round?: string }): AskRecord & { need: Need; digest: string } => create({ kind: "need", blocking: false, asker, subject: oneLine(card.question), questions: [{ question: card.question, options: card.options }], digest: needDigest(card), need: { ...(round ? { round } : {}), ...card.need }, since: now() }) as AskRecord & { need: Need; digest: string },

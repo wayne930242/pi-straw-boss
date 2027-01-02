@@ -27,7 +27,7 @@ import type { UnitStopInput } from "../link/holdertypes.ts";
 import type { Runs } from "./runs.ts";
 import type { AllyPort, RunsOptions, ServiceStatus } from "./runtypes.ts";
 import type { ServerTools } from "./runtools.ts";
-import type { PressDoor } from "./waitpress.ts";
+import type { PressDeps, PressDoor } from "./waitpress.ts";
 import type { Seen } from "./towerseen.ts";
 import type { CarBook } from "./carbook.ts";
 import type { ServiceRecord } from "./towerstore.ts";
@@ -83,6 +83,8 @@ export interface TowersOptions {
 	ally?: AllyPort;
 	/** The Allows the dialog hub holds, against which an ally run's gated tool call (and a local run's approved `link_request`) is taken. */
 	allows?: Allows;
+	/** His yes to a card that asks for his computer (loans.ts). */
+	lend?: PressDeps["lend"];
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
 	/** His press on the ship list's own card (shipcard.ts). */

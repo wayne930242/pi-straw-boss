@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { every } from "./lanface.ts";
+import { askOf, LEND, withLend } from "./loanask.ts";
+import { localeOf } from "./locale.ts";
 import { AUTO_NOTE } from "./moments.ts";
 import { type Got, hubRelay } from "./bossrelay.ts";
 import type { Bus } from "./owners.ts";
 import type { Kit } from "./state.ts";
 import { todosOfBranch } from "./todo.ts";
 import { callServer } from "./server-call.ts";
+import { cliCommand } from "./server/version.ts";
 import { type AskClient, askClient, type AskState, gotOf, repliesOf } from "./askclient.ts";
 
 // A decision only the boss can make, asked by code (docs/specs/2026-11-25-idle-wrap-up.md part 2; boss 2026-11-25: 「「自己問我」應該做成程式碼，直接從程式碼發出」). `call_tower` with `why: blocked` and `boss`
@@ -18,12 +21,13 @@ import { type AskClient, askClient, type AskState, gotOf, repliesOf } from "./as
 // The question is a blocking Ask of the sb server (docs/specs/2026-11-28-boss-asks.md): the store decides which answer won, the pane's, the page's or the phone's, and the others close. No server: asked as before, unrecorded.
 
 /** `item`: the id of the asker's todo the question blocks (else its todo in progress). */
-export interface BossQuestion { question: string; options?: string[]; item?: number }
+/** `mac`: he is asked for his computer (loan.ts): about how long and what for; sb puts its own option that lends it before the others. */
+export interface BossQuestion { question: string; options?: string[]; item?: number; mac?: string }
 const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 8, WATCH_MS = 500, LOOK_MS = 1000;
 /** The select's last row: the boss types his own answer instead. */
 export const OWN_ANSWER = "Type another answer…";
 /** No descriptions: `call_tower`'s own clause names it, and the limits are checked here (a tool's size is paid on every turn: tests/tools-budget.test.ts). */
-export const bossParameter = () => Type.Optional(Type.Object({ question: Type.String(), options: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.Integer()) }));
+export const bossParameter = () => Type.Optional(Type.Object({ question: Type.String(), options: Type.Optional(Type.Array(Type.String())), item: Type.Optional(Type.Integer()), mac: Type.Optional(Type.String({ description: 'Borrow his Mac: "80m what for", no customer or ticket. sb adds the yes.' })) }));
 
 /** The question checked and folded: one line each, the options without blanks or repeats. */
 export function bossOf(raw: BossQuestion): BossQuestion {
@@ -31,12 +35,16 @@ export function bossOf(raw: BossQuestion): BossQuestion {
 	const question = line(raw.question);
 	if (!question || question.length > QUESTION_MAX) throw new Error(`boss.question is required: one question of 1 to ${QUESTION_MAX} characters`);
 	const options = [...new Set((raw.options ?? []).map(line).filter((o) => o && o !== OWN_ANSWER))];
-	if (options.length > OPTIONS_MAX || options.some((o) => o.length > OPTION_MAX)) throw new Error(`boss.options: at most ${OPTIONS_MAX}, each at most ${OPTION_MAX} characters`);
+	if (options.length > OPTIONS_MAX - (raw.mac === undefined ? 0 : 1) || options.some((o) => o.length > OPTION_MAX)) throw new Error(`boss.options: at most ${OPTIONS_MAX - (raw.mac === undefined ? 0 : 1)}, each at most ${OPTION_MAX} characters`);
 	if (raw.item !== undefined && !(Number.isSafeInteger(raw.item) && raw.item > 0)) throw new Error("boss.item is the id of your todo the question blocks");
-	return { question, ...(options.length ? { options } : {}), ...(raw.item ? { item: raw.item } : {}) };
+	if (raw.mac !== undefined) {
+		const ask = askOf(raw.mac);
+		if (typeof ask === "string") throw new Error(`boss.mac: ${ask}`);
+	}
+	return { question, ...(options.length ? { options } : {}), ...(raw.item ? { item: raw.item } : {}), ...(raw.mac !== undefined ? { mac: raw.mac.trim() } : {}) };
 }
 /** What the tower gets when the boss is not asked here: the message, then the question and its options. */
-export const withBoss = (message: string, q: BossQuestion) => `${message}\nFor the boss: ${q.question}${q.options ? `\nOptions: ${q.options.join(" | ")}` : ""}`;
+export const withBoss = (message: string, q: BossQuestion) => `${message}\nFor the boss: ${q.question}${q.options ? `\nOptions: ${q.options.join(" | ")}` : ""}${q.mac ? `\nThis borrows his Mac: a choice card with mac ${JSON.stringify(q.mac)}${q.options ? " and these options" : ""}; sb adds the one that lends it.` : ""}`;
 
 /** `unconfirmed`: an answer the store, once the Ask was open, never confirmed as the first: not the boss's decision to act on (asks-r2-F002). */
 export type Asked = { kind: "answered"; text: string } | { kind: "unconfirmed"; text: string } | { kind: "none"; text: string } | { kind: "tower"; note?: string };
@@ -57,17 +65,25 @@ async function paneDialog(ui: ExtensionContext["ui"], q: BossQuestion, title: st
 export function createBossAsk(kit: Kit, d: { attended(): boolean; remote(): boolean; asks?: AskClient }): BossAsk {
 	const { pi, cfg, s, role } = kit, watch = cfg.face?.every ?? every, bus = pi.events as unknown as Bus;
 	const asks = d.asks ?? askClient(cfg.server ? callServer(cfg.env, kit.guiDir) : async () => undefined, kit.me, () => (pi as { getSessionName?: () => string | undefined }).getSessionName?.());
+	/** What his answer to a question for his computer came to: the server opened the loan when it took the answer. */
+	const lentNote = async (q: BossQuestion, { answer, typed }: { answer: string; typed: boolean }): Promise<string> => {
+		const byHand = `if he said yes, record it: ${cliCommand()} turn lend --what "…" --est 80m --words "his whole answer"`;
+		if (typed) return `He used his own words, so no loan of his Mac is recorded: ${byHand}.`;
+		if (answer !== q.options?.[0]) return "His Mac is not lent to you.";
+		return (await asks.loan?.().catch(() => undefined)) || "The sb server recorded no loan of his Mac, so nobody would tell him when it is free: once sb_doctor finds the server, ask him again.";
+	};
 	const todos = () => { try { return todosOfBranch(s.branch()) ?? []; } catch { return []; } };
-	return async (q, signal, ctx, callId) => {
+	return async (raw, signal, ctx, callId) => {
 		if (role() !== "main" || s.isTrain || s.isTower || s.remoteOrigin || d.remote() || !d.attended() || !ctx?.hasUI) return { kind: "tower" };
 		if (s.autoOn()) return { kind: "tower", note: AUTO_NOTE };
+		const own = LEND[localeOf(cfg.env, kit.guiDir)], q = raw.mac === undefined ? raw : { ...raw, options: withLend(raw.options ?? [], (o) => o, own) };
 		const title = `The boss decides: ${q.question}`, ac = new AbortController(), stop = watch(() => void (s.autoOn() && ac.abort()), WATCH_MS);
 		const opts = { signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal };
 		// The first answer, here or there, wins: the store decides between the pane, the page and the phone; one from the page or a paired device ends the dialog here.
 		let got: Got | undefined, looking = false, unconfirmed = false, autoCancel = false, won: string | undefined; // `won`: the answerId the store (else the relay) took, which the close names (asks-r3-F001)
 		// The todo it blocks, by id and uid (carrows-review-F001): a reader tells it from a todo that takes the id after `clear`.
 		const list = todos(), item = q.item ?? list.find((t) => t.status === "in_progress")?.id, itemUid = item ? list.find((t) => t.id === item)?.uid : undefined;
-		const ask = await asks.open({ subject: q.question, questions: [{ question: title, options: q.options ?? [] }], ...(callId ? { toolCallId: callId } : {}), ...(item ? { item, ...(itemUid ? { itemUid } : {}) } : {}) }).catch(() => undefined);
+		const ask = await asks.open({ subject: q.question, questions: [{ question: title, options: q.options ?? [] }], ...(callId ? { toolCallId: callId } : {}), ...(item ? { item, ...(itemUid ? { itemUid } : {}) } : {}), ...(q.mac ? { mac: q.mac } : {}) }).catch(() => undefined);
 		const winner = (a: NonNullable<AskState["answer"]>) => void (!got && ((got = gotOf(q, a)), (won = a.answerId), ac.abort()));
 		const judged = (r: Awaited<ReturnType<AskClient["answer"]>>): Took | undefined => (!r ? undefined : r.status === 200 ? "won" : (r.status === 409 && (r.body.ask as AskState | undefined)?.answer && winner((r.body.ask as AskState).answer!), "lost"));
 		/**
@@ -122,7 +138,7 @@ export function createBossAsk(kit: Kit, d: { attended(): boolean; remote(): bool
 			relay.close(unconfirmed ? "unconfirmed" : got && "by" in got ? got.by : got ? "cancel" : signal?.aborted ? "abort" : autoCancel || s.autoOn() ? "auto" : "local", won);
 		}
 		if (got && unconfirmed) return { kind: "unconfirmed", text: `Not confirmed: the sb server that records the question did not confirm ${"answer" in got ? `the answer ${JSON.stringify(got.answer)}` : "the cancel"} as the boss's first answer, and he may have answered first on the page or the phone. It is not his decision: do not act on it. Go on with work that does not need it; once sb_doctor finds the server, ask again with call_tower boss. Nothing was sent to the tower.` };
-		if (got && "answer" in got) return { kind: "answered", text: `The boss ${got.typed ? "answered" : "chose"}: ${JSON.stringify(got.answer)}${got.note ? `. His note: ${JSON.stringify(got.note)}` : ""}. This is the boss's answer, asked in this pane; nothing was sent to the tower.` };
+		if (got && "answer" in got) return { kind: "answered", text: `The boss ${got.typed ? "answered" : "chose"}: ${JSON.stringify(got.answer)}${got.note ? `. His note: ${JSON.stringify(got.note)}` : ""}. This is the boss's answer, asked in this pane; nothing was sent to the tower.${q.mac ? ` ${await lentNote(q, got)}` : ""}` };
 		if (autoCancel || s.autoOn()) return { kind: "tower", note: `Auto mode started while the boss was asked, so the dialog closed. ${AUTO_NOTE}` };
 		return { kind: "none", text: `The boss did not answer (${signal?.aborted ? "the turn was stopped" : "Esc"}): nothing was sent to the tower. Go on with work that does not need it; ask again only if it still blocks you.` };
 	};

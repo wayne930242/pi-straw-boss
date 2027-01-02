@@ -31,6 +31,7 @@ export const ROUTES: readonly Row[] = [
 	{ method: "GET", path: "machines/**", cross: "refused", note: "What this computer knows of its machines is read on its own page and its paired phones." },
 	{ method: "GET", path: "need", cross: "refused", note: "The questions kept for the boss are read on this computer's page and its paired phones." },
 	{ method: "GET", path: "ship/**", cross: "refused", note: "The ship list and its logs are read on this computer's page and its paired devices." },
+	{ method: "GET", path: "push", cross: "refused", note: "This computer's notices go to its own paired phones." },
 	{ method: "GET", path: "lan/**", cross: "refused", note: "Wi-Fi access is this computer's own." },
 
 	{ method: "POST", path: "sessions/*/input", cross: "request", names: { part: 1 }, note: "Send and follow-up; no `!` line and no /boss command (§7)." },
@@ -69,6 +70,8 @@ export const ROUTES: readonly Row[] = [
 	{ method: "POST", path: "machines/**", cross: "refused", note: "As the read." },
 	{ method: "POST", path: "need/**", cross: "refused", note: "As the read: a box's questions wait on the box." },
 	{ method: "POST", path: "ship/**", cross: "refused", note: "As the read: what a box ships is the box's own." },
+	{ method: "POST", path: "loan/**", cross: "refused", note: "The loan is of this computer, to an agent here." },
+	{ method: "POST", path: "push/**", cross: "refused", note: "As the read." },
 	{ method: "POST", path: "auto/**", cross: "refused", note: "Auto mode is this computer's own switch (a paired phone's too), never a box's." },
 	{ method: "POST", path: "asks/**", cross: "refused", note: "The questions to the boss are this computer's own store (docs/specs/2026-11-28-boss-asks.md): a box's are asked on the box." },
 	{ method: "POST", path: "board/**", cross: "refused", note: "The work board is this computer's own page: a box's board is another computer's (Clear went in todo pool B3; the scope answers 404)." },

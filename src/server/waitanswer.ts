@@ -2,6 +2,7 @@ import { handovers, successorOf } from "../peertargets.ts";
 import type { Slot } from "./record.ts";
 import { answerBossWait, findWait, readMemory, Refused, updateMemory } from "./towermemory.ts";
 import { secretShaped } from "./waitcard.ts";
+import { cliCommand } from "./version.ts";
 import { deliver, failure, type PressDeps, type PressDoor, raiserOf, seenRow } from "./waitpress.ts";
 
 /** `{ op: "sheet-reply", id, text, sheetDigest }`: whether the decision sheet's reply may be queued for its tower. Asked before the event, so a card that changed gets no old words; `waitReply` holds the same row again. */
@@ -29,7 +30,7 @@ export async function waitReply(d: PressDeps, workspace: string, json: Record<st
 			return entry;
 		});
 		const to = raiserOf(d, e.card?.from?.id);
-		if (e.response && !secretShaped(text) && to && !to.startsWith("link:") && !(via === 'ask' && json.asker === to)) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}`, e.id);
+		if (e.response && !secretShaped(text) && to && !to.startsWith("link:") && !(via === 'ask' && json.asker === to)) await deliver(d, to, `The boss replied to ${e.id} (${e.card!.do}): ${JSON.stringify(text)}${e.card!.mac ? `. No loan of his Mac is recorded for it: if he said yes, ${cliCommand()} turn lend --what "…" --est 80m --words "his whole answer"` : ""}`, e.id);
 		return { status: 200, body: { id: e.id } };
 	} catch (error) { return failure(error); }
 }

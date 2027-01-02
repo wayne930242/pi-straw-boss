@@ -271,7 +271,9 @@ export function createWaitAsk(d: WaitAskDeps) {
 						if (typeof words === "string") d.said?.(words, c?.do ?? row.wait.text);
 						const mine = !!own && raisedBy(own, row);
 						if (mine) pressedAt.push({ workspace: row.tower.workspace, id: row.wait.id });
-						return { line: `${id}: ${pressedLine(row, done.json, mine)}` };
+						// His yes to a card for his computer: what the server made of it (server/loans.ts).
+						const loan = mine && c?.mac && done.json.act === "choose" && Number(done.json.option) === 0 ? String((await d.ask({ cmd: "loan", op: "mine", session: asker }).catch(() => undefined))?.text || "sb recorded no loan of his Mac.") : undefined;
+						return { line: `${id}: ${pressedLine(row, done.json, mine)}${loan ? ` ${loan}` : ""}` };
 					}
 					if (done.kind === "replied") d.said?.(done.text, row.wait.card?.do ?? row.wait.text);
 					if (done.kind === "replied") return { line: `${id}: the boss replied to the tower: "${done.text}"${done.marked ? "" : " (the wait was not marked answered: the memory no longer has it as a wait for him)"}` };

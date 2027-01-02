@@ -47,7 +47,7 @@ export function parseMemoryArgs(input: string): ({ workspace?: string } & Memory
 
 /** A raiser as a card names it: `tab` and `workspace` are what `/boss wait`'s switch-to row focuses. */
 export interface ViewFrom { name: string; id?: string; role?: string; workspace?: string; tab?: string; gone?: true }
-export interface ViewCard { type: string; lang?: string; happened?: string; do: string; url?: string; command?: string; after?: string; options?: { label: string; then: string }[]; secret?: { name: string }; from?: ViewFrom }
+export interface ViewCard { type: string; lang?: string; happened?: string; do: string; url?: string; command?: string; after?: string; options?: { label: string; then: string }[]; secret?: { name: string }; /** He is asked for his computer (loan.ts). */ mac?: { what: string; span: number }; from?: ViewFrom }
 export interface ViewEntry { item?: import("./server/waitcard.ts").WaitItem; response?: import("./server/waitcard.ts").WaitAnswer; id: string; kind: "standing" | "decision" | "wait"; text: string; at?: string; for?: "boss" | "agent"; on?: string; state?: string; answered?: string; outcome?: string; /** Its raiser wrote down that he answered it elsewhere. */ settled?: { name: string; quote: string; where: string; at: string }; card?: ViewCard; press?: { act: string; option?: number; reason?: string; at?: string; secretAsked?: string }; parked?: true }
 export interface View {
 	rev: number;
@@ -121,7 +121,7 @@ const tidyFrom = (f: ViewFrom): ViewFrom => ({
 export const tidyCard = (c: ViewCard): ViewCard => ({
 	type: clean(c.type, 20), ...(c.lang !== undefined ? { lang: clean(c.lang, 10) } : {}), ...(c.happened !== undefined ? { happened: clean(c.happened, 1_000_000) } : {}), do: clean(c.do, 1_000_000),
 	...(c.url !== undefined ? { url: clean(c.url, 1_000) } : {}), ...(c.command !== undefined ? { command: c.command.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2060-\u206f\ufeff]/gu, " ") } : {}), ...(c.after !== undefined ? { after: clean(c.after, 1_000_000) } : {}),
-	...(c.options ? { options: c.options.map((o) => ({ label: clean(o.label, 200), then: clean(o.then, 1_000_000) })) } : {}), ...(c.secret ? { secret: { name: clean(c.secret.name, 400) } } : {}), ...(c.from ? { from: tidyFrom(c.from) } : {}),
+	...(c.options ? { options: c.options.map((o) => ({ label: clean(o.label, 200), then: clean(o.then, 1_000_000) })) } : {}), ...(c.secret ? { secret: { name: clean(c.secret.name, 400) } } : {}), ...(c.mac ? { mac: { what: clean(c.mac.what, 400), span: c.mac.span } } : {}), ...(c.from ? { from: tidyFrom(c.from) } : {}),
 });
 
 /** Everything the file holds is cleaned again before it is shown, as the brief does (a writer of memory.json could put escapes or line breaks there to disguise what a confirm applies). */

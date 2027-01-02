@@ -8,7 +8,7 @@ import { resourcesOf } from "./server/logbook.ts";
 
 export interface LineReading { look: LineLook; /** The runs that ended, read when somebody wants them. */ past(): Past[] }
 export const readLines = (stateDir: string, env: NodeJS.ProcessEnv, now?: () => number): LineReading[] => lineNames(stateDir).map((name) => { const line = lineOf(stateDir, name, env, now); return { look: line.look(), past: line.past }; });
-const inUse = ({ look: l }: LineReading) => l.holders.length > 0 || l.waiters.length > 0 || l.pause !== undefined;
+const inUse = ({ look: l }: LineReading) => l.holders.length > 0 || l.waiters.length > 0 || l.pause !== undefined || l.lent !== undefined;
 const named = (e: Entry) => `«${e.what}» (${e.id}, ${e.name ?? e.session.slice(0, 8)})`;
 const pairs = (l: LineLook) => pairsOf(l, resourcesOf).map(({ a, b, why }) => `${l.line}: ${named(a)} and ${named(b)} ${why}`);
 
@@ -23,7 +23,7 @@ export function briefLines(rows: readonly LineReading[], now: number): string[] 
 	const used = rows.filter(inUse);
 	return [...used.map(({ look: l }) => {
 		const times = forecast(l, now, ranOf(now)), wait = l.waiters.map((w) => `«${w.entry.what}»${able(w) ? ((f) => (f ? ` in ${rangeText(f)}` : ""))(times.get(w.entry.id)) : ` (${heldText(w, l, now) ?? "passed over"})`}`);
-		return `${l.line}: ${[pauseText(l, now), ...l.holders.map((h) => holderText(h, ranOf(now))), ...(wait.length ? [`waiting: ${wait.join(", ")}`] : [])].filter(Boolean).join("; ") || "free"}`;
+		return `${l.line}: ${[l.lent, pauseText(l, now), ...l.holders.map((h) => holderText(h, ranOf(now))), ...(wait.length ? [`waiting: ${wait.join(", ")}`] : [])].filter(Boolean).join("; ") || "free"}`;
 	}), ...used.flatMap((r) => pairs(r.look)).map((p) => `one run may serve both on ${p} (tower_line suggest; they decide)`)];
 }
 
