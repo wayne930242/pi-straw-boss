@@ -262,6 +262,16 @@ test("keyboard navigation keeps the search, opens the selected row and takes one
 	press("Escape"); assert.equal(w.part(".tb-search").value, ""); press("Escape");
 	assert.ok(!w.shell.querySelector(".toolbox"));
 });
+test("with the pane of paused work over the toolbox its own keys leave Escape to the page, which shuts the pane first", async t => {
+	const w = await open(t, async () => demoToolbox()), old = globalThis.matchMedia;
+	t.after(() => Object.assign(globalThis, { matchMedia: old }));
+	const taken = () => { let prevented = false; w.part(".tb-search").bubble("keydown", { key: "Escape", preventDefault() { prevented = true; } }); return prevented; };
+	w.part(".tb-search").type("pi"); w.shell.setAttribute("data-pane", "");
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
+	assert.equal(taken(), false); assert.ok(w.shell.querySelector(".toolbox"));
+	Object.assign(globalThis, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+	assert.equal(taken(), true, "beside it the key is the toolbox's");
+});
 test("a project change names its scope; the reload question waits for a change and survives reads only until dismissed", async t => {
 	const asked: ToolboxRequest[] = [];
 	const w = await open(t, async a => { asked.push(a); const v = demoToolbox(a.project); return a.op === "inherit" ? { ...v, changed: [a.id], undo: "saved" } : v; });
