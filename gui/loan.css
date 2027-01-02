@@ -1,3 +1,7 @@
+@layer standard, theme;
+/* Keep the layer order statement in minified CSS, as in style.css. */
+@media all {
+@layer standard {
 /* The line «his Mac is lent to X» (gui/loan.ts): in ADE's list, above a phone's bar, in Dashboard's header, and under Zen's strip. Loaded with its chunk at the first `net.loan`. */
 .loan-said { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .loan { display: flex; align-items: flex-start; box-sizing: border-box; min-width: 0; color: var(--text); font: 13px/18px var(--sans); text-align: left; text-transform: none; letter-spacing: normal; }
@@ -67,4 +71,6 @@ html[data-mode="ade"] .ade-find > .loan { flex: 1 0 100%; margin: 6px 0 -6px; co
 	[data-view="zen"] #zen > .loan { top: calc(max(12px, env(safe-area-inset-top)) + 80px); left: max(4px, env(safe-area-inset-left)); translate: none; max-width: calc(100vw - 16px); font-size: 13px; }
 	#zen .loan-go { justify-content: start; }
 	#zen .loan-left { text-align: left; }
+}
+}
 }

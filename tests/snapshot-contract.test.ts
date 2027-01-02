@@ -69,7 +69,7 @@ test("the assemblers re-export the original names from one type-only browser con
 			if (id.name === "Net") assert.deepEqual(body.body.map(field => {
 				assert.ok(field.type === "TSPropertySignature" && field.key.type === "Identifier");
 				return field.key.name + (field.optional ? "?" : "");
-			}), ["bases", "plain?", "head?", "trust?", "events?", "link?", "linkStatus?", "yards?", "load?", "board?", "away?", "capacity?", "pool?", "auto?", "lines?", "autoable?", "asks?", "rules?", "need?", "machines?"]);
+			}), ["bases", "loan?", "plain?", "head?", "trust?", "events?", "link?", "linkStatus?", "yards?", "load?", "board?", "away?", "capacity?", "pool?", "auto?", "lines?", "autoable?", "asks?", "rules?", "need?", "machines?"]);
 		}
 	}
 	assert.deepEqual(exposed.sort(), [...Object.values(paths).flat(), "PlainPane", "CommandReceipt"].sort()); // a plain terminal and a receipt have no older name to re-export
