@@ -129,7 +129,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	// The server's event a sent message is for, and the one that started the turn under way: only an event's own message starts a turn that carries it (a steer, the boss's typing, or a notice does not).
 	let startedBy: string | undefined, turnStarter: string | undefined;
 	// The line the boss typed at this pane, the way an event starts a turn: set at the idle `input`, moved at `agent_start`, cleared at `agent_settled`, and numbered per run, so the server counts each typed line once (auto mode, §2).
-	let typedSeq = 0, startedTyped: { text: string; seq: number } | undefined, turnTyped: { text: string; seq: number } | undefined;
+	let typedSeq = 0, startedTyped: { text: string; seq: number; at: number } | undefined, turnTyped: typeof startedTyped;
 	// A quit the server ordered while the turn runs. pi would keep `ctx.shutdown()` itself and honour it at its next idle moment with no way to take it back, so the run holds the order instead: a server that restarted meanwhile (the run claims again) never ordered it, and the run goes on.
 	let quitOrdered = false;
 	// Pin the section at the first turn; `briefSent` tracks the newest brief sent as a message.
@@ -248,7 +248,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 	/** A tower tool of the run: the server does the work as the tower identity and the run only shows what came back. */
 	const tool = async (name: string, args: unknown, toolCallId?: string): Promise<{ text: string; details?: unknown }> => {
 		// The event that started this turn is reported with every call (the head's relay=boss, runs.ts `bossTaken`): the server checks it, the model cannot say it.
-		const answer = await call({ cmd: "run-tool", tool: name, args, ...(toolCallId ? { toolCallId } : {}), ...(turnStarter ? { turn: turnStarter } : {}), ...(turnTyped ? { typed: turnTyped.text, seq: turnTyped.seq } : {}) });
+		const answer = await call({ cmd: "run-tool", tool: name, args, ...(toolCallId ? { toolCallId } : {}), ...(turnStarter ? { turn: turnStarter } : {}), ...(turnTyped ? { typed: turnTyped.text, seq: turnTyped.seq, typedAt: turnTyped.at } : {}) });
 		return { text: text(answer.text) || "(no text)", ...(answer.details !== undefined ? { details: answer.details } : {}) };
 	};
 	// `/boss wait` in the run's own pane (waitcmd.ts): the one /boss command a run takes, typed by the boss. It makes the requests a session makes (the hello secret, never this run's token: `tower-memory` and `boss-waits` stay refused to a run
@@ -523,7 +523,7 @@ export function createRunMode(kit: Kit, look: Pick<ServerLook, "ask"> | undefine
 		// Their words protect the turn from the abort whether or not the server heard them (it may be the very thing that is away): the flag is not undone by a failed request, the rate-limit mark is.
 		bossTyped = true;
 		(bossDoor = "pane"), (bossDoorAt = cfg.now());
-		if (idle()) ((startedTyped = { text: event.text, seq: ++typedSeq }));
+		if (idle()) ((startedTyped = { text: event.text, seq: ++typedSeq, at: cfg.now() }));
 		if (bossSign !== undefined && cfg.now() - bossSign < BOSS_SIGN_MS) return;
 		bossSign = cfg.now();
 		// Not waited for: pi takes the boss's words only after this handler, and a round trip here would let the run's own event start a turn first and the words be refused as "already processing". The request goes out now;

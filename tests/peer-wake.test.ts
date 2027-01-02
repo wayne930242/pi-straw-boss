@@ -4,13 +4,17 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { holdAway } from '../src/away.ts';
 import { deliverPark } from '../src/parkdelivery.ts';
+import { latestReceipt } from '../src/commandmail.ts';
 import { parkedMail } from '../src/parkmail.ts';
+import { PEER_DESCRIPTION, peerParameters } from '../src/callpeer.ts';
+import { MAIL_LIMIT } from '../src/waitparking.ts';
 import { readLedger } from '../src/revive.ts';
 import { parkedRoles, parkRole, recordPath, rolesDir } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { type HeadHost, headTool } from '../src/server/headtools.ts';
 import { DAY } from '../src/waitparking.ts';
 import { type Agent, World } from './fakes.ts';
+import { bob, remoteMessage } from './link/remote-world.ts';
 
 // A main reopens a paused one with call_peer (src/peerwake.ts). With the boss's words of this turn it is his press; without them it waits for room on a red computer and never opens what he paused himself.
 
@@ -23,29 +27,29 @@ function rig() {
 	const dir = world.stateDir, root = join(dir, 'sessions'), clock = { now: at }, data = { red: true, critical: false, fail: false };
 	mkdirSync(root, { recursive: true }); mkdirSync(rolesDir(dir), { recursive: true }); mkdirSync(join(dir, 'capacity', 'load'), { recursive: true });
 	const level = () => writeFileSync(join(dir, 'capacity', 'load', 'pressure.json'), JSON.stringify({ at: clock.now, state: { level: 'red' } })); level();
-	const opened: string[] = [], first: { to: string; text: string }[] = [], told: { to: string; text: string }[] = [], live: string[] = [];
+	const opened: string[] = [], first: { to: string; text: string }[] = [], told: { to: string; text: string; id: string }[] = [], live: string[] = [];
 	const rows = () => parkedRoles(dir), row = (id: string) => rows().find(r => r.park.session === id);
 	const d = { stateDir: dir, root, now: () => clock.now, run: async () => JSON.stringify({ result: { panes: [] } }), sessions: async () => live.map(id => ({ id })), recovering: () => false,
 		workspaces: async () => [{ workspace: 'wA', checkout: dir }, { workspace: 'wB', checkout: dir }], notice: () => true, log(event: string, f: { why?: string }) { if (event === 'dead-sweep-failed') assert.fail(f.why); },
-		parking: { red: () => data.red, critical: async () => data.critical, answered: () => false, deliver: async (_ws: string, to: string, text: string) => { told.push({ to, text }); return { status: 'sent' }; },
+		parking: { red: () => data.red, critical: async () => data.critical, answered: () => false, deliver: async (_ws: string, to: string, text: string, id: string) => { told.push({ to, text, id }); return { status: 'sent' }; },
 			revive: async (_ws: string, { session }: { session: string }) => {
 				if (data.fail) throw new Error('launcher down at /private/folder');
 				const record = row(session)!; opened.push(session); live.push(session);
 				await deliverPark(dir, { record, session, file: record.file, verdict: { state: 'dead', reason: 'parked' } }, async (to, text) => { first.push({ to, text }); return { status: 'sent' }; }, d.now);
 			} } } as unknown as DeadWatchDeps;
 	const server = createDeadWatch(d);
-	const park = (n: number, name: string, workspace = 'wA') => {
+	const park = (n: number, name: string, workspace = 'wA', more = {}) => {
 		const id = `beefface-0000-4000-8000-00000000000${n}`, file = join(root, `stamp_${id}.jsonl`);
 		writeFileSync(file, `${JSON.stringify({ type: 'session', id, cwd: dir })}\n`);
 		writeFileSync(recordPath(dir, file), JSON.stringify({ role: 'main', workspace, tab: `t${n}`, pane: `p${n}`, file, at: at - DAY }));
-		parkRole(dir, file, `p${n}`, at - DAY, { session: id, name, why: 'CI', until: at + 5 * DAY, links: [], tickets: [] });
+		parkRole(dir, file, `p${n}`, at - DAY, { session: id, name, why: 'CI', until: at + 5 * DAY, links: [], tickets: [], ...more });
 		return { id, file };
 	};
 	return { dir, clock, data, opened, first, told, row, park, missed: (file: string) => readLedger(dir, file).missed, look: async (ms = 60_000) => { clock.now += ms; level(); await server.sweep(); } };
 }
 type Rig = ReturnType<typeof rig>;
 async function sender(w: Rig, id = 'alpha', pane = 'wA:p1', tab = 'wA:t1') {
-	const a = world.agent({ id, name: 'Alpha', pane, tab, ui: true, deps: { now: () => w.clock.now } }), submit = a.terminalEditor();
+	const a = world.agent({ id, name: 'Alpha', pane, tab, ui: true, deps: { now: () => w.clock.now, memoryCritical: async () => w.data.critical } }), submit = a.terminalEditor();
 	await a.start(); await a.promote();
 	return { a, says: async (text: string) => { submit(text); await a.fire('input', { source: 'interactive', text }); await a.fire('before_agent_start', { messageType: 'user', prompt: text, systemPromptOptions: { sections: {} } }); } };
 }
@@ -102,7 +106,7 @@ test('a tower that carries his words of its turn opens it at once, in a pi tower
 	const w = rig(), { id } = w.park(1, 'Build'), head = w.park(2, 'Docs', 'wB'), tower = world.tower('tower-a', 'wA:t9', 'wA:p9', true, { now: () => w.clock.now }), submit = tower.terminalEditor(); await tower.start();
 	const revive = (quote: string) => tower.tool('boss_revive_main', { action: 'revive', session: 'Build', reason: 'Prepare the next series.', quote });
 	await assert.rejects(revive(words), /verbatim/); submit(words); await tower.fire('input', { source: 'interactive', text: words }); await tower.fire('before_agent_start', { messageType: 'user', prompt: words, systemPromptOptions: { sections: {} } });
-	await revive(words); const host = { boardDir: join(w.dir, 'board'), now: () => w.clock.now } as unknown as HeadHost, ask = (his: string[]) => headTool(host, 'boss_revive_main', { action: 'revive', session: head.id, reason: 'Go on.', quote: words }, { his });
+	await revive(words); const host = { boardDir: join(w.dir, 'board'), now: () => w.clock.now } as unknown as HeadHost, ask = (his: string[]) => headTool(host, 'boss_revive_main', { action: 'revive', session: head.id, reason: 'Go on.', quote: words }, { his: his.map(text => ({ text })) });
 	await assert.rejects(ask(['Something else.']), /verbatim/); await ask([words]);
 	await w.look(); assert.deepEqual(w.opened.sort(), [id, head.id]); assert.match(w.first[0]!.text, /From tower .*: Prepare the next series\./);
 });
@@ -112,4 +116,63 @@ test('intercom to a paused main names the call that opens it', async () => {
 	const mail = async (details: object, more = {}) => JSON.stringify(await parkedMail(kit, { content: [], details, input: { to: id, action: 'send', message: 'Look', ...more } } as never, () => false));
 	assert.match(await mail({ delivery: 'queued', delivered: true }, { noWake: true }), /call_peer \{to: .*quote/); assert.match(await mail({ delivery: 'queued', delivered: true }), /asked for its wake.*call_peer \{to: .*quote/);
 	holdAway(w.dir, id, {}, at); assert.match(await mail({ delivery: 'queued', delivered: true }), /reads this when he continues\..*call_peer \{to: .*quote/);
+});
+
+test('the texts a main reads before its first try name call_peer and his words', () => {
+	assert.match(PEER_DESCRIPTION, /reopens a paused main/);
+	assert.match(JSON.stringify(peerParameters()), /"description":"His words this turn: wakes it now\."/);
+	assert.match(MAIL_LIMIT, /call_peer \(to: main\).*quote/);
+});
+
+test('each failed wake is told under its own id', async () => {
+	const w = rig(), { id } = w.park(1, 'Build'), { a, says } = await sender(w); await says(words); w.data.fail = true;
+	for (let n = 0; n < 2; n++) { await wake(a, 'Build', words); for (let i = 0; i < 4; i++) await w.look(); }
+	assert.equal(w.told.length, 2, id); assert.notEqual(w.told[0]!.id, w.told[1]!.id);
+});
+
+test('words from before his pause do not open it', async () => {
+	const w = rig(), { id } = w.park(1, 'Build'), { a, says } = await sender(w); await says(words);
+	w.clock.now += 60_000; holdAway(w.dir, id, {}, w.clock.now); await w.look();
+	await assert.rejects(wake(a, 'Build', words), /the boss paused it after those words/); await w.look(); assert.deepEqual(w.opened, []);
+});
+
+test('his answer to a parked question does not read as settling nothing', async () => {
+	const w = rig(); w.park(1, 'Build', 'wA', { boss: { need: 'Which colour', next: at + DAY } }); const { a, says } = await sender(w); await says('Use blue.');
+	await wake(a, 'Build', 'Use blue.'); await w.look();
+	assert.match(w.first[0]!.text, /his words below settle what they answer/); assert.doesNotMatch(w.first[0]!.text, /end this turn/);
+});
+
+test('red and memory critical: the answer without a quote says so too', async () => {
+	const w = rig(); w.park(1, 'Build'); const { a } = await sender(w); w.data.critical = true;
+	assert.match(await wake(a, 'Build'), /Memory is critically short/);
+});
+
+test('the first turn holds a message once: asked without and then with his words, and a tower that repeats', async () => {
+	const w = rig(), one = w.park(1, 'Build'), { a, says } = await sender(w); await says(words);
+	await wake(a, 'Build'); await wake(a, 'Build', words);
+	assert.equal(w.missed(one.file).length, 1);
+	const two = w.park(2, 'Docs', 'wB'), tower = world.tower('tower-a', 'wA:t9', 'wA:p9', true, { now: () => w.clock.now }), submit = tower.terminalEditor(); await tower.start();
+	submit(words); await tower.fire('input', { source: 'interactive', text: words }); await tower.fire('before_agent_start', { messageType: 'user', prompt: words, systemPromptOptions: { sections: {} } });
+	const host = { boardDir: join(w.dir, 'board'), now: () => w.clock.now } as unknown as HeadHost, ask = () => headTool(host, 'boss_revive_main', { action: 'revive', session: two.id, reason: 'Go on.', quote: words }, { his: [{ text: words, at }] });
+	await ask(); w.clock.now += 1000; await ask(); assert.equal(w.missed(two.file).length, 1);
+});
+
+test('the command center that repeats a call leaves no receipt open', async () => {
+	const w = rig(); w.park(1, 'Build'); const { a, says } = await sender(w);
+	const got = a.tool('boss_duty', { command: true, reason: 'take messages' });
+	for (let i = 0; i < 1000 && !a.dialogs.length; i++) await new Promise(r => setImmediate(r));
+	a.dialogs[0]!.settle(true); await got; await says(words);
+	await wake(a, 'Build', words); await wake(a, 'Build', words); await w.look(); await w.look();
+	assert.equal(w.first.length, 1); assert.equal(latestReceipt(w.dir, 'out')?.received, true);
+});
+
+test('a turn of a teammate, and a main opened for one, wake nobody, with or without a quote', async () => {
+	const w = rig(), { id } = w.park(1, 'Build'), { a, says } = await sender(w); await says(words);
+	await a.fire('message_start', { message: remoteMessage(bob) });
+	const shut = async (who: Agent) => { for (const q of [words, undefined]) await assert.rejects(wake(who, q ? 'Build' : id, q)); assert.equal(w.row(id)!.park.wake, undefined); };
+	await shut(a);
+	world.herdr.addTab('wA:t6', 'peer'); world.herdr.addPane('wA:p6', 'wA:t6').tokens = { sb_open_main: '1', sb_opened_by: 'link:DEVICE01' };
+	const linked = world.agent({ id: 'peer-main', pane: 'wA:p6', tab: 'wA:t6', ui: true, env: { STRAW_BOSS_ROLE: 'main' }, deps: { now: () => w.clock.now } }), submit = linked.terminalEditor(); await linked.start();
+	submit(words); await linked.fire('input', { source: 'interactive', text: words }); await linked.fire('before_agent_start', { messageType: 'user', prompt: words, systemPromptOptions: { sections: {} } });
+	await shut(linked);
 });

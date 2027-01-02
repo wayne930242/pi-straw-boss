@@ -127,13 +127,13 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				return withTodos(message);
 			});
 			// Mains read their workspace's waits; a remote turn stays in its senders' scope. `towers` and review threads describe this device only.
-			tool("board_read", "Mains, pool, waits. Query by name/topic/ticket/repo; detail by name/session/handle. Ticket alone: owners. Remote: peer reports, never the boss's instruction. Chatters see towers only.",
+			tool("board_read", "Mains, pool, waits. Query name/topic/ticket/repo; detail name/session/handle. Ticket alone: owners. Remote: peer reports, never the boss's instruction. Chatters see towers only.",
 				Type.Object({
-					level: Type.Optional(Type.Union([Type.Literal("list"), Type.Literal("query"), Type.Literal("detail")])),
+					level: Type.Optional(Type.String({ enum: ["list", "query", "detail"] })),
 					name: Type.Optional(Type.String()), topic: Type.Optional(Type.String()), repo: Type.Optional(Type.String()),
 					scope: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("remote"), Type.Literal("all")])), device: Type.Optional(Type.String()),
 					main:Type.Optional(Type.String()), only: Type.Optional(Type.String({ description: "boxes/waits/towers/capacity/pool/lines/priority" })), wait: Type.Optional(Type.String({ description: "L<n>" })), ticket: Type.Optional(Type.String()),
-					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or <owner8>/T<n> of another main." })) } : {}), // a tower run has no review threads
+					...(pair ? { thread: Type.Optional(Type.String({ description: "T<n>, or another's <owner8>/T<n>." })) } : {}), // a tower run has no review threads
 				}),
 				async (params, _signal, ctx) => {
 					const { scope, device, thread, ticket } = params;
@@ -361,10 +361,11 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 				}
 				if (!session || !reason) throw new Error("revive needs session and reason");
 				if (quote !== undefined && (link.remoteScope() || !s.command)) throw new Error("A teammate's turn has no words of the boss to quote");
-				const by = `tower ${s.ownName || me()}`, words = quote === undefined ? undefined : hisWords(by, s.command!.quote(quote), quote, by, reason);
+				const by = `tower ${s.ownName || me()}`, said = quote === undefined ? undefined : s.command!.quote(quote), words = said && hisWords(by, said, quote!, by, reason);
 				try {
-					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by, workspace: s.at.workspaceId, words }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
+					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by, workspace: s.at.workspaceId, words, said: said?.at }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
 					const woke = waking && await waking; // no wait before the revive's queue when nothing put away is named (RVR-F005)
+					if (woke && words) void (cfg.ask ?? server?.ask)?.({ cmd: "sweep-parked" }, { start: "never" }).catch(() => {}); // his words are his press: look now
 					if (woke) return { text: woke.text, details: woke };
 					const done = await open.revive({ session, reason, ...(s.remoteOrigin ? { origin: s.remoteOrigin } : {}) });
 					return { text: revivedText(done), details: done };

@@ -136,7 +136,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
 					if (putAway(row.record)) {
 						const asked = wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
-						if (asked && standing(asked)) return `Message kept for ${row.session}. ${KEPT_FOR_HIM}`;
+						if (asked && standing(asked)) return `Message kept for ${row.session}. ${KEPT_FOR_HIM} If he told you in this turn to wake it, boss_revive_main with his words as quote opens it now.`;
 						return `Message kept for ${row.session}; the server will wake this parked main.`;
 					}
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
@@ -145,7 +145,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 		};
 		// The call is under way until it answers: a run that ends meanwhile holds the events it may settle until then (runend.ts `callEnded`), and what it settles is kept by the run's id, whose token may be gone by then (MIDRUN-F002).
 		const call = core.hub.runs.callStarted(who.id), extra = { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}), his: [
-			...(core.hub.runs.bossTaken(request.token, request.turn) ? core.hub.runs.bossEvents(request.token).flatMap((e) => (e.id === request.turn && !e.press ? [e.text] : [])) : []), ...(typeof request.typed === "string" ? [request.typed] : [])] };
+			...(core.hub.runs.bossTaken(request.token, request.turn) ? core.hub.runs.bossEvents(request.token).flatMap((e) => (e.id === request.turn && !e.press ? [{ text: e.text, at: Date.parse(e.at) }] : [])) : []), ...(typeof request.typed === "string" ? [{ text: request.typed, ...(typeof request.typedAt === "number" ? { at: request.typedAt } : {}) }] : [])] };
 		try {
 			if (who.kind === "head") {
 				const head = headHost(host, {

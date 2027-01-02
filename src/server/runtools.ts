@@ -303,7 +303,9 @@ export function refuseTogether(args: Record<string, unknown>): void {
 	}
 }
 
-export interface CallExtra { toolCallId?: string; /** The id of the taken event that started the run's current turn, as the run's extension reports it (the head's relay); the server checks it. */ turn?: string; /** What the boss wrote in this turn, read by the server itself: a quote of his has to be in it. */ his?: readonly string[] }
+export interface CallExtra { toolCallId?: string; /** The id of the taken event that started the run's current turn, as the run's extension reports it (the head's relay); the server checks it. */ turn?: string; /** What the boss wrote in this turn, read by the server itself: a quote of his has to be in it. */ his?: readonly His[] }
+/** A message of his in this turn, with when he wrote it where the server knows. */
+export interface His { text: string; at?: number }
 
 export async function runTool(host: ToolHost, kind: Kind, name: string, args: Record<string, unknown>, extra: CallExtra = {}): Promise<ToolResult> {
 	if (!(TOOLS as readonly string[]).includes(name)) throw new Error(`No such tool: ${name}`);
@@ -845,7 +847,7 @@ async function openDispatched(host: ToolHost, args: Record<string, unknown>, ext
  * `boss_revive_main` of a local run (docs/specs/2026-11-23-tower-revive.md §4): `list` the mains and trains of the workspace with a role record and their state, or `revive` one. An ally run and the head never reach this (the tool is not in their
  * sets), so a peer's text cannot revive a session of this computer.
  */
-async function reviveTool(host: ToolHost, args: Record<string, unknown>, his?: readonly string[]): Promise<ToolResult> {
+async function reviveTool(host: ToolHost, args: Record<string, unknown>, his?: readonly His[]): Promise<ToolResult> {
 	const dir = dirname(host.boardDir), ws = host.who.workspace;
 	if (!host.dead || !host.revive) throw new Error("This tower revives no mains (the head tower opens none)");
 	const action = args.action ?? "list";
@@ -858,7 +860,7 @@ async function reviveTool(host: ToolHost, args: Record<string, unknown>, his?: r
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);
 	const words = passedOn(host, `tower ${host.label}`, args, reason, his);
 	try {
-		const waking = wakeByTower(dir, session, reason, { by: `tower ${host.label}`, workspace: ws, words }, host.now(), host.dead), woke = waking && await waking;
+		const waking = wakeByTower(dir, session, reason, { by: `tower ${host.label}`, workspace: ws, ...words }, host.now(), host.dead), woke = waking && await waking;
 		if (woke) return { text: woke.text, details: woke };
 		const done = await host.revive({ session, reason });
 		return { text: revivedText(done), details: done };
@@ -869,21 +871,24 @@ async function reviveTool(host: ToolHost, args: Record<string, unknown>, his?: r
 }
 
 /** The words of his that a tower passes on with a wake, which make it his press; undefined when it quotes none. */
-function passedOn(host: ToolHost, by: string, args: Record<string, unknown>, reason: string, his: readonly string[] = []): string | undefined {
-	const quote = opt(args, "quote"), part = quote === undefined ? undefined : his.map((text) => quoted(text, quote)).find(Boolean);
-	if (quote !== undefined && !part) throw new Error("quote has to be the boss's verbatim words to you in this turn, whole sentences or lines only");
-	return quote === undefined ? undefined : hisWords(by, { at: host.now(), part: part === "part" }, quote, by, reason);
+function passedOn(host: ToolHost, by: string, args: Record<string, unknown>, reason: string, his: readonly His[] = []): { words?: string; said?: number } {
+	const quote = opt(args, "quote");
+	if (quote === undefined) return {};
+	const found = his.flatMap(({ text, at }) => ((part) => (part ? [{ part, at }] : []))(quoted(text, quote)))[0];
+	if (!found) throw new Error("quote has to be the boss's verbatim words to you in this turn, whole sentences or lines only");
+	const said = found.at ?? host.now();
+	return { said, words: hisWords(by, { at: said, part: found.part === "part" }, quote, by, reason) };
 }
 
 /** The head's `boss_revive_main`: it opens no main itself. It asks for the wake of a put-away one, of any workspace, and that workspace's own opener reopens it. */
-export function headWake(host: ToolHost, args: Record<string, unknown>, his?: readonly string[]): ToolResult {
+export function headWake(host: ToolHost, args: Record<string, unknown>, his?: readonly His[]): ToolResult {
 	const dir = dirname(host.boardDir);
 	if ((args.action ?? "list") === "list") return { text: foldLine(awayOf(dir, host.now()), host.now()) ?? "Nothing is paused.", details: awayCounts(awayOf(dir, host.now())) };
 	if (args.action !== "revive") throw new Error("action is list or revive");
 	const session = str(args, "session", 200), reason = str(args, "reason", 300);
-	const words = passedOn(host, "the head tower", args, reason, his);
+	const { words, said } = passedOn(host, "the head tower", args, reason, his);
 	try {
-		const woke = wakeAway(dir, session, { by: "the head tower", words: words ?? reason, press: words !== undefined }, host.now());
+		const woke = wakeAway(dir, session, { by: "the head tower", words: words ?? reason, press: words !== undefined, said, plain: { from: "the head tower", text: reason.trim() } }, host.now());
 		if (woke) return { text: woke.text, details: woke };
 	} catch (error) {
 		throw error instanceof ReviveRefused ? new Error(`Not revived: ${error.message}`) : error;

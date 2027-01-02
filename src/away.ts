@@ -5,7 +5,7 @@ import { capDir, readCaps } from './capacity.ts';
 import { fromTail, todoSnapshot } from './peertargets.ts';
 import { devicePool } from './pool/store.ts';
 import { line } from './safetext.ts';
-import { type DeadRow, goesBy, idOfName, noteMissed, ownMail, readLedger, ReviveBusy, ReviveRefused, takeLock } from './revive.ts';
+import { type DeadRow, goesBy, idOfName, noteMissed, ownMail, readLedger, ReviveBusy, ReviveRefused, takeLock, updateLedger, type Missed } from './revive.ts';
 import { changePark, holdRole, parkedRoles, readRecords, reopenRole, type Sleeping } from './roles.ts';
 import { closedTabs, type ClosedTab, forgetClosed } from './selfwrap.ts';
 import { diskFate } from './server/carfate.ts';
@@ -208,17 +208,24 @@ export function keepHeld(dir: string, who: string, now: number): { session: stri
  * His pause takes only his. Undefined when nothing put away goes by that name; a refusal throws.
  * `press`: another session asks with his words of this turn, which the caller has checked (quoted.ts), so it is his press. `dlv`: the receipt of his words (commandmail.ts). `critical`: memory is critically short now.
  */
-export function wakeAway(dir: string, who: string, o: { by: string; words?: string; workspace?: string; /** Said instead of whose hand it was. */ why?: string; press?: boolean; dlv?: string; critical?: boolean }, now: number): { session: string; name: string; status: 'asked' | 'waiting for room' | 'already asked'; text: string } | undefined {
+export function wakeAway(dir: string, who: string, o: { by: string; words?: string; workspace?: string; /** Said instead of whose hand it was. */ why?: string; press?: boolean; critical?: boolean; /** When he typed the words that make this his press. */ said?: number; /** The same message as its sender left it without his words: the quoted one takes its place. */ plain?: { from: string; text: string }; /** The command center's receipt for the words, made only when they are newly kept. */ receipt?: () => string }, now: number): { session: string; name: string; status: 'asked' | 'waiting for room' | 'already asked'; text: string } | undefined {
 	const hit = find(dir, who, now, o.workspace);
 	if (!hit) return;
 	const words = o.words?.trim(), { session, name } = 'parked' in hit ? hit.parked.park : hit.closed, his = (o.by === BOSS || !!o.press) && o.why === undefined, reason = o.why ?? (his ? BY_HAND : `${line(o.by)} opened it by hand.`), pressed = his ? true as const : undefined;
-	const note = (file: string) => { if (words && !readLedger(dir, file, session).missed.some(m => !m.broker && m.from === o.by.slice(0, 80) && m.text === words)) noteMissed(dir, file, now, o.by, words, o.dlv); };
+	const note = (file: string) => {
+		if (!words) return;
+		const { plain } = o, same = (m: Missed, from: string, text: string) => !m.broker && m.from === from.slice(0, 80) && m.text === text;
+		if (o.said !== undefined && plain) updateLedger(dir, file, now, l => { l.missed = l.missed.filter(m => !same(m, plain.from, plain.text) && !same(m, o.by, plain.text)); });
+		if (!readLedger(dir, file, session).missed.some(m => same(m, o.by, words))) noteMissed(dir, file, now, o.by, words, o.receipt?.(), false, undefined, his);
+	};
 	const red = redNow(dir, now);
-	let already = false, critical = red && !!o.critical, free = his, barred = false, asked = now;
+	let already = false, critical = red && !!o.critical, free = his, barred = false, stale = false, asked = now;
 	if ('parked' in hit) {
 		const { file, ended } = hit.parked;
 		const kept = changePark(dir, file, ended.at, p => {
-			barred = !his && standing(p);
+			// A pause he pressed after those words is his later decision.
+			stale = o.said !== undefined && standing(p) && p.byBoss!.at >= o.said;
+			barred = stale || !his && standing(p);
 			if (barred) return p;
 			already = !!p.wake && !p.failed;
 			if (already && his && !p.pressed) p = { ...p, pressed, red: p.critical && p.red, wake: p.wake!.endsWith(BY_HAND) ? p.wake : `${p.wake} ${BY_HAND}` }; // the first cause stays; his press counts as his input, and it waits for room no longer
@@ -226,6 +233,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 			note(file);
 			return already ? p : { ...p, wake: reason, wakeAt: now, hand: true, pressed, red: undefined, unmet: undefined, ends: undefined, advice: undefined, failed: undefined, told: undefined, failures: 0 };
 		});
+		if (stale) throw new ReviveRefused(`${line(name)}: the boss paused it after those words; only he continues it, or new words of his that say to wake it.`);
 		if (barred) throw new ReviveRefused(`${line(name)}: ${HIS_PAUSE}.${o.why === undefined ? ' If he told you in this turn to wake it, pass his words as quote.' : ''}`);
 		if (!kept) throw new PauseRefusal(`${line(name)} is open again: write to it there.`, 'running');
 	} else {
@@ -245,7 +253,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		text: `${already ? `${label} is already being reopened${words ? '; your words go with it' : ''}.` : his ? 'parked' in hit ? `Continuing ${label}.` : `Opening ${label} again.` : `Wake requested for ${label}.`} ${when} Its waits stay as they were.` };
 }
 /** A tower's `boss_revive_main` on a put-away main of its workspace; undefined, at once, when `session` names none. A dead or quit main of that name there comes first: `rows` lists them. `words`: his, when the tower passes them on. */
-export function wakeByTower(dir: string, session: string, reason: string, o: { by: string; workspace?: string; words?: string }, now: number, rows: () => Promise<DeadRow[]>) {
+export function wakeByTower(dir: string, session: string, reason: string, o: { by: string; workspace?: string; words?: string; said?: number }, now: number, rows: () => Promise<DeadRow[]>) {
 	const q = session.trim(), named = [...parkedRoles(dir).map(r => r.park), ...closedTabs(dir, now)].some(x => goesBy(x, q));
-	return named ? rows().then(all => all.some(r => !putAway(r.record) && goesBy(r, q)) ? undefined : wakeAway(dir, session, { ...o, words: o.words ?? reason, press: o.words !== undefined }, now)) : undefined;
+	return named ? rows().then(all => all.some(r => !putAway(r.record) && goesBy(r, q)) ? undefined : wakeAway(dir, session, { ...o, words: o.words ?? reason, press: o.words !== undefined, plain: { from: o.by, text: reason.trim() } }, now)) : undefined;
 }

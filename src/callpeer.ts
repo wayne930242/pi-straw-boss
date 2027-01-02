@@ -25,13 +25,13 @@ import { checkoutProject, repoRoot } from "./train/appsconfig.ts";
 export const PEER_TOOL = "call_peer";
 const TARGETS = ["sender", "caller", "main", "integrator", "releaser", "lead", "command"] as const;
 type To = (typeof TARGETS)[number];
-export const PEER_DESCRIPTION = "Message a peer. main of: name/item/tab/session. command: boss questions only. ask for reply.";
+export const PEER_DESCRIPTION = "Message a peer; reopens a paused main. main of: name/item/tab/session. command: boss questions only. ask for reply.";
 export const peerParameters = () => Type.Object({
 	// An enum, not a union of literals: 89 bytes fewer on every turn (pi-ai's validator checks `enum`).
 	to: Type.Unsafe<To>(Type.String({ enum: TARGETS })),
 	of: Type.Optional(Type.String()),
 	message: Type.String(),
-	quote: Type.Optional(Type.String()),
+	quote: Type.Optional(Type.String({ description: "His words this turn: wakes it now." })),
 	ask: Type.Optional(Type.Boolean()),
 });
 /** The roles that send to peers: not a tower (tower_send, tower_reply), and a subagent never registers it. */
@@ -48,7 +48,7 @@ export interface PeerDeps extends Pick<Reach, "post" | "read" | "openTower"> {
 }
 
 /** Returns the registration, made once at the join (a joined session's tools come then); the active set follows the role at every run's start. */
-export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync, remote, sweep, critical = () => memoryCritical() }: PeerDeps): () => void {
+export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync, remote, sweep, critical = cfg.memoryCritical ?? (() => memoryCritical()) }: PeerDeps): () => void {
 	let registered = false;
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
@@ -128,9 +128,12 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 	const wake = async (asleep: Sleeping, message: string, quote: string | undefined) => {
 		const { session, boss, name: called } = asleep.park, held = s.command?.held(), name = line(pi.getSessionName() || s.ownName || me().slice(0, 8)).slice(0, 26), at = cfg.now();
 		const said = quote === undefined ? undefined : s.command!.quote(quote), words = said ? hisWords(held ? 'the command center' : name, said, quote!, held ? 'the main' : name, message) : message.trim();
-		const mark = said && held ? sending(guiDir, me(), { id: session, name: called }, words, at) : undefined;
+		const sender = `main ${name} (session ${me()})`;
+		let mark: ReturnType<typeof sending> | undefined;
 		let done: ReturnType<typeof wakeAway>;
-		try { done = wakeAway(guiDir, session, { by: mark ? me() : `main ${name} (session ${me()})`, words, press: !!said, ...(mark && { dlv: mark.dlv }), critical: !!said && await critical() }, at); }
+		try { const receipt = () => (mark = sending(guiDir, me(), { id: session, name: called }, words, at)).dlv;
+			done = wakeAway(guiDir, session, { by: said && held ? me() : sender, words, press: !!said, said: said?.at, plain: { from: sender, text: message.trim() }, ...(said && held && { receipt }), critical: await critical() }, at);
+		}
 		catch (error) { throw error instanceof ReviveRefused ? new Error(`Not opened, nothing kept: ${error.message}`) : error; }
 		if (!done) throw new Error('The pause ended meanwhile. Nothing sent: call again.');
 		mark?.sent();

@@ -42,7 +42,7 @@ function outcome(dir: string, { file, since, session, name }: Asked): [string, s
 	if (away?.park.byBoss && readLedger(dir, file).parkedDelivery?.since !== since) return ['paused', `${who} was not opened: the boss paused it again. It reads your message when he continues.`];
 	return ['open', `${who} is open and has your message.`];
 }
-/** At the end of each look. The file goes once its sender took the line, which goes under one id, so a second try is no second message. A sender that is gone is not looked for after a day. */
+/** At the end of each look. The file goes once its sender took the line, which goes under one id for each call, so a second try is no second message and a second call is heard again. A sender that is gone is not looked for after a day. */
 export async function tellAsked(dir: string, now: number, send: (to: string, text: string, id: string) => Promise<{ status: string }>) {
 	let names: string[];
 	try { names = readdirSync(folder(dir)).filter(n => n.endsWith('.json')); } catch { return; }
@@ -51,7 +51,7 @@ export async function tellAsked(dir: string, now: number, send: (to: string, tex
 		try {
 			const asked = JSON.parse(readFileSync(path, 'utf8')) as Asked, end = outcome(dir, asked);
 			if (!end) continue;
-			const sent = await send(successorOf(asked.to, handovers(dir), ''), end[1], `woke-${name.slice(0, -5)}-${asked.since}-${end[0]}`).catch(() => undefined);
+			const sent = await send(successorOf(asked.to, handovers(dir), ''), end[1], `woke-${name.slice(0, -5)}-${asked.at}-${end[0]}`).catch(() => undefined);
 			if (sent?.status === 'sent' || now - asked.at > DAY) rmSync(path, { force: true });
 		} catch { rmSync(path, { force: true }); /* unreadable: it names nobody */ }
 	}

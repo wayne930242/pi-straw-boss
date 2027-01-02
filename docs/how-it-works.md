@@ -4309,7 +4309,7 @@ An older sb in a tab that still runs reads the record as an ordinary parked one.
 | With his words of this turn in `quote` | It counts as his press: the server looks at once, and only critically short memory holds it back | Opens |
 | Without them | It waits up to 10 minutes for room, and the answer says until when | Stays shut: the call is refused, and nothing is kept |
 
-The quote must be whole sentences or lines that he typed in that pane in this turn; the command center may also quote what was forwarded to it. A turn that came from a teammate's device wakes nobody, nor does a main opened for one. The reopened main reads his words and the time apart from the caller's message.
+The quote must be whole sentences or lines that he typed in that pane in this turn; the command center may also quote what was forwarded to it. A turn that came from a teammate's device wakes nobody, nor does a main opened for one. The reopened main reads his words and the time apart from the caller's message. Words he typed before he paused that main do not open it. The message stands once in the first turn, also when the caller asked without the quote and then with it.
 
 When the wake has ended, the caller gets one message: the main is open, or it could not be opened. The server notes whom to tell in `wake-asked/` in its state folder, so a restart does not lose it. A main that handed over meanwhile is told at its successor.
 
