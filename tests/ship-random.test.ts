@@ -130,6 +130,33 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		blames = false;
 		forced = undefined;
 	};
+	/** One that somebody merged by hand is red in its first check, and an urgent one waits. */
+	const redByHand = async (): Promise<void> => {
+		world.killAt = undefined;
+		world.restart();
+		sure = true;
+		forced = (c) => (c === merge ? "real" : { code: 0 });
+		await world.call({ do: "go", role: "boss" });
+		for (let i = 0; i < 4; i++) { free({ code: 0 }); await world.later(20 * MIN); }
+		if (!world.state.holds.lane && !world.state.join) {
+			steps.push("a first check red by hand");
+			forced = () => "held";
+			const { dir, head } = world.branch("fix/red-by-hand", { [`f${files++}.txt`]: "x\n" });
+			await world.call({ cwd: dir });
+			await world.settle();
+			const waits = world.running.includes("check") && world.hand(head);
+			if (waits) hands.push(world.tip());
+			forced = (c) => (c === merge ? "real" : { code: 0 });
+			await world.call({ cwd: world.branch("fix/now-too", { [`f${files++}.txt`]: "x\n" }).dir, urgent: "now" });
+			let n = 0;
+			world.killAt = () => ++n > 100;
+			if (waits) { world.release("check", { code: 1 }); met("a first check red by hand, an urgent one waiting"); }
+			await world.settle();
+			assert.ok(!world.dead, `it goes round, seed ${seed}: ${world.kinds().slice(-600)}`);
+			world.killAt = undefined;
+		}
+		forced = undefined;
+	};
 	for (let i = 0; i < STEPS; i++) {
 		const [name, act] = one(calls);
 		steps.push(name);
@@ -140,6 +167,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		await check(world, tips, hands, `seed ${seed}: ${steps.join(", ")}`);
 	}
 	if (merge) await lostUnderMerge(); else await besideBlame();
+	await redByHand();
 	// Whatever happened, once commands pass and time goes on every accepted entry reaches an end, or stands under a stop somebody was told of.
 	world.killAt = undefined;
 	sure = true;
@@ -250,6 +278,6 @@ function order(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEve
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 2, "one gets off beside a blame": 2, "killed beside a blame": 1, "a fault no entry brought": 2 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 2, "one gets off beside a blame": 2, "killed beside a blame": 1, "a fault no entry brought": 2, "a first check red by hand, an urgent one waiting": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });
