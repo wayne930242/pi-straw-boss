@@ -6,7 +6,7 @@ import { changedFiles, mergeTrees, onlyRelease } from "../src/ship/git.ts";
 import { entryOf, unmet } from "../src/ship/needs.ts";
 import { git, type ShipWorld } from "./ship-world.ts";
 
-// The judge of the lane for the random runs (docs/specs/2027-01-01-ship-registry.md, "Invariants"): what is merged passed and was read as it stands, and nobody waits without a word. ship-random.test.ts and ship-both-random.test.ts ask it.
+// The judge of the lane for the random runs (docs/specs/2027-01-01-ship-registry.md, "Invariants"): what is merged passed and was read as it stands, and nobody waits without a word. ship-random.test.ts and ship-both-run.ts ask it.
 
 /** Mulberry32: the same seed gives the same run. */
 export const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
