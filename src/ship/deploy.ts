@@ -7,7 +7,7 @@ import { recordRelease, releaseRecorded } from "../pool/releases.ts";
 import { decide, proof } from "./decision.ts";
 import type { Body, Result } from "./events.ts";
 import { openTabs, type Run, type State, type Version } from "./fold.ts";
-import { baseRef, checkoutAt, contains, git, remoteOf, shaOf, umbrellaAt } from "./git.ts";
+import { baseRef, checkoutAt, contains, git, shaOf, umbrellaAt } from "./git.ts";
 import { AGAIN_MS, FAILING_MS, refusal, soft } from "./lane.ts";
 import type { Part, PartDeps } from "./parts.ts";
 import { type Command, commandEnv, type Exit, wordOf } from "./run.ts";
@@ -53,7 +53,7 @@ export function createDeploys(d: PartDeps): Part {
 	async function fetch(ms = FETCH_MS): Promise<void> {
 		if (now() - fetched < ms) return;
 		fetched = now();
-		await fetchTags(root());
+		await fetchTags(root(), await d.remote());
 	}
 	/** Whether a command of the target still runs. One that ended is written down. One that never started is not started now: what was read before it may be long past. */
 	async function running(key: string): Promise<boolean> {
@@ -185,7 +185,7 @@ export function createDeploys(d: PartDeps): Part {
 	}
 	/** The targets on the base as it was last fetched; a file that does not read leaves those in force. */
 	async function settings(): Promise<void> {
-		const s = st(), tip = s.on === "on" ? await shaOf(root(), baseRef(s.base!, await remoteOf(root()) !== undefined)) : undefined, read = tip ? await settingsAt(root(), tip) : undefined;
+		const s = st(), tip = s.on === "on" ? await shaOf(root(), baseRef(s.base!, await d.remote())) : undefined, read = tip ? await settingsAt(root(), tip) : undefined;
 		if (read?.ok && JSON.stringify(read.settings.targets) !== JSON.stringify(targetsOf(st()))) add({ ev: "settings", settings: read.settings });
 	}
 	/** A version with a number as its tag that is live somewhere: who waits for that release goes on. */

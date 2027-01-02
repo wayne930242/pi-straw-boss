@@ -11,10 +11,10 @@ import { type Question, questions, yesTo } from "./allow.ts";
 import { entriesOf } from "./brief.ts";
 import { derive, REPAIR_LINES, sinceReview, subjects, ticketsIn } from "./derive.ts";
 import { type Body, type Finding, type Pressed, type Said, type Settings, type ShipEvent, shipTab, type Word } from "./events.ts";
-import { broken, type Entry, gateGreen, goodVerdict, joining, landing, lastOf, mayTry, mergeRuns, openTabs, pressedOn, serious, type State, unread, waiting } from "./fold.ts";
+import { broken, type Entry, gateGreen, goodVerdict, joining, landing, lastOf, mayTry, mergeRuns, neverTested, openTabs, pressedOn, serious, type State, unread, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, mergeTrees, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
-import { circle, inBase, isCommit, needName, needOn, type StateOf, unmet } from "./needs.ts";
+import { circle, inBase, isCommit, lacking, needName, needOn, type StateOf, unmet } from "./needs.ts";
 import { createParts } from "./parts.ts";
 import { refusedHead } from "./red.ts";
 import { type Act, createPresses, endReads, NO_END, type Outcome, type Press, TAKEN } from "./press.ts";
@@ -63,7 +63,7 @@ export function createShip(d: ShipDeps) {
 		const dir = join(shipDir(d.stateDir), id), store = openStore(dir, { now: d.now, wrote: (e) => { d.wrote?.(e); for (const p of parts) void (async () => p.event?.(e, store.state))().catch((error: Error) => d.log("ship-part-failed", { repo: id, error: error.message.slice(0, 300) })); } });
 		const look = () => void made.lane.look(), name = () => store.state.name ?? id.slice(0, -9);
 		const runner = d.runner?.({ dir, id, ended: look }) ?? createRunner({ dir, id, cli: d.cli, ended: look });
-		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, runner, cli: d.cli, env: d.env, log: d.log, now: d.now, look, other: stateOf, found: seen });
+		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, runner, cli: d.cli, env: d.env, log: d.log, now: d.now, look, remote: () => made.lane.remote(), other: stateOf, found: seen });
 		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, lang: d.tell.lang, now: d.now, log: d.log }) };
 		homes.set(id, made);
 		learn(made);
@@ -76,7 +76,7 @@ export function createShip(d: ShipDeps) {
 	for (const id of registries(d.stateDir)) try { home(id); } catch (error) { d.log("ship-unread", { repo: id, error: (error as Error).message.slice(0, 300) }); }
 	/** One change of a registry at a time, so the same call twice finds what the first one wrote. */
 	const turn = <T>(id: string, job: () => Promise<T>): Promise<T> => { const run = (queue.get(id) ?? Promise.resolve()).then(job, job); queue.set(id, run.catch(() => undefined)); return run; };
-	const view = (h: Home): ShipView => viewOf(h.store.state, { id: h.id, name: h.store.state.name ?? h.id.slice(0, -9), project: h.project, now: d.now(), nameOf: d.nameOf, waits: (e) => unmet(e.needs, h.id, stateOf, seen).map((n) => needName(n, h.id, stateOf)) });
+	const view = (h: Home): ShipView => viewOf(h.store.state, { id: h.id, name: h.store.state.name ?? h.id.slice(0, -9), project: h.project, now: d.now(), nameOf: d.nameOf, waits: (e) => unmet(e.needs, h.id, stateOf, seen).map((n) => `${needName(n, h.id, stateOf)}${lacking([n], stateOf).some((x) => x.off) ? sayIn(d.tell.lang())("（合併了但還沒上線，sb 也不再替它上線）", " (merged but not live, and sb no longer ships it)") : ""}`) });
 	const mine = (session: string, e: Entry) => session !== "" && lineageHead(d.stateDir, e.owner.session) === lineageHead(d.stateDir, session);
 
 	// ---- who asks, and for what
@@ -376,9 +376,11 @@ export function createShip(d: ShipDeps) {
 			return { ok: true, text: [a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`), ...(rows.length ? [a.say("合併後會用這些指令部署：", "What is merged is deployed by these commands:"), ...rows] : [])].join("\n") };
 		}
 		if (!h || !s?.on || s.on === "off") return { ok: true, text: a.say(`${repo.name} 沒有打開 ship。`, `ship is not on in ${repo.name}.`) };
-		h.store.append("boss", { ev: "off", why: "/boss ship off" });
+		const there = await h.lane.there().catch((): string[] => []), onBase = waiting(h.store.state).filter((e) => there.includes(e.id)); // git that does not answer keeps nothing on
+		h.store.append("boss", { ev: "off", why: "/boss ship off", ...(onBase.length ? { there: onBase.map((e) => e.id) } : {}) });
+		const untested = h.store.state.join ? [] : [...neverTested(h.store.state).map((v) => v.version), ...onBase.map((e) => `#${e.place}`)];
 		const on = Object.entries(targetsOf(h.store.state)).filter(([k, t]) => t.deploy && !t.ask && !yesFor(h.store.state, k, t)).map(([k]) => k); // what is merged still goes there
-		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : [])].join("\n") };
+		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(untested.length ? [a.say(`${untested.join("、")} 已經在 ${s.base} 上，但還沒測過。ship 關著就不會測，也不會部署；重新打開後會測。`, `On ${s.base} and not tested: ${untested.join(", ")}. With ship off sb neither tests nor deploys that; switched on again, it does.`)] : []), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : [])].join("\n") };
 	}
 	/** `/boss ship hold`, and 暫停 on the page. */
 	async function hold(a: Asked): Promise<ShipReply> {

@@ -1,4 +1,4 @@
-import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipLog, type ShipNet, type ShipStop, type ShipTargetView, type ShipTone, type ShipVersionView, type ShipView, STEP_WORDS, type Why, WHY_WORDS } from "../src/contracts/ship.ts";
+import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipLog, type ShipNet, type ShipStop, type ShipTargetView, type ShipTone, type ShipVersionView, type ShipView, STEP_WORDS, uncheckedWords, type Why, WHY_WORDS } from "../src/contracts/ship.ts";
 import { drawState, iconSlot, type State } from "./adestate.ts";
 import { agentOf } from "./agent.ts";
 import { h, hc, type Kid, nodes, put, tap } from "./dom.ts";
@@ -159,10 +159,12 @@ function entries(c: Ctx, g: Group): Kid[] {
 const turner = (c: Ctx, id: string, words: string) => ((b) => (put(b, "data-focus", `turn:${id}`), put(b, "aria-expanded", "false"), (b.onclick = () => c.turn(id)), b))(tap("sh-more", words));
 
 export const firsts = (v: ShipView): ShipTargetView[] => v.targets.filter((t) => t.kind === "first");
+/** What an unchecked version means, in a sentence. */
+export const untested = (v: ShipView): string => ((w) => (w === SHIP_WORDS.unchecked ? m.sh_unchecked() : word(w.words)))(uncheckedWords(v));
 /** What holds up the newest merged version at the first place it goes to. */
 function mergedNote(c: Ctx, version: ShipVersionView | undefined, name: string): string {
 	const at = firsts(c.v), last = version?.failed?.at(-1), place = (target: string) => cut(c.v.targets.find((t) => t.target === target)?.name ?? target, 40);
-	if (version?.unchecked) return `${name}${m.sh_dot()}${word(SHIP_WORDS.unchecked.words)}`;
+	if (version?.unchecked) return `${name}${m.sh_dot()}${word(uncheckedWords(c.v).words)}`;
 	if (at.some((t) => t.yes)) return m.sh_wait_yes({ version: name });
 	if (last?.undoneTo) return line(m.sh_back_to, { version: name, place: place(last.target), old: last.undoneTo });
 	const held = at.find((t) => t.hold), not = at.find((t) => t.notNow);
@@ -176,7 +178,7 @@ function underWay(c: Ctx): Kid[] {
 	const stepNow = join && (doing ? (c.stale ? m.sh_step_was({ version: join.version, time: when(c.stale, now), step: word(stepWords(doing.is)) }) : m.sh_step({ version: join.version, step: word(stepWords(doing.is)), time: span(now - (doing.at ?? join.since)) })) : join.version);
 	return [
 		has("shipping") && group(head("shipping", running?.running && line(m.sh_to, { version: running.running.version, place: cut(running.name, 40), time: span(now - running.running.since) })), ...entries(c, "shipping")),
-		has("merged") && !(endsMerged(v) && !v.targetsLater) && group(head("merged", mergedNote(c, merged, merged?.name ?? "")), merged?.unchecked && say(m.sh_unchecked()), ...entries(c, "merged"), v.targetsLater && say(m.sh_later())),
+		has("merged") && !(endsMerged(v) && !v.targetsLater) && group(head("merged", mergedNote(c, merged, merged?.name ?? "")), merged?.unchecked && say(untested(v)), ...entries(c, "merged"), v.targetsLater && say(m.sh_later())),
 		has("joining") && group({ ...head("joining", stepNow, join && (() => c.show("lane"))), ...(count("joining") > FEW ? { n: count("joining") } : {}) }, ...entries(c, "joining")),
 		has("ready") && group({ ...head("ready"), n: count("ready") }, ...entries(c, "ready")),
 	];
@@ -192,7 +194,7 @@ function whereOf(c: Ctx, x: ShipVersionView): Kid[] {
 	const named = (target: string) => c.v.targets.find((t) => t.target === target), now = c.v.targets.filter((t) => t.now?.version !== undefined && (t.now.version === x.id || t.now.version === x.name)), asks = now.filter((t) => t.kind === "ask"), without = x.customersWithout ?? 0, first = x.live.map((l) => named(l.target)?.name ?? l.target);
 	return [
 		x.inside ? part(m.sh_inside({ version: x.inside })) : without && first.length ? part((without === 1 ? line(m.sh_partly_1, { place: places(first) }) : line(m.sh_partly, { place: places(first), n: without })), { icon: "done" }) : asks.length ? part(line(m.sh_uses, { what: places(asks.map((t) => t.name)) })) : false,
-		x.unchecked && part(word(SHIP_WORDS.unchecked.words), { icon: SHIP_WORDS.unchecked.tone }), x.noTests && part(m.sh_untested()), x.greenAfterRerun && part(word(SHIP_WORDS.greenAfterRerun.words)),
+		x.unchecked && part(word(uncheckedWords(c.v).words), { icon: uncheckedWords(c.v).tone }), x.noTests && part(m.sh_untested()), x.greenAfterRerun && part(word(SHIP_WORDS.greenAfterRerun.words)),
 	];
 }
 /** One version: the newest with a line for each change, an older one in one line. */

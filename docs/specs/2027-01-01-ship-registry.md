@@ -120,7 +120,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 |---|---|---|
 | `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, of?, lines?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
-| `lacks` | `entry, need, name, why?` | what this entry needs got off; its owner is told, once for each |
+| `lacks` | `entry, need, name, why?, off?` | what this entry needs got off, or is merged and blamed; its owner is told, once for each. `off`: it is merged and not live, in this repository, where ship is off and nothing brings it live by itself |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
@@ -133,14 +133,14 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `settings` | `settings` | the targets on the base are others than those in force; until the next join they stand here, so a new target is seen and asked about at once |
 | `running` | `target, commit, version?, foreign?, failed?, upto?, missing[]?, label?` | a read-back that differs from the last one. `failed`: its deploy failed there, so it has no `version` and adds no live version. `version`: what the commit stands for. `upto`: the newest live version. `missing`: versions below it that the commit lacks. `label`: the first tag that holds that version and is in what runs there. What is read during an undo is written only once it is what was asked for, so a broken version that still answers is never live |
 | `failed` | `target, version, why, run, read?, undone?` | a deploy or its read-back failed, and the way back is over. `read`: the last read-back before it |
-| `blame` | `entry, target?, why, run?` | the reader named the entry at fault after another tree, or the deployer after a deploy, then with the `target`. `run`: that reader, or the deploy |
+| `blame` | `entry, target?, why, run?` | the reader named the entry at fault after another tree, or the deployer after a deploy, then with the `target`, and the blame goes once the version is live there. `run`: that reader, or the deploy. While its repair waits, or is merged and was not in the version that failed, a second blame for a deploy changes nothing and asks nobody |
 | `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A second `hold` for a base that is not repaired says in `why.tried` who tried or cannot, and why, each by its entry, so a second repair that fails in the same words is told too. A stop for a fault on the base is not told again in the same words, until a version passes or somebody says `go`. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
 | `told` | `of, entry?, session, name, as` | somebody took the message about the event `of`, for that entry where the event has several; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
 | `answer` | `plan, yes` | the boss pressed |
 | `allow` | `targets[] {target, deploy, after?}, id?` | his yes to a target, its command and its `after`. `id`: the question he answered |
 | `asked` | `root, name, base, gate, targets` | the first call in a repository: it told what will happen, and registered nothing |
-| `on`, `off` | `why`, and for `on` `root, name, base, gate, targets` | the switch; also the second call, within a day of `asked` |
+| `on`, `off` | `why`, for `on` `root, name, base, gate, targets`, for `off` `there[]?`, the entries that wait and lie on the base already | the switch; also the second call, within a day of `asked` |
 
 A plan covers all repositories of its home. Its events are in `<state>/ship/_plans/events.jsonl`, in the same form.
 
@@ -311,7 +311,7 @@ An entry waits while its guard steps run or its `needs` are not met. There is no
 
 **After an `alone` version** the lane merges nothing until every first target without `deploy` reads it, since CI would skip it, or is held for it. Then the lane goes on, and the repair counts as one step with it.
 
-A need in the same repository is met when that entry is merged. One in another repository is met once the base there has passed with it and it is live on that repository's first targets, if it has any. One that was named by its commit when it was merged already is met by the base alone, as any commit is that the base holds. A needed entry that comes back is told to both owners; the one that needs it keeps waiting.
+A need in the same repository is met when that entry is merged. One in another repository is met once the base there has passed with it and it is live on that repository's first targets, if it has any. One that was named by its commit when it was merged already is met by the base alone, as any commit is that the base holds. A needed entry that comes back is told to both owners; the one that needs it keeps waiting. So is one that is blamed after its merge, and one that stays merged and not live because ship went off in its repository: its base is untested, or a first target needs a yes, is held, or takes only a newer version. There the owner hears that he can take the need off or have ship switched on again, and then the wait goes on by itself. A deploy that is still on its way is told to nobody.
 
 ### One join
 
@@ -548,7 +548,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 ```
 
 - A press on an entry opens its owner's conversation; one on a version its entries; one on 退回 the reason with the end of the log.
-- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了, 等你：部署的先後改了 or 等你：不再詢問, and opens the card: the whole commands, then the button 可以上線. The row itself has no button, as it cuts a long command. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again until a later one passes.
+- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了, 等你：部署的先後改了 or 等你：不再詢問, and opens the card: the whole commands, then the button 可以上線. The row itself has no button, as it cuts a long command. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again until a later one passes, and 沒有測過：ship 關著 / Not tested: ship is off where ship is off and no join is open.
 - His buttons: 暫停 and 繼續 on a target or the lane, 現在就排計畫, 可以上線, and the card itself. They do what the commands do. 暫停 on the lane lets a running join end and starts no new one. Where nobody could be told, the card also has 開一個 agent, which does what ＋ in the list does.
 - **Reasons in plain words.** `why` of the reader, joiner and deployer is one line in the boss's language, without file names. Where no model was asked (one entry, a red gate), the row says the step, 測試沒過, and the first line of the log that names a failure.
 - `ShipView` also carries what the frames show: since when, who was told and what comes next for a stop or hold; the steps of a join and of a plan with their times; per version the targets that have it; the version an entry went live inside; the owner's session; the last lines of a log; when the view was read.
@@ -583,7 +583,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 - A repository whose project has no `integration` in `apps.json` is on from its second `ship`: the first one only says which base, gate and targets it found. Nothing is guarded or merged before that. The project is found with `projectAppsDir`, else `enclosingAppsDir` (`src/train/appsconfig.ts`), so a submodule finds its umbrella's.
 - A project with `integration` stays on trains until `/boss ship on`, or until its main runs it on his word. The command first shows a draft of `ship.json` made from `apps.json`: base, gate from the full check, targets, `ask` for those that needed approval. `read` stays empty, since `apps.json` yields a version where `read` needs a commit. The main completes it, commits it, then runs the command again.
 - **On:** new slips are refused with the way to `ship`. Trains that have departed end as they are, with their cars. A car that has not departed goes back to its owner with "call ship". The lane starts when the last train has ended, so both never push at once.
-- **Off:** `ready` is refused. A join that runs ends; entries that wait go back to their owners with "send a slip". Versions still go to their targets, until these are held; the answer to `off` names them and the command that holds one. Then trains may depart again.
+- **Off:** `ready` is refused. A join that runs ends; entries that wait go back to their owners with "send a slip". Versions still go to their targets, until these are held; the answer to `off` names them and the command that holds one. sb tests nothing more after the join that runs: the answer names what stays untested, the list and the todos say so, and switched on again it is tested. An entry that waits and lies on the base already, put there by hand, is merged and not sent home: in the version of the join that runs, else as one that nobody tested. Then trains may depart again.
 - The switch is an event of the registry, so both ways are shown with their time.
 - **The release with this spec** still has the old flow, for trains under way and for the way back. The next release removes it, with the switch, once `times` shows two weeks without a project on trains.
 

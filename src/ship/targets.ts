@@ -85,6 +85,8 @@ export function yesFor(s: State, target: string, t: Target = targetsOf(s)[target
 export const firsts = (s: State): string[] => Object.entries(targetsOf(s)).filter(([k, t]) => isFirst(t) && (!t.deploy || (place(s, k).allowed !== undefined && !place(s, k).asked))).map(([k]) => k);
 /** A tested entry is over once it is live on every first target he said yes to, and on one at least; where there is no first target, at once. */
 const over = (s: State, e: Entry): boolean => ((on) => (on.length ? on.every((k) => isLive(s, k, e.version!)) : !Object.values(targetsOf(s)).some(isFirst)))(firsts(s));
+/** A merged one that may still have its end although ship is off: tested, or in a join that is open, and no first target still to come needs somebody first. */
+export const comes = (s: State, e: Entry): boolean => s.join !== undefined || (!unread(s)?.entries.some((x) => x.id === e.id) && ((on) => on.length > 0 && on.every((k) => isLive(s, k, e.version!) || (!yesFor(s, k) && (s.holds[k] === undefined || s.holds[k].until !== undefined) && choose(s, k, targetsOf(s)[k]!).next !== undefined)))(firsts(s)));
 /** It had its end, whatever came afterwards: what waits for it goes on. */
 export const ended = (e: Entry): boolean => e.state === "merged" && e.done !== undefined;
 /** A command of a target: the lane neither starts nor ends it (deploy.ts). */
@@ -219,10 +221,12 @@ function settle(s: State, e: ShipEvent): void {
 	for (const x of Object.values(s.entries)) {
 		if (x.state !== "merged") continue;
 		const is = !open.has(x.id) && over(s, x);
-		if (is === (x.over !== undefined)) continue;
-		const { over: _over, blamed, blamedAt: _at, why: _why, run: _run, ...rest } = x;
-		s.entries = { ...s.entries, [x.id]: is ? { ...rest, over: e.at, done: x.done ?? e.at, ...(blamed === undefined ? {} : { cleared: e.at }) } : (({ over: _, ...y }) => y)(x) };
-		if (is && blamed !== undefined) s.owed = s.owed.filter((o) => o.is !== "blame" || o.entry !== x.id);
+		// What it was blamed for on a target ends once it is live on that one, or the target is gone; what a reader named, with its end.
+		const mended = is && x.blamed !== undefined && (x.blamedOn === undefined || !targetsOf(s)[x.blamedOn] || isLive(s, x.blamedOn, x.version!));
+		if (is === (x.over !== undefined) && !mended) continue;
+		const { over: _over, ...rest } = x, { blamed: _blamed, blamedAt: _at, blamedOn: _on, why: _why, run: _run, ...fine } = rest;
+		s.entries = { ...s.entries, [x.id]: is ? { ...(mended || x.blamed === undefined ? fine : rest), over: x.over ?? e.at, done: x.done ?? e.at, ...(mended ? { cleared: e.at } : {}) } : rest };
+		if (mended) s.owed = s.owed.filter((o) => o.is !== "blame" || o.entry !== x.id);
 		if (is && x.done === undefined && x.tickets.length) s.owed = [...s.owed, { n: e.n, at: e.at, is: "merged", entry: x.id }];
 	}
 }

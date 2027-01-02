@@ -28,6 +28,7 @@ export const SHIP_WORDS = {
 	failed: { words: ["部署失敗", "Deploy failed"], tone: "quiet-failed" },
 	notNow: { words: ["現在不行", "Not now"], tone: "line" },
 	unchecked: { words: ["重測中", "Being tested again"], tone: "busy" },
+	untested: { words: ["沒有測過：ship 關著", "Not tested: ship is off"], tone: "unknown" },
 	unread: { words: ["未回讀", "Not read back"], tone: "unknown" },
 	noTests: { words: ["沒有測試", "No tests"], tone: "unknown" },
 	greenAfterRerun: { words: ["重跑後才過", "Green on the second run"], tone: "unknown" },
@@ -109,7 +110,7 @@ export interface ShipEntryView {
 	owner?: ShipAgent;
 	/** The boss has seen that it is live, so the word at the owner's row goes. */
 	seen?: true;
-	/** What it waits for: `#3`, `api #4`, `web@1.4.0`. */
+	/** What it waits for: `#3`, `api #4`, `web@1.4.0`, with a word behind it where that one will not come. */
 	waits?: string[];
 	/** So many lines were changed after its review, and nobody reviewed them by themselves. */
 	repaired?: number;
@@ -253,6 +254,9 @@ export interface ShipView {
 	/** When the server first read it as it is here, by its own clock. A view that says the same keeps it, so time alone makes no new snapshot: how long ago something was is by the clock of who shows it. */
 	readAt: number;
 }
+
+/** What an `unchecked` version says: with ship off and no join open nobody tests it again. */
+export const uncheckedWords = (v: Pick<ShipView, "on" | "lane">) => SHIP_WORDS[v.on === "off" && !v.lane.join ? "untested" : "unchecked"];
 
 /** What a row or a chip says: at most two, the one furthest along first, a stop in the place of the first. `merged` counts only where a first target is still to come; without one it is an end. */
 export type ShipCount = { is: "stopped" } | { is: EntryState; count: number };

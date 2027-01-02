@@ -4,7 +4,7 @@ import { h, hc, type Kid, nodes, put } from "./dom.ts";
 import { aim } from "./render.ts";
 import { m } from "./sentences.ts";
 import { code, count, cut, isRepo, line, nameOf, places, plansFor, some, word, yesOf } from "./shiplines.ts";
-import { ago, type Ctx, entryRow, facts, firsts, group, type Icon, mark, nextOf, nowAt, part, pill, prose, roomy, row, say, span, stateAt, stepWords, targetRow, versionRow, when, whyText } from "./shipread.ts";
+import { ago, type Ctx, entryRow, facts, firsts, group, type Icon, mark, nextOf, nowAt, part, pill, prose, roomy, row, say, span, stateAt, stepWords, targetRow, untested, versionRow, when, whyText } from "./shipread.ts";
 
 // One piece of 上線清單, opened (ship.ts): what he is asked, a version that is being joined, one entry, one version, one place. What he says yes to is shown whole, and the button stands after all of it.
 
@@ -202,7 +202,7 @@ function version(c: Ctx, id: string): Piece | undefined {
 	const { v, now } = c, is = x.live.length || x.inside ? "live" : "merged", at = x.live[0]?.at ?? x.at, inside = versionOf(c, x.inside), holds = v.versions.filter((y) => y.inside !== undefined && versionOf(c, y.inside) === x), place = (target: string) => v.targets.find((t) => t.target === target), asks = v.targets.filter((t) => t.kind === "ask" && t.planAt !== undefined), without = x.customersWithout ?? 0;
 	return { title: x.name, id: `version ${x.id}`, kids: [
 		title(x.name), states(ENTRY_WORDS[is].tone, word(ENTRY_WORDS[is].words), x.inside ? m.sh_with({ time: when(at, now), version: x.inside }) : when(at, now)),
-		...paras(x.inside && m.sh_inside_text({ version: x.inside }), x.unchecked && m.sh_unchecked(), x.noTests && m.sh_untested(), x.greenAfterRerun && word(SHIP_WORDS.greenAfterRerun.words), x.alone && m.sh_alone()),
+		...paras(x.inside && m.sh_inside_text({ version: x.inside }), x.unchecked && untested(v), x.noTests && m.sh_untested(), x.greenAfterRerun && word(SHIP_WORDS.greenAfterRerun.words), x.alone && m.sh_alone()),
 		rows(...x.entries.map((e) => ((own) => row({ focus: `row:entry:${e.id}`, num: m.sh_num({ n: e.place }), title: cut(e.title, 400), whole: true, under: [own && part(cut(own.name, 80))], ...(own && !own.closed ? { to: own.session } : {}) }))(v.entries.find((y) => y.id === e.id)?.owner))),
 		(x.live.length > 0 || without > 0 || (x.failed?.length ?? 0) > 0) && group({ focus: "", title: m.sh_where() },
 			...x.live.map((l) => row({ focus: "", icon: "done", says: word(ENTRY_WORDS.live.words), title: cut(place(l.target)?.name ?? l.target, 80), at: when(l.at, now), cls: "sh-place" })),

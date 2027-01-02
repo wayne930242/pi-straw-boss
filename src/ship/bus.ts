@@ -18,7 +18,7 @@ export function createBus({ id, store, look, other, found, lang }: PartDeps): Pa
 			return first?.urgent && !entry.urgent && !broken(state.holds.lane) ? "the urgent ones go first" : undefined;
 		},
 		async tick(state, now) {
-			for (const e of waiting(state)) for (const { need, e: gone } of lacking(unmet(e.needs, id, of, found), of)) if (!store.state.entries[e.id]?.lacks?.some((l) => l.need === need)) store.append("sb", { ev: "lacks", entry: e.id, need, name: needName(need, id, of), ...(gone.why ? { why: gone.why } : {}) });
+			for (const e of waiting(state)) for (const { need, e: gone, off } of lacking(unmet(e.needs, id, of, found), of)) if (!store.state.entries[e.id]?.lacks?.some((l) => l.need === need && l.off === off)) store.append("sb", { ev: "lacks", entry: e.id, need, name: needName(need, id, of), ...(gone.why ? { why: gone.why } : {}), ...(off ? { off } : {}) });
 			for (const need of new Set(waiting(state).flatMap((e) => unmet(e.needs, id, of, found)))) if (need.includes("@") && now - (asked.get(need) ?? -Infinity) >= ASK_MS) {
 				asked.set(need, now);
 				if (await inBase(need, of)) (found.add(need), look());

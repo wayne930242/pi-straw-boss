@@ -1,4 +1,4 @@
-import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipTargetView, type ShipVersionView, type ShipView, STEP_WORDS } from "./contracts/ship.ts";
+import { ENTRY_WORDS, SHIP_WORDS, type ShipEntryView, type ShipTargetView, type ShipVersionView, type ShipView, STEP_WORDS, uncheckedWords } from "./contracts/ship.ts";
 import { type Lang, line, sayIn, since, whyLine, word } from "./ship/words.ts";
 
 // The ship list as text, for the tool's `list` and `/boss ship` (docs/specs/2027-01-01-ship-registry.md, "The list"): the words are the contract's, as on the page, and whatever state the contract has is said here too.
@@ -12,7 +12,7 @@ export function printShip(v: ShipView, lang: Lang): string {
 	const version = (x: ShipVersionView) => [
 		`${x.name} ${x.entries.map((e) => `#${e.place}`).join(" ") || say("（主線本身）", "(the base itself)")}`, state(v.targets.some((t) => t.running?.version === x.id) ? "shipping" : x.live.length ? "live" : "merged"),
 		x.inside ? say(`跟 ${called(x.inside)} 一起上線`, `with ${called(x.inside)}`) : "", x.alone ? alone : "", x.customersWithout ? say(`還有 ${x.customersWithout} 個地方沒有`, `${x.customersWithout} more without it`) : "",
-		x.unchecked ? w("unchecked") : "", x.noTests ? w("noTests") : "", x.greenAfterRerun ? w("greenAfterRerun") : "", ...(x.failed ?? []).map((f) => `${w("failed")} ${nameOf(f.target)}`),
+		x.unchecked ? word(lang, uncheckedWords(v).words) : "", x.noTests ? w("noTests") : "", x.greenAfterRerun ? w("greenAfterRerun") : "", ...(x.failed ?? []).map((f) => `${w("failed")} ${nameOf(f.target)}`),
 	].filter(Boolean).join(", ");
 	const nameOf = (key: string) => line(v.targets.find((t) => t.target === key)?.name ?? key, 80);
 	const target = (t: ShipTargetView) => [

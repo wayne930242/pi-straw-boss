@@ -67,6 +67,7 @@ export function createTell(d: PartDeps): Part {
 		if (o.is === "blame" && e.why!.is === "read") return { what: say(`${name} 已經合併進 ${base}，但是有問題要修：`, `${name} is merged into ${base} and has to be repaired: `) + whyLine(lang, e.run ? { is: e.why!.is } : e.why!), log: found(e.run), way: say(`在 ${e.branch} 上修好，再呼叫 ship。修好之前，其他的都先不合併。`, `Repair it on ${e.branch}, then call ship. Until then nothing else is merged.`) };
 		if (o.is === "lacks") {
 			const l = e.lacks!.find((x) => x.n === o.n)!;
+			if (l.off) return { what: say(`${name} 在等 ${l.name}。${l.name} 合併了，但還沒上線，而且 sb 已經不再替 ${l.off} 上線：把這個 needs 拿掉，或在那裡重新打開 ship。`, `${name} waits for ${l.name}. ${l.name} is merged but not live, and sb no longer ships ${l.off}: take the need off, or switch ship on there again.`), way: say('拿掉用 ship {"needs":[]}。', 'ship {"needs":[]} takes it off.') };
 			return { what: say(`${name} 在等 ${l.name}，但是 ${l.name} ${l.why ? `退回了：${whyLine(lang, l.why)}` : "撤回了"}。這一件會繼續等。`, `${name} waits for ${l.name}, which ${l.why ? `came back: ${whyLine(lang, l.why)}` : "was withdrawn"}. It goes on waiting.`), way: say(`修好的 ${l.name} 合併後它就會上車。不用再等的話，用 ship {"needs":[]}。`, `It gets on once a repaired ${l.name} is merged. If it need not wait, call ship {"needs":[]}.`) };
 		}
 		if (o.is === "gone") return { what: say(`${name} 被負責人、塔台或老闆撤回了，沒有合併。`, `${name} was withdrawn by the lead, the tower or the boss, and was not merged.`) };
@@ -89,8 +90,8 @@ export function createTell(d: PartDeps): Part {
 		const heir = owner ? await d.heir(owner.session) : undefined;
 		if (o.is === "note") return void (heir && await ask(heir, body, o) === "delivered" && told(heir, "owner")); // it waits until somebody is there, and wakes nobody
 		if (owner) {
-			/** Only who has its todo hears of it. */
-			const add = (words: string | undefined, session: string) => [words, o.is === "merged" || o.is === "lacks" ? "" : todoOpens(d.lang(), entry!, session)].filter(Boolean).join(d.lang() === "zh" ? "" : " ");
+			/** Only who has its todo hears of it, and only where it opens: one that had its end closed it. */
+			const add = (words: string | undefined, session: string) => [words, o.is === "merged" || o.is === "lacks" || (o.is === "blame" && entry!.done !== undefined) ? "" : todoOpens(d.lang(), entry!, session)].filter(Boolean).join(d.lang() === "zh" ? "" : " ");
 			const took = heir ? await ask(heir, add(body, heir.session), o) : await d.absent(owner.session, what, [...log, add(way, owner.session)].filter(Boolean).join("\n"), messageId("ship", d.id, o.n, o.entry ?? "", owner.session));
 			if (heir && took === "delivered") return told(heir, "owner");
 			if (typeof took === "object") return told(took, "owner");

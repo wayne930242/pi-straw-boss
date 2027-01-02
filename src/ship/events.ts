@@ -35,14 +35,15 @@ export interface Bodies {
 	/** The first call: it told what will happen, and registered nothing. `root`: the main checkout sb works from. */
 	asked: { root: string; name: string; base: string; gate: string[]; targets: string[] };
 	on: { why: string; root: string; name: string; base: string; gate: string[]; targets: string[] };
-	off: { why: string };
+	/** `there`: what waits and lies on the base already, put there by hand. It is no work to send home: the lane takes it for merged. */
+	off: { why: string; there?: string[] };
 	/** `after`: the entries of its branch whose work this one goes on with (ops.ts). One of them that waits gives it its place: the fold does that, so no crash leaves two. */
 	ready: { entry: string; after?: string[]; branch: string; head: string; base: string; title: string; tickets: string[]; owner: Owner; files: number; lines: number; tier: Tier; tierWhy: string; seen: { todo?: string; review?: string; /** The review was of this head; it was repaired since, by so many lines. */ of?: string; lines?: number } } & Said;
 	set: { entry: string } & Said;
 	/** `other`: not its owner took it off, so he has to hear. */
 	gone: { entry: string; other?: true };
-	/** What this entry needs came back or was withdrawn: its owner has to hear, once for each. `need`: the one that got off, `name` as it is shown. */
-	lacks: { entry: string; need: string; name: string; why?: Why };
+	/** What this entry needs came back or was withdrawn: its owner has to hear, once for each. `need`: the one that got off, `name` as it is shown. `off`: that one is merged and stays as it is, as ship is off in this repository. */
+	lacks: { entry: string; need: string; name: string; why?: Why; off?: string };
 	join: { join: string; version: string; base: string; entries: string[]; settings: Settings };
 	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };

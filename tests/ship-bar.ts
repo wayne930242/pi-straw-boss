@@ -3,12 +3,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { questions } from "../src/ship/allow.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
-import { EMPTY, fold, foldAll, type State } from "../src/ship/fold.ts";
+import { EMPTY, fold, foldAll, type State, tested } from "../src/ship/fold.ts";
 import { covers, rank } from "../src/ship/targets.ts";
 import { met } from "./ship-judge.ts";
 import { git, MIN, type ShipWorld } from "./ship-world.ts";
 
-// The judge of the targets for the random runs (docs/specs/2027-01-01-ship-registry.md, "Invariants" 1, 4, 7 to 10): what goes where, over what, and with whose yes. ship-deploy-random.test.ts and ship-both-random.test.ts ask it.
+// The judge of the targets for the random runs (docs/specs/2027-01-01-ship-registry.md, "Invariants" 1, 4, 7 to 10): what goes where, over what, and with whose yes. ship-deploy-random.test.ts and ship-both-run.ts ask it.
 
 export const READ = ': read $SHIP_TARGET; test ! -e "$HOME/$SHIP_TARGET.down" && cat "$HOME/$SHIP_TARGET"', isDeploy = (c: string) => c.startsWith("deploy"), settings = (two: string, { gate, after }: { gate: string[]; after: string | undefined } = { gate: ["true"], after: "one" }) => JSON.stringify({ gate, targets: { one: { deploy: "deploy $SHIP_TARGET", read: READ }, two: { deploy: two, read: READ, ...(after ? { after } : {}) }, cust: { deploy: "deploy $SHIP_TARGET", read: READ, ask: true } } });
 
@@ -126,8 +126,14 @@ export function checkTargets(world: ShipWorld, bar: Bar, where: string): void {
 	assert.deepEqual(foldAll(events, kept), foldAll(events), `9: folded again from a cut, ${where}`);
 	assert.deepEqual(world.log.filter((l) => /failed|unread/.test(l) && !/killed|is leaving|ship-tab/.test(l)), [], where);
 }
+/** Whatever was tested and is live on every target that takes versions by itself had its end, and nobody is blamed for it any more. */
+export function over(world: ShipWorld, where: string): void {
+	const s = world.state, on = Object.entries(s.settings!.targets).filter(([, t]) => !t.ask).map(([k]) => s.targets![k]!);
+	for (const e of Object.values(s.entries)) if (tested(s, e) && on.every((p) => covers(p, e.version!))) { met("over"); assert.deepEqual([e.done !== undefined, e.blamed], [true, undefined], `#${e.place} is live everywhere, ${where}`); }
+}
 /** At the end, once commands work and time went on: each target has the newest version, or stands where somebody knows why. */
 export function stands(world: ShipWorld, bar: Bar, where: string): void {
+	over(world, where);
 	const s = world.state, newest = s.versions.findLast((v) => !v.unchecked); // no target takes one that nobody tested
 	for (const key of ["one", "two"]) {
 		const p = s.targets![key]!, h = s.holds[key];

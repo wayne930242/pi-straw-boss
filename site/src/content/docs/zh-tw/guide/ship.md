@@ -15,7 +15,7 @@ sb 會在最新的主線上測試這個分支，合併進去，再讀回主線�
 其他專案第一次呼叫 `ship`，sb 只說明之後會怎麼做：主線是哪個分支、跑什麼測試、推到哪裡。
 如果 sb 看不出測試指令，會改請你寫 [`gate`](#設定)。
 第二次呼叫才會打開並登記。
-你也可以自己輸入 `/boss ship on` 打開，或用 `/boss ship off` 停止合併。
+你也可以自己輸入 `/boss ship on` 打開，或用 `/boss ship off` 停止合併。回覆會列出已經在主線上、但還沒測過的改動，重新打開 ship 之後 sb 才會測。
 那時已經合併的版本還是會部署到各個[目標](/pi-straw-boss/docs/zh-tw/guide/ship-deploy/)，要停下來，用 `/boss ship hold <目標>`。
 執行 sb server 的電腦要有 git 2.38 以上的版本。
 

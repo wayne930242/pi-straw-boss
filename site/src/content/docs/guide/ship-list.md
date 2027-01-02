@@ -28,6 +28,7 @@ Some words stand beside these:
 | --- | --- |
 | First check | The quick checks run on this piece alone, before it is joined. |
 | Being tested again | What was merged is not exactly what was tested, so sb tests it again and deploys it nowhere until then. |
+| Not tested: ship is off | The same, but ship was switched off before the test. Switched on again, sb tests it. |
 | No tests | The project has no test command, so only the review stands behind this version. |
 | Green on the second run | The tests failed once and passed when sb ran them again on the same version. |
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { serial } from "../jobs/serial.ts";
 import type { Body, RunKind, Settings } from "./events.ts";
-import { aboard, broken, type Entry, type Hold, type Join, landing, lastOf, mayTry, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, type Version, waiting } from "./fold.ts";
+import { aboard, broken, type Entry, type Hold, type Join, joining, landing, lastOf, mayTry, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, type Version, waiting } from "./fold.ts";
 import { changedIn, checkoutAt, checkoutOfBranch, commitMerge, contains, git, landingOf, mergeTrees, onlyRelease, pins, pushBase, pushCopy, readBase, remoteOf, shaOf, statusOf, treeOf, umbrellaAt, unpin, baseRef } from "./git.ts";
 import type { Out, Part, Repair } from "./parts.ts";
 import { commandEnv, type Exit, type Runner, wordOf } from "./run.ts";
@@ -37,7 +37,9 @@ type Due = "ok" | "red" | "run" | "wait" | "lost";
 export function createLane(d: LaneDeps) {
 	const { store, runner, now } = d, st = () => store.state, add = (...bodies: Body[]) => void store.append("sb", ...bodies);
 	const dirOf = (kind: RunKind) => join(d.worktrees, d.id, kind === "guard" ? "guard" : "ship");
-	const root = () => st().root!, remote = async () => (await remoteOf(root())) !== undefined, tipNow = async () => readBase(root(), st().base!, await remote());
+	const root = () => st().root!, remote = () => (far ??= remoteOf(root()).then((x) => x !== undefined)), tipNow = async () => readBase(root(), st().base!, await remote());
+	/** Whether there is a remote, asked once in each pass. */
+	let far: Promise<boolean> | undefined;
 	/** A command of the lane runs; a guard step has a folder of its own. */
 	const busy = () => openRuns(st()).some((r) => r.kind !== "guard");
 	/** What only this process knows, all of it a saving: since when git fails, what this pass waits for, what is tidied, when the red base was looked at. */
@@ -133,7 +135,7 @@ export function createLane(d: LaneDeps) {
 	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. One that is red and lies on the base already cannot get off: it is merged, and the base has to be read. */
 	async function guards(known: Settings): Promise<void> {
 		const { gate } = known;
-		if (openRuns(st()).some((r) => r.kind === "guard")) return;
+		if (st().on === "off" || openRuns(st()).some((r) => r.kind === "guard")) return;
 		const merging = landing(st()); // the base may hold it already: the join ends by what that says
 		for (const e of inOrder(st())) for (const step of gate.slice(0, -1)) {
 			const runs = stepRuns(st(), e.id, e.head, step), is = due(runs);
@@ -182,7 +184,7 @@ export function createLane(d: LaneDeps) {
 	async function start(known: Settings | undefined) {
 		const s = st(), hold = s.holds.lane, red = broken(hold), untested = !red && s.versions.at(-1)?.unchecked;
 		if (hold?.why.is === "hold" && hold.until !== undefined && now() >= hold.until) return add({ ev: "go", on: "lane" }); // his time holds on a list that is off, too
-		if (s.on !== "on") return;
+		if (s.on !== "on") return left(known);
 		if ((hold && !soft(hold) && !red) || d.parts.some((p) => p.mayStart?.(s)) || busy()) return;
 		if (red) await baseAgain(hold!);
 		if (st().n !== s.n) return;
@@ -193,6 +195,12 @@ export function createLane(d: LaneDeps) {
 		const on = untested ? [] : next(st(), fresh.gate, tip);
 		if (red && !on.length) stays(hold!, tip, fresh.gate);
 		if (untested || on.length) add({ ev: "join", join: newJoin(), version: `v${st().merged + 1}`, base: tip, entries: on.map((e) => e.id), settings: fresh });
+	}
+	/** Ship is off: what `off` found on the base is merged, and what lies there no more goes home with the rest. */
+	async function left(known: Settings | undefined) {
+		if (!waiting(st()).length) return;
+		if (known) await byHand(known, await tipNow());
+		if (st().on === "off" && waiting(st()).length) add({ ev: "off", why: "not on the base" });
 	}
 	/** The lane stopped for a base that has to be repaired: once it moved, and for a red one the step passes on it, it goes on. */
 	async function baseAgain(hold: Hold) {
@@ -246,7 +254,7 @@ export function createLane(d: LaneDeps) {
 		if (r && lastOf(mergeRuns(s, j.id, r.head)) === "open") return; // whatever is said or moves meanwhile: a `merge` that runs is neither ended nor doubled
 		if (j.entries.length && !on.length) return add({ ev: "left", join: j.id, why: "empty" });
 		// An urgent one takes the lane before the gate is green, never after, and not while he has it paused: nothing would start in its place.
-		if (known && (!s.holds.lane || soft(s.holds.lane)) && !landing(s) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
+		if (known && s.on === "on" && (!s.holds.lane || soft(s.holds.lane)) && !landing(s) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
 		if (!r || r.entries.join() !== on.map((e) => e.id).join()) return newRound(j);
 		if (copied !== r.head && await remote()) { await pushCopy(root(), j.version, r.head); copied = r.head; }
 		const seen = await read(j, r);
@@ -324,6 +332,7 @@ export function createLane(d: LaneDeps) {
 		}
 		const carried: Body[] = [], hand: string[] = [];
 		for (const e of await lying(tip)) {
+			if (s.on === "off" && s.join && !joining(s, e.id)) continue; // the join that is open ends first, and its version holds this one too; else `left` takes it
 			let by: Version | undefined;
 			for (const v of s.versions) if (!by && !v.unchecked && await contains(root(), v.commit, e.head)) by = v;
 			if (by) carried.push({ ev: "merged", version: by.version, join: by.join, commit: by.commit, tree: by.tree, entries: [e.id] }); else hand.push(e.id);
@@ -373,11 +382,12 @@ export function createLane(d: LaneDeps) {
 		}
 	}
 	async function pass() {
+		far = undefined;
 		if (!st().root || (st().on !== "on" && st().on !== "off")) return;
 		if (!st().unknown) await work();
 		for (const p of d.parts) if (!st().unknown || p.tells) try { await p.tick?.(st(), now()); } catch (error) { d.log("ship-part-failed", { repo: d.id, error: (error as Error).message.slice(0, 300) }); }
 	}
-	return { look: serial(pass, (error) => d.log("ship-failed", { repo: d.id, error: error.message.slice(0, 300) })) };
+	return { remote, /** What waits and lies on the base already. */ there: async () => (await lying(await tipNow())).map((e) => e.id), look: serial(pass, (error) => d.log("ship-failed", { repo: d.id, error: error.message.slice(0, 300) })) };
 }
 export type Lane = ReturnType<typeof createLane>;
 /** What git said against a push, in one line. */

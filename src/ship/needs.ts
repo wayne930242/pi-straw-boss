@@ -1,7 +1,7 @@
 import { contains, git, remoteOf, shaOf } from "./git.ts";
 import { current, off } from "./fate.ts";
 import { type Entry, type State, tested } from "./fold.ts";
-import { ended } from "./targets.ts";
+import { comes, ended } from "./targets.ts";
 
 // What an entry needs to be there first (docs/specs/2027-01-01-ship-registry.md, "Who gets on"). Kept as `<registry>/<entry>`, with `+base` behind it where the base alone counts, or `<registry>@<version>` for a tag that may still come, or `<registry>@<commit>` for what the base held when it was named (ops.ts asks once). An entry is followed to the one that
 // has its work now, so a newer head inherits every need that named the old one. Two repositories never move as one step: a need only orders them, and a circle is refused.
@@ -33,8 +33,11 @@ export const unmet = (needs: readonly string[] | undefined, own: string, of: Sta
 	if (at?.e.state === "merged") return repo !== own && !(tested(at.s, at.e) && (base || ended(at.e)));
 	return entry === undefined ? !isCommit(rev) && !found.has(need) : at !== undefined || !of(repo)?.versions.some((v) => v.entries.includes(entry));
 });
-/** Those that got off and that nobody goes on with. */
-export const lacking = (needs: readonly string[] | undefined, of: StateOf): { need: string; e: Entry }[] => (needs ?? []).flatMap((n) => { const at = entryOf(n, of); return at && at.e.state !== "merged" && off(at.e) ? [{ need: needOn(at.repo, at.e.id), e: at.e }] : []; });
+/** Those of the unmet that got off, or have to be repaired after the merge, and that nobody goes on with. `off`: merged in this repository, where ship is off by now and nothing brings it live. */
+export const lacking = (needs: readonly string[] | undefined, of: StateOf): { need: string; e: Entry; off?: string }[] => (needs ?? []).flatMap((n) => {
+	const at = entryOf(n, of), stuck = at?.e.state === "merged" && at.s.on === "off" && !ended(at.e) && !comes(at.s, at.e);
+	return at && (stuck || off(at.e)) ? [{ need: needOn(at.repo, at.e.id), e: at.e, ...(stuck ? { off: nameOf(at.repo, at.s) } : {}) }] : [];
+});
 /** The need that leads back to one of `start`, if these needs do. */
 export function circle(start: readonly string[], needs: readonly string[], of: StateOf): string | undefined {
 	const seen = new Set<string>(), leads = (need: string): boolean => {

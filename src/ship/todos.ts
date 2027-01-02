@@ -1,10 +1,10 @@
 import type { CarRowV1 } from "../carline.ts";
-import { ENTRY_WORDS } from "../contracts/ship.ts";
+import { ENTRY_WORDS, SHIP_WORDS } from "../contracts/ship.ts";
 import type { Move } from "../server/cartodos.ts";
 import { iso } from "../server/phrase.ts";
 import { sameLink } from "../todo/handed.ts";
 import { current, off, offWhy } from "./fate.ts";
-import { type Entry, joining, type State } from "./fold.ts";
+import { type Entry, joining, neverTested, type State } from "./fold.ts";
 import { ended as over, shipping } from "./targets.ts";
 import { type Lang, short, whyLine, word } from "./words.ts";
 
@@ -35,7 +35,7 @@ export function todoMoves(homes: readonly Home[], held: readonly Held[], lang: L
 		}
 		for (const { h, e } of of) if (e.state === "ready" || e.state === "back" || (e.state === "merged" && !over(e))) {
 			const is = joining(h.s, e.id) ? "joining" : e.state === "merged" && shipping(h.s, e.version!) ? "shipping" : e.state, moves = is !== "ready" && is !== "back", why = e.why ?? (e.state === "merged" ? undefined : h.s.holds.lane?.why);
-			rows.push({ id: `ship:${h.id}:${e.id}`, item: uid, tickets: e.tickets, phase: moves ? "riding" : is === "ready" ? "waiting" : "returned", tone: is === "back" || e.blamed !== undefined ? "bad" : moves ? "ok" : "wait", line: `🚢 ${h.s.name} #${e.first} · ${word(lang, ENTRY_WORDS[is].words)}`, ...(why ? { wait: whyLine(lang, why) } : {}), since: e.since });
+			rows.push({ id: `ship:${h.id}:${e.id}`, item: uid, tickets: e.tickets, phase: moves ? "riding" : is === "ready" ? "waiting" : "returned", tone: is === "back" || e.blamed !== undefined ? "bad" : moves ? "ok" : "wait", line: `🚢 ${h.s.name} #${e.first} · ${word(lang, ENTRY_WORDS[is].words)}`, ...(why ? { wait: whyLine(lang, why) } : neverTested(h.s).some((v) => v.version === e.version) ? { wait: word(lang, SHIP_WORDS.untested.words) } : {}), since: e.since });
 		}
 	}
 	return { moves, rows };

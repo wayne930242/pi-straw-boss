@@ -15,7 +15,7 @@ export const READ_MS = 120_000;
 /** The file of a run folder by which a command that waited for its turn says that it begins. */
 export const BEGUN = "begun";
 /** New commits and tags: a target may run one that was made elsewhere. A tag that moved, or no network: what is known stays. */
-export const fetchTags = async (root: string): Promise<void> => { if (await remoteOf(root)) await git(root, ["fetch", "--quiet", "--tags", "--no-write-fetch-head", "origin"]).catch(() => undefined); };
+export const fetchTags = async (root: string, far?: boolean): Promise<void> => { if (far ?? await remoteOf(root)) await git(root, ["fetch", "--quiet", "--tags", "--no-write-fetch-head", "origin"]).catch(() => undefined); };
 /**
  * The first word of 7 to 40 hex digits that names a commit. A whole id ends the search even if git does not know it: a later id may only name what the running commit was built on.
  */

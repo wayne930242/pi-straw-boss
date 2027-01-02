@@ -167,3 +167,8 @@ test("an entry that a version carries already is added to it, and repairs no red
 	const s = state(on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), merged("j1", ["ea"]), { ev: "hold", on: "lane", why: { is: "base-red" } }, join("j2", ["eb"], "v2"), merged("j1", ["eb"]));
 	assert.deepEqual([s.versions.map((v) => [v.version, v.entries, v.places.map((p) => p.place)]), s.merged, s.entries.eb!.state, s.entries.eb!.version, s.holds.lane?.why.is], [[["v1", ["ea", "eb"], [1, 2]]], 1, "merged", "v1", "base-red"]);
 });
+
+test("a blame whose reason is the deployer's words alone, as the first registries had it, reads as one for the deploy", () => {
+	const s = state(on, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"]), merged("j1", ["ea"]), { ev: "blame", entry: "ea", target: "test", why: "its setting is missing" as never, run: "r1" });
+	assert.deepEqual(s.entries.ea!.why, { is: "deploy", text: "its setting is missing" });
+});

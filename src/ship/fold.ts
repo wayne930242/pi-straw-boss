@@ -1,9 +1,9 @@
 import type { Why } from "../contracts/ship.ts";
 import type { Bodies, Finding, Pressed, Result, Settings, ShipEvent, TabKind, Unknown } from "./events.ts";
-import { foldTargets, onTarget, type Place, undoFrom } from "./targets.ts";
-import { tested, unread } from "./unread.ts";
+import { foldTargets, onTarget, type Place, rank, undoFrom } from "./targets.ts";
+import { neverTested, tested, unread } from "./unread.ts";
 
-export { tested, unread };
+export { neverTested, tested, unread };
 
 // The state of a ship registry, folded from its events (docs/specs/2027-01-01-ship-registry.md, "States"). Pure: no clock, no disk, no git. Plain objects all through, so `base.json` is the state as it is.
 
@@ -19,12 +19,12 @@ export interface Entry extends Omit<Bodies["ready"], "entry"> {
 	/** `gone` for a newer head of its branch: it is not shown. */
 	replaced?: string;
 	why?: Why; run?: string; version?: string;
-	/** Merged, and named as the one at fault since: by the reader of this run, or for the deploy of this run that failed; and when. */
-	blamed?: string; blamedAt?: number;
+	/** Merged, and named as the one at fault since: by the reader of this run, or for the deploy of this run that failed on the target `blamedOn`; and when. */
+	blamed?: string; blamedAt?: number; blamedOn?: string;
 	/** Named so once, and the base passed with it since, or it is live after all: when. Its todo goes again and is settled by that time, as it opened in between. */
 	cleared?: number;
 	/** The ones it needs that got off, each with the event by which its owner is told. */
-	lacks?: { n: number; need: string; name: string; why?: Why }[];
+	lacks?: { n: number; need: string; name: string; why?: Why; off?: string }[];
 	/** On `back` out of a join: how many others were in it, and the version they are merged as. */
 	left?: { join: string; others: number; version?: string };
 	/** Merged, and live on every first target he said yes to, or there is none, and tested as it stands on the base: since when. `done`: since when it was so first, which is its end. */
@@ -109,6 +109,12 @@ export const landing = (s: State): boolean => { const j = s.join, r = j?.rounds.
 /** The step that was run once more after a red one. There is one such run for a head, and one that is green for a whole join. */
 export const secondRun = (s: State, j: Join): Run | undefined => Object.values(s.runs).findLast((r) => r.of === j.id && !r.on && r.kind === "gate" && (r.head === j.rounds.at(-1)?.head || r.end?.result === "ok") && stepRuns(s, j.id, r.head, r.step).some((x) => x.n < r.n && x.end?.result === "red"));
 
+/** Blamed for a deploy once more while its repair is on its way: it waits, or is merged and was not in what failed now. Its owner has done what he could. */
+const goesOn = (s: State, e: Of<"blame">): boolean => {
+	const failed = s.versions.findLast((v) => v.commit === s.runs[e.run ?? ""]?.head);
+	return e.target !== undefined && failed !== undefined && s.entries[e.entry]?.blamed !== undefined && Object.values(s.entries).some((x) => x.after?.includes(e.entry) && (x.state === "ready" || (x.state === "merged" && rank(x.version) > rank(failed.version))));
+};
+
 /** One event more. The state given is not changed. */
 export function fold(state: State, e: ShipEvent | Unknown): State {
 	if ("unknown" in e) return { ...state, n: Math.max(state.n, e.n ?? 0), ...(state.unknown ? {} : { unknown: { what: e.unknown, at: e.at ?? 0 }, owed: [...state.owed, { n: e.n ?? -1, at: e.at ?? 0, is: "unknown" as const }] }) };
@@ -141,7 +147,7 @@ function folded(s: State, e: ShipEvent): State {
 		case "off":
 			s.on = "off"; s.onAt = e.at;
 			s.holds = without(s.holds, "settings"); // nothing reads the base's settings any more; switched on again, the first join does
-			for (const w of waiting(s)) wait(w.id);
+			for (const w of waiting(s)) if (!e.there?.includes(w.id)) wait(w.id);
 			return s;
 		case "ready": {
 			const { v: _v, n: _n, ev: _ev, by: _by, entry: id, ...facts } = e, was = new Set(e.after), olds = waiting(s).filter((x) => was.has(x.id)), place = olds[0]?.place ?? s.places + 1;
@@ -185,8 +191,14 @@ function folded(s: State, e: ShipEvent): State {
 			for (const id of new Set(e.run ? e.findings.map((f) => f.entry) : [])) if (id && s.entries[id] && !e.findings.some((f) => f.entry === id && serious(f))) owe({ is: "note", entry: id }); // who gets off hears of all of it then
 			return { ...s, verdicts: [...s.verdicts, verdict].slice(-VERDICTS) };
 		}
-		case "lacks": put(e.entry, { lacks: [...s.entries[e.entry]?.lacks ?? [], { n: e.n, need: e.need, name: e.name, ...(e.why ? { why: e.why } : {}) }] }); owe({ is: "lacks", entry: e.entry }); return s;
-		case "blame": if (s.entries[e.entry]?.state === "merged") { put(e.entry, { why: e.why, blamed: e.run ?? "", blamedAt: e.at, ...(e.run ? { run: e.run } : {}) }); owe({ is: "blame", entry: e.entry }); } return s;
+		case "lacks": put(e.entry, { lacks: [...s.entries[e.entry]?.lacks ?? [], { n: e.n, need: e.need, name: e.name, ...(e.why ? { why: e.why } : {}), ...(e.off ? { off: e.off } : {}) }] }); owe({ is: "lacks", entry: e.entry }); return s;
+		case "blame": {
+			if (s.entries[e.entry]?.state !== "merged" || goesOn(s, e)) return s;
+			const { blamedOn: _on, ...was } = s.entries[e.entry]!, why: Why = typeof e.why === "string" ? { is: "deploy", text: e.why } : e.why; // the first registries had the deployer's words alone
+			s.entries = { ...s.entries, [e.entry]: { ...was, why, blamed: e.run ?? "", blamedAt: e.at, ...(e.target ? { blamedOn: e.target } : {}), ...(e.run ? { run: e.run } : {}) } };
+			owe({ is: "blame", entry: e.entry });
+			return s;
+		}
 		case "back": {
 			const mine = s.entries[e.entry], j = s.join?.entries.includes(e.entry) ? s.join : undefined;
 			if (mine?.state !== "ready") return s;
@@ -205,7 +217,7 @@ function folded(s: State, e: ShipEvent): State {
 			if (has) return { ...s, versions: s.versions.map((x) => (x === has ? { ...x, ...alone, entries: [...x.entries, ...e.entries], places: [...x.places, ...places] } : x)) };
 			if (!e.unchecked) delete s.heard;
 			if (!e.unchecked) for (const x of unread(s)?.entries ?? []) if (x.blamed !== undefined) { // what was found there is repaired, or was never one: the base passed with it
-				const { blamed: _blamed, blamedAt: _at, why: _why, run: _run, ...fine } = x;
+				const { blamed: _blamed, blamedAt: _at, blamedOn: _on, why: _why, run: _run, ...fine } = x;
 				s.entries = { ...s.entries, [x.id]: { ...fine, cleared: e.at } };
 				s.owed = s.owed.filter((o) => o.is !== "blame" || o.entry !== x.id);
 			}
