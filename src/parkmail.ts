@@ -83,7 +83,7 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 		: queued ? `${head} This message does not wake it, and the broker keeps it for at most 24 hours. ${HOW}` : `${head} The message did not reach it and does not wake it. ${HOW}`);
 }
 const NOW = (session: string) => `If the boss told you in this turn to wake it, call_peer {to: "main", of: "${session}", message, quote: his words} opens it now.`;
-const HOW = 'What wakes a parked main: call_peer {to: "main", of: its full id, message}, which opens it now when quote holds the words of this turn in which the boss told you to; or a send to its full id without noWake.';
+const HOW = 'What wakes a parked main: call_peer {to: "main", of: its full id, message}, which opens it now when quote holds the words of this turn in which the boss told you to; the tower of its workspace (boss_revive_main); or a send to its full id without noWake.';
 const rowOf = (r: Sleeping): Known => ({ session: r.park.session, name: r.park.name, parked: r.workspace });
 const label = (r: Known) => `«${line(r.name)}» (session ${r.session}${r.parked === undefined ? '' : `, parked in workspace ${r.parked}`})`;
 /** The one main such mail wakes. */

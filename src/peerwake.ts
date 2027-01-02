@@ -18,7 +18,7 @@ export const hisWords = (via: string, said: { at: number; part?: boolean }, quot
 export async function pausedPeer(dir: string, who: string, quoted: boolean, read: () => Promise<{ sessions: readonly Session[]; ps: readonly Pane[] }>): Promise<Sleeping | undefined> {
 	const paused = parkedBy(dir, who), ids = new Set(paused.map(r => r.park.session)), q = who.toLowerCase();
 	if (!paused.length || paused[0]!.park.session === who && quoted) return paused[0];
-	const { sessions, ps } = await read(), open = mainsOf(sessions, ps).filter(m => m.id.toLowerCase() === q || m.name.toLowerCase() === q || q.length >= 8 && m.id.toLowerCase().startsWith(q));
+	const { sessions, ps } = await read(), open = mainsOf(sessions, ps).filter(m => m.id.toLowerCase() === q || m.name.toLowerCase() === q || m.tab.id === who || m.tab.label === who || q.length >= 8 && m.id.toLowerCase().startsWith(q));
 	if (!quoted && open.length) return;
 	const rows = [...paused.map(r => `«${line(r.park.name)}» ${r.park.session} (paused, workspace ${r.workspace})`), ...open.filter(m => !ids.has(m.id)).map(m => `«${line(m.name)}» ${m.id} (open)`)];
 	if (rows.length > 1) throw new Error(`${rows.length} mains go by "${line(who).slice(0, 80)}": ${rows.slice(0, 8).join('; ')}. None woken, nothing sent. Give one's session id as of.`);

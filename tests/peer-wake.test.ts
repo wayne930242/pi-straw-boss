@@ -87,7 +87,7 @@ test('a name that two go by lists them and wakes none; without his words an open
 	const w = rig(), one = w.park(1, 'Build'), two = w.park(2, 'build', 'wB'), { a, says } = await sender(w); await says(words);
 	await assert.rejects(wake(a, 'Build', words), new RegExp(`2 mains go by "Build": .*${one.id} \\(paused, workspace wA\\).*${two.id} \\(paused, workspace wB\\).*None woken`));
 	world.herdr.addTab('wA:t2', 'live'); w.park(3, 'Docs'); const live = world.agent({ id: 'docs-live', name: 'Docs', pane: 'wA:p2', tab: 'wA:t2' }); await live.start(); await live.promote();
-	await assert.rejects(wake(a, 'Docs', words), /2 mains go by "Docs": .*docs-live \(open\)/); assert.match(await wake(a, 'Docs'), /^Sent to Docs/);
+	await assert.rejects(wake(a, 'Docs', words), /2 mains go by "Docs": .*docs-live \(open\)/); const tab = /the main of tab ([^.]+)\./.exec(await wake(a, 'Docs'))![1]!; w.park(4, tab); live.name = 'Notes'; assert.match(await wake(a, tab), /^Sent to Notes/);
 	await w.look(); assert.deepEqual(w.opened, []); assert.match(await wake(a, two.id, words), /^Continuing build/);
 });
 
