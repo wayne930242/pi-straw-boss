@@ -43,7 +43,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	const asked = questions(s), target = (key: string, t: Target): ShipTargetView => {
 		const p = place(s, key), x = p.tries, failed = failedOn(s, key), now = nowOn(s, key), h = s.holds[key], back = x?.undo ? x.from?.version ?? short(x.from?.commit ?? "") : undefined, { next, waits } = t.ask || h?.why.is === "by-hand" || h?.why.is === "lacks" ? {} : choose(s, key, t), q = asked.find((a) => a.asks.some((y) => y.target === key)), yes = q?.asks.find((y) => y.target === key), tab = openTabs(s).find((r) => r.kind === "deployer" && s.runs[r.of]?.of === key);
 		return {
-			target: key, name: line(t.name, 80), kind: kindOf(t), ...(t.after ? { after: t.after } : {}), ...(now ? { now } : {}), ...(failed ? { undoFrom: failed } : {}), ...(t.deploy && !t.read ? { unread: true as const } : {}),
+			target: key, name: line(t.name, 80), kind: kindOf(t), ...(t.after ? { after: t.after } : {}), ...(now ? { now } : {}), ...(failed ? { undoFrom: failed } : p.read?.said === undefined ? {} : { said: line(p.read.said) }), ...(t.deploy && !t.read ? { unread: true as const } : {}),
 			...(next && next.version !== x?.version ? { next: next.version, ...(waits ? { waits } : {}) } : {}),
 			...(x && (!undoFrom(s, x) || (x.undo && !s.runs[x.undo]?.end)) ? { running: { version: back ?? x.version, since: s.runs[x.undo ?? x.run]?.at ?? d.now, ...(x.undo ? { undo: true as const } : {}), run: x.undo ?? x.run } } : {}),
 			...(p.notNow ? { notNow: { line: p.notNow.line, since: p.notNow.since, again: p.notNow.at + AGAIN_MS } } : {}), ...(h ? { hold: stop(h) } : {}), ...(tab ? { agent: agent(tabSession(tab), "deployer", "deployer") } : {}),

@@ -57,7 +57,7 @@ const VERSION: Says<ShipVersionView> = {
 };
 const TARGET: Says<ShipTargetView> = {
 	target: "its name stands for it", name: [{ name: "Harbor" }, "Harbor", "Harbor"], kind: "it shows by what it waits for", after: "said where it waits",
-	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
+	now: [{ now: { commit: "abcdef1234567", at: AT, foreign: true } }, "abcdef1（不是從這裡上線的）", "abcdef1 (not shipped from here)"], said: [{ said: "it names no commit: up" }, "it names no commit: up", "it names no commit: up"], unread: [{ unread: true }, "未回讀", "Not read back"], next: [{ next: "v6" }, "下一版 v6", "next v6"], waits: [{ waits: true, after: "stage" }, "等 stage", "waits for stage"],
 	running: [{ running: { version: "v3", since: AT - MIN, undo: true, run: "r1" } }, "換回 v3", "back to v3"], undoFrom: [{ undoFrom: "v4" }, "v4 部署失敗，還沒換回去", "v4 failed and is not yet rolled back"], notNow: [{ notNow: { line: "closed", since: AT, again: AT } }, "現在不行 closed", "Not now closed"], hold: [{ hold: stop("twice") }, "暫停", "Held"], agent: [{ agent: { session: "s", name: "deployer" } }, "agent 正在找失敗的原因", "an agent looks into the failure"],
 	yes: [{ yes: { id: "y", why: { is: "first" }, command: "x", since: AT } }, "等你", "Waits for you"], planAt: [{ planAt: AT + 3 * 60 * MIN }, "3 小時後問你", "asks you in 3 h"],
 };

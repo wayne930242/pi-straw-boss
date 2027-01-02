@@ -152,6 +152,8 @@ export interface ShipTargetView {
 	after?: string;
 	/** What answers there now. `foreign`: a commit that stands for no version. `failed`: it is this version, whose deploy failed there, so it is not live; `version` is missing then. */
 	now?: { version?: string; commit: string; at: number; foreign?: true; failed?: string };
+	/** It answers, and names no commit that git knows: what it said. `now` is missing then. */
+	said?: string;
 	unread?: true;
 	/** The version it takes next. */
 	next?: string;

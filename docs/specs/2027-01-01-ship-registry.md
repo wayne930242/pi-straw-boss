@@ -392,7 +392,7 @@ An undo goes to the front with `--urgent` and reads again too.
 A different commit, a different kind of answer or a different decision ends the turn with 75 before the command runs, and sb reads anew.
 A version merged while a deploy waits does not end its turn: it begins if the decision is still to deploy and the version chosen now contains its own. The newer one goes next.
 His pause stops either command until it has begun, also in a line.
-The reply, the list and every message name a failed version first that has not been rolled back (`failedOn`), from the failure until a read names a commit. Until then none of them calls another version live there: what was read before says nothing of now. If the failure comes after the reply to his pause, sb sends word then.
+The reply, the list and every message name a failed version first that has not been rolled back (`failedOn`), from the failure until a read names a commit. Until then none of them calls another version live there: what was read before says nothing of now. The same goes for a `read` that names no known commit: the list shows its words (`said`) instead of a version. If the failure comes after the reply to his pause, sb sends word then.
 When the pause ends, sb reads again before trying the undo.
 
 Git that fails for a target, or a worktree that cannot be cleaned, is told after half an hour, as for the lane. sb tries on, and the stop goes with the first pass that works.

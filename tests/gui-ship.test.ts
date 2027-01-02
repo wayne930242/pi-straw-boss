@@ -373,6 +373,10 @@ test("how each place stands: running, waiting for another, not now with its own 
 	Object.assign(at, { now: { commit: "abcdef1", failed: "v42", at: 0 }, agent: { session: "ship-deployer-1", name: "deployer", is: "deployer" } });
 	await broken.snap();
 	for (const words of ["v42", word(SHIP_WORDS.failed.words), m.sh_is_deployer()]) assert.ok(broken.one("row:target:test").textContent.includes(words), words);
+	for (const [over, words] of [[{ undoFrom: "v42" }, m.sh_at({ version: "v42", time: word(SHIP_WORDS.failed.words) })], [{ undoFrom: undefined, said: "it names no commit: up" }, "it names no commit: up"]] as const) {
+		delete at.now; Object.assign(at, over); await broken.snap();
+		assert.ok(broken.one("row:target:test").textContent.includes(words), words);
+	}
 	await broken.go("target:test");
 	assert.ok(broken.text(".sh-piece").includes("deployer"), "the agent is at its target");
 	const blog = await world(t, { state: "unread" });

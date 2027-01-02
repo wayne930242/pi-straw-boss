@@ -429,6 +429,7 @@ for (const [what, said] of [["a whole id", "c".repeat(40)], ["a short id", "abcd
 	await ship();
 	put("test", said);
 	await w.later(16 * MIN);
+	assert.deepEqual([view().said, view().now, (await text()).trim()], [`it names no commit${said && `: ${said}`}`, undefined, `test · it names no commit${said && `: ${said}`}`]);
 	await ship();
 	assert.deepEqual([at(), view().hold?.why.is, deploys()], [said, "lacks", ["v1"]]);
 	assert.match(view().hold!.why.raw!, new RegExp(`names no commit${said && `: ${said}`}$`));

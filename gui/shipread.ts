@@ -208,7 +208,7 @@ function live(c: Ctx): Kid {
 }
 
 /** What runs at a place now, and since when. */
-export const nowAt = (t: ShipTargetView, now: number): string => (!t.now ? m.sh_no_version() : t.now.failed ? m.sh_at({ version: t.now.failed, time: word(SHIP_WORDS.failed.words) }) : t.now.foreign || t.now.version === undefined ? m.sh_foreign({ commit: t.now.commit.slice(0, 7) }) : t.kind === "ask" ? t.now.version : m.sh_at({ version: t.now.version, time: when(t.now.at, now) }));
+export const nowAt = (t: ShipTargetView, now: number): string => (!t.now ? t.undoFrom ? m.sh_at({ version: t.undoFrom, time: word(SHIP_WORDS.failed.words) }) : t.said ? cut(t.said, 80) : m.sh_no_version() : t.now.failed ? m.sh_at({ version: t.now.failed, time: word(SHIP_WORDS.failed.words) }) : t.now.foreign || t.now.version === undefined ? m.sh_foreign({ commit: t.now.commit.slice(0, 7) }) : t.kind === "ask" ? t.now.version : m.sh_at({ version: t.now.version, time: when(t.now.at, now) }));
 interface At { tone?: Icon; word?: string; why?: string; raw?: boolean }
 /** How a place stands: the first thing that holds. */
 export function stateAt(c: Ctx, t: ShipTargetView): At {
