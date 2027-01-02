@@ -12,21 +12,12 @@ import { type Act, commit, git, HOUR, MIN, type Play, ShipWorld, type Tab } from
 
 // Both halves in one run (docs/specs/2027-01-01-ship-registry.md, "Invariants"): entries join, some are red, versions go out, some fail and are undone, with his pauses, merges by hand and crashes between them. The judges are those of the two halves; what only
 // the joined flow can break is judged here: nothing is sent to a target whose content did not pass the gate in the world. Each seed is one repository; a failure names its seed and its steps.
-// The seeds stand in two files, ship-both-random-1 and -2.test.ts, as CI splits the suite by file; each half comes by all that the runs are for.
 
 let w: ShipWorld | undefined;
 afterEach(() => { w?.close(); w = undefined; });
-const STEPS = 24, GATE = ["check", "test"];
+const STEPS = 24, SEEDS = (process.env.SB_SHIP_SEEDS ?? "9,10,11,12,13,14,15,16").split(",").map(Number), GATE = ["check", "test"];
 type Done = Exclude<Play, "held" | "real">;
-export function runBoth(...seeds: number[]): void {
-	for (const seed of process.env.SB_SHIP_SEEDS?.split(",").map(Number) ?? seeds) test(`the invariants of lane and targets hold together over a random run (seed ${seed})`, () => both(seed));
-	test("the random runs came by what they are for", () => {
-		const often: Record<string, number> = { merged: 10, "several in one version": 1, "back:red": 1, "back:read": 1, "merged by hand": 2, "an unread base that passed": 1, "sent after it passed": 8, "run:undo": 1, undone: 1, failed: 2, "blamed for a deploy": 1, "blamed for the base": 1, "put there before the base passed": 1, "another after": 1, "his yes to another after let one go there": 1, yes: 1, "killed in a join": 1, "killed in a deploy": 1, "by hand on a target": 1, "a repair": 1, "all the way": 1 };
-		assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
-	});
-}
-
-async function both(seed: number): Promise<void> {
+for (const seed of SEEDS) test(`the invariants of lane and targets hold together over a random run (seed ${seed})`, async () => {
 	const next = random(seed * 104729), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [], dirs = new Map<string, string>(), hands: string[] = [], off = new Set<string>();
 	/** By head, the steps that ended well there: written by the world as it plays them, not read from the record. */
 	const green = new Map<string, Set<string>>(), sent: string[] = [], bar = new Bar(() => world);
@@ -189,4 +180,9 @@ async function both(seed: number): Promise<void> {
 	}
 	if (s.versions.some((v, i) => v.unchecked && s.versions.slice(i).some((x) => !x.unchecked))) met("an unread base that passed");
 	if (!unread(s) && s.targets!.one!.upto === s.versions.at(-1)?.version) met("all the way");
-}
+});
+
+test("the random runs came by what they are for", () => {
+	const often: Record<string, number> = { merged: 20, "several in one version": 2, "back:red": 1, "back:read": 1, "merged by hand": 3, "an unread base that passed": 2, "sent after it passed": 15, "run:undo": 2, undone: 1, failed: 3, "blamed for a deploy": 1, "blamed for the base": 1, "put there before the base passed": 1, "another after": 1, "his yes to another after let one go there": 2, yes: 1, "killed in a join": 1, "killed in a deploy": 1, "by hand on a target": 1, "a repair": 1, "all the way": 2 };
+	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
+});
