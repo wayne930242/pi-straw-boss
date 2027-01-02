@@ -10,7 +10,7 @@ import { lastParagraph, noteSaid } from "./rules/said.ts";
 export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes", seatTime?: () => number | undefined, now: () => number = Date.now) {
 	const dir = join(state, "typed"), words = new Set<string>();
 	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
-	const submitted: string[] = [], queued: { text: string; /** Typed while this main held the seat. */ at?: number; typed: number }[] = [];
+	const submitted: { text: string; at: number }[] = [], queued: { text: string; /** Typed while this main held the seat. */ at?: number; typed: number }[] = [];
 	let file: string | undefined, off: (() => void) | undefined, generation = 0, witnessed: string | undefined;
 	const clear = () => { off?.(); off = undefined; generation++; submitted.length = queued.length = 0; file = witnessed = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
@@ -60,7 +60,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 					// pi dispatches extension commands by the name before the first literal space. Its TUI handles built-ins before input, but passes unknown slash lines through: require the actual input event instead of guessing from the prefix.
 					if (raw.startsWith("/") && pi.getCommands().some((c) => c.source === "extension" && c.name === raw.slice(1).split(" ", 1)[0])) return;
 					queueMicrotask(() => { // pi clears the editor on submit, including when it queues during compaction. A key taken by a dialog is not a submit.
-						try { if (generation === at && ctx.ui.getEditorText() === "") submitted.push(text); } catch { /* replaced UI: no witness */ }
+						try { if (generation === at && ctx.ui.getEditorText() === "") submitted.push({ text, at: now() }); } catch { /* replaced UI: no witness */ }
 					});
 				} catch { /* unreadable editor: do not attest or interfere with the key */ }
 			}
@@ -72,11 +72,11 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 		const at = generation, asked = mode === "quotes" ? lastParagraph(ctx.sessionManager.getBranch()) : undefined;
 		await Promise.resolve(); // the submitting key's synchronous editor handler has now returned
 		if (!file || generation !== at || !event.text) return;
-		const i = submitted.findIndex((s) => s.trim() === event.text);
+		const i = submitted.findIndex((s) => s.text.trim() === event.text);
 		if (i < 0) return;
-		const raw = submitted.splice(i, 1)[0]!;
+		const { text: raw, at: typed } = submitted.splice(i, 1)[0]!;
 		witnessed = event.text;
-		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.(), typed: now() });
+		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.(), typed });
 		if (mode === "turn-only") return;
 		noteSaid(state, ctx.sessionManager.getSessionId(), { at: now(), via: "typed", text: raw, about: asked }); // the witness of a rule (rules/said.ts): each time he says it, with what he was answering
 		if (words.has(raw)) return;

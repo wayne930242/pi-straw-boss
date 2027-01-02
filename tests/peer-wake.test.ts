@@ -143,11 +143,16 @@ test('his answer to a parked question does not read as settling nothing', async 
 });
 
 test('words typed while the main works count from when he typed them, not from when they enter its turn', async () => {
-	const w = rig(), { id } = w.park(1, 'Build'), { a, submit } = await sender(w);
-	submit(words); await a.fire('input', { source: 'interactive', text: words });
-	w.clock.now += 120_000; holdAway(w.dir, id, {}, w.clock.now); w.clock.now += 60_000;
-	await a.fire('message_start', { message: { role: 'user', content: [{ type: 'text', text: words }] } });
-	await assert.rejects(wake(a, 'Build', words), /the boss paused it after those words/); await w.look(); assert.deepEqual(w.opened, []);
+	// A compaction keeps back even pi's input event, until it is over.
+	for (const late of [false, true]) {
+		const w = rig(), { id } = w.park(1, 'Build'), { a, submit } = await sender(w), input = () => a.fire('input', { source: 'interactive', text: words });
+		submit(words); await new Promise(r => setImmediate(r)); if (!late) await input();
+		w.clock.now += 120_000; holdAway(w.dir, id, {}, w.clock.now); w.clock.now += 60_000;
+		if (late) await input();
+		await a.fire('message_start', { message: { role: 'user', content: [{ type: 'text', text: words }] } });
+		await assert.rejects(wake(a, 'Build', words), /the boss paused it after those words/, String(late)); await w.look(); assert.deepEqual(w.opened, []);
+		await world.stopAll(); world = new World();
+	}
 });
 
 test('a second call with his words while the first message goes out loses nothing that is kept', async () => {

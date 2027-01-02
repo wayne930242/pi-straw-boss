@@ -73,7 +73,7 @@ const cut = (text: string) => ((t) => (t.length > 200 ? `${t.slice(0, 199).join(
 const MAC = /(?<![a-z])(?:mac(?:book|s)?|screens?)(?![a-z])|computer|laptop|電腦|筆電|螢幕(?!截圖)/iu, USE = /借|用(?:一下|到)?\s*(?:你|您|這台|電腦|筆電|螢幕|mac)|(?<![a-z])(?:borrow|lend|(?:us(?:e|ing)|take|have|need) (?:your|this))(?![a-z])/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u;
 /** His words lend only with a yes among them and nothing that may be a no, a wait or a condition. What they leave out is asked by a card. */
 const AGREES = /可以|(?<!\p{L})[好行](?=$|[的啊喔哦吧呀，。！、,.!\s])|同意|沒問題|用吧|借你|借給你|給你用|拿去|(?<!\p{L})(?:yes|yep|yeah|ok|okay|sure|fine|go ahead|take it|use it|you (?:can|may))(?!\p{L})/iu;
-const REFUSES = /[不別等先但]|我[^，。、,.\s]{0,10}後|沒(?!問題|關係)|如果|稍後|晚一?點|改天|(?<!\p{L})(?:no|not|nope|never|later|wait|cannot|but|if|once|when|as soon as|unless|after|until|(?:do|does|did|ca|wo|is|would|should|could)n['’]?t)(?!\p{L})/iu;
+const REFUSES = /[不別等先但]|我[^，。、,.\s]{0,10}後|沒(?!問題|關係)|如果|稍後|晚一?點|改天|(?<!\p{L})(?:no|not|nope|never|later|wait|cannot|but|if|once|when(?! (?:you(?: are|.re)? |it is |it.s )?(?:done|finished|ready|through))|as soon as|unless|after|until|(?:do|does|did|ca|wo|is|would|should|could)n['’]?t)(?!\p{L})/iu;
 /** Why words that are all he said there lend nothing: they answered something else, refuse, or say no yes. */
 function whyNot({ via, mac, about, text }: Words): string | undefined {
 	if (via !== "typed" && !mac) return `that was his answer to a card that did not ask for his Mac${about ? `, «${cut(about)}»` : ""}`;

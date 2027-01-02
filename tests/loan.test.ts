@@ -521,7 +521,7 @@ test("his words lend only as an answer about his Mac that is no refusal, and the
 	for (const about of ["Shall I attach the screenshots to the merge request?", "要把螢幕截圖放進 MR 嗎？", "The MacBook build is green. Shall I push it?", "Mac 版要用 arm64 打包嗎？", "這個螢幕要用新的配色嗎？", "Should CI use the Mac runner?", "All green on the Mac. Do you need a changelog?"]) await no("好", { about }, /another question/);
 	await no("好", {}, /names his Mac/);
 	assert.equal(w.loan(), undefined);
-	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["好的", { about: "我要用電腦拍三張圖，可以嗎？" }], ["沒問題，用吧", { about: "可以用一下你的 Mac 嗎？" }], ["ok", { about: "May I use your Mac for 20 minutes?" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
+	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["好的", { about: "我要用電腦拍三張圖，可以嗎？" }], ["沒問題，用吧", { about: "可以用一下你的 Mac 嗎？" }], ["ok", { about: "May I use your Mac for 20 minutes?" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }], ["sure, tell me when you are done", { about: "May I use your Mac for 20 minutes?" }], ["go ahead, ping me when finished", { about: "May I use your Mac for 20 minutes?" }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
 });
 
 test("who uses the screen after the end, with the start of its turn where that is known, and no time without one", async () => {
