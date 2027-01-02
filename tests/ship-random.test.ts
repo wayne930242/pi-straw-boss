@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { entriesOf } from "../src/ship/brief.ts";
-import { broken, type Entry, foldAll, mayTry, type State } from "../src/ship/fold.ts";
+import { broken, type Entry, foldAll, mayTry, type State, unread } from "../src/ship/fold.ts";
 import { changedFiles, mergeTrees, onlyRelease } from "../src/ship/git.ts";
 import { entryOf, unmet } from "../src/ship/needs.ts";
 import { type Act, commit, git, HOUR, MIN, type Play, ShipWorld, type Tab } from "./ship-world.ts";
@@ -32,8 +32,8 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 		const s = world.state, of = s.join?.id === s.runs[run]?.of ? s.join!.entries.flatMap((id) => s.entries[id]!).filter((e) => e.state === "ready") : [], last = `#${/^a conflict of #(\d+)/.exec(step)?.[1]}`;
 		let one = of.length ? `#${pick(of).place}` : "#0";
 		if (kind === "read") { const all = entriesOf(s, s.runs[run]!); if (all.length) one = `#${pick(all).place}`; } // also one that lies on the base unread
-		if (kind === "read" && blames) return of.length ? { do: "verdict", ok: false, findings: entriesOf(s, s.runs[run]!).map((e) => ({ level: "P1", text: "wrong", entry: `#${e.place}` })) } : "held";
-		if (kind === "read") return sure ? OK : pick<Act>([OK, OK, OK, OK, OK, OK, OK, { do: "verdict", ok: true, findings: [{ level: "P3", text: "a name", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, "held", "gone"]);
+		if (kind === "read" && blames) return of.length ? { do: "verdict", ok: false, findings: [...entriesOf(s, s.runs[run]!).map((e) => ({ level: "P1", text: "wrong", entry: `#${e.place}` })), ...(unread(s) ? [{ level: "P1", text: "nobody brought it" }] : [])] } : "held";
+		if (kind === "read") return sure ? OK : pick<Act>([OK, OK, OK, OK, OK, OK, OK, { do: "verdict", ok: true, findings: [{ level: "P3", text: "a name", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", entry: one }] }, { do: "verdict", ok: false, findings: [{ level: "P1", text: "wrong", ...(unread(s) ? {} : { entry: one }) }] }, "held", "gone"]);
 		if (last === "#undefined") return sure ? { do: "back", entry: one, why: "it is that one" } : pick<Act>([{ do: "gate" }, { do: "back", entry: one, why: "it is that one" }, { do: "back", entry: one, why: "it is that one" }, { do: "stop", why: "no idea" }, "held", "gone"]);
 		const how = sure ? "right" : pick(["right", "right", "right", "right", "too much", "back", "back", "stop", "held", "gone"]);
 		if (how === "held" || how === "gone") return how;
@@ -160,11 +160,12 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the invariants hold over a rando
 	for (const e of waits) {
 		for (const x of lacks(e)) assert.ok(e.lacks?.some((l) => l.need.endsWith(x.id) && s.told[l.n]), `the owner of ${e.id} was told that ${x.id} got off, ${where}`);
 		if (!stopped) assert.ok(lacks(e).length || unmet(e.needs, "", () => s, new Set()).length, `${e.id} waits for nothing, ${where}`);
-		else if (broken(stopped) && mayTry(s, e) && !unmet(e.needs, "", () => s, new Set()).length) assert.ok(s.tried?.sets.some((x) => x.entries.includes(e.id) && (!x.since || stopped.why.tried?.some((t) => t.place === e.place))), `${e.id} was not tried, or nobody heard of it, ${where}`);
+		else if (broken(stopped) && mayTry(s, e)) assert.ok(stopped.why.tried?.some((t) => t.place === e.place) || s.tried?.sets.some((x) => x.entries.includes(e.id) && !x.since), `${e.id} was not tried, or nobody heard of it, ${where}`);
 	}
 	if (s.versions.some((v, i) => v.unchecked && s.versions.slice(i).some((x) => !x.unchecked))) met("an unread base that passed");
 	if (!stopped) assert.ok(!s.versions.at(-1)?.unchecked, `the base is left unread, ${where}`);
 	if (stopped?.why.tried) met("a stop that says what was tried");
+	for (const e of world.events) if (e.ev === "verdict" && e.run && e.findings.some((f) => f.level === "P1" && !f.entry)) met("a fault no entry brought");
 	for (const e of world.events) if (e.ev === "blame" && world.events.some((x) => x.ev === "back" && x.at === e.at && x.why.is === "read" && x.run === e.run)) met("one gets off beside a blame");
 });
 
@@ -249,6 +250,6 @@ function order(m: Extract<ShipEvent, { ev: "merged" }>, events: readonly ShipEve
 }
 
 test("the random runs came by what they are for", () => {
-	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 2, "one gets off beside a blame": 2, "killed beside a blame": 1 };
+	const often: Record<string, number> = { merged: 12, "back:red": 1, "back:guard": 1, "end:lost": 3, "end:notnow": 3, "killed in a join": 2, "joined again on a moved base": 1, "merged over a release": 1, "left:urgent": 1, "hold:base-red": 1, "back:conflict": 1, "back:read": 2, "run:joiner": 4, "several in one version": 4, "a conflict resolved": 1, "a joiner refused": 1, "merged after what it needs": 1, "read by a reader": 6, "a guard lost twice under a merge": 1, "merged by hand": 3, "an unread base that passed": 2, blame: 2, "one gets off beside a blame": 2, "killed beside a blame": 1, "a fault no entry brought": 2 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", "));
 });
