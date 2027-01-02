@@ -338,6 +338,27 @@ test("from the phone's notice to the line: out of the settings to the page he ha
 	assert.deepEqual(ade.calls, []);
 });
 
+test("from the phone's notice to the line in Dashboard on a phone: a conversation would cover it, so the map comes, and Back has the conversation", (t) => {
+	const was = globalThis.matchMedia;
+	t.after(() => void Object.assign(globalThis, { matchMedia: was }));
+	const talk: Route = { view: "session", ws: "w1", key: "a" }, toMap = 'go:{"view":"map"}';
+	for (const [matches, calls] of [[true, [toMap, "scroll:0"]], [false, ["scroll:0"]]] as const) {
+		Object.assign(globalThis, { matchMedia: () => ({ matches }) });
+		const w = world({ route: talk });
+		w.core.toLine();
+		assert.deepEqual(w.calls, calls, `narrow: ${matches}`);
+	}
+	Object.assign(globalThis, { matchMedia: () => ({ matches: true }) });
+	const set = world({ route: talk });
+	set.core.route({ view: "settings" });
+	set.calls.length = 0;
+	set.core.toLine();
+	assert.deepEqual(set.calls, [`go:${JSON.stringify(talk)}`, toMap, "scroll:0"]);
+	const project = world({ route: { view: "workspace", ws: "w1" } });
+	project.core.toLine();
+	assert.deepEqual(project.calls, ["scroll:0"], "a project's page has the line at its head");
+});
+
 test("whichever mode takes over from Zen's look, the page comes back as it was: the snapshot held back, the dialog's focus, the scroll (zen-review-2-F006)", () => {
 	const modes = MODES as Record<string, { own: boolean }>;
 	modes.fourth = { own: false };

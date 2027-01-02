@@ -1,5 +1,6 @@
 import type { Net } from "../src/contracts/snapshot.ts";
 import type { ModeName } from "../src/views.ts";
+import { narrow } from "./adelimits.ts";
 import { learn, sessionOf } from "./agent.ts";
 import { type Alert, alertsOf, arrivals, unitOf } from "./alerts.ts";
 import { rulesOf } from "./faces.ts";
@@ -216,10 +217,12 @@ export function createPage(io: PageIo) {
 		hotkey: (hotkey: Hotkey) => (hotkey === "next" || hotkey === "zoom" ? io.panels()?.hotkey(hotkey) : io.zen()?.key(hotkey)) ?? false,
 		/** The newest snapshot: what Zen's companion and strip read (zenunits.ts), in the Zen chunk. */
 		newest: () => latest,
-		/** To where the line of the lent Mac stands (loan.ts), for a press on the phone's notice: out of the settings, to the page he had before them, and up to Dashboard's head. */
+		/** To where the line of the lent Mac stands (loan.ts), for a press on the phone's notice: out of the settings, to the page he had before them, and up to Dashboard's head. On a phone a conversation covers Dashboard's head, so there it is the map; Back returns to the conversation. */
 		toLine() {
 			if (current.view === "settings") io.go(under, true);
-			if (!zenOn() && !inAde()) io.scroll(0);
+			if (zenOn() || inAde()) return;
+			if (narrow() && !["map", "workspace"].includes(current.view)) io.go({ view: "map" });
+			io.scroll(0);
 		},
 		/** The settings page, by its route. */
 		openSettings: () => io.go({ view: "settings" }),
