@@ -65,6 +65,13 @@ test("report() opens or closes the connect overlay before the core tells Zen the
 	}
 });
 
+test("the phone's notices hear of the settings, the page he has, the link that came back, and the notice he pressed", () => {
+	assert.match(main, /settings\.show\(next\.section\);\n\t\tphoneNotices\.visit\(\);/);
+	assert.match(main, /\n\tif \(next\.view !== "settings"\) phoneNotices\.route\(formatRoute\(next\)\);/);
+	assert.match(body("report"), /\n\tif \(next\.state === "live" && linkNow\.state !== "live"\) phoneNotices\.live\(\);/);
+	assert.match(main, /^core\.route\(router\.route\(\)\);\ncore\.sync\(\);[^\n]*\nif \(pressed !== undefined\) arrived\(pressed\);$/m, "once the page stands on its route");
+});
+
 test("the overlay layer's dock holds the terminal card through the step slot, and a dialog that sent the user to a terminal gives the focus to the card it opened, not back to where the closing dialog was", () => {
 	const layer = readFileSync(new URL("../gui/layer.ts", import.meta.url), "utf8");
 	assert.match(layer, /mountStepSlot\(\{ dock, kit, showTerminal: deps\.showTerminal, openPane: \(key, name\) => terminal\.open\(key, name, true\), conversation: deps\.conversation \}\)/);

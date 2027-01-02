@@ -3,7 +3,7 @@ import type { mountPush } from "./push.ts";
 // The hook of the phone's notices (手機通知): on a page that cannot show a notice itself, the row stands where 提醒 is. Its chunk (push.ts, push.css) loads when the settings first open. What the worker (sw.ts) needs with every page shut,
 // the page's language and the page he had, is left for it in the cache store, and only while the switch is on.
 
-/** Whether the page can show a notice of its own. Chrome on Android has the class and the permission, and refuses the constructor ("Illegal constructor", a TypeError); so does an iPhone's app on the home screen, and its browser has no such class.
+/** Whether the page can show a notice of its own. Chrome on Android has the class and the permission, and refuses the constructor ("Illegal constructor", a TypeError); an iPhone's browser has no such class.
  * Nothing shows and nothing is asked: the data is one no browser can copy, so a browser that would show the notice stops at that, with a DataCloneError, before it does. */
 export function ownNotices(): boolean {
 	try {

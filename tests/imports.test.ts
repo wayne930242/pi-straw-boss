@@ -69,6 +69,12 @@ test("the shipped GUI includes private-cache fingerprints and decodable transfer
 	}
 });
 
+test("the shipped GUI has the worker of the phone's notices, under its own name and never as a file to keep", guiArtifactTest, () => {
+	const dir = join(root, "dist/gui"), files: string[] = JSON.parse(readFileSync(join(dir, ".wire/list.json"), "utf8"));
+	assert.match(readFileSync(join(dir, "sw.js"), "utf8"), /notificationclick/);
+	assert.ok(!files.includes("sw.js"));
+});
+
 test("only the fast check may omit artifact checks, and only without dist/gui", () => {
 	assert.match(String(skipUnbuiltGui(true, false)), /dist\/gui is absent/);
 	assert.equal(skipUnbuiltGui(true, true), false);

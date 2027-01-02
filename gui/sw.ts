@@ -24,7 +24,10 @@ const REACH_MS = 3000, AGAIN_MS = 500;
 const scope = self.registration.scope;
 
 const store = () => self.caches.open("sb-push");
-const kept = async (name: "locale" | "at" | "last") => (await (await store()).match(`push/${name}`))?.text();
+/** What was left under the name; undefined also where the store fails, as on a full phone: the notice shows all the same. */
+const kept = async (name: "locale" | "at" | "last") => {
+	try { return await (await (await store()).match(`push/${name}`))?.text(); } catch { return undefined; }
+};
 
 /** What a push says; undefined when it cannot be read. */
 function read(text: string): LoanPush | undefined {
@@ -64,7 +67,7 @@ async function show(text: string, { quiet = false, far = false } = {}) {
 async function take(text: string) {
 	const p = read(text), last = await kept("last"), newest = last === undefined ? undefined : read(last);
 	if (p && newest && p.at <= newest.at) return show(last!, { quiet: true });
-	if (p) await (await store()).put("push/last", new Response(text));
+	if (p) await store().then((s) => s.put("push/last", new Response(text))).catch(() => {});
 	return show(text);
 }
 /** One after the other: two that come together read the same `last`. */
@@ -79,10 +82,10 @@ const reached = () => new Promise<boolean>((done) => {
 	self.setTimeout(() => end(false), REACH_MS);
 	ask();
 });
-/** The open page of sb, if he has one, in front; it goes to the line itself (main.ts). */
+/** The open page of sb, if he has one, in front; it goes to the line itself (main.ts). A press may bring up one window only, so where this page goes away in that instant nothing opens: the notice stays for the next press. */
 async function front(loan: string) {
 	const page = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).find((c) => c.url.startsWith(scope));
-	try { await page?.focus(); } catch { return false; }
+	await page?.focus();
 	page?.postMessage({ notice: loan });
 	return Boolean(page);
 }

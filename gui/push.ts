@@ -19,8 +19,17 @@ const SAYS: Record<State, { word: () => string; dot?: string; notes: (() => stri
 	unable: { word: m.push_none, notes: [m.push_unable] },
 	unpaired: { word: m.push_none, notes: [m.push_unpaired] },
 };
-/** Turning on has failed for him after this long; if it still comes about, the row says on. */
-const SLOW_MS = 20_000;
+/** Turning on has failed for him after this long; if it still comes about, the row says on. Turning off waits so long for the server. */
+const SLOW_MS = 20_000, END_MS = 5000;
+/** Fails after `ms`, whatever becomes of `run`. */
+function within<T>(ms: number, run: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, fail) => {
+		timer = setTimeout(() => fail(new Error("slow")), ms);
+		(timer as unknown as { unref?(): void }).unref?.();
+	});
+	return Promise.race([run, late]).finally(() => clearTimeout(timer));
+}
 
 interface Server { key: string; on: boolean }
 const quiet = <T>(run: Promise<T>) => run.catch(() => undefined);
@@ -48,6 +57,8 @@ export function mountPush({ row, notes, keep }: PushDeps) {
 	notes.classList.add("push-notes");
 	notes.classList.remove("set-note");
 	let state: State | undefined, refused = false, busy = false, seen = 0;
+	/** Counts his presses that turn it on or off: what an earlier one still waits for changes nothing any more. */
+	let run = 0;
 	function draw(next = state) {
 		state = next;
 		const says = state && SAYS[state];
@@ -60,12 +71,14 @@ export function mountPush({ row, notes, keep }: PushDeps) {
 		notes.replaceChildren(...(says?.notes ?? []).map((say) => hc("span", "set-note", say())));
 	}
 
-	/** Ends it here and at the server, and the worker goes with what was left for it. Each part goes though another fails. */
-	async function end() {
-		await quiet((async () => (await subscribed())?.unsubscribe())());
-		await quiet(post("push/off", {}));
-		await quiet((async () => (await workers()?.getRegistration())?.unregister())());
-		await keep(false);
+	/** Ends it here and at the server, and the worker goes with what was left for it. Each part goes though another fails, until a later press. */
+	async function end(mine = run) {
+		for (const part of [
+			async () => (await subscribed())?.unsubscribe(),
+			() => within(END_MS, post("push/off", {})),
+			async () => (await workers()?.getRegistration())?.unregister(),
+			() => keep(false),
+		]) if (mine === run) await quiet<unknown>(part());
 	}
 
 	/** What is so now. `fresh`: he opened the settings, so what the last press came to is no longer said. */
@@ -88,38 +101,39 @@ export function mountPush({ row, notes, keep }: PushDeps) {
 	}
 
 	/** Turns it on, with the browser's permission given: what that came to. */
-	async function turnOn(): Promise<State> {
-		const server = await ask();
-		if (!server || server === "unpaired") return server ?? "failed";
+	async function turnOn(mine: number): Promise<State> {
+		const still = async <T>(step: Promise<T>) => {
+			const came = await step;
+			if (mine !== run) throw new Error("pressed again");
+			return came;
+		};
 		try {
-			await keep(true);
-			const found = await workers()!.register("sw.js"), worker = found.active ? found : await workers()!.ready; // a browser subscribes with a worker that runs
-			let sub = await worker.pushManager.getSubscription();
-			if (sub && keyOf(sub) !== server.key) sub = (await sub.unsubscribe(), null);
-			sub ??= await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: server.key });
-			const { endpoint, keys } = sub.toJSON(), answer = await post("push/on", { endpoint, keys });
+			const server = await still(ask());
+			if (!server || server === "unpaired") return server ?? "failed";
+			await still(keep(true));
+			const found = await still(workers()!.register("sw.js")), worker = found.active ? found : await still(workers()!.ready); // a browser subscribes with a worker that runs
+			let sub = await still(worker.pushManager.getSubscription());
+			if (sub && keyOf(sub) !== server.key) sub = (await still(sub.unsubscribe()), null);
+			sub ??= await still(worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: server.key }));
+			const { endpoint, keys } = sub.toJSON(), answer = await still(post("push/on", { endpoint, keys }));
 			if (answer.ok && answer.body.on === true) return "on";
-			await end();
+			await end(mine);
 			if (answer.status === 400) refused = true; // the browser's service is none the server sends to
 			return refused ? "unable" : [401, 403].includes(answer.status) ? "unpaired" : "failed";
 		} catch {
-			await end();
+			await end(mine);
 			return "failed";
 		}
 	}
-	let turning: Promise<State> | undefined;
-	/** One at a time: a press after a slow one waits for the same. */
+	/** What he is told of it: a slow one has failed, and his next press begins anew. */
 	async function start(): Promise<State> {
-		const run = (turning ??= turnOn().finally(() => (turning = undefined)));
-		let timer: ReturnType<typeof setTimeout> | undefined, slow = false;
-		const late = new Promise<State>((done) => {
-			timer = setTimeout(() => ((slow = true), done("failed")), SLOW_MS);
-			(timer as unknown as { unref?(): void }).unref?.();
-		});
-		const came = await Promise.race([run, late]);
-		clearTimeout(timer);
-		if (slow) void run.then(() => look());
-		return came;
+		const mine = ++run, turned = turnOn(mine);
+		try {
+			return await within(SLOW_MS, turned);
+		} catch {
+			void turned.then(() => void (mine === run && look()));
+			return "failed";
+		}
 	}
 	async function press() {
 		if (!allowed()) {
@@ -127,7 +141,7 @@ export function mountPush({ row, notes, keep }: PushDeps) {
 			const said = await quiet(Notification.requestPermission());
 			if (!allowed()) return draw(said === "denied" ? "blocked" : "again");
 		}
-		if (state === "on") return await end(), draw("off");
+		if (state === "on") return run++, await end(), draw("off");
 		draw("turning");
 		draw(await start());
 	}

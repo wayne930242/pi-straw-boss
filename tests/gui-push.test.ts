@@ -30,16 +30,22 @@ const code = await workerFile(fileURLToPath(new URL("../gui", import.meta.url)))
 interface Shown { title: string; body: string; tag: string; data: string; silent?: boolean; renotify?: boolean; badge?: string }
 type Net = "answers" | "refuses" | "hangs" | "fails";
 
-function worker({ base = BASE, language = "en-GB", locale = undefined as string | undefined, route = undefined as string | undefined, pages = [] as string[], net = "answers" as Net } = {}) {
+function worker({ base = BASE, language = "en-GB", locale = undefined as string | undefined, route = undefined as string | undefined, pages = [] as string[], net = "answers" as Net, full = false, broken = false, gone = false } = {}) {
 	const on = new Map<string, (e: unknown) => void>(), store = stores(base), shown: Shown[] = [], order: string[] = [], fetched: string[] = [];
 	const clock = { now: 0, timers: [] as { at: number; fn: () => void }[] }, w = { net };
+	let windows = 0; // Chrome lets a press bring up one window, and a focus that fails has used it
+	const bring = () => { if (!windows) throw new DOMException("Not allowed to open a window.", "InvalidAccessError"); windows = 0; };
+	const storage = { ...store.api, open: async () => {
+		if (broken) throw new DOMException("no store", "UnknownError");
+		return { ...(await store.api.open()), ...(full ? { put: async () => { throw new DOMException("full", "QuotaExceededError"); } } : {}) };
+	} };
 	if (locale) store.kept.set(`${base}push/locale`, locale);
 	if (route !== undefined) store.kept.set(`${base}push/at`, route);
-	const clients = pages.map((url) => ({ url, focus: async function () { order.push(`focus ${url.replace(base, "/")}`); return this; }, postMessage: (said: unknown) => void order.push(`say ${JSON.stringify(said)}`) }));
+	const clients = pages.map((url) => ({ url, focus: async function () { bring(); if (gone) throw new TypeError("The client was not found."); order.push(`focus ${url.replace(base, "/")}`); return this; }, postMessage: (said: unknown) => void order.push(`say ${JSON.stringify(said)}`) }));
 	const self = {
-		location: new URL("sw.js", base), navigator: { language }, caches: store.api,
+		location: new URL("sw.js", base), navigator: { language }, caches: storage,
 		registration: { scope: base, showNotification: async (title: string, o: Omit<Shown, "title">) => void shown.push({ title, ...o }) },
-		clients: { matchAll: async (o: unknown) => (assert.deepEqual(o, { type: "window", includeUncontrolled: true }), clients), openWindow: async (url: string) => (order.push(`open ${url.replace(base, "/")}`), {}) },
+		clients: { matchAll: async (o: unknown) => (assert.deepEqual(o, { type: "window", includeUncontrolled: true }), clients), openWindow: async (url: string) => (bring(), order.push(`open ${url.replace(base, "/")}`), {}) },
 		fetch: (url: string | URL) => {
 			fetched.push(String(url).replace(base, "/"));
 			return w.net === "answers" ? Promise.resolve(new Response("{}")) : w.net === "refuses" ? Promise.resolve(new Response("", { status: 401 })) : w.net === "hangs" ? new Promise(() => {}) : Promise.reject(new TypeError("Failed to fetch"));
@@ -60,7 +66,9 @@ function worker({ base = BASE, language = "en-GB", locale = undefined as string 
 		async push(body: LoanPush | string | undefined) { await fire("push", { data: body === undefined ? null : { text: () => (typeof body === "string" ? body : JSON.stringify(body)) } }); return shown.at(-1)!; },
 		/** He presses the notice that is shown. */
 		async press(ms = 0) {
+			windows = 1;
 			const notice = shown.at(-1)!, done = fire("notificationclick", { notification: { ...notice, close: () => void order.push("close") } });
+			done.catch(() => {}); // the caller has it after the clock
 			await tick();
 			for (const end = clock.now + ms; ; ) {
 				const due = clock.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
@@ -185,6 +193,22 @@ test("a phone that has just woken may fail at first: it asks again within the 3 
 	await pressed;
 	assert.deepEqual(w.order, ["open /?notice=loan-a", "close"]);
 	assert.equal(w.shown.length, 1);
+});
+
+test("a store that fails, as on a full phone, stops no notice and no press", async () => {
+	for (const o of [{ full: true }, { broken: true }]) {
+		const w = worker({ language: "zh-TW", ...o });
+		assert.deepEqual(said(await w.push(free())), ["電腦可以用了", "15:01 用完的。"], JSON.stringify(o));
+		await w.press();
+		assert.deepEqual(w.order, ["open /?notice=loan-a", "close"], JSON.stringify(o));
+	}
+});
+
+test("the open page goes away as he presses: the notice stays for the next press", async () => {
+	const w = worker({ pages: [`${BASE}settings`], gone: true });
+	await w.push(free());
+	await assert.rejects(w.press());
+	assert.deepEqual(w.order, []);
 });
 
 test("a newer notice that came while it asked is not put away by the older one", async () => {
@@ -380,6 +404,57 @@ for (const [name, o] of [["the browser gets no subscription", { subscribe: () =>
 		assert.equal(p.group.querySelector(".push-notes")!.dataset.tone, "said", "the reason stands in the text's colour");
 		assert.deepEqual([p.w.sub, p.w.registered, p.store.kept.size], [undefined, false, 0]);
 	});
+
+/** Each POST waits until it is let go, as on a phone that lost the network as he pressed. */
+function hold() {
+	const real = globalThis.fetch, held: (() => void)[] = [], w = { on: true, held };
+	globalThis.fetch = async (...a) => (w.on && a[1]?.method === "POST" && (await new Promise<void>((go) => held.push(go))), real(...a));
+	return w;
+}
+test("turning on hangs: after 20 seconds it has failed, the next press begins anew, and what the first still waits for takes nothing away", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const p = await phone(t, { permission: "granted" }), net = hold();
+	await p.open();
+	await p.press();
+	t.mock.timers.tick(19_999);
+	await tick();
+	assert.equal(p.row()[1], "[正在開…]");
+	t.mock.timers.tick(1);
+	await tick();
+	assert.deepEqual(p.row(), FAILED);
+	net.on = false;
+	await p.press();
+	assert.equal(p.row()[1], "[開]");
+	p.w.post = 500;
+	net.held[0]!(); // the first is answered at last, with an error
+	await tick();
+	assert.deepEqual([p.row()[1], p.w.registered, Boolean(p.w.sub), changes(p.calls).filter((c) => /unsub|unreg|off/.test(c))], ["[開]", true, true, []]);
+});
+
+test("turning on comes about after it was said to have failed: the row says on", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const p = await phone(t, { permission: "granted" }), net = hold();
+	await p.open();
+	await p.press();
+	t.mock.timers.tick(20_000);
+	await tick();
+	assert.deepEqual(p.row(), FAILED);
+	net.held[0]!();
+	await tick();
+	assert.equal(p.row()[1], "[開]");
+});
+
+test("turned off while the server does not answer: off after 5 seconds, and the browser keeps nothing", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const p = await phone(t, { permission: "granted", sub: KEY, on: true });
+	hold();
+	await p.open();
+	assert.equal(p.row()[1], "[開]");
+	await p.press();
+	t.mock.timers.tick(5000);
+	await tick();
+	assert.deepEqual([p.row()[1], p.w.sub, p.w.registered], ["[關]", undefined, false]);
+});
 
 const UNABLE = ["手機通知", "不能用", "這個瀏覽器收不到。請在 Android 手機上用 Chrome 打開 sb。"];
 test("a browser that cannot: no button and the reason; also one whose service the server does not send to", async (t) => {
