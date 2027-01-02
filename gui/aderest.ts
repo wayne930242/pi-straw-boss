@@ -1,7 +1,7 @@
 import type { Net, Unit } from "../src/contracts/snapshot.ts";
 import type { Todo } from "../src/items.ts";
 import { type Held, named, type Rest, restNow, standing, stopAt, STOP_MS } from "../src/rest.ts";
-import { RETRY_TEXT } from "./adelimits.ts";
+import { RETRY_TEXT, whenOf } from "./adelimits.ts";
 import type { SessionPost } from "./answer.ts";
 import { h, type Kid, hc } from "./dom.ts";
 import { locate } from "./scene.ts";
@@ -13,12 +13,7 @@ import { linkTo } from "./tokens.ts";
 // Why an agent rests, in ADE's words (docs/specs/2026-12-24-ade.md §4): the server works the reason out (src/rest.ts), and here it is said, in short for its line in the list and in full for the sheet, which also offers to ask a stopped one to go on.
 
 type At = Pick<Unit, "key" | "name" | "mark"> & Partial<Pick<Unit, "rest" | "monitors" | "ended" | "background" | "subs">>;
-const DAY = 86_400_000;
-/** A time of day, with its day when that is not today's. */
-export function whenOf(at: number, now: number): string {
-	const date = new Date(at), time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / DAY);
-	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
-}
+export { whenOf }; // the line of the lent Mac says a time so too, and does not carry the rest of this file
 export const shortSpan = (ms: number) => ((n) => (n < 1 ? m.ade_just_now() : n < 60 ? m.ade_short_minutes({ n }) : n < 1440 ? m.ade_short_hours({ n: Math.floor(n / 60) }) : m.ade_short_days({ n: Math.floor(n / 1440) })))(Math.max(0, Math.floor(ms / 60_000)));
 export const spanOf = (ms: number): string => ((n) => (n < 60 ? m.ade_minutes({ n }) : m.ade_span({ h: Math.floor(n / 60), n: n % 60 })))(Math.max(0, Math.floor(ms / 60_000)));
 /** What its monitor watches. */

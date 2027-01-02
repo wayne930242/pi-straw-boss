@@ -10,10 +10,12 @@ import type { ServerCall } from "./server-call.ts";
  * question is asked as before the store, and an Ask the server opened meanwhile is closed when its tool call ends (askops.ts).
  */
 export interface AskClient {
-	open(a: { subject: string; questions: { question: string; options: string[] }[]; toolCallId?: string; item?: number; itemUid?: string }): Promise<{ id: string; digest: string } | undefined>;
+	open(a: { subject: string; questions: { question: string; options: string[] }[]; toolCallId?: string; item?: number; itemUid?: string; mac?: string }): Promise<{ id: string; digest: string } | undefined>;
 	answer(id: string, a: { answerId: string; digest: string; replies?: { choices?: number[]; text?: string; note?: string }[]; cancel?: true; by: "terminal" | "gui" | "phone" }): Promise<{ status: number; body: Record<string, unknown> } | undefined>;
 	get(id: string): Promise<AskState | undefined>;
 	close(id: string, why: "esc" | "abort" | "auto"): Promise<AskState | undefined>;
+	/** What the server says of a loan of his computer to this session (server/loans.ts); empty without one. */
+	loan?(): Promise<string | undefined>;
 }
 export type AskState = { state: string; answer?: { by: string; answerId?: string; replies?: { choices?: number[]; text?: string; note?: string }[]; cancel?: true } };
 /** How often a request with no reply is sent, and the pause between two sends. */
@@ -32,6 +34,7 @@ export function askClient(call: ServerCall, me: () => string, name: () => string
 		answer: async (id, a) => ((r) => (r ? { status: Number(r.status), body: (r.body ?? {}) as Record<string, unknown> } : undefined))(await asked({ cmd: "ask-answer", id, ...a })),
 		get: async (id) => (await asked({ cmd: "ask-get", id }, 1))?.ask as AskState | undefined,
 		close: async (id, why) => (await asked({ cmd: "ask-close", id, session: me(), why }))?.ask as AskState | undefined,
+		loan: async () => ((r) => (typeof r?.text === "string" ? r.text : undefined))(await asked({ cmd: "loan", op: "mine", session: me() })),
 	};
 }
 /** The winner the store holds, as the dialog's result. */

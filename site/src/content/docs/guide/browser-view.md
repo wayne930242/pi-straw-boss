@@ -144,6 +144,17 @@ A second booking that overlaps the first is refused. The view shows the booked t
 An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
 [Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
 
+### When an agent borrows your Mac
+
+An agent that needs your screen asks you first, with what for and about how long. Press **Yes, take it now** to lend it; no other option does. You can also answer in your own words. Once you say yes, the page shows that your Mac is lent, to whom and until about when.
+
+sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn phone notices on from the page on that phone. If the agent needs longer, your phone hears the new time.
+
+The agent keeps your Mac between two pieces of work, so the notice comes once nobody has used your screen for 5 minutes. You get it once for each loan. If an agent uses the screen again later, the page shows it and no notice comes.
+
+If you stopped the agent, or its work failed, the notice says that the Mac may not be tidy. While another agent uses the screen next, the page says so and no notice comes until that one is done too.
+Notices never name an agent, a customer or a ticket. [Your Mac is lent](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#your-mac-is-lent) has the rules.
+
 ## Opening and closing
 
 - **+ New base**, the last card on the map, opens a base in a folder you pick, with one chatter and no tower. The folder picker stays inside your home folder and skips hidden folders.
@@ -201,6 +212,11 @@ On a phone, what you press most is in a bar at the bottom:
 Every panel comes up from that bar and leaves it free. Swipe down on its top edge, or on its content at the top, to close it. A panel that holds a question or a terminal step folds to one line under the header; tap the line to bring it back. A full-screen picture closes with the same swipe.
 
 While another agent needs you, **See next** stands over the message box; one press goes to it. The todos and the monitors are one row until you open it. Messages you have queued stay in view above the message box, also while you type; press one to take it back into the box and edit it. With several queued, all of them come back at once. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
+
+### Your Mac, lent to an agent
+
+While an agent uses your Mac by agreement, one line says so: who has it, and until about when. It stands at the top of the list in ADE (on a phone, above the bottom bar), in the header of Dashboard, and under the counts in Zen. Press it to read that agent's conversation.
+Past the expected time the line says that your Mac is still lent, and once the agent is done, since when it is free. Ten seconds after you click, type or touch on the page with that line in sight, it goes; **×** takes it away at once. After a run that failed or was stopped, your Mac may not be tidy, and the line stays until you press **×**.
 
 ### Rules and preferences
 

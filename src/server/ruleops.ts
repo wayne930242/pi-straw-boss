@@ -1,17 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { clean } from "../boardtext.ts";
-import { lineageOf } from "../pool/lineage.ts";
 import { sideLock } from "../pool/side.ts";
 import { readPools } from "../pool/store.ts";
 import { fileId, handovers, successorOf } from "../peertargets.ts";
 import { quoted } from "../quoted.ts";
 import { readRecords } from "../roles.ts";
-import { rotatedFrom } from "../rotationmarks.ts";
 import { cancels, concerns, liftOf, shares } from "../rules/lift.ts";
 import { ACTS, type Change, type Exception, expired, inForce, namesOf, NO_RULES, overlap, parseRules, projectOf, readRules, type Rule, ruleLine, type RulesFile, rulesFile, type Said, SCOPE_FIELDS, scopeKey, stamp, standingOf, understood } from "../rules/record.ts";
 import { mask, readSaid, saidDir } from "../rules/said.ts";
-import type { AskRecord } from "./askstore.ts";
+import { wordsOf, type Words as Row } from "./hiswords.ts";
 import { askCard, closeCards, KEEP, LIFT, OPEN } from "./rulecard.ts";
 import type { Slot } from "./record.ts";
 import { Refused as CardRefused, type RuleAsk } from "./towermemory.ts";
@@ -23,7 +21,6 @@ import { randomBytes } from "node:crypto";
 // The one writer of rules.json (docs/specs/2026-12-29-rules.md): the control-socket command `rule`. An agent's add and lift count only on words a witness saw the boss say (src/rules/said.ts, and the question cards
 // this server keeps); `/boss rule` is his own typed command. A run's token never gets here (rungate.ts).
 
-export const SAID_MS = 24 * 3_600_000;
 /** A quote this short says nothing without the question it answered. */
 export const SHORT = 12;
 export const MEANS_MAX = 80, EXCEPT_MAX = 6;
@@ -47,36 +44,6 @@ export function changeRules<T>(stateDir: string, fn: (file: RulesFile) => T): T 
 		if (JSON.stringify(file) !== before) (file.rev++, writeDurableText(rulesFile(stateDir), JSON.stringify(file)));
 		return out;
 	}, 500);
-}
-
-interface Row extends Said { text: string; about?: string; row: string }
-/** His answers on the question cards of these sessions. A card the night rule decided (`ruled`) is not his, and words that an agent wrote down for him (`said`) are no witness of themselves. */
-function askRows(dir: string, sessions: ReadonlySet<string>): Row[] {
-	let names: string[];
-	try { names = readdirSync(dir).filter((n) => /^[0-9a-f]{32}\.json$/.test(n)); } catch { return []; }
-	return names.flatMap((name) => {
-		let r: AskRecord;
-		try { r = JSON.parse(readFileSync(join(dir, name), "utf8")) as AskRecord; } catch { return []; }
-		if (r?.state !== "answered" || r.ruled || !r.answer || r.answer.cancel || r.answer.said || !r.asker || !sessions.has(r.asker.session)) return [];
-		const { at, replies } = r.answer;
-		return (replies ?? []).flatMap((x, i) => {
-			const q = r.questions?.[i];
-			return [...(x.choices ?? []).map((c) => q?.options[c]), x.text, x.note].flatMap((text) => (text ? [{ via: "answer" as const, at, session: r.asker.session, row: `ask:${r.id}:${i}`, text: mask(text), ...(q ? { about: mask(q.question) } : {}) }] : []));
-		});
-	});
-}
-/** What he said to this session and the ones it took over from, in the last 24 hours, newest first. */
-function wordsOf(slot: Pick<Slot, "stateDir" | "dir">, session: string, now: number): Row[] {
-	const memo = {}, sessions = new Set([session, ...rotatedFrom(slot.stateDir, session)]);
-	let files: string[] = [];
-	try { files = readdirSync(saidDir(slot.stateDir)).filter((n) => n.endsWith(".jsonl")); } catch { /* nothing said yet */ }
-	for (const name of files) {
-		const id = name.slice(0, -6);
-		if (sessions.has(id)) continue;
-		try { if (now - statSync(join(saidDir(slot.stateDir), name)).mtimeMs < SAID_MS && lineageOf(slot.stateDir, id, memo).includes(session)) sessions.add(id); } catch { /* it went */ }
-	}
-	const said = [...sessions].flatMap((id) => readSaid(slot.stateDir, id).map(({ id: row, ...r }): Row => ({ ...r, session: id, row })));
-	return [...said, ...askRows(join(slot.dir, "asks"), sessions)].filter((r) => now - r.at < SAID_MS && r.at <= now + 60_000).sort((a, b) => b.at - a.at);
 }
 
 /** What he said in any session after `at`. */

@@ -56,6 +56,8 @@ export interface PressDeps {
 	linkPress?(card: string, act: string): Promise<Delivery | undefined>;
 	/** The session a raiser rotated to in its own pane (rotationmarks.ts `rotatedTo`, docs/specs/2026-11-30-boss-rotate.md): its cards are that session's. Without it the raiser is told by its own id. */
 	successor?(id: string): string;
+	/** His yes to a card that asks for his computer (loans.ts): what its raiser is told, or undefined when no loan came of it. */
+	lend?(session: string, name: string | undefined, ask: NonNullable<Card["mac"]>, yes: string): Promise<string | undefined>;
 	/** The press on sb's own card about a rule (rulecard.ts): done before the memory is written, so one that fails leaves the card open. */
 	rulePress?(ask: RuleAsk, option: number, via: PressDoor, by: string | undefined, card: string): void;
 	/** His yes to a target, by sb's own card (shipcard.ts): it throws where that is no longer asked, and the card stays. */
@@ -258,7 +260,11 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	// Close siblings only after this memory write, or it would overwrite their new state.
 	if (plan.entry.rule && plan.act === "choose" && plan.entry.press?.option === LIFT && d.rulePress) closeCards(d.slot, [plan.entry.rule.id], now);
 	const raiser = raiserOf(d, plan.card?.from?.id);
-	let status: Delivery | undefined;
+	let status: Delivery | undefined, lent: string | undefined;
+	if (plan.card?.mac && plan.act === "choose" && plan.entry.press?.option === 0 && raiser) {
+		lent = (await d.lend?.(raiser, plan.card.from?.name, plan.card.mac, `card:${workspace}:${plan.entry.id}:${plan.entry.press.at}`).catch(() => undefined)) ?? "sb recorded no loan of his Mac: its session is gone.";
+		plan.notice = `${plan.notice} ${lent}`;
+	}
 	if (raiser?.startsWith("link:") && d.linkPress) status = await d.linkPress(plan.entry.id, plan.act).catch((): Delivery => "failed");
 	else if (plan.notice && raiser) {
 		const asked = via === "ask" && json.asker === raiser;
@@ -278,5 +284,5 @@ export async function pressRequest(d: PressDeps, workspace: string, json: Record
 	if (!plan.entry.rule && !plan.entry.shipAsk) d.boss(text); // the rule itself says what holds now: nothing is left for a tower to do
 	d.log.line("tower-memory", { workspace, op: "press", act: plan.act, id: plan.entry.id, by: "boss", via, ...(status ? { delivery: status } : {}) });
 	const kept = updateMemory(d.slot, workspace, d.now(), () => undefined).memory;
-	return { status: 200, body: { ...memoryView(kept), id: plan.entry.id, ...(kept.entries.find((x) => x.id === plan.entry.id)?.press ? { press: kept.entries.find((x) => x.id === plan.entry.id)!.press } : {}) } };
+	return { status: 200, body: { ...memoryView(kept), id: plan.entry.id, ...(lent ? { loan: lent } : {}), ...(kept.entries.find((x) => x.id === plan.entry.id)?.press ? { press: kept.entries.find((x) => x.id === plan.entry.id)!.press } : {}) } };
 }

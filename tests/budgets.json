@@ -85,8 +85,14 @@
   },
   "paused": {
     "ceiling": 24000,
-    "raw": 19179,
-    "gz": 7830,
-    "sha": "abe8821c0c7c9d987827f229017c424dbbbd8d26"
+    "raw": 20444,
+    "gz": 8100,
+    "sha": "6061a3a9ae0a1d4fc8ebb1df6262eeefc8ea233c"
+  },
+  "loan": {
+    "ceiling": 11000,
+    "raw": 10224,
+    "gz": 4551,
+    "sha": "09a1cd395d1f97f63a034b66fff14eb88acdf88f"
   }
 }

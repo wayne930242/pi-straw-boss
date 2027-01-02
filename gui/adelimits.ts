@@ -1,4 +1,5 @@
 import { noun } from "./nouns.ts";
+import { m } from "./sentences.ts";
 
 // ADE's few numbers and fixed words, in one place so that a change of mind is one line (docs/specs/2026-12-24-ade.md, section 4), and the one question the shared parts ask: whether the page is in ADE.
 
@@ -20,6 +21,11 @@ export const bare = (name: string) => name.replace(/^main · /, "").replace(/^to
 /** A list line's name as it is drawn. One that says `called` is named by the list itself (a tower · its project) and stays whole. */
 export const shownName = (l: { name: string }) => ("called" in l ? l.name : bare(l.name));
 
+/** A time of day, with its day when that is not today's. */
+export function whenOf(at: number, now: number): string {
+	const date = new Date(at), time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), day = (t: number) => new Date(t).setHours(0, 0, 0, 0), days = Math.round((day(at) - day(now)) / 86_400_000);
+	return days === 0 ? time : days === 1 ? m.ade_time_tomorrow({ time }) : days === -1 ? m.ade_time_yesterday({ time }) : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+}
 /** `data-mode` on <html> says the page's mode (boot.js, then modeswitch.ts). */
 export const inAde = () => globalThis.document?.documentElement?.dataset.mode === "ade";
 const NARROW = "(max-width: 640px)";
