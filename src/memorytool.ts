@@ -22,6 +22,7 @@ export const memoryParameters = () => Type.Object({
 	from: Type.Optional(Type.String({ description: "add wait for boss: the session id in the [intercom from <name> (<id>)] line of the message that raised the wait, or \"self\" when you raised it yourself. sb checks it against the messages you received." })),
 	item: Type.Optional(Type.Object({ session: Type.String(), uid: Type.String() }, { description: "The raising main's blocked todo." })),
 	bossOnly: Type.Optional(Type.Boolean({ description: "add wait for boss: true when only the boss may decide it: a strict train target's auth or approval, a credential, a team join. Without it the card may go to the boss's delegate first, where this device names one." })),
+	mac: Type.Optional(Type.String({ description: 'add wait for boss, type choice: borrows his Mac for the session in from: "80m what for". Option 1 lends it.' })),
 	restates: Type.Optional(Type.String({ description: "add wait for boss: the id (W3) of an open or answered wait for the boss that this card replaces; the old one is dropped in the same write." })),
 	on: Type.Optional(Type.String({ description: "add wait for agent: the session's name or id." })),
 	due: Type.Optional(Type.Number({ description: "add wait: minutes until it is overdue, 5 to 10080." })),

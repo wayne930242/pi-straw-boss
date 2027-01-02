@@ -144,6 +144,15 @@ A second booking that overlaps the first is refused. The view shows the booked t
 An agent whose command reaches its limit is also warned five minutes before it stops, or a fifth of the limit before when that is shorter.
 [Resource lines](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#resource-lines) has the rules.
 
+### When an agent borrows your Mac
+
+An agent that needs your screen asks you first, with what for and about how long. Once you say yes, the page shows that your Mac is lent, to whom and until about when.
+
+sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn phone notices on from the page on that phone. If the agent needs longer, your phone hears the new time.
+
+If the agent was stopped or ended early, the notice says that the Mac may not be tidy. While another agent uses the screen next, the page says so and no notice comes until that one is done too.
+Notices never name an agent, a customer or a ticket. [Your Mac is lent](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#your-mac-is-lent) has the rules.
+
 ## Opening and closing
 
 - **+ New base**, the last card on the map, opens a base in a folder you pick, with one chatter and no tower. The folder picker stays inside your home folder and skips hidden folders.

@@ -7,7 +7,7 @@ import { parseAfter, parseAt, parseRange, parseSpan, rangeText, spanText } from 
 import { tierOf } from "../priority.ts";
 import { pidAlive } from "../slotfiles.ts";
 import { beganOf } from "../startof.ts";
-import { SESSION_PID, SESSION_PROJECT, TURN_BOSS, todoMark } from "../turnmark.ts";
+import { SESSION_PID, SESSION_PROJECT, TOP_SESSION, TURN_BOSS, todoMark } from "../turnmark.ts";
 import { isName } from "../train/spec.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 
@@ -20,6 +20,9 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
        cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
        cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
        cli.mjs turn order ENTRY --before ENTRY [--line NAME]
+       cli.mjs turn lend --what TEXT --est 80m --words "HIS WORDS"   (the boss lent you his Mac in words)
+       cli.mjs turn lend --by 30m | --until 16:00   (you need it longer)
+       cli.mjs turn back   (you are done with it)
   Enter the line when the work is ready, whatever the hour: who is next starts when the one before ends. Work that needs other work
   waits for it with --after ENTRY. A time (--at, --after 08:00) is only for a limit from outside: the boss or a customer set it, or a
   deployment window. An entry of 3 minutes at most, by the high end of --est, goes before longer ones, but before none that has
@@ -108,7 +111,7 @@ export function parseTurn(sub: "run" | "join", argv: readonly string[], env: Nod
 	return {
 		line, program, typed: [...program], ...(flags.anywhere !== undefined ? { anywhere: { fresh: flags.fresh !== undefined } } : {}),
 		req: {
-			what, key, ...sessionOf(env, flags.session), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
+			what, key, ...sessionOf(env, flags.session), ...((top) => (top && top !== sessionOf(env, flags.session).session ? { top: top.slice(0, 200) } : {}))(env[TOP_SESSION]), est, cap, tier: tierOf(mark ? mark.tier : env.SB_TIER), head: oneLine(program[1] === "-c" ? program[2] ?? "" : program.join(" "), 80), ...(name ? { name } : {}), ...(booked ? { booked: booked.at, after: booked, ...(flags.at!.includes("T") ? { dated: true as const } : {}) } : after ? { after } : {}), ...(urgent ? { urgent } : {}), ...(carries ? { carries } : {}),
 			...(env[TURN_BOSS] ? { boss: true as const } : {}), ...(todo ? { todo: todo.slice(0, 100) } : {}), ...(title ? { title } : {}), ...(project ? { project, ...(folder !== undefined && folder !== project ? { folder } : {}) } : {}), ...(sub === "run" && Number.isSafeInteger(slot) && slot > 0 ? { slot: { k: slot, ...(env.SB_HEAVY_ID ? { id: env.SB_HEAVY_ID } : {}) } } : {}),
 		},
 	};

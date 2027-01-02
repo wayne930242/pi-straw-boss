@@ -32,6 +32,8 @@ import { createAsks } from "./asks.ts";
 import { startSign } from "./linesign.ts";
 import { placeWords, queuedIn, readQueues } from "../queued.ts";
 import { startLines } from "./linewatch.ts";
+import { type LoanDeps, startLoans } from "./loans.ts";
+import { createPush, type PushDeps } from "./push.ts";
 import { startLinkWaits, type WaitsHub } from "./linkwaitsops.ts";
 import { cliBeside, createGuiHost, spawnRestart } from "./guihost.ts";
 import { runningTrains, trainsRefusal } from "./restartguard.ts";
@@ -163,6 +165,8 @@ export interface ServerOptions {
 	herdr?: HeadlessDeps;
 	/** Shared by the tower service and the link holder. Without it each path keeps its own Herdr runner. */
 	terminal?: TowersOptions["terminal"];
+	/** The seams of the loan of his computer and of the notices to his phones (tests). */
+	loans?: Partial<LoanDeps>; push?: Pick<PushDeps, "transport">;
 	/** Replaces the tower service's timers and the like, for tests. */
 	towers?: Partial<Omit<TowersOptions, "terminal">>;
 	/** Replaces the owner registry's seams (the process table, the kill sequence, the tick), for tests. */
@@ -513,7 +517,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		const carsAnswer = carsReply(cars, request); if (carsAnswer) return carsAnswer;
 		const ruled = ruleReply({ slot, now }, request); if (ruled) return ruled; // the boss's rules (ruleops.ts)
 		const owned = ownerReply(ownerOps, request) ?? claimsReply({ slot, cars: () => cars?.book.waitCars(), slips: () => (cars?.book.unread === undefined ? cars?.book.slips() : undefined), caps: (team, device) => link?.holder?.capsFor(team, device) ?? [] }, request); if (owned) return owned; // who owns a ticket now (ownerops.ts); what a main's claimed todos wait on (claimops.ts)
-		const asksAnswer = bossAsks?.reply(request); if (asksAnswer) return asksAnswer;
+		const asksAnswer = bossAsks?.reply(request) ?? loans?.reply(request); if (asksAnswer) return asksAnswer;
 		const tower = entryReply(towers, cfg.run, request) ?? towerCommand(request, run);
 		if (tower) return tower;
 		return { ok: false, error: `unknown command ${String(request.cmd)}` };
@@ -707,6 +711,9 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	autoSafely(() => auto?.start());
 	timers.push(setInterval(() => meter.run("auto-tick", () => (autoSafely(() => (auto ?? follower)?.tick()), autoSafely(() => round?.tick()))), 2000));
 	let lines: ReturnType<typeof startLines> | undefined;
+	// His computer on loan and the notices to his phones (loans.ts, push.ts): the primary server's, as the lines are.
+	const phones = slot.primary ? createPush({ stateDir: slot.stateDir, now, log: (event, facts) => log.line(event, facts), paired: () => guiHost?.paired(), ...o.push }) : undefined;
+	const loans = phones && startLoans({ stateDir: slot.stateDir, env, now, log: (event, facts) => log.line(event, facts), sessions: async () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected"))), alive, startedLater: async (other) => (o.startOf ? o.startOf(other) : startedLater(other, { hold: false })), push: phones.send, ready: () => guiHost?.paired() !== undefined, ...o.loans });
 	if (slot.primary) {
 		machines = startMachines({ slot, version, run: cfg.run, sessions: join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"), now, log: (event, facts) => log.line(event, facts), link: () => link, ...(o.link?.policy ? { policy: o.link.policy } : {}), towers: () => towers, monitors: () => guiHost?.dialogs().hub.monitors() ?? [], integrationOff: () => integrationOff(env, slot.stateDir) });
 		machines.record(); // before anything here is claimed
@@ -727,7 +734,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		failed: (code, text) => recordError(code, text), tailscale: gui.tailscale, bundle: gui.bundle, bindWaitMs: gui.bindWaitMs, ...(gui.lan ? { lan: gui.lan } : {}), ...(gui.trainyard ? { trainyard: gui.trainyard } : {}),
 		// The page's tower units: the service's state and queue in the net, the composer as a boss event, and the notices' buttons (towers is built below, after the GUI host, and may be absent).
 		tower: towerPanel(() => towers, cfg.run), head: headSeam(slot, now), trainCars: () => cars?.book, asks: () => bossAsks, ...(slot.primary ? { need: () => round?.need } : {}), watches: () => dog?.watches,
-		waking: () => new Set([...asks.waking(), ...(waitsHub?.router.waking() ?? []), ...(waitsHub?.jobs.waking() ?? [])]), ...(slot.primary ? { lines: () => lines } : {}),
+		waking: () => new Set([...asks.waking(), ...(waitsHub?.router.waking() ?? []), ...(waitsHub?.jobs.waking() ?? [])]), ...(slot.primary ? { lines: () => lines } : {}), ...(phones ? { loans: () => loans, push: phones } : {}),
 		...(slot.primary ? { operateHost: makeOperateHost } : {}),
 	});
 	// The tower service (behind `towerRuns.enabled`): it stands in for each workspace's tower, and finds the tabs again when a new Herdr server takes over.
@@ -770,7 +777,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		ward: { run: cfg.run, monitorPanes: () => new Set(guiHost!.dialogs().hub.monitors().map((m) => m.pane)), loopsDir: join(homedir(), ".pi", "loops"), owner: async (secret) => (cars ? cars.book.sessionOf(secret) : "the server is still starting"), queued: (session) => ((p) => p && placeWords(p[0]!))(queuedIn(readQueues(slot.stateDir, now(), lines?.reading()?.map((r) => r.look)), [session])) } });
 	if (slot.primary) stops.push((reloads = startReloads({ acceptances: () => cars?.book.todoRead().lives.flatMap(l => l.notice?.todo?.acceptance ?? []) ?? [], priorVersion: prior?.version, dir: join(slot.stateDir, "reload"), stateDir: slot.stateDir, root: packageRoot(), version, now, log: (event, facts) => log.line(event, facts), read: () => guiHost!.watchNet().read(), lookup: (key) => guiHost!.watchNet().lookup(key), hub: () => guiHost!.dialogs().hub, world: () => cfg.world(), run: cfg.run, ...(o.herdr?.run && !o.herdr.call ? {} : { call: cfg.call }) })).stop); // the reload pass (reloadwire.ts, docs/specs/2026-12-09-command-center.md §5)
 	threads = startThreads({ slot, env, now, client: () => client, log: (event, facts) => log.line(event, facts), stops, ...(o.threads ? { over: o.threads } : {}) }); // the review threads (threadsops.ts, docs/specs/2026-11-23-lite-b2-d-e-f.md §2)
-	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), rotations: () => rotations(slot.stateDir), log: (event, facts) => log.line(event, facts), cardOpen: (card) => cardWaits(slot, card, now()) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
+	bossAsks = startAsks({ slot, now, watch: () => guiHost?.watchNet(), rotations: () => rotations(slot.stateDir), log: (event, facts) => log.line(event, facts), cardOpen: (card) => cardWaits(slot, card, now()), ...(loans ? { lend: (who, ask, yes) => void loans.open(who, ask, yes).catch((error: Error) => recordError("loan", error.message)) } : {}) }); // the questions to the boss (askops.ts, docs/specs/2026-11-28-boss-asks.md), in the slot's own folder
 	stops.push(() => bossAsks?.stop());
 	if (auto) stops.push((round = startRound({ slot, now, log: (event, facts) => log.line(event, facts), auto, asks: () => bossAsks, unattended, run: cfg.run, watch: () => guiHost!.watchNet(), client: () => client, tellHead: (text, key) => ((workspace) => workspace !== undefined && towers!.runs.notice(workspace, text, key))(towers?.head.status()?.workspace) })).stop); // the round of questions before the boss rests (autoround.ts, docs/specs/2026-12-25-auto-alert.md), the primary server's as auto mode is
 	cars = startCars({ slot, head: () => towers?.head.status()?.workspace, run: cfg.run, now, startedAt, client: () => (client?.isConnected() ? client : undefined), startOf: o.startOf ?? (platform === "win32" ? startOf : (other) => startedLater(other, { hold: false })), birthOf, pendingStart: platform === "win32" && !o.startOf ? startedLater : undefined, log: (event, facts) => log.line(event, facts), keepTrains: () => maintenanceLeaving() || integrationOff(env, slot.stateDir), stops,
@@ -780,7 +787,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	const listed = () => (client?.isConnected() ? client.listSessions() : Promise.reject(new Error("pi-intercom is not connected")));
 	lines = slot.primary ? startLines({ stateDir: slot.stateDir, env, now, log: (event, facts) => log.line(event, facts), run: cfg.run, sessions: listed, towers: () => towers, tell: tellVia(() => client, serverId(slot), slot.stateDir, "line_notice") }) : undefined;
 	towers = createTowers({
-		meter, ...(lines ? { lines: lines.reading } : {}),
+		meter, ...(lines ? { lines: lines.reading } : {}), ...(loans ? { lend: (session, name, ask, yes) => loans.open({ session, name }, ask, yes) } : {}),
 		ally: allyPort(() => link), allows, asks, cars: cars.book, waits: waitsHub.router,
 		slot, cfg, env, connect: () => mod.connect(), online: () => online(), log, pid, startedAt, enabled: () => towerRuns().enabled, server: serverTools, unattended,
 		link: async (body, from) => (!slot.primary ? { ok: false, code: "no_link", error: NO_LINK } : link ? link.request(body, from, true) : { ok: false, code: "no_holder", error: "The link holder is not running in the sb server yet; ask again in a moment" }),
@@ -815,7 +822,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 	let downSince: number | undefined;
 	const herdrUp = o.herdrUp ?? (() => herdrListens({ slot, platform }));
 	const lineSign = startSign({ stateDir: slot.stateDir, env, now, run: cfg.run, world: () => cfg.world(), sessions: listed, unitPane: (key) => guiHost!.watchNet().lookup(key)?.pane });
-	const lineLook = () => { const watch = lines; if (watch && phase === "ready") void meter.run("lines", async () => { await watch.tick(); await lineSign(watch.reading() ?? []); }).catch((error: Error) => log.line("error", { code: "lines", text: phrase(error.message, 200) })); };
+	const lineLook = () => { const watch = lines; if (watch && phase === "ready") void meter.run("lines", async () => { await watch.tick(); await loans?.tick(watch.reading()); await lineSign(watch.reading() ?? []); }).catch((error: Error) => log.line("error", { code: "lines", text: phrase(error.message, 200) })); };
 	timers.push(setInterval(() => (lineLook(), void meter.run("herdr-poll", herdrUp).then((up) => {
 		if (up) return void (downSince = undefined);
 		downSince ??= now();

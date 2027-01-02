@@ -20,7 +20,9 @@ import { local, reason } from "../skylink/project.ts";
 import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { answered, heldFor, type HeavyIo, quoted, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
+import { callServer, type ServerCall } from "../server-call.ts";
 import { JOINED, runJoined } from "./joincli.ts";
+import { LOAN, runLoan } from "./loancli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { cliCommand } from "./version.ts";
 import { type Asked, parseTurn, TURN_USAGE } from "./turnargs.ts";
@@ -46,7 +48,7 @@ export function farBack(look: Pick<LineLook, "waiters">, id: string): boolean {
 }
 /** The signals somebody else ends a program with. One it brings on itself (SIGSEGV, SIGABRT) is its own end, as an exit code is. */
 const KILLED = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT"]);
-export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number }
+export interface TurnIo extends HeavyIo { /** For tests: sends a signal to a group of the program. */ send?(target: number, signal: NodeJS.Signals): void; /** For tests: LEFT_MS. */ leftMs?: number; /** Asks the sb server (loancli.ts); a test gives its own. */ call?: ServerCall }
 
 const usage = (io: TurnIo, why: string) => (io.err(`${why}\n${TURN_USAGE}`), 2);
 /** The heavy work a program of a turn is, if any, a local script's included; none inside a heavy slot, which it runs on. */
@@ -65,7 +67,8 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 	const now = io.now ?? Date.now, [sub, ...rest] = argv, open = (name: string) => lineOf(io.stateDir, name, io.env, now);
 	if (sub === "list") return list(rest, io, open, now());
 	if (sub !== undefined && JOINED.has(sub)) return runJoined(sub, rest, { ...io, open, now, usage: (why) => usage(io, why) });
-	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order or list" : `unknown command turn ${sub}`);
+	if (sub !== undefined && LOAN.has(sub)) return runLoan(sub, rest, { env: io.env, out: io.out, err: io.err, now, call: io.call ?? callServer(io.env, io.stateDir), usage: (why) => usage(io, why) });
+	if (sub !== "run") return usage(io, sub === undefined ? "turn needs run, join, start, end, extend, attach, order, list, lend or back" : `unknown command turn ${sub}`);
 	const asked = parseTurn("run", rest, io.env, now(), io.cwd ?? process.cwd());
 	if (typeof asked === "string") return usage(io, asked);
 	const { program, req, typed: original } = asked;

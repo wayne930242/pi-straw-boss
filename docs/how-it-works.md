@@ -1239,6 +1239,34 @@ A request names the entries he saw. When one has left or has started since, noth
 
 </details>
 
+#### Your Mac is lent
+
+An agent that needs the screen of the boss's computer borrows it, and sb itself says when he can have it back: on the page, on his phone and on the Mac, whatever becomes of the agent (`src/loan.ts`, `src/server/loans.ts`). An agent never writes him that the Mac is free.
+
+**Borrowing** takes his yes, with about how long and what for:
+
+- `call_tower` `why: blocked` with `boss: {question, options, mac: "80m screenshots of three pages"}`. The first option lends the Mac, whichever door he answers by.
+- A choice card (`tower_memory`) with the same `mac`. Its first option lends the Mac to the session in `from`. Such a card never goes to the boss's delegate.
+- He said it in the conversation: `cli.mjs turn lend --what "screenshots" --est 80m --words "his exact words"`. The server looks the words up in [what he typed there](#the-bosss-rules) in the last day; a short answer has to be all he said, and the same words lend the Mac once.
+
+What for is one line of at most 80 characters without a ticket, and a loan is for 12 hours at most. One session has the Mac at a time: one that gets his yes meanwhile begins when the loan before it ends. A yes for a session that is gone opens nothing.
+
+**The end** comes from facts, never from idle time. It is looked at with the lines, and two looks in a row have to agree.
+
+- `given-back`: the session ran `cli.mjs turn back`, and no turn of its own holds or waits for a screen line.
+- `turns-done`: its last turn on a screen line ended well, and none of its own waits. `failed`: that turn failed. `stopped`: it was stopped, or ended at its cap. A program left running is named.
+- `session-gone`: its pi ended or went on to another session. A main that sb put to sleep is not gone, and a handover takes the loan along.
+
+A subagent's turn counts for its main. The screen lines are those in `lines.screen` of `config.json`, `["mac-browser"]` without it. While somebody else's turn holds the screen or is next, the Mac is not free: the page says who uses it, and the time moves once that turn is done too.
+
+**More time.** `cli.mjs turn lend --by 30m` or `--until 16:00` moves the expected end; the first one is kept beside it. Past the end without a word the page only shows it.
+
+**Notices.** A free Mac is told once, on the Mac and on each paired phone that asked for notices; a later end is told on the phone alone. None comes when another agent goes on. A notice says the time and never an agent, a customer or a ticket, since a locked screen shows it. Each is written down with the change it tells of, so a restart in between loses none. A push that did not go out is tried again after 1 minute, then at twice the time up to 15 minutes, until it is a day old.
+
+**The phone.** The page subscribes with `GET api/push`, `POST api/push/on` and `POST api/push/off`, which answer a paired device alone. sb sends by Web Push to Google's service, the one Chrome on Android uses, and to no other. The text is encrypted for that phone. `<state dir>/push.json` (mode 600) holds the signing key of this computer and the phones' subscriptions; sb neither logs nor shows them. A subscription goes when the phone is unpaired or the service no longer knows it.
+
+**What others see.** The page and the paired phones get the loan as `net.loan`; a linked device, a remote turn and an operate session do not. His seeing it there (`POST api/loan/seen`) ends the line everywhere. `turn list` and `board_read {only: "lines"}` say on a screen line to whom the Mac is lent. The record is `<state dir>/loan.json` (mode 600), with his words where he gave them.
+
 #### Two mains on the same work
 
 sb says so at two moments (`src/samework.ts`). Both are notes to the one who starts: nothing is refused, no answer is due, and the other side is not woken.
@@ -5963,6 +5991,7 @@ Straw Boss keeps its state in files in the state directory, starting with the sb
 - While remote access is on, one `tailscale serve` entry (HTTPS 8443, proxying to the GUI server's remote listener), removed when it goes off or the server stops; `paired.json` (the identity the devices were paired under, whether remote is wanted on, and the paired devices as cookie hashes with name, paired, last-seen, and expiry times) is written at each change and deleted only when there is nothing to keep: no device and remote not wanted (the last unpair after remote off, or remote off with no device), or no remembered identity.
 
   Remote off alone keeps the devices; unpairing the last device while remote is wanted keeps the wish; a different Tailscale identity turning remote on drops the devices; a stop, a takeover, a `/reload`, and the end of the session never touch it; an expired device is dropped when it is next used or when the file is read.
+- Once the boss's Mac was lent: `loan.json`; once a paired phone asked for notices: `push.json` with this computer's signing key and the phones' subscriptions ([Your Mac is lent](#your-mac-is-lent)). Both have mode 600.
 - While Wi-Fi access is wanted or was used: `lan.json` (the wish, the port, the SHA-256 of the GUI token the devices were allowed under, and the allowed devices as cookie hashes with a name and times; mode 600; removed only when it holds no device, Wi-Fi access is not wanted, and the port is the default `8445`), `lan-ca.json` (the certificate and its private key, mode 600, owner-only, kept out of Time Machine on macOS; replaced by `lan reset`, never made by a resume), and `lan-ca-files/` (the public `.mobileconfig` and `.crt`, written on demand and removed with the certificate) in the primary slot's state directory; `lan-*` lines in `server.log` that never hold a code, cookie, token, or key.
 
   On Windows the two secret files sit under the folder's owner-and-SYSTEM ACL and `lan-ca.json` is on the read-back list. A secondary slot writes none of them.

@@ -3,16 +3,12 @@ import { heldBy } from "./heavyhold.ts";
 import type { After, Entry, Est, LineLook, Past, Waiter } from "./lines.ts";
 import { able, bookedAt, forecast, heldAt, listed } from "./lineforecast.ts";
 import type { Left } from "./procs/family.ts";
+import { parseSpan } from "./span.ts";
 export { forecast, ranOf } from "./lineforecast.ts";
+export { parseSpan };
 
 // The words of the resource lines (lines.ts): the times a person writes (`10-20m`, `30m`, `08:00`), the forecast of a turn, and the text of `turn list`. Pure.
 
-const UNIT: Readonly<Record<string, number>> = { s: 1000, m: 60_000, min: 60_000, h: 3600_000 }, MAX_MS = 7 * 24 * 3600_000;
-/** `45s`, `10m`, `1h30m`, `1.5h` in ms. */
-export function parseSpan(text: string): number | undefined {
-	const parts = [...text.trim().matchAll(/(\d+(?:\.\d+)?)\s*(h|min|m|s)/g)], ms = parts.reduce((n, [, v, u]) => n + Number(v) * UNIT[u!]!, 0);
-	return parts.length && parts.map((p) => p[0]).join("") === text.trim() && ms > 0 && ms <= MAX_MS ? Math.round(ms) : undefined;
-}
 /** `10-20m`, `90s-5m`, `1-2h`, or one figure for both ends; a low end with no unit has the high end's. */
 export function parseRange(text: string): Est | undefined {
 	const ends = text.trim().split(/\s*[-–]\s*/);
@@ -158,6 +154,7 @@ export function lineText(l: LineLook, past: readonly Past[], now: number, ran: (
 	const last = past.slice(-3).reverse();
 	return [
 		`${l.line}${l.width > 1 ? ` (${l.width} at once)` : ""}: ${[...(l.holders.length ? [] : ["free"]), ...(l.pause ? [pauseText(l, now)] : []), ...(l.waiters.length ? [`${l.waiters.length} in line`] : [])].join(", ") || "in use"}`,
+		...(l.lent ? [`  ${l.lent}`] : []),
 		...l.holders.map((h) => `  now: ${holderText(h, ran)}${h.entry ? ` (${whose(h.entry)})` : ""}`),
 		...listed(l.waiters).map((w) => ((e) => `  ${w.kept ? "kept" : w.unmet || w.carried || w.barred !== undefined || w.held !== undefined ? "–" : `${++place}.`} «${e.what}» · ${rangeText(e.est)}, cap ${spanText(e.cap)} · ${[...whyText(w, l, now), ...(w.carried || w.held !== undefined ? [] : [forecastText(times.get(e.id))])].join(" · ")}${((x) => (x ? `; «${x.entry.what}» is forecast to go first` : ""))(sooner(w))} (${whose(e)})`)(w.entry)),
 		...last.map((r) => `  last: «${r.what}» ${END[r.end] ?? r.end}, ${spanText(r.ms)}; said ${rangeText(r.est)}${Array.isArray(r.behind) && r.behind.length ? `; left running then: ${leftText(r.behind)}` : ""}`),

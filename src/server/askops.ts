@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { type AskView, ROWS_OLD_MS } from "../asktypes.ts";
 import { type Found, type Net, tookMs } from "../net.ts";
 import { openCalls } from "../ask.ts";
+import { askOf } from "../loanask.ts";
 import { STOP_MS } from "../rest.ts";
 import { UID } from "../items.ts";
 import { successorOf } from "../peertargets.ts";
@@ -28,7 +29,7 @@ import type { Reply, Request } from "./socket.ts";
 const FRESH_MS = ROWS_OLD_MS, WAIT_MS = 2_000, SURE_MS = 20_000, SWEEP_MS = 3600_000, CLOSE_WHY = new Set<CloseWhy>(["esc", "abort", "auto"]), BY = new Set<AnswerBy>(["terminal", "gui", "phone"]);
 export interface NetWatch { onRead(cb: (net: Net) => void): () => void; read(): Promise<Net>; lookup(key: string): Found | undefined }
 /** `slot`: the server's slot (record.ts), whose own folder holds the store, so two Herdr servers of one account never write one (asks-r2-F003). `openCalls`: the open tool calls of a session file (ask.ts; a test gives its own). */
-export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; /** Runs `fn` after `ms` and returns its cancel; a test gives one on a clock it moves. */ timer?(ms: number, fn: () => void): () => void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
+export interface AskOpsDeps { slot: Pick<Slot, "dir">; now(): number; watch(): NetWatch | undefined; log(event: string, facts: Record<string, string | number | boolean>): void; /** Runs `fn` after `ms` and returns its cancel; a test gives one on a clock it moves. */ timer?(ms: number, fn: () => void): () => void; /** He said yes to a question for his computer. */ lend?(who: { session: string; name: string }, ask: { what: string; span: number }, yes: string): void; openCalls?(file: string): Promise<{ id: string }[] | "cut">; /** Each session that rotated, and the one it rotated to (rotationmarks.ts `rotations`): a need card goes with its asker. */ rotations?(): Map<string, string>; /** Whether a wait card still waits for the boss, read now: a card that ended since the last reading of the net gives no row. */ cardOpen?(card: { workspace: string; id: string }): boolean }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
 /** The questions of an `ask-open`: one to four, each with up to eight options of one line. */
@@ -127,7 +128,14 @@ export function startAsks(d: AskOpsDeps) {
 		return listed;
 	};
 	/** An answer by one of the doors of a question that blocks; a need card has its own. */
-	const judge = (id: string, a: Parameters<typeof store.answer>[1]): Judged => ((r) => (r?.kind === "need" ? { status: 403, body: { outcome: "refused", code: "owner", reason: `Q${r.n} is a need card: the boss answers it in the list of the round.` } } : store.answer(id, a)))(store.get(id));
+	const judge = (id: string, a: Parameters<typeof store.answer>[1]): Judged => {
+		const r = store.get(id);
+		if (r?.kind === "need") return { status: 403, body: { outcome: "refused", code: "owner", reason: `Q${r.n} is a need card: the boss answers it in the list of the round.` } };
+		const judged = store.answer(id, a);
+		// His yes lends his computer (loans.ts), whichever door took it; a resent answer finds the question ended.
+		if (judged.status === 200 && r?.mac && r.state === "open" && store.get(id)?.answer?.replies?.[0]?.choices?.[0] === 0) d.lend?.(r.asker, r.mac, `ask:${id}`);
+		return judged;
+	};
 	/** The page's answer route (`POST api/asks/<id>/answer`): this computer's page is `gui`, a paired device `phone`. */
 	const answer = (id: string, json: Record<string, unknown>, remote: boolean): Judged => judge(id, { answerId: json.answerId, digest: json.digest, replies: json.replies, cancel: json.cancel, by: remote ? "phone" : "gui" });
 	return {
@@ -145,8 +153,10 @@ export function startAsks(d: AskOpsDeps) {
 				case "ask-open": {
 					const ask = (r.ask ?? {}) as Record<string, unknown>, session = str(r.session, 128), questions = questionsOf(ask.questions), item = Number.isSafeInteger(ask.item) && (ask.item as number) > 0 ? (ask.item as number) : undefined;
 					if (!session || !questions) return Promise.resolve({ ok: false, error: "ask-open needs a session and one to four questions of up to eight options" });
+					const mac = ask.mac === undefined ? undefined : askOf(ask.mac);
+					if (typeof mac === "string") return Promise.resolve({ ok: false, error: mac });
 					const place = last ? seenIn(last.net).place(session) : undefined; // the net's name and place of the session, when the last reading has it
-					const rec = store.open({ kind: "boss", asker: { session, name: str(r.name, 128) ?? session.slice(0, 8), ...place }, subject: str(ask.subject, 2000) ?? questions[0]!.question, questions, ...(str(ask.toolCallId, 128) ? { toolCallId: ask.toolCallId as string } : {}), ...(item ? { item: { session, id: item, ...(typeof ask.itemUid === "string" && UID.test(ask.itemUid) && { uid: ask.itemUid }) } } : {}) });
+					const rec = store.open({ kind: "boss", asker: { session, name: str(r.name, 128) ?? session.slice(0, 8), ...place }, subject: str(ask.subject, 2000) ?? questions[0]!.question, questions, ...(str(ask.toolCallId, 128) ? { toolCallId: ask.toolCallId as string } : {}), ...(item ? { item: { session, id: item, ...(typeof ask.itemUid === "string" && UID.test(ask.itemUid) && { uid: ask.itemUid }) } } : {}), ...(mac ? { mac } : {}) });
 					d.log("ask-open", { n: rec.n, kind: rec.kind });
 					return Promise.resolve({ ok: true, ask: rec });
 				}

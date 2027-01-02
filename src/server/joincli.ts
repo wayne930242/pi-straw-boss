@@ -1,5 +1,6 @@
 import { attach, type Caller, changed, end, extend, join, order, start, withCli, yours } from "../lineops.ts";
 import { type Line, lineNames } from "../lines.ts";
+import { borrowHint, readLoan, screenLines } from "../loan.ts";
 import { missText, parseSpan } from "../linetext.ts";
 import { seatOwner } from "../seat.ts";
 import { LOCK_NAME } from "./trainlock.ts";
@@ -21,7 +22,7 @@ export async function runJoined(sub: string, argv: readonly string[], io: JoinIo
 			const line = io.open(asked.line), by = callerOf(io.stateDir, io.env), done = await changed(line, (t) => join(t, line.name, asked.req, by, io.now())), hint = missText(line.past(), asked.req.key, asked.req.est);
 			// A free line offers the turn in that same step; the caller is here, so no message wakes it.
 			const offered = await changed(line, (t) => { const at = t.find(done.id); if (at?.k === undefined || at.entry.state !== "offered") return false; t.put({ ...at.entry, told: io.now() }, at.k); return true; });
-			return say([done.text, offered && !done.text.includes("turn start") ? `your turn is here: cli.mjs turn start ${done.id} takes it within 5 minutes` : undefined, offered ? undefined : "sb wakes this session at its turn", hint].filter(Boolean).join("\n"));
+			return say([done.text, offered && !done.text.includes("turn start") ? `your turn is here: cli.mjs turn start ${done.id} takes it within 5 minutes` : undefined, offered ? undefined : "sb wakes this session at its turn", hint, screenLines(io.stateDir).includes(line.name) ? borrowHint(readLoan(io.stateDir), [asked.req.session, asked.req.top], io.now()) : undefined].filter(Boolean).join("\n"));
 		}
 		const read = readOptions(argv, ["line", "by", "to", "before"], ["failed", "yield"], 1);
 		if (typeof read === "string") return io.usage(read);

@@ -50,6 +50,7 @@ import { boardSeam } from "../boardview.ts";
 import { type JobMeter, metered } from "./costmeter.ts";
 import { createBoardPanel, type Told } from "./boardpanel.ts";
 import { createLinePanel } from "./linepanel.ts";
+import type { Loans } from "./loans.ts";
 import type { createLineWatch } from "./linewatch.ts";
 import { heavyLook } from "../heavyslots.ts";
 import { readSlotUse } from "./slotuse.ts";
@@ -143,6 +144,9 @@ export interface GuiHostOptions {
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
 	/** The need cards kept for him (autoround.ts `need`), once the round exists; the primary server's alone. */
 	need?: () => AutoRound["need"] | undefined;
+	/** The loan of his computer and the notices to his phones (loans.ts, push.ts); the primary server's alone. */
+	loans?: () => Pick<Loans, "view" | "seen"> | undefined;
+	push?: import("./push.ts").Push;
 	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
 	lines?: () => ReturnType<typeof createLineWatch> | undefined;
 	/** The server's watches, once they exist (main.ts builds them after the GUI host): why a unit rests (restnet.ts). */
@@ -321,11 +325,12 @@ export function createGuiHost(o: GuiHostOptions) {
 			read: async (pages): Promise<Net> => {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
-				const link = await homeLink(o.link), asks = o.asks?.()?.view(read), need = o.need?.()?.count(); // the watchers kept the Asks in step with this reading
-				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
+				const link = await homeLink(o.link), asks = o.asks?.()?.view(read), need = o.need?.()?.count(), loan = o.loans?.()?.view(); // the watchers kept the Asks in step with this reading
+				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...(loan ? { loan } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? NOT_YET },
 			...(o.need ? { need: { read: () => o.need!()?.read() ?? NOT_YET, answer: (json, remote) => o.need!()?.answer(json, remote) ?? NOT_YET } } : {}),
+			...(o.loans ? { loan: (json) => o.loans!()?.seen(json) ?? false } : {}), ...(o.push ? { push: o.push } : {}),
 			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),
 			net, stateDir: slot.stateDir, call: cfg.call, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),
@@ -455,6 +460,8 @@ export function createGuiHost(o: GuiHostOptions) {
 	return {
 		/** How many of this computer's own pages have a stream open now (runkids.ts ZF-2). */
 		pages: () => gui?.pages() ?? 0,
+		/** The ids of the paired devices; undefined while the page's server is down. */
+		paired: () => gui?.access.devices.list().map((x) => x.id),
 		/** The hub and a net reading that binds its dialogs, for the forwarder an unattended device runs. */
 		// The reading binds the hub's relayed dialogs to units whether or not a page listens. It is the pages' own source: a reading made in the last 2 s, or one in flight, is shared (S3).
 		dialogs: () => ({ hub: theHub(), read: async () => void (await sharedNet().recent(SHARE_MS)), /** The unit the hub files dialogs under `key` (known after a `read`): its pane for the dispatcher, its name and role for the label a controller is told. */ lookup: (key: string) => current?.lookup(key) }),

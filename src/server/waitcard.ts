@@ -1,5 +1,6 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
+import { askOf } from "../loanask.ts";
 import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and
@@ -29,6 +30,8 @@ export interface Card {
 	after?: string;
 	options?: Option[];
 	secret?: { name: string };
+	/** The raiser asks for his computer: what for, and for how long (loan.ts). The first option lends it. */
+	mac?: { what: string; span: number };
 	/** Absent for `self`: the tower raised the wait itself. */
 	from?: Raiser;
 }
@@ -52,6 +55,7 @@ export function isCard(value: unknown): value is Card {
 	for (const key of ["url", "command", "after"] as const) if (c[key] !== undefined && !isText(c[key], 4000)) return false;
 	if (c.options !== undefined && (!Array.isArray(c.options) || !c.options.every((o) => typeof o === "object" && o !== null && isText((o as Option).label, 200) && isText((o as Option).then, 4000)))) return false;
 	if (c.secret !== undefined && !(typeof c.secret === "object" && c.secret !== null && isText(c.secret.name, 400))) return false;
+	if (c.mac !== undefined && !(typeof c.mac === "object" && c.mac !== null && isText(c.mac.what, 400) && Number.isFinite(c.mac.span))) return false;
 	if (c.type === "choice" && !(c.options && c.options.length >= 2)) return false;
 	if (c.type === "secret" && !c.secret) return false;
 	const f = c.from as Partial<Raiser> | undefined;
@@ -216,6 +220,14 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	} else if (!ctx.senders.has(given)) fail("from", `${clean(given, 80)} sent you nothing in this run. Name the session id from the [intercom from …] line of the message that raised it, or "self" when you raised it yourself`);
 	else from = { id: given };
 
+	let mac: Card["mac"];
+	if (args.mac !== undefined) {
+		const ask = askOf(args.mac);
+		if (typeof ask === "string") fail("mac", ask);
+		else if (type !== "choice") fail("mac", "goes with type choice: its first option lends his Mac");
+		else if (from === "self" || (typeof from === "object" && !("none" in from) && ("id" in from ? from.id : from.carried.id).startsWith("link:"))) fail("mac", "names no session of this computer: from is the one that borrows his Mac");
+		else mac = ask;
+	}
 	let item: WaitItem | undefined;
 	if (args.item !== undefined) {
 		const i = args.item as Partial<WaitItem> | null;
@@ -234,7 +246,7 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	if (lines.length) return { ok: false, lines };
 	return {
 		ok: true, from: from!, ...(item && { item }), ...(restates ? { restates } : {}), ...(dueMin !== undefined ? { dueMin } : {}),
-		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}) },
+		card: { type: type!, lang: ctx.lang ?? "en", happened: happened!, do: doing!, ...(url ? { url } : {}), ...(command ? { command } : {}), ...(after ? { after } : {}), ...(options ? { options } : {}), ...(secret ? { secret } : {}), ...(mac ? { mac } : {}) },
 	};
 }
 

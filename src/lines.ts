@@ -7,6 +7,7 @@ import { type HeavyHold, holdReader, type HoldReader } from "./heavyhold.ts";
 import { heavyLog, serverLives } from "./heavyslots.ts";
 import { ANSWER_MS, able, barrier, bookedAt, canTake, OLD_PASS_MS, SHORT_MS, shortFirst } from "./lineforecast.ts";
 import { barredText, clashText, passedText, twinText } from "./linetext.ts";
+import { lentText, readLoan, screenLines } from "./loan.ts";
 import { lineageHead, lineageOf } from "./pool/lineage.ts";
 import { parkedRoles } from "./roles.ts";
 import { compareRank, type Edge, isTier, orderKey, type OrderItem, type Rank, type Tier } from "./priority.ts";
@@ -57,6 +58,7 @@ export interface TurnRequest {
 	what: string; /** Names a repeated job, for its history and its kept place. */ key: string; session: string; name?: string; est: Est; cap: number; after?: After; /** The time it has booked; `after` says the same. */ booked?: number; /** `booked` was said with its date, so it is no other day's; no entry keeps this. */ dated?: true;
 	tier: Tier; /** Why it asks for the front. */ urgent?: string; /** A turn the boss started. */ boss?: true; /** The todo's uid and title; lines never write to it. */ todo?: string; title?: string; head: string;
 	/** Where its session is reached, when `session` is not its intercom id (a subagent's run id). */ to?: string; /** The project of its session, whose lead may order it (server/turnargs.ts). */ project?: string; /** The project of the folder it was called in, where that is another; "" where that is none. */ folder?: string;
+	/** The main at the top of its session's line of launches, where that is another session (turnmark.ts `TOP_SESSION`): a subagent's turn counts for a loan of its main (server/loanfacts.ts). */ top?: string;
 	/** The heavy slot this command itself runs in, idle while it waits here. */ slot?: { k: number; id?: string };
 	/** The attached entries whose work its session says this run does too: only for these does its `done` count. */ carries?: string[];
 }
@@ -103,9 +105,9 @@ export function waitsFor(look: LineLook, id: string, other: string): boolean {
 	for (const at of seen) for (const next of ((e) => (e ? [prerequisite(e), e.with] : []))(by.get(at))) if (next !== undefined) seen.add(next); // a set gives what is added while it is read
 	return id !== other && seen.has(other);
 }
-export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[]; /** The holds on heavy work that stand. */ holds?: HeavyHold[] }
+export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[]; /** The holds on heavy work that stand. */ holds?: HeavyHold[]; /** On a screen line, whom the boss's Mac is lent to (loan.ts). */ lent?: string }
 /** One ended run: what was said, and the awake time it took. */
-export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[]; todo?: string }
+export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[]; todo?: string; top?: string }
 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
@@ -131,7 +133,7 @@ export interface LineDeps {
 	now?(): number; mono?(): number; pid?: number; alive?(pid: number): boolean; startOf?(pid: number): string | undefined; birthOf?(pid: number): string | undefined;
 	/** Whether a program is still there whose wrapper is dead. */ runs?(program: Leader): boolean;
 	/** When the sb server wrote its last device row, and whether it lives: the wake rule. */ rowAt?(): number | undefined; writer?(): boolean;
-	log?: SlotLog; heartbeatMs?: number; /** The holds on heavy work; none without it. */ holds?: Pick<HoldReader, "standing">;
+	log?: SlotLog; heartbeatMs?: number; /** The holds on heavy work; none without it. */ holds?: Pick<HoldReader, "standing">; /** What the line says of a loan (`LineLook.lent`). */ lent?(): string | undefined;
 	/** Whether what `holder` entered is `session`'s now: its own, or a predecessor's that handed over to it. */ owns?(holder: string, session: string): boolean;
 }
 /** The line inside its step, what is due in it done: how lineops.ts changes it. */
@@ -159,7 +161,7 @@ export const ownsIn = (stateDir: string, memo?: Parameters<typeof lineageOf>[2])
 /** A line of a state folder, with the machine's clocks and processes. */
 export const lineOf = (stateDir: string, line: string, env: NodeJS.ProcessEnv, now: () => number = Date.now): Line => {
 	const log = heavyLog(stateDir, env);
-	return openLine({ stateDir, root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log, holds: holdReader(stateDir, now, log) });
+	return openLine({ stateDir, root: linesDirOf(lockDirOf(stateDir)), line, now, owns: ownsIn(stateDir), rowAt: () => readDevice(capDir(join(stateDir, "board")), now(), WAKE_ROW_MS)?.at, writer: () => serverLives(stateDir), log, holds: holdReader(stateDir, now, log), ...(screenLines(stateDir).includes(line) ? { lent: () => lentText(readLoan(stateDir), now()) } : {}) });
 };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -422,7 +424,7 @@ export function openLine(d: LineDeps) {
 		return marked.some((w) => w.short) ? shortFirst(marked.map((w, base) => ({ ...w, base })), now()) : marked;
 	}
 	const lookOf = (s: ReturnType<typeof scan>): LineLook => {
-		const holds = d.holds?.standing() ?? [], l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s), ...(holds.length ? { holds } : {}) };
+		const holds = d.holds?.standing() ?? [], l: LineLook = { line: d.line, ...config(), holders: s.holders, waiters: ordered(s), ...(holds.length ? { holds } : {}), ...((lent) => (lent ? { lent } : {}))(d.lent?.()) };
 		const state=d.stateDir,drain=state&&drainUntil(state,now());
 		if(state&&drain&&!l.pause){
 			// A drain is not a line pause: an existing claim may still need a test turn.
@@ -473,7 +475,7 @@ export function openLine(d: LineDeps) {
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
 	function keep(e: Entry, end: End, ms: number, behind: readonly Left[] = []) {
 		try {
-			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(e.todo ? { todo: e.todo } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
+			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(e.todo ? { todo: e.todo } : {}), ...(e.top ? { top: e.top } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
 			publish(pastFile, dir, "history", { v: 1, ran: rows });
 		} catch { /* a time that cannot be kept holds no turn */ }
 	}
@@ -647,7 +649,7 @@ export function openLine(d: LineDeps) {
 		}
 		const other = req.booked === undefined || (req.booked === was && req.cap <= old!.cap) ? undefined : clash(req.booked, req.cap, old?.id);
 		if (other) throw new Refused(clashText(other, d.line, now()));
-		const { away: _away, after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
+		const { away: _away, after: _a, urgent: _u, boss: _b, todo: _t, title: _ti, slot: _s, left: _l, name: _n, to: _to, top: _top, project: _p, folder: _fo, with: _w, carries: _c, started: _st, born: _bo, booked: _bk, toldOf: _tf, final: _f, unbooked, ...rest } = old ?? ({} as Partial<Entry>), { dated: _d, ...asks } = req, had = _bk ?? unbooked, { lateAt: _la, late: _lt, ...anew } = rest, kept = req.booked === _bk ? rest : anew;
 		const entry: Entry = { ...kept, v: 1, id: old?.id ?? hex(4), line: d.line, ...asks, kind, state: "waiting", pid: by.pid, ...(by.started ? { started: by.started } : {}), ...bornAs(by.pid, by.birth), ...(kind === "command" ? { sorts: by.pid, rules: by.pid } : {}), queuedAt: old?.queuedAt ?? now(), ...(req.booked === undefined && had !== undefined ? { unbooked: had } : {}) };
 		put(unasked(entry));
 		log(old ? "turn-back" : "turn-joined", { id: entry.id, kind, tier: lineTier(entry), key: entry.key, lowMs: entry.est.low, highMs: entry.est.high, capMs: entry.cap });

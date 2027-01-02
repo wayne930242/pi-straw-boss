@@ -636,7 +636,7 @@ export async function memoryTool(env: ToolEnv, args: Record<string, unknown>): P
 		}
 		// D14: a card goes to the boss's delegate first unless it is the boss's alone: a secret (only the boss enters one), one the run marks bossOnly (a strict train target's auth, a credential, a join), one a train or an
 		// integrator raised (their cards are a strict target's approvals), and a restatement of a card already on the boss's list.
-		const bossOnly = checked.card.type === "secret" || !!checked.restates || args.bossOnly === true || (raiserKind !== undefined && BOSS_ONLY_KINDS.has(raiserKind));
+		const bossOnly = checked.card.type === "secret" || !!checked.restates || args.bossOnly === true || checked.card.mac !== undefined || (raiserKind !== undefined && BOSS_ONLY_KINDS.has(raiserKind));
 		let note: string | undefined;
 		if (env.delegate && !bossOnly) {
 			const tried = await env.delegate({ card: checked.card, ...(raiser ? { from: raiser } : {}), ...(checked.dueMin !== undefined ? { dueMin: checked.dueMin } : {}) });
