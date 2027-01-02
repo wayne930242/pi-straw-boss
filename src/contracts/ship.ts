@@ -41,8 +41,11 @@ export const STEP_WORDS: Record<LaneStep, Words> = {
 /**
  * Why something came back, failed, stopped or is held. `is` has its words in `WHY_WORDS`.
  * `text`: one plain line by the reader, the joiner, the deployer or the boss. `raw`: where none of them was asked, the line of the log that names the failure, else its last line.
+ * `on`: of `by-hand`, the version that the commit in `raw` is on top of; `unnamed` has the sentence for it.
  */
-export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true }
+export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true; on?: string }
+/** Why a commit on top of a version does not count as that version, and what would make it count. */
+export const unnamed = (w: Why): Words | undefined => (w.on === undefined ? undefined : [`${w.raw} 做在 ${w.on} 上面，但 ${w.on} 的 deploy 沒有印出過它。如果是 deploy 自己做的，請讓它印出這個 commit`, `${w.raw} is on top of ${w.on}, and no deploy of ${w.on} named it. If deploy makes it, let it print the commit`]);
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"

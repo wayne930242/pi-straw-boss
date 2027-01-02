@@ -1,5 +1,5 @@
 import type { Why, Words } from "../contracts/ship.ts";
-import { WHY_WORDS } from "../contracts/ship.ts";
+import { unnamed, WHY_WORDS } from "../contracts/ship.ts";
 import type { Entry } from "./fold.ts";
 
 // What the ship registry says to agents and in the terminal, in the two languages of sb. The words of the states and reasons are the contract's (src/contracts/ship.ts); here are the sentences around them.
@@ -16,7 +16,7 @@ export const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 export const line = (text: string, max = 200): string => { const one = text.replace(TURNS, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 /** A command as it is, with what would hide or turn a part of it written out. */
 export const plain = (command: string): string => command.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-export const whyLine = (lang: Lang, why: Why): string => `${word(lang, WHY_WORDS[why.is])}${why.text ?? why.raw ? `${lang === "zh" ? "：" : ": "}${line((why.text ?? why.raw)!)}` : ""}`;
+export const whyLine = (lang: Lang, why: Why): string => { const own = unnamed(why), more = why.text ?? (own ? word(lang, own) : why.raw); return `${word(lang, WHY_WORDS[why.is])}${more ? `${lang === "zh" ? "：" : ": "}${line(more)}` : ""}`; };
 export const since = (lang: Lang, ms: number): string => { const min = Math.max(0, Math.round(ms / 60_000)), h = Math.round(min / 60); return min < 60 ? (lang === "zh" ? `${min} 分鐘` : `${min} min`) : h < 48 ? (lang === "zh" ? `${h} 小時` : `${h} h`) : lang === "zh" ? `${Math.round(h / 24)} 天` : `${Math.round(h / 24)} days`; };
 
 /** What the owner of an entry that came back does next. */
