@@ -131,7 +131,7 @@ export const deathKey = (file: string): string | undefined => {
 
 export interface Attempt { at: number; key: string; by: string; outcome: "revived" | "failed" | "refused"; asked?: boolean; reason?: string; error?: string; tab?: string; pane?: string }
 /** A message a tower could not deliver to the session while it was dead, kept for its revive handoff. */
-export interface Missed { at: number; from: string; text: string; dlv?: string; /** The broker took it as well, under this message id: it brings it when the session opens within a day. `back`: sb took it back, unless the session had it by then. */ broker?: { id?: string; back?: true } }
+export interface Missed { at: number; from: string; text: string; dlv?: string; /** It carries the boss's own words, which open the tab. */ his?: true; /** The broker took it as well, under this message id: it brings it when the session opens within a day. `back`: sb took it back, unless the session had it by then. */ broker?: { id?: string; back?: true } }
 /** What sb has to tell a put-away main itself. What the broker has as well counts only under his pause, which can outlast the broker's day; without one the broker alone brings it. */
 export const ownMail = (missed: Missed[], park?: Pick<Parked, 'byBoss'>) => park?.byBoss ? missed : missed.filter(m => !m.broker || m.broker.back);
 export interface Ledger { v: 1; file: string; session: string; parkedDelivery?: { since: number; /** `joinedAt` of the pi the text was written for. */ opened?: number; batches: number; pending?: { text: string; count: number }; /** When the last batch arrived, and the ends the wake named (waitparking.ts `Parked.ends`). */ at?: number; ends?: string[] }; detections: { key: string; at: number; /** The monitors whose waiting results the tower was told of, since sb does not reopen this death by itself (server/monitorwake.ts). */ results?: string[] }[]; attempts: Attempt[]; missed: Missed[] }
@@ -167,11 +167,11 @@ export const revivedIn = (l: Ledger, now: number) => l.attempts.filter((a) => a.
 export const failedIn = (l: Ledger, now: number) => l.attempts.filter((a) => a.outcome === "failed" && now - a.at < DAY_MS);
 /** A message to `session` that could not be delivered while it was dead: kept for its revive handoff, at most 16, each cut to 2,000 characters. */
 /** `whole`: the full text, also of a session that is not put away yet. */
-export function noteMissed(stateDir: string, file: string, now: number, from: string, text: string, dlv?: string, whole = false, broker?: Missed['broker']): void {
+export function noteMissed(stateDir: string, file: string, now: number, from: string, text: string, dlv?: string, whole = false, broker?: Missed['broker'], his?: boolean): void {
 	const parked = putAway(loadRecord(recordPath(stateDir, file)));
 	updateLedger(stateDir, file, now, (l) => {
 		if (broker?.id && l.missed.some(m => m.broker?.id === broker.id)) return; // another try of the same message
-		l.missed.push({ at: now, from: from.slice(0, 80), text: parked || whole ? text : text.slice(0, 2000), ...(dlv && { dlv }), ...(broker && { broker }) });
+		l.missed.push({ at: now, from: from.slice(0, 80), text: parked || whole ? text : text.slice(0, 2000), ...(dlv && { dlv }), ...(broker && { broker }), ...(his && { his: true as const }) });
 	});
 }
 /** The text of a message that the broker took for a put-away main: his pause may come before it is opened. It is the broker's to bring, so a ledger that cannot be written is no failure of the message. True: sb has it. */
@@ -396,7 +396,8 @@ export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: st
 			: `${WELCOME}${new Date(park.byBoss?.since ?? r.record.ended!.at).toISOString()} for ${line(park.why)}. ${line(park.wake ?? OPENED)}`,
 		...(park.advice ? [line(park.advice)] : []),
 		...pauseLines(park, missed, now),
-		...(hand ? [`That settles none of your ${park.met?.length ? 'other ' : ''}waits: leave the todos that wait as they are. If nothing here needs you, end this turn.`] : []),
+		...(!hand ? [] : [missed.some(m => m.his) ? 'The opening itself settles none of your waits; his words below settle what they answer. Leave the other todos that wait as they are.'
+			: `That settles none of your ${park.met?.length ? 'other ' : ''}waits: leave the todos that wait as they are. If nothing here needs you, end this turn.`]),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
 		...(park.byHim ? ['The boss closed the tab himself while every open todo waited, so sb put it away. A turn he cut short was not finished.'] : []),
 		...loopLines(park.loops ?? [], park.joinedAt ?? now),

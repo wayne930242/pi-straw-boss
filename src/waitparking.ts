@@ -14,7 +14,7 @@ const WHY_MAX = 300;
 export const ROOM_MS = 10 * 60_000, OVERDUE_MS = 15 * 60_000;
 /** A pause ends this long before a loop's minute: the server looks once a minute and pi takes a while to start. */
 const LOOP_EARLY = 5 * 60_000;
-export const MAIL_LIMIT = 'Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
+export const MAIL_LIMIT = 'Reopen it with call_peer (to: main), at once with the boss\'s words of this turn as quote. Direct broker mail cannot wake this session; held in memory for at most 24h, lost on broker restart.';
 export interface Check { command: string; cwd: string; minutes: number }
 export interface BossWait { need: string; next: number; card?: string; round?: string; owner?: string; sent?: number }
 export type ParkPlace = { id: string; line: string } | { id: string; launch: string; needs?: number[] };

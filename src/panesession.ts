@@ -59,8 +59,8 @@ const JOIN_RETRY_MS = [1_000, 2_000, 5_000, 15_000];
 
 export function sessionConfig(deps: Deps = {}): Config {
 	const { run, world, api, call, watch, events } = hostFor(deps);
-	const { rotation, copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = deps.run ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs } = deps;
-	return { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs };
+	const { rotation, copy = copyText, env = process.env, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), promptDir = fileURLToPath(new URL("../prompts", import.meta.url)), openUrl = openBrowser, stateDir, autoTower = true, nudgeMs = NUDGE_MS, version = VERSION, guardMs = GUARD_MS, couple = true, detectMs = DETECT_MS, now = Date.now, later = afterExit, adoptMs = ADOPT_MS, restoreMs = RESTORE_WAIT_MS, integrationMs = INTEGRATION_MS, joinRetryMs = JOIN_RETRY_MS, link, server = deps.run ? null : {}, ask, startRead, runSide, face, cwd = () => process.cwd(), idleLook, leadAskMs, memoryCritical } = deps;
+	return { rotation, run, world, api, call, copy, env, sleep, promptDir, openUrl, watch, stateDir, autoTower, nudgeMs, version, guardMs, couple, events, detectMs, now, later, adoptMs, restoreMs, integrationMs, joinRetryMs, link, server, ask, startRead, runSide, face, cwd, idleLook, leadAskMs, memoryCritical };
 }
 
 type Parent = Pick<Parameters<typeof startBridge>[1], "close" | "park" | "reload"> & { silent(): boolean; ask: Ask; rotating(): boolean };

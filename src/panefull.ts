@@ -153,7 +153,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		shipRowsOf(kit); // and its ship entries, with their todos
 		pi.on("session_start", () => void (kit.s.toolSet ??= { link: link.inUse() && link.attended(), cars: cars.enabled(), carApp: hasIntegrationApp(cfg.cwd()) }));
 		let trainGuard: TrainGuard | undefined;
-		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
+		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync(), remote: () => Boolean(link.remoteScope()), sweep: () => void (cfg.ask ?? look?.ask)?.({ cmd: "sweep-parked" }, { start: "never" }).catch(() => {}) }); // call_peer (callpeer.ts)
 		const addTrainCar = trainCarTool(kit, () => trainGuard, cars, (text) => reach.callTower(text, undefined, false, "blocked"), () => Boolean(s.isTrain) || (kit.role() === "main" && mainDuty.now() === "integrator"));
 		mainDuty.onWrite(addTrainCar.show);
 		const membership = createMembership(kit, { presence, election, guard, briefing, roles, mainChanged: () => mainDuty.mainChanged(), openTower: reach.openTower, register: () => (netTools(), s.isTower || (watch.addTool(), ward.addTool(), pair.addTool(), wrap.addTool(), topics.addTool(), forks.addTool()), tools.addPromote(), tools.addDuty(), tools.addHandover(), rotate.addTool(), pool.addTool(), addTrainCar(), addPeer()), onMain: () => { past.onMain(); link.look(); capFill.onMain(); factory.register(); leaveFactory.resume(); }, control: () => control });

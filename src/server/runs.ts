@@ -431,10 +431,10 @@ export function createRuns(o: RunsOptions, terminal?: Pick<TerminalOperations, "
 			return readQueue(slot, a.rec.workspace).find((e) => e.kind === "notice" && !e.drop && e.id === id && e.taken?.run === a.rec.id && e.messageId?.startsWith(prefix))?.messageId;
 		},
 		/** The boss messages a local run took, oldest first: the ones a memory proposal may cite (towermemory.ts). A message offered and not confirmed is not one. */
-		bossEvents(token: unknown): { id: string; text: string; press?: true }[] {
+		bossEvents(token: unknown): { id: string; text: string; at: string; press?: true }[] {
 			const a = of(token);
 			if (!a || a.ended || a.rec.kind !== "local") return [];
-			return readQueue(slot, a.rec.workspace).filter((e) => e.kind === "boss" && e.taken?.run === a.rec.id).map((e) => ({ id: e.id, text: e.text, ...(e.press ? { press: true as const } : {}) }));
+			return readQueue(slot, a.rec.workspace).filter((e) => e.kind === "boss" && e.taken?.run === a.rec.id).map((e) => ({ id: e.id, text: e.text, at: e.at, ...(e.press ? { press: true as const } : {}) }));
 		},
 		/** The intercom events a local run took, oldest first: the senders (by the broker's id) a wait for the boss may name as the session that raised it (towermemory.ts). */
 		intercomEvents(token: unknown): { id: string; from: { id: string; name?: string } }[] {

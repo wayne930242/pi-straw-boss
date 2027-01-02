@@ -136,7 +136,7 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					noteMissed(slot.stateDir, row.file, now(), l.record.name, text);
 					if (putAway(row.record)) {
 						const asked = wakeParked(slot.stateDir, row.session, 'A message arrived.', ws);
-						if (asked && standing(asked)) return `Message kept for ${row.session}. ${KEPT_FOR_HIM}`;
+						if (asked && standing(asked)) return `Message kept for ${row.session}. ${KEPT_FOR_HIM} If he told you in this turn to wake it, boss_revive_main with his words as quote opens it now.`;
 						return `Message kept for ${row.session}; the server will wake this parked main.`;
 					}
 					return `Not delivered: ${row.name ?? row.session.slice(0, 8)} (session ${row.session.slice(0, 8)}) is ${row.verdict.state}: ${row.verdict.reason}. The message is kept, and its revive handoff carries it; revive it with boss_revive_main {action: "revive", session: "${row.session}", reason} if its work is not done.`;
@@ -144,7 +144,8 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 			} : {}),
 		};
 		// The call is under way until it answers: a run that ends meanwhile holds the events it may settle until then (runend.ts `callEnded`), and what it settles is kept by the run's id, whose token may be gone by then (MIDRUN-F002).
-		const call = core.hub.runs.callStarted(who.id), extra = { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}) };
+		const call = core.hub.runs.callStarted(who.id), extra = { ...(typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}), ...(typeof request.turn === "string" ? { turn: request.turn } : {}), his: [
+			...(core.hub.runs.bossTaken(request.token, request.turn) ? core.hub.runs.bossEvents(request.token).flatMap((e) => (e.id === request.turn && !e.press ? [{ text: e.text, at: Date.parse(e.at) }] : [])) : []), ...(typeof request.typed === "string" ? [{ text: request.typed, ...(typeof request.typedAt === "number" ? { at: request.typedAt } : {}) }] : [])] };
 		try {
 			if (who.kind === "head") {
 				const head = headHost(host, {
@@ -177,9 +178,11 @@ export function createTowerRunTool(core: TowersCore, answeredWait: (ws: string, 
 					openWorkspace: (a) => workspaceOpen({ stateDir: slot.stateDir, run, workspaces: terminal, ensure: (r) => core.hub.ensure(r), now, home: core.o.env.HOME ?? "", agentDir: core.o.env.PI_CODING_AGENT_DIR ?? "", log: (e, f) => log.line(e, f), notice: (w, t, k) => core.hub.runs.notice(w, t, k) }, a),
 				} satisfies HeadPort);
 				const done = await headTool(head, name, args, extra);
+				if (name === "boss_revive_main" && args.quote) core.deadWatch.kick();
 				return (core.hub.runs.acted(who.id, done.settles ?? []), done);
 			}
 			const done = await runTool(host, who.kind, name, args, extra);
+			if (name === "boss_revive_main" && args.quote) core.deadWatch.kick(); // his words are his press
 			// What a tower did in the turn the head's message started is noted on the head's ask (headasks.ts `noteToolCall`).
 			if (who.kind === "local" && isAct(name) && typeof request.turn === "string") noteToolCall(slot, now(), ws, readQueue(slot, ws).find((e) => e.id === request.turn), { name, args, details: done.details });
 			// What the call says it settled of the events the run took: the run's end hands none of it to another run (runtools.ts `ToolResult.settles`, runend.ts `finish`). A reply answers, for the guard too, the waits-on calls it settled.

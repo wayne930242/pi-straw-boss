@@ -9,6 +9,7 @@ import { parkedRoles } from '../roles.ts';
 import { followNames, topicsDir } from '../topic.ts';
 import { putAway } from '../waitparking.ts';
 import { remindBoss, wakeVacant } from '../parkboss.ts';
+import { tellAsked } from '../peerwake.ts';
 import type { HerdrRun, Session } from "../herdr.ts";
 import { changeCloseout, closeoutKey, listCloseouts, writeCloseout } from "../closeout.ts";
 import { closedText, due } from "../closeoutrule.ts";
@@ -136,6 +137,8 @@ export function createDeadWatch(d: DeadWatchDeps) {
 					d.log("main-died", { workspace, session: r.session, queued });
 				}
 			}
+			const deliver = d.parking?.deliver;
+			if (deliver && !d.recovering()) await tellAsked(d.stateDir, d.now(), (to, text, id) => deliver('', to, text, id));
 			if (!minute) return;
 			for (const file of [...seen.keys()]) if (!dying.has(file)) seen.delete(file);
 			if (d.parking && !d.recovering()) await remindBoss(d.stateDir, d.now(), d.parking.present?.() ? d.parking.deliver : undefined);

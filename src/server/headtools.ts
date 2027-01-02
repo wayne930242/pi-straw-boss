@@ -61,7 +61,7 @@ export async function headTool(host: HeadHost, name: string, args: Record<string
 			if (typeof args.on !== "boolean") throw new Error("on has to be true or false");
 			return { ...(await host.head.auto(args.on)), settles: turnAct(host, extra) };
 		}
-		case "boss_revive_main": return { ...headWake(host, args), settles: turnAct(host, extra) };
+		case "boss_revive_main": return { ...headWake(host, args, extra.his), settles: turnAct(host, extra) };
 		case "workspace_open": return { ...(await host.head.openWorkspace(args)), settles: turnAct(host, extra) };
 		case "board_read": case "tower_memory": case "boss_server": return runTool(host, "local", name, args, extra);
 		default: throw new Error(`${name} is not available to the head tower: it lists, reads the board, forwards with tower_send, keeps its memory, switches auto mode on the boss's words with boss_auto, opens a workspace as a last resort with workspace_open, wakes a put-away main with boss_revive_main, and sees the server`);

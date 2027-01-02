@@ -78,6 +78,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// find_past from the first turn (boss 2027-01-01; measured, +425): no main had searched for it before that day, though every brief names it; kept out of the trimmed set as the other new ones are: all 11,344 to 11,769.
 	assert.ok(size(a.tools.get("find_past")!) <= 425 && a.active?.includes("find_past"), "a main has find_past without a search for it");
 	// boss_server logs by `session` and `since` (the boss, 2027-01-02: a look at one tab fetched too much; measured, +71), and sb lighter (boss 2027-01-02; measured, -235): call_tower's `why` and `linkWait.state` are enums in place of unions of literals, 2,370 to 2,140 here: trimmed 6,124 to 5,889, all 11,769 to 11,605.
+	// call_peer reopens a paused main (the boss, 2027-01-02; +65), paid for by board_read's `level` as an enum (-63): the ceilings stay.
 	// His Mac on loan (docs/how-it-works.md, Your Mac is lent, 2027-01-02; measured, +114): call_tower's `boss.mac`, for how long and what for: 2,140 to 2,254 here: trimmed 5,889 to 6,003, all 11,605 to 11,719, the linked opening 11,473 to 11,587.
 	assert.ok(all <= 11_719, `all of sb's tools hold ${all} characters`);
 	assert.ok(size(a.tools.get('call_tower')!) <= 2_254);

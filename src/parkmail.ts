@@ -51,10 +51,10 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 		const name = remote() ? r.park.session : label(rowOf(r));
 		if (body === undefined) {
 			if (queued) alone(r);
-			return say(`sb: ${name}: ${HIS_PAUSE}. ${queued ? 'The broker keeps this for at most 24 hours' : 'This did not reach it'}, and sb has no text of it. Write all of it into the message of a send to its full id (intercom {action: "send", to: "${r.park.session}", message}): sb keeps that until he continues.`);
+			return say(`sb: ${name}: ${HIS_PAUSE}. ${queued ? 'The broker keeps this for at most 24 hours' : 'This did not reach it'}, and sb has no text of it. Write all of it into the message of a send to its full id (intercom {action: "send", to: "${r.park.session}", message}): sb keeps that until he continues.${remote() ? '' : ` ${NOW(r.park.session)}`}`);
 		}
 		noteMissed(guiDir, r.file, cfg.now(), me(), body, undefined, false, queued ? { ...(details.messageId && { id: details.messageId }) } : undefined);
-		return say(`sb: ${name} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${files ? ' sb keeps no attachments: send those once it is open.' : ''}`);
+		return say(`sb: ${name} is paused, and sb kept this message. ${KEPT_FOR_HIM} Do not send it again${input.action === 'ask' ? ', and expect no answer before that' : ''}.${files ? ' sb keeps no attachments: send those once it is open.' : ''}${remote() ? '' : ` ${NOW(r.park.session)}`}`);
 	};
 	// A refusal by name may have come from another session of that name: below it is his only when sb knows no other.
 	if (his && (queued || details.reason === 'Session not found' || same(his.park.session, to))) return keep(his);
@@ -77,12 +77,13 @@ export async function parkedMail({ s, cfg, guiDir, me }: Pick<Kit, 's' | 'cfg' |
 	if (his && all.length === 1) return keep(his);
 	if (remote()) return;
 	const paused = matches(roles.filter(r => standing(r.park)).map(rowOf), to);
-	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}${paused.length ? ` Not so ${paused.map(label).join('; ')}: ${HIS_PAUSE}, and sb keeps what is sent to its full id.` : ''}`);
+	if (all.length > 1) return say(`sb: ${all.length} sessions sb knows go by ${line(to).slice(0, 80)}: ${all.slice(0, LISTED).map(label).join('; ')}${all.length > LISTED ? `; and ${all.length - LISTED} more` : ''}. ${woke ? `sb has asked for the wake of ${owner!.park.session}` : queued ? 'The message waits for one of them, and sb cannot tell which' : 'The message reached none of them'}. ${HOW}${paused.length ? ` Not so ${paused.map(label).join('; ')}: ${HIS_PAUSE}, and sb keeps what is sent to its full id; only call_peer with his words of this turn as quote opens it before that.` : ''}`);
 	const head = `sb: ${label(one)} is a parked main: its tab is closed until its wait ends.`;
-	return say(woke ? `${head} sb has asked for its wake, and it reads this message once its tab is open; on a red device that can take a while.`
+	return say(woke ? `${head} sb has asked for its wake, and it reads this message once its tab is open; on a red device that can take a while. ${NOW(one.session)}`
 		: queued ? `${head} This message does not wake it, and the broker keeps it for at most 24 hours. ${HOW}` : `${head} The message did not reach it and does not wake it. ${HOW}`);
 }
-const HOW = 'What wakes a parked main: the tower of its workspace (boss_revive_main), or a send to its full id without noWake.';
+const NOW = (session: string) => `If the boss told you in this turn to wake it, call_peer {to: "main", of: "${session}", message, quote: his words} opens it now.`;
+const HOW = 'What wakes a parked main: call_peer {to: "main", of: its full id, message}, which opens it now when quote holds the words of this turn in which the boss told you to; the tower of its workspace (boss_revive_main); or a send to its full id without noWake.';
 const rowOf = (r: Sleeping): Known => ({ session: r.park.session, name: r.park.name, parked: r.workspace });
 const label = (r: Known) => `«${line(r.name)}» (session ${r.session}${r.parked === undefined ? '' : `, parked in workspace ${r.parked}`})`;
 /** The one main such mail wakes. */
