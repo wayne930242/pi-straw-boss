@@ -179,7 +179,7 @@ Straw Boss 隨附下列角色；各角色負責什麼，以它自己的定義為
 送審文章時，`writer` 只要附上完稿路徑，不必先提交。
 sb server 會叫醒開串的主 agent。以 T1 為例，主 agent 先讀 `board_read {thread:"T1"}`。
 接著用 `subagent` 派工，填入保留的名稱、任務說明和串上最新的 `review` 值。
-程式碼交給 `agent: "reviewer"`，文章則在作者的工作樹交給 `agent: "reader"`。
+程式碼交給 `agent: "reviewer"`，文章則在作者的工作樹交給 `agent: "reader"`。程式碼審查先看改動的行和直接受影響的地方；有具體問題才往外讀，並記下問題和答案。
 reviewer 第一次呼叫 `thread_wait` 就能讀到啟動前的請求。後續修正由同一個 reviewer 直接和 worker 討論。
 
 - `worker` 與 `reviewer`：主 agent 接著交給 `subagent` 的名稱；

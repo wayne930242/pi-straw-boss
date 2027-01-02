@@ -60,7 +60,9 @@ A parked tab comes back when its wait ends. To keep it away for longer, pause it
 It then waits for you alone, whatever happens to the work it waits on. Add a time to have it continue by itself, and a reason if you like: `/boss pause release-notes until 2027-01-04T09:00 -- after the demo`.
 The time is at most 30 days ahead. A second `/boss pause` sets another time, or takes it off.
 
-Until then no link, message, tower or deadline opens it. sb notes what came, keeps the messages and tells their senders that you paused it.
+Until then, ordinary messages, wait conditions and deadlines do not open it. sb notes what came, keeps the messages and tells their senders that you paused it.
+
+You can also ask any local main to reopen it. The main uses `call_peer` with your exact words from that turn in `quote`; a tower can do the same with `boss_revive_main`. Your words go into the first turn, and the tab opens even on a busy computer unless memory is critically low. Without your words, a main asking on its own still waits for room and cannot open a tab you paused yourself.
 `/boss resume` ends the pause. The tab then reads what it missed, the messages and your words.
 `/boss board away` lists the tabs that wait for you first, then those with a condition.
 After 7 days sb asks you once about a pause without a time. It never ends one by itself.
