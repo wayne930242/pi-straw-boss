@@ -214,7 +214,7 @@ export function mountAde({ shell, store, go, embed, info, away, terminal, toolsD
 	return {
 		mountRest, openTools,
 		/** He goes to a conversation from a part that is none of ADE's own (the line of the lent Mac, loan.ts): all that stands over it goes. */
-		talk: () => void (menu.hidden || (uncover(), toTalk(), phone.close(), shutList(), close(), info.close(), show())),
+		talk: () => void (menu.hidden ? paused && covered() && prefs.set("adePaused", (paused = false)) : (uncover(), toTalk(), phone.close(), shutList(), close(), info.close(), show())),
 		/** `on`: the page is in ADE, and not on the settings page. `shown`: the session the route stands for (pagecore.ts `drawn`). */
 		draw(on: boolean, snap: Net | undefined, to: Route, shown: Route) {
 			if (!on || formatRoute(route) !== formatRoute(to)) (leave(false), shut("away"));

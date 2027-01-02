@@ -91,7 +91,7 @@ function loadFocus() {
 }
 
 // His computer lent to an agent (`net.loan`): the line is a chunk of its own (loan.ts, loan.css), loaded with the first snapshot that has one, and drawn again with whatever moves its place.
-const showLoan = loanDoor(async () => (await Promise.all([import("./loan.ts"), import("./loan.css")]))[0].mountLoan, { net: () => core.latest, talk: () => ade?.talk(), open: (route) => (core.zenOn() ? core.leaveZen({ route }) : router.go(route)) });
+const showLoan = loanDoor(async () => (await Promise.all([import("./loan.ts"), import("./loan.css")]))[0].mountLoan, { net: () => core.latest, talk: () => void (inAde() && ade?.talk()), open: (route) => (mode.now() === "zen" ? core.leaveZen({ route }) : router.go(route)) });
 
 // ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
 const inAde = () => mode.now() === "ade";
